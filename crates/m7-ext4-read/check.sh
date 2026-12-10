@@ -56,9 +56,13 @@ if grep -nE '^\[dependencies\]' Cargo.toml; then
     exit 1
 fi
 # No image may ever be tracked: witness bytes stay external and caller-named.
-if git -C "$here" ls-files -- '*.img' '*.ext4' '*.image' | grep -q .; then
-    echo "a filesystem image is tracked in git" >&2
-    exit 1
+if git -C "$here" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    if git -C "$here" ls-files -- '*.img' '*.ext4' '*.image' | grep -q .; then
+        echo "a filesystem image is tracked in git" >&2
+        exit 1
+    fi
+else
+    echo "info: checkout is not a git work tree; tracked-image probe skipped" >&2
 fi
 
 printf '== explicit real witness\n'
