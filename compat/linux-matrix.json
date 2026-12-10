@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "reference": {
+    "upstream": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
+    "tag": "v6.12.121",
+    "commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
+    "profiles": {
+      "aarch64-lp64": {"role": "primary", "machine": "virt-10.0", "qemu_version": "11.1.4", "oracle": "not_run"},
+      "x86_64-lp64": {"role": "opt_in", "machine": "pc-q35-10.0", "qemu_version": "11.1.4", "oracle": "not_run"}
+    }
+  },
+  "status_definitions": {
+    "unknown": "No accepted paired result for this behavior and profile; neither success nor failure inferred.",
+    "match": "Accepted paired result matches the pinned Linux oracle for the listed behavior only.",
+    "mismatch": "Accepted paired result differs from the pinned Linux oracle for the listed behavior.",
+    "unsupported": "Reviewed Keruba policy rejection with evidence; not a Linux match.",
+    "out_of_scope": "Explicitly excluded from this reference revision; not a measured result."
+  },
+  "gates": {
+    "M1": {"linux_cases": [], "criterion": "Keruba boot contract only: prescribed AArch64 serial smoke; no Linux parity claim."},
+    "M2a": {"linux_cases": [], "criterion": "Foundation authority contract evidence; no Linux parity claim."},
+    "M2b": {"linux_cases": [], "criterion": "Foundation frame/translation/retirement contract evidence; no Linux parity claim."},
+    "M3": {"linux_cases": [], "criterion": "Delivery is governed by the architecture/C8 contract: the curated static AArch64 init enters EL0, writes through the checked Linux personality and exits. The separate paired-observation claim does not redefine delivery."},
+    "M3-paired-observations": {
+      "profile": "aarch64-lp64",
+      "linux_cases": ["m3-static-entry", "m3-write-exit", "m3-bad-fd", "m3-bad-range", "m3-unknown-number"],
+      "policy_cases": ["m3-deferred-call"],
+      "criterion": "To claim the full paired-observation set, report the listed paired matches and the demonstrated policy rejection without the unsupported effect. Report the intentional difference. No x86-64 dependency."
+    },
+    "early-x86_64": {
+      "profile": "x86_64-lp64",
+      "linux_cases": ["m3-static-entry", "m3-write-exit", "m3-bad-fd", "m3-bad-range", "m3-unknown-number"],
+      "policy_cases": ["m3-deferred-call"],
+      "criterion": "Opt-in separate gate for claiming this paired-observation set on x86-64, not a condition of AArch64 M3; x86-64 boot alone passes none of these cases."
+    },
+    "ltp-later": {"linux_cases": [], "criterion": "Select tests by admitted behavior surface and prerequisites, not pass counts; no default full-suite claim."}
+  },
+  "surfaces": [
+    {"id": "m3-static-entry", "surface": "ELF and process entry", "behavior": "Curated, native, little-endian LP64 static ET_EXEC transfers to the user entry under the declared minimal process image, with no PT_INTERP.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "m3-write-exit", "surface": "Native syscall entry, stdio and termination", "behavior": "Raw write on inherited fd 1 preserves exact bytes and reports their count; one thread exits with the selected observed code and no further user execution.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "m3-bad-fd", "surface": "Descriptor error and raw errno", "behavior": "Raw write to a known closed fd returns EBADF and emits no user bytes.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "m3-bad-range", "surface": "User-buffer error", "behavior": "Raw write to valid fd 1 from an unmapped address for one byte returns EFAULT without output or a privileged fault.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "m3-unknown-number", "surface": "Unassigned native syscall number", "behavior": "An out-of-range native number returns ENOSYS through the Linux ABI with no effect or guest failure.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "m3-deferred-call", "surface": "Assigned but intentionally deferred syscall", "behavior": "Proposed example: Linux uname succeeds with a valid output buffer; Keruba rejects with raw ENOSYS and leaves the buffer unchanged. This is a policy case, never an oracle match.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "startup-expanded", "surface": "Process initialization", "behavior": "General argv/envp, auxv (including HWCAP, vDSO and AT_RANDOM), TLS and libc startup beyond the curated entry fixture.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "dynamic-exec", "surface": "Dynamic linking and exec", "behavior": "PIE/ET_DYN, ELF interpreter, relocations, execve and loader/userland integration.", "status": {"aarch64-lp64": "out_of_scope", "x86_64-lp64": "out_of_scope"}, "evidence": {}},
+    {"id": "vm", "surface": "User virtual memory", "behavior": "mmap, munmap, mprotect, brk, demand faults, sharing and page permissions as seen from userspace; not the internal frame lifecycle.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "process", "surface": "Process and signal lifecycle", "behavior": "PID/credentials, process creation, wait/reparenting, exit_group, real Linux PID 1 semantics, signal masks, delivery and disposition.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "threads", "surface": "Threads and synchronization", "behavior": "TLS, clone/thread lifetime, scheduling, futex and robust list semantics.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "files-fd", "surface": "File descriptors and VFS", "behavior": "Read, seek, open/close/dup, stat, paths and permissions, directories, mounts, pipes, readiness and ioctl beyond the inherited stdout slice.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "time-random", "surface": "Time and entropy", "behavior": "clock_gettime, sleep, timers, getrandom and their nondeterministic observables.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "ipc-net", "surface": "IPC and networking", "behavior": "IPC and socket families, loopback, network devices and network configuration; no network devices in the initial oracle profile.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "system-interfaces", "surface": "Linux system interfaces", "behavior": "procfs/sysfs/devfs user ABI, capabilities, namespaces, cgroups, seccomp and other config- or privilege-dependent interfaces.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "compat32", "surface": "Alternate ABI modes", "behavior": "AArch32, i386 and x32 are not reference ABIs.", "status": {"aarch64-lp64": "out_of_scope", "x86_64-lp64": "out_of_scope"}, "evidence": {}},
+    {"id": "hardware", "surface": "Hardware portfolio", "behavior": "Physical boards, SMP, arbitrary firmware and production device driver compatibility.", "status": {"aarch64-lp64": "out_of_scope", "x86_64-lp64": "out_of_scope"}, "evidence": {}}
+  ]
+}
