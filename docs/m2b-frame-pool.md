@@ -26,10 +26,25 @@ On the pinned QEMU machine the image does exactly this:
 4. Runs the two-frame lifecycle of section 4 over two real pool pages and one
    managed VA, driving the host-tested model for every decision but performing
    each leaf store, scratch write, scratch read and zero-fill itself.
-5. Prints fifteen exact observation lines and powers the machine off through
-   PSCI. Any refusal it did not expect, any unexpected value, any other
-   exception and any failed readback reaches the `¡AY KERUBA!` banner and
-   powers off instead.
+5. Prints fifteen exact observation lines for the A/B sequence, then runs one
+   negative phase: it withdraws the last read-only window mapping through the
+   same model rule and the reviewed leaf sequence, clears the record's
+   `ELR_EL1`/`SPSR_EL1`/`ESR_EL1`/`FAR_EL1` slots, and reads the withdrawn VA
+   once through the pinned two-instruction `__m2bf_probe_read`
+   (`ldr x0, [x0]; ret`). The recoverable current-EL SP_ELx synchronous vector
+   must record exactly `ESR_EL1 = 0x9600_0007`, `FAR_EL1 = 0x5000_0000`,
+   `ELR_EL1` at `__m2bf_probe_read` and an EL1h SPSR, and resume at
+   `ELR_EL1 + 4`, which skips the load: nothing is read and the value the load
+   would have left in `x0` (the VA) is discarded. The phase prints two more
+   exact lines, and the second one prints the captured ELR and the full SPSR,
+   so the runner pins both. The guest itself gates `ESR_EL1`, `FAR_EL1` and
+   `ELR_EL1` exactly and checks only `SPSR_EL1[3:0]`; the full SPSR is pinned by
+   the runner's line comparison, not by the guest. The image then powers the
+   machine off through PSCI. Any refusal it did not expect, any unexpected
+   value, any other exception taken from the interrupted context - including
+   any synchronous exception whose syndrome, fault address or return address
+   is not exactly that one - and any failed readback reaches the `¡AY KERUBA!`
+   banner and powers off instead.
 
 It does **not** claim, and must not be read as claiming:
 
@@ -47,6 +62,22 @@ It does **not** claim, and must not be read as claiming:
   anything other than the single scrub completion printed here;
 - a fault observation for the invalid pool block or the invalid scratch leaf:
   both are read back from the tables, not probed by an access that must fault;
+- a general exception handler, an exception dispatcher, a task-return path, or
+  recovery from any fault other than the single pinned read of
+  `0x5000_0000`. The `+0x200` slot is recoverable only for the exact
+  equalities listed in section 1 item 5 and section 7 step 7; every other
+  synchronous exception, every IRQ, FIQ and SError, and every slot this image
+  never enters stays terminal. Nor is it recovery from a fault raised by the
+  recoverable handler itself - its frame subtraction or its capture stores -
+  because that has no bootstrap: the same vector is re-entered with `SP`
+  already moved and nowhere to save a frame. It cannot reach the pinned gate
+  at all: a nested `ELR_EL1` is an address inside this handler, never
+  `__m2bf_probe_read`. Whether it reaches the banner depends on the nested
+  frame: review observed both outcomes - a nested entry whose capture runs
+  fails closed as an unexpected synchronous exception (`kind=16
+  esr=0x96000047`), and one whose capture store faults spins with no banner.
+  Neither is designed around. The record is one pinned static, not a stack or
+  task context;
 - that removing a barrier would fail, that QEMU retained a stale TLB entry, or
   anything about silicon, caches, or another machine type;
 - any Linux ABI, userspace, or M3 behaviour.
@@ -93,6 +124,7 @@ The linker script asserts every one of these values at link time and
 | text + vectors | `[0x4008_0000, 0x4008_8000)` | EL1 RO, X (vectors at `0x4008_1000`, 2 KiB aligned) | yes |
 | read-only data | `[0x4008_8000, 0x4008_c000)` | EL1 RO, XN | yes |
 | mutable data | `[0x4008_c000, 0x4009_4000)` | EL1 RW, XN | NOBITS |
+| exception record (inside the RW segment, after `.bss`) | `[0x4009_3000, 0x4009_3120)` | EL1 RW, XN | NOBITS |
 | stack | `[0x4009_4000, 0x400a_4000)` | EL1 RW, XN | NOBITS |
 | tables | `[0x4020_0000, 0x4020_5000)` | EL1 RW, XN | NOBITS |
 
@@ -104,6 +136,15 @@ runtime check caught it before the first boot.) The tables section is placed by
 moving the location counter to the arena base *before* the output section, since
 an assignment inside the section body only grows it from wherever the previous
 section ended.
+
+`.m2bf_record` is placed the same way, by moving the location counter to
+`0x4009_3000` before the output section, and the script asserts that `.bss`
+ends at or below that address, that the record begins there, that it is
+exactly `0x120` bytes and that it ends at or below the stack bottom. It is one
+pinned static with the `crates/el0-sync-capture` capture-frame layout: GPRs at
+`0x00`..`0xf0`, then `SP_EL0` `0xf8`, `ELR_EL1` `0x100`, `SPSR_EL1` `0x108`,
+`ESR_EL1` `0x110`, `FAR_EL1` `0x118`. The handler copies the five specials
+into it and the scenario reads them back after the `eret`.
 
 ## 4. Fixed translation regime
 
@@ -125,7 +166,11 @@ identity blocks for the rest of the admitted bank. Block 32 — `[0x4400_0000,
 
 `pool_unmapped=yes` and `scratch_leaf_invalid=yes` in the serial line are
 readbacks of those two table entries. They are the mechanism, not a fault
-observation: no access is made that is required to fault.
+observation: no access is made that is required to fault. The image's only
+access that must fault is the deliberate read of `0x5000_0000` after that leaf
+has been invalidated again at the end of the A/B sequence, and it is observed
+by the handler through the record, not by a table readback (section 7, step
+7).
 
 ## 5. The host model
 
@@ -166,9 +211,14 @@ check the model makes, so there is no model-side re-verification to fail.
 
 ## 6. The composed sequence and its exact oracle
 
-`frame_smoke.py` requires these lines, in order, with nothing else on the serial
-line and a clean PSCI power-off (abbreviated here to the decisive fields; the
-runner holds the full strings):
+`frame_smoke.py` requires exactly these seventeen complete lines, once each and
+nothing else, plus a clean PSCI power-off (abbreviated here to the decisive
+fields; the runner holds the full strings). The comparison is made on the
+settled log after the machine stops: a trailing unterminated fragment, which is
+not yet a line, is dropped rather than counted, so a machine that dies mid-write
+is judged on the lines it completed. While the guest is still running the same
+lines are matched as an ordered prefix, because a partially written line is
+legitimately visible then.
 
 | Step | Line |
 | --- | --- |
@@ -185,6 +235,8 @@ runner holds the full strings):
 | 3 | `step3 A reallocate inc=3 lease=3 old_inc=2 old_lease=1 old_revoke=StaleGrant old_receipt=UnknownReceipt old_read=NotMapped` |
 | 3 | `step3 A zero read … rev=4 perms=ro words=512 zero=yes` |
 | done | `probe complete, outcome=ab` |
+| negative | `fault access withdrawn va=0x50000000 spsel=1` (`spsel` is read back from `SPSel`, not printed as a literal) |
+| negative | `fault recovered esr=0x96000007 far=0x50000000 elr=0x40081788 spsr=0x600003c5` (the `elr` field is this image's symbol, below) |
 
 On top of the exact lines the runner enforces the section 4 discriminator
 explicitly: A's marker `0x4141414141414141` may appear on A's own fill line and
@@ -192,6 +244,34 @@ nowhere else (so a step-2 sample carrying it fails even if the expected-line
 comparison were ever loosened), and the fresh B mapping must load
 `0x4242424242424242`. A stale A translation would read A's marker, a wrong
 leaf or a missing one zero or a fault, and each of those fails.
+
+The first fifteen lines keep their historical position: `probe complete,
+outcome=ab` is still line 15 and the two negative-phase lines follow it, so
+the A/B evidence is an unchanged prefix of the longer log. After that line the
+negative phase withdraws the final read-only `V -> A` mapping through the same
+model rule - the fourth `withdraw`-and-acknowledge retirement of the sequence,
+after B's seed, A's step-2 and B's step-3 mappings, and its invalidation
+sequence (the two `init` scrub retirements and the step-3 A scrub are separate
+invalid leaf stores, so this is the seventh of the seven the run performs) -
+acknowledges the receipt, clears the record's
+`ELR_EL1`/`SPSR_EL1`/`ESR_EL1`/`FAR_EL1` slots, prints the access line and
+performs one `__m2bf_probe_read(0x5000_0000)`. The recoverable handler must
+leave the record with `ESR_EL1 = 0x9600_0007` (current-EL data abort, `IL =
+1`, `DFSC = 0b000111`, translation fault level 3), `FAR_EL1 = 0x5000_0000`,
+`ELR_EL1` equal to the `__m2bf_probe_read` label and `SPSR_EL1 = 0x6000_03c5`
+(N=0 Z=1 C=1 V=0, DAIF masked, EL1h). The guest gates `ESR_EL1`, `FAR_EL1`
+and `ELR_EL1` exactly and checks only `SPSR_EL1[3:0] = 0b0101`, plus that the
+record was not empty, before it prints the recovered line, which repeats the
+gated ELR and the whole SPSR; the runner's line comparison is what pins that
+whole value. The pinned SPSR therefore includes the
+condition flags as observed, not just the mode: a red oracle whose `spsr=`
+differs only in NZCV records a layout change, not a syndrome change, and
+should not be read as one. A withdrawal that failed to invalidate the leaf
+would return without a fault and panic on the empty record; any other fault is
+a fail-stop inside the handler before anything is printed. Resuming at
+`ELR_EL1 + 4` skips the load entirely: the access reads nothing and the value
+the load would have produced (the VA, in `x0`) is discarded, which is why the
+recovered line reports the fault and never a loaded word.
 
 What the runner also checks statically, independent of what the guest says:
 
@@ -214,7 +294,51 @@ What the runner also checks statically, independent of what the guest says:
   and CAS), and an ARMv8.7 FEAT_LS64 single-copy-atomic 64-byte access
   (`ld64b`, `st64b`, `st64bv`, `st64bv0`). FEAT_LS64 is the newest family on
   that list, and the list is closed: an atomic instruction from a later
-  extension would pass the scan until it is added here.
+  extension would pass the scan until it is added here;
+- the image's SHA-256 is exactly the reviewed artefact
+  `70deffeeecd0c3fcb712d56151cbabac3c27058e9d48dd65e2873054cf652666`, and the
+  digest is compared before the gate boots anything (the `--run` path
+  deliberately skips the image check and this pin). Any rebuilt or patched
+  image fails the gate instead of quietly redefining what "the exact lines"
+  mean. The
+  value this slice was reviewed at before the two recovery lines printed
+  `elr=`/`spsr=` was
+  `43803f4f27698fae8cc2b3975b0ca1a4d7103bca366870331152f0adfc6a0a55`; it is
+  recorded here as history and is not accepted;
+
+- `.m2bf_record` is `SHT_NOBITS` at `0x4009_3000` with size `0x120`, both
+  record symbols are at the pinned addresses, and `__m2bf_probe_read` is
+  exactly `ldr x0, [x0]; ret`;
+- all sixteen slot labels are checked together with their slot bodies: fifteen
+  are `mov x0, #kind; b m2bf_unexpected`, and the current-EL SP_ELx
+  synchronous slot at `+0x200` is a single `b` to
+  `__m2bf_spx_sync_handler`;
+- the linked instruction sequence of `__m2bf_spx_sync_handler` is exactly 75
+  checked instructions with `nop` padding filtered (the link relaxes the record
+  and probe `adrp` + `add` pairs into `nop` + `adr`, so the handler occupies 77
+  words): the one `sub sp` frame, the 15 `stp` + `str x30` GPR save, the five
+  `mrs`/`str` special saves, the five record copies, the three gate constant
+  comparisons with their `b.ne` targets, `ELR_EL1 + 4`, the 16 loads and
+  `add sp` restore, and `eret`; the handler contains no SIMD/FP instruction,
+  no `ret`, `bl` or `svc`, and exactly one `msr ELR_EL1`;
+- `handler_check.py --mutations`, run by `check.sh` before the boot, builds
+  `vectors.s` as a scratch `no_std` `AArch64` `ET_REL` object and audits that
+  object independently of the linked image: section types, sizes and
+  alignments, symbols, the `.text` relocations (record and probe `adrp`/`add`
+  pairs, the fail-stop `b` and the MMU refusal `bl`) and the sixteen vector
+  relocations, the exact 77-instruction handler sequence with its relocation
+  operands pinned by register, frame coverage, capture-before-clobber, SP
+  writes, `eret` position and gate branches.
+
+The fault `ELR_EL1` is pinned as a relation, not as an address: the expected
+`elr=` field of line 17 is this build's `__m2bf_probe_read` symbol, read from
+the same ELF that the reference lines are checked against. The claim is that
+the recorded return address is that label and the resume lands on its second
+instruction - observed layout and consistency - not that the label sits at a
+fixed address. `0x4008_1788` in the table above is where this revision happened
+to link it; the runner builds the expected string from the symbol, and the
+enforced artefact hash means a layout change is refused before a boot rather
+than silently re-pinning the line.
 
 The symbol reader and disassembler are the ones installed beside the compiler
 cargo would run (`RUSTC`/`CARGO_BUILD_RUSTC` when set, otherwise `rustc` on PATH,
@@ -270,6 +394,30 @@ Closing it means decoding `.word` data too, which this slice does not do.
    the old grant, receipt and mapping are each refused (`StaleGrant`,
    `UnknownReceipt`, `NotMapped`) and the new identity is strictly greater.
    The final read is a full page of zeroes through the fresh checked mapping.
+7. **The deliberate fault.** The final read-only `V -> A` mapping is withdrawn
+   through the same model rule, which performs the fourth `withdraw`-and-
+   acknowledge retirement and its invalidation sequence; the record's four
+   special-register slots (`ELR_EL1`, `SPSR_EL1`, `ESR_EL1`, `FAR_EL1`) are
+   cleared, the rest of the 0x120-byte frame is left as it was; and one
+   `__m2bf_probe_read` load at the withdrawn window VA must take a current-EL
+   synchronous trap. The recoverable vector on `+0x200` captures the full
+   0x120-byte frame, copies the specials into the record and admits the
+   exception only when `ESR_EL1`, `FAR_EL1` and `ELR_EL1` all equal the pinned
+   values; it then sets `ELR_EL1 = ELR_EL1 + 4` (the `ret` after the load),
+   restores every GPR and `eret`s. Because the resume lands on the `ret`, the
+   load's own access never completes: no word is read, and `x0` is restored
+   from the frame so the VA the caller passed in is what it still holds - the
+   call returns normally and the value is discarded. The guest re-checks the
+   captured ESR, FAR and ELR and that `SPSR_EL1[3:0]` is EL1h, and it prints
+   the full ELR and SPSR on the second line, so those postconditions reach the
+   runner as text as well as through the guest's own gate. The two printed
+   lines are evidence that the leaf really stopped translating, that the fault
+   really is the architecture's level-3 translation fault at that address, and
+   that the processor really resumed after it. They are not evidence about any
+   other fault, about a handler or dispatcher in general, about a fault whose
+   syndrome changes between the access and the handler, or about a fault
+   raised by this handler's own frame subtraction or capture stores (section
+   1's non-claims).
 
 ## 8. Interpretation notes
 
@@ -292,6 +440,20 @@ The contract text leaves four things open; this slice fixes them as follows.
   and the `old_*` fields of the reallocate line are that evidence, not a
   re-derivation from the new state.
 
+The recoverable vector is not part of that contract: it exists to observe one
+fault, not to serve as a fault-handling design. It captures a full frame,
+restores every GPR before `eret` and resumes one instruction; it does not
+dispatch, schedule or authenticate anything. On a refused gate it does not
+unwind the frame either: `m2bf_unexpected` then runs with `SP` 0x120 bytes
+below the interrupted value. That is deliberate, because the panic is terminal
+and the stack is 64 KiB, but it is an omission, not a guarantee. A fault raised
+by the capture itself is the one case with no bootstrap at all. Review observed
+both outcomes when the first capture store was forced to fault: with the nested
+frame writable the machine reaches the banner as an unexpected synchronous
+exception (`kind=16 esr=0x96000047`), and with the store itself faulting it
+spins with no
+banner. Neither is a guarantee, and no gate exercises either.
+
 Two smaller ones: `DESC_TABLE` and `DESC_PAGE` are both `0b11` but are named
 separately because at levels 0-2 that encoding means *table* and at level 3 it
 means *page*; and the image's `publish`/`withdraw` helpers are separate `extern
@@ -304,13 +466,22 @@ sequence is the compiled sequence the disassembly check reads.
 | --- | --- |
 | Check | `bash crates/frame-pool/check.sh` |
 | Host tests | 25, including the A/B discriminator witness, the quarantined-frame refusals and the full-page scrub |
-| Image check | exactly four PT_LOADs (count, no duplicate address), symbols, NOBITS tables, marker, leaf instruction texts and encodings, no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction |
-| Boot evidence | one pinned boot, the exact lines above, clean PSCI off |
-| Trusted | the assembly text and its Rust ABI interaction, the `unsafe` table/leaf/register accesses in `image.rs`, the linker script and build flags, the host model's rules, and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation and the PL011 |
-| Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`) |
+| Image check | the enforced SHA-256 of the reviewed artefact, checked before boot; exactly four PT_LOADs (count, no duplicate address), symbols including the record and probe symbols, NOBITS tables and record, marker, leaf instruction texts and encodings, all sixteen vector slots and their bodies, the 75-instruction linked handler sequence, no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction |
+| Object audit | `crates/frame-pool/handler_check.py --mutations`: the scratch `vectors.s` `ET_REL` object, its sections, symbols, relocations and exact 77-instruction handler sequence, plus 12 planted source mutations, each rejected for the stated reason. Twelve edits do not reach every branch: a check no listed mutation exercises is defensive, not demonstrated |
+| Boot evidence | one pinned boot, exactly the seventeen complete lines above once each (fifteen A/B, then two negative-phase carrying the observed `elr=`/`spsr=`), clean PSCI off |
+| Trusted | the assembly text and its Rust ABI interaction, the recoverable handler and its pinned record, the `unsafe` table/leaf/register accesses in `image.rs`, the linker script and build flags, the host model's rules, and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation and the PL011 |
+| Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated |
 
 Negative evidence, owner-produced and not part of `check.sh`; each row is a
-patched copy of this image or its source, run once against the same runner:
+patched copy of this image or its source, run once against the same runner.
+
+**Provenance:** every row below predates the enforced image digest. Rows that
+fail inside `check_image` - the image-patched ones - still reproduce, because
+that check runs before the digest comparison. The three source-change rows and
+the accepted literal-pool row cannot be reproduced through `run_once` any
+more: they need a different image to boot, and the digest comparison now
+refuses one before QEMU starts. Read them as history of the pre-pin runner,
+not as rows any command today will produce.
 
 | Mutation | Result |
 | --- | --- |
@@ -330,6 +501,18 @@ patched copy of this image or its source, run once against the same runner:
 | `ld64b` (`f83fd020`, `f83fd040`), `st64b` (`f83f9020`, `f83f9040`), `st64bv` (`f822b020`, `f824b040`) or `st64bv0` (`f822a020`, `f824a040`) planted in the RX padding | rejected: image check (atomic scan); all four FEAT_LS64 forms were accepted before the scan was widened, in both register variants |
 | `e_phnum` bumped to 5 with `phdr[0]` duplicated | rejected: image check (count, duplicate address) |
 | `ldadd x1, x2, [x3]` (`f8210062`) planted in the literal-pool word at `0x4008_0050` | **accepted**: the same word is rejected at `0x4008_219c`, so this row records the known limit of section 6, not a defence |
+
+`crates/frame-pool/handler_check.py --mutations` is run by `check.sh` and is a
+gate, not one of the rows above. It builds `vectors.s` as a scratch `no_std`
+`ET_REL` object, audits sections, symbols, relocations, the sixteen slots and
+the exact 77-instruction handler, and then re-runs the whole audit against
+twelve planted source mutations. All twelve are rejected for the stated
+reason: an extra instruction that shifts a slot label, the IRQ slot branching
+to the recoverable handler, a GPR clobbered before its slot is saved, the `+4`
+resume offset dropped, a duplicate record store over `ELR_EL1`, a shrunken
+record, the ESR constant changed to `0x9400_0007`, the FAR constant changed to
+`0x4000_0000`, the load changed to `ldrb`, a frame of the wrong size, `eret`
+replaced by `ret`, and the record base moved to `x2`.
 
 These are evidence about this runner and this build. They do not prove the
 translation regime, the model, or silicon.

@@ -76,9 +76,23 @@ SECTIONS
         *(COMMON)
         . = ALIGN(8);
         __bss_end = .;
-        /* Pad so the boot stack starts at its contract address. */
-        . = 0x0000000040094000;
     } :m2bf_rw
+
+    /*
+     * The pinned exception record. One 0x120-byte NOBITS object at a fixed
+     * address below the stack; the recoverable current-EL synchronous handler
+     * reaches it with adrp/add, and the scenario reads the captured specials
+     * back from it after the eret. It is placed by moving the location counter
+     * before the output section for the same reason the tables are, and the
+     * size assert keeps it from growing into the stack.
+     */
+    . = 0x0000000040093000;
+    .m2bf_record (NOLOAD) : {
+        __m2bf_record = .;
+        KEEP(*(.m2bf.record))
+        __m2bf_record_end = .;
+    } :m2bf_rw
+    . = 0x0000000040094000;
 
     .m2bf_stack (NOLOAD) : {
         /* Fixed 64 KiB descending boot stack, top == image end. */
@@ -127,7 +141,10 @@ SECTIONS
     ASSERT(__m2bf_ro_used_end <= 0x000000004008c000, "M2b frame: RO overflow")
     ASSERT(__m2bf_data_end <= 0x0000000040094000, "M2b frame: data overflow")
     ASSERT(__bss_start >= 0x000000004008c000, "M2b frame: BSS outside the RW LOAD")
-    ASSERT(__bss_end <= 0x0000000040094000, "M2b frame: BSS overflow")
+    ASSERT(__bss_end <= 0x0000000040093000, "M2b frame: BSS overlaps the exception record")
+    ASSERT(__m2bf_record == 0x0000000040093000, "M2b frame: record at 0x40093000")
+    ASSERT(SIZEOF(.m2bf_record) == 0x120, "M2b frame: record must be 0x120 bytes")
+    ASSERT(__m2bf_record_end <= 0x0000000040094000, "M2b frame: record overlaps the stack")
     ASSERT(__stack_bottom == 0x0000000040094000, "M2b frame: stack bottom")
     ASSERT(__stack_top == 0x00000000400a4000, "M2b frame: stack top")
     ASSERT(__image_end == 0x00000000400a4000, "M2b frame: image end")

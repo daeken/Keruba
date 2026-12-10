@@ -6,9 +6,11 @@
 # Host evidence: the pinned Rust compiler, the host unit tests of the lifecycle
 # core, clippy and rustfmt, a structural probe that the core contains no
 # unchecked memory access or escape hatch, a `no_std` build for the bare-metal
-# target, and finally the composed QEMU probe (`frame_smoke.py`), which builds the
-# opt-in `m2b-frame-probe` image and requires its exact serial lines. Nothing here
-# is a proof: `docs/m2b-frame-pool.md` is the normative text and the inventory row
+# target, a static audit of the vector table and the one recoverable handler
+# (`handler_check.py`, which also rebuilds twelve broken sources), and finally
+# the composed QEMU probe (`frame_smoke.py`), which builds the opt-in
+# `m2b-frame-probe` image and requires its exact serial lines. Nothing here is a
+# proof: `docs/m2b-frame-pool.md` is the normative text and the inventory row
 # stays `specified_unverified`.
 set -euo pipefail
 
@@ -124,6 +126,32 @@ if grep -nE '(^|[^\[])\bunsafe\s*(\{|fn\b|impl\b|extern\b)' \
     echo "only kernel/m2b-frame-probe/src/image.rs may contain unsafe code" >&2
     exit 1
 fi
+
+printf '== vector and handler audit\n'
+# The same compiler choice as every other gate: `scripts/rust_tools.py` resolves
+# the LLVM tools beside the compiler cargo would run and refuses a compiler
+# wrapper, so the object under audit and the tools that read it belong together.
+tool_paths="$(python3 - <<'EOF' || exit 3
+import sys
+sys.path.insert(0, "scripts")
+import rust_tools
+
+for name in ("llvm-readobj", "llvm-objdump"):
+    path, problem = rust_tools.llvm_tool(name)
+    if problem is not None:
+        print(problem, file=sys.stderr)
+        sys.exit(1)
+    print(path)
+EOF
+)" || { echo "frame-pool: environment problem: cannot resolve the pinned LLVM tools" >&2
+       exit 3; }
+readobj="$(printf '%s\n' "$tool_paths" | sed -n 1p)"
+objdump="$(printf '%s\n' "$tool_paths" | sed -n 2p)"
+if [ -z "$readobj" ] || [ -z "$objdump" ]; then
+    echo "frame-pool: environment problem: the pinned toolchain has no llvm-readobj or llvm-objdump" >&2
+    exit 3
+fi
+python3 "$here/handler_check.py" --mutations --readobj "$readobj" --objdump "$objdump"
 
 printf '== composed QEMU probe\n'
 python3 "$here/frame_smoke.py" "$@"
