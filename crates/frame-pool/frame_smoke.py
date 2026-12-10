@@ -18,11 +18,12 @@ then A is scrubbed over all 4096 bytes and reallocated with a fresh incarnation
 and lease, and a fresh read sees zeroes.
 
 After that, the negative phase withdraws the final read-only mapping through the
-same reviewed sequence, clears the pinned record, reads the withdrawn window VA
-through the pinned one-instruction loader, and requires the recoverable
-current-EL synchronous vector to record exactly ESR 0x9600_0007 and FAR
-0x5000_0000 and to resume at ELR_EL1 + 4. The two lines it prints are section
-6's; the fifteen A/B lines keep their historical position as an exact prefix.
+same reviewed sequence, clears four special slots of the pinned record, reads
+the withdrawn window VA through the pinned two-instruction loader, and requires
+the recoverable current-EL synchronous vector to record exactly ESR 0x9600_0007,
+FAR 0x5000_0000, the ELR of the pinned fault site and an EL1h SPSR, and to
+resume at ELR_EL1 + 4. The two lines it prints are section 6's; the fifteen A/B
+lines keep their historical position as an exact prefix.
 
 It does not prove anything about scheduling, multiple windows or spaces, DMA,
 concurrency, cache maintenance beyond the pinned sequences, silicon, or
@@ -54,6 +55,8 @@ Static checks
   ELR_EL1 + 4 fixup, the full GPR restore, one `eret`, and the two-instruction
   fail-stop block. `crates/frame-pool/handler_check.py` audits the same source
   as a standalone `ET_REL` object and rejects twelve mutated sources.
+* The built image's SHA-256 is the reviewed value: a rebuild that moves a byte
+  fails here rather than silently redefining the oracle.
 * The disassembly of `__m2bf_publish_leaf` and `__m2bf_withdraw_leaf` is exactly
   the reviewed instructions, matched on mnemonic, operands and encoding, and the
   whole image contains no atomic RMW from the three enumerated families: the
@@ -71,9 +74,13 @@ against `rust-toolchain.toml`
 (`scripts/x86_smoke.py` is the smoke with the pin guard).
 
 The serial oracle is exact, not a substring match: every complete line must be
-one of the expected lines, in order. On top of that an explicit discriminator
-check rejects A's marker anywhere except A's own fill line and requires B's
-remap line to load B's marker.
+one of the expected lines, in order, and the settled log must be exactly those
+seventeen lines once each with nothing else. While the guest is still writing,
+a torn final line is not counted; after the machine stops, the log is compared
+line for line. The `elr=` field of the last line is built from this image's
+`__m2bf_probe_read` symbol, so it pins the relation, not an address. On top of
+that an explicit discriminator check rejects A's marker anywhere except A's own
+fill line and requires B's remap line to load B's marker.
 
 Build isolation
 ---------------
@@ -191,8 +198,29 @@ EXPECTED_LINES = (
              "words=512 zero=yes",
     PREFIX + "probe complete, outcome=ab",
     PREFIX + "fault access withdrawn va=0x50000000 spsel=1",
-    PREFIX + "fault recovered esr=0x96000007 far=0x50000000",
 )
+
+# The seventeenth line is built by `expected_lines` because its `elr=` field is
+# this image's `__m2bf_probe_read` address, read from the same ELF: the claim is
+# that the recorded ELR is that label, not that the label sits at one fixed
+# address. The full SPSR is pinned, flags included (see the contract's section
+# 6): 0x6000_03c5 is N=0 Z=1 C=1 V=0 plus DAIF masked and EL1h, as observed.
+SPSR_AT_FAULT = 0x6000_03c5
+
+# The reviewed artifact. `run_once` refuses any other digest, so a compiler or
+# code change that moves one byte of the image fails the gate instead of
+# quietly redefining what "the exact lines" mean. Update it only with review.
+EXPECTED_IMAGE_SHA256 = (
+    "70deffeeecd0c3fcb712d56151cbabac3c27058e9d48dd65e2873054cf652666"
+)
+
+
+def expected_lines(probe):
+    """The exact seventeen lines, with the fault ELR taken from this image."""
+    return EXPECTED_LINES + (
+        PREFIX + f"fault recovered esr=0x96000007 far=0x50000000 "
+                 f"elr={probe:#x} spsr={SPSR_AT_FAULT:#x}",
+    )
 A_FILL_LINE = EXPECTED_LINES[6]
 B_REMAP_LINE = EXPECTED_LINES[9]
 
@@ -512,6 +540,11 @@ def handler_errors(blocks, found):
             errors.append(f"handler instruction {index} is {actual[index][1]!r}, not {text!r}")
     addresses = [addr for addr, _encoding, mnemonic, _operands in block if mnemonic != "nop"]
     if len(addresses) != len(actual):
+        # The target checks below address instructions by index, so a divergence
+        # must fail loudly, not quietly disable them.
+        errors.append(f"the handler block has {len(addresses)} addresses for "
+                      f"{len(actual)} non-nop instructions; the branch-target "
+                      f"checks cannot be indexed")
         addresses = None
 
     # The linker-decided instructions: the record base, the pinned fault site,
@@ -519,6 +552,11 @@ def handler_errors(blocks, found):
     # final two-instruction block.
     record = found.get("__m2bf_exception_record")
     probe = found.get("__m2bf_probe_read")
+    for label, index in (("adr_record", special["adr_record"]),
+                         ("adr_probe", special["adr_probe"])):
+        if index >= len(actual):
+            errors.append(f"the pinned {label} index {index} is outside the "
+                          f"{len(actual)}-instruction handler")
     if record is not None and special["adr_record"] < len(actual):
         match = TARGET_AT.search(actual[special["adr_record"]][1])
         if (not match or int(match.group(1), 16) != RECORD_ADDR
@@ -564,12 +602,17 @@ def handler_errors(blocks, found):
 
 
 def check_image(path):
-    """Static ELF, layout, provenance and disassembly checks for the image."""
+    """Static ELF, layout, provenance and disassembly checks for the image.
+
+    Returns `(errors, symbols)`: the symbol map is the one the checks resolved,
+    so the caller builds the fault-ELR oracle from the same read.
+    """
+    found = {}
     errors = list(smoke.verify_elf(path))
     with open(path, "rb") as handle:
         image = handle.read()
     if errors:
-        return errors
+        return errors, found
 
     # --- Provenance. -------------------------------------------------------
     if PROBE_MARKER not in image:
@@ -651,7 +694,7 @@ def check_image(path):
     except rust_tools.ToolProblem as problem:
         errors.append(f"{path}: cannot read symbols using the compiler's LLVM "
                       f"tools: {problem}")
-        return errors
+        return errors, found
     for name in duplicates:
         errors.append(f"{path}: symbol {name!r} is defined more than once")
 
@@ -686,7 +729,7 @@ def check_image(path):
     except rust_tools.ToolProblem as problem:
         errors.append(f"{path}: cannot disassemble using the compiler's LLVM "
                       f"tools: {problem}")
-        return errors
+        return errors, found
     exclusive = [line.strip() for line in disassembly.splitlines()
                  if EXCLUSIVE_RE.search(line)]
     if exclusive:
@@ -709,7 +752,7 @@ def check_image(path):
                   for problem in vector_slot_errors(blocks, found))
     errors.extend(f"{path}: {problem}"
                   for problem in handler_errors(blocks, found))
-    return errors
+    return errors, found
 
 
 # --- Serial oracle ---------------------------------------------------------
@@ -758,23 +801,46 @@ def discriminator_errors(lines):
     return errors
 
 
-def wait_for_scenario(process, log_path, timeout_s):
+def settled_lines(path):
+    """Complete lines in the serial log; a trailing partial write is dropped."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    # `split` on the terminator: the last element is either the empty string
+    # after the final newline or a line the guest has not finished writing yet.
+    # Neither is a complete line, so drop exactly that element.
+    return [part.decode("utf-8", "replace") for part in data.split(b"\n")[:-1]]
+
+
+def serial_sequence_errors(lines, expected):
+    """The settled log must be exactly `expected`, once each, nothing else."""
+    if lines == list(expected):
+        return []
+    if len(lines) != len(expected):
+        return [f"the settled serial log has {len(lines)} complete lines, not "
+                f"the exact {len(expected)}"]
+    for index, (line, want) in enumerate(zip(lines, expected)):
+        if line != want:
+            return [f"settled serial line {index + 1} is {line!r}, not {want!r}"]
+    return [f"the settled serial log is not the expected sequence"]
+
+
+def wait_for_scenario(process, log_path, timeout_s, expected):
     """Poll until the ordered lines appear, a forbidden line does, or timeout."""
     deadline = time.monotonic() + timeout_s
     while True:
         lines = smoke.read_lines(log_path)
-        bad = forbidden(lines, EXPECTED_LINES)
+        bad = forbidden(lines, expected)
         if bad:
             return "forbidden", lines, bad
-        if ordered_complete(lines, EXPECTED_LINES):
+        if ordered_complete(lines, expected):
             return "ok", lines, []
         exit_code = process.poll()
         if exit_code is not None:
             lines = smoke.read_lines(log_path)
-            bad = forbidden(lines, EXPECTED_LINES)
+            bad = forbidden(lines, expected)
             if bad:
                 return "forbidden", lines, bad
-            if ordered_complete(lines, EXPECTED_LINES):
+            if ordered_complete(lines, expected):
                 return "ok", lines, []
             return f"exited ({exit_code})", lines, []
         remaining = deadline - time.monotonic()
@@ -783,14 +849,14 @@ def wait_for_scenario(process, log_path, timeout_s):
         time.sleep(min(0.02, remaining))
 
 
-def settle(process, log_path, seconds):
+def settle(process, log_path, seconds, expected):
     """Require clean guest stop and inspect the final log before cleanup."""
     try:
         exit_code = process.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
         return "did not stop after the expected lines", smoke.read_lines(log_path), []
     lines = smoke.read_lines(log_path)
-    bad = forbidden(lines, EXPECTED_LINES)
+    bad = forbidden(lines, expected)
     if bad:
         return "forbidden", lines, bad
     return ("ok" if exit_code == 0 else f"exited ({exit_code})"), lines, []
@@ -875,12 +941,25 @@ def run_once(qemu, args):
     if not os.path.exists(elf):
         print(f"m2b-frame-smoke: missing image {elf}", file=sys.stderr)
         return EXIT_FAIL
-    errors = check_image(elf)
+    errors, found = check_image(elf)
     if errors:
         for error in errors:
             print(f"m2b-frame-smoke: image check: {error}", file=sys.stderr)
         return EXIT_FAIL
+    probe = found.get("__m2bf_probe_read")
+    if probe is None:
+        print("m2b-frame-smoke: image check: no __m2bf_probe_read symbol",
+              file=sys.stderr)
+        return EXIT_FAIL
+    expected = expected_lines(probe)
+    digest = smoke.sha256(elf)
+    if digest != EXPECTED_IMAGE_SHA256:
+        print(f"m2b-frame-smoke: image hash: {elf} is {digest}, not the "
+              f"reviewed {EXPECTED_IMAGE_SHA256}; the oracle pins this exact "
+              f"artifact (see docs/m2b-frame-pool.md section 6)", file=sys.stderr)
+        return EXIT_FAIL
     print("  image: layout, symbols, leaf sequences OK")
+    print(f"  image sha256: {digest} (the reviewed artifact)")
 
     os.makedirs(args.log_dir, exist_ok=True)
     log_path = os.path.join(args.log_dir, "frame.serial.log")
@@ -895,16 +974,22 @@ def run_once(qemu, args):
                                    stdout=subprocess.DEVNULL,
                                    stderr=stderr_file, start_new_session=True)
         try:
-            status, lines, bad = wait_for_scenario(process, log_path, args.timeout)
+            status, lines, bad = wait_for_scenario(process, log_path,
+                                                   args.timeout, expected)
             if status == "ok":
-                status, lines, bad = settle(process, log_path, args.settle)
+                status, lines, bad = settle(process, log_path, args.settle,
+                                            expected)
         finally:
             smoke.terminate(process)
 
     print(f"  serial log: {log_path}")
-    print(f"  image sha256: {smoke.sha256(elf)}")
     print(f"  serial lines: {lines!r}")
     if status == "ok":
+        sequence_errors = serial_sequence_errors(settled_lines(log_path), expected)
+        if sequence_errors:
+            for error in sequence_errors:
+                print(f"m2b-frame-smoke: oracle: {error}", file=sys.stderr)
+            return EXIT_FAIL
         marker_errors = discriminator_errors(lines)
         if marker_errors:
             for error in marker_errors:

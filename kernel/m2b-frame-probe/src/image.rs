@@ -11,7 +11,8 @@
 //!    only managed entry starts invalid. Block 32 of the bank -- the two pool
 //!    pages -- is deliberately invalid, so the pool has no identity or direct
 //!    mapping at any point. Every store is read back before the MMU is enabled.
-//! 3. Installs the sixteen all-terminal vectors, checks every slot offset and
+//! 3. Installs the sixteen-entry vector table (fifteen terminal entries and one
+//!    recoverable current-EL synchronous entry), checks every slot offset and
 //!    reads VBAR_EL1 back.
 //! 4. Enables the regime in the reviewed assembly, reads MAIR/TCR/TTBR0/TTBR1/
 //!    SCTLR back, and re-reads the pool block and the scratch leaf to confirm
@@ -32,17 +33,25 @@
 //!
 //! Fifteen of the sixteen exception vectors are terminal, and so is every
 //! synchronous exception the one recoverable vector refuses. An unexpected
-//! fault (including a scratch access with no valid leaf), a refused ledger
-//! request, a descriptor readback mismatch, a value other than the expected
-//! marker, or a non-zero word after the scrub all reach the panic banner and
-//! PSCI off. The one exception is the current-EL SP_ELx synchronous slot at
-//! `VBAR_EL1 + 0x200`: it captures the interrupted context and records the five
-//! special registers in the pinned `__m2bf_exception_record`, then resumes at
-//! ELR_EL1 + 4 only when ESR_EL1, FAR_EL1 and ELR_EL1 are exactly the one
-//! deliberate fault of the negative phase (a translation-fault read of the
-//! withdrawn window VA at `__m2bf_probe_read`). Any other synchronous exception
-//! is a fail-stop through `m2bf_unexpected`. No vector is a general dispatcher
-//! and nothing here restores a task context.
+//! fault raised by the interrupted context (including a scratch access with no
+//! valid leaf), a refused ledger request, a descriptor readback mismatch, a
+//! value other than the expected marker, or a non-zero word after the scrub all
+//! reach the panic banner and PSCI off. The one exception is the current-EL
+//! SP_ELx synchronous slot at `VBAR_EL1 + 0x200`: it captures the interrupted
+//! context and records the five special registers in the pinned
+//! `__m2bf_exception_record`, then resumes at ELR_EL1 + 4 only when ESR_EL1,
+//! FAR_EL1 and ELR_EL1 are exactly the one deliberate fault of the negative
+//! phase (a translation-fault read of the withdrawn window VA at
+//! `__m2bf_probe_read`). Any other synchronous exception of the interrupted
+//! context is a fail-stop through `m2bf_unexpected`. No vector is a general
+//! dispatcher and nothing here restores a task context.
+//!
+//! That claim has one boundary, stated rather than hidden: a fault raised by the
+//! recoverable vector's own capture stores or frame subtraction is not covered.
+//! Whatever address such a fault is taken from, the nested entry would have to
+//! save a frame somewhere again before any of this code runs, so the image has
+//! no bootstrap for it; the observed result is a recursive entry that never
+//! reaches the banner unless the nested frame can be written.
 //!
 //! # Trust
 //!
@@ -777,7 +786,7 @@ fn probe(uart: &mut Uart, pool: &mut Pool) {
 ///
 /// Withdraw the final read-only mapping through the model and the reviewed
 /// leaf sequence, clear the pinned record, read the withdrawn VA through the
-/// pinned one-instruction loader, and require the recoverable vector to have
+/// pinned two-instruction loader, and require the recoverable vector to have
 /// recorded exactly the expected syndrome and an EL1h SPSR. The read does not
 /// complete: the vector fixes ELR_EL1 to the instruction after the load and
 /// erets, so the call returns with its argument still in x0 and the value is
@@ -800,8 +809,9 @@ fn negative_phase(uart: &mut Uart, pool: &mut Pool) {
 
     let _ = writeln!(
         uart,
-        "M2B FRAME: fault access withdrawn va={:#x} spsel=1",
+        "M2B FRAME: fault access withdrawn va={:#x} spsel={}",
         WINDOW_VA,
+        cpu::sp_sel(),
     );
     uart.sync();
 
@@ -832,9 +842,14 @@ fn negative_phase(uart: &mut Uart, pool: &mut Pool) {
         panic!("M2b frame: captured SPSR mode is {:#x}, not EL1h", spsr & 0xf);
     }
 
+    // The full SPSR is printed, not just the mode: its flags are part of the
+    // observed exception state, and the runner pins the whole value (section 6
+    // of the contract says so). The ELR is the linked address of the pinned
+    // fault site; the runner reads that label from the same image, so the pin is
+    // consistency, not a contractual address.
     let _ = writeln!(
         uart,
-        "M2B FRAME: fault recovered esr={esr:#x} far={far:#x}",
+        "M2B FRAME: fault recovered esr={esr:#x} far={far:#x} elr={elr:#x} spsr={spsr:#x}",
     );
     uart.sync();
 }

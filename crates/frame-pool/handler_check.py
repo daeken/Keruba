@@ -11,8 +11,10 @@
 the pinned toolchain in a scratch `no_std` crate; `--object` audits an object
 that already exists. The audit reads the assembled sections, symbols,
 relocations and instructions - not the source - so the fragment can only pass by
-having the bytes the document describes, and `--mutations` rebuilds deliberately
-broken sources to show every check is load-bearing.
+having the bytes the document describes, and `--mutations` rebuilds twelve
+deliberately broken sources to show the audit refuses each of them for the
+stated reason. Twelve edits cannot reach every branch: a check no listed
+mutation exercises is defensive, not demonstrated.
 
 What the audit fixes, and why
 -----------------------------
@@ -757,8 +759,8 @@ def main(argv):
                     return 1
                 problems = audit(path, args.readobj, args.objdump)
                 if not problems:
-                    print("handler_check: mutation %r was ACCEPTED - the audit is not "
-                          "load-bearing" % name, file=sys.stderr)
+                    print("handler_check: mutation %r was ACCEPTED - the audit does "
+                          "not refuse this broken source" % name, file=sys.stderr)
                     return 1
                 if not any(expectation in sentence for sentence in problems):
                     print("handler_check: mutation %r was rejected, but not for the stated "

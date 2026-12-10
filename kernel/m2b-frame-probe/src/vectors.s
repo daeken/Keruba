@@ -19,11 +19,15 @@
  * branches to `__m2bf_spx_sync_handler`, which captures the interrupted
  * context, records the five special registers in the pinned
  * `__m2bf_exception_record`, and resumes at ELR_EL1 + 4 only when the syndrome
- * is exactly the one deliberate fault of `docs/m2b-frame-pool.md` section 6
- * (a read from the withdrawn window VA, at the pinned `__m2bf_probe_read`
- * instruction). Every other synchronous exception is still a fail-stop: the
- * handler branches to `m2bf_unexpected` after the capture. Nothing here is a
- * general exception dispatcher.
+ * is exactly the one deliberate fault of `docs/m2b-frame-pool.md` section 7
+ * step 7 (a read from the withdrawn window VA, at the pinned
+ * `__m2bf_probe_read` instruction). Every other exception taken on this entry
+ * from the interrupted context is still a fail-stop: the handler branches to
+ * `m2bf_unexpected` after the capture. A fault raised by the handler's own
+ * frame subtraction or capture stores is outside that claim: it re-enters this
+ * vector with nowhere left to save a frame, so it never reaches the banner
+ * unless the nested frame happens to be writable. Nothing here is a general
+ * exception dispatcher.
  *
  * MMU-enable sequence
  * -------------------
