@@ -18,14 +18,12 @@ gaps](#trust-boundaries-and-gaps).
 
 **Status:** each transition contract stated here is proved exactly
 (`--no-cheating`, no `assume`, `admit`, `external_body` or project-local
-axioms), and so are the two executable whole-run witnesses. The increment as a
-whole is graded `conditionally_verified`, because one composition step is not
-proved: the auxiliary `cut_ledger` invariant (see [Open
-obligations](#open-obligations)) is established at the cut and kept by every
-frame that leaves the table alone, but its preservation across an install
-beneath an outstanding cut is argued and tested, not proved, and
-`finalize_preserves_inv` uses it as a hypothesis. The condition is exactly that
-undischarged step; nothing else in the claim depends on an unproved assumption. Instance-id allocation remains the one seam deliberately
+axioms), and so are the two executable whole-run witnesses. So is the
+composition over reachable states: the inductive invariant holds at the checked
+boot state and every enabled frame is proved to preserve it, including the
+auxiliary `cut_ledger` invariant across an install (attenuation or delegation)
+beneath an outstanding cut. The increment is therefore graded `verified` against
+this stated scope. Instance-id allocation remains the one seam deliberately
 *outside* the verified scope: it is plain host Rust that never appears inside the
 `verus!` block, no verified statement refers to it, and no proof obligation is
 discharged by assuming anything about it. The trusted provider evidence,
@@ -297,8 +295,8 @@ cut; a second, disjoint effect can occupy the retained slot while a cut is
 outstanding; a second admissible cut against an occupied record is `Busy`; and a
 revoker naming an already fenced local target gets `Stale` before `Busy`. An
 install beneath an outstanding cut can still succeed outside the fenced lineage
-(this is tested directly); nothing normal admission does is blocked by an
-outstanding record.
+(proved by `install_keeps_cut_ledger` and tested directly); nothing normal
+admission does is blocked by an outstanding record.
 
 ### Specification choices made by the implementation
 
@@ -346,7 +344,7 @@ source:
 Verus release and commit from `verification/toolchain.lock.json` (no fallback):
 
 1. `verus --no-cheating --crate-type=lib crates/authority/src/lib.rs`. Current
-   result: **198 verified, 0 errors** inside the `verus!` block. The verified
+   result: **210 verified, 0 errors** inside the `verus!` block. The verified
    source contains no `assume`, `admit`, `external_body` or `unsafe`.
 2. The same source compiled as host tests, then executed: **24 tests pass**.
 3. Thirteen negative compile probes with their expected codes, plus a positive
@@ -398,15 +396,44 @@ Revoke-increment postconditions:
 - `Provider::capture_from` captures exactly the retained key;
   `Provider::end` yields a sealed event for exactly the captured key, at most
   once, and `None` exactly when nothing was captured.
-- Invariant `inv`: exact fixed geometry, link/parent well-formedness, live
-  ancestor chains rooted at the checked bootstrap root, distinct serials, the
-  root placed, and `ledger_wf`. It holds at boot (`inv_at_boot`) and is proved
-  preserved by every enabled frame: `install_preserves_inv` (with the exec
-  wrapper `exec_install_preserves_inv`), `retain_preserves_inv`,
-  `unchanged_preserves_inv`, `done_preserves_inv`, `revoke_preserves_inv` (which
-  also yields `cut_ledger(new)`) and `finalize_preserves_inv` (which takes
-  `cut_ledger(old)`), with the helper lemmas `reach_*`, `cut_*`, `clear_*`,
-  `revoke_*`, `child_in_lineage` and `retained_in_cut`.
+- Invariant `inv`: the frame-preserved core `inv_core` -- exact fixed geometry,
+  link/parent well-formedness, live ancestor chains rooted at the checked
+  bootstrap root, distinct serials, the root placed, and `ledger_wf` -- conjoined
+  with `cut_ledger`, the exactness of an outstanding cut's affected set. It holds
+  at boot (`inv_at_boot`) and is proved preserved by every enabled frame:
+  `install_preserves_inv` (with the exec wrapper `exec_install_preserves_inv`),
+  `retain_preserves_inv`, `unchanged_preserves_inv`, `done_preserves_inv`,
+  `revoke_preserves_inv` and `finalize_preserves_inv`, with the helper lemmas
+  `reach_*`, `cut_*`, `clear_*`, `revoke_*`, `child_in_lineage`,
+  `retained_in_cut`, `install_keeps_cut_ledger` and `done_keeps_cut_ledger`.
+  The split is what discharges the install frame: the resolution helpers
+  `resolved_grant_placed`, `resolved_key_is_exact` and `grant_key_resolves` take
+  `inv_core` alone, so the new state's keys can be resolved before that state is
+  known to keep the cut; `live_ancestors_live` (also `inv_core` only) shows the
+  new child cannot descend from the fenced target, and `reach_install_agree`
+  shows every other grant keeps its lineage answer because the installed index
+  held nothing and the only key naming it is the new child's own, above every
+  pre-existing serial.
+- The invariant's conjuncts are each stated exactly and each is a real check,
+  not a shorthand: `manifest_valid` on the checked compiled-in manifest and the
+  exact per-domain base and capacity; `service_bounded`, pinning every grant in
+  the service domain to the manifest's one preauthorized delegation (its
+  destination local, rights and scope within the permit, parent in the permit's
+  source domain); `placed_wf`, the exact grant at its own holder-local index;
+  `reserved_wf` as a biconditional (the bootstrap reservation at exactly its one
+  index and nothing else ever reserved, with `unchanged_keeps_inventory`,
+  `cut_keeps_inventory` and `clear_keeps_inventory` carrying the manifest and
+  the service bound across each table write); `link_wf` and `live_wf`, the
+  permanent parent link and the live ancestor chain rooted at the checked
+  bootstrap root; `serials_distinct`; `root_placed`, which now also says what an
+  absent root slot means (no grant anywhere, no retained key and no record --
+  exactly a completed whole-root cut, refuted by `live_has_root` on any live
+  child); `ledger_wf`, whose `fenced_matches` is a biconditional and whose
+  `affected_wf` pins each affected key to the physical grant's exact key at its
+  own index and `retained_key_wf` (`effect_key_wf`) requires the retained key's
+  grant to hold the recorded object incarnation, still carry `may_use` and admit
+  the recorded effect scope. `revoke_frame` gives that a live record names a
+  placed target, which is what refutes a vacant root while a record exists.
 - `revoke_witness_blocked_then_ready` and
   `revoke_witness_cancel_and_cut_before_retain` are proved `true` as executable
   functions over the real transitions. The first builds `R -> P -> S` and
@@ -459,15 +486,15 @@ proof, and only for this source under the named toolchain trust.
 
 | Field | Value |
 | --- | --- |
-| Status | `conditionally_verified` for the increment as a whole, with the one exact obligation attached: the `cut_ledger` install frame below. Each transition contract and witness in this document is proved exactly and unconditionally ([verification.md](verification.md)) |
+| Status | `verified` for the increment as a whole. Each transition contract, witness and invariant frame in this document is proved exactly and unconditionally ([verification.md](verification.md)); the gaps in [Trust boundaries and gaps](#trust-boundaries-and-gaps) are named trusted assumptions or out-of-scope work, not conditions on these proofs |
 | Scope | `crates/authority/src/lib.rs`, the executable contract stated above |
 | Assumptions | `TOOL-VERUS`; the trusted composition root and fixed entries; fixed manifest; the named fixture provider's evidence and dispatcher custody. Instance-id allocation is outside the verified scope and is not an assumption of any proof |
 | Not claimed | the rest of the M2a proof gate, C6 reuse, M2b/M3, kernel linkage, hardware, Linux ABI |
 
 The transition contract above is `verified`: no project-local axioms and no
-unpaid external contracts for the checks and frames it states. It is not the
-full M2a gate, because that gate requires kernel caller binding, a general
-forest, and the parts listed as open below.
+unpaid external contracts for the checks, frames and invariant preservation it
+states. It is not the full M2a gate, because that gate requires kernel caller
+binding, a general forest, and the parts listed as open below.
 
 Instance identity is split at a named seam, and the split is honest about which
 side is proved:
@@ -496,22 +523,12 @@ fixed-role wrapper routing -- is reviewed and tested, not proved.
 
 ### Open obligations
 
-- **`cut_ledger` across an install beneath an outstanding cut.** The auxiliary
-  invariant `cut_ledger` says the record's affected set is always the target's
-  current lineage snapshot. `revoke_preserves_inv` establishes it at the cut,
-  and `cut_ledger_kept` preserves it across every frame that leaves the table
-  alone (`poll`, a delivery that leaves the record's identity alone, rejections,
-  retention). An install (attenuation or delegation) beneath an outstanding cut
-  is only *argued*: a new child needs a live parent, liveness implies an
-  unfenced ancestor chain, no fenced grant is in the affected set, so the new
-  child cannot be a descendant of the target and cannot appear in the snapshot.
-  That argument is inspected and covered by
-  `install_beneath_an_outstanding_cut_keeps_the_cut_exact`, but it is not a
-  theorem, and `finalize_preserves_inv` therefore takes `cut_ledger(old)` as a
-  hypothesis. This is the one proof obligation of the increment left open;
-  closing it needs a `cut_ledger` lemma for the install frame (or `live_wf`
-  strengthened to state "no fenced grant has a live descendant" for the new
-  child's parent), not a weaker finalize contract.
+The increment's one former proof obligation -- `cut_ledger` across an install
+beneath an outstanding cut -- is closed by `install_keeps_cut_ledger`, so
+`finalize_preserves_inv` no longer takes `cut_ledger(old)` as a hypothesis and
+no invariant frame of an enabled transition is unpaid. What remains open is not
+a condition on the proved transition contracts:
+
 - **Exact error variants.** Each transition proves success iff its named
   admissibility predicate. The `Error` returned on failure is body-inspected and
   tested, not proved to be the specific variant named in this document.
@@ -534,7 +551,7 @@ fixed-role wrapper routing -- is reviewed and tested, not proved.
 | Admissible success and defined denial | Each core transition proves `Ok` iff its named admissibility predicate. Exact rejection variants are only inspected and tested. |
 | Root provenance | Public host bootstrap installs one root in a new synthetic core via `BootstrapToken::consume` and the fixed checked manifest. No runtime request mints a root in an existing core, and `root_handle()` never recreates a retired one. |
 | Attenuation | Covered: `child_installed` gives bounded rights/scope, same object, parent link, fresh serial, one-slot write frame |
-| Admission versus revoke | Covered for this fixture: exact success frames for `Retain` and `BeginRevoke`, the inductive live-ancestor and ledger invariants, the admitted-dependent-before-cut and no-live-from-fenced result, and the two executable witnesses. An install beneath an outstanding cut keeps `cut_ledger` only by the argument above. |
+| Admission versus revoke | Covered for this fixture: exact success frames for `Retain` and `BeginRevoke`, the inductive live-ancestor and ledger invariants, the admitted-dependent-before-cut and no-live-from-fenced result, the two executable witnesses, and `install_keeps_cut_ledger`, which proves an install beneath an outstanding cut keeps the cut exact, so the invariant holds over every reachable state |
 | Stale identities | Covered: instance id, boot id, domain incarnation, slot serial, object incarnation, grant holder, fence state, cut revision, and ticket observer are rechecked on every use |
 | Retirement and replay | Covered: one record and one retained slot with exact dependency accounting; `deliver_done` accepts only the current key; `Poll` and `finalize` are exact and read-only or state-exact; `Completed` removes exactly the affected set and resets no counter; old and duplicate tickets are `Stale` |
 | Trusted caller binding and bootstrap ingress | Named: `AuthCtx` is constructed only by the fixed `root`/`service` entries; the trusted composition root holds `&mut Dispatcher`; the one-time token is per core instance; instance ids are allocated outside the verified scope (uniqueness not proved, and not needed by any proof); the fixture provider and the private driver entries are trusted glue |
@@ -558,13 +575,15 @@ fixed-role wrapper routing -- is reviewed and tested, not proved.
 `specified_unverified` (the contract document) and has no claim for the
 executable increment yet. The proposed claim, to be recorded with independent
 review, is
-`M2A-HOST-REVOKE` (`conditionally_verified`, check
+`M2A-HOST-REVOKE` (`verified`, check
 `bash scripts/authority-verify.sh`, scope `crates/authority/src/lib.rs: bounded
 host cut, synthetic retained effect and exact retirement, not linked into the
-kernel`, depending on `TOOL-VERUS`), attaching the `cut_ledger` install-frame
-obligation above and no other condition. Each transition contract is proved
-unconditionally; the grade reflects composition over reachable states only. No
-inventory file is edited by this increment.
+kernel`, depending on `TOOL-VERUS`), with no attached condition. Each transition
+contract, both witnesses and the invariant's preservation over reachable states
+-- including an install beneath an outstanding cut -- are proved
+unconditionally for that scope; the trust boundaries above and the unproved
+items in this section are outside it, not conditions on it. No inventory file is
+edited by this increment.
 
 ## Trust boundaries and gaps
 
@@ -635,8 +654,8 @@ process-wide host allocator is not used in the image at all, with separately
 reviewed linkage and caller binding, and record in
 `verification/inventory.json` that the host allocator stays outside the verified
 scope. Then close the open obligations that make the composition narrower than
-C3: the `cut_ledger` install frame, a refinement proof for the public wrappers,
-and only then additional domains, objects, an untrusted manifest source and
+C3: a refinement proof for the public wrappers, and only then additional
+domains, objects, an untrusted manifest source and
 more than one record or retained effect. C6 frame reuse, M2b and any hardware
 path come after that.
 
