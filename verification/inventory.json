@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "claims": [
+    {
+      "id": "VERIFY-BYTE-END",
+      "scope": "verification/checked_byte_end.rs: checked_byte_end (standalone, not linked into the kernel)",
+      "status": "verified",
+      "claim": "A nonempty range is accepted exactly when its exclusive end fits in u64; acceptance returns that end without wraparound.",
+      "check": "python3 verification/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    }
+  ],
+  "proof_obligations": [],
+  "trusted_code": [],
+  "external_specifications": [],
+  "axioms": [],
+  "hardware_assumptions": [],
+  "verifier_limitations": [
+    {
+      "id": "TOOL-VERUS",
+      "scope": "All current Verus claims",
+      "detail": "Verus, its Rust frontend, vstd and the bundled solver are trusted for soundness. A successful source proof does not validate compiler lowering, linker output, or the machine."
+    }
+  ]
+}

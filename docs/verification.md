@@ -1,0 +1,66 @@
+# Verification workflow
+
+**Specify before implementing; defer proofs, not provability.** Give each new
+interface an abstract state and document legal inputs, success and failure
+transitions, concurrency and progress guarantees, and authority/lifetime effects.
+A `Result` type, a successful Verus run, or a host test isn't a substitute for
+those contracts.
+
+## Running the first proof
+
+Install Rust through rustup. The root `rust-toolchain.toml` selects the compiler
+and bare-metal target used for the kernel. For the verifier, also install the host
+components required by the pinned Verus distribution:
+
+```sh
+rustup component add --toolchain 1.100.1 rustc-dev llvm-tools
+```
+
+Download the appropriate ZIP from [Verus release 0.2026.12.06.d8ac11a](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.06.d8ac11a).
+Match its SHA-256 (`shasum -a 256 <archive>` or `sha256sum <archive>`) against
+[`verification/toolchain.lock.json`](../verification/toolchain.lock.json) before
+extracting. Keep the bundled solver and libraries together with the executable;
+put that directory on `PATH` or set `VERUS` to its `verus` executable:
+
+```sh
+VERUS=/absolute/path/to/verus python3 verification/verify.py
+```
+
+This checks `checked_byte_end`, an executable helper for checked half-open byte
+range arithmetic. Its contract characterizes success **and** rejection for all
+inputs, and guarantees the exact end on success. It is a standalone toolchain
+and proof baseline, **not linked into the kernel**. Neither a range fit check
+nor a boot smoke test proves memory ownership, isolation, or hardware behavior.
+
+## Evidence and trust
+
+[`verification/inventory.json`](../verification/inventory.json) tracks scope,
+proof obligations, trusted code, external specifications, axioms, hardware
+assumptions, and tool limitations. Update it with the change that introduces a
+boundary or discharges an obligation. A status applies only to the stated scope:
+
+- `verified`: the stated executable contract is proved, with normal toolchain
+  trust, no project-local assumptions for that claim, and `--no-cheating`.
+- `conditionally_verified`: a proof uses additional named external contracts or
+  assumptions. Attach the exact obligations the proof has not discharged.
+- `specified_unverified`: a contract exists, but the implementation has not been
+  proved to satisfy it. Testing does not change this status.
+- `unspecified`: no authoritative contract yet; not a verification claim.
+  Name the gap and keep it out of any security or correctness claim.
+
+Verify components against dependencies' public contracts. Composition proofs
+must show that linked implementations establish those contracts, including the
+call-site assumptions on ordering, authority, and lifetime. The monolithic
+privileged image is not a hardware sandbox between Rust crates. Track unsafe
+Rust, assembly, external specs, and hardware behavior as trust boundaries until
+appropriate evidence narrows them. Pinning the tools makes the check repeatable;
+it does not prove Rust lowering, linkage, Verus, the solver, or the machine.
+
+Handle contract changes separately from proof fixes: surface any edits to
+preconditions, postconditions, observable behavior, external specifications, or
+assumptions, explain why, and coordinate with the contract owner and affected
+consumers. Ask reviewers to try to satisfy a spec with the wrong implementation
+(e.g. unconditional rejection), find uninhabitable preconditions, or exhibit a
+missing failure or concurrent transition. Use `--no-cheating` wherever a
+fully verified claim is made; do not paper over unfinished work with `assume`,
+`admit`, `external_body`, or a vacuous specification.
