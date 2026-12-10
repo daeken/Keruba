@@ -214,7 +214,8 @@ def audit(elf, readobj, objdump):
     if allocated != [".text"]:
         problems.append("allocated sections are %r, not exactly ['.text']" % (allocated,))
     sizes = {".text": 4 * len(expected),
-             ".rela.text": 24 * len(EXPECTED_RELOCATIONS)}
+             ".rela.text": 24 * len(EXPECTED_RELOCATIONS),
+             ".note.GNU-stack": 0}
     for section in sections:
         name = section["Name"]["Name"]
         if name in sizes and section["Size"] != sizes[name]:
@@ -229,6 +230,14 @@ def audit(elf, readobj, objdump):
         problems.append("undefined symbols are %r, not exactly ['%s']"
                         % (undefined, CONTINUATION))
 
+    # Symbols are matched by name, so a duplicate name could shadow the entry or
+    # the park with a later table entry; the assembler never emits one.
+    names = [s["Name"]["Name"] for s in symbols
+             if s["Name"]["Name"] and s["Section"]["Name"] != "Undefined"]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        problems.append("defined symbol names are not unique: %r" % (duplicates,))
+
     entry = defined.get(ENTRY)
     if entry is None:
         problems.append("%s is not defined here" % ENTRY)
@@ -236,6 +245,11 @@ def audit(elf, readobj, objdump):
         if (entry["Binding"]["Name"], entry["Type"]["Name"]) != ("Global", "Function"):
             problems.append("%s is %s/%s, not a global function"
                             % (ENTRY, entry["Binding"]["Name"], entry["Type"]["Name"]))
+        # The name has to point at the fragment's own bytes, not merely at a
+        # value that happens to be 0 in some other section.
+        if entry["Section"]["Name"] != ".text":
+            problems.append("%s is defined in %s, not in .text"
+                            % (ENTRY, entry["Section"]["Name"]))
         if entry["Value"] != 0:
             problems.append("%s starts at 0x%x, not at the start of .text"
                             % (ENTRY, entry["Value"]))
@@ -248,6 +262,12 @@ def audit(elf, readobj, objdump):
     else:
         if park["Binding"]["Name"] != "Local":
             problems.append("%s is %s, not local" % (PARK, park["Binding"]["Name"]))
+        if park["Section"]["Name"] != ".text":
+            problems.append("%s is defined in %s, not in .text"
+                            % (PARK, park["Section"]["Name"]))
+        if park["Value"] != 4 * (len(expected) - 1):
+            problems.append("%s sits at 0x%x, not at the park word 0x%x"
+                            % (PARK, park["Value"], 4 * (len(expected) - 1)))
         if park["Size"] != 4:
             problems.append("%s is %d bytes, not one instruction" % (PARK, park["Size"]))
 
@@ -514,6 +534,26 @@ MUTATIONS = [
       "    .section .extra, \"MS\", %progbits, 1\n"
       "    .byte 0x00\n"),
      "the section table is"),
+    # The exported name has to be the fragment's own bytes: a symbol that keeps
+    # the section table, the sequence and the relocations intact but points at
+    # some other section would link to something this gate never audited.
+    ("the entry exported from another section",
+     [("    .globl KerubaEl0SyncCapture\n"
+       "    .type KerubaEl0SyncCapture, %function\n"
+       "KerubaEl0SyncCapture:",
+       "    .globl KerubaEl0SyncCaptureFragment\n"
+       "    .type KerubaEl0SyncCaptureFragment, %function\n"
+       "KerubaEl0SyncCaptureFragment:"),
+      ("    .size KerubaEl0SyncCapturePark, .-KerubaEl0SyncCapturePark\n",
+       "    .size KerubaEl0SyncCapturePark, .-KerubaEl0SyncCapturePark\n"
+       "    .pushsection .comment, \"MS\", %progbits, 1\n"
+       "    .globl KerubaEl0SyncCapture\n"
+       "    .type KerubaEl0SyncCapture, %function\n"
+       "KerubaEl0SyncCapture:\n"
+       "    .fill 128, 1, 0\n"
+       "    .size KerubaEl0SyncCapture, 128\n"
+       "    .popsection\n")],
+     "is defined in .comment, not in .text"),
 ]
 
 
@@ -566,11 +606,19 @@ def main(argv):
                 probe = parent
             source = open(os.path.join(args.crate, "src", "capture.S"),
                           encoding="utf-8").read()
-            for index, (name, (old, new), expectation) in enumerate(MUTATIONS):
-                if source.count(old) != 1:
-                    print("capture_check: mutation %r matches %d times in src/capture.S"
-                          % (name, source.count(old)), file=sys.stderr)
-                    return 1
+            for index, (name, edits, expectation) in enumerate(MUTATIONS):
+                # A mutation is either one `(old, new)` pair or a list of them
+                # applied in order, for a break that needs two separate places
+                # in the source changed together.
+                if isinstance(edits, tuple):
+                    edits = [edits]
+                text = source
+                for old, new in edits:
+                    if source.count(old) != 1:
+                        print("capture_check: mutation %r matches %d times in src/capture.S"
+                              % (name, source.count(old)), file=sys.stderr)
+                        return 1
+                    text = text.replace(old, new)
                 broken = os.path.join(scratch, "mut%d" % index, "crate")
                 os.makedirs(os.path.join(broken, "src"))
                 shutil.copy(os.path.join(args.crate, "Cargo.toml"), broken)
@@ -580,7 +628,7 @@ def main(argv):
                     shutil.copy(toolchain_pin, os.path.join(broken, "rust-toolchain.toml"))
                 with open(os.path.join(broken, "src", "capture.S"), "w",
                           encoding="utf-8") as handle:
-                    handle.write(source.replace(old, new))
+                    handle.write(text)
                 try:
                     path = build(broken, os.path.join(scratch, "mut%d" % index), env)
                 except SystemExit as failure:

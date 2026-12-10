@@ -75,9 +75,14 @@ import rust_tools
 
 pin = sys.argv[1]
 exe, source = rust_tools.rustc_program()
-version, problem = rust_tools.compiler_version()
-if problem is not None:
-    print(problem, file=sys.stderr)
+# `compiler_version` returns `(line, attribution)`: the second value names the
+# variable that chose the compiler (None when the choice was plain `rustc` on
+# PATH). It is not an error report - reading it as one made this check exit 3
+# for every override, including the pinned binary itself.
+version, attribution = rust_tools.compiler_version()
+if not version.startswith("rustc "):
+    print("cannot read the compiler version: %s (chosen by %s)"
+          % (version, source), file=sys.stderr)
     sys.exit(3)
 if not version.startswith("rustc %s " % pin):
     print("the compiler is %r, not the pinned %s (chosen by %s)"

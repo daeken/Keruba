@@ -104,10 +104,13 @@ fragment with the pinned toolchain, and audits the object - not the source:
   neither can carry bytes into an image, and the gate pins that they are there
   rather than their contents;
 - allocated sections are exactly `['.text']`; `.text` is 33 instructions (132
-  bytes) and `.rela.text` is three entries (72 bytes);
-- the exported entry is a global function at offset 0 of the documented size;
-  the park is local and one instruction; the defined global symbols are exactly
-  the entry, and no other function symbol is defined;
+  bytes), `.rela.text` is three entries (72 bytes) and `.note.GNU-stack` is
+  empty;
+- the exported entry is a global function defined in `.text` at offset 0 of the
+  documented size, the park is a local function defined in `.text` at the park
+  word and one instruction long, the defined global symbols are exactly the
+  entry, and no other function symbol is defined. Every defined symbol name is
+  unique, so a later table entry cannot shadow the one the audit read;
 - symbols: exactly one undefined symbol, the continuation;
 - relocations: all three are in `.rela.text`, and each is bound to its offset,
   its type, its symbol and the instruction that must be at that offset - the
@@ -128,19 +131,23 @@ fragment with the pinned toolchain, and audits the object - not the source:
 - the live LR is reassigned before the branch, and the branch is followed
   immediately by the one-instruction park, with nothing after it.
 
-`check.sh` also asserts the compiler it resolved really is the pinned one: a
-`RUSTC` naming another release that still satisfies `rust-version` is refused
-with exit 3, so the bytes under audit are the pin's output and not some other
-compiler's.
+`check.sh` also asserts the compiler it resolved really is the pinned one, and
+it does so whatever selected it: a `RUSTC` or `CARGO_BUILD_RUSTC` naming another
+release that still satisfies `rust-version` is refused with exit 3, and naming
+the pinned binary itself passes. The bytes under audit are therefore the pin's
+output and not some other compiler's. One limit carries over from the x86 gate:
+a `build.rustc` in a Cargo config is invisible to that resolution, and the
+repository has none.
 
-The gate then rebuilds seventeen deliberately broken sources and requires the
+The gate then rebuilds eighteen deliberately broken sources and requires the
 audit to reject each for its own stated reason: a changed frame size, a moved
 `x30` slot, a dropped save, swapped slots, a register clobbered before capture,
 a call before capture, the live LR left in place, a `ret` added after the park,
 a second external edge, a late stack adjustment, an uncaptured `FAR_EL1`, the
 park address built in another register, the park `add` taking another base, the
 two park halves swapped between their words, a fourth relocation planted on the
-frame setup, an exported alias of the entry, and an extra section. Those
+frame setup, an exported alias of the entry, the entry exported from another
+section, bytes in the empty note section, and an extra section. Those
 mutations live in the repository (`capture_check.py`), so a check that silently
 stops noticing one of these failures turns the gate red rather than leaving a
 claim in prose.
