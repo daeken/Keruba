@@ -37,7 +37,9 @@ On the pinned QEMU machine the image does exactly this:
    `ELR_EL1 + 4`, which skips the load: nothing is read and the value the load
    would have left in `x0` (the VA) is discarded. The phase prints two more
    exact lines, and the second one prints the captured ELR and the full SPSR,
-   so the runner sees the values the guest gated on. The image then powers the
+   so the runner pins both. The guest itself gates `ESR_EL1`, `FAR_EL1` and
+   `ELR_EL1` exactly and checks only `SPSR_EL1[3:0]`; the full SPSR is pinned by
+   the runner's line comparison, not by the guest. The image then powers the
    machine off through PSCI. Any refusal it did not expect, any unexpected
    value, any other exception taken from the interrupted context - including
    any synchronous exception whose syndrome, fault address or return address
@@ -248,17 +250,19 @@ the A/B evidence is an unchanged prefix of the longer log. After that line the
 negative phase withdraws the final read-only `V -> A` mapping through the same
 model rule - the fourth `withdraw`-and-acknowledge retirement of the sequence,
 after B's seed, A's step-2 and B's step-3 mappings, and its invalidation
-sequence (the three scrub retirements of steps 1 and 3 are separate invalid
-leaf stores, so this is the seventh of the seven the run performs) -
+sequence (the two `init` scrub retirements and the step-3 A scrub are separate
+invalid leaf stores, so this is the seventh of the seven the run performs) -
 acknowledges the receipt, clears the record's
 `ELR_EL1`/`SPSR_EL1`/`ESR_EL1`/`FAR_EL1` slots, prints the access line and
 performs one `__m2bf_probe_read(0x5000_0000)`. The recoverable handler must
 leave the record with `ESR_EL1 = 0x9600_0007` (current-EL data abort, `IL =
 1`, `DFSC = 0b000111`, translation fault level 3), `FAR_EL1 = 0x5000_0000`,
 `ELR_EL1` equal to the `__m2bf_probe_read` label and `SPSR_EL1 = 0x6000_03c5`
-(N=0 Z=1 C=1 V=0, DAIF masked, EL1h); the guest re-checks all four, and that
-the record was not empty, before it prints the recovered line, which repeats
-the gated ELR and the whole SPSR. The pinned SPSR therefore includes the
+(N=0 Z=1 C=1 V=0, DAIF masked, EL1h). The guest gates `ESR_EL1`, `FAR_EL1`
+and `ELR_EL1` exactly and checks only `SPSR_EL1[3:0] = 0b0101`, plus that the
+record was not empty, before it prints the recovered line, which repeats the
+gated ELR and the whole SPSR; the runner's line comparison is what pins that
+whole value. The pinned SPSR therefore includes the
 condition flags as observed, not just the mode: a red oracle whose `spsr=`
 differs only in NZCV records a layout change, not a syndrome change, and
 should not be read as one. A withdrawal that failed to invalidate the leaf
@@ -292,8 +296,10 @@ What the runner also checks statically, independent of what the guest says:
   extension would pass the scan until it is added here;
 - the image's SHA-256 is exactly the reviewed artefact
   `70deffeeecd0c3fcb712d56151cbabac3c27058e9d48dd65e2873054cf652666`, and the
-  digest is compared before anything boots. Any rebuilt or patched image fails
-  the gate instead of quietly redefining what "the exact lines" mean. The
+  digest is compared before the gate boots anything (the `--run` path
+  deliberately skips the image check and this pin). Any rebuilt or patched
+  image fails the gate instead of quietly redefining what "the exact lines"
+  mean. The
   value this slice was reviewed at before the two recovery lines printed
   `elr=`/`spsr=` was
   `43803f4f27698fae8cc2b3975b0ca1a4d7103bca366870331152f0adfc6a0a55`; it is
@@ -466,7 +472,15 @@ sequence is the compiled sequence the disassembly check reads.
 | Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated |
 
 Negative evidence, owner-produced and not part of `check.sh`; each row is a
-patched copy of this image or its source, run once against the same runner:
+patched copy of this image or its source, run once against the same runner.
+
+**Provenance:** every row below predates the enforced image digest. Rows that
+fail inside `check_image` - the image-patched ones - still reproduce, because
+that check runs before the digest comparison. The three source-change rows and
+the accepted literal-pool row cannot be reproduced through `run_once` any
+more: they need a different image to boot, and the digest comparison now
+refuses one before QEMU starts. Read them as history of the pre-pin runner,
+not as rows any command today will produce.
 
 | Mutation | Result |
 | --- | --- |
