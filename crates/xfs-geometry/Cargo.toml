@@ -1,0 +1,10 @@
+[package]
+name = "xfs-geometry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Offline geometry decode for one declared XFS v5 primary superblock (host-tested, no_std, no dependencies)"
+
+# Deliberately empty: the decoder is dependency-free and allocates nothing.
+[dependencies]

@@ -65,6 +65,14 @@
       "check": "bash crates/memory-plan/check.sh"
     },
     {
+      "id": "XFS-GEOMETRY-DECODE",
+      "scope": "crates/xfs-geometry/src/lib.rs: offline decode of one declared XFS v5 primary superblock sector; docs/xfs-geometry.md is the contract",
+      "status": "specified_unverified",
+      "claim": "decode checks one caller-supplied primary superblock sector of exactly the declared sb_sectsize bytes against the documented v5 relations and returns checked block, allocation-group, inode, log and realtime geometry, or the first failure from a closed, ordered rejection set. The checksum is computed always and rejects only when the caller demands it. Host tests and a synthetic declared-profile witness pass offline; the witness is a deterministic encoding, not an mkfs.xfs artifact, so no real formatter output is confirmed. No reading of other metadata, no mount, readiness, integrity or kernel-acceptance claim, and no proof.",
+      "check": "bash crates/xfs-geometry/check.sh",
+      "depends_on": ["SPEC-XFS-FORMAT"]
+    },
+    {
       "id": "BOOT-M1",
       "scope": "kernel/ + crates/arch-aarch64/: single-core QEMU serial boot",
       "status": "specified_unverified",
@@ -305,6 +313,11 @@
       "id": "SPEC-UART-16550",
       "scope": "16550-compatible UART register set on an ISA COM1",
       "detail": "Transmit-holding-empty and transmitter-empty line-status bits as transmit readiness, the divisor/DLAB and FIFO programming sequence used at init, and the fact that this port is the serial sink QEMU exposes for -serial. No baud-rate, flow-control or physical-line claim."
+    },
+    {
+      "id": "SPEC-XFS-FORMAT",
+      "scope": "XFS v5 on-disk format as described by the pinned Linux v6.12.121 sources (fs/xfs/libxfs/xfs_format.h, xfs_fs.h, xfs_types.h, xfs_sb.c, xfs_cksum.h) and the public XFS on-disk format documentation",
+      "detail": "Field offsets and widths of struct xfs_dsb, v5 feature masks and bit values, block/sector/inode/AG/realtime/log size limits, superblock consistency relations, and the CRC-32C seed/zero-field/final-complement convention. Cited by path and line, not copied; no kernel code runs and no kernel acceptance is implied."
     }
   ],
   "axioms": [],
