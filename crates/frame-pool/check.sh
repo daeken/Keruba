@@ -39,6 +39,11 @@ case "$rustc_version" in
         exit 1
         ;;
 esac
+# The export and the version check above bind the `rustc` PATH resolves with
+# RUSTUP_TOOLCHAIN set; an exported RUSTC is not checked here. Cargo honours
+# RUSTC, so a compiler outside the pinned rust-version stops the build below with
+# "rustc ... is not supported" (exit 101); one that satisfied rust-version would
+# go unchecked.
 host="$(rustc -vV | sed -n 's/^host: //p')"
 if [ -z "$host" ]; then
     echo "cannot determine the host triple" >&2

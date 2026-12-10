@@ -199,12 +199,15 @@ def llvm_tool_output(name, argv):
     `name` is an LLVM tool (`llvm-nm`, `llvm-objdump`) and the executable is the
     one `llvm_tool` locates. Both the lookup and the run are problems rather than
     empty answers when they fail: a disassembler that did not run must never read
-    as "no such instruction found".
+    as "no such instruction found". A failed run names the compiler that chose
+    the tool as well - the same `RUSTC`/`CARGO_BUILD_RUSTC`/PATH attribution a
+    failed lookup carries - so the message still says whose LLVM tools these are.
     """
     tool, problem = llvm_tool(name)
     if problem is not None:
         raise ToolProblem(problem)
     output, problem = tool_stdout(tool, argv)
     if problem is not None:
-        raise ToolProblem(f"`{name}`: {problem}")
+        _, source = rustc_program()
+        raise ToolProblem(f"`{name}` under {source}: {problem}")
     return output

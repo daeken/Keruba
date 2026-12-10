@@ -16,7 +16,10 @@ no store and claims no hardware behaviour.
 | Proof, kernel linkage, hardware claim | none; inventory `specified_unverified` |
 
 `bash crates/frame-pool/check.sh` is the only runner. It pins Rust from
-`verification/toolchain.lock.json`, runs the host tests with the witness line required, runs clippy
+`verification/toolchain.lock.json` - through `RUSTUP_TOOLCHAIN`, so the pin binds
+the `rustc` `PATH` resolves; an exported `RUSTC` is not checked by that guard and
+only cargo's `rust-version` rejection (exit 101) stops a compiler outside the pin
+- runs the host tests with the witness line required, runs clippy
 and rustfmt, structurally confirms the source has no `unsafe`, no `std`/`alloc`, no includes and no
 dependencies, builds the library `no_std` for `aarch64-unknown-none-softfloat`, checks that only
 `image.rs` of the probe contains unsafe code, and boots the probe through

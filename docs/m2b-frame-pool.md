@@ -219,12 +219,17 @@ What the runner also checks statically, independent of what the guest says:
 The symbol reader and disassembler are the ones installed beside the compiler
 cargo would run (`RUSTC`/`CARGO_BUILD_RUSTC` when set, otherwise `rustc` on PATH,
 selected by `scripts/rust_tools.py`); under `crates/frame-pool/check.sh` the pin
-is held by that script's own `RUSTUP_TOOLCHAIN` and `rustc --version` check, and
-run directly the smoke does not check the compiler against
-`rust-toolchain.toml`. A set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or
+is held by that script's own `RUSTUP_TOOLCHAIN` export and `rustc --version`
+check, and those bind the `rustc` resolved from `PATH`: an exported `RUSTC` is
+not checked by that guard. Cargo still honours `RUSTC`, so a compiler outside
+the pinned `rust-version` stops the gate with `rustc 1.99.1 is not supported ...`
+and exit status `101` - a rejected build, not the pin confirming the compiler
+whose tools check the image, and a compiler that satisfied `rust-version` would
+not be caught at all. A set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or
 `CARGO_BUILD_RUSTC_WRAPPER` makes the target-libdir lookup refuse, so the smoke
 reports an image check that could not read the tools rather than trusting a
-compiler a wrapper chose.
+compiler a wrapper chose. Run directly, the smoke does not check the compiler
+against `rust-toolchain.toml`.
 
 Known limit of the atomic scan, stated rather than closed: it matches the
 *disassembled text*. A word the objdump renders as `.word` is therefore

@@ -392,13 +392,16 @@ become provider contracts:
   Cargo config file, so it is not proof of which binary answered.
 * That selection rule is shared, not copied. `scripts/rust_tools.py` holds the
   probe order (`RUSTC`, `CARGO_BUILD_RUSTC`, then `PATH`), the stdout-only rule
-  and the target-libdir lookup, and the AArch64 smokes (`scripts/smoke.py`,
+  and the target-libdir lookup. The AArch64 smokes (`scripts/smoke.py`,
   `scripts/entry_smoke.py`, `scripts/m3_el0_smoke.py` and
-  `crates/frame-pool/frame_smoke.py`) take the compiler they print a version for,
-  and their `llvm-nm`/`llvm-objdump`, from it. Those scripts do **not** check
-  that compiler against `rust-toolchain.toml`: the pin guard described in this
-  section is `scripts/x86_smoke.py`'s alone, and no other smoke's evidence names
-  a compiler version. They do share the refusal of an unidentified compiler: a
+  `crates/frame-pool/frame_smoke.py`) take the compiler they print a version for
+  from it, and their LLVM tools where they use one: `entry_smoke.py` and
+  `crates/frame-pool/frame_smoke.py` disassemble with `llvm-objdump`,
+  `m3_el0_smoke.py` reads symbols with `llvm-nm` and disassembles with
+  `llvm-objdump`, and `scripts/smoke.py` derives no LLVM tool at all. Those
+  scripts do **not** check that compiler against `rust-toolchain.toml`: the pin
+  guard described in this section is `scripts/x86_smoke.py`'s alone, and no
+  other smoke's evidence names a compiler version. They do share the refusal of an unidentified compiler: a
   set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER`
   is `wrapper_problem` in that module, the three `scripts/` smokes exit `3` with
   the variable and its value when it is set, and the target-libdir lookup
