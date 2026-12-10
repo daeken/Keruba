@@ -440,11 +440,15 @@ boundedness is additionally checked by disassembling the built image and
 confirming there is no exclusive-monitor instruction (`ldaxr`/`stlxr` family)
 anywhere in it, so no compiler-generated retry loop can exist in
 `keruba_entry_dispatch` or the handlers; the tested image uses `ldar`/`stlr`
-load/store publication only. `scripts/entry_smoke.py` requires the LLVM
-disassembler from the pinned Rust `llvm-tools` component for this regression
-check. The check rules out exclusive-monitor retry loops, not every possible
-source of unbounded execution; a boot smoke alone cannot observe instruction
-selection.
+load/store publication only. `scripts/entry_smoke.py` takes the LLVM
+disassembler from the `llvm-tools` component of the compiler cargo would run
+(`RUSTC`/`CARGO_BUILD_RUSTC` when set, otherwise `rustc` on PATH, selected by
+`scripts/rust_tools.py`), and a disassembler that cannot answer is an
+environment problem rather than a clean image. It does not check that compiler
+against `rust-toolchain.toml`; `scripts/x86_smoke.py` is the smoke that carries
+the pin guard. The check rules out exclusive-monitor retry loops, not every
+possible source of unbounded execution; a boot smoke alone cannot observe
+instruction selection.
 
 The linked `+0x400` route has no runtime evidence at all. Its evidence is
 static and is re-derivable from the committed sources with the pinned

@@ -443,6 +443,14 @@ Before boot, the image must pass all of these:
   and the exact lower-EL AArch64 sync route with exactly one `ERET`, an `MSR` of
   `ELR_EL1`, an `MSR` of `SPSR_EL1` and the `0x3c5` immediate.
 
+`llvm-nm` and `llvm-objdump` are the ones installed beside the compiler cargo
+would run (`RUSTC`/`CARGO_BUILD_RUSTC` when set, otherwise `rustc` on PATH,
+selected by `scripts/rust_tools.py`), so a compiler override cannot build the
+image and leave another compiler's tools checking it; a tool that cannot answer
+fails the image check instead of passing it. This script does not verify that
+compiler against `rust-toolchain.toml` - `scripts/x86_smoke.py` is the smoke
+with the pin guard - so no evidence here names a compiler version.
+
 Runtime, the serial log must contain the scenario's expected lines in order.
 Every other `M3 EL0:` line is forbidden, and so is the panic banner unless it
 is one of the expected lines (only `reject` and `wrong-site` expect it):

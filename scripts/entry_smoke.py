@@ -20,6 +20,16 @@ Entry builds use their own Cargo target directory per scenario
 at `target/<triple>/release/kernel` or another entry scenario's image. Each
 image is also checked for its build marker before boot.
 
+Toolchain
+---------
+The compiler whose target libdir locates the `llvm-objdump` used for the codegen
+check is the one cargo would run - `RUSTC` or `CARGO_BUILD_RUSTC` when either is
+set, otherwise `rustc` on PATH - so a compiler override cannot build the image
+and leave a different compiler's tools checking it (`scripts/rust_tools.py`).
+This script does not check that compiler against `rust-toolchain.toml`;
+`scripts/x86_smoke.py` is the smoke that carries the pin guard, and nothing
+here names a compiler version as evidence.
+
 Exit codes
 ----------
   0  every scenario produced its exact lines
@@ -41,6 +51,7 @@ import subprocess
 import sys
 import time
 
+import rust_tools
 import smoke
 
 REPO = smoke.REPO
@@ -164,12 +175,22 @@ def qemu_argv(qemu, elf, serial, interactive=False):
 
 
 def exclusive_instructions(elf):
-    """Inspect the image using the compiler's pinned LLVM disassembler."""
-    libdir = subprocess.check_output(["rustc", "--print", "target-libdir"],
-                                     cwd=REPO, text=True).strip()
-    tool = os.path.join(os.path.dirname(libdir), "bin", "llvm-objdump")
-    disassembly = subprocess.check_output([tool, "-d", elf], cwd=REPO, text=True)
-    return [line.strip() for line in disassembly.splitlines() if EXCLUSIVE_RE.search(line)]
+    """Return `(lines, problem)`: the exclusive-monitor instructions in `elf`.
+
+    The disassembler is the `llvm-objdump` installed beside the compiler cargo
+    would run - `RUSTC` or `CARGO_BUILD_RUSTC` when either is set, otherwise
+    `rustc` on PATH - selected by `scripts/rust_tools.py`, not whatever `rustc`
+    happens to be first on PATH. This script does not check that compiler against
+    `rust-toolchain.toml`; `scripts/x86_smoke.py` is the smoke with the pin
+    guard. A disassembler that could not answer returns the reason instead of an
+    empty instruction list, so a failed check never reads as a clean image.
+    """
+    try:
+        disassembly = rust_tools.llvm_tool_output("llvm-objdump", ["-d", elf])
+    except rust_tools.ToolProblem as problem:
+        return None, str(problem)
+    return [line.strip() for line in disassembly.splitlines()
+            if EXCLUSIVE_RE.search(line)], None
 
 
 def build(scenario, no_build):
@@ -343,10 +364,10 @@ def run_scenario(scenario, qemu, args):
             print(f"entry-smoke: image check: {error}", file=sys.stderr)
         return EXIT_FAIL
 
-    try:
-        exclusive = exclusive_instructions(elf)
-    except (OSError, subprocess.CalledProcessError) as error:
-        return env_problem(f"cannot disassemble using pinned llvm-tools: {error}")
+    exclusive, problem = exclusive_instructions(elf)
+    if problem is not None:
+        return env_problem(
+            f"cannot disassemble using the compiler's LLVM tools: {problem}")
     if exclusive:
         for line in exclusive[:8]:
             print(f"entry-smoke: codegen check: {line}", file=sys.stderr)
@@ -452,10 +473,10 @@ def main(argv):
                              check=False).stdout.splitlines()
     print(f"qemu: {qemu}")
     print(f"      {version[0] if version else 'unknown version'}")
-    rustc = subprocess.run(["rustc", "--version"], stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True, check=False).stdout
-    rustc_lines = [line for line in rustc.splitlines() if line.strip()]
-    print(f"rustc: {rustc_lines[-1] if rustc_lines else 'not found'}")
+    rustc_line, rustc_source = rust_tools.compiler_version()
+    print(f"rustc: {rustc_line}")
+    if rustc_source is not None:
+        print(f"       from {rustc_source}")
     print(f"machine: -M {MACHINE} -accel tcg,thread=single -cpu {CPU} -smp {SMP} -m {RAM_MIB}")
 
     if args.run:

@@ -28,6 +28,16 @@ contractual address, the EL0 code and read-only pages must hold exactly the
 reviewed instruction words, and the disassembly must show the hand-written
 MMU-enable/trap-return/EL0-entry sequences with no atomic RMW instructions.
 
+Toolchain
+---------
+The compiler whose target libdir locates `llvm-nm` and `llvm-objdump` is the one
+cargo would run - `RUSTC` or `CARGO_BUILD_RUSTC` when either is set, otherwise
+`rustc` on PATH - so a compiler override cannot build the image and leave a
+different compiler's tools checking it (`scripts/rust_tools.py`). This script
+does not check that compiler against `rust-toolchain.toml`;
+`scripts/x86_smoke.py` is the smoke that carries the pin guard. The `rustc:` line
+it prints is informational: no check here is decided by a compiler version.
+
 Build isolation
 ---------------
 Each scenario uses its own Cargo target directory
@@ -59,6 +69,7 @@ import subprocess
 import sys
 import time
 
+import rust_tools
 import smoke
 
 REPO = smoke.REPO
@@ -283,13 +294,6 @@ def env_problem(message):
     return EXIT_ENV
 
 
-def llvm_tool(name):
-    """Path of a tool in the compiler's pinned LLVM bin directory."""
-    libdir = subprocess.check_output(["rustc", "--print", "target-libdir"],
-                                     cwd=REPO, text=True).strip()
-    return os.path.join(os.path.dirname(libdir), "bin", name)
-
-
 def qemu_argv(qemu, elf, serial=None, interactive=False):
     argv = [
         qemu,
@@ -354,9 +358,13 @@ def read_va(image, loads, va, size):
 
 
 def symbols(elf):
-    """Defined symbols as {name: address}; duplicate definitions are errors."""
-    output = subprocess.check_output([llvm_tool("llvm-nm"), elf],
-                                     cwd=REPO, text=True)
+    """Defined symbols as {name: address}; duplicate definitions are errors.
+
+    `llvm-nm` is the one installed beside the compiler cargo would run, chosen
+    by `scripts/rust_tools.py`; a lookup or a run that cannot answer raises
+    `rust_tools.ToolProblem` rather than returning nothing.
+    """
+    output = rust_tools.llvm_tool_output("llvm-nm", [elf])
     found = {}
     duplicates = set()
     for line in output.splitlines():
@@ -377,9 +385,12 @@ def symbols(elf):
 
 
 def instruction_blocks(elf):
-    """Disassembly grouped by symbol label: {name: [(addr, mnemonic, operands)]}."""
-    disassembly = subprocess.check_output([llvm_tool("llvm-objdump"), "-d", elf],
-                                          cwd=REPO, text=True)
+    """Disassembly grouped by symbol label: {name: [(addr, mnemonic, operands)]}.
+
+    Same tool selection and failure rule as `symbols`: the `llvm-objdump` of the
+    compiler cargo would run, and `rust_tools.ToolProblem` when it cannot answer.
+    """
+    disassembly = rust_tools.llvm_tool_output("llvm-objdump", ["-d", elf])
     blocks = {}
     current = None
     for line in disassembly.splitlines():
@@ -493,9 +504,9 @@ def check_image(path, scenario):
     # --- Symbols at their contractual addresses. ----------------------------
     try:
         found, duplicates = symbols(path)
-    except (OSError, subprocess.CalledProcessError) as error:
-        errors.append(f"{path}: cannot read symbols using pinned llvm-tools: "
-                      f"{error}")
+    except rust_tools.ToolProblem as problem:
+        errors.append(f"{path}: cannot read symbols using the compiler's LLVM "
+                      f"tools: {problem}")
         return errors
     for name in duplicates:
         errors.append(f"{path}: symbol {name!r} is defined more than once")
@@ -555,8 +566,9 @@ def check_image(path, scenario):
     # --- Disassembly: reviewed sequences, no atomic RMW. --------------------
     try:
         disassembly, blocks = instruction_blocks(path)
-    except (OSError, subprocess.CalledProcessError) as error:
-        errors.append(f"{path}: cannot disassemble using pinned llvm-tools: {error}")
+    except rust_tools.ToolProblem as problem:
+        errors.append(f"{path}: cannot disassemble using the compiler's LLVM "
+                      f"tools: {problem}")
         return errors
 
     exclusive = [line.strip() for line in disassembly.splitlines()
@@ -826,10 +838,10 @@ def main(argv):
         raise SystemExit(env_problem(
             f"this QEMU reports version {release!r}, but the pinned profile "
             f"requires {QEMU_VERSION}"))
-    rustc = subprocess.run(["rustc", "--version"], stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True, check=False).stdout
-    rustc_lines = [line for line in rustc.splitlines() if line.strip()]
-    print(f"rustc: {rustc_lines[-1] if rustc_lines else 'not found'}")
+    rustc_line, rustc_source = rust_tools.compiler_version()
+    print(f"rustc: {rustc_line}")
+    if rustc_source is not None:
+        print(f"       from {rustc_source}")
     print(f"machine: -M {MACHINE} -accel tcg,thread=single -cpu {CPU} -smp {SMP} "
           f"-m {RAM_MIB}")
 

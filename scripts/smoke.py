@@ -11,6 +11,13 @@ entry point, prints exactly `Hello from Keruba`, and (in the panic scenario)
 prints exactly the panic banner. It does not prove anything about userspace,
 scheduling, memory protection or security: M1 has none of those.
 
+The compiler whose version this script prints is the one cargo would run -
+`RUSTC` or `CARGO_BUILD_RUSTC` when either is set, otherwise `rustc` on PATH,
+selected by `scripts/rust_tools.py` - and only a `<tool> <version>` stdout line
+counts, so a rustup notice on stderr cannot be printed as the version. This
+script does not check that compiler against `rust-toolchain.toml` (that guard is
+`scripts/x86_smoke.py`'s) and derives no disassembler at all.
+
 Exit codes
 ----------
   0  every scenario produced its exact line
@@ -45,6 +52,8 @@ import struct
 import subprocess
 import sys
 import time
+
+import rust_tools
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -406,11 +415,10 @@ def main(argv):
                              check=False).stdout.splitlines()
     print(f"qemu: {qemu}")
     print(f"      {version[0] if version else 'unknown version'}")
-    rustc = subprocess.run(["rustc", "--version"], stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True, check=False).stdout
-    rustc_lines = [line for line in rustc.splitlines() if line.strip()]
-    println_rustc = rustc_lines[-1] if rustc_lines else "not found"
-    print(f"rustc: {println_rustc}")
+    rustc_line, rustc_source = rust_tools.compiler_version()
+    print(f"rustc: {rustc_line}")
+    if rustc_source is not None:
+        print(f"       from {rustc_source}")
     print(f"machine: -M {MACHINE} -cpu {CPU} -smp {SMP} -m {RAM_MIB}")
 
     if args.run:

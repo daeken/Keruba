@@ -70,7 +70,9 @@ PATH - and it is the same compiler every later toolchain query names
 (`rustc_program`), not PATH's `rustc` a second time. A set `RUSTC_WRAPPER`,
 `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is refused rather than
 trusted, because a wrapper decides the compiler itself and its own `--version` is
-not the compiler's version.
+not the compiler's version. That choice, the stdout-only rule and the LLVM tool
+lookup live in `scripts/rust_tools.py`, which the AArch64 smokes use as well; the
+pin comparison against `rust-toolchain.toml` is this script's alone.
 """
 
 from __future__ import annotations
@@ -89,6 +91,10 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import rust_tools
+from rust_tools import (RUSTC_WRAPPER_VARIABLES, compiler_version, rustc_program,
+                        tool_stdout, version_line)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The root toolchain pin this script refuses to bypass; see `unpinned_toolchain`.
@@ -512,55 +518,24 @@ def verify_probe_marker(path, expect_probe):
     return []
 
 
-def tool_stdout(exe, argv):
-    """Return `(stdout, problem)` for `<exe> <argv>` run from the repository root.
-
-    stderr is captured separately and never merged into the answer: rustup
-    announces its own work there (`info: syncing channel updates for ...`), and a
-    probe that reads that as the value reports a bogus path or a bogus version.
-    A non-zero exit status, or an executable that cannot be started at all, is a
-    problem - its message quotes the first non-empty stderr line as the reason.
-    """
-    command = [exe, *argv]
-    shown = " ".join(shlex.quote(word) for word in command)
-    try:
-        completed = subprocess.run(command, cwd=REPO, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True, check=False)
-    except OSError as error:
-        return None, f"`{shown}` cannot run ({error})"
-    if completed.returncode != 0:
-        complained = [line.strip() for line in completed.stderr.splitlines()
-                      if line.strip()]
-        noise = f": {complained[0]}" if complained else ""
-        return None, f"`{shown}` failed with exit status {completed.returncode}{noise}"
-    return completed.stdout, None
-
-
 def fp_simd_instructions(elf):
     """Return `(lines, problem)`: the floating-point or SIMD instructions in `elf`.
 
     The disassembler is the `llvm-objdump` installed beside the compiler
     `rustc_program` selects - the one the pin check verified and the one cargo
     builds these images with, not whatever `rustc` happens to be first on PATH.
-    (The other smokes - `scripts/smoke.py`, `scripts/entry_smoke.py` and
-    `scripts/m3_el0_smoke.py` - derive their disassembler through the same
-    `--print target-libdir` path, from bare `rustc`; none of them has a pin guard,
-    so nothing there can disagree with the choice.)
+    The other smokes select their compiler and their LLVM tools through the same
+    shared rule (`scripts/rust_tools.py`), so none of them can derive a
+    disassembler from a different compiler either; those scripts do not check
+    their compiler against the pin, which is this script's guard alone.
     `problem` is `None` on success. Otherwise it is a sentence naming what could
     not be answered, and the instruction list is `None`: a disassembler that did
     not run must never read as "no floating-point instructions found".
     """
-    rustc_exe, rustc_source = rustc_program()
-    libdir, problem = tool_stdout(rustc_exe, ["--print", "target-libdir"])
-    if problem is not None:
-        return None, f"{rustc_source}: {problem}"
-    libdir = libdir.strip()
-    if not libdir:
-        return None, f"{rustc_source}: `--print target-libdir` printed an empty path"
-    tool = os.path.join(os.path.dirname(libdir), "bin", "llvm-objdump")
-    disassembly, problem = tool_stdout(tool, ["-d", elf])
-    if problem is not None:
-        return None, f"the `llvm-objdump` from {rustc_source}: {problem}"
+    try:
+        disassembly = rust_tools.llvm_tool_output("llvm-objdump", ["-d", elf])
+    except rust_tools.ToolProblem as problem:
+        return None, str(problem)
     return [line.strip() for line in disassembly.splitlines()
             if FP_SIMD_RE.search(line)], None
 
@@ -802,47 +777,10 @@ def toolchain_problem(message):
     return EXIT_TOOLCHAIN
 
 
-# Environment variables that decide which compiler cargo runs. The first two name
-# an executable, so the pin check probes it; the wrappers choose or wrap the
-# compiler on their own, so a set wrapper is refused rather than trusted - see
-# `unpinned_toolchain`. `CARGO_BUILD_RUSTC*` are cargo's config-file settings
-# spelled as environment variables.
-RUSTC_SELECTOR_VARIABLES = ("RUSTC", "CARGO_BUILD_RUSTC")
-RUSTC_WRAPPER_VARIABLES = ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
-                           "CARGO_BUILD_RUSTC_WRAPPER")
-
-
-def version_line(text, tool):
-    """The `<tool> <version> ...` line of `text`, or None.
-
-    Only a line whose first word is the tool's own name counts as the answer.
-    rustup prints its own progress (`info: syncing channel updates for ...`) while
-    it installs a channel, and a first run on a fresh clone would otherwise be
-    refused with that notice quoted as the compiler's version. Every other line
-    is noise: it is reported as the reason a version could not be read, never
-    used as one. Scanning all of the text, not just its first line, also covers a
-    notice that ends up on stdout.
-    """
-    for line in text.splitlines():
-        fields = line.split()
-        if fields and fields[0] == tool:
-            return line.strip()
-    return None
-
-
-def rustc_program():
-    """The `rustc` the builds will run, and where that choice came from.
-
-    Cargo prefers `RUSTC` (or its config spelling `CARGO_BUILD_RUSTC`) over
-    `rustc` on PATH, so a guard that probes PATH alone can be satisfied while
-    cargo compiles with something else. The first set variable wins, as it does
-    for cargo; the returned source string names it in every message.
-    """
-    for name in RUSTC_SELECTOR_VARIABLES:
-        value = (os.environ.get(name) or "").strip()
-        if value:
-            return value, f"`{name}` ({value})"
-    return "rustc", "`rustc` on PATH"
+# The compiler choice, the stdout-only rule and the wrapper refusal list are
+# shared with the AArch64 smokes through `scripts/rust_tools.py`; only the pin
+# comparison above is this script's own. `RUSTC_SELECTOR_VARIABLES`,
+# `rustc_program`, `tool_stdout` and `version_line` come from there.
 
 
 def pinned_channel():
@@ -1006,11 +944,9 @@ def main(argv):
                              check=False).stdout.splitlines()
     print(f"qemu: {qemu}")
     print(f"      {version[0] if version else 'unknown version'}")
-    rustc_exe, rustc_source = rustc_program()
-    rustc_version, problem = tool_stdout(rustc_exe, ["--version"])
-    rustc_line = version_line(rustc_version or "", "rustc")
-    print(f"rustc: {rustc_line or problem or 'no `rustc <version>` line on stdout'}")
-    if rustc_exe != "rustc":
+    rustc_line, rustc_source = compiler_version()
+    print(f"rustc: {rustc_line}")
+    if rustc_source is not None:
         print(f"       from {rustc_source}")
     print(f"machine: -M {MACHINE} -accel {ACCEL} -cpu {CPU} -smp {SMP} -m {RAM_MIB}")
 

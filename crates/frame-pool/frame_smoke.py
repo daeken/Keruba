@@ -37,7 +37,15 @@ Static checks
   exclusive-monitor load/store, the ARMv8.1 LSE atomic memory instructions, and
   the ARMv8.7 FEAT_LS64 single-copy-atomic accesses (`ld64b`, `st64b`, `st64bv`,
   `st64bv0`). The scan matches disassembled instruction text only, so a word the
-  pinned objdump renders as `.word` (a literal-pool slot) is not matched.
+  objdump renders as `.word` (a literal-pool slot) is not matched.
+
+The symbol reader and disassembler are the ones installed beside the compiler
+cargo would run - `RUSTC` or `CARGO_BUILD_RUSTC` when either is set, otherwise
+`rustc` on PATH - selected by `scripts/rust_tools.py`. Under
+`crates/frame-pool/check.sh` the pin is held by its own `RUSTUP_TOOLCHAIN` and
+`rustc --version` check; run directly, this script does not check the compiler
+against `rust-toolchain.toml`
+(`scripts/x86_smoke.py` is the smoke with the pin guard).
 
 The serial oracle is exact, not a substring match: every complete line must be
 one of the expected lines, in order. On top of that an explicit discriminator
@@ -73,6 +81,7 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "scripts"))
+import rust_tools  # noqa: E402  (the shared compiler/tool choice lives here)
 import smoke  # noqa: E402  (the shared QEMU/ELF helpers live here)
 
 # --- Pinned probe profile (must match docs/m2b-frame-pool.md) ---------------
@@ -211,13 +220,6 @@ def env_problem(message):
     return EXIT_ENV
 
 
-def llvm_tool(name):
-    """Path of a tool in the compiler's pinned LLVM bin directory."""
-    libdir = subprocess.check_output(["rustc", "--print", "target-libdir"],
-                                     cwd=REPO, text=True).strip()
-    return os.path.join(os.path.dirname(libdir), "bin", name)
-
-
 # --- ELF and disassembly helpers -------------------------------------------
 
 SECTION_HEADER = struct.Struct("<IIQQQQIIQQ")
@@ -262,9 +264,13 @@ def sections(image):
 
 
 def symbols(elf):
-    """Defined symbols as {name: address}; duplicates reported separately."""
-    output = subprocess.check_output([llvm_tool("llvm-nm"), elf],
-                                     cwd=REPO, text=True)
+    """Defined symbols as {name: address}; duplicates reported separately.
+
+    `llvm-nm` is the one installed beside the compiler cargo would run, chosen
+    by `scripts/rust_tools.py`; a lookup or a run that cannot answer raises
+    `rust_tools.ToolProblem` rather than returning nothing.
+    """
+    output = rust_tools.llvm_tool_output("llvm-nm", [elf])
     found, duplicates = {}, set()
     for line in output.splitlines():
         fields = line.split()
@@ -284,9 +290,12 @@ def symbols(elf):
 
 
 def instruction_blocks(elf):
-    """Disassembly grouped by symbol label."""
-    disassembly = subprocess.check_output([llvm_tool("llvm-objdump"), "-d", elf],
-                                          cwd=REPO, text=True)
+    """Disassembly grouped by symbol label.
+
+    Same tool selection and failure rule as `symbols`: the `llvm-objdump` of the
+    compiler cargo would run, and `rust_tools.ToolProblem` when it cannot answer.
+    """
+    disassembly = rust_tools.llvm_tool_output("llvm-objdump", ["-d", elf])
     blocks, current = {}, None
     for line in disassembly.splitlines():
         label = LABEL_RE.match(line)
@@ -386,9 +395,9 @@ def check_image(path):
     # --- Symbols at their contractual addresses. ---------------------------
     try:
         found, duplicates = symbols(path)
-    except (OSError, subprocess.CalledProcessError) as error:
-        errors.append(f"{path}: cannot read symbols using pinned llvm-tools: "
-                      f"{error}")
+    except rust_tools.ToolProblem as problem:
+        errors.append(f"{path}: cannot read symbols using the compiler's LLVM "
+                      f"tools: {problem}")
         return errors
     for name in duplicates:
         errors.append(f"{path}: symbol {name!r} is defined more than once")
@@ -417,8 +426,9 @@ def check_image(path):
     # --- Disassembly: the reviewed leaf sequences, no atomic RMW. ----------
     try:
         disassembly, blocks = instruction_blocks(path)
-    except (OSError, subprocess.CalledProcessError) as error:
-        errors.append(f"{path}: cannot disassemble using pinned llvm-tools: {error}")
+    except rust_tools.ToolProblem as problem:
+        errors.append(f"{path}: cannot disassemble using the compiler's LLVM "
+                      f"tools: {problem}")
         return errors
     exclusive = [line.strip() for line in disassembly.splitlines()
                  if EXCLUSIVE_RE.search(line)]
@@ -697,10 +707,10 @@ def main(argv):
         raise SystemExit(env_problem(
             f"this QEMU reports version {release!r}, but the pinned profile "
             f"requires {QEMU_VERSION}"))
-    rustc = subprocess.run(["rustc", "--version"], stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True, check=False).stdout
-    rustc_lines = [line for line in rustc.splitlines() if line.strip()]
-    print(f"rustc: {rustc_lines[-1] if rustc_lines else 'not found'}")
+    rustc_line, rustc_source = rust_tools.compiler_version()
+    print(f"rustc: {rustc_line}")
+    if rustc_source is not None:
+        print(f"       from {rustc_source}")
     print(f"machine: -M {MACHINE} -accel tcg,thread=single -cpu {CPU} -smp {SMP} "
           f"-m {RAM_MIB}")
 

@@ -390,6 +390,15 @@ become provider contracts:
   contract cannot attribute produce the evidence. The guard reads reported
   versions only and cannot see a `build.rustc` or `build.rustc-wrapper` set in a
   Cargo config file, so it is not proof of which binary answered.
+* That selection rule is shared, not copied. `scripts/rust_tools.py` holds the
+  probe order (`RUSTC`, `CARGO_BUILD_RUSTC`, then `PATH`), the stdout-only rule
+  and the target-libdir lookup, and the AArch64 smokes (`scripts/smoke.py`,
+  `scripts/entry_smoke.py`, `scripts/m3_el0_smoke.py` and
+  `crates/frame-pool/frame_smoke.py`) take the compiler they print a version for,
+  and their `llvm-nm`/`llvm-objdump`, from it. Those scripts do **not** check
+  that compiler against `rust-toolchain.toml`: the pin guard described in this
+  section is `scripts/x86_smoke.py`'s alone, and no other smoke's evidence names
+  a compiler version.
 * Only a line that actually looks like a version counts. The script reads the
   version from the `<tool> <version> ...` line of the command's **stdout** and
   keeps stderr separate, because rustup announces its own work (`info: syncing

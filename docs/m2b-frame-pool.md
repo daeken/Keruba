@@ -216,8 +216,15 @@ What the runner also checks statically, independent of what the guest says:
   that list, and the list is closed: an atomic instruction from a later
   extension would pass the scan until it is added here.
 
+The symbol reader and disassembler are the ones installed beside the compiler
+cargo would run (`RUSTC`/`CARGO_BUILD_RUSTC` when set, otherwise `rustc` on PATH,
+selected by `scripts/rust_tools.py`); under `crates/frame-pool/check.sh` the pin
+is held by that script's own `RUSTUP_TOOLCHAIN` and `rustc --version` check, and
+run directly the smoke does not check the compiler against
+`rust-toolchain.toml`.
+
 Known limit of the atomic scan, stated rather than closed: it matches the
-*disassembled text*. A word the pinned objdump renders as `.word` is therefore
+*disassembled text*. A word the objdump renders as `.word` is therefore
 not matched as an instruction, and the image has five such words at
 `0x4008_0050`..`0x4008_0060` (values `0x400a_4000`, `0`, `0x4008_c000`, `0`,
 `0x4008_c000` — the image's own linker constants, none of them an atomic
