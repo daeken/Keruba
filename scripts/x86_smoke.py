@@ -542,9 +542,10 @@ def fp_simd_instructions(elf):
     The disassembler is the `llvm-objdump` installed beside the compiler
     `rustc_program` selects - the one the pin check verified and the one cargo
     builds these images with, not whatever `rustc` happens to be first on PATH.
-    (The AArch64 entry smoke derives its disassembler through the same
-    `--print target-libdir` path, but from bare `rustc`; that slice has no pin
-    guard, so nothing there can disagree with the choice.)
+    (The other smokes - `scripts/smoke.py`, `scripts/entry_smoke.py` and
+    `scripts/m3_el0_smoke.py` - derive their disassembler through the same
+    `--print target-libdir` path, from bare `rustc`; none of them has a pin guard,
+    so nothing there can disagree with the choice.)
     `problem` is `None` on success. Otherwise it is a sentence naming what could
     not be answered, and the instruction list is `None`: a disassembler that did
     not run must never read as "no floating-point instructions found".
@@ -673,10 +674,13 @@ def check_workspace_build():
     own manifest (`[package.metadata.keruba] release-only = true`), a dev-profile
     link overflows those budgets, and no script builds such an image that way.
     The names come from `cargo metadata`, so the dev-profile all-features build
-    excludes exactly the crates that declare themselves - nothing here to update
-    and no merge-order coupling - while the release build covers every bin, so a
-    broken layout still fails this check. The plain dev-profile build is the one
-    a developer runs from the repository root and is unchanged.
+    excludes exactly the crates that declare themselves and there is nothing here
+    to keep in step when one lands: the declaration travels with the crate's own
+    commit, which has to carry it - a crate that arrives without one fails this
+    build against its own region budgets, loudly, until it does. The release build
+    covers every bin, so a broken layout still fails this check. The plain
+    dev-profile build is the one a developer runs from the repository root and is
+    unchanged.
     """
     release_only, problem = release_only_packages()
     if problem is not None:
@@ -1033,12 +1037,16 @@ def main(argv):
     exit_code = EXIT_OK
     for scenario in selected:
         print(f"scenario: {scenario.name}")
-        # worst case wins: timeout (2) > failure (1) > ok (0)
+        # worst case wins: environment (3) > timeout (2) > failure (1) > ok (0),
+        # and the summary below names it rather than calling every non-zero
+        # outcome a scenario failure.
         exit_code = max(exit_code, run_scenario(scenario, qemu, args, run_dir))
     if exit_code == EXIT_OK:
         print("x86_smoke: PASS")
     elif exit_code == EXIT_TIMEOUT:
         print("x86_smoke: FAIL (timeout)")
+    elif exit_code == EXIT_ENV:
+        print("x86_smoke: FAIL (environment problem)")
     else:
         print("x86_smoke: FAIL")
     return exit_code

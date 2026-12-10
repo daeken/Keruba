@@ -352,11 +352,11 @@ become provider contracts:
   the compiler it would build with (the next bullet) for `--print sysroot`, and
   reports a target missing from that sysroot as an environment problem (exit 3)
   naming that command, instead of letting it surface as a `can't find crate for
-  \`core\`` build error. It asks the compiler for its sysroot instead of reading
-  a `rustlib` directory it guessed at, so the answer comes from the compiler
-  itself, and a query that cannot be answered at all is the same environment
-  problem rather than a missing-target claim. Nothing about the AArch64 target
-  changed.
+  \`core\`` build error. The `rustlib` directory it stats is under the sysroot
+  the compiler reports, so the target is looked for in the toolchain that will
+  build these images rather than in whichever `rustc` `PATH` happens to select,
+  and a query that cannot be answered at all is the same environment problem
+  rather than a missing-target claim. Nothing about the AArch64 target changed.
 * `scripts/x86_smoke.py` refuses to run on an unpinned toolchain. It reads
   `channel` from the root `rust-toolchain.toml` and compares it with what `rustc
   --version` and `cargo --version` report, exiting `5` with both the observed and
@@ -536,9 +536,10 @@ launch the pinned profile, or a broken default-target workspace build), `2`
 timeout, `3` environment problem (no QEMU, this QEMU does not list
 `pc-q35-10.0` or `isa-debug-exit`, the pinned toolchain has no
 `x86_64-unknown-none` target or cannot report its own sysroot or target libdir,
-or its `llvm-objdump` cannot disassemble the image), `4` the script was called
-wrongly (bad flag, non-finite or negative `--timeout`), `5` the `rustc` or
-`cargo` that would build does not report the pinned version, or a compiler
+or its `llvm-objdump` cannot disassemble the image; the summary then says
+`FAIL (environment problem)` rather than plain `FAIL`), `4` the script was
+called wrongly (bad flag, non-finite or negative `--timeout`), `5` the `rustc`
+or `cargo` that would build does not report the pinned version, or a compiler
 override or wrapper leaves the compiler unconfirmed (section 9). A QEMU that
 cannot start the pinned profile is *not* an environment problem the script tries
 to diagnose in advance: it exits the scenario with a failure and its own stderr
