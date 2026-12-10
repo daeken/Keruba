@@ -203,7 +203,10 @@ fn fixture_geometry_is_independent_of_the_checksum_demand() {
         other => panic!("expected a clean decode, got {other:?}"),
     };
     assert_eq!(demanding, indifferent);
-    assert_eq!(decode(SECTOR, DEVICE_BYTES, ChecksumDemand::Demanded), Ok(demanding));
+    assert_eq!(
+        decode(SECTOR, DEVICE_BYTES, ChecksumDemand::Demanded),
+        Ok(demanding)
+    );
 }
 
 #[test]
@@ -311,11 +314,7 @@ fn external_log_is_accepted_and_reported() {
 fn log_sector_size_is_accepted_when_the_version_bit_allows_it() {
     let mut version = 0xB4A5u16.to_be_bytes();
     version[0] |= 0x08; // SB_VERSION_SECTORBIT (0x0800): bit 3 of the big-endian high byte.
-    let sector = patched(&[
-        (100, &version),
-        (193, &[9]),
-        (194, &512u16.to_be_bytes()),
-    ]);
+    let sector = patched(&[(100, &version), (193, &[9]), (194, &512u16.to_be_bytes())]);
     let decoded = match decode(&sector, DEVICE_BYTES, ChecksumDemand::NotDemanded) {
         Ok(decoded) => decoded,
         other => panic!("expected a clean decode, got {other:?}"),
@@ -348,10 +347,17 @@ fn stripes_are_accepted_when_the_alignment_bit_agrees() {
 fn empty_and_short_sectors_are_rejected() {
     assert_eq!(
         decode(&[], DEVICE_BYTES, ChecksumDemand::NotDemanded),
-        Err(DecodeError::TooShort { got: 0, need: DSB_BYTES })
+        Err(DecodeError::TooShort {
+            got: 0,
+            need: DSB_BYTES
+        })
     );
     assert_eq!(
-        decode(&SECTOR[..DSB_BYTES - 1], DEVICE_BYTES, ChecksumDemand::NotDemanded),
+        decode(
+            &SECTOR[..DSB_BYTES - 1],
+            DEVICE_BYTES,
+            ChecksumDemand::NotDemanded
+        ),
         Err(DecodeError::TooShort {
             got: DSB_BYTES - 1,
             need: DSB_BYTES,
@@ -372,7 +378,10 @@ fn sector_must_be_exactly_one_declared_sector() {
 
 #[test]
 fn bad_magic_is_rejected() {
-    assert_eq!(decode_err(&patched(&[(0, &[0, 0, 0, 0])])), DecodeError::BadMagic { got: 0 });
+    assert_eq!(
+        decode_err(&patched(&[(0, &[0, 0, 0, 0])])),
+        DecodeError::BadMagic { got: 0 }
+    );
 }
 
 #[test]
@@ -387,7 +396,8 @@ fn v4_version_is_unsupported() {
 
 #[test]
 fn unknown_incompatible_feature_is_unsupported() {
-    let mask = (FEAT_INCOMPAT_FTYPE | FEAT_INCOMPAT_SPINODES | FEAT_INCOMPAT_NEEDSREPAIR).to_be_bytes();
+    let mask =
+        (FEAT_INCOMPAT_FTYPE | FEAT_INCOMPAT_SPINODES | FEAT_INCOMPAT_NEEDSREPAIR).to_be_bytes();
     assert_eq!(
         decode_err(&patched(&[(216, &mask)])),
         DecodeError::UnsupportedFeature {
@@ -445,10 +455,7 @@ fn features2_mismatch_is_rejected() {
 fn bad_sector_size_is_rejected() {
     assert_eq!(
         decode_err(&patched(&[(102, &1000u16.to_be_bytes())])),
-        DecodeError::BadSectorSize {
-            size: 1000,
-            log: 9,
-        }
+        DecodeError::BadSectorSize { size: 1000, log: 9 }
     );
 }
 
@@ -486,10 +493,7 @@ fn oversized_directory_block_is_rejected() {
 fn bad_inode_size_is_rejected() {
     assert_eq!(
         decode_err(&patched(&[(104, &768u16.to_be_bytes())])),
-        DecodeError::BadInodeSize {
-            size: 768,
-            log: 9,
-        }
+        DecodeError::BadInodeSize { size: 768, log: 9 }
     );
 }
 
@@ -706,7 +710,14 @@ fn internal_log_start_is_decoded_as_an_encoded_filesystem_block() {
     let LogLocation::Internal { start, .. } = decoded.geometry.log else {
         panic!("expected an internal log");
     };
-    assert_eq!(start, FsBlock { raw: 8, agno: 0, agbno: 8 });
+    assert_eq!(
+        start,
+        FsBlock {
+            raw: 8,
+            agno: 0,
+            agbno: 8
+        }
+    );
 }
 
 #[test]
@@ -854,7 +865,14 @@ fn internal_log_span_past_a_short_last_group_is_rejected() {
     let LogLocation::Internal { start, .. } = decoding.geometry.log else {
         panic!("expected an internal log");
     };
-    assert_eq!(start, FsBlock { raw: 99_204, agno: 3, agbno: 900 });
+    assert_eq!(
+        start,
+        FsBlock {
+            raw: 99_204,
+            agno: 3,
+            agbno: 900
+        }
+    );
 
     // One block more does not, even though it still fits inside the declared group size.
     let mut one_more = fitting;
@@ -889,10 +907,7 @@ fn log_larger_than_the_documented_maximum_is_rejected() {
 fn log_sector_size_without_the_version_bit_is_rejected() {
     assert_eq!(
         decode_err(&patched(&[(194, &512u16.to_be_bytes())])),
-        DecodeError::BadLogSectorSize {
-            size: 512,
-            log: 0,
-        }
+        DecodeError::BadLogSectorSize { size: 512, log: 0 }
     );
 }
 
@@ -900,17 +915,10 @@ fn log_sector_size_without_the_version_bit_is_rejected() {
 fn log_sector_size_disagreeing_with_its_log_is_rejected() {
     let mut version = 0xB4A5u16.to_be_bytes();
     version[0] |= 0x08;
-    let sector = patched(&[
-        (100, &version),
-        (193, &[8]),
-        (194, &512u16.to_be_bytes()),
-    ]);
+    let sector = patched(&[(100, &version), (193, &[8]), (194, &512u16.to_be_bytes())]);
     assert_eq!(
         decode_err(&sector),
-        DecodeError::BadLogSectorSize {
-            size: 512,
-            log: 8,
-        }
+        DecodeError::BadLogSectorSize { size: 512, log: 8 }
     );
 }
 
@@ -1108,7 +1116,9 @@ fn formatter_comparison_ignores_the_two_placements_no_option_pins() {
     profile.root_inode_ag = 1;
     assert_eq!(
         decoded.matches_witness(&profile),
-        Err(ProfileMismatch { field: "root_inode" })
+        Err(ProfileMismatch {
+            field: "root_inode"
+        })
     );
 }
 
@@ -1116,7 +1126,10 @@ fn formatter_comparison_ignores_the_two_placements_no_option_pins() {
 fn the_declared_profile_names_its_formatter_command() {
     let command = PROFILE.mkfs_command;
     assert!(command.starts_with("mkfs.xfs "), "{command}");
-    assert_eq!(PROFILE.data_blocks * u64::from(PROFILE.block_size), DEVICE_BYTES);
+    assert_eq!(
+        PROFILE.data_blocks * u64::from(PROFILE.block_size),
+        DEVICE_BYTES
+    );
     assert_eq!(
         PROFILE.ag_blocks * PROFILE.ag_count,
         u32::try_from(PROFILE.data_blocks).unwrap()
@@ -1153,14 +1166,7 @@ fn the_declared_profile_names_its_formatter_command() {
 /// Values written over the witness to look for a field that reaches unchecked arithmetic: an empty
 /// count, every log field at its maximum, a single low bit, a single high bit, and alternating
 /// bytes so that both narrow and wide fields see non-trivial values.
-const HOSTILE_VALUES: [u64; 6] = [
-    0,
-    u64::MAX,
-    1,
-    1 << 63,
-    0xFFFF_FFFF,
-    0x1010_1010_1010_1010,
-];
+const HOSTILE_VALUES: [u64; 6] = [0, u64::MAX, 1, 1 << 63, 0xFFFF_FFFF, 0x1010_1010_1010_1010];
 
 /// Every relation the returned geometry claims, re-checked on a decode that succeeded, so an
 /// accepting path cannot hand back a geometry the decoder itself would have rejected.
@@ -1200,10 +1206,7 @@ fn check_geometry_invariants(decoded: &Decoded, device_bytes: u64, demand: Check
             assert!(blocks > 0);
             assert!(start.raw >= 1);
             // The reported split must be exactly the split the encoding defines.
-            assert_eq!(
-                start.raw >> u32::from(geometry.ag_block_log),
-                start.agno
-            );
+            assert_eq!(start.raw >> u32::from(geometry.ag_block_log), start.agno);
             assert_eq!(
                 start.raw & low_mask(geometry.ag_block_log),
                 u64::from(start.agbno)

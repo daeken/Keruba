@@ -268,8 +268,10 @@ pub const FEAT_INCOMPAT_NREXT64: u32 = 1 << 5;
 /// Compatible feature bits this decoder interprets: none are defined, so any set bit is rejected.
 const COMPAT_SUPPORTED: u32 = 0;
 /// Read-only-compatible feature bits this decoder interprets.
-const RO_COMPAT_SUPPORTED: u32 =
-    FEAT_RO_COMPAT_FINOBT | FEAT_RO_COMPAT_RMAPBT | FEAT_RO_COMPAT_REFLINK | FEAT_RO_COMPAT_INOBTCNT;
+const RO_COMPAT_SUPPORTED: u32 = FEAT_RO_COMPAT_FINOBT
+    | FEAT_RO_COMPAT_RMAPBT
+    | FEAT_RO_COMPAT_REFLINK
+    | FEAT_RO_COMPAT_INOBTCNT;
 /// Incompatible feature bits this decoder interprets. `NEEDSREPAIR` is deliberately excluded: this
 /// decoder does not interpret repair state, so a superblock carrying it is unsupported here even
 /// though the format defines it.
@@ -818,13 +820,19 @@ impl Decoded {
     pub fn conforms_to(&self, profile: &Profile) -> Result<(), ProfileMismatch> {
         let g = &self.geometry;
         if g.block_size != profile.block_size {
-            return Err(ProfileMismatch { field: "block_size" });
+            return Err(ProfileMismatch {
+                field: "block_size",
+            });
         }
         if g.sector_size != profile.sector_size {
-            return Err(ProfileMismatch { field: "sector_size" });
+            return Err(ProfileMismatch {
+                field: "sector_size",
+            });
         }
         if g.inode_size != profile.inode_size {
-            return Err(ProfileMismatch { field: "inode_size" });
+            return Err(ProfileMismatch {
+                field: "inode_size",
+            });
         }
         if g.ag_blocks != profile.ag_blocks {
             return Err(ProfileMismatch { field: "ag_blocks" });
@@ -833,16 +841,24 @@ impl Decoded {
             return Err(ProfileMismatch { field: "ag_count" });
         }
         if g.data_blocks != profile.data_blocks {
-            return Err(ProfileMismatch { field: "data_blocks" });
+            return Err(ProfileMismatch {
+                field: "data_blocks",
+            });
         }
         if g.inode_chunk_blocks != profile.inode_chunk_blocks {
-            return Err(ProfileMismatch { field: "inode_chunk_blocks" });
+            return Err(ProfileMismatch {
+                field: "inode_chunk_blocks",
+            });
         }
         if g.inode_alignment != profile.inode_alignment {
-            return Err(ProfileMismatch { field: "inode_alignment" });
+            return Err(ProfileMismatch {
+                field: "inode_alignment",
+            });
         }
         if g.sparse_inode_alignment != profile.sparse_inode_alignment {
-            return Err(ProfileMismatch { field: "sparse_inode_alignment" });
+            return Err(ProfileMismatch {
+                field: "sparse_inode_alignment",
+            });
         }
         if !matches!(g.log, LogLocation::Internal { .. })
             || g.log.blocks() != profile.log_blocks
@@ -851,10 +867,14 @@ impl Decoded {
             return Err(ProfileMismatch { field: "log" });
         }
         if self.features.incompat != profile.features_incompat {
-            return Err(ProfileMismatch { field: "features_incompat" });
+            return Err(ProfileMismatch {
+                field: "features_incompat",
+            });
         }
         if self.features.read_only_compat != profile.features_ro_compat {
-            return Err(ProfileMismatch { field: "features_ro_compat" });
+            return Err(ProfileMismatch {
+                field: "features_ro_compat",
+            });
         }
         if self.header.label != profile.label {
             return Err(ProfileMismatch { field: "label" });
@@ -880,7 +900,9 @@ impl Decoded {
             || g.root_inode.ag_block != profile.root_inode_ag_block
             || g.root_inode.slot != profile.root_inode_slot
         {
-            return Err(ProfileMismatch { field: "root_inode" });
+            return Err(ProfileMismatch {
+                field: "root_inode",
+            });
         }
         Ok(())
     }
@@ -1139,11 +1161,7 @@ pub fn decode(
             features.read_only_compat,
             RO_COMPAT_SUPPORTED,
         ),
-        (
-            FeatureMask::Incompat,
-            features.incompat,
-            INCOMPAT_SUPPORTED,
-        ),
+        (FeatureMask::Incompat, features.incompat, INCOMPAT_SUPPORTED),
         (
             FeatureMask::LogIncompat,
             features.log_incompat,
@@ -1281,11 +1299,12 @@ pub fn decode(
             max: max_data_blocks,
         });
     }
-    let data_bytes = data_blocks
-        .checked_mul(u64::from(block_size))
-        .ok_or(DecodeError::ArithmeticOverflow {
-            field: Field::DataBytes,
-        })?;
+    let data_bytes =
+        data_blocks
+            .checked_mul(u64::from(block_size))
+            .ok_or(DecodeError::ArithmeticOverflow {
+                field: Field::DataBytes,
+            })?;
     let last_ag_blocks = data_blocks - u64::from(ag_count - 1) * ag_blocks64;
     let last_ag_blocks = u32::try_from(last_ag_blocks).map_err(|_| DecodeError::BadAgCount {
         declared: ag_count,
@@ -1324,10 +1343,7 @@ pub fn decode(
     };
     if rt_blocks == 0 {
         rt_geometry_bad(
-            rt_extents != 0
-                || rt_bitmap_blocks != 0
-                || rt_extents_log != 0
-                || free_extents != 0,
+            rt_extents != 0 || rt_bitmap_blocks != 0 || rt_extents_log != 0 || free_extents != 0,
         )?;
     } else {
         let expected_extents = rt_blocks / u64::from(rext_size_blocks);
