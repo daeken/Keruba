@@ -300,6 +300,46 @@ pub enum Error {
     Unsupported,
 }
 
+/// The request-local cancellation input on `BeginRevoke`. It is sampled after
+/// every other preflight check and before the cut, so an otherwise admissible
+/// cancelled request returns `Cancelled` and changes nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Disposition {
+    Proceed,
+    CancelBeforeCommit,
+}
+
+impl Disposition {
+    /// Whether the request asks to cancel before commit. Request-local input,
+    /// sampled after every other `BeginRevoke` check.
+    fn cancel_requested(self) -> (r: bool)
+        ensures r == (self == Disposition::CancelBeforeCommit)
+    {
+        match self {
+            Disposition::Proceed => false,
+            Disposition::CancelBeforeCommit => true,
+        }
+    }
+}
+
+/// A `Poll` observation on the one recorded obligation: `Pending` while the
+/// snapshotted effect is still outstanding, `Ready` once nothing it snapshotted
+/// is still outstanding. Neither variant frees anything.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Progress {
+    Pending,
+    Ready,
+}
+
+/// A `Finalize` observation. `Pending` means the record still holds an
+/// `Awaiting` obligation; `Completed` means its exact affected set was removed
+/// and the record consumed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Completion {
+    Pending,
+    Completed,
+}
+
 /// Bootstrap validation failure. The fixed manifest is checked before any
 /// authority is installed. `Exhausted` means the instance issuer reached
 /// `u64::MAX`; it never wraps or reissues an id.
@@ -422,6 +462,53 @@ pub struct Ticket {
     object: ObjectKey,
     revision: u64,
     observer: DomainKey,
+}
+/// Sealed evidence that the one fixture provider's modeled synthetic activity
+/// has ended. The field is private and the type is deliberately not `Copy`, so
+/// only the provider mints one -- from the key it captured at retention, at most
+/// once per activity. Nothing public accepts one as a credential.
+struct SyntheticDone {
+    key: EffectKey,
+}
+
+/// The one fixed synthetic provider. It is the sole target of `Retain`; at a
+/// committed retention it captures the exact effect key the core recorded, in
+/// the same serialized step, so it never has to stamp a key from the slot when
+/// the activity ends. In a real composition the end-of-activity notification is
+/// external; the core proves exact matching and accounting against the captured
+/// key, not independent knowledge that the work happened.
+struct Provider {
+    captured: Option<EffectKey>,
+}
+
+impl Provider {
+    /// Capture the key of the retention this step just committed. Reading the
+    /// record is exactly the capture: the record is the core's own testimony of
+    /// what the provider's activity is.
+    fn capture_from(&mut self, core: &Core) -> (r: ())
+        ensures same_effect_key_option(final(self).captured, core.retained)
+    {
+        self.captured = core.retained;
+    }
+
+    /// Mint the completion evidence for the captured activity, exactly once. A
+    /// second call has nothing to end.
+    fn end(&mut self) -> (r: Option<SyntheticDone>)
+        ensures
+            final(self).captured == None,
+            match r {
+                Some(d) => same_effect_key_option(old(self).captured, Some(d.key)),
+                None => true,
+            },
+    {
+        match self.captured {
+            Some(k) => {
+                self.captured = None;
+                Some(SyntheticDone { key: k })
+            }
+            None => None,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -919,6 +1006,13 @@ spec fn effect_key_is_none(a: Option<EffectKey>) -> bool {
         Some(_) => false,
     }
 }
+/// The one retained-effect slot is occupied.
+spec fn effect_key_is_some(a: Option<EffectKey>) -> bool {
+    match a {
+        None => false,
+        Some(_) => true,
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Inductive invariant: table geometry, live forest and the retirement ledger
@@ -1257,6 +1351,341 @@ spec fn child_link_ok(c: &Core, g: Grant) -> bool {
 
 /// The inductive invariant preserved by every enabled transition from the
 /// checked initial state.
+// ---------------------------------------------------------------------------
+// The admission cut: exact lineage snapshot and the fenced table
+// ---------------------------------------------------------------------------
+
+/// The same grant, marked fenced. Fencing keeps every other field, so the
+/// incarnation (holder, local, serial, object, rights, scope, parent link) is
+/// unchanged and an old selector stays `Stale` rather than resolving elsewhere.
+spec fn fence(g: Grant) -> Grant {
+    Grant {
+        holder: g.holder,
+        local: g.local,
+        object: g.object,
+        parent: g.parent,
+        rights: g.rights,
+        scope: g.scope,
+        serial: g.serial,
+        fenced: true,
+    }
+}
+
+fn fence_exec(g: Grant) -> (r: Grant)
+    ensures r == fence(g)
+{
+    Grant {
+        holder: g.holder,
+        local: g.local,
+        object: g.object,
+        parent: g.parent,
+        rights: g.rights,
+        scope: g.scope,
+        serial: g.serial,
+        fenced: true,
+    }
+}
+
+fn same_key_exec(a: GrantKey, b: GrantKey) -> (r: bool)
+    ensures r == same_key(a, b)
+{
+    is_same_instance(a.instance, b.instance)
+        && same_domain_exec(a.domain, b.domain)
+        && a.local == b.local
+        && a.serial == b.serial
+}
+
+fn grant_key_exec(c: &Core, g: Grant) -> (r: GrantKey)
+    ensures r == grant_key(c, g)
+{
+    GrantKey { instance: c.instance, domain: g.holder, local: g.local, serial: g.serial }
+}
+
+/// The key of the grant placed at one table index, if that index holds a grant.
+spec fn placed_key(c: &Core, i: int) -> Option<GrantKey> {
+    match slot_grant(c, i) {
+        Some(g) => Some(grant_key(c, g)),
+        None => None,
+    }
+}
+
+/// One entry of the cut's exact lineage snapshot: the key of the grant placed
+/// there when it is the anchor or a descendant of it, and empty otherwise.
+spec fn lineage_key(c: &Core, anchor: GrantKey, i: int) -> Option<GrantKey> {
+    match slot_grant(c, i) {
+        Some(g) => {
+            if descendant_or_self(c, anchor, grant_key(c, g)) {
+                Some(grant_key(c, g))
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// The whole snapshot: every placed grant in the anchor's inclusive lineage and
+/// nothing else. There is no scan beyond the fixed table, and a sibling is not
+/// absorbed because a sibling does not reach the anchor.
+spec fn lineage_snapshot(c: &Core, anchor: GrantKey) -> Seq<Option<GrantKey>> {
+    Seq::new(TOTAL_SLOTS as nat, |i: int| lineage_key(c, anchor, i))
+}
+
+/// The snapshot entry at one index names exactly this key.
+spec fn snapshot_at(a: Seq<Option<GrantKey>>, i: int, k: GrantKey) -> bool {
+    match a[i] {
+        Some(x) => same_key(x, k),
+        None => false,
+    }
+}
+
+spec fn snapshot_has(a: Seq<Option<GrantKey>>, k: GrantKey) -> bool {
+    exists|i: int| 0 <= i < TOTAL_SLOTS && #[trigger] snapshot_at(a, i, k)
+}
+
+/// The slot after the cut: a grant the snapshot owns is fenced, a grant it does
+/// not own and every non-grant entry keep their exact contents.
+spec fn fenced_entry(c: &Core, i: int, affected: Seq<Option<GrantKey>>) -> SlotEntry {
+    if 0 <= i < TOTAL_SLOTS {
+        match c.slots[i] {
+            SlotEntry::Grant(g) => match affected[i] {
+                Some(k) => {
+                    if same_key(k, grant_key(c, g)) {
+                        SlotEntry::Grant(fence(g))
+                    } else {
+                        SlotEntry::Grant(g)
+                    }
+                }
+                None => SlotEntry::Grant(g),
+            },
+            other => other,
+        }
+    } else {
+        SlotEntry::Empty
+    }
+}
+
+spec fn cut_table(c: &Core, affected: Seq<Option<GrantKey>>) -> Seq<SlotEntry> {
+    Seq::new(TOTAL_SLOTS as nat, |i: int| fenced_entry(c, i, affected))
+}
+/// Executable mirror of `snapshot_at`: does the entry at one index name this key.
+fn snapshot_named(a: &[Option<GrantKey>; TOTAL_SLOTS], i: usize, k: GrantKey) -> (r: bool)
+    requires i < TOTAL_SLOTS
+    ensures r == snapshot_at(a@, i as int, k)
+{
+    match a[i] {
+        Some(x) => same_key_exec(x, k),
+        None => false,
+    }
+}
+
+/// Executable mirror of `snapshot_has`: the fixed table's five entries, no scan.
+fn snapshot_has_exec(a: &[Option<GrantKey>; TOTAL_SLOTS], k: GrantKey) -> (r: bool)
+    ensures r == snapshot_has(a@, k)
+{
+    if snapshot_named(a, 0, k) {
+        assert(snapshot_at(a@, 0, k));
+        return true;
+    }
+    if snapshot_named(a, 1, k) {
+        assert(snapshot_at(a@, 1, k));
+        return true;
+    }
+    if snapshot_named(a, 2, k) {
+        assert(snapshot_at(a@, 2, k));
+        return true;
+    }
+    if snapshot_named(a, 3, k) {
+        assert(snapshot_at(a@, 3, k));
+        return true;
+    }
+    if snapshot_named(a, 4, k) {
+        assert(snapshot_at(a@, 4, k));
+        return true;
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies !#[trigger] snapshot_at(a@, i, k) by {
+        if i == 0 {
+        } else if i == 1 {
+        } else if i == 2 {
+        } else if i == 3 {
+        } else if i == 4 {
+        }
+    };
+    false
+}
+
+/// Executable mirror of `record_is_some`.
+fn record_is_some_exec(a: Option<RetirementRecord>) -> (r: bool)
+    ensures r == record_is_some(a)
+{
+    match a {
+        None => false,
+        Some(_) => true,
+    }
+}
+
+/// `BeginRevoke`'s ordered checks. The revoker is resolved as a live selector
+/// with `Revoke`; the target is resolved with the same ordered selector checks,
+/// then required to lie in the revoker's inclusive subtree; then the one record,
+/// the cut revision and finally the request-local cancellation.
+spec fn begin_revoke_error(
+    c: &Core,
+    ctx: &AuthCtx,
+    revoker: Handle,
+    target: Handle,
+    disposition: Disposition,
+) -> Option<Error> {
+    match ctx_error(c, ctx) {
+        Some(e) => Some(e),
+        None => match selector_error(c, ctx, revoker) {
+            Some(e) => Some(e),
+            None => match grant_at(c, revoker.domain.id, revoker.local) {
+                None => Some(Error::Stale),
+                Some(rg) => {
+                    if !rg.rights.may_revoke {
+                        Some(Error::Denied)
+                    } else {
+                        match selector_error(c, ctx, target) {
+                            Some(e) => Some(e),
+                            None => match grant_at(c, target.domain.id, target.local) {
+                                None => Some(Error::Stale),
+                                Some(tg) => {
+                                    if !descendant_or_self(c, grant_key(c, rg), grant_key(c, tg)) {
+                                        Some(Error::Denied)
+                                    } else if record_is_some(c.record) {
+                                        Some(Error::Busy)
+                                    } else if c.cut_revision == u64::MAX {
+                                        Some(Error::NoSpace)
+                                    } else if disposition == Disposition::CancelBeforeCommit {
+                                        Some(Error::Cancelled)
+                                    } else {
+                                        None
+                                    }
+                                },
+                            },
+                        }
+                    }
+                },
+            },
+        },
+    }
+}
+
+/// `BeginRevoke` commits exactly when no ordered check failed.
+spec fn begin_revoke_admissible(
+    c: &Core,
+    ctx: &AuthCtx,
+    revoker: Handle,
+    target: Handle,
+    disposition: Disposition,
+) -> bool {
+    match begin_revoke_error(c, ctx, revoker, target, disposition) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+/// The exact success frame of `BeginRevoke`: one record installed with the
+/// exact ticket identity, the snapshot equal to the target's inclusive lineage,
+/// exactly those slots fenced and nothing else changed.
+spec fn revoke_started(new: &Core, old: &Core, ctx: &AuthCtx, ticket: Ticket) -> bool {
+    &&& same_instance(new.instance, old.instance)
+    &&& new.manifest == old.manifest
+    &&& new.boot_id == old.boot_id
+    &&& new.next_serial == old.next_serial
+    &&& new.admissions == old.admissions
+    &&& new.delegation_used == old.delegation_used
+    &&& new.cut_revision == old.cut_revision + 1
+    &&& same_effect_key_option(new.retained, old.retained)
+    &&& match new.record {
+        None => false,
+        Some(r) => {
+            &&& same_instance(r.instance, new.instance)
+            &&& same_key(r.target, ticket.target)
+            &&& same_object(r.object, ticket.object)
+            &&& r.revision == ticket.revision
+            &&& r.revision == new.cut_revision
+            &&& same_domain(r.observer, ticket.observer)
+            &&& same_domain(r.observer, ctx.domain)
+            &&& same_instance(ticket.instance, new.instance)
+            &&& r.affected@ == lineage_snapshot(old, r.target)
+            &&& new.slots@ == cut_table(old, r.affected@)
+            // The one dependency is exactly the outstanding activity when the
+            // cut owns its grant, and absent otherwise.
+            &&& match old.retained {
+                Some(k) => {
+                    if snapshot_has(r.affected@, k.grant) {
+                        match r.dependency {
+                            Some(d) => same_effect_key(d.key, k) && !d.satisfied,
+                            None => false,
+                        }
+                    } else {
+                        r.dependency == None
+                    }
+                }
+                None => r.dependency == None,
+            }
+        },
+    }
+}
+
+/// `Poll` matched the record and reported exactly whether its one obligation is
+/// still awaiting. Read-only: the whole state is unchanged.
+spec fn poll_observed(new: &Core, old: &Core, progress: Progress) -> bool {
+    &&& unchanged(new, old)
+    &&& match old.record {
+        None => false,
+        Some(r) => match r.dependency {
+            Some(d) => {
+                &&& if d.satisfied {
+                    progress == Progress::Ready
+                } else {
+                    progress == Progress::Pending
+                }
+            }
+            None => progress == Progress::Ready,
+        },
+    }
+}
+
+/// `Poll`'s ordered checks: context, then the ticket's instance, observer and
+/// the entire current record.
+spec fn poll_error(c: &Core, ctx: &AuthCtx, ticket: Ticket) -> Option<Error> {
+    match ctx_error(c, ctx) {
+        Some(e) => Some(e),
+        None => {
+            if !same_instance(ticket.instance, c.instance) {
+                Some(Error::Stale)
+            } else if !same_domain(ticket.observer, ctx.domain) {
+                Some(Error::Denied)
+            } else {
+                match c.record {
+                    None => Some(Error::Stale),
+                    Some(r) => {
+                        if same_key(r.target, ticket.target)
+                            && same_object(r.object, ticket.object)
+                            && r.revision == ticket.revision
+                            && same_instance(r.instance, ticket.instance)
+                        {
+                            None
+                        } else {
+                            Some(Error::Stale)
+                        }
+                    },
+                }
+            }
+        },
+    }
+}
+
+/// `Poll` commits exactly when no ordered check failed.
+spec fn poll_admissible(c: &Core, ctx: &AuthCtx, ticket: Ticket) -> bool {
+    match poll_error(c, ctx, ticket) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
 spec fn inv(c: &Core) -> bool {
     &&& c.boot_id == BOOT_ID
     &&& base(c.manifest.root.id) == 0
@@ -1358,7 +1787,99 @@ spec fn delegate_admissible(
     }
 }
 
-spec fn use_admitted(
+/// The ordered context checks every request entry performs, reported as the
+/// exact first failure. `None` means the context is accepted.
+spec fn ctx_error(c: &Core, ctx: &AuthCtx) -> Option<Error> {
+    if !same_instance(ctx.instance, c.instance) {
+        Some(Error::Stale)
+    } else if ctx.boot_id != c.boot_id {
+        Some(Error::Stale)
+    } else if ctx.class.bits != CORE_CLASS {
+        Some(Error::Unsupported)
+    } else if !(same_domain(ctx.domain, c.manifest.root)
+        || same_domain(ctx.domain, c.manifest.service))
+    {
+        Some(Error::Denied)
+    } else {
+        None
+    }
+}
+
+/// The ordered live-selector resolution checks one named selector performs:
+/// instance, authenticated caller's exact domain incarnation, local bound,
+/// exact occupancy, exact holder, then liveness. A fenced incarnation is `Stale`
+/// as a live selector, before or after physical removal. The invariant's
+/// `live_wf` extends the last check to the whole ancestor chain, so the checks
+/// themselves never walk it.
+spec fn selector_error(c: &Core, ctx: &AuthCtx, h: Handle) -> Option<Error> {
+    if !same_instance(h.instance, c.instance) {
+        Some(Error::Stale)
+    } else if !same_domain(h.domain, ctx.domain) {
+        // Deliberately before the local bound, the slot lookup and the ancestry
+        // check: a foreign target is rejected without reading its slot.
+        Some(Error::Denied)
+    } else if !(h.local < domain_capacity(h.domain.id)) {
+        Some(Error::Invalid)
+    } else {
+        match grant_at(c, h.domain.id, h.local) {
+            None => Some(Error::Stale),
+            Some(g) => {
+                if !(h.serial == g.serial && same_object(h.object, g.object)) {
+                    Some(Error::Stale)
+                } else if !same_domain(g.holder, ctx.domain) {
+                    Some(Error::Denied)
+                } else if g.fenced {
+                    Some(Error::Stale)
+                } else {
+                    None
+                }
+            },
+        }
+    }
+}
+
+/// `Retain`'s ordered checks: the context, live selector and holder, `Use` and
+/// effect scope, admission exhaustion, then the one retained slot.
+spec fn retain_error(c: &Core, ctx: &AuthCtx, h: Handle, effect: Effect) -> Option<Error> {
+    match ctx_error(c, ctx) {
+        Some(e) => Some(e),
+        None => match selector_error(c, ctx, h) {
+            Some(e) => Some(e),
+            None => match grant_at(c, h.domain.id, h.local) {
+                None => Some(Error::Stale),
+                Some(g) => {
+                    if !g.rights.may_use {
+                        Some(Error::Denied)
+                    } else if !g.scope.allows(effect) {
+                        Some(Error::Denied)
+                    } else if c.admissions == u64::MAX {
+                        Some(Error::NoSpace)
+                    } else if effect_key_is_some(c.retained) {
+                        Some(Error::NoSpace)
+                    } else {
+                        None
+                    }
+                },
+            },
+        },
+    }
+}
+
+/// A `Retain` commits exactly when no ordered check failed.
+spec fn retain_admissible(c: &Core, ctx: &AuthCtx, h: Handle, effect: Effect) -> bool {
+    match retain_error(c, ctx, h, effect) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+/// The authority, scope and counter checks one synthetic admission performed,
+/// plus its exact write frame:/// The authority, scope and counter checks one synthetic admission performed,
+/// plus its exact write frame: the table, serials and the ledger untouched, the
+/// admission counter advanced by exactly one, and a receipt naming exactly the
+/// grant and effect. `Use` and `Retain` share this frame; `Retain` adds the one
+/// recorded activity and `Use` the untouched retained slot.
+spec fn admission_frame(
     new: &Core,
     old: &Core,
     ctx: DomainKey,
@@ -1389,7 +1910,42 @@ spec fn use_admitted(
             &&& new.delegation_used == old.delegation_used
             &&& new.cut_revision == old.cut_revision
             &&& same_record_option(new.record, old.record)
-            &&& same_effect_key_option(new.retained, old.retained)
+        },
+        None => false,
+    }
+}
+
+/// A `Use` commits only when it records no retained activity.
+spec fn use_admitted(
+    new: &Core,
+    old: &Core,
+    ctx: DomainKey,
+    h: Handle,
+    effect: Effect,
+    receipt: UseReceipt,
+) -> bool {
+    &&& admission_frame(new, old, ctx, h, effect, receipt)
+    &&& same_effect_key_option(new.retained, old.retained)
+}
+
+/// The exact success frame of `Retain`: the admission frame, plus the one
+/// retained slot holding this effect's full key with its new admission number.
+spec fn retention_recorded(
+    new: &Core,
+    old: &Core,
+    ctx: &AuthCtx,
+    h: Handle,
+    effect: Effect,
+    receipt: UseReceipt,
+) -> bool {
+    &&& admission_frame(new, old, ctx.domain, h, effect, receipt)
+    &&& match new.retained {
+        Some(k) => {
+            &&& same_instance(k.instance, new.instance)
+            &&& same_object(k.object, h.object)
+            &&& same_key(k.grant, receipt.grant)
+            &&& k.kind == effect
+            &&& k.number == new.admissions
         },
         None => false,
     }
@@ -1426,6 +1982,150 @@ impl Core {
         match self.slots[idx] {
             SlotEntry::Empty => true,
             _ => false,
+        }
+    }
+
+    /// Resolve a grant key to the exact grant it names, if the key is exact.
+    fn resolve_key(&self, k: GrantKey) -> (r: Option<Grant>)
+        ensures r == key_resolve(self, k)
+    {
+        if !is_same_instance(k.instance, self.instance) {
+            return None;
+        }
+        if k.local >= domain_capacity_exec(k.domain.id) {
+            return None;
+        }
+        let b = base_exec(k.domain.id);
+        assert(b + k.local < TOTAL_SLOTS) by {
+            if k.domain.id.bits == DomainId::ROOT.bits {
+                assert(base(k.domain.id) == 0);
+                assert(domain_capacity(k.domain.id) == ROOT_CAPACITY as int);
+            } else {
+                assert(base(k.domain.id) == ROOT_CAPACITY as int);
+                assert(domain_capacity(k.domain.id) == SERVICE_CAPACITY as int);
+                assert(ROOT_CAPACITY as int + SERVICE_CAPACITY as int == TOTAL_SLOTS);
+            }
+        }
+        match self.slots[base_exec(k.domain.id) + k.local] {
+            SlotEntry::Grant(g) => {
+                if g.serial == k.serial && same_domain_exec(k.domain, g.holder) {
+                    Some(g)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the grant named by `k` is the anchor itself or one of its exact
+    /// descendants. The walk follows stored parent links and is bounded by the
+    /// table size; serials strictly decrease along a parent link, so every chain
+    /// is shorter than the table.
+    fn descends_from(&self, anchor: GrantKey, k: GrantKey) -> (r: bool)
+        ensures r == descendant_or_self(self, anchor, k)
+    {
+        let mut cur = k;
+        let mut fuel: usize = 0;
+        while fuel < TOTAL_SLOTS
+            invariant
+                fuel <= TOTAL_SLOTS,
+                reaches(self, anchor, k, TOTAL_SLOTS as nat)
+                    == reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat),
+            decreases TOTAL_SLOTS - fuel,
+        {
+            if same_key_exec(cur, anchor) {
+                assert(reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat));
+                return true;
+            }
+            match self.resolve_key(cur) {
+                Some(g) => match g.parent {
+                    Some(p) => {
+                        assert(reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat)
+                            == reaches(self, anchor, p, (TOTAL_SLOTS - fuel - 1) as nat));
+                        fuel = fuel + 1;
+                        cur = p;
+                    }
+                    None => {
+                        assert(!reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat));
+                        return false;
+                    }
+                },
+                None => {
+                    assert(!reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat));
+                    return false;
+                }
+            }
+        }
+        assert(!reaches(self, anchor, cur, 0));
+        false
+    }
+
+    /// One snapshot entry, resolved from the table at this index: the key of a
+    /// grant in the anchor's inclusive lineage, and empty for every other entry.
+    fn lineage_at(&self, i: usize, anchor: GrantKey) -> (r: Option<GrantKey>)
+        requires (i as int) < TOTAL_SLOTS
+        ensures r == lineage_key(self, anchor, i as int)
+    {
+        match self.slots[i] {
+            SlotEntry::Grant(g) => {
+                assert(slot_grant(self, i as int) == Some(g));
+                let k = grant_key_exec(self, g);
+                if self.descends_from(anchor, k) {
+                    Some(k)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The exact lineage snapshot of `anchor`: every placed grant in its
+    /// inclusive lineage, at its own table index, and nothing else.
+    fn lineage_snapshot_of(&self, anchor: GrantKey) -> (r: [Option<GrantKey>; TOTAL_SLOTS])
+        ensures r@ =~= lineage_snapshot(self, anchor)
+    {
+        let a: [Option<GrantKey>; TOTAL_SLOTS] = [
+            self.lineage_at(0, anchor),
+            self.lineage_at(1, anchor),
+            self.lineage_at(2, anchor),
+            self.lineage_at(3, anchor),
+            self.lineage_at(4, anchor),
+        ];
+        assert(a@ =~= lineage_snapshot(self, anchor));
+        a
+    }
+
+    /// One entry of the post-cut table: a grant the snapshot names is fenced,
+    /// every other entry keeps its exact contents.
+    fn fenced_entry_at(&self, i: usize, affected: &[Option<GrantKey>; TOTAL_SLOTS]) -> (r: SlotEntry)
+        requires (i as int) < TOTAL_SLOTS
+        ensures r == fenced_entry(self, i as int, affected@)
+    {
+        match self.slots[i] {
+            SlotEntry::Grant(g) => match affected[i] {
+                Some(k) => {
+                    let gk = grant_key_exec(self, g);
+                    if same_key_exec(k, gk) {
+                        SlotEntry::Grant(fence_exec(g))
+                    } else {
+                        SlotEntry::Grant(g)
+                    }
+                }
+                None => SlotEntry::Grant(g),
+            },
+            other => other,
+        }
+    }
+
+    /// The one retained-effect slot is occupied.
+    fn retained_occupied(&self) -> (r: bool)
+        ensures r == effect_key_is_some(self.retained)
+    {
+        match self.retained {
+            Some(_) => true,
+            None => false,
         }
     }
 
@@ -1518,6 +2218,302 @@ impl Core {
         };
         assert(use_admitted(self, old(self), ctx.domain, h, effect, receipt));
         Ok(receipt)
+    }
+
+    /// Admit one synthetic effect and record it as the single outstanding
+    /// activity the fixture provider may later settle. The context, live
+    /// selector and holder, `Use` right, scope and admission counter checks are
+    /// exactly `Use`'s; the one retained slot is the only difference. The call
+    /// returns the same admission observation `Use` returns and nothing else.
+    fn retain(&mut self, ctx: &AuthCtx, h: Handle, effect: Effect) -> (r: Result<UseReceipt, Error>)
+        ensures
+            r.is_ok() == retain_admissible(old(self), ctx, h, effect),
+            match r {
+                Ok(receipt) => retention_recorded(final(self), old(self), ctx, h, effect, receipt),
+                Err(e) => unchanged(final(self), old(self))
+                    && retain_error(old(self), ctx, h, effect) == Some(e),
+            }
+    {
+        if !is_same_instance(ctx.instance, self.instance) {
+            return Err(Error::Stale);
+        }
+        if ctx.boot_id != self.boot_id {
+            return Err(Error::Stale);
+        }
+        if ctx.class.bits != CORE_CLASS {
+            return Err(Error::Unsupported);
+        }
+        if !self.valid_domain(ctx.domain) {
+            return Err(Error::Denied);
+        }
+        if !is_same_instance(h.instance, self.instance) {
+            return Err(Error::Stale);
+        }
+        if h.domain.id.bits != ctx.domain.id.bits || h.domain.inc != ctx.domain.inc {
+            return Err(Error::Denied);
+        }
+        if h.local >= domain_capacity_exec(h.domain.id) {
+            return Err(Error::Invalid);
+        }
+        let g = match self.slots[base_exec(h.domain.id) + h.local] {
+            SlotEntry::Grant(g) => g,
+            _ => { return Err(Error::Stale); }
+        };
+        assert(grant_at(self, h.domain.id, h.local) == Some(g));
+        if h.serial != g.serial || h.object.id != g.object.id || h.object.inc != g.object.inc {
+            return Err(Error::Stale);
+        }
+        if g.holder.id.bits != ctx.domain.id.bits || g.holder.inc != ctx.domain.inc {
+            return Err(Error::Denied);
+        }
+        // An exact but fenced incarnation is stale as a live selector; the
+        // invariant bounds this to the node itself, because no live grant can
+        // hang below a fenced one.
+        if g.fenced {
+            return Err(Error::Stale);
+        }
+        if !g.rights.may_use {
+            return Err(Error::Denied);
+        }
+        if !g.scope.allows_effect(effect) {
+            return Err(Error::Denied);
+        }
+        if self.admissions == u64::MAX {
+            return Err(Error::NoSpace);
+        }
+        // One retained effect per core, and an occupied slot is not freed by
+        // fencing: a fenced outstanding activity still owns the slot.
+        if self.retained_occupied() {
+            return Err(Error::NoSpace);
+        }
+        assert(retain_error(old(self), ctx, h, effect) == None);
+        assert(grant_at(self, h.domain.id, h.local) == Some(g));
+        let n = self.admissions + 1;
+        self.admissions = n;
+        let key = EffectKey {
+            instance: ctx.instance,
+            object: g.object,
+            grant: GrantKey {
+                instance: ctx.instance,
+                domain: ctx.domain,
+                local: h.local,
+                serial: h.serial,
+            },
+            kind: effect,
+            number: n,
+        };
+        self.retained = Some(key);
+        let receipt = UseReceipt { grant: key.grant, effect };
+        assert(retention_recorded(self, old(self), ctx, h, effect, receipt));
+        Ok(receipt)
+    }
+
+    /// Cut authority at an exact target. In one step the revoker and target are
+    /// resolved, the target's inclusive lineage is snapshotted, exactly those
+    /// grants are fenced, the one record is installed and a ticket is returned.
+    /// No grant is removed and the outstanding effect is untouched.
+    fn begin_revoke(
+        &mut self,
+        ctx: &AuthCtx,
+        revoker: Handle,
+        target: Handle,
+        disposition: Disposition,
+    ) -> (r: Result<Ticket, Error>)
+        ensures
+            r.is_ok() == begin_revoke_admissible(old(self), ctx, revoker, target, disposition),
+            match r {
+                Ok(ticket) => revoke_started(final(self), old(self), ctx, ticket),
+                Err(e) => unchanged(final(self), old(self))
+                    && begin_revoke_error(old(self), ctx, revoker, target, disposition) == Some(e),
+            }
+    {
+        if !is_same_instance(ctx.instance, self.instance) {
+            return Err(Error::Stale);
+        }
+        if ctx.boot_id != self.boot_id {
+            return Err(Error::Stale);
+        }
+        if ctx.class.bits != CORE_CLASS {
+            return Err(Error::Unsupported);
+        }
+        if !self.valid_domain(ctx.domain) {
+            return Err(Error::Denied);
+        }
+        // The revoker: the same ordered live-selector resolution every grant
+        // authority check performs.
+        if !is_same_instance(revoker.instance, self.instance) {
+            return Err(Error::Stale);
+        }
+        if revoker.domain.id.bits != ctx.domain.id.bits || revoker.domain.inc != ctx.domain.inc {
+            return Err(Error::Denied);
+        }
+        if revoker.local >= domain_capacity_exec(revoker.domain.id) {
+            return Err(Error::Invalid);
+        }
+        let rg = match self.slots[base_exec(revoker.domain.id) + revoker.local] {
+            SlotEntry::Grant(g) => g,
+            _ => { return Err(Error::Stale); }
+        };
+        assert(grant_at(self, revoker.domain.id, revoker.local) == Some(rg));
+        if revoker.serial != rg.serial
+            || revoker.object.id != rg.object.id
+            || revoker.object.inc != rg.object.inc
+        {
+            return Err(Error::Stale);
+        }
+        if rg.holder.id.bits != ctx.domain.id.bits || rg.holder.inc != ctx.domain.inc {
+            return Err(Error::Denied);
+        }
+        if rg.fenced {
+            return Err(Error::Stale);
+        }
+        // Revoke is checked here and nowhere else: it authorizes no data access.
+        if !rg.rights.may_revoke {
+            return Err(Error::Denied);
+        }
+        // The target: the same ordered selector checks, so a same-instance
+        // foreign target is denied before its slot is read at all.
+        if !is_same_instance(target.instance, self.instance) {
+            return Err(Error::Stale);
+        }
+        if target.domain.id.bits != ctx.domain.id.bits || target.domain.inc != ctx.domain.inc {
+            return Err(Error::Denied);
+        }
+        if target.local >= domain_capacity_exec(target.domain.id) {
+            return Err(Error::Invalid);
+        }
+        let tg = match self.slots[base_exec(target.domain.id) + target.local] {
+            SlotEntry::Grant(g) => g,
+            _ => { return Err(Error::Stale); }
+        };
+        assert(grant_at(self, target.domain.id, target.local) == Some(tg));
+        if target.serial != tg.serial
+            || target.object.id != tg.object.id
+            || target.object.inc != tg.object.inc
+        {
+            return Err(Error::Stale);
+        }
+        if tg.holder.id.bits != ctx.domain.id.bits || tg.holder.inc != ctx.domain.inc {
+            return Err(Error::Denied);
+        }
+        if tg.fenced {
+            return Err(Error::Stale);
+        }
+        let rkey = grant_key_exec(self, rg);
+        let tkey = grant_key_exec(self, tg);
+        // The target must lie in the revoker's inclusive subtree. Traversal
+        // follows exact parent links across holders, so this closure includes
+        // grants held by the other domain.
+        if !self.descends_from(rkey, tkey) {
+            return Err(Error::Denied);
+        }
+        if record_is_some_exec(self.record) {
+            return Err(Error::Busy);
+        }
+        if self.cut_revision == u64::MAX {
+            return Err(Error::NoSpace);
+        }
+        // Request-local cancellation, sampled after every other check.
+        if disposition.cancel_requested() {
+            return Err(Error::Cancelled);
+        }
+        assert(begin_revoke_error(old(self), ctx, revoker, target, disposition) == None);
+
+        // Commit. Every capacity was checked above, so taking the cut needs no
+        // later allocation: the snapshot is the fixed table's own shape.
+        let revision = self.cut_revision + 1;
+        let affected = self.lineage_snapshot_of(tkey);
+        let dependency = match self.retained {
+            Some(k) => {
+                if snapshot_has_exec(&affected, k.grant) {
+                    Some(Dependency { key: k, satisfied: false })
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        let cut: [SlotEntry; TOTAL_SLOTS] = [
+            self.fenced_entry_at(0, &affected),
+            self.fenced_entry_at(1, &affected),
+            self.fenced_entry_at(2, &affected),
+            self.fenced_entry_at(3, &affected),
+            self.fenced_entry_at(4, &affected),
+        ];
+        let record = RetirementRecord {
+            instance: ctx.instance,
+            target: tkey,
+            object: tg.object,
+            revision,
+            observer: ctx.domain,
+            affected,
+            dependency,
+        };
+        self.slots = cut;
+        self.cut_revision = revision;
+        self.record = Some(record);
+        assert(self.slots@ =~= cut_table(old(self), record.affected@));
+        let ticket = Ticket {
+            instance: ctx.instance,
+            target: tkey,
+            object: tg.object,
+            revision,
+            observer: ctx.domain,
+        };
+        assert(revoke_started(self, old(self), ctx, ticket));
+        Ok(ticket)
+    }
+
+    /// Observe the one recorded obligation. Read-only: `Pending` while the
+    /// snapshotted effect is still outstanding, `Ready` once nothing it
+    /// snapshotted is. `Ready` frees nothing.
+    fn poll(&mut self, ctx: &AuthCtx, ticket: Ticket) -> (r: Result<Progress, Error>)
+        ensures
+            r.is_ok() == poll_admissible(old(self), ctx, ticket),
+            match r {
+                Ok(p) => poll_observed(final(self), old(self), p),
+                Err(e) => unchanged(final(self), old(self))
+                    && poll_error(old(self), ctx, ticket) == Some(e),
+            }
+    {
+        if !is_same_instance(ctx.instance, self.instance) {
+            return Err(Error::Stale);
+        }
+        if ctx.boot_id != self.boot_id {
+            return Err(Error::Stale);
+        }
+        if ctx.class.bits != CORE_CLASS {
+            return Err(Error::Unsupported);
+        }
+        if !self.valid_domain(ctx.domain) {
+            return Err(Error::Denied);
+        }
+        if !is_same_instance(ticket.instance, self.instance) {
+            return Err(Error::Stale);
+        }
+        // Only the original observer may poll, checked before the record is
+        // looked at.
+        if ticket.observer.id.bits != ctx.domain.id.bits || ticket.observer.inc != ctx.domain.inc {
+            return Err(Error::Denied);
+        }
+        let rec = match self.record {
+            Some(rec) => rec,
+            None => { return Err(Error::Stale); }
+        };
+        if !same_key_exec(rec.target, ticket.target)
+            || !is_same_instance(rec.instance, ticket.instance)
+            || rec.revision != ticket.revision
+            || rec.object.id != ticket.object.id
+            || rec.object.inc != ticket.object.inc
+        {
+            return Err(Error::Stale);
+        }
+        let progress = match rec.dependency {
+            Some(d) => if d.satisfied { Progress::Ready } else { Progress::Pending },
+            None => Progress::Ready,
+        };
+        assert(poll_observed(self, old(self), progress));
+        Ok(progress)
     }
 
     /// Install a same-domain child with rights/scope no broader than the parent.
@@ -1783,6 +2779,20 @@ impl Core {
                 Ok(receipt) => Ok(Response::Used(receipt)),
                 Err(e) => Err(e),
             },
+            Request::Retain { handle, effect } => match self.retain(ctx, handle, effect) {
+                Ok(receipt) => Ok(Response::Retained(receipt)),
+                Err(e) => Err(e),
+            },
+            Request::BeginRevoke { revoker, target, disposition } => {
+                match self.begin_revoke(ctx, revoker, target, disposition) {
+                    Ok(ticket) => Ok(Response::Started(ticket)),
+                    Err(e) => Err(e),
+                }
+            },
+            Request::Poll { ticket } => match self.poll(ctx, ticket) {
+                Ok(progress) => Ok(Response::Progress(progress)),
+                Err(e) => Err(e),
+            },
             Request::Attenuate { parent, rights, scope } => match self.attenuate(ctx, parent, rights, scope) {
                 Ok(h) => Ok(Response::Attenuated(h)),
                 Err(e) => Err(e),
@@ -1801,16 +2811,28 @@ impl Core {
 // Public requests and fixed entries
 // ---------------------------------------------------------------------------
 
+#[allow(inconsistent_fields)]
 pub enum Request {
     Use { handle: Handle, effect: Effect },
+    /// `Use`, plus recording the effect as the one outstanding activity.
+    Retain { handle: Handle, effect: Effect },
     Attenuate { parent: Handle, rights: Rights, scope: Scope },
     Delegate { parent: Handle, target: DomainId, destination: usize, rights: Rights, scope: Scope },
+    /// Cut authority at the target. `revoker` must be live with `Revoke`; the
+    /// target must be a live node in the caller's namespace and in the revoker's
+    /// inclusive subtree. `disposition` is request-local.
+    BeginRevoke { revoker: Handle, target: Handle, disposition: Disposition },
+    /// Observe the one recorded obligation. Read-only.
+    Poll { ticket: Ticket },
 }
 
 pub enum Response {
     Used(UseReceipt),
+    Retained(UseReceipt),
     Attenuated(Handle),
     Delegated(Handle),
+    Started(Ticket),
+    Progress(Progress),
 }
 
 /// The host model's composition-root entry. It installs the fixed synthetic
@@ -1818,6 +2840,10 @@ pub enum Response {
 /// manifest, domain, object or rights. In an image the C1 entry calls this once.
 pub struct Dispatcher {
     core: Core,
+    /// The one fixture provider. Its custody is a named trust assumption, like
+    /// the dispatcher's: the field is private and only the crate's own driver
+    /// reaches it.
+    provider: Provider,
 }
 
 impl Dispatcher {
@@ -1842,7 +2868,7 @@ impl Dispatcher {
             domain: self.core.manifest.root,
             class: ExecClass::CORE,
         };
-        self.core.dispatch(&ctx, request)
+        self.entry(&ctx, request)
     }
 
     /// The fixed `Service` entry. No initial service grant exists; the service
@@ -1854,7 +2880,24 @@ impl Dispatcher {
             domain: self.core.manifest.service,
             class: ExecClass::CORE,
         };
-        self.core.dispatch(&ctx, request)
+        self.entry(&ctx, request)
+    }
+
+    /// The one composition-root routing step shared by both fixture entries.
+    /// The only work beyond `Core::dispatch` is the fixture provider's capture
+    /// of a freshly committed retention: it reads the record that same
+    /// serialized step just committed, so the provider never has to stamp a key
+    /// from the slot when the activity ends.
+    fn entry(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>) {
+        let retain = match request {
+            Request::Retain { .. } => true,
+            _ => false,
+        };
+        let r = self.core.dispatch(ctx, request);
+        if retain && r.is_ok() {
+            self.provider.capture_from(&self.core);
+        }
+        r
     }
 }
 
@@ -1875,7 +2918,7 @@ fn boot_with_instance(bits: u64) -> (r: Result<Dispatcher, BootError>)
 {
     let instance = InstanceId { bits };
     match boot_core(instance) {
-        Ok(core) => Ok(Dispatcher { core }),
+        Ok(core) => Ok(Dispatcher { core, provider: Provider { captured: None } }),
         Err(e) => Err(e),
     }
 }
