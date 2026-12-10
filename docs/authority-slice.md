@@ -202,8 +202,9 @@ The probe crate sees `Handle` fields as private (`E0451`), `AuthCtx` and
 therefore checked by the compiler, not only asserted in prose; it is not a Verus
 theorem about code outside the crate. The external probe boots two dispatchers
 through the public API, confirms an `A` handle is `Stale` at `B` (and the
-reverse), and confirms each dispatcher's own selector and admission counter are
-unaffected.
+reverse), and confirms each dispatcher's own selector still works. A host unit
+test independently checks that rejected requests leave the admission counter
+unchanged.
 
 Tests above are evidence, not proof status; only the Verus postconditions are a
 proof, and only for this source under the named toolchain trust.
@@ -238,7 +239,7 @@ contention is not proved and is not part of the separation claim.
 | --- | --- |
 | Executable transitions | Internal `BootstrapToken::consume`, `boot_core`, `Core::use_grant`, `Core::attenuate`, and `Core::delegate` contracts are proved. Public request dispatch and role routing are tested and reviewed, not proved against those contracts. |
 | Admissible success and defined denial | Each core transition proves `Ok` iff its named admissibility predicate. Exact rejection variants are only inspected and tested. |
-| Root provenance | Covered: the root grant is installed only by `BootstrapToken::consume` from the checked fixed manifest; no public op mints a root |
+| Root provenance | Public host bootstrap installs one root in a new synthetic core via `BootstrapToken::consume` and the fixed checked manifest. No runtime request mints a root in an existing core. |
 | Attenuation | Covered: `child_installed` gives bounded rights/scope, same object, parent link, fresh serial, one-slot write frame |
 | Admission versus revoke | **Not covered**: there is no revocation, no admission fence, and no cut |
 | Stale identities | Covered: instance id, boot id, domain incarnation, slot serial, object incarnation, and grant holder are rechecked on every use |
