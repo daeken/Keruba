@@ -22,7 +22,7 @@ SHA-256 `cd0543b5fcd847bbcb43e55d06c679898c3003b40b05d7680f28418ca677ca34`.
 | Item | State |
 | --- | --- |
 | Structural rejection/acceptance and plan derivation (`inspect`) | specified, implemented, host-tested; **not proved** |
-| Synthetic host tests (no external bytes) | 35 tests, default `cargo test` |
+| Synthetic host tests (no external bytes) | 38 tests, default `cargo test` |
 | Real-artifact witness (explicit path, pinned digest, same snapshot) | separate mandatory offline command |
 | Proof inventory / compatibility matrix | deliberately unchanged; this slice adds no `verified` claim |
 
@@ -66,6 +66,16 @@ The population recipe is: zero each whole owned page, copy exactly `copy_file` t
 slack, and copies no non-loaded file suffix byte. It deliberately says nothing about real RAM being
 zero or about any destination being owned.
 
+The recipe itself is pinned independently of the fixture, so its bytes can be compared without
+re-deriving them:
+
+| Generated value | SHA-256 |
+| --- | --- |
+| 144-byte stack suffix at `0x402f70` (`[0x402f70,0x403000)`) | `43312bb9a6a449c4ff21c132b0c467f11b516e368127deb4ca23cddcbe035e4e` |
+| Whole stack page: zero prefix plus that suffix | `e3277935d1c3b2dd0dedc430f2f78a6f43a722122268c60f4af24359e36bb046` |
+
+These are digests of *our planned recipe*, not observations of Linux initial-stack behaviour.
+
 These two results are not interchangeable. Structural success over unaudited bytes gives geometry
 only; fixture admission separately requires the pinned full-file digest on the same immutable
 snapshot that was inspected. A caller-provided digest or plan is never evidence.
@@ -85,12 +95,21 @@ snapshot that was inspected. A caller-provided digest or plan is never evidence.
 * The EHDR file span `[0,64)` and PHDR file span must be contained in the load's *file* interval,
   not merely in the input or in `p_memsz`. Their translated VAs must be inside initialized bytes.
   The PHDR table VA is the `AT_PHDR` value; it is not derived from `e_entry` or a section address.
+* Because the EHDR is covered from file offset 0, every admissible `p_offset` is 0, so the 4 KiB
+  congruence pins `p_vaddr` to a page multiple; with one page inside the aperture and disjoint from
+  guard and stack, `p_vaddr` is exactly `0x400000` and the headers are never relocated. `p_align` is
+  read as the gABI does: 0 and 1 mean no alignment requirement, and otherwise it must be a power of
+  two whose own modulus both file offsets and VAs satisfy. So `p_align = 1` cannot mask a shifted VA,
+  `p_align = 0x200000` is admissible at this base, and `p_align = 0x800000` is not.
 * The rounded load extent is `page_floor(p_vaddr)` through `page_floor(p_vaddr+p_memsz-1)+0x1000`,
   and must be exactly one page inside `[0x400000,0x403000)`, disjoint from the guard and stack
   pages. Colliding code is never relocated or merged with the stack; it is rejected.
 * The entry is 4-byte aligned and its four-byte instruction span must lie in initialized
   executable bytes and outside both translated headers. An entry in page slack, declared zero fill
   or the stack is rejected; adjacency to the PHDR end is allowed.
+* `rx_zero` deliberately runs from the *initialized* end to the page end, so it covers the declared
+  zero fill and the undeclared page slack together; the two remain distinct fields and an accepted
+  `memsz > filesz` candidate distinguishes them.
 * Stack placement is a private pure helper: checked `16*8 + 9`, checked padding to 16, descending
   placement from the aligned page top, `lo <= SP < hi`, and the whole word vector, string and
   padding within the page. Production uses only the fixed page-aligned stack extent; there is no
@@ -114,12 +133,14 @@ bash crates/m3-fixture-plan/witness.sh /Users/daeken/keruba-oracle/runs8/keruba-
 and checks the pinned full-file and copied-prefix SHA-256 values on that same in-memory snapshot.
 It then pipes those exact bytes to the small Rust harness. The harness receives no path and no
 digest, reads at most 401 stdin bytes, re-inspects the same bytes, and compares the plan, raw ELF
-fields, a two-page model and the three referents against independent literal values. The same run
-also requires refusal of an absent path, a trailing byte, a short read and a wrong full-file digest,
-and separately shows that flipping byte `0xbb` in the non-loaded suffix is denied by digest
-admission while leaving the structural plan unchanged. The mutation is a temporary test copy, not a
-replacement artifact. A missing or mismatching real artifact fails the witness; it is never skipped
-or substituted.
+fields, a two-page model and the three referents against independent literal values. The harness
+builds the stack page from the *plan's own* recipe fields and emits it, and the wrapper hashes the
+144-byte suffix and the whole page against the two pinned recipe digests above, so a changed recipe
+cannot pass unnoticed. The same run also requires refusal of an absent path, a trailing byte, a
+short read, a wrong full-file digest and a forged stack page, and separately shows that flipping
+byte `0xbb` in the non-loaded suffix is denied by digest admission while leaving the structural plan
+unchanged. The mutations are temporary test copies, never replacements of the artifact. A missing or
+mismatching real artifact fails the witness; it is never skipped or substituted.
 
 No QEMU, kernel, guest or network access is involved. The witness admits nothing at runtime: it
 only binds one inspected snapshot to the reviewed constants.
@@ -148,7 +169,7 @@ trap dispatch, output authority and any paired Linux comparison, remain later C8
 
 ```sh
 cd crates/m3-fixture-plan
-cargo test                 # 35 synthetic host tests, no external bytes
+cargo test                 # 38 synthetic host tests, no external bytes
 bash check.sh /path/to/frozen/fixture   # tests, clippy, fmt, structural probe, real witness
 ```
 
@@ -164,7 +185,8 @@ host triple from `rustc -vV` explicitly instead of relying on the override.
 * The synthetic tests share the frozen *geometry* with deliberately different payload and
   non-loaded bytes. They exercise the real code path but are not evidence about the artifact.
 * The real witness covers exactly one artifact digest and one proposed geometry. It is Linux-side
-  replay provenance for that file, not a Keruba run and not C8 compatibility evidence.
+  replay provenance for that file, not a Keruba run and not C8 compatibility evidence. The two
+  pinned recipe digests describe our planned pages only; they say nothing about what Linux produced.
 * Structural inspection ignores the non-loaded suffix; only digest admission distinguishes a
   suffix mutation. That separation is intentional and is exercised by the witness self-test.
 * No claim is made about Linux initial-stack layout generally, vDSO, `AT_RANDOM`, credentials,

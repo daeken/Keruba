@@ -6,7 +6,9 @@
 //! bytes here. This harness receives no path, digest or plan from the caller; it
 //! reads at most 401 stdin bytes, requires exactly 400, re-inspects the same
 //! bytes, and compares the plan and a two-page model against independent
-//! literals copied from the reviewed design.
+//! literals copied from the reviewed design. The stack page is built from the
+//! plan's own recipe fields and printed as hex, so the wrapper can bind it to
+//! the pinned recipe digests without this harness owning a hash primitive.
 
 #![forbid(unsafe_code)]
 
@@ -40,12 +42,15 @@ fn run() -> Result<(), String> {
         .map_err(|reason| format!("inspection rejected the admitted snapshot: {reason:?}"))?;
     check_plan(&plan)?;
     check_raw_elf(&data)?;
-    let (rx, stack) = page_model(&data);
+    let (rx, stack) = page_model(&plan, &data)?;
     check_page_model(&plan, &data, &rx, &stack)?;
     check_referents(&rx, &stack)?;
     println!("witness: structural plan matches literal geometry");
     println!("witness: page model matches frozen prefix and zero recipe");
     println!("witness: argv0, AT_PHDR and AT_ENTRY referents verified");
+    // Emitted so the Python wrapper can bind the generated stack page to the
+    // pinned recipe digests without this harness owning a hash primitive.
+    println!("witness: stack-page-hex {}", to_hex(&stack));
     println!("witness: ok");
     Ok(())
 }
@@ -215,12 +220,56 @@ fn stack_suffix() -> [u8; SUFFIX_LEN] {
     suffix
 }
 
-fn page_model(data: &[u8]) -> ([u8; PAGE_LEN], [u8; PAGE_LEN]) {
+/// Build the two prospective pages from the *plan's own* recipe fields, so the
+/// emitted bytes are what the plan describes rather than a restatement of the
+/// reviewed literals (which `check_plan` has already compared one by one).
+fn page_model(plan: &Plan, data: &[u8]) -> Result<([u8; PAGE_LEN], [u8; PAGE_LEN]), String> {
+    let copy_len = usize::try_from(plan.copy_file.len().ok_or("plan copy length overflows")?)
+        .map_err(|_| "plan copy length does not fit the host")?;
+    let source = data
+        .get(..copy_len)
+        .ok_or("snapshot is shorter than the planned copy")?;
     let mut rx = [0u8; PAGE_LEN];
-    rx[..COPY_LEN].copy_from_slice(&data[..COPY_LEN]);
+    rx.get_mut(..copy_len)
+        .ok_or("planned copy overruns the RX page")?
+        .copy_from_slice(source);
+
     let mut stack = [0u8; PAGE_LEN];
-    stack[STACK_SP..].copy_from_slice(&stack_suffix());
-    (rx, stack)
+    let sp = usize::try_from(
+        plan.stack_sp
+            .checked_sub(plan.stack_page.lo)
+            .ok_or("stack pointer lies below its page")?,
+    )
+    .map_err(|_| "stack pointer offset does not fit the host")?;
+    for (index, word) in plan.stack_words.iter().enumerate() {
+        let at = sp + index * 8;
+        stack
+            .get_mut(at..at + 8)
+            .ok_or("planned stack word overruns the page")?
+            .copy_from_slice(&word.to_le_bytes());
+    }
+    let string_at = usize::try_from(
+        plan.argv0
+            .lo
+            .checked_sub(plan.stack_page.lo)
+            .ok_or("argv[0] lies below its page")?,
+    )
+    .map_err(|_| "argv[0] offset does not fit the host")?;
+    stack
+        .get_mut(string_at..string_at + plan.stack_string.len())
+        .ok_or("planned argv[0] overruns the page")?
+        .copy_from_slice(&plan.stack_string);
+    Ok((rx, stack))
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        text.push(HEX[usize::from(byte >> 4)] as char);
+        text.push(HEX[usize::from(byte & 0xf)] as char);
+    }
+    text
 }
 
 fn check_page_model(

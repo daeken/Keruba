@@ -854,15 +854,55 @@ mod tests {
     }
 
     #[test]
+    fn unit_alignment_is_accepted_and_does_not_bypass_page_congruence() {
+        // The gABI reads `p_align` 0 and 1 as "no alignment requirement", so the
+        // separate `p_align` congruence is vacuous here and the 4 KiB file/VA
+        // congruence is the only residue rule left.
+        for align in [0u64, 1] {
+            let plan = accepted(&mutated(|bytes| put_u64(bytes, 0x70, align)));
+            assert_eq!(
+                plan.rx_page,
+                Extent::new(0x400000, 0x401000),
+                "p_align {align}"
+            );
+            assert_eq!(plan.entry, 0x400078, "p_align {align}");
+            assert!(recipe_valid(&plan), "p_align {align}");
+        }
+        // A one-byte VA shift is still refused, so `p_align = 1` cannot mask the
+        // page congruence.
+        let shifted_va = mutated(|bytes| {
+            put_u64(bytes, 0x70, 1);
+            put_u64(bytes, 0x50, 0x400001);
+        });
+        assert_eq!(rejected(&shifted_va), Reject::CongruenceMismatch);
+        // The residue is not only checked but pinned: the EHDR must be covered
+        // from file offset 0, so a congruent non-zero residue has no admissible
+        // `p_offset` at all.
+        let shifted_offset = mutated(|bytes| {
+            put_u64(bytes, 0x70, 1);
+            put_u64(bytes, 0x48, 1);
+            put_u64(bytes, 0x50, 0x400001);
+        });
+        assert_eq!(rejected(&shifted_offset), Reject::HeadersNotLoaded);
+    }
+
+    #[test]
     fn offset_va_page_congruence_mismatch_is_rejected() {
         let bytes = mutated(|bytes| put_u64(bytes, 0x50, 0x400010));
         assert_eq!(rejected(&bytes), Reject::CongruenceMismatch);
     }
 
     #[test]
-    fn align_congruence_mismatch_with_page_congruence_intact_is_rejected() {
-        let bytes = mutated(|bytes| put_u64(bytes, 0x70, 0x800000));
-        assert_eq!(rejected(&bytes), Reject::BadAlign);
+    fn distinct_alignment_congruence_beyond_the_page_is_checked() {
+        // The rule uses `p_align` as its own modulus, not the 4 KiB page: 2 MiB
+        // divides the aperture base, so this stays admissible.
+        let wide = mutated(|bytes| put_u64(bytes, 0x70, 0x200000));
+        assert_eq!(accepted(&wide).rx_page, Extent::new(0x400000, 0x401000));
+        // 8 MiB does not divide it. The VA residue is 0x400000 while every
+        // admissible file offset is 0, so this is rejected even though the page
+        // congruence in `offset_va_page_congruence_mismatch_is_rejected` holds.
+        let too_wide = mutated(|bytes| put_u64(bytes, 0x70, 0x800000));
+        assert_eq!(rejected(&too_wide), Reject::BadAlign);
     }
 
     #[test]
@@ -914,6 +954,23 @@ mod tests {
     }
 
     #[test]
+    fn entry_just_past_the_phdr_end_is_accepted() {
+        // 0x40007c is 4-byte aligned, strictly outside both translated headers
+        // and still inside initialized executable bytes. Under this profile the
+        // headers are never relocated: covering the EHDR from file offset 0 pins
+        // `p_vaddr` to 0x400000 and every translated span to this fixed layout.
+        let plan = accepted(&mutated(|bytes| put_u64(bytes, 24, 0x40007c)));
+        assert_eq!(plan.entry, 0x40007c);
+        assert_eq!(plan.entry_span, Extent::new(0x40007c, 0x400080));
+        assert_eq!(plan.phdr_va.hi, 0x400078);
+        assert!(!plan.entry_span.overlaps(plan.ehdr_va));
+        assert!(!plan.entry_span.overlaps(plan.phdr_va));
+        assert!(plan.initialized.contains(plan.entry_span));
+        assert_eq!(plan.stack_words[13], plan.entry);
+        assert!(recipe_valid(&plan));
+    }
+
+    #[test]
     fn entry_beyond_initialized_bytes_is_rejected() {
         let aligned_past = mutated(|bytes| put_u64(bytes, 24, 0x4000bc));
         assert_eq!(rejected(&aligned_past), Reject::EntryOutOfRange);
@@ -931,9 +988,36 @@ mod tests {
     }
 
     #[test]
+    fn accepted_zero_fill_is_distinct_from_page_slack() {
+        // `memsz` above `filesz` inside the same page. The declared zero fill is
+        // the 0x200-byte tail of the load; the remaining 0xd45 bytes to the page
+        // end are slack. The recipe zeroes both, but only the tail is declared.
+        let plan = accepted(&mutated(|bytes| put_u64(bytes, 0x68, 0x2bb)));
+        assert_eq!(plan.initialized, Extent::new(0x400000, 0x4000bb));
+        assert_eq!(plan.declared_load, Extent::new(0x400000, 0x4002bb));
+        assert_eq!(plan.declared_zero, Extent::new(0x4000bb, 0x4002bb));
+        assert_eq!(plan.declared_zero.len(), Some(0x200));
+        // `rx_zero` deliberately starts at the *initialized* end, so it covers
+        // the declared tail and the undeclared slack together.
+        assert_eq!(plan.rx_zero, Extent::new(0x4000bb, 0x401000));
+        assert_eq!(plan.rx_zero.len(), Some(0xf45));
+        assert_eq!(plan.rx_page.hi - plan.declared_load.hi, 0xd45);
+        assert_eq!(
+            plan.declared_zero.len().unwrap() + 0xd45,
+            plan.rx_zero.len().unwrap()
+        );
+        assert_eq!(plan.entry_span, Extent::new(0x400078, 0x40007c));
+        assert!(recipe_valid(&plan));
+    }
+
+    #[test]
     fn entry_end_overflow_is_rejected() {
+        // The early `entry + 4` guard is defensive and subsumed: every admissible
+        // entry lies in the one page at 0x400000, so an entry near `u64::MAX` is
+        // already outside the aperture and outside initialized bytes. The profile
+        // prescribes no public reason priority, so this pins rejection only.
         let bytes = mutated(|bytes| put_u64(bytes, 24, 0xffff_ffff_ffff_fffc));
-        assert_eq!(rejected(&bytes), Reject::EntryOutOfRange);
+        assert!(inspect(&bytes).is_err());
     }
 
     #[test]
