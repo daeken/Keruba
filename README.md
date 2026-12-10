@@ -23,6 +23,11 @@ panic-probe image to check `¡AY KERUBA!`. See the [boot contract](docs/boot-con
 for the supported platform and assumptions. This is a single-core serial boot,
 not a milestone for memory isolation, Linux compatibility, or verified boot.
 
+Run `python3 scripts/entry_smoke.py` for the separate M2 entry probe: a planned
+EL1 exception returns, a GICv3 timer IRQ is acknowledged and torn down, and two
+unexpected privileged traps stop the guest. See the [entry contract](docs/m2-entry-contract.md).
+These are QEMU tests, not a proof of the exception or IRQ code.
+
 ## Design and evidence
 
 - [Architecture and component dependencies](docs/architecture.md)
@@ -32,8 +37,8 @@ not a milestone for memory isolation, Linux compatibility, or verified boot.
 - [Linux behavioral reference and compatibility tracking](docs/linux-compatibility.md)
 
 The first Verus check is a standalone executable proof of checked byte-range
-arithmetic; no kernel code relies on that proof yet. The next hardware milestone
-adds platform discovery, memory management, exceptions, interrupts, and timers.
+arithmetic; no kernel code relies on that proof yet. Platform discovery and
+managed memory are still open parts of M2.
 The first Linux userspace milestone runs an unmodified statically linked init
 fixture; a working BusyBox shell follows. An early x86-64 port will test that the
 core contracts aren't tied to AArch64.

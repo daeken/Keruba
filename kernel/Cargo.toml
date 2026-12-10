@@ -15,3 +15,12 @@ default = []
 # Compile-time probe that exercises the panic banner. `scripts/smoke.py` boots
 # this configuration as its second scenario; it is not part of a normal image.
 panic-probe = []
+# M2 entry vertical slice: vectors, one planned SVC, one GICv3 timer IRQ, and
+# orderly teardown. `scripts/entry_smoke.py` boots this on the pinned GICv3
+# machine; it is not part of a default M1 image.
+entry-probe = ["arch-aarch64/entry-probe"]
+# Adds the unexpected-synchronous-exception stop scenario to the entry probe.
+entry-fault-probe = ["entry-probe"]
+# Adds an `svc #0` from a second, unauthenticated site, which the handler must
+# fail-stop instead of returning.
+entry-wrong-site-probe = ["entry-probe"]

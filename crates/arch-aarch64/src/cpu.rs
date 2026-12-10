@@ -18,14 +18,22 @@ pub const REQUIRED_SPSEL: u64 = 1;
 ///
 /// `Aff0` is the low 8 bits of `MPIDR_EL1`. On the pinned QEMU machine the boot
 /// core reports 0; M1 requires `-smp 1` and parks anything else at entry.
-pub fn mpidr_aff0() -> u64 {
+pub fn mpidr() -> u64 {
     let mpidr: u64;
     // SAFETY: reading MPIDR_EL1 at EL1 is always allowed; it has no side
     // effects and no memory operand, and the register is read-only from EL1.
     unsafe {
         asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack, preserves_flags));
     }
-    mpidr & 0xff
+    mpidr
+}
+
+/// `Aff0` of the current core, from `MPIDR_EL1`.
+///
+/// `Aff0` is the low 8 bits of `MPIDR_EL1`. On the pinned QEMU machine the boot
+/// core reports 0; M1 requires `-smp 1` and parks anything else at entry.
+pub fn mpidr_aff0() -> u64 {
+    mpidr() & 0xff
 }
 
 /// Current exception level (0..=3), from `CurrentEL`.

@@ -26,12 +26,21 @@
 //!   and no other memory is used.
 //! * Exit: PSCI `SYSTEM_OFF` over the HVC conduit, else an infinite `wfe`.
 //!
-//! The full document, including every unsafe precondition, is
-//! `docs/boot-contract.md` in the repository root.
+//! The M1 full document, including every unsafe precondition, is
+//! `docs/boot-contract.md` in the repository root. The separately gated
+//! `entry-probe` feature adds the M2 entry/vector/timer/GIC modules; its
+//! normative profile is `docs/m2-entry-contract.md` and it is not part of a
+//! default M1 image.
 #![no_std]
 
 pub mod boot;
 pub mod console;
 pub mod cpu;
 pub mod emergency;
+#[cfg(feature = "entry-probe")]
+pub mod entry;
+#[cfg(feature = "entry-probe")]
+mod gic;
 pub mod psci;
+#[cfg(feature = "entry-probe")]
+mod timer;

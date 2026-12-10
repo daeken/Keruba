@@ -8,3 +8,9 @@ rust-version.workspace = true
 
 [lib]
 name = "arch_aarch64"
+
+[features]
+default = []
+# M2 entry probe: exception vectors, GICv3 and the EL1 physical timer. Not
+# part of a default M1 image; the kernel's `entry-probe` feature enables it.
+entry-probe = []

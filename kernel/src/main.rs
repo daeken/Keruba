@@ -28,9 +28,10 @@ use core::fmt::Write as _;
 use core::panic::PanicInfo;
 
 use arch_aarch64::console::Uart;
-use arch_aarch64::{cpu, emergency, psci};
+use arch_aarch64::{cpu, emergency};
 
 /// The line `scripts/smoke.py` matches exactly to decide that boot succeeded.
+#[cfg(not(feature = "entry-probe"))]
 const HELLO: &str = "Hello from Keruba";
 
 /// Panic banner. The full first line of the panic output is
@@ -51,14 +52,137 @@ const PANIC_BANNER: &str = "¡AY KERUBA!";
 pub extern "C" fn keruba_kernel_main(mut uart: Uart) -> ! {
     check_boot_contract();
 
-    let _ = writeln!(uart, "{HELLO}");
-    // Ordering only: this makes the write visible before shutdown, it does not
-    // wait for the transmit FIFO to drain (see `Uart::sync`).
+    #[cfg(feature = "entry-probe")]
+    {
+        entry_probe(&mut uart)
+    }
+
+    #[cfg(not(feature = "entry-probe"))]
+    {
+        let _ = writeln!(uart, "{HELLO}");
+        // Ordering only: this makes the write visible before shutdown, it does
+        // not wait for the transmit FIFO to drain (see `Uart::sync`).
+        uart.sync();
+
+        panic_probe();
+
+        arch_aarch64::psci::system_off()
+    }
+}
+
+/// M2 entry composition (`--features entry-probe`).
+///
+/// This is a separate, narrow profile: install the one-shot entry authority,
+/// exercise the planned SVC, claim and observe the fixed timer IRQ, tear the
+/// source/controller down in order, then power off. All logs that describe a
+/// trap or IRQ happen here, in normal context, after the handler has returned;
+/// the handler only records to bounded atomics. Any unexpected event stops the
+/// path via the panic banner instead of resuming a partial state.
+#[cfg(feature = "entry-probe")]
+fn entry_probe(uart: &mut Uart) -> ! {
+    use arch_aarch64::entry;
+
+    let entry = entry::Entry::install();
+    let _ = writeln!(uart, "M2 entry: vectors installed");
     uart.sync();
 
-    panic_probe();
+    let svc = entry.planned_svc();
+    if !svc.ok() {
+        panic!("M2 entry: planned svc failed: {:?}", svc);
+    }
+    let _ = writeln!(
+        uart,
+        "M2 entry: svc returned, ec={:#04x} imm={} elr_matches={} \
+         regs_preserved={} spsr_ok={} resumed={}",
+        svc.ec,
+        svc.imm,
+        yes(svc.elr_matches()),
+        yes(svc.regs_preserved),
+        yes(svc.spsr_ok()),
+        yes(svc.resumed),
+    );
+    uart.sync();
 
-    psci::system_off()
+    let mut timer = match entry.claim_timer() {
+        Ok(timer) => timer,
+        Err(error) => panic!("M2 entry: timer claim failed: {:?}", error),
+    };
+
+    let irq = match timer.arm_and_wait() {
+        Ok(irq) => irq,
+        Err(error) => panic!("M2 entry: timer wait failed: {:?}", error),
+    };
+    if !irq.ok() {
+        panic!("M2 entry: timer irq record invalid: {:?}", irq);
+    }
+    let _ = writeln!(
+        uart,
+        "M2 entry: timer irq acknowledged, intid={} source_istatus={} eoi={}",
+        irq.intid,
+        yes(irq.source_istatus()),
+        yes(irq.eoi_done),
+    );
+    uart.sync();
+
+    let teardown = match timer.teardown() {
+        Ok(teardown) => teardown,
+        Err(error) => panic!("M2 entry: timer teardown failed: {:?}", error),
+    };
+    if !teardown.ok() {
+        panic!("M2 entry: timer teardown incomplete: {:?}", teardown);
+    }
+    let _ = writeln!(
+        uart,
+        "M2 entry: timer teardown complete, timer_masked={} ppi_disabled={} \
+         ppi_pending={} ppi_active={} group_disabled={} \
+         distributor_group_disabled={} redistributor_asleep={} irq_masked={}",
+        yes(teardown.timer_masked),
+        yes(teardown.ppi_disabled),
+        yes(teardown.ppi_pending),
+        yes(teardown.ppi_active),
+        yes(teardown.group_disabled),
+        yes(teardown.distributor_group_disabled),
+        yes(teardown.redistributor_asleep),
+        yes(teardown.irq_masked),
+    );
+    uart.sync();
+
+    let _ = writeln!(uart, "M2 entry: probe complete");
+    uart.sync();
+
+    #[cfg(feature = "entry-wrong-site-probe")]
+    {
+        // Retain a build marker in .rodata so the runner can prove this image
+        // is the wrong-site build; it is never printed.
+        core::hint::black_box(WRONG_SITE_BUILD_MARKER.as_bytes());
+        entry::unplanned_svc_probe()
+    }
+
+    // The wrong-site probe takes precedence in an all-features build.
+    #[cfg(all(feature = "entry-fault-probe", not(feature = "entry-wrong-site-probe")))]
+    {
+        core::hint::black_box(FAULT_BUILD_MARKER.as_bytes());
+        entry::unexpected_sync_probe()
+    }
+
+    #[cfg(not(any(feature = "entry-fault-probe", feature = "entry-wrong-site-probe")))]
+    {
+        arch_aarch64::psci::system_off()
+    }
+}
+
+/// Build markers checked by `scripts/entry_smoke.py`. They distinguish the
+/// fault builds from the plain entry image; a scenario cannot pass using
+/// another scenario's binary.
+#[cfg(all(feature = "entry-fault-probe", not(feature = "entry-wrong-site-probe")))]
+const FAULT_BUILD_MARKER: &str = "M2 entry-fault probe";
+#[cfg(feature = "entry-wrong-site-probe")]
+const WRONG_SITE_BUILD_MARKER: &str = "M2 entry-wrong-site probe";
+
+/// Format a boolean as the exact `yes`/`no` token used by the entry smoke.
+#[cfg(feature = "entry-probe")]
+fn yes(value: bool) -> &'static str {
+    if value { "yes" } else { "no" }
 }
 
 /// Assert the narrow boot contract this milestone is written against. A
@@ -84,13 +208,13 @@ fn check_boot_contract() {
 }
 
 /// Build-time selectable panic probe (`cargo build --features panic-probe`).
-#[cfg(feature = "panic-probe")]
+#[cfg(all(feature = "panic-probe", not(feature = "entry-probe")))]
 fn panic_probe() {
     panic!("M1 panic-path probe");
 }
 
 /// No-op in a normal image.
-#[cfg(not(feature = "panic-probe"))]
+#[cfg(all(not(feature = "panic-probe"), not(feature = "entry-probe")))]
 fn panic_probe() {}
 
 /// Panic banner instead of unwinding: M1 links no unwinder and aborts panics.

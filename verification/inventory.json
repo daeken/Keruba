@@ -7,7 +7,9 @@
       "status": "verified",
       "claim": "A nonempty range is accepted exactly when its exclusive end fits in u64; acceptance returns that end without wraparound.",
       "check": "python3 verification/verify.py",
-      "depends_on": ["TOOL-VERUS"]
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
     },
     {
       "id": "BOOT-M1",
@@ -15,7 +17,32 @@
       "status": "specified_unverified",
       "claim": "The supported boot recipe enters Rust and emits the hello line; a separate panic-probe image exercises the panic banner.",
       "check": "python3 scripts/smoke.py",
-      "depends_on": ["BOOT-ENTRY-TCB", "BOOT-MMIO-TCB", "BOOT-PLATFORM-TCB", "PLAT-VIRT", "SPEC-ARM-BOOT", "TOOL-BUILD-LINK"]
+      "depends_on": [
+        "BOOT-ENTRY-TCB",
+        "BOOT-MMIO-TCB",
+        "BOOT-PLATFORM-TCB",
+        "PLAT-VIRT",
+        "SPEC-ARM-BOOT",
+        "TOOL-BUILD-LINK"
+      ]
+    },
+    {
+      "id": "M2-ENTRY-PROBE",
+      "scope": "crates/arch-aarch64/src/entry.rs, vectors.s, gic.rs, timer.rs with the kernel `entry-probe`/`entry-fault-probe`/`entry-wrong-site-probe` features; docs/m2-entry-contract.md is the contract",
+      "status": "specified_unverified",
+      "claim": "On the pinned GICv3 machine, the exact planned EL1h SVC returns once; the BRK and off-site SVC fixtures instead reach the panic banner and stop. One timer IRQ is acknowledged only with INTID 30 and an enabled, unmasked, expired source; the handler disables the source and completes EOI before publishing the record. The counter-bounded wait masks and samples one last time at deadline. Teardown requires disabled/masked timer control and checks exact per-PPI pending/active state while the redistributor is awake. The probe exercises x0-x28 sentinels and saved SPSR mode/masks; other saved registers and state restoration rely on the assembly and architecture contracts, not the sentinel check. No claim about silicon, scheduling, EL0, or a fault in the emergency path.",
+      "check": "python3 scripts/entry_smoke.py",
+      "depends_on": [
+        "TRUST-ENTRY-ASM",
+        "TRUST-ENTRY-UNSAFE",
+        "TRUST-PANIC-PATH",
+        "SPEC-ARM-EXCEPTIONS",
+        "SPEC-GICV3",
+        "SPEC-GENERIC-TIMER",
+        "SPEC-PSCI",
+        "HW-QEMU-VIRT-GIC3",
+        "TOOL-RUST-LLVM"
+      ]
     }
   ],
   "proof_obligations": [
@@ -54,6 +81,30 @@
       "state": "open",
       "scope": "docs/contracts.md#c8--linux-init-fixture-at-el0-m3",
       "detail": "Establish exact mapping and caller bindings through checked user copies and EL0-only return; stop the context before retiring dependencies. The trusted fixture does not establish correctness for arbitrary binaries."
+    },
+    {
+      "id": "PO-ENTRY-PRESERVED",
+      "scope": "vectors.s save/restore stub and __keruba_entry_probe_svc",
+      "detail": "Unproved: every vector entry saves and restores x0-x30, the reported vector kind reaches the dispatcher unmodified, and the SVC probe's sentinel comparison cannot be elided by the optimizer. Today only the runtime `regs_preserved=yes` observation and the assembly text support it.",
+      "state": "open"
+    },
+    {
+      "id": "PO-ENTRY-EXACTLY-ONCE",
+      "scope": "entry.rs RECORDS publication and SvcProbe/IrqReport acceptance",
+      "detail": "Unproved: the load/check/store publication is exactly once per accepted event (a second event fails the handler), the Acquire loads observe the handler's Release stores, and no interleaving can make a partial record look complete. Single PE with DAIF masking at exception entry is the current argument; it is not a proof, and the image-level check that no exclusive-monitor instruction was generated is evidence about codegen, not a proof of the argument.",
+      "state": "open"
+    },
+    {
+      "id": "PO-ENTRY-LAYOUT",
+      "scope": "entry.rs check_vector_layout and vectors.s ventry macro",
+      "detail": "Unproved: the runtime label-versus-offset comparison is a real check after Rust/LLVM lowering and static linking (no folding, no relocation surprise), and the sixteen slots are the complete architectural set.",
+      "state": "open"
+    },
+    {
+      "id": "PO-GIC-ORDER",
+      "scope": "gic.rs init/teardown sequences",
+      "detail": "Unproved: the enable order (configure, RWP-complete, then DAIF.I clear) and teardown order (DAIF.I mask, source mask, per-PPI pending/active read while the redistributor is awake, group disable, redistributor sleep) are sufficient for every modeled and real ordering, and that readback implies the hardware effect. In particular the teardown claim is only that no pending/active state was observed while the interfaces were valid; it does not claim ICC_HPPIR1 after shutdown would mean anything.",
+      "state": "open"
     }
   ],
   "trusted_code": [
@@ -71,6 +122,21 @@
       "id": "BOOT-PLATFORM-TCB",
       "scope": "crates/arch-aarch64/ CPU and power-off primitives",
       "detail": "Privileged CPU operations, barriers, and the PSCI power-off conduit are reviewed against the supported platform; not verified."
+    },
+    {
+      "id": "TRUST-ENTRY-ASM",
+      "scope": "crates/arch-aarch64/src/vectors.s and every asm! block in entry.rs/gic.rs/timer.rs/cpu.rs",
+      "detail": "Assembly text, its interaction with the Rust ABI, the linker placement of .text.vectors, and rustc/LLVM lowering of asm! and of the surrounding Rust are trusted. No proof covers instruction selection or register allocation on the exception path."
+    },
+    {
+      "id": "TRUST-ENTRY-UNSAFE",
+      "scope": "unsafe MMIO and system-register access in entry.rs, gic.rs, timer.rs",
+      "detail": "Volatile GIC redistributor/distributor access at fixed addresses, VBAR/ELR/SPSR/DAIF/ICC_* access and the timer registers are trusted to target only the pinned devices. The kernel crate stays deny(unsafe_code); arch-aarch64 owns these blocks."
+    },
+    {
+      "id": "TRUST-PANIC-PATH",
+      "scope": "kernel/src/main.rs panic handler, arch_aarch64::emergency, psci::system_off",
+      "detail": "The M1 banner/PSCI path is trusted to terminate the machine and to print the exact first line the smoke scripts match; the entry probe reuses it unchanged."
     }
   ],
   "external_specifications": [
@@ -79,6 +145,26 @@
       "scope": "BOOT-M1",
       "reference": "docs/boot-contract.md",
       "detail": "AArch64 entry, ELF loading, PL011 register effects and PSCI semantics are external dependencies, not Verus axioms or in-tree proofs."
+    },
+    {
+      "id": "SPEC-ARM-EXCEPTIONS",
+      "scope": "ARM Architecture Reference Manual for A-profile, ARMv8-A",
+      "detail": "Exception model, vector table order and offsets, preferred return addresses (SVC vs abort), DAIF, VBAR_EL1/ESR_EL1/ELR_EL1/SPSR_EL1, ERET, context synchronization and memory ordering."
+    },
+    {
+      "id": "SPEC-GICV3",
+      "scope": "ARM Generic Interrupt Controller Architecture Specification, GICv3/GICv4",
+      "detail": "Distributor/redistributor/CPU interface registers, Group 1, PPI configuration, IAR/EOI, RWP and WAKER/ChildrenAsleep rules."
+    },
+    {
+      "id": "SPEC-GENERIC-TIMER",
+      "scope": "ARM Generic Timer",
+      "detail": "CNTFRQ_EL0, CNTPCT_EL0, CNTP_CTL_EL0 (ENABLE/IMASK/ISTATUS), CNTP_TVAL_EL0 and the EL1 physical timer PPI."
+    },
+    {
+      "id": "SPEC-PSCI",
+      "scope": "PSCI specification, SYSTEM_OFF over the HVC conduit",
+      "detail": "Machine stop as used by M1 and by every stop path of this probe."
     }
   ],
   "axioms": [],
@@ -88,6 +174,11 @@
       "scope": "BOOT-M1",
       "reference": "docs/boot-contract.md",
       "detail": "The pinned one-core QEMU machine supplies the specified EL1 startup and reserved image/RAM layout, interrupt and translation state, device address, and PSCI conduit. This is not a physical hardware, DMA or SMP claim."
+    },
+    {
+      "id": "HW-QEMU-VIRT-GIC3",
+      "scope": "qemu-system-aarch64 11.1.4, -M virt-10.0,gic-version=3,virtualization=off,secure=off -cpu cortex-a72 -smp 1 -m 128 under TCG",
+      "detail": "Trusted, not proved: GICD at 0x0800_0000 (64 KiB), GICR at 0x080A_0000 (stride 0x20000, CPU0 RD_base 0x080A_0000, SGI_base 0x080B_0000), timer PPIs 13/14/11/10 so PPI 14 is INTID 30, CNTFRQ non-zero, GICv3 system-register CPU interface with Group 1, redistributor wake and RWP/ChildrenAsleep behavior, and level-sensitive PPI semantics as modeled. Taken from the DTB dumped for this pinned invocation."
     }
   ],
   "verifier_limitations": [
@@ -100,6 +191,11 @@
       "id": "TOOL-BUILD-LINK",
       "scope": "BOOT-M1",
       "detail": "The pinned Rust compiler, assembler, and linker correctly lower and lay out the selected image. Neither the machine code nor the compiler or linker is currently verified."
+    },
+    {
+      "id": "TOOL-RUST-LLVM",
+      "scope": "rustc 1.100.1, rust-lld, aarch64-unknown-none-softfloat, linker.ld",
+      "detail": "Code generation, static linking, section placement (.text.vectors at a 2 KiB-aligned address), and the soft-float target's absence of FP/SIMD state are trusted for this claim."
     }
   ]
 }
