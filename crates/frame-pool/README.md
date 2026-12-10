@@ -13,6 +13,8 @@ no store and claims no hardware behaviour.
 | Two-frame lifecycle, closed refusal set, witness | host tests, 25 passing |
 | A/B discriminator model walk (`the_ab_discriminator_produces_b_and_refuses_a`) | host test witness |
 | Composed probe image (`kernel/m2b-frame-probe`) | one pinned QEMU boot, exactly 17 complete serial lines once each (15 A/B, then the recoverable-fault pair carrying the observed `elr=`/`spsr=`); image sha256 `70deffeeecd0c3fcb712d56151cbabac3c27058e9d48dd65e2873054cf652666`, checked before boot |
+| Terminal-slot panic image (`--features panic-image`, bin `m2b-frame-panic-probe`) | its own linker script (three PT_LOADs, no tables arena, MMU off) and its own enforced sha256; one pinned QEMU boot, exactly 4 complete serial lines once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x56000000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, location line), clean PSCI off; executes the `+0x000` terminal vector slot only, of fifteen |
+| Terminal-slot rejections (`terminal_smoke.py --mutations`) | 6 oracle and 5 artifact defects, each refused for the stated reason |
 | Recoverable vector audit (`handler_check.py --mutations`) | `vectors.s` as a scratch `ET_REL` object, 12 planted mutations, each rejected for the stated reason; a check no mutation reaches stays defensive |
 | Proof, kernel linkage, hardware claim | none; inventory `specified_unverified` |
 
@@ -23,12 +25,15 @@ only cargo's `rust-version` rejection (exit 101) stops a compiler outside the pi
 - runs the host tests with the witness line required, runs clippy
 and rustfmt, structurally confirms the source has no `unsafe`, no `std`/`alloc`, no includes and no
 dependencies, builds the library `no_std` for `aarch64-unknown-none-softfloat`, checks that only
-`image.rs` of the probe contains unsafe code, audits `kernel/m2b-frame-probe/src/vectors.s` as a
-scratch `ET_REL` object with [`handler_check.py --mutations`](handler_check.py) (sixteen slots,
-the exact handler sequence, 12 rejected source mutations), and boots the probe through
-[`frame_smoke.py`](frame_smoke.py), which enforces the reviewed image SHA-256, checks the linked
-slots and handler, and compares the settled serial log with exactly the seventeen expected lines
-once each.
+`image.rs` and `panic_image.rs` of the probe contain unsafe code, audits
+`kernel/m2b-frame-probe/src/vectors.s` as a scratch `ET_REL` object with
+[`handler_check.py --mutations`](handler_check.py) (sixteen slots, the exact handler sequence, 12
+rejected source mutations), boots the probe through [`frame_smoke.py`](frame_smoke.py), which
+enforces the reviewed image SHA-256, checks the linked slots and handler, and compares the settled
+serial log with exactly the seventeen expected lines once each, and then builds and boots the
+second, separately linked terminal-slot panic image through [`terminal_smoke.py`](terminal_smoke.py),
+which pins its digest, its three-LOAD layout, its probe instructions, its four serial lines and its
+five rejected artifact defects (plus six oracle defects).
 
 ## What it models
 
@@ -54,6 +59,8 @@ No proof, no refinement of the image against this model, no architecture/ledger 
 no lease library, no launcher, no DMA or IOMMU policy, no concurrency, and nothing about silicon.
 The probe's one recoverable exception covers exactly one pinned translation fault and resumes one
 instruction; it is not a dispatcher, a task-return path, or exception handling in general, and a
-fault raised by its own capture has no bootstrap.
+fault raised by its own capture has no bootstrap. The second image executes one of the fifteen
+terminal vector slots (`+0x000`, an `svc` from EL1t) and stops at the banner; the other fourteen
+terminal slots stay pinned instructions that nothing executes, and its MMU is off.
 `docs/m2b-frame-pool.md` is the normative text; the verification inventory records this as
 `M2B-FRAME-POOL` (`specified_unverified`).
