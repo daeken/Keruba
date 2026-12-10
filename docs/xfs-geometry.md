@@ -325,14 +325,17 @@ allocator, inode cache or transaction machinery; no proof and no kernel linkage.
 ## 10. Evidence
 
 `cargo test --offline --target aarch64-apple-darwin -p xfs-geometry` (the host triple must be named
-because the workspace pins the bare-metal target) runs 59 unit tests and one doctest. They cover: the offset table against the documented layout; the CRC-32C check value, the
+because the workspace pins the bare-metal target) runs 60 unit tests and one doctest. They cover:
+the offset table against the documented layout; the CRC-32C check value, the
 empty input, and chain equivalence; the exact declared-profile decode with a demanded checksum; the
 observed-field pass-through; `ag_length` including a short last AG; realtime-enabled, external-log,
 log-sector-size and stripe positive paths; and, for the closed rejection set, at least one
 mutating case per rule in §4 — short and empty input, bad magic, v4 version, each of the four
 feature masks, `features2` mismatch, every size/log/AG/dblocks/device/realtime/stripe/sparse/log/
 root-inode rule, two arithmetic overflows, checksum mismatch only when demanded, and
-profile-mismatch field naming.
+profile-mismatch field naming. One further test sweeps six adversarial values over every byte
+offset of the witness at three device lengths and both checksum demands (18,432 decodes), fails if
+any decode panics, and re-checks the geometry invariants of §5 on every decode that succeeds.
 
 `bash crates/xfs-geometry/check.sh` is the single runner: it requires the Rust pin from
 `verification/toolchain.lock.json`, runs the host tests with `--offline --locked`, builds the same
@@ -343,9 +346,11 @@ thread use.
 
 What this does not show: that a real formatter produces these bytes (no `mkfs.xfs` witness); that
 the Linux kernel accepts them (no kernel run); that the decoder is robust against adversarial
-input in general (fixed cases only, no fuzzing); or anything at all by proof. All reads are of the
-fixed structure offsets after the length check, so the tested inputs cannot index out of bounds,
-but that is a review argument about this source, not a machine-checked theorem.
+input in general (a fixed sweep and fixed cases, no fuzzer and no exhaustive search); or anything
+at all by proof. All reads are of the fixed structure offsets after the length check, so the tested
+inputs cannot index out of bounds, and the sweep shows that no single-value mutation of the witness
+at a byte offset traps; neither is a theorem about arbitrary input, and a trap that no test performs
+cannot be reported by a green run.
 
 ## 11. Trust and inventory
 

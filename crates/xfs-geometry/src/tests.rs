@@ -921,3 +921,93 @@ fn the_declared_profile_names_its_formatter_command() {
         u32::try_from(PROFILE.data_blocks).unwrap()
     );
 }
+// ---------------------------------------------------------------------------------------------
+// Robustness over mutated bytes
+// ---------------------------------------------------------------------------------------------
+
+/// Values written over the witness to look for a field that reaches unchecked arithmetic: an empty
+/// count, every log field at its maximum, a single low bit, a single high bit, and alternating
+/// bytes so that both narrow and wide fields see non-trivial values.
+const HOSTILE_VALUES: [u64; 6] = [
+    0,
+    u64::MAX,
+    1,
+    1 << 63,
+    0xFFFF_FFFF,
+    0x1010_1010_1010_1010,
+];
+
+/// Every relation the returned geometry claims, re-checked on a decode that succeeded, so an
+/// accepting path cannot hand back a geometry the decoder itself would have rejected.
+fn check_geometry_invariants(decoded: &Decoded, device_bytes: u64, demand: ChecksumDemand) {
+    let geometry = &decoded.geometry;
+    assert!(geometry.block_size.is_power_of_two());
+    assert!(geometry.block_size >= MIN_CRC_BLOCKSIZE);
+    assert!(geometry.sector_size.is_power_of_two());
+    assert!(geometry.inode_size.is_power_of_two());
+    assert!(geometry.inodes_per_block >= 1);
+    assert!(geometry.ag_count >= 1);
+    assert_eq!(geometry.device_bytes, device_bytes);
+    assert_eq!(
+        geometry.data_bytes,
+        geometry.data_blocks * u64::from(geometry.block_size)
+    );
+    assert!(geometry.data_bytes <= device_bytes);
+    assert!(geometry.last_ag_blocks >= 1);
+    assert!(geometry.last_ag_blocks <= geometry.ag_blocks);
+    assert!(geometry.root_inode.ag < u64::from(geometry.ag_count));
+    assert!(geometry.root_inode.ag_block < geometry.ag_blocks);
+    assert!(geometry.root_inode.slot < geometry.inodes_per_block);
+    if decoded.features.incompat & FEAT_INCOMPAT_SPINODES != 0 {
+        assert_eq!(geometry.inode_alignment, geometry.inode_chunk_blocks);
+        assert!(geometry.sparse_inode_alignment <= geometry.inode_alignment);
+    }
+    match geometry.log {
+        LogLocation::External { blocks, bytes } => {
+            assert!(blocks > 0);
+            assert_eq!(bytes, u64::from(blocks) * u64::from(geometry.block_size));
+        }
+        LogLocation::Internal {
+            start_block,
+            blocks,
+            bytes,
+        } => {
+            assert!(blocks > 0);
+            assert!(start_block >= 1);
+            assert!(start_block + u64::from(blocks) <= geometry.data_blocks);
+            assert_eq!(bytes, u64::from(blocks) * u64::from(geometry.block_size));
+        }
+    }
+    if demand == ChecksumDemand::Demanded {
+        assert!(decoded.checksum.matches());
+    }
+}
+
+#[test]
+fn hostile_bytes_are_rejected_or_decoded_without_trapping() {
+    // A trap anywhere in `decode` fails this test through the test harness; there is deliberately
+    // no `catch_unwind`, because the property under test is "no trap" and a trap must be recorded
+    // as a failure rather than swallowed. Six values at every one of the 512 byte offsets, three
+    // device lengths and both checksum demands: 18,432 decodes.
+    let mut accepted = 0usize;
+    for offset in 0..SECTOR.len() {
+        for value in HOSTILE_VALUES {
+            for device_bytes in [0u64, DEVICE_BYTES, u64::MAX] {
+                for demand in [ChecksumDemand::NotDemanded, ChecksumDemand::Demanded] {
+                    let mut sector = *SECTOR;
+                    let bytes = value.to_be_bytes();
+                    let taken = core::cmp::min(bytes.len(), sector.len() - offset);
+                    sector[offset..offset + taken].copy_from_slice(&bytes[..taken]);
+                    if let Ok(decoded) = decode(&sector, device_bytes, demand) {
+                        accepted += 1;
+                        check_geometry_invariants(&decoded, device_bytes, demand);
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        accepted > 0,
+        "the sweep must reach accepting paths, not only rejections"
+    );
+}

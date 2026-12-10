@@ -81,7 +81,8 @@ fi
 # prints for them, so a rename, deletion or filter cannot pass unnoticed.
 for witness in fixture_decodes_to_exact_declared_profile \
                checksum_mismatch_is_only_a_rejection_when_demanded \
-               fixture_geometry_is_independent_of_the_checksum_demand; do
+               fixture_geometry_is_independent_of_the_checksum_demand \
+               hostile_bytes_are_rejected_or_decoded_without_trapping; do
     if ! grep -qxE "^test (tests::)?$witness \.\.\. ok$" "$out/host.log"; then
         echo "the witness test '$witness' did not run and pass" >&2
         exit 1
