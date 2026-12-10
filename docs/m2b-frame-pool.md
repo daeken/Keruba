@@ -69,8 +69,11 @@ It does **not** claim, and must not be read as claiming:
   recoverable handler itself - its frame subtraction or its capture stores -
   because that has no bootstrap: the same vector is re-entered with `SP`
   already moved and nowhere to save a frame, so it reaches neither the pinned
-  gate nor, unless the nested frame happens to be writable, the banner. Both
-  outcomes were observed in review; neither is designed around. The record is
+  gate nor, unless the nested frame happens to be writable, the banner. Review
+  observed both: a nested entry whose capture runs fails closed as an
+  unexpected synchronous exception (`kind=16 esr=0x96000047`), and one whose
+  capture store faults spins with no banner. Neither is designed around. The
+  record is
   one pinned static, not a stack or task context;
 - that removing a barrier would fail, that QEMU retained a stale TLB entry, or
   anything about silicon, caches, or another machine type;
@@ -440,7 +443,8 @@ and the stack is 64 KiB, but it is an omission, not a guarantee. A fault raised
 by the capture itself is the one case with no bootstrap at all. Review observed
 both outcomes when the first capture store was forced to fault: with the nested
 frame writable the machine reaches the banner as an unexpected synchronous
-exception (`kind=16`), and with the store itself faulting it spins with no
+exception (`kind=16 esr=0x96000047`), and with the store itself faulting it
+spins with no
 banner. Neither is a guarantee, and no gate exercises either.
 
 Two smaller ones: `DESC_TABLE` and `DESC_PAGE` are both `0b11` but are named
