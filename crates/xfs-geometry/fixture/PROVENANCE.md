@@ -48,13 +48,18 @@ When an environment that already has `xfsprogs` is available (no network needed)
 # In external scratch space, not in the repository.
 truncate -s 512M /tmp/profile.img
 mkfs.xfs -f -b size=4096 -s size=512 -i size=512,sparse=1 -d agcount=4,size=512m \
-         -l size=10m -m crc=1,finobt=1,reflink=1 -n ftype=1 -L keruba-geo /tmp/profile.img
+         -l size=10m -n ftype=1 -L keruba-geo \
+         -m crc=1,finobt=1,reflink=1,uuid=8f3a1c2b-4d5e-6f70-8192-a3b4c5d6e7f8 /tmp/profile.img
 dd if=/tmp/profile.img of=/tmp/primary-sb-v5.mkfs.bin bs=512 count=1
 ```
 
 Then decode those 512 bytes with `ChecksumDemand::Demanded` and record: the `mkfs.xfs` version, the
-command line, the sector's SHA-256, and which declared profile fields matched. Any difference from
-this declared profile is a correction to the profile, not a decoder failure, and must be recorded as
-such. Until that run exists, the profile's declared values (notably `sb_versionnum`'s legacy bits,
-`sb_inoalignmt`, `sb_spino_align`, the log size and placement, and the root inode number) are
-declarations, not measurements.
+command line, the sector's SHA-256, which fields `Decoded::conforms_to` accepted, and — as
+record-only values — the internal log's encoded start (`sb_logstart` as `(agno, agbno)`) and the
+root inode number. Note that `sb_logstart` is an encoded filesystem block, not a linear device
+block: group `agno` starts at linear block `agno * sb_agblocks`. Any difference from this declared
+profile is a correction to the profile, not a decoder failure, and must be recorded as such.
+`Decoded::matches_witness` is the strict comparison against the synthetic witness and will differ
+whenever the formatter places either value elsewhere. Until that run exists, the profile's declared
+values (notably `sb_versionnum`'s legacy bits, `sb_inoalignmt`, `sb_spino_align`, the log size and
+placement, and the root inode number) are declarations, not measurements.

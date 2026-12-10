@@ -80,6 +80,7 @@ fi
 # rejected would still report a clean result. Require the exact lines the harness
 # prints for them, so a rename, deletion or filter cannot pass unnoticed.
 for witness in fixture_decodes_to_exact_declared_profile \
+               non_power_of_two_groups_decode_the_encoded_log_start \
                checksum_mismatch_is_only_a_rejection_when_demanded \
                fixture_geometry_is_independent_of_the_checksum_demand \
                hostile_bytes_are_rejected_or_decoded_without_trapping; do

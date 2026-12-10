@@ -132,6 +132,7 @@ fn crc32c_chain_is_order_preserving() {
 fn fixture_decodes_to_exact_declared_profile() {
     let decoded = decode_ok(SECTOR);
     assert_eq!(decoded.conforms_to(&PROFILE), Ok(()));
+    assert_eq!(decoded.matches_witness(&PROFILE), Ok(()));
     assert_eq!(
         decoded.geometry,
         Geometry {
@@ -159,7 +160,11 @@ fn fixture_decodes_to_exact_declared_profile() {
                 slot: 0,
             },
             log: LogLocation::Internal {
-                start_block: 8,
+                start: FsBlock {
+                    raw: 8,
+                    agno: 0,
+                    agbno: 8,
+                },
                 blocks: 2560,
                 bytes: 10_485_760,
             },
@@ -685,24 +690,186 @@ fn stripe_unit_without_a_width_is_rejected() {
 }
 
 #[test]
-fn internal_log_outside_the_data_device_is_rejected() {
+fn zero_length_log_is_rejected() {
     assert_eq!(
-        decode_err(&patched(&[(48, &131_000u64.to_be_bytes())])),
-        DecodeError::BadLogSpan {
-            start: 131_000,
-            blocks: 2560,
+        decode_err(&patched(&[(96, &0u32.to_be_bytes())])),
+        DecodeError::ZeroLogLength
+    );
+}
+
+#[test]
+fn internal_log_start_is_decoded_as_an_encoded_filesystem_block() {
+    // The witness stores 8, which is group 0, block 8 in the encoded form; with power-of-two
+    // groups the encoded value and the linear block happen to coincide, which is why the tests
+    // below use a group size that is not a power of two.
+    let decoded = decode_ok(SECTOR);
+    let LogLocation::Internal { start, .. } = decoded.geometry.log else {
+        panic!("expected an internal log");
+    };
+    assert_eq!(start, FsBlock { raw: 8, agno: 0, agbno: 8 });
+}
+
+#[test]
+fn internal_log_start_beyond_the_group_count_is_rejected() {
+    // Group 4 of a four-group filesystem: the encoded value is 4 << 15.
+    assert_eq!(
+        decode_err(&patched(&[(48, &131_072u64.to_be_bytes())])),
+        DecodeError::BadLogAg {
+            start: FsBlock {
+                raw: 131_072,
+                agno: 4,
+                agbno: 0,
+            },
+            ag_count: 4,
         }
     );
 }
 
 #[test]
-fn zero_length_log_is_rejected() {
+fn internal_log_span_past_the_group_end_is_rejected() {
+    // Block 32000 of group 0 plus 2560 blocks runs 1792 blocks past that group's length.
     assert_eq!(
-        decode_err(&patched(&[(96, &0u32.to_be_bytes())])),
+        decode_err(&patched(&[(48, &32_000u64.to_be_bytes())])),
         DecodeError::BadLogSpan {
-            start: 8,
-            blocks: 0,
+            start: FsBlock {
+                raw: 32_000,
+                agno: 0,
+                agbno: 32_000,
+            },
+            blocks: 2560,
+            ag_length: 32_768,
         }
+    );
+}
+
+/// The witness with four groups of 40,000 blocks: `sb_agblklog` is 16, so blocks 40,000 to 65,535
+/// of every group are encoding slots the group does not have, and an encoded block number differs
+/// from the linear device block of the same position.
+fn non_power_of_two_groups(log_start: u64) -> [u8; 512] {
+    patched(&[
+        (8, &160_000u64.to_be_bytes()),
+        (84, &40_000u32.to_be_bytes()),
+        (124, &[16]),
+        (48, &log_start.to_be_bytes()),
+    ])
+}
+
+const NON_POWER_OF_TWO_DEVICE: u64 = 160_000 * 4096;
+
+#[test]
+fn non_power_of_two_groups_decode_the_encoded_log_start() {
+    // Encoded 65,636 is group 1, block 100; the linear block of that position is 1 * 40,000 + 100.
+    let decoded = match decode(
+        &non_power_of_two_groups(65_636),
+        NON_POWER_OF_TWO_DEVICE,
+        ChecksumDemand::NotDemanded,
+    ) {
+        Ok(decoded) => decoded,
+        other => panic!("expected a clean decode, got {other:?}"),
+    };
+    assert_eq!(decoded.geometry.ag_blocks, 40_000);
+    assert_eq!(decoded.geometry.ag_block_log, 16);
+    let LogLocation::Internal {
+        start,
+        blocks,
+        bytes,
+    } = decoded.geometry.log
+    else {
+        panic!("expected an internal log");
+    };
+    assert_eq!(
+        start,
+        FsBlock {
+            raw: 65_636,
+            agno: 1,
+            agbno: 100,
+        }
+    );
+    let linear =
+        u64::from(start.agno) * u64::from(decoded.geometry.ag_blocks) + u64::from(start.agbno);
+    assert_eq!(linear, 40_100);
+    assert_ne!(start.raw, linear, "the stored value is not a linear block");
+    assert_eq!(blocks, 2560);
+    assert_eq!(bytes, 10_485_760);
+}
+
+#[test]
+fn log_start_in_the_unused_encoding_slots_is_rejected() {
+    // 50,000 is a valid linear block of this device, but as an encoded number it is group 0,
+    // block 50,000, and group 0 has only 40,000 blocks: the encoding reserves the rest.
+    assert_eq!(
+        decode(
+            &non_power_of_two_groups(50_000),
+            NON_POWER_OF_TWO_DEVICE,
+            ChecksumDemand::NotDemanded
+        ),
+        Err(DecodeError::BadLogAgBlock {
+            start: FsBlock {
+                raw: 50_000,
+                agno: 0,
+                agbno: 50_000,
+            },
+            ag_length: 40_000,
+        })
+    );
+}
+
+#[test]
+fn log_span_crossing_a_non_power_of_two_group_end_is_rejected() {
+    // Group 0, block 39,000 plus 2,560 blocks would end at 41,560, past that group's 40,000.
+    assert_eq!(
+        decode(
+            &non_power_of_two_groups(39_000),
+            NON_POWER_OF_TWO_DEVICE,
+            ChecksumDemand::NotDemanded
+        ),
+        Err(DecodeError::BadLogSpan {
+            start: FsBlock {
+                raw: 39_000,
+                agno: 0,
+                agbno: 39_000,
+            },
+            blocks: 2560,
+            ag_length: 40_000,
+        })
+    );
+}
+
+#[test]
+fn internal_log_span_past_a_short_last_group_is_rejected() {
+    // dblocks = 3 * 32768 + 1000, so the last group is 1000 blocks long.
+    let device = 99_304 * 4096;
+    // A short log also keeps every other check out of the way. The whole log fits exactly:
+    // 900 + 100 == 1000.
+    let fitting = patched(&[
+        (8, &99_304u64.to_be_bytes()),
+        (48, &99_204u64.to_be_bytes()),
+        (96, &100u32.to_be_bytes()),
+    ]);
+    let decoding = match decode(&fitting, device, ChecksumDemand::NotDemanded) {
+        Ok(decoded) => decoded,
+        other => panic!("expected a clean decode, got {other:?}"),
+    };
+    assert_eq!(decoding.geometry.last_ag_blocks, 1000);
+    let LogLocation::Internal { start, .. } = decoding.geometry.log else {
+        panic!("expected an internal log");
+    };
+    assert_eq!(start, FsBlock { raw: 99_204, agno: 3, agbno: 900 });
+
+    // One block more does not, even though it still fits inside the declared group size.
+    let mut one_more = fitting;
+    one_more[96..100].copy_from_slice(&101u32.to_be_bytes());
+    assert_eq!(
+        decode(&one_more, device, ChecksumDemand::NotDemanded),
+        Err(DecodeError::BadLogSpan {
+            start: FsBlock {
+                raw: 99_204,
+                agno: 3,
+                agbno: 900,
+            },
+            blocks: 101,
+            ag_length: 1000,
+        })
     );
 }
 
@@ -831,11 +998,18 @@ fn overflowing_data_byte_count_is_rejected() {
 }
 
 #[test]
-fn overflowing_log_end_is_rejected() {
+fn unencodable_log_start_is_rejected_by_the_group_number() {
+    // All ones encodes the largest possible group number and block inside it; the group number is
+    // what fails first, and no arithmetic can overflow on this path.
     assert_eq!(
         decode_err(&patched(&[(48, &u64::MAX.to_be_bytes())])),
-        DecodeError::ArithmeticOverflow {
-            field: Field::LogEnd
+        DecodeError::BadLogAg {
+            start: FsBlock {
+                raw: u64::MAX,
+                agno: (1u64 << 49) - 1,
+                agbno: 32_767,
+            },
+            ag_count: 4,
         }
     );
 }
@@ -913,13 +1087,64 @@ fn profile_mismatch_names_the_first_differing_field() {
 }
 
 #[test]
+fn formatter_comparison_ignores_the_two_placements_no_option_pins() {
+    let decoded = decode_ok(SECTOR);
+    // Where the internal log starts and where the root inode lands are witness values: no
+    // `mkfs.xfs` option pins them, so a formatter comparison must not depend on them...
+    let mut profile = PROFILE;
+    profile.log_start = FsBlock {
+        raw: 4096,
+        agno: 0,
+        agbno: 4096,
+    };
+    profile.root_inode_ag_block = 24;
+    assert_eq!(decoded.conforms_to(&profile), Ok(()));
+    // ...while the declared-witness equality does.
+    assert_eq!(
+        decoded.matches_witness(&profile),
+        Err(ProfileMismatch { field: "log_start" })
+    );
+    let mut profile = PROFILE;
+    profile.root_inode_ag = 1;
+    assert_eq!(
+        decoded.matches_witness(&profile),
+        Err(ProfileMismatch { field: "root_inode" })
+    );
+}
+
+#[test]
 fn the_declared_profile_names_its_formatter_command() {
-    assert!(PROFILE.mkfs_command.starts_with("mkfs.xfs "), "{}", PROFILE.mkfs_command);
+    let command = PROFILE.mkfs_command;
+    assert!(command.starts_with("mkfs.xfs "), "{command}");
     assert_eq!(PROFILE.data_blocks * u64::from(PROFILE.block_size), DEVICE_BYTES);
     assert_eq!(
         PROFILE.ag_blocks * PROFILE.ag_count,
         u32::try_from(PROFILE.data_blocks).unwrap()
     );
+    // The UUID is pinned by the command rather than left to the formatter's random choice, so a
+    // compare-and-record run has one exact value to look for. This spells the declared bytes in
+    // the canonical 8-4-4-4-12 form and requires the command to contain that exact text.
+    let mut spelled = [0u8; 36];
+    let mut out = 0usize;
+    for (index, byte) in PROFILE.uuid.iter().enumerate() {
+        if matches!(index, 4 | 6 | 8 | 10) {
+            spelled[out] = b'-';
+            out += 1;
+        }
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        spelled[out] = DIGITS[usize::from(byte >> 4)];
+        spelled[out + 1] = DIGITS[usize::from(byte & 0xf)];
+        out += 2;
+    }
+    let spelled = core::str::from_utf8(&spelled).expect("ascii hex and dashes");
+    assert_eq!(spelled, "8f3a1c2b-4d5e-6f70-8192-a3b4c5d6e7f8");
+    assert!(
+        command.contains(spelled),
+        "the command must pin the declared UUID: {command}"
+    );
+    // The log length is pinned by `-l size=10m`; its start is not, and the profile says so.
+    assert!(command.contains("-l size=10m"), "{command}");
+    assert_eq!(u64::from(PROFILE.log_blocks) * 4096, 10 * 1024 * 1024);
 }
 // ---------------------------------------------------------------------------------------------
 // Robustness over mutated bytes
@@ -968,13 +1193,28 @@ fn check_geometry_invariants(decoded: &Decoded, device_bytes: u64, demand: Check
             assert_eq!(bytes, u64::from(blocks) * u64::from(geometry.block_size));
         }
         LogLocation::Internal {
-            start_block,
+            start,
             blocks,
             bytes,
         } => {
             assert!(blocks > 0);
-            assert!(start_block >= 1);
-            assert!(start_block + u64::from(blocks) <= geometry.data_blocks);
+            assert!(start.raw >= 1);
+            // The reported split must be exactly the split the encoding defines.
+            assert_eq!(
+                start.raw >> u32::from(geometry.ag_block_log),
+                start.agno
+            );
+            assert_eq!(
+                start.raw & low_mask(geometry.ag_block_log),
+                u64::from(start.agbno)
+            );
+            // The whole span must sit inside the group the start names.
+            assert!(start.agno < u64::from(geometry.ag_count));
+            let ag_length = geometry
+                .ag_length(start.agno as u32)
+                .expect("a group below the count has a length");
+            assert!(start.agbno < ag_length);
+            assert!(u64::from(start.agbno) + u64::from(blocks) <= u64::from(ag_length));
             assert_eq!(bytes, u64::from(blocks) * u64::from(geometry.block_size));
         }
     }

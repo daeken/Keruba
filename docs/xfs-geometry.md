@@ -49,10 +49,16 @@ kernel's own superblock validation. Two differences matter in both directions:
   checks none of those, except the checksum when the caller demands it. A `NotDemanded` decode is
   therefore strictly weaker than the read the kernel performs.
 * The checks in §4 that are this decoder's own rather than kernel superblock rules are: the input
-  length (7), the non-empty log span (26), the declared device length (19), the overflow guards
-  (18), and the root-inode decomposition range (30, which the kernel validates when it reads that
-  inode). The rest mark a kernel rule. The set is therefore that subset plus those, evaluated in
-  this crate's own order.
+  length (7), the non-empty log (26), the declared device length (19), the overflow guard (18), and
+  the root-inode decomposition range (30, which the kernel validates when it reads that inode). The
+  rest mark a kernel rule. The set is therefore that subset plus those, evaluated in this crate's
+  own order.
+* The internal-log checks (28) apply the format's block encoding and the kernel's own block-range
+  verifiers (`xfs_verify_fsbno` and `xfs_verify_fsbext`, `fs/xfs/libxfs/xfs_types.c:22-74`) to
+  `sb_logstart`, which the kernel does not do during superblock validation: it discards a log it
+  cannot use when it mounts the log instead (`fs/xfs/xfs_log.c:630-645`). This decoder does not apply
+  those verifiers' static-metadata clause (`agbno <= XFS_AGFL_BLOCK`, `xfs_types.c:32-33`), which is
+  a per-AG layout rule rather than superblock geometry.
 
 Neither direction is a compatibility statement. Do not cite a successful decode as evidence that
 Linux accepts the same bytes.
@@ -94,7 +100,7 @@ compile-time assertion pins the end of the structure, and a unit test pins every
 | `sb_rblocks` | 16 | 8 | BE |
 | `sb_rextents` | 24 | 8 | BE |
 | `sb_uuid` | 32 | 16 | bytes |
-| `sb_logstart` | 48 | 8 | BE |
+| `sb_logstart` | 48 | 8 | BE (encoded filesystem block: `agno` in the high bits, `agbno` in the low `sb_agblklog`) |
 | `sb_rootino` | 56 | 8 | BE |
 | `sb_rbmino` | 64 | 8 | BE |
 | `sb_rsumino` | 72 | 8 | BE |
@@ -178,9 +184,9 @@ accept/reject outcome.
 | 23 | `sb_imax_pct <= 100` (zero is valid) | `xfs_sb.c:470` | `BadImaxPct` |
 | 24 | `sb_unit == 0` exactly when the `DALIGN` version bit is clear; with a unit, `sb_width != 0`, `width >= unit`, `width % unit == 0`, `width * blocksize <= INT_MAX` | `xfs_sb.c:541-555`, `xfs_sb.c:1362-1418` | `BadStripeGeometry` |
 | 25 | with `SPINODES`: `sb_inoalignmt == 64*inodesize/blocksize` and `sb_spino_align` is 0 or divides `sb_inoalignmt`; without it, `sb_spino_align == 0` | `xfs_sb.c:384-410` | `BadSparseInodeAlignment` / `UnexpectedSparseInodeAlignment` |
-| 26 | `sb_logblocks != 0` (a zero-length log has no span; the kernel's minimum-log check happens when the log is mounted, not here) | this contract | `BadLogSpan` |
+| 26 | `sb_logblocks != 0` (a zero-length log has no span; the kernel's minimum-log check happens when the log is mounted, not here) | `xfs_mount.c:821-825`, this contract | `ZeroLogLength` |
 | 27 | `logblocks <= 2^20` and `logblocks * blocksize <= 2 GiB - 10 MiB` | `xfs_fs.h:253, 268-269`, `xfs_sb.c:485-497` | `LogTooLarge` |
-| 28 | internal log (`sb_logstart != 0`): `logstart + logblocks` does not overflow and is `<= dblocks`; `sb_logstart == 0` is an external log | `xfs_sb.c:418-430` states the internal/external distinction; the span bound is this contract's own, and the kernel catches an unusable log at log mount (`xfs_log.c:583-640`) | `ArithmeticOverflow { LogEnd }` / `BadLogSpan` |
+| 28 | `sb_logstart` is decoded as the encoded filesystem block number it is: `agno = logstart >> agblklog`, `agbno = logstart & ((1 << agblklog) - 1)`. An internal log (`sb_logstart != 0`) requires `agno < agcount`, then `agbno <` that group's actual length, then the whole span `agbno + logblocks <=` that same length; the last AG may be shorter than `agblocks`, and a group size that is not a power of two leaves encoding slots above `agblocks` that no block may name. `sb_logstart == 0` is the external-log sentinel. | encoding: `xfs_format.h:191, 673-681`; range rules: `xfs_verify_agno_agbno`/`xfs_verify_fsbno` `xfs_types.c:22-51` and `xfs_verify_fsbext` `xfs_types.c:57-74` (both ends valid and in the same group); group length: `xfs_ag.c:217-230`; internal/external distinction: `xfs_sb.c:418-430` | `BadLogAg` / `BadLogAgBlock` / `BadLogSpan` |
 | 29 | with the `SECTORBIT` version bit, `logsectsize == 1 << logsectlog` and `logsectlog <= 15`; without it, both are zero | `xfs_sb.c:505-517` | `BadLogSectorSize` |
 | 30 | `sb_rootino` decomposes with the inode-number layout (below) and `ag < agcount`, `ag_block <` that AG's length, `slot < inopblock` | `xfs_format.h:1120-1143`; the range condition is this contract's own | `BadRootInode` |
 | 31 | if `Demanded`, stored CRC-32C equals the computed one | `xfs_cksum.h:14-48` | `ChecksumMismatch` |
@@ -208,10 +214,17 @@ rejected as unsupported rather than accepted as geometry.
 | `data_blocks`, `data_bytes` | `dblocks` and `dblocks * blocksize` |
 | `inode_chunk_blocks`, `inode_alignment`, `sparse_inode_alignment` | `64*inodesize/blocksize` and the two declared alignments after check 25 |
 | `root_inode` | `{ raw, ag, ag_block, slot }` after check 30 |
-| `log` | `External { blocks, bytes }` or `Internal { start_block, blocks, bytes }` |
+| `log` | `External { blocks, bytes }` or `Internal { start: FsBlock, blocks, bytes }`, with `FsBlock { raw, agno, agbno }` |
 | `realtime` | `{ extent_size_blocks, blocks, extents }` after checks 20-21 |
 | `stripe_unit_blocks`, `stripe_width_blocks`, `dir_block_log`, `log_sector_size` | after checks 10, 24, 29 |
 | `device_bytes` | the caller's declaration, echoed |
+
+`FsBlock` deliberately reports both readings of an encoded filesystem block: `raw` is the value as
+stored, `agno` and `agbno` are its split by `sb_agblklog`. The raw value is **not** a linear device
+block index: the linear index is `agno * ag_blocks + agbno`, which is what the kernel's
+`XFS_AGB_TO_DADDR` computes (`xfs_format.h:674-680`). The two agree only while the group index is
+zero; with groups of a non-power-of-two size the encoding leaves holes, so treating `raw` as linear
+would address the wrong block in a later group.
 
 `header` (`Header`) is observed data with no interpretation: label, user and metadata UUIDs,
 version number, LSN, quota inode numbers, counters, flags, and `sb_inprogress`. `sb_inprogress`
@@ -223,9 +236,12 @@ fixture leaves it zero but does not interpret the byte.
 decoder. `checksum` is `{ stored, computed, matches() }` over the supplied sector.
 
 `Decoded::conforms_to(&PROFILE)` compares the interpreted fields only — sizes, AG geometry, data
-blocks, inode chunk alignment, root inode, log span, the two feature masks, label and UUID — and
-returns the name of the first field that differs. It is a comparison with a declaration, not a
-measurement.
+blocks, inode chunk alignment, root inode, the log kind and length, the two feature masks, label and
+UUID — and returns the name of the first field that differs. Two placements are deliberately left
+out, because no formatter option pins them: where inside its group the internal log starts, and
+where the root inode lands. `Decoded::matches_witness(&PROFILE)` compares those too (`log_start`,
+`root_inode`) and is the strict comparison against the checked-in witness. Neither is a
+measurement of a real formatter.
 
 ## 6. Checksum
 
@@ -248,7 +264,8 @@ result is an arithmetic statement about the bytes handed in.
 
 ```sh
 mkfs.xfs -f -b size=4096 -s size=512 -i size=512,sparse=1 -d agcount=4,size=512m \
-         -l size=10m -m crc=1,finobt=1,reflink=1 -n ftype=1 -L keruba-geo
+         -l size=10m -n ftype=1 -L keruba-geo \
+         -m crc=1,finobt=1,reflink=1,uuid=8f3a1c2b-4d5e-6f70-8192-a3b4c5d6e7f8
 ```
 
 | Declared value | Value |
@@ -258,8 +275,8 @@ mkfs.xfs -f -b size=4096 -s size=512 -i size=512,sparse=1 -d agcount=4,size=512m
 | UUID | `8f3a1c2b-4d5e-6f70-8192-a3b4c5d6e7f8` |
 | block / sector / inode size | 4096 / 512 / 512 bytes |
 | AG blocks / AG count / data blocks | 32768 / 4 / 131072 (512 MiB) |
-| root inode | 128 → AG 0, block 16, slot 0 |
-| internal log | blocks 8..2568 (2560 blocks, 10 MiB) |
+| root inode | 128 → AG 0, block 16, slot 0 (a witness value: no option pins it) |
+| internal log | 2560 blocks (10 MiB); encoded start value 8 = group 0, block 8 (a witness value: no option pins it) |
 | inode chunk blocks / alignment / sparse alignment | 8 / 8 / 1 |
 | incompat features | `FTYPE`, `SPINODES` |
 | ro-compat features | `FINOBT`, `REFLINK` |
@@ -277,10 +294,17 @@ a declaration that a real formatter must confirm, in particular: the legacy v5 v
 root inode number, the two feature masks, the label and the UUID. Counters and `sb_lsn` are left
 zero because this slice interprets neither; inventing values would be false precision.
 
+The command line spells out the UUID so a real run is comparable byte-for-byte on the fields an
+option can pin. Two placements no `mkfs.xfs` option pins — the log's start block inside its group
+and the root inode number — are declared here as witness values and compared only by
+`Decoded::matches_witness`.
+
 Closing the gap needs only an environment that already has `xfsprogs`; the exact procedure and the
-fields to record are in `crates/xfs-geometry/fixture/PROVENANCE.md`. A difference found that way is
-a correction to the declared profile, not a decoder failure, and must be recorded as such. Until
-that run exists, the profile is a declaration and the tests are format-grounded, not
+fields to record are in `crates/xfs-geometry/fixture/PROVENANCE.md`. The procedure is
+compare-and-record: run the pinned command, decode the sector, and record which fields
+`conforms_to` accepts and what the two record-only placements actually were. A difference found
+that way is a correction to the declared profile, not a decoder failure, and must be recorded as
+such. Until that run exists, the profile is a declaration and the tests are format-grounded, not
 formatter-grounded.
 
 ## 8. What the next slices need from here
@@ -311,9 +335,11 @@ is the input they share.
   `xfs_format.h:1641`); free-space btrees `ABTB 0x41425442` / `ABTC 0x41425443`
   (`xfs_format.h:1374-1376`) rooted in the AGF.
 * **Journal.** Header magic `0xFEEDbabe` and version 2 (`XLOG_HEADER_MAGIC_NUM`,
-  `XLOG_VERSION_2`, `xfs_log_format.h:26-29`) inside the span this crate reports. Record headers,
-  the unmount record and recovery are a much larger contract with their own failure and authority
-  questions; the log *span* is all that is claimed here.
+  `XLOG_VERSION_2`, `xfs_log_format.h:26-29`) inside the span this crate reports. Reaching those
+  bytes means converting the encoded start to a linear device block with
+  `agno * ag_blocks + agbno` (`XFS_AGB_TO_DADDR`, `xfs_format.h:679-680`) rather than using `raw`.
+  Record headers, the unmount record and recovery are a much larger contract with their own failure
+  and authority questions; the log *span* is all that is claimed here.
 
 ## 9. Non-goals
 
@@ -325,17 +351,22 @@ allocator, inode cache or transaction machinery; no proof and no kernel linkage.
 ## 10. Evidence
 
 `cargo test --offline --target aarch64-apple-darwin -p xfs-geometry` (the host triple must be named
-because the workspace pins the bare-metal target) runs 60 unit tests and one doctest. They cover:
+because the workspace pins the bare-metal target) runs 67 unit tests and one doctest. They cover:
 the offset table against the documented layout; the CRC-32C check value, the
 empty input, and chain equivalence; the exact declared-profile decode with a demanded checksum; the
 observed-field pass-through; `ag_length` including a short last AG; realtime-enabled, external-log,
 log-sector-size and stripe positive paths; and, for the closed rejection set, at least one
 mutating case per rule in §4 — short and empty input, bad magic, v4 version, each of the four
 feature masks, `features2` mismatch, every size/log/AG/dblocks/device/realtime/stripe/sparse/log/
-root-inode rule, two arithmetic overflows, checksum mismatch only when demanded, and
-profile-mismatch field naming. One further test sweeps six adversarial values over every byte
-offset of the witness at three device lengths and both checksum demands (18,432 decodes), fails if
-any decode panics, and re-checks the geometry invariants of §5 on every decode that succeeds.
+root-inode rule, the data-byte overflow, checksum mismatch only when demanded, and profile-mismatch
+field naming. The internal-log rule (28) has its own set: a zero length, a start
+whose group is outside `agcount`, a start or span past a group's end, a span past a *short* last
+group, a start that fits no group at all (`u64::MAX`), and — the case the old linear rule got wrong
+— a non-power-of-two group size where the encoded start and the linear block index differ and the
+encoding leaves unused slots above `agblocks`. One further test sweeps six adversarial values over
+every byte offset of the witness at three device lengths and both checksum demands (18,432
+decodes), fails if any decode panics, and re-checks the geometry invariants of §5 on every decode
+that succeeds, including the encoded log split and the group-confined span.
 
 `bash crates/xfs-geometry/check.sh` is the single runner: it requires the Rust pin from
 `verification/toolchain.lock.json`, runs the host tests with `--offline --locked`, builds the same

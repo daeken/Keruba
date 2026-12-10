@@ -77,7 +77,8 @@ mod layout {
     pub const REXTENTS: usize = 24;
     /// User-visible filesystem UUID (`uuid_t`, 16 bytes).
     pub const UUID: usize = 32;
-    /// Starting block of the log if internal (`__be64`).
+    /// Encoded starting filesystem block of the log if internal (`__be64`; group in the high
+    /// bits, block inside that group in the low `sb_agblklog`).
     pub const LOGSTART: usize = 48;
     /// Root inode number (`__be64`).
     pub const ROOTINO: usize = 56;
@@ -320,15 +321,13 @@ pub struct Features {
     pub log_incompat: u32,
 }
 
-/// Which arithmetic operation overflowed.
+/// Which size computation overflowed. Only the data-device byte count can: every other product is
+/// bounded by the checks that run before it, and the internal log span is checked inside an
+/// allocation group, where adding a block count to a block offset cannot carry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Field {
     /// Data device size in bytes (`dblocks * blocksize`).
     DataBytes,
-    /// Allocation-group end block.
-    AgEnd,
-    /// Internal log end block (`logstart + logblocks`).
-    LogEnd,
 }
 
 /// A closed rejection set. Every variant carries the offending values; the order in which the
@@ -497,12 +496,32 @@ pub enum DecodeError {
         /// Whether the DALIGN version bit was observed.
         dalign: bool,
     },
-    /// The log is missing, or an internal log lies outside the data device.
+    /// The superblock declares no log at all.
+    ZeroLogLength,
+    /// The internal log start names an allocation group the geometry does not have.
+    BadLogAg {
+        /// Decoded log start.
+        start: FsBlock,
+        /// Observed allocation-group count.
+        ag_count: u32,
+    },
+    /// The internal log start names a block its allocation group does not have, including the
+    /// encoding slots a group that is not a power of two leaves unused.
+    BadLogAgBlock {
+        /// Decoded log start.
+        start: FsBlock,
+        /// Actual length of the named allocation group.
+        ag_length: u32,
+    },
+    /// The whole log does not fit inside the allocation group its start names, including a group
+    /// shortened as the last one.
     BadLogSpan {
-        /// Observed first log block (`0` means an external log).
-        start: u64,
+        /// Decoded log start.
+        start: FsBlock,
         /// Observed log length in filesystem blocks.
         blocks: u32,
+        /// Actual length of the named allocation group.
+        ag_length: u32,
     },
     /// The log is larger than the documented maximum.
     LogTooLarge {
@@ -556,6 +575,21 @@ pub enum DecodeError {
     },
 }
 
+/// A filesystem block number as XFS encodes it (`xfs_fsblock_t`): the allocation-group number in the
+/// high bits and the block inside that group in the low `sb_agblklog` bits, `(agno << agblklog) |
+/// agbno`. It is **not** a linear device block index: the linear block XFS addresses is `agno *
+/// sb_agblocks + agbno`, which differs from [`FsBlock::raw`] whenever the group size is not a power
+/// of two. Both numbers are reported so neither reading is implied.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FsBlock {
+    /// The encoded value, exactly as stored.
+    pub raw: u64,
+    /// Allocation group named by the high bits.
+    pub agno: u64,
+    /// Block inside that allocation group, from the low `sb_agblklog` bits.
+    pub agbno: u32,
+}
+
 /// Location of one inode, decomposed with the documented inode-number layout.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct InodeLocation {
@@ -581,13 +615,32 @@ pub enum LogLocation {
     },
     /// The log is inside the data device.
     Internal {
-        /// First log block in the data device.
-        start_block: u64,
+        /// First log block, as the encoded filesystem block number the superblock stores and as the
+        /// allocation group and group-relative block it decodes to.
+        start: FsBlock,
         /// Log length in filesystem blocks.
         blocks: u32,
         /// Log size in bytes.
         bytes: u64,
     },
+}
+
+impl LogLocation {
+    /// Log length in filesystem blocks, whichever device holds the log.
+    #[must_use]
+    pub fn blocks(&self) -> u32 {
+        match self {
+            LogLocation::External { blocks, .. } | LogLocation::Internal { blocks, .. } => *blocks,
+        }
+    }
+
+    /// Log size in bytes, whichever device holds the log.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        match self {
+            LogLocation::External { bytes, .. } | LogLocation::Internal { bytes, .. } => *bytes,
+        }
+    }
 }
 
 /// Checked realtime geometry.
@@ -753,9 +806,14 @@ pub struct Decoded {
 }
 
 impl Decoded {
-    /// Compare the interpreted fields with one declared profile. Only the fields this decoder
-    /// checks are compared; observed counters and padding are not, and a match is not evidence that
-    /// a real `mkfs.xfs` would produce these fields.
+    /// Compare the interpreted fields with the values one declared `mkfs.xfs` command line
+    /// determines: the sizes, group geometry, derived inode alignment, log length and kind,
+    /// features, label and UUID. Two groups of values are deliberately **not** compared here,
+    /// because no `mkfs.xfs` option pins them: where inside a group the internal log starts, and
+    /// where the root inode lands. [`Decoded::matches_witness`] compares those as well.
+    ///
+    /// A match is not evidence that a real `mkfs.xfs` would produce these fields; it is a
+    /// compare-and-record step for a run made elsewhere.
     pub fn conforms_to(&self, profile: &Profile) -> Result<(), ProfileMismatch> {
         let g = &self.geometry;
         if g.block_size != profile.block_size {
@@ -785,16 +843,11 @@ impl Decoded {
         if g.sparse_inode_alignment != profile.sparse_inode_alignment {
             return Err(ProfileMismatch { field: "sparse_inode_alignment" });
         }
-        if g.root_inode.ag != profile.root_inode_ag
-            || g.root_inode.ag_block != profile.root_inode_ag_block
-            || g.root_inode.slot != profile.root_inode_slot
+        if !matches!(g.log, LogLocation::Internal { .. })
+            || g.log.blocks() != profile.log_blocks
+            || g.log.bytes() != u64::from(profile.log_blocks) * u64::from(profile.block_size)
         {
-            return Err(ProfileMismatch { field: "root_inode" });
-        }
-        match g.log {
-            LogLocation::Internal { start_block, blocks, .. }
-                if start_block == profile.log_start_block && blocks == profile.log_blocks => {}
-            _ => return Err(ProfileMismatch { field: "log" }),
+            return Err(ProfileMismatch { field: "log" });
         }
         if self.features.incompat != profile.features_incompat {
             return Err(ProfileMismatch { field: "features_incompat" });
@@ -810,6 +863,26 @@ impl Decoded {
         }
         Ok(())
     }
+
+    /// Compare every declared field of one declared profile, including the two placements no
+    /// formatter option pins: the encoded internal log start and the root inode position. This is an
+    /// equality with the declared witness, not a formatter claim; on its own it shows only that the
+    /// supplied bytes describe the same geometry the witness declares.
+    pub fn matches_witness(&self, profile: &Profile) -> Result<(), ProfileMismatch> {
+        self.conforms_to(profile)?;
+        let g = &self.geometry;
+        match g.log {
+            LogLocation::Internal { start, .. } if start == profile.log_start => {}
+            _ => return Err(ProfileMismatch { field: "log_start" }),
+        }
+        if g.root_inode.ag != profile.root_inode_ag
+            || g.root_inode.ag_block != profile.root_inode_ag_block
+            || g.root_inode.slot != profile.root_inode_slot
+        {
+            return Err(ProfileMismatch { field: "root_inode" });
+        }
+        Ok(())
+    }
 }
 
 /// One field of a [`Profile`] that a decode disagrees with.
@@ -821,11 +894,16 @@ pub struct ProfileMismatch {
 
 /// A declared, fixed profile that a fixture superblock is expected to describe. The values are a
 /// declaration for one explicit `mkfs.xfs` command line, not a measurement of an `mkfs.xfs` run.
+///
+/// The command line spells out every value it can pin, including the UUID, so a recorded comparison
+/// against a real formatter run is possible without guesswork. Two placements it cannot pin are
+/// declared here anyway, labelled as witness values: [`Profile::log_start`] and the root inode
+/// position measured by `root_inode_*`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Profile {
     /// Short name.
     pub name: &'static str,
-    /// The command line that is supposed to produce this profile.
+    /// The command line whose output this profile declares, for compare-and-record reproduction.
     pub mkfs_command: &'static str,
     /// Filesystem label.
     pub label: [u8; 12],
@@ -849,8 +927,9 @@ pub struct Profile {
     pub root_inode_ag_block: u32,
     /// Slot within that block of the root inode.
     pub root_inode_slot: u32,
-    /// First internal log block.
-    pub log_start_block: u64,
+    /// Declared first internal log block, encoded as the format encodes it. No formatter option
+    /// pins this: it is a witness value, compared only by [`Decoded::matches_witness`].
+    pub log_start: FsBlock,
     /// Log length in filesystem blocks.
     pub log_blocks: u32,
     /// Blocks per inode chunk.
@@ -868,13 +947,16 @@ pub struct Profile {
 /// The one declared fixture profile: 512 MiB of data in four 128 MiB allocation groups, 4 KiB
 /// blocks, 512-byte inodes, sparse inodes, an internal 10 MiB log and no realtime device.
 ///
-/// Every value here is a declaration of what the stated `mkfs.xfs` command should produce. No
-/// `mkfs.xfs` artifact was available for this slice, so none of it is a measurement; see
-/// `docs/xfs-geometry.md` for the gap and for how to close it.
+/// The `mkfs.xfs` command pins the UUID, so the UUID below is what that command must produce. The
+/// log start and root inode position are witness values that no option pins, and the witness keeps
+/// its free-space counters at zero, so these bytes are not a copy of any real filesystem and must
+/// not be presented as one. No `mkfs.xfs` artifact was available for this slice, so nothing here is
+/// a measurement; see `docs/xfs-geometry.md` for the gap and how to close it.
 pub const PROFILE: Profile = Profile {
     name: "xfs-v5-512m-4ag-4k-512i",
     mkfs_command: "mkfs.xfs -f -b size=4096 -s size=512 -i size=512,sparse=1 -d agcount=4,size=512m \
-                   -l size=10m -m crc=1,finobt=1,reflink=1 -n ftype=1 -L keruba-geo",
+                   -l size=10m -n ftype=1 -L keruba-geo \
+                   -m crc=1,finobt=1,reflink=1,uuid=8f3a1c2b-4d5e-6f70-8192-a3b4c5d6e7f8",
     label: *b"keruba-geo\0\0",
     uuid: [
         0x8f, 0x3a, 0x1c, 0x2b, 0x4d, 0x5e, 0x6f, 0x70, 0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7,
@@ -889,7 +971,11 @@ pub const PROFILE: Profile = Profile {
     root_inode_ag: 0,
     root_inode_ag_block: 16,
     root_inode_slot: 0,
-    log_start_block: 8,
+    log_start: FsBlock {
+        raw: 8,
+        agno: 0,
+        agbno: 8,
+    },
     log_blocks: 2560,
     inode_chunk_blocks: 8,
     inode_alignment: 8,
@@ -967,6 +1053,22 @@ fn sector_crc32c(sector: &[u8]) -> u32 {
 
 fn highbit32(value: u32) -> u32 {
     31 - value.leading_zeros()
+}
+
+/// Mask of the low `bits` bits. Every caller passes a log field that was range-checked to at most
+/// 32, so the shift cannot overflow.
+fn low_mask(bits: u8) -> u64 {
+    (1u64 << u32::from(bits)) - 1
+}
+
+/// Split an encoded filesystem block number into the allocation group in its high bits and the
+/// group-relative block in its low `sb_agblklog` bits.
+fn decode_fsblock(raw: u64, ag_block_log: u8) -> FsBlock {
+    FsBlock {
+        raw,
+        agno: raw >> u32::from(ag_block_log),
+        agbno: (raw & low_mask(ag_block_log)) as u32,
+    }
 }
 
 fn highbit64(value: u64) -> u64 {
@@ -1297,14 +1399,13 @@ pub fn decode(
         });
     }
 
-    // Log placement, size and sector size.
-    let log_start = fields.u64(layout::LOGSTART);
+    // Log placement, size and sector size. `sb_logstart` is an encoded filesystem block number, so
+    // it is split into its allocation group and a block inside that group before the span is checked
+    // against that group's actual length; the raw value is not a linear device block index.
+    let log_start_raw = fields.u64(layout::LOGSTART);
     let log_blocks = fields.u32(layout::LOGBLOCKS);
     if log_blocks == 0 {
-        return Err(DecodeError::BadLogSpan {
-            start: log_start,
-            blocks: log_blocks,
-        });
+        return Err(DecodeError::ZeroLogLength);
     }
     let log_bytes = u64::from(log_blocks) * u64::from(block_size);
     if u64::from(log_blocks) > MAX_LOG_BLOCKS || log_bytes > MAX_LOG_BYTES {
@@ -1313,25 +1414,44 @@ pub fn decode(
             bytes: log_bytes,
         });
     }
-    let log = if log_start == 0 {
+    let log = if log_start_raw == 0 {
         LogLocation::External {
             blocks: log_blocks,
             bytes: log_bytes,
         }
     } else {
-        let end = log_start
-            .checked_add(u64::from(log_blocks))
-            .ok_or(DecodeError::ArithmeticOverflow {
-                field: Field::LogEnd,
-            })?;
-        if end > data_blocks {
+        let log_start = decode_fsblock(log_start_raw, ag_block_log);
+        if log_start.agno >= u64::from(ag_count) {
+            return Err(DecodeError::BadLogAg {
+                start: log_start,
+                ag_count,
+            });
+        }
+        // `agno` is below `ag_count`, which is a `u32`, so this conversion cannot truncate.
+        let log_ag = log_start.agno as u32;
+        let log_ag_length = if log_ag + 1 == ag_count {
+            last_ag_blocks
+        } else {
+            ag_blocks
+        };
+        if log_start.agbno >= log_ag_length {
+            return Err(DecodeError::BadLogAgBlock {
+                start: log_start,
+                ag_length: log_ag_length,
+            });
+        }
+        // The whole log must stay inside the group its start names, which is what the kernel's
+        // extent verifier requires of any block range; the sum cannot carry out of the low bits
+        // because both ends are checked against one group length.
+        if u64::from(log_start.agbno) + u64::from(log_blocks) > u64::from(log_ag_length) {
             return Err(DecodeError::BadLogSpan {
                 start: log_start,
                 blocks: log_blocks,
+                ag_length: log_ag_length,
             });
         }
         LogLocation::Internal {
-            start_block: log_start,
+            start: log_start,
             blocks: log_blocks,
             bytes: log_bytes,
         }
@@ -1354,8 +1474,8 @@ pub fn decode(
 
     // Root inode, decomposed with the documented layout and range-checked.
     let root_inode_raw = fields.u64(layout::ROOTINO);
-    let inodes_per_block_mask = (1u64 << u32::from(inodes_per_block_log)) - 1;
-    let ag_block_mask = (1u64 << u32::from(ag_block_log)) - 1;
+    let inodes_per_block_mask = low_mask(inodes_per_block_log);
+    let ag_block_mask = low_mask(ag_block_log);
     let ag = root_inode_raw >> (u32::from(ag_block_log) + u32::from(inodes_per_block_log));
     let ag_block = ((root_inode_raw >> u32::from(inodes_per_block_log)) & ag_block_mask) as u32;
     let slot = (root_inode_raw & inodes_per_block_mask) as u32;
