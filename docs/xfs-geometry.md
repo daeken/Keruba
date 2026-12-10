@@ -219,12 +219,13 @@ rejected as unsupported rather than accepted as geometry.
 | `stripe_unit_blocks`, `stripe_width_blocks`, `dir_block_log`, `log_sector_size` | after checks 10, 24, 29 |
 | `device_bytes` | the caller's declaration, echoed |
 
-`FsBlock` deliberately reports both readings of an encoded filesystem block: `raw` is the value as
-stored, `agno` and `agbno` are its split by `sb_agblklog`. The raw value is **not** a linear device
-block index: the linear index is `agno * ag_blocks + agbno`, which is what the kernel's
-`XFS_AGB_TO_DADDR` computes (`xfs_format.h:674-680`). The two agree only while the group index is
-zero; with groups of a non-power-of-two size the encoding leaves holes, so treating `raw` as linear
-would address the wrong block in a later group.
+`FsBlock` reports the encoded value and its split: `raw` is the value as stored, `agno` and `agbno`
+are its split by `sb_agblklog`. The raw value is **not** a linear device block index: the linear
+index is derived as `agno * ag_blocks + agbno`, which is what the kernel's `XFS_AGB_TO_DADDR`
+computes (`xfs_format.h:674-680`), but it is not returned. The two readings coincide in every group
+when the group size is a power of two (`ag_blocks == 1 << agblklog`), and only in group 0 otherwise,
+where the encoding leaves slots above `agblocks`; treating `raw` as linear would then address the
+wrong block in a later group.
 
 `header` (`Header`) is observed data with no interpretation: label, user and metadata UUIDs,
 version number, LSN, quota inode numbers, counters, flags, and `sb_inprogress`. `sb_inprogress`
@@ -236,8 +237,8 @@ fixture leaves it zero but does not interpret the byte.
 decoder. `checksum` is `{ stored, computed, matches() }` over the supplied sector.
 
 `Decoded::conforms_to(&PROFILE)` compares the interpreted fields only — sizes, AG geometry, data
-blocks, inode chunk alignment, root inode, the log kind and length, the two feature masks, label and
-UUID — and returns the name of the first field that differs. Two placements are deliberately left
+blocks, inode chunk alignment, the log kind and length, the two feature masks, label and UUID — and
+returns the name of the first field that differs. Two placements are deliberately left
 out, because no formatter option pins them: where inside its group the internal log starts, and
 where the root inode lands. `Decoded::matches_witness(&PROFILE)` compares those too (`log_start`,
 `root_inode`) and is the strict comparison against the checked-in witness. Neither is a

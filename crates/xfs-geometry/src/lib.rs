@@ -577,9 +577,10 @@ pub enum DecodeError {
 
 /// A filesystem block number as XFS encodes it (`xfs_fsblock_t`): the allocation-group number in the
 /// high bits and the block inside that group in the low `sb_agblklog` bits, `(agno << agblklog) |
-/// agbno`. It is **not** a linear device block index: the linear block XFS addresses is `agno *
-/// sb_agblocks + agbno`, which differs from [`FsBlock::raw`] whenever the group size is not a power
-/// of two. Both numbers are reported so neither reading is implied.
+/// agbno`. It is **not** a linear device block index: the linear block XFS addresses is derived as
+/// `agno * sb_agblocks + agbno`, not returned here, and it differs from [`FsBlock::raw`] whenever the
+/// group size is not a power of two. Reporting the stored value and its split keeps neither reading
+/// implicit.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct FsBlock {
     /// The encoded value, exactly as stored.
