@@ -705,6 +705,7 @@ impl BootstrapToken {
 fn boot_core(instance: InstanceId) -> (r: Result<Core, BootError>)
     ensures
         r.is_ok(),
+        manifest_valid(&fixture_manifest_spec()),
         match r {
             Ok(c) => is_booted(&c, &fixture_manifest_spec(), instance),
             Err(_) => true,
@@ -1084,9 +1085,20 @@ spec fn placed_wf(c: &Core, i: int) -> bool {
     }
 }
 
-/// The one bootstrap reservation keeps its exact place.
+/// The one bootstrap reservation keeps its exact place, and no other entry is
+/// ever reserved: the reservation is permanent and unique, not merely allowed at
+/// one index.
 spec fn reserved_wf(c: &Core, i: int) -> bool {
-    slot_is_reserved(c, i) ==> i == base(c.manifest.service.id) + SERVICE_RESERVED_LOCAL
+    slot_is_reserved(c, i) <==> i == base(c.manifest.service.id) + SERVICE_RESERVED_LOCAL
+}
+
+/// A placed grant sits in a slot. Unlike `slot_grant`, this is the negative
+/// form needed to state an empty table.
+spec fn slot_is_grant(c: &Core, i: int) -> bool {
+    match slot_grant(c, i) {
+        Some(_) => true,
+        None => false,
+    }
 }
 
 /// The only parentless grant is the bootstrap root, and every parent link names
@@ -1160,8 +1172,11 @@ spec fn serials_distinct(c: &Core) -> bool {
 /// incarnation, with no parent and the manifest's root rights; its `fenced` bit
 /// is the only part a cut may change. A completed whole-root cut retires the
 /// root along with the rest of its lineage -- the contract admits exactly that
-/// cut -- so the slot may be empty afterwards; the arm says nothing then, and
-/// nothing resolves.
+/// cut -- and then the table is exactly empty: no grant anywhere, nothing
+/// retained and no record. That is the whole post-retirement state, not a
+/// licence for a table with live grants and no root, and no transition can mint
+/// a fresh root in place of the retired one (`installs_child` requires a live
+/// parent, and `absent_root_blocks_installs` shows nothing resolves).
 spec fn root_placed(c: &Core) -> bool {
     match grant_at(c, c.manifest.root.id, 0) {
         Some(g) => match g.parent {
@@ -1174,7 +1189,38 @@ spec fn root_placed(c: &Core) -> bool {
             },
             Some(_) => false,
         },
+        None => {
+            &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> !slot_is_grant(c, i))
+            &&& effect_key_is_none(c.retained)
+            &&& record_is_none(c.record)
+        },
+    }
+}
+
+/// Any grant placed in the service domain is exactly the manifest's one
+/// preauthorized delegation: at the permit's destination, with no wider rights
+/// or scope than the permit, hanging from a key in the permit's source domain.
+/// The parent-domain clause is the structural half of "held by the permit's
+/// source": `link_at` already makes that key resolve to the live parent, and no
+/// transition rewrites a parent's domain. A cut may remove the grant -- the
+/// contract retires a whole subtree -- and then the slot is simply empty;
+/// nothing else may ever take its place.
+spec fn service_bounded(c: &Core, i: int) -> bool {
+    match slot_grant(c, i) {
         None => true,
+        Some(g) => {
+            ||| !same_domain(g.holder, c.manifest.service)
+            ||| {
+                &&& same_domain(c.manifest.permit.target, c.manifest.service)
+                &&& g.local == c.manifest.permit.destination
+                &&& g.rights.subset_of(c.manifest.permit.rights)
+                &&& g.scope.subset_of(c.manifest.permit.scope)
+                &&& match g.parent {
+                    Some(p) => same_domain(p.domain, c.manifest.permit.source),
+                    None => false,
+                }
+            }
+        },
     }
 }
 
@@ -1240,12 +1286,20 @@ spec fn fenced_matches(c: &Core, r: RetirementRecord, i: int) -> bool {
     }
 }
 
-/// Every affected key resolves to a fenced grant and lies in the target's
-/// lineage; no sibling is absorbed.
+/// Every affected key is the exact key of the grant physically at its own
+/// index, resolves to that fenced grant and lies in the target's lineage; no
+/// sibling is absorbed and no element is stored at the wrong index. With the
+/// record's affected set equal to the target's lineage snapshot this is the
+/// complete correspondence: every placed grant in the lineage is listed at its
+/// index and nothing else is.
 spec fn affected_wf(c: &Core, r: RetirementRecord, i: int) -> bool {
     match r.affected[i] {
         None => true,
         Some(k) => {
+            &&& match slot_grant(c, i) {
+                Some(g) => same_key(k, grant_key(c, g)),
+                None => false,
+            }
             &&& match key_resolve(c, k) {
                 Some(g) => g.fenced,
                 None => false,
@@ -1255,17 +1309,27 @@ spec fn affected_wf(c: &Core, r: RetirementRecord, i: int) -> bool {
     }
 }
 
-/// A retained activity always names an exact grant that still exists and whose
-/// scope admitted the effect.
-spec fn retained_key_wf(c: &Core, k: EffectKey) -> bool {
+/// An effect key names an exact live grant that is actually usable: the grant
+/// still resolves, holds the same object, still carries `may_use`, and its scope
+/// admits the effect. A malformed or synthetic dependency cannot satisfy this.
+spec fn effect_key_wf(c: &Core, k: EffectKey) -> bool {
     &&& same_instance(k.instance, c.instance)
     &&& same_object(k.object, c.manifest.object)
     &&& k.number != 0
     &&& k.number <= c.admissions
     &&& match key_resolve(c, k.grant) {
-        Some(g) => g.scope.allows(k.kind),
+        Some(g) => {
+            &&& same_object(g.object, k.object)
+            &&& g.rights.may_use
+            &&& g.scope.allows(k.kind)
+        },
         None => false,
     }
+}
+
+/// The retained slot, when occupied, holds a usable effect key.
+spec fn retained_key_wf(c: &Core, k: EffectKey) -> bool {
+    effect_key_wf(c, k)
 }
 
 /// The record and the retained slot agree about the one retired activity.
@@ -1276,14 +1340,7 @@ spec fn dependency_wf(c: &Core, r: RetirementRecord) -> bool {
             Some(k) => retained_key_wf(c, k) && !in_affected(r, k.grant),
         },
         Some(d) => {
-            &&& same_instance(d.key.instance, c.instance)
-            &&& same_object(d.key.object, c.manifest.object)
-            &&& d.key.number != 0
-            &&& d.key.number <= c.admissions
-            &&& match key_resolve(c, d.key.grant) {
-                Some(g) => g.scope.allows(d.key.kind),
-                None => false,
-            }
+            &&& effect_key_wf(c, d.key)
             &&& if !d.satisfied {
                 match c.retained {
                     Some(k) => same_effect_key(k, d.key),
@@ -1923,11 +1980,13 @@ spec fn finalize_observed(new: &Core, old: &Core, ticket: Ticket, completion: Co
 
 spec fn inv(c: &Core) -> bool {
     &&& c.boot_id == BOOT_ID
+    &&& manifest_valid(&c.manifest)
     &&& base(c.manifest.root.id) == 0
     &&& base(c.manifest.service.id) == ROOT_CAPACITY as int
     &&& domain_capacity(c.manifest.root.id) == ROOT_CAPACITY as int
     &&& domain_capacity(c.manifest.service.id) == SERVICE_CAPACITY as int
     &&& c.next_serial != 0
+    &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] service_bounded(c, i))
     &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] placed_wf(c, i))
     &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] reserved_wf(c, i))
     &&& link_wf(c)
@@ -3301,10 +3360,14 @@ fn boot_with_instance(bits: u64) -> (r: Result<Dispatcher, BootError>)
 
 /// The checked initial state satisfies the invariant.
 proof fn inv_at_boot(c: &Core, m: &Manifest, instance: InstanceId)
-    requires is_booted(c, m, instance)
+    requires
+        is_booted(c, m, instance),
+        manifest_valid(m),
     ensures inv(c)
 {
     assert(c.boot_id == BOOT_ID);
+    assert(c.manifest == *m);
+    assert(manifest_valid(&c.manifest));
     assert(base(m.root.id) == 0);
     assert(base(m.service.id) == ROOT_CAPACITY as int);
     assert(domain_capacity(m.root.id) == ROOT_CAPACITY as int);
@@ -3316,6 +3379,20 @@ proof fn inv_at_boot(c: &Core, m: &Manifest, instance: InstanceId)
     assert(c.slots[2] == SlotEntry::Empty);
     assert(c.slots[3] == SlotEntry::Empty);
     assert(c.slots[4] == SlotEntry::Reserved);
+
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] service_bounded(c, i) by {
+        if i == 0 {
+            assert(slot_grant(c, i) == Some(root_grant(m)));
+        } else if i == 1 {
+            assert(slot_grant(c, i) == None);
+        } else if i == 2 {
+            assert(slot_grant(c, i) == None);
+        } else if i == 3 {
+            assert(slot_grant(c, i) == None);
+        } else {
+            assert(slot_grant(c, i) == None);
+        }
+    }
 
     assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] placed_wf(c, i) by {
         if i == 0 {
@@ -3335,6 +3412,7 @@ proof fn inv_at_boot(c: &Core, m: &Manifest, instance: InstanceId)
         } else if i == 3 {
             assert(!slot_is_reserved(c, i));
         } else {
+            assert(slot_is_reserved(c, i));
         }
     }
     assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(c, i) by {
@@ -3362,6 +3440,52 @@ proof fn inv_at_boot(c: &Core, m: &Manifest, instance: InstanceId)
     assert(root_placed(c));
     assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] unfenced_at(c, i) by {
         if i == 0 {
+        }
+    }
+}
+
+/// With no grant in any slot, no holder's own index holds one either.
+proof fn no_placed_grant(c: &Core, d: DomainId, l: usize)
+    requires forall|i: int| 0 <= i < TOTAL_SLOTS ==> !slot_is_grant(c, i)
+    ensures !grant_at_is_some(c, d, l)
+{
+    if (l as int) < domain_capacity(d) {
+        slot_index_bounds(d, l);
+        grant_at_slot_grant(c, d, l);
+        assert(!slot_is_grant(c, base(d) + (l as int)));
+        assert(slot_grant(c, base(d) + (l as int)) == None);
+    }
+}
+
+/// With no grant in any slot nothing can be installed beneath the retired
+/// table: both child-installing entries need a placed, live parent, so they are
+/// rejected. A whole-root cut can therefore never be followed by a fresh root or
+/// a fresh child.
+proof fn absent_root_blocks_installs(
+    c: &Core,
+    ctx: &AuthCtx,
+    parent: Handle,
+    target: DomainId,
+    destination: usize,
+    rights: Rights,
+    scope: Scope,
+)
+    requires forall|i: int| 0 <= i < TOTAL_SLOTS ==> !slot_is_grant(c, i)
+    ensures
+        !attenuate_admissible(c, ctx, parent, rights, scope),
+        !delegate_admissible(c, ctx, parent, target, destination, rights, scope),
+{
+    no_placed_grant(c, parent.domain.id, parent.local);
+    assert(!attenuate_admissible(c, ctx, parent, rights, scope)) by {
+        if attenuate_admissible(c, ctx, parent, rights, scope) {
+            assert(grant_at_is_some(c, parent.domain.id, parent.local));
+            assert(false);
+        }
+    }
+    assert(!delegate_admissible(c, ctx, parent, target, destination, rights, scope)) by {
+        if delegate_admissible(c, ctx, parent, target, destination, rights, scope) {
+            assert(grant_at_is_some(c, parent.domain.id, parent.local));
+            assert(false);
         }
     }
 }
@@ -3858,6 +3982,19 @@ proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
         base(g.holder.id) + (g.local as int) == idx,
         (g.local as int) < domain_capacity(g.holder.id),
         same_object(g.object, old.manifest.object),
+        // A child installed in the service domain is the manifest's one
+        // preauthorized delegation, and the install is that delegation's
+        // commit. Both callers discharge this: the delegation itself from its
+        // own checked permit, attenuation because it can never install there.
+        same_domain(g.holder, old.manifest.service) ==> same_domain(old.manifest.permit.target, old.manifest.service),
+        same_domain(g.holder, old.manifest.service) ==> g.local == old.manifest.permit.destination,
+        same_domain(g.holder, old.manifest.service) ==> g.rights.subset_of(old.manifest.permit.rights),
+        same_domain(g.holder, old.manifest.service) ==> g.scope.subset_of(old.manifest.permit.scope),
+        same_domain(g.holder, old.manifest.service) ==> new.delegation_used,
+        same_domain(g.holder, old.manifest.service) ==> (match g.parent {
+            Some(p) => same_domain(p.domain, old.manifest.permit.source),
+            None => false,
+        }),
     ensures inv(new)
 {
     assert(same_instance(new.instance, old.instance));
@@ -3895,14 +4032,46 @@ proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
         }
     }
 
-    // The one bootstrap reservation keeps its exact place.
+    // The one bootstrap reservation keeps its exact place, and no other entry is
+    // reserved: the install slot was empty, so it is not the reserved one.
     assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(new, i) by {
         if i == idx {
             assert(!slot_is_reserved(new, i));
+            assert(!slot_is_reserved(old, i)) by {
+                assert(old.slots[idx] == SlotEntry::Empty);
+            }
+            assert(slot_is_reserved(old, base(old.manifest.service.id) + SERVICE_RESERVED_LOCAL)) by {
+                assert(base(old.manifest.service.id) == ROOT_CAPACITY as int);
+                assert(0 <= base(old.manifest.service.id) + SERVICE_RESERVED_LOCAL < TOTAL_SLOTS);
+                assert(reserved_wf(old, base(old.manifest.service.id) + SERVICE_RESERVED_LOCAL));
+            }
+            assert(i != base(new.manifest.service.id) + SERVICE_RESERVED_LOCAL) by {
+                if i == base(new.manifest.service.id) + SERVICE_RESERVED_LOCAL {
+                    assert(slot_is_reserved(old, i));
+                    assert(false);
+                }
+            }
         } else {
             assert(new.slots[i] == old.slots[i]);
             assert(slot_is_reserved(new, i) == slot_is_reserved(old, i));
             assert(reserved_wf(old, i));
+        }
+    }
+
+    // The manifest and every service grant's permit bound.
+    assert(manifest_valid(&new.manifest));
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] service_bounded(new, i) by {
+        assert(service_bounded(old, i));
+        if i == idx {
+            assert(slot_grant(new, i) == Some(g));
+            if same_domain(g.holder, old.manifest.service) {
+                assert(new.manifest == old.manifest);
+            } else {
+                assert(!same_domain(g.holder, new.manifest.service));
+            }
+        } else {
+            slot_grant_untouched(old, new, idx, i);
+            assert(new.manifest == old.manifest);
         }
     }
 
@@ -4058,6 +4227,39 @@ proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
         assert(grant_at(old, old.manifest.root.id, 0) == grant_at(new, old.manifest.root.id, 0)) by {
             slot_grant_untouched(old, new, idx, 0);
         }
+        assert(root_placed(old));
+        // The child always hangs from a live parent under `old`, and a live
+        // grant's lineage ends at an occupied root slot, so the old root slot is
+        // not empty here; its exact bootstrap fields then transfer untouched.
+        match grant_at(old, old.manifest.root.id, 0) {
+            None => {
+                match g.parent {
+                    None => { assert(false); },
+                    Some(p) => {
+                        match key_resolve(old, p) {
+                            None => { assert(false); },
+                            Some(pg) => {
+                                assert(!pg.fenced);
+                                resolved_grant_placed(old, p, pg);
+                                let j = base(pg.holder.id) + (pg.local as int);
+                                assert(0 <= j < TOTAL_SLOTS);
+                                assert(slot_grant(old, j) == Some(pg));
+                                live_has_root(old, j, pg, pg.serial as nat);
+                                assert(grant_at(old, old.manifest.root.id, 0) != None);
+                                assert(false);
+                            },
+                        }
+                    },
+                }
+            },
+            Some(g0) => {
+                assert(grant_at(new, new.manifest.root.id, 0) == Some(g0));
+                match g0.parent {
+                    None => {},
+                    Some(_) => { assert(false); },
+                }
+            },
+        }
     }
 
     // The retirement ledger.
@@ -4104,6 +4306,12 @@ proof fn exec_install_preserves_inv(
         only_slot_changed(old.slots@, new.slots@, base(h.domain.id) + h.local),
         (h.local as int) < domain_capacity(h.domain.id),
         same_domain(holder, old.manifest.root) || same_domain(holder, old.manifest.service),
+        // The service-domain install is the one checked delegation.
+        same_domain(holder, old.manifest.service) ==> h.local == old.manifest.permit.destination,
+        same_domain(holder, old.manifest.service) ==> rights.subset_of(old.manifest.permit.rights),
+        same_domain(holder, old.manifest.service) ==> scope.subset_of(old.manifest.permit.scope),
+        same_domain(holder, old.manifest.service) ==> new.delegation_used,
+        same_domain(holder, old.manifest.service) ==> same_domain(parent.domain, old.manifest.permit.source),
     ensures inv(new)
 {
     let idx = base(h.domain.id) + (h.local as int);
@@ -4176,6 +4384,42 @@ proof fn exec_install_preserves_inv(
             }
             assert(installs_child(old, new, idx, g)) by {
                 assert(new.slots[idx] == SlotEntry::Grant(g));
+            }
+            assert(same_domain(g.holder, old.manifest.service) ==> (g.local == old.manifest.permit.destination)) by {
+                if same_domain(g.holder, old.manifest.service) {
+                    assert(same_domain(holder, old.manifest.service));
+                    assert(g.local == h.local);
+                    assert(h.local == old.manifest.permit.destination);
+                }
+            }
+            assert(same_domain(g.holder, old.manifest.service) ==> g.rights.subset_of(old.manifest.permit.rights)) by {
+                if same_domain(g.holder, old.manifest.service) {
+                    assert(same_domain(holder, old.manifest.service));
+                    assert(g.rights.same(rights));
+                    assert(rights.subset_of(old.manifest.permit.rights));
+                }
+            }
+            assert(same_domain(g.holder, old.manifest.service) ==> g.scope.subset_of(old.manifest.permit.scope)) by {
+                if same_domain(g.holder, old.manifest.service) {
+                    assert(same_domain(holder, old.manifest.service));
+                    assert(g.scope.same(scope));
+                    assert(scope.subset_of(old.manifest.permit.scope));
+                }
+            }
+            assert(same_domain(g.holder, old.manifest.service) ==> new.delegation_used) by {
+                if same_domain(g.holder, old.manifest.service) {
+                    assert(same_domain(holder, old.manifest.service));
+                }
+            }
+            assert(same_domain(g.holder, old.manifest.service) ==> (match g.parent {
+                Some(p) => same_domain(p.domain, old.manifest.permit.source),
+                None => false,
+            })) by {
+                if same_domain(g.holder, old.manifest.service) {
+                    assert(g.parent == Some(pkey));
+                    assert(same_domain(pkey.domain, parent.domain));
+                    assert(same_domain(parent.domain, old.manifest.permit.source));
+                }
             }
             install_preserves_inv(old, new, idx, g);
         },
@@ -4945,6 +5189,7 @@ proof fn retain_preserves_inv(
     assert(new.admissions == old.admissions + 1);
     assert(new.cut_revision == old.cut_revision);
     assert(same_record_option(new.record, old.record));
+    unchanged_keeps_inventory(old, new);
     assert(new.boot_id == BOOT_ID);
     assert(base(new.manifest.root.id) == 0);
     assert(base(new.manifest.service.id) == ROOT_CAPACITY as int);
@@ -4977,6 +5222,12 @@ proof fn retain_preserves_inv(
         assert(reserved_wf(old, i));
         assert(new.slots[i] == old.slots[i]);
         assert(slot_is_reserved(new, i) == slot_is_reserved(old, i));
+    }
+    assert(manifest_valid(&new.manifest));
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] service_bounded(new, i) by {
+        assert(service_bounded(old, i));
+        assert(slot_grant(new, i) == slot_grant(old, i));
+        assert(new.manifest == old.manifest);
     }
     assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(new, i) by {
         assert(link_at(old, i));
@@ -5028,7 +5279,13 @@ proof fn retain_preserves_inv(
         assert(grant_at(new, new.manifest.root.id, 0)
             == grant_at(old, old.manifest.root.id, 0));
         match grant_at(old, old.manifest.root.id, 0) {
-            None => {},
+            None => {
+                // Retain consumed a placed, usable grant, so the old table is
+                // not empty and its root slot cannot be vacant.
+                assert(slot_is_grant(old, base(h.domain.id) + (h.local as int)));
+                assert(!slot_is_grant(old, base(h.domain.id) + (h.local as int)));
+                assert(false);
+            },
             Some(rg) => match rg.parent {
                 None => {},
                 Some(_) => { assert(false); },
@@ -5155,6 +5412,25 @@ proof fn retain_preserves_inv(
     }
 }
 
+/// A step that leaves the manifest and the table alone keeps the manifest
+/// inventory valid and every service grant's permit bound.
+proof fn unchanged_keeps_inventory(old: &Core, new: &Core)
+    requires
+        inv(old),
+        new.manifest == old.manifest,
+        new.slots@ == old.slots@,
+    ensures
+        manifest_valid(&new.manifest),
+        forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] service_bounded(new, i),
+{
+    assert(manifest_valid(&old.manifest));
+    assert(manifest_valid(&new.manifest));
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] service_bounded(new, i) by {
+        assert(service_bounded(old, i));
+        assert(slot_grant(new, i) == slot_grant(old, i));
+    }
+}
+
 /// A step that changes nothing keeps the invariant. `Poll` and the `Pending` exit
 /// of the private finalizer have exactly this frame.
 proof fn unchanged_preserves_inv(old: &Core, new: &Core)
@@ -5173,6 +5449,7 @@ proof fn unchanged_preserves_inv(old: &Core, new: &Core)
     assert(new.cut_revision == old.cut_revision);
     assert(same_effect_key_option(new.retained, old.retained));
     assert(same_record_option(new.record, old.record));
+    unchanged_keeps_inventory(old, new);
     assert(base(new.manifest.root.id) == 0);
     assert(base(new.manifest.service.id) == ROOT_CAPACITY as int);
     assert(domain_capacity(new.manifest.root.id) == ROOT_CAPACITY as int);
@@ -5228,6 +5505,34 @@ proof fn unchanged_preserves_inv(old: &Core, new: &Core)
     assert(root_placed(new)) by {
         assert(root_placed(old));
         assert(grant_at(new, new.manifest.root.id, 0) == grant_at(old, old.manifest.root.id, 0));
+        match grant_at(old, old.manifest.root.id, 0) {
+            None => {
+                // Nothing moved, so the vacant-root state transfers whole.
+                assert forall|i: int| 0 <= i < TOTAL_SLOTS implies !slot_is_grant(new, i) by {
+                    assert(!slot_is_grant(old, i));
+                    assert(new.slots[i] == old.slots[i]);
+                    assert(slot_grant(new, i) == slot_grant(old, i));
+                }
+                match new.retained {
+                    None => { assert(effect_key_is_none(new.retained)); },
+                    Some(_) => {
+                        assert(effect_key_is_none(old.retained));
+                        assert(same_effect_key_option(new.retained, old.retained));
+                    },
+                }
+                match new.record {
+                    None => { assert(record_is_none(new.record)); },
+                    Some(_) => {
+                        assert(record_is_none(old.record));
+                        assert(same_record_option(new.record, old.record));
+                    },
+                }
+            },
+            Some(rg) => match rg.parent {
+                None => {},
+                Some(_) => { assert(false); },
+            },
+        }
     }
 
     match old.record {
@@ -5614,6 +5919,7 @@ proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
     assert(new.delegation_used == old.delegation_used);
     assert(new.cut_revision == old.cut_revision);
     assert(effect_key_is_none(new.retained));
+    unchanged_keeps_inventory(old, new);
     assert(base(new.manifest.root.id) == 0);
     assert(base(new.manifest.service.id) == ROOT_CAPACITY as int);
     assert(domain_capacity(new.manifest.root.id) == ROOT_CAPACITY as int);
@@ -5939,6 +6245,187 @@ proof fn clear_parent_survives(
     clear_resolve_kept(old, new, r_old, p, pg);
 }
 
+/// A cut only adds fence bits, so the manifest stays valid and every service
+/// grant keeps its permit bound.
+proof fn cut_keeps_inventory(old: &Core, new: &Core, affected: Seq<Option<GrantKey>>)
+    requires
+        same_instance(new.instance, old.instance),
+        new.manifest == old.manifest,
+        new.slots@ == cut_table(old, affected),
+        inv(old),
+    ensures
+        manifest_valid(&new.manifest),
+        forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] service_bounded(new, i),
+{
+    assert(manifest_valid(&new.manifest));
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] service_bounded(new, i) by {
+        assert(service_bounded(old, i));
+        cut_entry(old, new, affected, i);
+        match slot_grant(old, i) {
+            None => {},
+            Some(g) => match slot_grant(new, i) {
+                None => {},
+                Some(g2) => {
+                    assert(same_incarnation(g2, g));
+                    assert(same_domain(g2.holder, new.manifest.service)
+                        == same_domain(g.holder, old.manifest.service));
+                    assert(g2.local == g.local);
+                    assert(g2.rights == g.rights);
+                    assert(g2.scope == g.scope);
+                    assert(g2.parent == g.parent);
+                },
+            },
+        }
+    }
+}
+
+/// A clear only removes entries, so the manifest stays valid and every survivor
+/// keeps its service bound.
+proof fn clear_keeps_inventory(
+    old: &Core,
+    new: &Core,
+    r_old: RetirementRecord,
+)
+    requires
+        inv(old),
+        old.record == Some(r_old),
+        new.manifest == old.manifest,
+        new.slots@ == cleared_table(old, r_old.affected@),
+    ensures
+        manifest_valid(&new.manifest),
+        forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] service_bounded(new, i),
+{
+    assert(manifest_valid(&new.manifest));
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] service_bounded(new, i) by {
+        assert(service_bounded(old, i));
+        clear_entry_facts(old, new, r_old.affected@, i);
+        match slot_grant(old, i) {
+            None => {},
+            Some(g0) => match slot_grant(new, i) {
+                None => {},
+                Some(g) => {
+                    assert(g == g0);
+                    assert(same_domain(g.holder, new.manifest.service)
+                        == same_domain(g0.holder, old.manifest.service));
+                },
+            },
+        }
+    }
+}
+
+/// The bootstrap root's exact key: instance, root domain, local `0` and the
+/// first serial. Every placed grant descends from it.
+spec fn root_key(c: &Core) -> GrantKey {
+    GrantKey {
+        instance: c.instance,
+        domain: c.manifest.root,
+        local: 0,
+        serial: FIRST_ROOT_SERIAL,
+    }
+}
+
+/// Every placed grant is the bootstrap root itself or one of its exact
+/// descendants: `link_at` makes every parent chain strictly descend in serial,
+/// and the only parentless grant is the root in its own slot. So nothing can
+/// exist beside the root's lineage, and a cut that owns the root owns the table.
+proof fn placed_descends_from_root(c: &Core, i: int, g: Grant, fuel: nat)
+    requires
+        inv(c),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+        (g.serial as nat) <= fuel,
+    ensures descendant_or_self(c, root_key(c), grant_key(c, g))
+    decreases fuel
+{
+    assert(link_at(c, i));
+    match g.parent {
+        None => {
+            assert(i == base(c.manifest.root.id));
+            assert(base(c.manifest.root.id) == 0);
+            assert(placed_wf(c, i));
+            assert(same_domain(g.holder, c.manifest.root));
+            assert(base(g.holder.id) == base(c.manifest.root.id));
+            assert(base(g.holder.id) + (g.local as int) == i);
+            assert(g.local == 0);
+            assert(same_instance(grant_key(c, g).instance, root_key(c).instance));
+            assert(same_domain(grant_key(c, g).domain, root_key(c).domain));
+            assert(grant_key(c, g).local == root_key(c).local);
+            assert(grant_key(c, g).serial == root_key(c).serial);
+            assert(same_key(grant_key(c, g), root_key(c)));
+            assert(reach_serial(c, root_key(c), grant_key(c, g), g.serial as nat));
+        },
+        Some(p) => {
+            match key_resolve(c, p) {
+                None => { assert(false); },
+                Some(pg) => {
+                    assert(p.serial < g.serial);
+                    resolved_grant_placed(c, p, pg);
+                    let j = base(pg.holder.id) + (pg.local as int);
+                    assert(slot_grant(c, j) == Some(pg));
+                    assert((pg.serial as nat) <= (p.serial as nat));
+                    assert((p.serial as nat) < (g.serial as nat));
+                    assert((p.serial as nat) < fuel);
+                    placed_descends_from_root(c, j, pg, p.serial as nat);
+                    resolved_key_is_exact(c, p, pg);
+                    assert(same_key(p, grant_key(c, pg)));
+                    reach_same_key(c, root_key(c), root_key(c), grant_key(c, pg), p, p.serial as nat);
+                    assert(reach_serial(c, root_key(c), p, p.serial as nat));
+                    assert(placed_wf(c, i));
+                    assert(g.serial != 0);
+                    assert(p.serial < g.serial);
+                    grant_key_resolves(c, i, g);
+                    assert(reach_serial(c, root_key(c), grant_key(c, g), g.serial as nat));
+                },
+            }
+        },
+    }
+}
+
+/// If the cut owns the root's own key, then its target *is* the root -- a
+/// parentless key has no proper ancestor -- and every placed grant is in the
+/// affected set.
+proof fn root_cut_owns_place(old: &Core, r_old: RetirementRecord, g0: Grant, i: int, g: Grant)
+    requires
+        inv(old),
+        cut_ledger(old),
+        old.record == Some(r_old),
+        slot_grant(old, 0) == Some(g0),
+        in_affected(r_old, grant_key(old, g0)),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(old, i) == Some(g),
+    ensures in_affected(r_old, grant_key(old, g))
+{
+    assert(ledger_wf(old));
+    assert forall|j: int| 0 <= j < TOTAL_SLOTS implies #[trigger] affected_wf(old, r_old, j) by {
+        assert(ledger_wf(old));
+    }
+    assert(root_placed(old));
+    assert(grant_key(old, g0) == root_key(old));
+    affected_is_lineage(old, r_old, grant_key(old, g0));
+    assert(descendant_or_self(old, r_old.target, root_key(old)));
+    if !same_key(r_old.target, root_key(old)) {
+        // The root is the target's descendant-or-self, and it sits at the very
+        // first serial with no parent, so a walk may not climb past it into the
+        // target: the only way for the root to be in the target's lineage is for
+        // the target to *be* the root.
+        assert(descendant_or_self(old, r_old.target, root_key(old)));
+        grant_key_resolves(old, 0, g0);
+        assert(key_resolve(old, root_key(old)) == Some(g0));
+        assert(g0.parent == None);
+        assert(root_key(old).serial == FIRST_ROOT_SERIAL);
+        assert(FIRST_ROOT_SERIAL == 1);
+        assert(reach_serial(old, r_old.target, root_key(old), 1));
+        assert(false);
+    }
+    assert(same_key(r_old.target, root_key(old)));
+    placed_descends_from_root(old, i, g, g.serial as nat);
+    assert(descendant_or_self(old, root_key(old), grant_key(old, g)));
+    reach_same_key(old, r_old.target, root_key(old), grant_key(old, g), grant_key(old, g),
+        grant_key(old, g).serial as nat);
+    assert(descendant_or_self(old, r_old.target, grant_key(old, g)));
+    lineage_is_affected(old, r_old, g, i);
+}
+
 /// A completed finalization keeps the invariant: the record is consumed and
 /// exactly the fenced grants go, so every surviving entry keeps its grant, its
 /// parent link and its place, and the one retained activity's grant survives
@@ -5979,6 +6466,7 @@ proof fn finalize_preserves_inv(
         assert(record_is_none(new.record));
         assert(new.slots@ == cleared_table(old, r_old.affected@));
         assert(r_old.affected@ == lineage_snapshot(old, r_old.target));
+        clear_keeps_inventory(old, new, r_old);
 
         assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] placed_wf(new, i) by {
             assert(placed_wf(old, i));
@@ -5997,8 +6485,12 @@ proof fn finalize_preserves_inv(
         assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(new, i) by {
             assert(reserved_wf(old, i));
             clear_entry_facts(old, new, r_old.affected@, i);
-            if slot_is_reserved(new, i) {
+            assert(slot_is_reserved(new, i) == slot_is_reserved(old, i));
+            if i == base(new.manifest.service.id) + SERVICE_RESERVED_LOCAL {
+                assert(i == base(old.manifest.service.id) + SERVICE_RESERVED_LOCAL);
                 assert(slot_is_reserved(old, i));
+            } else {
+                assert(!slot_is_reserved(old, i));
             }
         }
         assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(new, i) by {
@@ -6084,9 +6576,94 @@ proof fn finalize_preserves_inv(
                 == slot_grant(old, 0));
             clear_entry_facts(old, new, r_old.affected@, 0);
             match slot_grant(old, 0) {
-                None => {},
+                None => {
+                    // The old state had no grants at all, and a clear only removes.
+                    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies !slot_is_grant(new, i) by {
+                        assert(root_placed(old));
+                        assert(!slot_is_grant(old, i));
+                        assert(slot_grant(old, i) == None);
+                        clear_entry_facts(old, new, r_old.affected@, i);
+                    }
+                    assert(effect_key_is_none(new.retained));
+                },
                 Some(g0) => match slot_grant(new, 0) {
-                    None => {},
+                    None => {
+                        // The cut owns the root's slot, hence the root's own key,
+                        // so its target is the root and every placed grant is in
+                        // the affected set: the table drains completely.
+                        assert(affected_has(r_old, 0, grant_key(old, g0)));
+                        assert(in_affected(r_old, grant_key(old, g0)));
+                        assert forall|i: int| 0 <= i < TOTAL_SLOTS implies !slot_is_grant(new, i) by {
+                            clear_entry_facts(old, new, r_old.affected@, i);
+                            match slot_grant(old, i) {
+                                None => {},
+                                Some(g) => {
+                                    root_cut_owns_place(old, r_old, g0, i, g);
+                                    assert(in_affected(r_old, grant_key(old, g)));
+                                    affected_at_own_index(old, r_old, g, i);
+                                    match slot_grant(new, i) {
+                                        None => {},
+                                        Some(g2) => {
+                                            assert(g2 == g);
+                                            assert(!in_affected(r_old, grant_key(old, g)));
+                                            assert(false);
+                                        },
+                                    }
+                                },
+                            }
+                        }
+                        // The one retained activity always names a placed grant,
+                        // so the drained cut owns its key too, and no arm of the
+                        // dependency relation can hold it open.
+                        assert(effect_key_is_none(new.retained)) by {
+                            match new.retained {
+                                None => {},
+                                Some(kn) => {
+                                    assert(same_effect_key_option(new.retained, old.retained));
+                                    match old.retained {
+                                        None => {},
+                                        Some(k_old) => {
+                                            assert(same_effect_key(kn, k_old));
+                                            assert(retained_key_wf(old, k_old));
+                                            assert(dependency_wf(old, r_old));
+                                            match key_resolve(old, k_old.grant) {
+                                                None => { assert(false); },
+                                                Some(gk) => {
+                                                    resolved_grant_placed(old, k_old.grant, gk);
+                                                    let gi = base(gk.holder.id) + (gk.local as int);
+                                                    assert(0 <= gi < TOTAL_SLOTS);
+                                                    assert(slot_grant(old, gi) == Some(gk));
+                                                    root_cut_owns_place(old, r_old, g0, gi, gk);
+                                                    resolved_key_is_exact(old, k_old.grant, gk);
+                                                    assert(same_key(k_old.grant, grant_key(old, gk)));
+                                                    in_affected_same_key(r_old, k_old.grant, grant_key(old, gk));
+                                                    assert(in_affected(r_old, k_old.grant));
+                                                    match r_old.dependency {
+                                                        None => {
+                                                            assert(!in_affected(r_old, k_old.grant));
+                                                            assert(false);
+                                                        },
+                                                        Some(d) => {
+                                                            if d.satisfied {
+                                                                assert(!same_effect_key(k_old, d.key));
+                                                                assert(!in_affected(r_old, k_old.grant)
+                                                                    || same_effect_key(k_old, d.key));
+                                                                assert(same_effect_key(k_old, d.key));
+                                                                assert(false);
+                                                            } else {
+                                                                assert(record_awaits(r_old));
+                                                                assert(false);
+                                                            }
+                                                        },
+                                                    }
+                                                },
+                                            }
+                                        },
+                                    }
+                                },
+                            }
+                        }
+                    },
                     Some(g) => {
                         assert(g == g0);
                     },
@@ -6165,6 +6742,14 @@ spec fn revoke_frame(new: &Core, old: &Core, r: RetirementRecord) -> bool {
     &&& new.cut_revision == old.cut_revision + 1
     &&& record_is_none(old.record)
     &&& new.record == Some(r)
+    // The record's own target still occupies its slot in the state the cut is
+    // taken in: `BeginRevoke` admits only a checked, placed target, and no frame
+    // can drop an entry while the record exists. A vacant root slot therefore
+    // contradicts any live record.
+    &&& match grant_at(old, r.target.domain.id, r.target.local) {
+        Some(_) => true,
+        None => false,
+    }
     &&& r.affected@ == lineage_snapshot(old, r.target)
     &&& new.slots@ == cut_table(old, r.affected@)
 }
@@ -6306,10 +6891,13 @@ proof fn revoke_reserved(old: &Core, new: &Core, r: RetirementRecord)
     assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(new, i) by {
         assert(reserved_wf(old, i));
         cut_entry(old, new, r.affected@, i);
-        if slot_is_reserved(new, i) {
-            assert(slot_is_reserved(old, i));
+        assert(slot_is_reserved(new, i) == slot_is_reserved(old, i));
+        assert(base(new.manifest.service.id) == base(old.manifest.service.id));
+        if i == base(new.manifest.service.id) + SERVICE_RESERVED_LOCAL {
             assert(i == base(old.manifest.service.id) + SERVICE_RESERVED_LOCAL);
-            assert(base(new.manifest.service.id) == base(old.manifest.service.id));
+            assert(slot_is_reserved(old, i));
+        } else {
+            assert(!slot_is_reserved(old, i));
         }
     }
 }
@@ -6484,10 +7072,22 @@ proof fn revoke_root(old: &Core, new: &Core, r: RetirementRecord)
     cut_entry(old, new, r.affected@, 0);
     match slot_grant(old, 0) {
         None => {
-            assert(slot_grant(new, 0) == None);
+            // A live record always names a placed target, so the old table is
+            // not empty and its root slot cannot be vacant.
+            assert(grant_at(old, r.target.domain.id, r.target.local) != None);
+            assert((r.target.local as int) < domain_capacity(r.target.domain.id));
+            slot_index_bounds(r.target.domain.id, r.target.local);
+            assert(0 <= base(r.target.domain.id) + (r.target.local as int) < TOTAL_SLOTS);
+            grant_at_slot_grant(old, r.target.domain.id, r.target.local);
+            assert(slot_is_grant(old, base(r.target.domain.id) + (r.target.local as int)));
+            assert(!slot_is_grant(old, base(r.target.domain.id) + (r.target.local as int)));
+            assert(false);
         },
         Some(g0) => match slot_grant(new, 0) {
-            None => {},
+            None => {
+                // A cut only ever adds a fence bit, so the root entry survives.
+                assert(false);
+            },
             Some(g2) => {
                 assert(same_incarnation(g2, g0));
                 assert(g2.parent == None);
@@ -6768,7 +7368,34 @@ proof fn revoke_preserves_inv(
 {
     let r = choose|r: RetirementRecord| new.record == Some(r);
     assert(new.record == Some(r));
-    assert(revoke_frame(new, old, r));
+    assert(revoke_frame(new, old, r)) by {
+        // `BeginRevoke` matched the target to its own placement in `old`, and a
+        // key's domain and local index are exactly the placement's.
+        match grant_at(old, target.domain.id, target.local) {
+            None => { assert(false); },
+            Some(tg) => {
+                assert(same_key(r.target, grant_key(old, tg)));
+                assert(same_domain(tg.holder, target.domain));
+                assert(same_domain(r.target.domain, tg.holder));
+                assert((target.local as int) < domain_capacity(target.domain.id));
+                slot_index_bounds(target.domain.id, target.local);
+                grant_at_slot_grant(old, target.domain.id, target.local);
+                assert(slot_grant(old, base(target.domain.id) + (target.local as int)) == Some(tg));
+                assert(placed_wf(old, base(target.domain.id) + (target.local as int)));
+                assert(base(tg.holder.id) + (tg.local as int)
+                    == base(target.domain.id) + (target.local as int));
+                assert(base(tg.holder.id) == base(target.domain.id));
+                assert(tg.local == target.local);
+                assert(r.target.local == tg.local);
+                assert(r.target.local == target.local);
+                assert(r.target.domain.id.bits == target.domain.id.bits);
+                assert(grant_at(old, r.target.domain.id, r.target.local)
+                    == Some(tg));
+                assert(same_instance(r.target.instance, old.instance));
+            },
+        }
+    }
+    cut_keeps_inventory(old, new, r.affected@);
     assert(new.boot_id == BOOT_ID);
     assert(base(new.manifest.root.id) == 0);
     assert(base(new.manifest.service.id) == ROOT_CAPACITY as int);
@@ -6990,6 +7617,13 @@ pub fn successful_scenario() -> (ok: bool)
 /// that also fences its strict descendant `S`, a blocked drain, exact provider
 /// completion, one finalization, and a fresh incarnation in the same Root local
 /// whose predecessor's selector is rejected.
+///
+/// This one function carries the whole twenty-step scenario and its single
+/// verification condition must re-discharge the invariant -- which now includes
+/// the checked manifest and the service-slot permit bound -- at every step. That
+/// needs twice the default search budget; the limit is only a proof-search
+/// budget, not an assumption, and every step is still exactly verified.
+#[verifier::rlimit(4000000)]
 pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
     ensures ok
 {
