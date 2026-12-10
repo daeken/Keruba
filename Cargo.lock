@@ -23,5 +23,12 @@ name = "m2b-activation"
 version = "0.1.0"
 
 [[package]]
+name = "m3-el0-probe"
+version = "0.1.0"
+dependencies = [
+ "arch-aarch64",
+]
+
+[[package]]
 name = "xfs-geometry"
 version = "0.1.0"

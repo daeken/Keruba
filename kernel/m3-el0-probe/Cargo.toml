@@ -1,0 +1,31 @@
+[package]
+name = "m3-el0-probe"
+description = "M3 EL0 execution probe: fixed EL1 tables, one pinned user entry, one trapping event"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+# The image reuses only the reviewed M1 bootstrap layer (startup assembly,
+# console capability, panic banner, PSCI power-off). It does not use the M2
+# `entry-probe` feature: its vector table needs a resumable lower-EL route that
+# the entry contract deliberately does not provide.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+arch-aarch64 = { path = "../../crates/arch-aarch64" }
+
+[features]
+default = []
+# The image itself. A default workspace build compiles nothing here; the checked
+# `--workspace --all-features` build does, and `scripts/m3_el0_smoke.py` selects
+# it explicitly.
+image = []
+# Replaces the pinned SVC event with a pinned refused write: EL0 stores to the
+# read-only data page and the resulting permission fault is reported instead of
+# being resumed as an SVC.
+refused-write-probe = ["image"]
+
+[[bin]]
+name = "m3-el0-probe"
+path = "src/main.rs"
+required-features = ["image"]

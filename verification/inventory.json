@@ -114,6 +114,26 @@
       ]
     },
     {
+      "id": "M3-EL0-PROBE",
+      "scope": "kernel/m3-el0-probe/ (separate opt-in image with its own linker script) with the `image`/`refused-write-probe` features; docs/m3-el0-probe.md is the contract",
+      "status": "specified_unverified",
+      "claim": "On the pinned virt machine under TCG, the opt-in image builds five fixed 4 KiB EL1 translation tables in .bss (an identity map of the image and guest RAM, one Device block for the PL011, and three pinned user pages), enables the regime with the exact MAIR/TCR/TTBR0/TTBR1/SCTLR_EL1 values, and reads them all back. It then executes one pinned EL0 program with SP_EL0 = 0x2000_3000 and SPSR_EL1 = 0x3c0. In the positive build, EL0 reads the read-only word and executes `svc #0` at the compiled site; the trap is resumed exactly once only after the handler authenticates ESR, ELR_EL1, SPSR_EL1, SP_EL0, FAR_EL1 and the saved x0/x1, and EL1 re-reads the same word. In the refused-write build, EL0's store to the read-only page is reported as a permission fault (EC 0x24, IL, WnR, DFSC 0x0f, FAR 0x2000_1000, ELR 0x2000_004c) and resumed only after the same authentication. Every other exception kind, a duplicate or nested trap, and any mismatch reach the panic banner and PSCI off. The smoke additionally requires the pinned segment layout, the sixteen vector-slot and five EL0 label addresses, the exact EL0 instruction and read-only words, the reviewed MMU-enable/entry/return disassembly and the absence of atomic RMW instructions. Nothing is proved, and there is no claim about silicon, caches, scheduling, a general EL0 facility, isolation between programs, or any Linux ABI.",
+      "check": "python3 scripts/m3_el0_smoke.py",
+      "depends_on": [
+        "TRUST-M3-EL0-ASM",
+        "TRUST-M3-EL0-UNSAFE",
+        "TRUST-M3-EL0-LINK",
+        "BOOT-ENTRY-TCB",
+        "BOOT-MMIO-TCB",
+        "TRUST-PANIC-PATH",
+        "SPEC-ARM-EXCEPTIONS",
+        "SPEC-ARM-VMSA",
+        "SPEC-PSCI",
+        "HW-QEMU-VIRT-MMU",
+        "TOOL-RUST-LLVM-M3"
+      ]
+    },
+    {
       "id": "X86-BOOT-PROBE",
       "scope": "crates/arch-x86_64/, kernel/src/x86_boot/ and kernel/linker-x86_64.ld with the kernel `x86-boot` feature; docs/x86-boot-contract.md is the contract",
       "status": "specified_unverified",
@@ -247,6 +267,24 @@
       "state": "open"
     },
     {
+      "id": "PO-M3-EL0-TABLES",
+      "scope": "kernel/m3-el0-probe/src/image.rs build_tables, the descriptor constants and the Tables/Page statics",
+      "detail": "Unproved: every table entry, its index-to-VA/PA arithmetic, the identity property it is meant to establish, and the permission bits are what the contract says. The runtime readback proves only that each stored value equals the constant; the image checks prove only that the constants are the listed words and that the pinned labels/segments have the listed addresses. Also unproved: that no writable mapping is executable at EL0 beyond the three checked page triples, and that a later table edit cannot widen the regime silently.",
+      "state": "open"
+    },
+    {
+      "id": "PO-M3-EL0-TRAP",
+      "scope": "kernel/m3-el0-probe/src/vectors.s lower-EL AArch64 route, image.rs m3_el0_trap/expected and the handler records",
+      "detail": "Unproved: the route saves the intended frame and only the intended registers, the handler's per-field comparisons and load/check/store publication are not reordered or elided, the route's ELR_EL1/SPSR_EL1 install and ERET are the only return path, and every rejected value reaches the fail-stop. Inspection, the disassembly lint and the single observed event per build are the only support.",
+      "state": "open"
+    },
+    {
+      "id": "PO-M3-EL0-EL0ONLY",
+      "scope": "the whole M3 EL0 probe image and its two builds",
+      "detail": "Unproved: that EL0 can reach nothing outside the three mapped pages, that the kernel half of the address space is fully protected from EL0, or that the fixed regime is complete for any program other than the pinned one. One read, one SVC and one refused store exercise one program; no isolation, user-memory ownership, re-entry or multi-process claim exists.",
+      "state": "open"
+    },
+    {
       "id": "OBL-X86-BOOT-ENTRY",
       "state": "open",
       "scope": "X86-BOOT-PROBE",
@@ -296,8 +334,23 @@
     },
     {
       "id": "TRUST-PANIC-PATH",
-      "scope": "kernel/src/main.rs panic handler, arch_aarch64::emergency, psci::system_off",
-      "detail": "The M1 banner/PSCI path is trusted to terminate the machine and to print the exact first line the smoke scripts match; the entry probe reuses it unchanged."
+      "scope": "kernel/src/main.rs panic handler, kernel/m3-el0-probe/src/image.rs #[panic_handler], arch_aarch64::emergency, psci::system_off",
+      "detail": "The M1 banner/PSCI path is trusted to terminate the machine and to print the exact first line the smoke scripts match; the entry and M3 EL0 probes reuse it unchanged."
+    },
+    {
+      "id": "TRUST-M3-EL0-ASM",
+      "scope": "kernel/m3-el0-probe/src/vectors.s, el0_user.s and every asm! block in image.rs",
+      "detail": "The vector layout and the one resumable route, the exact EL0 instruction words, the EL0 transition/resume frame, the MMU-enable sequence and the system-register reads are trusted assembly text; their interaction with the Rust ABI and rustc/LLVM lowering is trusted. The smoke pins the observed disassembly sequence and the linked bytes but proves nothing about them."
+    },
+    {
+      "id": "TRUST-M3-EL0-UNSAFE",
+      "scope": "unsafe table construction, system-register reads and volatile user-page reads in kernel/m3-el0-probe/src/image.rs",
+      "detail": "Writes through the fixed 4 KiB-aligned BSS table addresses, MRS reads of ID_AA64MMFR0/SCTLR/MAIR/TCR/TTBR/VBAR/ESR/ELR/SPSR/FAR/SP_EL0/DAIF and volatile reads of the mapped user pages are trusted to touch only those addresses. The crate is deny(unsafe_code); this module is the single documented exception."
+    },
+    {
+      "id": "TRUST-M3-EL0-LINK",
+      "scope": "kernel/m3-el0-probe/linker.ld and build.rs",
+      "detail": "Section placement, the link-time address/size assertions, the ELF program headers and the -T flag are trusted; the smoke re-derives the segment sizes, symbol addresses and file-backed bytes from the built image."
     },
     {
       "id": "TRUST-X86-BOOT-ASM",
@@ -326,6 +379,11 @@
       "id": "SPEC-ARM-EXCEPTIONS",
       "scope": "ARM Architecture Reference Manual for A-profile, ARMv8-A",
       "detail": "Exception model, vector table order and offsets, preferred return addresses (SVC vs abort), DAIF, VBAR_EL1/ESR_EL1/ELR_EL1/SPSR_EL1, ERET, context synchronization and memory ordering."
+    },
+    {
+      "id": "SPEC-ARM-VMSA",
+      "scope": "ARM Architecture Reference Manual for A-profile, ARMv8-A, VMSA-format translation",
+      "detail": "Descriptor formats and fields, TTBR0_EL1/TTBR1_EL1, TCR_EL1 granule/size/shareability/EPD, MAIR_EL1 attributes, SCTLR_EL1 M/C/I/WXN, stage-1 permissions (AP, PXN, UXN, nG), access-flag behavior, permission-fault syndromes and FAR_EL1, and the EL0/EL1 execute-never rules."
     },
     {
       "id": "SPEC-GICV3",
@@ -402,6 +460,11 @@
       "detail": "Trusted, not proved: GICD at 0x0800_0000 (64 KiB), GICR at 0x080A_0000 (stride 0x20000, CPU0 RD_base 0x080A_0000, SGI_base 0x080B_0000), timer PPIs 13/14/11/10 so PPI 14 is INTID 30, CNTFRQ non-zero, GICv3 system-register CPU interface with Group 1, redistributor wake and RWP/ChildrenAsleep behavior, and level-sensitive PPI semantics as modeled. Taken from the DTB dumped for this pinned invocation."
     },
     {
+      "id": "HW-QEMU-VIRT-MMU",
+      "scope": "qemu-system-aarch64 11.1.4, -M virt-10.0,gic-version=3,virtualization=off,secure=off -cpu cortex-a72 -smp 1 -m 128 under TCG",
+      "detail": "Trusted, not proved: the TCG model of EL0/EL1 stage-1 translation and descriptor/permission interpretation with the 4 KiB granule, the data-abort syndrome (EC 0x24, IL, WnR, DFSC 0x0f) and FAR_EL1, the SVC syndrome (EC 0x15), ELR_EL1/SPSR_EL1/SP_EL0 banking, PSCI SYSTEM_OFF over HVC, the PL011 at 0x0900_0000, and that data caches are not modeled (table and instruction bytes are visible to the walker and the fetch unit without DC/IC maintenance other than the explicit IC IALLU)."
+    },
+    {
       "id": "HW-QEMU-Q35-X86",
       "scope": "qemu-system-x86_64 11.1.4, -M pc-q35-10.0 -accel tcg,thread=single -cpu qemu64-v1 -smp 1 -m 128 with -device isa-debug-exit,iobase=0x501,iosize=0x4",
       "detail": "Trusted, not proved: the -kernel path accepts this ELF64 image through PVH and hands off in 32-bit protected mode with A20 enabled, start_info in low RAM below 4 GiB, ISA COM1 at 0x3f8 as the serial sink, and a write to the debug-exit port reported as exit status (value << 1) | 1. The CPU model is pinned by its versioned name (`qemu64-v1`; the `qemu64` alias is remapped per machine type and expands identically on this machine type and QEMU version, per QMP query-cpu-model-expansion) and TCG runs single-threaded. One CPU, no INIT/SIPI, no firmware policy of our own. Not a physical-hardware, SMP, DMA or hypervisor claim."
@@ -422,6 +485,11 @@
       "id": "TOOL-RUST-LLVM",
       "scope": "rustc 1.100.1, rust-lld, aarch64-unknown-none-softfloat, linker.ld",
       "detail": "Code generation, static linking, section placement (.text.vectors at a 2 KiB-aligned address), and the soft-float target's absence of FP/SIMD state are trusted for this claim."
+    },
+    {
+      "id": "TOOL-RUST-LLVM-M3",
+      "scope": "rustc 1.100.1, rust-lld, aarch64-unknown-none-softfloat, kernel/m3-el0-probe/linker.ld",
+      "detail": "Code generation, static linking, the asserted section and program-header placement (vectors at 0x4008_1000, EL0 pages at 0x4008_8000/0x4008_9000) and the soft-float target's absence of FP/SIMD state are trusted for this claim. The smoke re-derives the layout and disassembles the pinned image with the matching LLVM tools; that is evidence about this build, not proof of lowering."
     },
     {
       "id": "TOOL-RUST-LLVM-X86",
