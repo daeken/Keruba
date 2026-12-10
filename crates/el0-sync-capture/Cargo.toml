@@ -1,0 +1,27 @@
+# M3 lower-AArch64 synchronous trap capture fragment.
+#
+# Not a crate in the ordinary sense: the only thing built here is one
+# non-bootable AArch64 `ET_REL` object holding the instruction sequence that
+# `VBAR_EL1 + 0x400` will one day branch to. It embeds no image, no vector
+# table, no launcher and no `eret`: it ends at one unresolved private
+# composition branch. `capture_check.py` and `check.sh` are the gate.
+[package]
+name = "el0-sync-capture"
+description = "Capture-only lower-AArch64 synchronous entry fragment (ET_REL, non-bootable)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+publish = false
+
+# Standalone package like `crates/frame-pool`: the repository workspace pins the
+# bare-metal M1 target for its kernel crates, and this fragment must not join it
+# or change its members. The empty `[workspace]` table makes this directory its
+# own workspace root. No dependencies: the crate is `no_std` and contains no
+# Rust item at all, only the assembled fragment.
+[workspace]
+
+[lib]
+name = "el0_sync_capture"
+path = "src/lib.rs"
+
