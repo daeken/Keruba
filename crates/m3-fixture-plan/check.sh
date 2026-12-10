@@ -14,11 +14,11 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
-# Resolve the caller's path before any chdir, so a relative argument keeps
-# meaning what it meant in the caller's working directory.
+# Anchor relative paths at the physical caller cwd without normalizing their
+# components: the original lookup may traverse a symlink before `..`.
 case "$1" in
     /*) fixture="$1" ;;
-    *) fixture="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;;
+    *) fixture="$(pwd -P)/$1" ;;
 esac
 
 cd "$here"
