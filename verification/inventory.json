@@ -65,6 +65,14 @@
       "check": "bash crates/memory-plan/check.sh"
     },
     {
+      "id": "VFS-TMPFS-HOST",
+      "scope": "docs/adr/0002-vfs-tmpfs-authority.md and the standalone host transition module in crates/tmpfs/src/lib.rs; not linked into the kernel",
+      "status": "specified_unverified",
+      "claim": "The two-root fixture specifies exact authority admission, namespace and byte effects, atomic errors, and stale-grant rejection across slot reuse and independent stores. Host tests exercise the specification; no proof, kernel caller binding, frame lifecycle, mount, or Linux compatibility is evidenced.",
+      "check": "bash crates/tmpfs/check.sh",
+      "depends_on": ["TRUST-TMPFS-FIXTURE", "OBL-TMPFS-HOST"]
+    },
+    {
       "id": "BOOT-M1",
       "scope": "kernel/ + crates/arch-aarch64/: single-core QEMU serial boot",
       "status": "specified_unverified",
@@ -152,6 +160,12 @@
       "detail": "Prove executable grant provenance, attenuation, authenticated admission, revocation cuts, and stale identity rejection. Keep dispatcher/bootstrap trust explicit; neither an abstract model nor universal rejection discharges this."
     },
     {
+      "id": "OBL-TMPFS-HOST",
+      "state": "open",
+      "scope": "VFS-TMPFS-HOST",
+      "detail": "Prove exact admission (including nonvacuous success), rights and source provenance, unchanged error frames, bounded copies and exact revoke/reuse over all reachable states. The checked atomic issuer and fixed fixture routing are inspected and sampled, not proved. No linked composition or progress argument."
+    },
+    {
       "id": "OBL-HOST-ISSUER",
       "state": "open",
       "scope": "M2A-HOST-INSTANCE-SEPARATION",
@@ -233,6 +247,11 @@
       "id": "BOOT-PLATFORM-TCB",
       "scope": "crates/arch-aarch64/ CPU and power-off primitives",
       "detail": "Privileged CPU operations, barriers, and the PSCI power-off conduit are reviewed against the supported platform; not verified."
+    },
+    {
+      "id": "TRUST-TMPFS-FIXTURE",
+      "scope": "crates/tmpfs/src/lib.rs: private Store bootstrap, instance issuer and fixed entries",
+      "detail": "The host harness is trusted to enter the appropriate fixed principal and distribute bootstrap grants, and the process-local atomic issuer is trusted to provide unique nonwrapping instances. The exclusive store borrow and private token construction are ordinary Rust; no kernel authentication or native-code isolation is claimed."
     },
     {
       "id": "TRUST-HOST-ISSUER",
