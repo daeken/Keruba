@@ -194,6 +194,18 @@
         "SPEC-RFC1071",
         "SPEC-ETHERNET-II"
       ]
+    },
+    {
+      "id": "M3-EL0-SYNC-CAPTURE",
+      "scope": "crates/el0-sync-capture/: one non-bootable AArch64 ET_REL object containing only the lower-EL synchronous trap capture fragment; assembled here, never executed",
+      "status": "specified_unverified",
+      "claim": "capture.S becomes exactly one ET_REL object for EM_AARCH64 with no program headers and entry 0x0, whose only allocated section is a 132-byte .text and whose only undefined symbol is the continuation KerubaEl0SyncContinuation, carrying exactly three relocations: one R_AARCH64_JUMP26 to that symbol at the branch site and the two R_AARCH64_ADR_PREL_PG_HI21/ADD_ABS_LO12_NC halves of one PC-relative park address. The 33-instruction sequence subtracts 0x120 from sp once and stores x0 through x30 at 0x00..0xf0 (each at 8*i, each written exactly once by the register it names) plus SP_EL0, ELR_EL1, SPSR_EL1, ESR_EL1 and FAR_EL1 at 0xf8..0x118, all into that one frame, before any register is clobbered; it then sets x0 to the frame address, replaces the live link register with the park address through a freshly loaded scratch register, and ends at the single unresolved branch to the continuation, immediately followed by the one-instruction park and nothing else. The gate refuses any 32-bit word outside that sequence, so a data-rendered word breaks it, and rejects the eleven planted mutations (a changed frame size, a moved x30 slot, a dropped save, overlapped slots, a register clobbered before capture, a call before capture, the live LR left in place, a ret added after the park, a second external edge, a late stack adjustment and an uncaptured FAR_EL1), each for its stated reason. Nothing is executed, linked, booted or proved, and no claim is made about the caller's SP_EL1 stack privacy, the continuation's existence or behaviour, frame lifetime or reuse, or non-GPR and FP/SIMD state.",
+      "check": "bash crates/el0-sync-capture/check.sh",
+      "depends_on": [
+        "TRUST-M3-SYNC-ASM",
+        "TOOL-RUST-LLVM-SYNC",
+        "SPEC-ARM-EXCEPTIONS"
+      ]
     }
   ],
   "proof_obligations": [
@@ -430,6 +442,16 @@
       "id": "TOOL-RUST-LLVM-M2BF",
       "scope": "rustc 1.100.1, rust-lld, aarch64-unknown-none-softfloat, kernel/m2b-frame-probe/linker.ld",
       "detail": "Code generation, static linking, the asserted section and program-header placement (text/vectors at 0x4008_0000/0x4008_1000, read-only at 0x4008_8000, data at 0x4008_c000, stack at 0x4009_4000, tables at 0x4020_0000) and the soft-float target's absence of FP/SIMD state are trusted for this claim. The runner re-derives the layout, the section type and the leaf disassembly with the matching LLVM tools; that is evidence about this build, not proof of lowering."
+    },
+    {
+      "id": "TRUST-M3-SYNC-ASM",
+      "scope": "crates/el0-sync-capture/src/capture.S as the object the gate audits",
+      "detail": "The fragment's encoding and its interaction with the frame layout are trusted: that the emitted instruction words mean what the disassembly renders, and that writing 0x120 bytes below sp is the frame the reader will later describe. The gate re-derives the layout, the sequence, the symbols and the relocations from the object with the matching LLVM tools; that is evidence about this build, not proof of lowering or of handler correctness."
+    },
+    {
+      "id": "TOOL-RUST-LLVM-SYNC",
+      "scope": "rustc 1.100.1 with its bundled llvm-readobj/llvm-objdump, aarch64-unknown-none-softfloat",
+      "detail": "Code generation, the pinned toolchain and the ELF/relocation rendering are trusted for this claim. The gate pins the whole 32-bit sequence through that disassembly, so a data-rendered or misdecoded word fails the sequence check rather than passing silently; one pinned version is audited and no other compiler or LLVM is characterised."
     }
   ],
   "external_specifications": [

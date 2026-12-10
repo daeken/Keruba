@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Full gate for the M3 lower-AArch64 synchronous capture fragment.
+#
+#   bash crates/el0-sync-capture/check.sh
+#
+# This gate is static: it assembles one non-bootable AArch64 `ET_REL` object with
+# the pinned toolchain, audits every saved register, offset, relocation and
+# branch against `docs/m3-el0-sync-capture.md`, and then rebuilds eleven
+# deliberately broken sources to show each check is load-bearing. Nothing is
+# booted, no vector table is installed and no guest runs: there is no image, no
+# linker script and no launcher, by construction and by design.
+#
+# Nothing here is a proof. The contract stays `specified_unverified` in
+# `verification/inventory.json`.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+here=crates/el0-sync-capture
+lock=verification/toolchain.lock.json
+
+if [ ! -r "$lock" ]; then
+    echo "cannot read $lock; the pinned toolchain is required" >&2
+    exit 1
+fi
+rust_pin="$(python3 - "$lock" <<'EOF'
+import json, sys
+print(json.load(open(sys.argv[1]))["rust"])
+EOF
+)" || { echo "cannot parse $lock; the pinned toolchain is required" >&2; exit 1; }
+if [ -z "$rust_pin" ]; then
+    echo "$lock does not name a Rust pin" >&2
+    exit 1
+fi
+export RUSTUP_TOOLCHAIN="$rust_pin"
+
+# One compiler choice for the whole gate: `scripts/rust_tools.py` resolves it the
+# same way every other smoke does and refuses a compiler-wrapper variable, so the
+# assembler below and the LLVM tools that audit it are the same toolchain.
+tools="$(python3 - "$here" <<'EOF' || exit 3
+import sys
+sys.path.insert(0, "scripts")
+import rust_tools
+
+readobj, problem = rust_tools.llvm_tool("llvm-readobj")
+if problem is not None:
+    print(problem, file=sys.stderr)
+    sys.exit(1)
+objdump, problem = rust_tools.llvm_tool("llvm-objdump")
+if problem is not None:
+    print(problem, file=sys.stderr)
+    sys.exit(1)
+print(readobj)
+print(objdump)
+EOF
+)" || { echo "el0-sync-capture: environment problem: cannot resolve the pinned LLVM tools" >&2
+       exit 3; }
+
+readobj="$(printf '%s\n' "$tools" | sed -n 1p)"
+objdump="$(printf '%s\n' "$tools" | sed -n 2p)"
+if [ -z "$readobj" ] || [ -z "$objdump" ]; then
+    echo "el0-sync-capture: environment problem: the pinned toolchain has no llvm-readobj or llvm-objdump" >&2
+    exit 3
+fi
+
+printf '== assembler and tools (%s)\n' "$rust_pin"
+python3 - <<'EOF'
+import sys
+sys.path.insert(0, "scripts")
+import rust_tools
+
+exe, source = rust_tools.rustc_program()
+version, problem = rust_tools.compiler_version()
+if problem is not None:
+    print(problem, file=sys.stderr)
+    sys.exit(1)
+print("  rustc: %s" % version)
+print("  chosen by: %s" % source)
+EOF
+
+printf '== static audit and mutations\n'
+python3 "$here/capture_check.py" --mutations --readobj "$readobj" --objdump "$objdump" \
+    --crate "$here"
+
+printf 'el0-sync-capture: PASS\n'
