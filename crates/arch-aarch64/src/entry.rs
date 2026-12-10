@@ -61,6 +61,13 @@ const DAIF_I: u64 = 1 << 7;
 const KIND_SYNC: u64 = 0;
 /// Vector kind for an IRQ from the current EL using SP_ELx.
 const KIND_IRQ: u64 = 1;
+/// Vector kind for a synchronous exception from a lower EL in AArch64 state.
+///
+/// This is the `+0x400` slot. Unlike kinds `0` and `1` it never reaches
+/// [`keruba_entry_dispatch`]: the assembly slot branches to a capture body that
+/// saves a protected frame and calls [`keruba_lower_a64_sync_fatal`] with the
+/// captured values, which always stops the path.
+const KIND_LOWER_A64_SYNC: u64 = 8;
 /// `ESR_EL1.EC` for an SVC executed in AArch64 state.
 const EC_SVC64: u64 = 0x15;
 /// `ESR_EL1.EC` for a BRK instruction executed in AArch64 state.
@@ -429,6 +436,43 @@ pub fn unplanned_svc_probe() -> ! {
         asm!("svc #0", options(nomem, nostack));
     }
     panic!("M2 entry: unauthenticated svc returned to continuation");
+}
+
+/// Terminal handler for the captured lower-EL AArch64 synchronous frame.
+///
+/// Reached only from `__keruba_lower_a64_sync_capture`: the `+0x400` slot
+/// branches there, the capture body saves the protected frame and sets `x0`,
+/// `x1` and `x2` from `[sp, #0x110]`, `[sp, #0x100]` and `[sp, #0x108]`.
+/// Those are the captured `ESR_EL1`, `ELR_EL1` and `SPSR_EL1` values, so this
+/// path reports the exception it actually took instead of re-reading system
+/// registers that a nested entry could have overwritten.
+///
+/// This route is terminal for every syndrome, including `svc #0`: it preserves
+/// the active-handler check and the fixed kind-8 diagnostic, never clears the
+/// active flag, and never returns to ELR, restores the frame or executes an
+/// `eret`. The inherited `x18` and (cleared) `x29` are AAPCS64 register state
+/// this route never consumes as trusted platform or shadow-stack state: no
+/// such register is reserved, and this route never restores either one.
+#[unsafe(no_mangle)]
+extern "C" fn keruba_lower_a64_sync_fatal(esr: u64, elr: u64, spsr: u64) -> ! {
+    // Same load/check/store sequence as the shared dispatcher: a fault taken
+    // while a handler is active becomes a fail-stop, not handled work. The
+    // guard neither prevents that second entry nor its frame, and cannot run
+    // if the entry itself faults. This path never returns or clears the flag.
+    if HANDLER_ACTIVE.load(Ordering::Acquire) != 0 {
+        panic!("M2 entry: nested exception in entry handler");
+    }
+    HANDLER_ACTIVE.store(1, Ordering::Release);
+
+    // Deliberately a second instance of the same text as `fatal_kind`, rather
+    // than a shared helper: the reviewed current-EL stop path must keep the
+    // exact code it was reviewed with, and this terminal route has its own
+    // captured values instead of system-register re-reads. Keep the two
+    // literals identical; the contract states that they are the one message.
+    panic!(
+        "M2 entry: unexpected exception kind={} esr={:#x} elr={:#x} spsr={:#x}",
+        KIND_LOWER_A64_SYNC, esr, elr, spsr
+    );
 }
 
 /// Fixed vector dispatcher reached from the assembly trampoline with the

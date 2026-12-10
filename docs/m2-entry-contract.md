@@ -27,6 +27,13 @@ The probe is one privileged AArch64 EL1 context on one CPU. It demonstrates:
 * the source, PPI and controller state are torn down in order, with readback
   evidence, before PSCI shutdown.
 
+The `entry-probe` image additionally **links** a terminal lower-EL AArch64
+synchronous route on the `+0x400` vector slot (section 4). No scenario ever
+executes it: nothing in this probe enters EL0 or any other lower EL. Its
+evidence is static — disassembly, symbol layout and a mutation test — and it is
+described here only so the contract for the linked slot is written down rather
+than implied.
+
 Non-claims: no scheduler, timer policy, preemption, nested or general IRQ
 routing, callbacks, blocking/allocator infrastructure, EL0, MMU/paging, SMP,
 DMA/IOMMU, general MMIO authority, or formal proof. A successful smoke run
@@ -104,17 +111,21 @@ the table order: kinds `0`-`3` are the current-EL SP_ELx group, `4`-`7` the
 current-EL SP_EL0 group, `8`-`11` lower EL AArch64, `12`-`15` lower EL
 AArch32. Before writing `VBAR_EL1`, `Entry::install` compares all sixteen
 exported entry labels with their architectural offsets, so a misplaced or
-reordered slot stops the path instead of receiving a dispatch. Only two kinds
-are supported:
+reordered slot stops the path instead of receiving a dispatch. Fifteen of the
+sixteen slots reserve a 256-byte frame and join one shared save/call/restore
+stub; of the kinds that reach the Rust dispatcher, only two are supported:
 
 * current-EL SP_ELx synchronous (`kind 0`, offset `0x200`), and
 * current-EL SP_ELx IRQ (`kind 1`, offset `0x280`).
 
-Every other kind, including lower-EL entries and FIQ/SError, is an unexpected
-privileged event and stops the path.
+Every other kind that reaches the dispatcher, including FIQ/SError and the
+lower-EL entries other than `+0x400`, is an unexpected privileged event and
+stops the path. The sixteenth slot, lower-EL AArch64 synchronous (`kind 8`,
+offset `0x400`), never reaches the dispatcher at all: it is terminal by
+construction and is described below.
 
-Each vector entry reserves a 256-byte frame on the current `SP_EL1` and saves
-`x0`-`x30`; a shared stub saves the remainder before calling the Rust
+Each returning vector entry reserves a 256-byte frame on the current `SP_EL1`
+and saves `x0`-`x30`; a shared stub saves the remainder before calling the Rust
 dispatcher and restores every register before `eret`. `SP_EL1` is the 64 KiB
 M1 boot stack (there is no separate IRQ stack and no nesting). The target is
 `aarch64-unknown-none-softfloat`, so LLVM emits no FP/SIMD instructions and no
@@ -141,6 +152,85 @@ system-register/MMIO operations plus a few atomic loads and stores. The built
 image is checked for exclusive-monitor instructions in the dispatcher and
 handlers (section 9), because a runtime smoke alone would not catch a
 reintroduced RMW.
+
+### Terminal lower-EL AArch64 synchronous route
+
+The `+0x400` slot is the only entry that does not follow the frame/stub/`eret`
+pattern, because a trap from a lower EL must be reported, not resumed:
+
+* the slot holds exactly one direct `b __keruba_lower_a64_sync_capture` (a
+  single 32-bit branch, no linker veneer, no register saved or clobbered
+  before it). Slot label and `0x80` spacing are unchanged, so the
+  `VBAR_EL1` layout check in section 3 covers it like the other fifteen;
+* the capture body lives outside the 2 KiB table, at the next `0x80`-aligned
+  address after it, and is reached only by that branch;
+* hardware selects `SP_EL1` for any exception taken to EL1 from a lower EL,
+  regardless of the interrupted `SPSel`. The capture allocates a `0x120`-byte
+  frame there (`16`-byte aligned, so the following call obeys AAPCS64) and
+  never uses `SP_EL0` for addressing; it saves `SP_EL0` into the frame only;
+* all of `x0`-`x30` are stored at `8*i` (so `x30` at `0xf0`) before any of them
+  is reused, then `SP_EL0`, `ELR_EL1`, `SPSR_EL1`, `ESR_EL1` and `FAR_EL1` are
+  captured into `0xf8`, `0x100`, `0x108`, `0x110` and `0x118`. `FAR_EL1` is
+  diagnostic only: no captured address is ever dereferenced;
+* the original `x29` is preserved at `0xe8` and the live `x29` is cleared
+  before the call, so the terminal diagnostic starts a clean frame chain
+  instead of inheriting the interrupted context's;
+* the whole C-ABI handoff is three scalar loads from the frame:
+  `x0 = ESR_EL1` (`0x110`), `x1 = ELR_EL1` (`0x100`), `x2 = SPSR_EL1`
+  (`0x108`), followed by exactly one `bl` to the private
+  `extern "C" fn keruba_lower_a64_sync_fatal(esr, elr, spsr) -> !`. The
+  original `x30` is already in the frame, so the call's link register is not
+  the guest's `LR`;
+* the instruction after that `bl` is a local self-branch. If the terminal
+  handler ever returned, the core parks at that depth instead of falling into
+  any other entry code;
+* there is no frame restore, no `eret` on this route, no second `ERET`, and no
+  lower-EL return path. The route has no edge to `keruba_entry_common` or to
+  the shared returning stub;
+* the handler repeats the dispatcher's active-handler discipline: acquire
+  load, fail-stop on a non-zero flag, release store, and — because it never
+  returns — it never clears the flag. It then prints the unchanged kind-8
+  diagnostic `M2 entry: unexpected exception kind=8 esr=... elr=... spsr=...`
+  from the **captured** values. Unlike the shared stop path it does not re-read
+  `ESR_EL1`/`ELR_EL1`/`SPSR_EL1`, so a nested or partially torn-down state
+  cannot change what is reported. The literal is a second copy of the one in
+  the shared stop path: pulling both through a helper would have changed the
+  reviewed current-EL stop path's generated code, so the two copies are kept
+  identical by hand and are one message in this contract;
+* `x18` is not treated as inherited platform state here. The pinned target
+  does not enable `reserve-x18`/`call-saved-x18`, the image contains no
+  shadow-call-stack prologue, and no code on this route consumes the
+  interrupted `x18` as trusted platform or shadow-stack state: the capture
+  only spills it, and the panic formatters that do use `x18` define it first
+  as an ordinary temporary: `u64` `Display::fmt` writes it at `0x40084588`
+  and reads it back at `0x4008458c`, and the `Location` `u32` formatter
+  writes `w18` at `0x4008404c` before reading it. The claim is about trust
+  and restoration, not about whether the register is read at all: this route
+  neither depends on the inherited value nor reloads it. The probe elsewhere
+  compares `x18` sentinels for its own reasons; that is unrelated register
+  traffic in this image.
+
+The `0x120`-byte capture frame is **not** the route's whole stack use. The
+terminal handler subtracts a further `0x60` before the panic, and the panic and
+format chain adds its own frames, including nested and indirect formatting
+callbacks: the `PanicMessage` `Display` formatter tail-branches into a second
+`core::fmt::write` while the outer one is still live, the numeric formatters
+call `Formatter::pad_integral`, and the writer is reached only through the
+formatter's vtable. The precondition is therefore that the **actual aligned
+incoming `SP_EL1`** has room for the `0x120` capture frame plus the **full
+terminal diagnostic high-water, audited separately against the exact linked
+build** and covering every live formatter frame and writer callback on that
+chain, nested and indirect ones included. This contract states **no numerical
+bound** for that high-water: such a total is an audit result for one linked
+build, and a per-function sum is easy to get wrong (a pre-index frame
+allocation is not a `sub sp`, and a tail-branched call still adds a frame of
+its own). Nothing here is checked at runtime, by the build or by a proof; the
+incoming `SP_EL1` value, its 16-byte alignment and that headroom are caller
+preconditions this route neither checks nor establishes. A fault taken *inside*
+the capture or the handler (for example a stack fault when storing its own
+frame) is not contained, diagnosed or recovered, and the active-handler guard
+cannot help there: the frame store precedes it. This is not a safety claim
+about stack faults.
 
 ### Planned SVC details
 
@@ -245,14 +335,21 @@ banner and PSCI off. This is a core/machine stop, not just a stop of the
 faulting continuation: there is one core and one managed context in this
 profile, so no other context can resume a partial gate or transaction behind
 the fault. The panic path does not return, vectors stay installed, and every
-source is already masked or disabled. The C2 rule for a later multi-context
-profile is stricter: an unexpected privileged fault that could expose a
-partial transaction must fail-stop the managed core unless all affected
-reservations and exact retirement obligations can be quarantined before any
-context resumes it. The handler has no unbounded loop: configuration polls
-(controller `RWP`, redistributor wake) and the IRQ wait run in normal context
-and are counter- or iteration-bounded; the handler itself has constant work
-and no atomic RMW retry loop.
+source is already masked or disabled. The lower-EL AArch64 synchronous slot is
+a separate terminal route: it never enters `keruba_entry_dispatch`, saves a
+protected `0x120`-byte frame, reports the captured syndrome and stops the core
+through the same panic banner and PSCI off (section 4). It shares the
+dispatcher's active-handler rule, the same fixed kind-8 diagnostic text and the
+same `SP_EL1` boot stack, but it runs in its own frame and has no return path.
+Nothing in this probe enters a lower EL, so no scenario reaches it; only static
+evidence covers it, and it offers no way to resume a lower-EL trap. The C2 rule
+for a later multi-context profile is stricter: an unexpected privileged fault
+that could expose a partial transaction must fail-stop the managed core unless
+all affected reservations and exact retirement obligations can be quarantined
+before any context resumes it. The handler has no unbounded loop:
+configuration polls (controller `RWP`, redistributor wake) and the IRQ wait run
+in normal context and are counter- or iteration-bounded; the handler itself has
+constant work and no atomic RMW retry loop.
 
 This is intentionally not a fault handler or a recovery mechanism. There is no
 `Unsupported` no-op path for an unexpected privilege event, no user-memory
@@ -288,7 +385,11 @@ for the one exact final line of the fault scenarios; the distinct
 `unexpected synchronous exception returned to continuation`,
 `unauthenticated svc returned to continuation` and
 `unexpected exception kind=` panics are always failures, so a handler that
-wrongly resumed a fault or misrouted a vector cannot pass. A failure to
+wrongly resumed a fault or misrouted a vector cannot pass. No scenario enters
+EL0 or any other lower EL, so the linked `+0x400` capture route is never
+executed by this harness; were it reached, its `unexpected exception kind=8`
+banner is one of those forbidden lines, so a scenario cannot pass while that
+route runs. A failure to
 preserve registers, to match or authenticate the SVC site/state, to observe
 INTID 30 from the timer, to complete EOI, or to read back disabled source
 state changes a required line (or triggers a panic), so the scenario fails.
@@ -339,9 +440,30 @@ check. The check rules out exclusive-monitor retry loops, not every possible
 source of unbounded execution; a boot smoke alone cannot observe instruction
 selection.
 
+The linked `+0x400` route has no runtime evidence at all. Its evidence is
+static and is re-derivable from the committed sources with the pinned
+toolchain: the `+0x400` slot disassembles to a single direct branch to
+`__keruba_lower_a64_sync_capture`, with no veneer and no preceding
+instruction; the capture body sits outside the 2 KiB table, its frame offsets
+and `MRS`/spill order match section 4 exactly, and it ends in one `bl` to the
+private fatal handler followed by a local self-branch; the image contains
+exactly one `eret` (in the shared returning stub, which the capture cannot
+reach) and no exclusive-monitor instruction; the shared dispatcher's
+instruction stream is unchanged once address operands are normalized; and the
+default (M1) image contains none of the new symbols and is byte-identical to
+the M1 image built from the parent commit. A mutation check confirms the
+static check has teeth: retargeting the `+0x400` slot from the capture to
+`keruba_entry_common` — an illicit shared-stub restore and `eret` with the
+wrong frame, not a valid lower-EL continuation — makes the slot no longer
+branch to the capture and fails the static check. All of that is inspection of
+linked bytes; nothing here shows the route executing correctly, shows an EL0
+trap at all, or covers a fault taken inside the capture's own frame.
+
 Unsupported profiles: GICv2 under this probe, multiple cores, EL0/lower-EL
-entry, nested exceptions, general IRQ routing, timer scheduling policy,
-preemption, DMA/IOMMU, and any QEMU machine/CPU/memory size other than the pin.
+entry (the `+0x400` slot is linked and statically inspected but never
+executed by any scenario), nested exceptions, general IRQ routing, timer
+scheduling policy, preemption, DMA/IOMMU, and any QEMU machine/CPU/memory size
+other than the pin.
 
 ## 10. References
 
