@@ -7,9 +7,11 @@
 # core, clippy and rustfmt, a structural probe that the core contains no
 # unchecked memory access or escape hatch, a `no_std` build for the bare-metal
 # target, a static audit of the vector table and the one recoverable handler
-# (`handler_check.py`, which also rebuilds twelve broken sources), and finally
-# the composed QEMU probe (`frame_smoke.py`), which builds the opt-in
-# `m2b-frame-probe` image and requires its exact serial lines. Nothing here is a
+# (`handler_check.py`, which also rebuilds twelve broken sources), the composed
+# QEMU probe (`frame_smoke.py`), which builds the opt-in `m2b-frame-probe` image
+# and requires its exact serial lines, and the second, separately built
+# terminal-slot panic image (`terminal_smoke.py`), which executes one of the
+# fifteen terminal vector slots and must stop at the banner. Nothing here is a
 # proof: `docs/m2b-frame-pool.md` is the normative text and the inventory row
 # stays `specified_unverified`.
 set -euo pipefail
@@ -116,14 +118,18 @@ test -f "$out/bare/aarch64-unknown-none-softfloat/release/libframe_pool.rlib"
 
 printf '== image hygiene\n'
 grep -q '#!\[deny(unsafe_code)\]' kernel/m2b-frame-probe/src/main.rs
-# Only `image.rs` may contain unchecked memory access. The inert non-AArch64
-# stub uses `#[unsafe(naked)]`/`#[unsafe(no_mangle)]` attributes, which the lint
+grep -q '#!\[deny(unsafe_code)\]' kernel/m2b-frame-probe/src/panic_main.rs
+# Only `image.rs` (the clean image) and `panic_image.rs` (the terminal-slot
+# panic image) may contain unchecked memory access. The inert non-AArch64 stub
+# uses `#[unsafe(naked)]`/`#[unsafe(no_mangle)]` attributes, which the lint
 # requires of any naked function and which are not an unsafe block; the probe is
 # for unsafe blocks, unsafe fns/impls and unsafe extern declarations.
 if grep -nE '(^|[^\[])\bunsafe\s*(\{|fn\b|impl\b|extern\b)' \
         kernel/m2b-frame-probe/src/main.rs \
+        kernel/m2b-frame-probe/src/panic_main.rs \
         kernel/m2b-frame-probe/src/other_arch.rs; then
-    echo "only kernel/m2b-frame-probe/src/image.rs may contain unsafe code" >&2
+    echo "only kernel/m2b-frame-probe/src/image.rs and src/panic_image.rs may" \
+        "contain unsafe code" >&2
     exit 1
 fi
 
@@ -156,4 +162,10 @@ python3 "$here/handler_check.py" --mutations --readobj "$readobj" --objdump "$ob
 printf '== composed QEMU probe\n'
 python3 "$here/frame_smoke.py" "$@"
 
-printf 'ok: M2b frame-pool core host-tested and the probe booted\n'
+# The terminal-slot panic image is a second build of the same package with its
+# own linker script, its own digest and its own exact oracle. `--mutations` also
+# shows the audit refusing each planted image and oracle defect.
+printf '== terminal-slot panic probe\n'
+python3 "$here/terminal_smoke.py" --mutations
+
+printf 'ok: M2b frame-pool core host-tested, both probes booted\n'
