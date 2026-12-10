@@ -905,6 +905,95 @@ spec fn same_effect_key_option(a: Option<EffectKey>, b: Option<EffectKey>) -> bo
     }
 }
 
+/// `same_effect_key_option` is symmetric and transitive: it is option-equality
+/// under `same_effect_key`. Both directions are stated because the dispatcher's
+/// provider/retained correspondence is carried across a step from the step's own
+/// frame facts, which are only given in one orientation each.
+proof fn same_effect_key_option_symmetric(a: Option<EffectKey>, b: Option<EffectKey>)
+    requires
+        same_effect_key_option(a, b),
+    ensures
+        same_effect_key_option(b, a)
+{
+    match a {
+        None => match b {
+            None => {},
+            Some(_) => {},
+        },
+        Some(x) => match b {
+            None => {},
+            Some(y) => {
+                assert(same_instance(y.instance, x.instance));
+                assert(same_object(y.object, x.object));
+                assert(same_key(y.grant, x.grant)) by {
+                    assert(same_instance(y.grant.instance, x.grant.instance));
+                    assert(same_domain(y.grant.domain, x.grant.domain));
+                }
+                assert(y.kind == x.kind);
+                assert(y.number == x.number);
+            },
+        },
+    }
+}
+
+proof fn same_effect_key_option_transitive(
+    a: Option<EffectKey>,
+    b: Option<EffectKey>,
+    c: Option<EffectKey>,
+)
+    requires
+        same_effect_key_option(a, b),
+        same_effect_key_option(b, c),
+    ensures
+        same_effect_key_option(a, c)
+{
+    match a {
+        None => match b {
+            None => {},
+            Some(_) => {},
+        },
+        Some(x) => match b {
+            None => {},
+            Some(y) => match c {
+                None => {},
+                Some(z) => {
+                    assert(same_instance(x.instance, z.instance));
+                    assert(same_object(x.object, z.object));
+                    assert(same_key(x.grant, z.grant)) by {
+                        assert(same_instance(x.grant.instance, z.grant.instance));
+                        assert(same_domain(x.grant.domain, z.grant.domain));
+                    }
+                    assert(x.kind == z.kind);
+                    assert(x.number == z.number);
+                },
+            },
+        },
+    }
+}
+
+/// Carry the dispatcher's provider/retained correspondence across a step that
+/// leaves the provider's capture alone: the core's own frame pins `retained` and
+/// the old correspondence chains through. Declared `broadcast` because the
+/// conditional wrapper postconditions cannot assume their own antecedent inside
+/// the body; the frame terms that appear in the context are the triggers.
+broadcast proof fn capture_unchanged_carries_relation(
+    old_captured: Option<EffectKey>,
+    old_retained: Option<EffectKey>,
+    new_captured: Option<EffectKey>,
+    new_retained: Option<EffectKey>,
+)
+    requires
+        #[trigger] same_effect_key_option(new_captured, old_captured),
+        #[trigger] same_effect_key_option(new_retained, old_retained),
+        same_effect_key_option(old_captured, old_retained),
+    ensures
+        same_effect_key_option(new_captured, new_retained)
+{
+    same_effect_key_option_transitive(new_captured, old_captured, old_retained);
+    same_effect_key_option_symmetric(new_retained, old_retained);
+    same_effect_key_option_transitive(new_captured, old_retained, new_retained);
+}
+
 /// The whole mutable state is unchanged. Used for every pre-commit failure.
 spec fn unchanged(new: &Core, old: &Core) -> bool {
     &&& same_instance(new.instance, old.instance)
@@ -2008,13 +2097,17 @@ spec fn inv(c: &Core) -> bool {
     &&& cut_ledger(c)
 }
 
-/// The published form of `inv`: a caller never holds a `Core`, only a
-/// `Dispatcher`, so the entry-level statement has to be made over the
-/// dispatcher itself. The predicate is closed, so a caller can carry the fact
-/// across the published entries without unfolding the placement, ledger and cut
-/// structure under it.
+/// The published form of the reachable-state invariant: a caller never holds a
+/// `Core`, only a `Dispatcher`, so the statement has to be made over the
+/// dispatcher itself. It is the core invariant plus the one relation the routing
+/// step owns -- the provider's capture names exactly the key the core retains,
+/// so the evidence the provider will later hand back is the evidence the core
+/// still owns. The predicate is closed, so a caller can carry the fact across the
+/// published entries without unfolding the placement, ledger and cut structure
+/// under it.
 pub closed spec fn dispatcher_inv(d: &Dispatcher) -> bool {
-    inv(&d.core)
+    &&& inv(&d.core)
+    &&& same_effect_key_option(d.provider.captured, d.core.retained)
 }
 
 spec fn ctx_ok(c: &Core, ctx: &AuthCtx) -> bool {
@@ -3211,6 +3304,18 @@ impl Core {
             // client that can only reach the core through these entries can
             // never move it out of the invariant.
             inv(old(self)) ==> inv(final(self)),
+            // Every refusal leaves the whole core unchanged, including the
+            // pre-lookup context checks: the wrapper's error frame reads this.
+            r.is_err() ==> unchanged(final(self), old(self)),
+            // Exactly one outcome moves the retained key. Every other step,
+            // refusal included, pins it.
+            committed_retention(r) || same_effect_key_option(final(self).retained, old(self).retained),
+            // And that outcome answers exactly a successful `Retain`: the routing
+            // step's capture gate is this predicate, not an inspection.
+            committed_retention(r) == match request {
+                Request::Retain { .. } => r.is_ok(),
+                _ => false,
+            },
     {
         // The lifting lemmas are broadcast here and nowhere else: each arm's own
         // postcondition supplies the frame term that instantiates one, so the
@@ -3291,6 +3396,17 @@ pub enum Response {
     Progress(Progress),
 }
 
+/// The one outcome of `Core::dispatch` that moves the retained key, and the one
+/// condition the private routing step captures the provider's key on. Stated as
+/// a predicate so the routing step's gate and the core's frame can be compared
+/// by the prover instead of by inspection.
+spec fn committed_retention(r: Result<Response, Error>) -> bool {
+    match r {
+        Ok(Response::Retained(_)) => true,
+        _ => false,
+    }
+}
+
 /// The host model's composition-root entry. It installs the fixed synthetic
 /// manifest through the private one-time token; it takes no caller-supplied
 /// manifest, domain, object or rights. In an image the C1 entry calls this once.
@@ -3357,30 +3473,36 @@ impl Dispatcher {
         ensures
             // A committed retention leaves the provider's capture naming exactly
             // the key the core now retains: the capture reads the record that
-            // same serialized step wrote.
-            match request {
-                Request::Retain { .. } => match r {
-                    Ok(Response::Retained(_)) => same_effect_key_option(
-                        final(self).provider.captured,
-                        final(self).core.retained,
-                    ),
-                    _ => true,
+            // same serialized step wrote. Every other outcome leaves both the
+            // capture and the retained key where they were.
+            match r {
+                Ok(Response::Retained(_)) => same_effect_key_option(
+                    final(self).provider.captured,
+                    final(self).core.retained,
+                ),
+                _ => {
+                    &&& same_effect_key_option(final(self).provider.captured, old(self).provider.captured)
+                    &&& same_effect_key_option(final(self).core.retained, old(self).core.retained)
                 },
-                _ => true,
             },
             // The composition root passes the reachable-state bridge through:
-            // routing adds only the provider's capture, which never touches the
-            // core, so every request the fixed entries accept preserves the
-            // invariant.
-            inv(&old(self).core) ==> inv(&final(self).core),
+            // routing adds only the provider's capture on exactly the outcome
+            // that moved the retained key, so every request the fixed entries
+            // accept preserves the whole dispatcher invariant.
+            dispatcher_inv(old(self)) ==> dispatcher_inv(final(self)),
     {
+        broadcast use capture_unchanged_carries_relation;
         let retain = match request {
             Request::Retain { .. } => true,
             _ => false,
         };
+        let before_captured = self.provider.captured;
         let r = self.core.dispatch(ctx, request);
         if retain && r.is_ok() {
             self.provider.capture_from(&self.core);
+            assert(same_effect_key_option(self.provider.captured, self.core.retained));
+        } else {
+            assert(same_effect_key_option(self.provider.captured, before_captured));
         }
         r
     }
@@ -3405,7 +3527,13 @@ impl Dispatcher {
             // The evidence is consumed either way: an end the core refuses is
             // lost, not replayed.
             effect_key_is_none(final(self).provider.captured),
-            inv(&old(self).core) ==> inv(&final(self).core),
+            // Conditioned on the reachable-state invariant, a refusal is the
+            // "nothing captured" case only, so it leaves the provider's capture
+            // too: on a reachable state the end that the core refuses cannot be
+            // produced at all.
+            r.is_err() ==> (dispatcher_inv(old(self))
+                ==> same_effect_key_option(final(self).provider.captured, old(self).provider.captured)),
+            dispatcher_inv(old(self)) ==> dispatcher_inv(final(self)),
     {
         match self.provider.end() {
             Some(done) => {
@@ -3428,6 +3556,9 @@ impl Dispatcher {
                 Ok(c) => finalize_observed(&final(self).core, &old(self).core, ticket, c),
                 Err(e) => unchanged(&final(self).core, &old(self).core) && e == Error::Stale,
             },
+            // Finalization never touches the provider's capture.
+            same_effect_key_option(final(self).provider.captured, old(self).provider.captured),
+            dispatcher_inv(old(self)) ==> dispatcher_inv(final(self)),
     {
         self.core.finalize(ticket)
     }
@@ -3460,6 +3591,9 @@ fn boot_with_instance(bits: u64) -> (r: Result<Dispatcher, BootError>)
             assert(inv(&core)) by {
                 inv_at_boot(&core, &fixture_manifest_spec(), instance);
             }
+            // The correspondence holds at boot too: nothing is captured and
+            // nothing is retained.
+            assert(effect_key_is_none(core.retained));
             Ok(Dispatcher { core, provider: Provider { captured: None } })
         }
         Err(e) => Err(e),
