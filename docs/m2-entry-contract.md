@@ -198,32 +198,39 @@ pattern, because a trap from a lower EL must be reported, not resumed:
   reviewed current-EL stop path's generated code, so the two copies are kept
   identical by hand and are one message in this contract;
 * `x18` is not treated as inherited platform state here. The pinned target
-  does not enable `reserve-x18`/`call-saved-x18`, LLVM uses `x18` as an
-  ordinary temporary, the image contains no shadow-call-stack prologue, and
-  nothing on the terminal chain from the capture consumes `x18` as platform or
-  shadow-stack state (the capture itself only spills it). The inherited value
-  is therefore AAPCS64 register state this route neither trusts nor needs to
-  preserve or reload; that is a statement about this chain, not about the
-  whole image (the probe elsewhere compares `x18` sentinels and formatters use
-  it as a temporary).
+  does not enable `reserve-x18`/`call-saved-x18`, the image contains no
+  shadow-call-stack prologue, and no code on this route consumes the
+  interrupted `x18` as trusted platform or shadow-stack state: the capture
+  only spills it, and the panic formatters that do use `x18` define it first
+  as an ordinary temporary: `u64` `Display::fmt` writes it at `0x40084588`
+  and reads it back at `0x4008458c`, and the `Location` `u32` formatter
+  writes `w18` at `0x4008404c` before reading it. The claim is about trust
+  and restoration, not about whether the register is read at all: this route
+  neither depends on the inherited value nor reloads it. The probe elsewhere
+  compares `x18` sentinels for its own reasons; that is unrelated register
+  traffic in this image.
 
 The `0x120`-byte capture frame is **not** the route's whole stack use. The
-terminal handler subtracts a further `0x60` before the panic, and the panic
-and format chain adds its own frames. Measured in the built `entry-probe` image: capture
-`0x120` (288 B), handler `0x60` (96 B), `panic_fmt` 64 B, `rust_begin_unwind`
-0 B, `emergency::report` 144 B, `core::fmt::write` 112 B, the `u64` `Display`
-formatter 48 B and `Formatter::pad_integral` 112 B, with
-`write_prefix`/`do_count_chars`/`Uart::write_str` at 0 B. The conservative
-terminal high-water is therefore **864 B (`0x360`) below the incoming aligned
-`SP_EL1`**, against the `0x10000` boot stack. That is a worst-case sum of the
-largest frame in each function on the chain — a static audit, not a runtime
-stack check — and the incoming `SP_EL1` value is a caller precondition this
-route neither checks nor establishes: it assumes 16-byte alignment and `0x360`
-bytes of headroom below that point. A fault taken *inside* the capture or the
-handler (for example a stack fault when storing its own frame) is not
-contained, diagnosed or recovered, and the active-handler guard cannot help
-there: the frame store precedes it. This is not a safety claim about stack
-faults.
+terminal handler subtracts a further `0x60` before the panic, and the panic and
+format chain adds its own frames, including nested and indirect formatting
+callbacks: the `PanicMessage` `Display` formatter tail-branches into a second
+`core::fmt::write` while the outer one is still live, the numeric formatters
+call `Formatter::pad_integral`, and the writer is reached only through the
+formatter's vtable. The precondition is therefore that the **actual aligned
+incoming `SP_EL1`** has room for the `0x120` capture frame plus the **full
+terminal diagnostic high-water, audited separately against the exact linked
+build** and covering every live formatter frame and writer callback on that
+chain, nested and indirect ones included. This contract states **no numerical
+bound** for that high-water: such a total is an audit result for one linked
+build, and a per-function sum is easy to get wrong (a pre-index frame
+allocation is not a `sub sp`, and a tail-branched call still adds a frame of
+its own). Nothing here is checked at runtime, by the build or by a proof; the
+incoming `SP_EL1` value, its 16-byte alignment and that headroom are caller
+preconditions this route neither checks nor establishes. A fault taken *inside*
+the capture or the handler (for example a stack fault when storing its own
+frame) is not contained, diagnosed or recovered, and the active-handler guard
+cannot help there: the frame store precedes it. This is not a safety claim
+about stack faults.
 
 ### Planned SVC details
 

@@ -450,9 +450,9 @@ pub fn unplanned_svc_probe() -> ! {
 /// This route is terminal for every syndrome, including `svc #0`: it preserves
 /// the active-handler check and the fixed kind-8 diagnostic, never clears the
 /// active flag, and never returns to ELR, restores the frame or executes an
-/// `eret`. The inherited `x18` and (cleared) `x29` are only AAPCS64 register
-/// state here: this route consumes neither as platform or shadow-stack state,
-/// and the image reserves no such register, so none is trusted or restored.
+/// `eret`. The inherited `x18` and (cleared) `x29` are AAPCS64 register state
+/// this route never consumes as trusted platform or shadow-stack state: no
+/// such register is reserved, and this route never restores either one.
 #[unsafe(no_mangle)]
 extern "C" fn keruba_lower_a64_sync_fatal(esr: u64, elr: u64, spsr: u64) -> ! {
     // Same load/check/store sequence as the shared dispatcher: a fault taken
