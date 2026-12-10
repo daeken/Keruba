@@ -2,4 +2,14 @@
 channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy", "llvm-tools"]
+# aarch64-unknown-none-softfloat: the M1 image, and the only target this pin
+# installs. The early x86-64 serial boot probe needs `x86_64-unknown-none`, which
+# stays an explicit opt-in so a fresh AArch64 checkout does not download a whole
+# target for a slice it never builds:
+#
+#   rustup target add x86_64-unknown-none
+#
+# Inside this repository that applies to the pinned 1.100.1 toolchain below.
+# `scripts/x86_smoke.py` reports a missing target as an environment problem with
+# that command rather than failing the build obscurely.
 targets = ["aarch64-unknown-none-softfloat"]

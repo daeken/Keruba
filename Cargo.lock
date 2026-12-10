@@ -7,8 +7,13 @@ name = "arch-aarch64"
 version = "0.1.0"
 
 [[package]]
+name = "arch-x86_64"
+version = "0.1.0"
+
+[[package]]
 name = "kernel"
 version = "0.1.0"
 dependencies = [
  "arch-aarch64",
+ "arch-x86_64",
 ]

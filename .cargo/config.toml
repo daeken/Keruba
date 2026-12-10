@@ -14,6 +14,12 @@
 # The linker script is *not* listed here: `kernel/build.rs` passes it to
 # `rust-lld` by absolute path, which keeps `cargo build` correct from any
 # working directory.
+#
+# `[build] target` is the default for the repository, so every existing command
+# (`cargo build`, `scripts/build.sh`, `scripts/smoke.py`, `scripts/entry_smoke.py`)
+# keeps building the AArch64 image unless it passes `--target` explicitly. The
+# x86-64 boot probe is the only cross-architecture consumer and always names
+# `--target x86_64-unknown-none` on its own command line.
 [build]
 target = "aarch64-unknown-none-softfloat"
 
@@ -22,6 +28,28 @@ rustflags = [
   "-C", "linker=rust-lld",
   "-C", "relocation-model=static",
   "-C", "target-cpu=cortex-a72",
+  "-C", "link-arg=--build-id=none",
+  "-C", "link-arg=-zmax-page-size=4096",
+]
+
+# x86-64 serial boot probe (`scripts/x86_smoke.py`).
+#
+# `x86_64-unknown-none` is the stock tier-2 bare-metal x86-64 target: no host
+# OS, no unwinding, soft-float in its target features. `target-cpu=x86-64` is
+# the architecture baseline the probe is written against (SSE2, but no AVX and
+# no newer extension), matching `-cpu qemu64` in the pinned QEMU command line.
+#
+# `relocation-model=static` keeps the image non-PIE: the boot stub loads
+# absolute physical addresses (page tables, GDT, stack) that are only correct
+# because the image is linked at 0x0010_0000 and identity mapped.
+#
+# The linker script is `kernel/linker-x86_64.ld`, selected by `kernel/build.rs`
+# from the target architecture.
+[target.x86_64-unknown-none]
+rustflags = [
+  "-C", "linker=rust-lld",
+  "-C", "relocation-model=static",
+  "-C", "target-cpu=x86-64",
   "-C", "link-arg=--build-id=none",
   "-C", "link-arg=-zmax-page-size=4096",
 ]

@@ -88,6 +88,23 @@
         "HW-QEMU-VIRT-GIC3",
         "TOOL-RUST-LLVM"
       ]
+    },
+    {
+      "id": "X86-BOOT-PROBE",
+      "scope": "crates/arch-x86_64/, kernel/src/x86_boot/ and kernel/linker-x86_64.ld with the kernel `x86-boot` feature; docs/x86-boot-contract.md is the contract",
+      "status": "specified_unverified",
+      "claim": "On the pinned q35 machine under TCG, QEMU's PVH direct loader enters the image's own 32-bit stub, which records the handoff pointer and the entry CR0 before any control-register write and then switches to long mode; Rust then writes exactly `Hello from Keruba` to COM1 and stops the emulator with status 33. A separate panic-probe image prints the same line, then the panic banner, and stops with status 35. Composition checks long mode, the recorded entry mode, CPUID long-mode support and that interrupts are disabled. The evidence is the exact serial line plus the exit status: nothing is proved, and the probe has no IDT, interrupt controller, MMU policy beyond the single transition page, SMP, allocator or Linux ABI.",
+      "check": "python3 scripts/x86_smoke.py",
+      "depends_on": [
+        "TRUST-X86-BOOT-ASM",
+        "TRUST-X86-BOOT-UNSAFE",
+        "TRUST-X86-BOOT-PANIC",
+        "SPEC-PVH",
+        "SPEC-INTEL-SDM",
+        "SPEC-UART-16550",
+        "HW-QEMU-Q35-X86",
+        "TOOL-RUST-LLVM-X86"
+      ]
     }
   ],
   "proof_obligations": [
@@ -174,6 +191,12 @@
       "scope": "gic.rs init/teardown sequences",
       "detail": "Unproved: the enable order (configure, RWP-complete, then DAIF.I clear) and teardown order (DAIF.I mask, source mask, per-PPI pending/active read while the redistributor is awake, group disable, redistributor sleep) are sufficient for every modeled and real ordering, and that readback implies the hardware effect. In particular the teardown claim is only that no pending/active state was observed while the interfaces were valid; it does not claim ICC_HPPIR1 after shutdown would mean anything.",
       "state": "open"
+    },
+    {
+      "id": "OBL-X86-BOOT-ENTRY",
+      "state": "open",
+      "scope": "X86-BOOT-PROBE",
+      "detail": "Establish that the PVH handoff pointer is never dereferenced, that the stub's 32-bit to 64-bit transition and its static page tables satisfy the Intel SDM rules on the pinned machine, and that the .bss clear, GDT load and stack switch all precede the first Rust read or write of that memory. Today only composition checks and inspection support this; QEMU's loader, its pvh.bin option ROM and SeaBIOS are trusted."
     }
   ],
   "trusted_code": [
@@ -216,6 +239,21 @@
       "id": "TRUST-PANIC-PATH",
       "scope": "kernel/src/main.rs panic handler, arch_aarch64::emergency, psci::system_off",
       "detail": "The M1 banner/PSCI path is trusted to terminate the machine and to print the exact first line the smoke scripts match; the entry probe reuses it unchanged."
+    },
+    {
+      "id": "TRUST-X86-BOOT-ASM",
+      "scope": "crates/arch-x86_64/src/boot.s and its global_asm! inclusion in boot.rs",
+      "detail": "The 32-bit to 64-bit transition, GDT and static page tables, the .note.pvh descriptor, the .bss clear, the stack switch and the calling convention into Rust are trusted. No proof covers instruction selection, the loader's handoff state, or the assembler's encoding."
+    },
+    {
+      "id": "TRUST-X86-BOOT-UNSAFE",
+      "scope": "unsafe control-register, port-I/O, CPUID and inline-assembly access in crates/arch-x86_64/",
+      "detail": "CR0/CR4/EFER reads and writes, LGDT, the 16550 COM1 port writes and reads, the isa-debug-exit port write, CPUID and the halt park loop are trusted to touch only the pinned machine's documented interfaces. The kernel crate stays deny(unsafe_code); arch-x86_64 owns these blocks."
+    },
+    {
+      "id": "TRUST-X86-BOOT-PANIC",
+      "scope": "kernel/src/x86_boot/probe.rs panic handler, the inert non-x86 stub's handler in kernel/src/x86_boot/other_arch.rs, arch_x86_64::emergency and arch_x86_64::exit",
+      "detail": "The banner text, the emergency serial path and the stop conduit are trusted to print the exact first line and to terminate the emulator with the statuses the smoke script matches."
     }
   ],
   "external_specifications": [
@@ -244,6 +282,21 @@
       "id": "SPEC-PSCI",
       "scope": "PSCI specification, SYSTEM_OFF over the HVC conduit",
       "detail": "Machine stop as used by M1 and by every stop path of this probe."
+    },
+    {
+      "id": "SPEC-PVH",
+      "scope": "PVH boot ABI (x86/HVM direct boot) as implemented by QEMU's -kernel loader and pvh.bin",
+      "detail": "ELF64 physical entry handoff in 32-bit protected mode, the Xen ELF note (name \"Xen\", type 18, XEN_ELFNOTE_PHYS32_ENTRY) whose 32-bit descriptor names the entry point, the start_info pointer and available options, and the A20/unreal-mode handoff conditions."
+    },
+    {
+      "id": "SPEC-INTEL-SDM",
+      "scope": "Intel 64 and IA-32 Architectures Software Developer's Manuals",
+      "detail": "Protected-mode to long-mode transitions (CR0.PE/PG, CR4.PAE, EFER.LME/LMA), GDT and far-jump rules, CPUID long-mode support, serializing and ordering semantics of control-register writes, and segment bases in 64-bit mode."
+    },
+    {
+      "id": "SPEC-UART-16550",
+      "scope": "16550-compatible UART register set on an ISA COM1",
+      "detail": "Transmit-holding-empty and transmitter-empty line-status bits as transmit readiness, the divisor/DLAB and FIFO programming sequence used at init, and the fact that this port is the serial sink QEMU exposes for -serial. No baud-rate, flow-control or physical-line claim."
     }
   ],
   "axioms": [],
@@ -258,6 +311,11 @@
       "id": "HW-QEMU-VIRT-GIC3",
       "scope": "qemu-system-aarch64 11.1.4, -M virt-10.0,gic-version=3,virtualization=off,secure=off -cpu cortex-a72 -smp 1 -m 128 under TCG",
       "detail": "Trusted, not proved: GICD at 0x0800_0000 (64 KiB), GICR at 0x080A_0000 (stride 0x20000, CPU0 RD_base 0x080A_0000, SGI_base 0x080B_0000), timer PPIs 13/14/11/10 so PPI 14 is INTID 30, CNTFRQ non-zero, GICv3 system-register CPU interface with Group 1, redistributor wake and RWP/ChildrenAsleep behavior, and level-sensitive PPI semantics as modeled. Taken from the DTB dumped for this pinned invocation."
+    },
+    {
+      "id": "HW-QEMU-Q35-X86",
+      "scope": "qemu-system-x86_64 11.1.4, -M pc-q35-10.0 -accel tcg,thread=single -cpu qemu64-v1 -smp 1 -m 128 with -device isa-debug-exit,iobase=0x501,iosize=0x4",
+      "detail": "Trusted, not proved: the -kernel path accepts this ELF64 image through PVH and hands off in 32-bit protected mode with A20 enabled, start_info in low RAM below 4 GiB, ISA COM1 at 0x3f8 as the serial sink, and a write to the debug-exit port reported as exit status (value << 1) | 1. The CPU model is pinned by its versioned name (`qemu64-v1`; the `qemu64` alias is remapped per machine type and expands identically on this machine type and QEMU version, per QMP query-cpu-model-expansion) and TCG runs single-threaded. One CPU, no INIT/SIPI, no firmware policy of our own. Not a physical-hardware, SMP, DMA or hypervisor claim."
     }
   ],
   "verifier_limitations": [
@@ -275,6 +333,11 @@
       "id": "TOOL-RUST-LLVM",
       "scope": "rustc 1.100.1, rust-lld, aarch64-unknown-none-softfloat, linker.ld",
       "detail": "Code generation, static linking, section placement (.text.vectors at a 2 KiB-aligned address), and the soft-float target's absence of FP/SIMD state are trusted for this claim."
+    },
+    {
+      "id": "TOOL-RUST-LLVM-X86",
+      "scope": "rustc 1.100.1, rust-lld, x86_64-unknown-none, kernel/linker-x86_64.ld",
+      "detail": "Code generation, static linking, program-header and section placement, the single 2 MiB supervisor identity page the transition requires, and the instruction stream's absence of floating-point and SIMD state are trusted for this claim. The probe disassembles the pinned image with the matching LLVM tools; that is evidence about this build, not proof of lowering."
     }
   ]
 }

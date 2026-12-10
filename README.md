@@ -23,6 +23,18 @@ panic-probe image to check `¡AY KERUBA!`. See the [boot contract](docs/boot-con
 for the supported platform and assumptions. This is a single-core serial boot,
 not a milestone for memory isolation, Linux compatibility, or verified boot.
 
+Run `python3 scripts/x86_smoke.py` for the parallel x86-64 slice: `qemu-system-x86_64`
+boots a PVH-loaded image on `pc-q35-10.0`, prints the same hello line on COM1 and
+stops through the `isa-debug-exit` test device, plus a separate panic probe. The
+x86-64 target is an opt-in, not part of the default toolchain pin, so add it once:
+
+```sh
+rustup target add x86_64-unknown-none
+```
+
+See the [x86-64 boot contract](docs/x86-boot-contract.md); no interrupt, MMU-policy,
+SMP or userspace behavior is included.
+
 Run `python3 scripts/entry_smoke.py` for the separate M2 entry probe: a planned
 EL1 exception returns, a GICv3 timer IRQ is acknowledged and torn down, and two
 unexpected privileged traps stop the guest. See the [entry contract](docs/m2-entry-contract.md).

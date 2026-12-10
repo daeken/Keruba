@@ -1,14 +1,31 @@
 [package]
 name = "kernel"
-description = "Keruba M1 composition crate: bare-metal AArch64 kernel image for QEMU virt"
+description = "Keruba composition crate: AArch64 M1 image and the x86-64 boot-probe bin"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 build = "build.rs"
 
-[dependencies]
+# Platform layers are selected by target architecture and nothing else: the
+# AArch64 image depends on `arch-aarch64`, the x86-64 boot-probe bin on
+# `arch-x86_64`, and neither can be composed with the other's hardware code. A
+# cross-architecture build of the wrong bin therefore fails to link instead of
+# quietly mixing platform assumptions.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
 arch-aarch64 = { path = "../crates/arch-aarch64" }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+arch-x86_64 = { path = "../crates/arch-x86_64" }
+
+# The x86-64 serial boot probe is a separate bin with its own linker script,
+# selected by target architecture in `build.rs`. It is gated on a feature so a
+# normal `cargo build -p kernel` (the M1 image) never tries to build it, and it
+# is not part of any milestone image.
+[[bin]]
+name = "x86-boot"
+path = "src/x86_boot/main.rs"
+required-features = ["x86-boot"]
 
 [features]
 default = []
@@ -24,3 +41,6 @@ entry-fault-probe = ["entry-probe"]
 # Adds an `svc #0` from a second, unauthenticated site, which the handler must
 # fail-stop instead of returning.
 entry-wrong-site-probe = ["entry-probe"]
+# Enables the x86-64 serial boot-probe bin (`scripts/x86_smoke.py`). Not part of
+# any AArch64 image; the bin only builds for the x86_64-unknown-none target.
+x86-boot = []

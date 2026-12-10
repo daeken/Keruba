@@ -1,0 +1,724 @@
+#!/usr/bin/env python3
+"""Keruba x86-64 serial boot-probe smoke test.
+
+Boots the probe image on the pinned QEMU machine, then - after QEMU has stopped -
+reads the serial log once and requires the scenario's exact records, in order, as
+complete lines, plus the scenario's own QEMU exit status.
+
+What this proves and what it does not
+-------------------------------------
+It proves that, on this machine and CPU under TCG, the documented PVH handoff
+reaches the composition entry point, the entry state matches the contract, and
+exactly `Hello from Keruba` - followed, in the probe build, by exactly the panic
+banner - is written to COM1 as complete lines before the guest stops QEMU through
+`isa-debug-exit`.
+It proves nothing about userspace, scheduling, interrupts, memory protection,
+SMP, Linux compatibility or verification: the probe has none of those.
+
+Exit codes
+----------
+  0  every scenario produced its exact records and exit status
+  1  a scenario failed (wrong/missing/partial record, wrong exit status, build
+     failure, bad image, wrong-build evidence, QEMU refusing to launch) or a
+     default-target workspace build broke
+  2  a scenario did not stop QEMU within `--timeout`
+  3  the environment is unusable (no QEMU, this QEMU does not list the pinned
+     machine type or the `isa-debug-exit` device, or the pinned Rust toolchain
+     has no `x86_64-unknown-none` target)
+  4  this script was called wrongly
+
+Build isolation
+---------------
+Each scenario has its own Cargo target directory and its own probe marker, and
+every invocation writes its logs into a fresh run directory, so a probe build can
+never be accepted as normal-boot evidence or vice versa and an earlier run's log
+can never be read as this run's evidence. The scenario target directory is set
+explicitly on every build, so a `CARGO_TARGET_DIR` inherited from the caller
+cannot move the artifact away from the path this script verifies. The script
+creates nothing at that inherited path and deletes nothing anywhere; the way to
+check the override is to run it with an unrelated value, for example
+`CARGO_TARGET_DIR=/tmp/x86-unrelated python3 scripts/x86_smoke.py`, which must
+pass and leave `/tmp/x86-unrelated` untouched.
+
+The script also builds the AArch64 workspace, with and without
+`--all-features`, in its own target directory: the x86 slice adds a workspace
+member and a `kernel` bin, and both must keep building for the M1 target on
+machines that never run the x86 probe.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import math
+import os
+import re
+import shlex
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# --- Pinned boot contract (must match docs/x86-boot-contract.md) -------------
+# The M1 image triple. `.cargo/config.toml` already makes it the default build
+# target; the workspace regression check names it explicitly so an inherited
+# `CARGO_BUILD_TARGET` cannot move that build to another architecture.
+AARCH64_TRIPLE = "aarch64-unknown-none-softfloat"
+TARGET_TRIPLE = "x86_64-unknown-none"
+# Where a Cargo target directory keeps the `x86-boot` bin on this triple.
+BUILD_TRIPLE_DIR = os.path.join(TARGET_TRIPLE, "release", "x86-boot")
+# A `panic-probe` image contains this string in .rodata; a normal image must not.
+PANIC_PROBE_MARKER = b"x86-64 boot panic-path probe"
+# `pc-q35-10.0` is a *versioned* machine type: later QEMU releases keep
+# implementing it exactly as QEMU 10.0 did, so newer emulators cannot drift the
+# probe's assumptions (RAM below 4 GiB, ISA COM1 at 0x3f8, A20, the PVH option
+# ROM, where `isa-debug-exit` lives) underneath it.
+# `qemu64-v1` is the *versioned* name of the CPU model. Plain `qemu64` is an
+# alias that each machine type may remap to a different model version, which
+# would leave the CPU model to the machine type instead of to the contract. On
+# `pc-q35-10.0` with QEMU 11.1.4 both names expand to the same model (QMP
+# `query-cpu-model-expansion`, `type: full`: 525 properties, no difference).
+MACHINE = "pc-q35-10.0"
+CPU = "qemu64-v1"
+SMP = "1"
+RAM_MIB = "128"
+# One vCPU on one TCG thread: the probe has no synchronization primitive and
+# makes no claim about multi-threaded TCG, so the threading mode is pinned
+# explicitly rather than inherited as a default.
+ACCEL = "tcg,thread=single"
+EXIT_DEVICE = "isa-debug-exit,iobase=0x501,iosize=0x4"
+
+# Static image layout: linked at 1 MiB, and the boot stub identity maps exactly
+# the first 2 MiB (one 2 MiB page), which contains the image and the stack. COM1
+# is port I/O in a separate address space and is not mapped.
+IMAGE_BASE = 0x0010_0000
+IMAGE_END_LIMIT = 0x0020_0000
+
+# `isa-debug-exit` exits with `(byte << 1) | 1`.
+EXIT_CODE_NORMAL = 0x10
+EXIT_CODE_PANIC = 0x11
+STATUS_NORMAL = (EXIT_CODE_NORMAL << 1) | 1  # 33
+STATUS_PANIC = (EXIT_CODE_PANIC << 1) | 1  # 35
+
+HELLO = "Hello from Keruba"
+PANIC_FIRST_LINE = "\u00a1AY KERUBA! kernel panic: x86-64 boot panic-path probe"
+
+EXIT_OK, EXIT_FAIL, EXIT_TIMEOUT, EXIT_ENV = 0, 1, 2, 3
+EXIT_USAGE = 4
+
+# Each scenario builds into its own directory. It is set explicitly on every
+# build, so the image path this script verifies is always the path this build
+# wrote, whatever `CARGO_TARGET_DIR` the caller may have exported, and one
+# scenario can never overwrite - or be credited with - the other's image.
+BANNER_TARGET_DIR = os.path.join(REPO, "target", "x86-banner")
+PANIC_TARGET_DIR = os.path.join(REPO, "target", "x86-panic-probe")
+# Isolated directory for the AArch64 workspace regression builds.
+WORKSPACE_CHECK_DIR = os.path.join(REPO, "target", "x86-workspace-check")
+
+ELFS = struct.Struct("<16sHHIQQQIHHHHHH")  # ELF64 header
+ELF64_PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
+ET_EXEC, EM_X86_64 = 2, 62
+PT_LOAD, PT_DYNAMIC, PT_INTERP, PT_NOTE = 1, 2, 3, 4
+PVH_NOTE_NAME = b"Xen\x00"
+PVH_NOTE_TYPE = 18  # XEN_ELFNOTE_PHYS32_ENTRY
+
+# The boot stub never initialises floating-point or SIMD state (CR4.OSFXSR is
+# 0 and the target is soft-float), so the image must not contain a single FPU or
+# vector instruction - a compiler-emitted SSE `memset` would silently make the
+# probe depend on state it does not set up. This mirrors the pinned-LLVM codegen
+# check `scripts/entry_smoke.py` performs for AArch64 exclusives.
+FP_SIMD_RE = re.compile(
+    r"\b(?:xmm|ymm|zmm)\d|\bst\(\d\)|"
+    r"\b(?:fld|fst|fstp|fild|fist|fistp|fadd|fsub|fmul|fdiv|fsqrt|fabs|fchs|"
+    r"fcom|fucom|fxch|fnstcw|fldcw|fxsave|fxrstor|movaps|movups|movapd|movupd|"
+    r"movdqa|movdqu|addps|subps|mulps|divps|xorps|pxor|lddqu)\b")
+
+
+class Parser(argparse.ArgumentParser):
+    """A usage error must not be reported as the timeout exit code (2)."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
+
+
+class Scenario:
+    """One boot configuration and its exact expected evidence."""
+
+    def __init__(self, name, target_dir, features, expected, status, expect_probe=False):
+        self.name = name
+        self.target_dir = target_dir
+        self.features = tuple(features)
+        # Ordered: the evidence must appear in this order in the serial log.
+        self.expected = tuple(expected)
+        self.status = status
+        self.expect_probe = expect_probe
+
+    def elf_path(self):
+        return os.path.join(self.target_dir, BUILD_TRIPLE_DIR)
+
+
+SCENARIOS = (
+    Scenario("banner", BANNER_TARGET_DIR, (), (HELLO,), STATUS_NORMAL),
+    Scenario(
+        "panic",
+        PANIC_TARGET_DIR,
+        ("panic-probe",),
+        # The hello line must precede the banner: a guest that panicked before
+        # printing it has not demonstrated the boot this scenario is for.
+        (HELLO, PANIC_FIRST_LINE),
+        STATUS_PANIC,
+        expect_probe=True,
+    ),
+)
+
+
+def env_problem(message):
+    print(f"x86_smoke: environment problem: {message}", file=sys.stderr)
+    return EXIT_ENV
+
+
+def find_qemu(explicit):
+    candidate = explicit or os.environ.get("QEMU") or "qemu-system-x86_64"
+    found = shutil.which(candidate)
+    if not found:
+        raise SystemExit(env_problem(
+            f"QEMU executable not found ({candidate!r}); install QEMU or pass --qemu PATH"))
+    return found
+
+
+def qemu_argv(qemu, elf, serial, interactive=False):
+    argv = [
+        qemu,
+        "-M", MACHINE,
+        "-accel", ACCEL,
+        "-cpu", CPU,
+        "-smp", SMP,
+        "-m", RAM_MIB,
+        "-kernel", elf,
+        "-display", "none",
+        "-no-reboot",
+        "-device", EXIT_DEVICE,
+    ]
+    if interactive:
+        # Ctrl-A X quits the guest from the multiplexed monitor.
+        argv += ["-serial", "mon:stdio"]
+    else:
+        argv += ["-monitor", "none", "-serial", serial]
+    return argv
+
+
+def read_bytes(path):
+    """The log file's current contents, or nothing if it does not exist yet."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except FileNotFoundError:
+        return b""
+
+
+def decode_lines(data):
+    """Every line in a log snapshot, including an unterminated final fragment."""
+    return data.decode("utf-8", "replace").split("\n")
+
+
+def complete_records(data):
+    """The newline-terminated records in a log snapshot.
+
+    A trailing fragment is not a record: the guest may still be extending it, so
+    matching it would accept evidence the guest has not finished producing.
+    """
+    end = data.rfind(b"\n")
+    if end < 0:
+        return []
+    return data[:end + 1].decode("utf-8", "replace").split("\n")[:-1]
+
+
+def ends_with_record(data):
+    """Is the snapshot non-empty and newline-terminated (no half-written tail)?"""
+    return data.endswith(b"\n")
+
+
+def in_order(lines, expected):
+    """Are all of `expected` present in `lines`, in that order?"""
+    remaining = iter(lines)
+    return all(any(line == want for line in remaining) for want in expected)
+
+
+def wait_for_exit(process, timeout_s):
+    """Wait for QEMU to stop, without reading the serial log.
+
+    Returns `("exited", code)` or `("timeout", None)`. Nothing is read from the
+    log while the guest runs, so the only snapshot taken later describes the
+    finished run rather than a moment mid-boot.
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        exit_code = process.poll()
+        if exit_code is not None:
+            return "exited", exit_code
+        if time.monotonic() >= deadline:
+            return "timeout", None
+        # Never sleep past the deadline: a short --timeout must mean what it says.
+        time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
+
+
+def judge(scenario, kind, exit_code, data):
+    """The verdict for one finished (or killed) run, from one log snapshot.
+
+    A pass needs all three: QEMU stopped with the scenario's own status, the
+    expected records are present in order, and the log ends on a record boundary
+    - a half-written last line is not evidence the guest finished saying it.
+    """
+    if kind == "timeout":
+        return "timeout"
+    if exit_code != scenario.status:
+        return f"exited ({exit_code})"
+    if not in_order(complete_records(data), scenario.expected):
+        return f"exited ({exit_code}), missing expected records"
+    if not ends_with_record(data):
+        return f"exited ({exit_code}), log ends mid-record"
+    return "ok"
+
+
+def terminate(process):
+    """Make sure QEMU and anything it spawned is gone."""
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=5)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        print("x86_smoke: warning: QEMU survived SIGKILL", file=sys.stderr)
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def parse_notes(image, offset, size):
+    """Yield (name, type, desc) for each ELF note in a PT_NOTE segment.
+
+    The segment must be exactly a whole number of notes: a note header, its
+    payload *including 4-byte padding*, or a trailing partial header that runs
+    past the segment is an error. A malformed image is reported, not searched for
+    foreign bytes, and trailing slack is not silently skipped.
+    """
+    end = offset + size
+    while offset < end:
+        if offset + 12 > end:
+            raise ValueError(
+                f"{end - offset} trailing bytes at {offset:#x} are too short for "
+                f"an ELF note header (segment ends at {end:#x})")
+        namesz, descsz, note_type = struct.unpack_from("<III", image, offset)
+        offset += 12
+        # Bound by the *padded* sizes: the payload advance below includes the
+        # padding, so a note whose padding alone crosses the end is malformed.
+        after = offset + ((namesz + 3) & ~3) + ((descsz + 3) & ~3)
+        if after > end:
+            raise ValueError(
+                f"note at {offset - 12:#x} (namesz {namesz}, descsz {descsz}, "
+                f"padded to {after - offset:#x}) runs past the end of its "
+                f"PT_NOTE segment at {end:#x}")
+        name = image[offset:offset + namesz]
+        offset += (namesz + 3) & ~3
+        desc = image[offset:offset + descsz]
+        offset += (descsz + 3) & ~3
+        yield name, note_type, desc
+
+
+def verify_elf(path):
+    """Check the static layout and PVH boot note the contract promises."""
+    errors = []
+    with open(path, "rb") as handle:
+        image = handle.read()
+    if len(image) < ELFS.size:
+        return [f"{path}: {len(image)} bytes, too short for an ELF64 header"]
+    if image[:4] != b"\x7fELF":
+        return [f"{path}: not an ELF file"]
+    if image[4] != 2:
+        return [f"{path}: ELF class {image[4]}, expected ELFCLASS64"]
+    header = ELFS.unpack_from(image, 0)
+    # `ELFS` includes the 16-byte e_ident, so indices are one higher than the
+    # e_ident-less decoder in `scripts/smoke.py`.
+    e_type, e_machine, e_entry = header[1], header[2], header[4]
+    e_phoff, e_phentsize, e_phnum = header[5], header[9], header[10]
+    if e_type != ET_EXEC:
+        errors.append(f"e_type is {e_type}, expected ET_EXEC ({ET_EXEC})")
+    if e_machine != EM_X86_64:
+        errors.append(f"e_machine is {e_machine}, expected EM_X86_64 ({EM_X86_64})")
+    if e_entry != IMAGE_BASE:
+        errors.append(f"entry point is {e_entry:#x}, expected {IMAGE_BASE:#x}")
+    # The program header table is decoded field by field, so a table or segment
+    # that runs past the file would otherwise be read from unrelated bytes.
+    if e_phentsize != ELF64_PROGRAM_HEADER.size:
+        # The table cannot be decoded with a different stride, so stop here
+        # rather than unpacking at wrong offsets.
+        return errors + [f"e_phentsize is {e_phentsize}, expected "
+                         f"{ELF64_PROGRAM_HEADER.size}"]
+    if e_phnum == 0:
+        errors.append("image has no program headers")
+    elif e_phoff + e_phnum * e_phentsize > len(image):
+        errors.append(f"program header table [{e_phoff:#x}, "
+                      f"{e_phoff + e_phnum * e_phentsize:#x}) runs past the end "
+                      f"of the {len(image)}-byte file")
+        return errors
+    loads, notes = [], []
+    for index in range(e_phnum):
+        fields = ELF64_PROGRAM_HEADER.unpack_from(image, e_phoff + index * e_phentsize)
+        p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz = (
+            fields[0], fields[1], fields[2], fields[3], fields[4], fields[5],
+            fields[6])
+        if p_offset + p_filesz > len(image):
+            errors.append(f"segment {index} file range [{p_offset:#x}, "
+                          f"{p_offset + p_filesz:#x}) runs past the end of the "
+                          f"{len(image)}-byte file")
+            continue
+        if p_type == PT_INTERP:
+            errors.append("image has a PT_INTERP program header (dynamic loader)")
+        if p_type == PT_DYNAMIC:
+            errors.append("image has a PT_DYNAMIC program header (dynamic linking)")
+        if p_type == PT_LOAD:
+            # The boot stub identity maps physical memory, so a load segment's
+            # link address must be its load address: a difference would put code
+            # somewhere other than where the ELF entry point says it is.
+            if p_paddr != p_vaddr:
+                errors.append(f"PT_LOAD at {p_vaddr:#x} has p_paddr {p_paddr:#x}; "
+                              "the identity-mapped boot stub needs them equal")
+            loads.append((p_vaddr, p_memsz, p_flags))
+        if p_type == PT_NOTE:
+            try:
+                notes.extend(parse_notes(image, p_offset, p_filesz))
+            except ValueError as error:
+                errors.append(f"malformed PT_NOTE segment: {error}")
+    if not loads:
+        errors.append("image has no PT_LOAD segments")
+    else:
+        first = min(vaddr for vaddr, _memsz, _flags in loads)
+        if first != IMAGE_BASE:
+            errors.append(f"first PT_LOAD is {first:#x}, expected {IMAGE_BASE:#x}")
+        executable_at_entry = any(
+            vaddr <= e_entry < vaddr + memsz and flags & 1
+            for vaddr, memsz, flags in loads)
+        if not executable_at_entry:
+            errors.append(f"no executable PT_LOAD contains the entry point {e_entry:#x}")
+        for vaddr, memsz, _flags in loads:
+            if vaddr < IMAGE_BASE or vaddr + memsz > IMAGE_END_LIMIT:
+                errors.append(
+                    f"PT_LOAD {vaddr:#x}+{memsz:#x} leaves the single mapped "
+                    f"2 MiB page [{IMAGE_BASE:#x}, {IMAGE_END_LIMIT:#x})")
+    pvh = [desc for name, note_type, desc in notes
+           if name == PVH_NOTE_NAME and note_type == PVH_NOTE_TYPE]
+    if not pvh:
+        errors.append("image has no PVH note (Xen, type 18); QEMU -kernel would refuse it")
+    else:
+        for desc in pvh:
+            if len(desc) != 4:
+                errors.append(f"PVH note descriptor is {len(desc)} bytes, expected 4")
+                continue
+            phys32_entry = struct.unpack("<I", desc)[0]
+            if phys32_entry != e_entry:
+                errors.append(
+                    f"PVH 32-bit entry is {phys32_entry:#x}, expected e_entry {e_entry:#x}")
+    return errors
+
+
+def verify_probe_marker(path, expect_probe):
+    """A probe image must advertise the probe; a normal image must not."""
+    with open(path, "rb") as handle:
+        image = handle.read()
+    present = PANIC_PROBE_MARKER in image
+    if expect_probe and not present:
+        return [f"{path}: lacks {PANIC_PROBE_MARKER!r}, so it is not a probe image"]
+    if not expect_probe and present:
+        return [f"{path}: contains {PANIC_PROBE_MARKER!r}, so it is a probe image "
+                "and cannot serve as normal-boot evidence"]
+    return []
+
+
+def fp_simd_instructions(elf):
+    """Return any floating-point or SIMD instruction lines in the image.
+
+    Uses the compiler's pinned LLVM disassembler, like the AArch64 entry smoke.
+    """
+    libdir = subprocess.check_output(["rustc", "--print", "target-libdir"],
+                                     cwd=REPO, text=True).strip()
+    tool = os.path.join(os.path.dirname(libdir), "bin", "llvm-objdump")
+    disassembly = subprocess.check_output([tool, "-d", elf], cwd=REPO, text=True)
+    return [line.strip() for line in disassembly.splitlines() if FP_SIMD_RE.search(line)]
+
+
+def build(scenario, no_build):
+    """Build the image for one scenario; return its path or None on failure.
+
+    `CARGO_TARGET_DIR` is set to the scenario's own directory unconditionally, so
+    the image this script then verifies is always the image this build wrote, no
+    matter what the caller exported.
+    """
+    elf = scenario.elf_path()
+    if no_build:
+        return elf
+    features = ["x86-boot", *scenario.features]
+    argv = [
+        "cargo", "build", "--release", "--locked", "--offline",
+        "--target", TARGET_TRIPLE, "-p", "kernel", "--bin", "x86-boot",
+        "--features", ",".join(features),
+    ]
+    env = dict(os.environ)
+    # Isolated build directory, never conditional: the probe image must not
+    # replace the normal one at `target/<triple>/release/x86-boot`, and an
+    # inherited CARGO_TARGET_DIR must not decide where the image lands either.
+    env["CARGO_TARGET_DIR"] = scenario.target_dir
+    print(f"  $ {' '.join(shlex.quote(a) for a in argv)}")
+    completed = subprocess.run(argv, cwd=REPO, env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True)
+    if completed.returncode != 0:
+        print(completed.stdout)
+        print(f"x86_smoke: build failed for scenario {scenario.name!r}", file=sys.stderr)
+        return None
+    return elf
+
+
+def report(scenario, status, data, log_path, elf, qemu_stderr=b""):
+    print(f"  serial log: {log_path}")
+    print(f"  image sha256: {sha256(elf)}")
+    print(f"  expected: lines={list(scenario.expected)} qemu_exit_status={scenario.status}")
+    print(f"  serial lines: {decode_lines(data)!r}")
+    if status != "ok" and qemu_stderr.strip():
+        # A launch refusal (bad accelerator, CPU model or option) shows up here
+        # and nowhere else, so report QEMU's own words instead of guessing.
+        print(f"  qemu stderr: {qemu_stderr.decode('utf-8', 'replace').strip()}",
+              file=sys.stderr)
+    if status == "ok":
+        print(f"  scenario {scenario.name}: OK (exact records in order, clean exit)")
+    elif status == "timeout":
+        print(f"  scenario {scenario.name}: TIMEOUT", file=sys.stderr)
+    else:
+        print(f"  scenario {scenario.name}: FAILED ({status})", file=sys.stderr)
+
+
+def check_workspace_build():
+    """Do the default-target workspace builds still succeed with the x86 slice?
+
+    The slice adds a workspace member and a `kernel` bin, neither of which any
+    AArch64 check builds, so it can break the M1 workspace build without the
+    QEMU runs saying anything. Returns the failing command lines.
+    """
+    env = dict(os.environ, CARGO_TARGET_DIR=WORKSPACE_CHECK_DIR)
+    failures = []
+    for extra in ([], ["--all-features"]):
+        argv = ["cargo", "build", "--workspace", "--target", AARCH64_TRIPLE,
+                *extra, "--locked", "--offline"]
+        print(f"  $ {' '.join(shlex.quote(a) for a in argv)}")
+        completed = subprocess.run(argv, cwd=REPO, env=env, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True)
+        if completed.returncode != 0:
+            print(completed.stdout)
+            failures.append(" ".join(argv))
+    return failures
+
+
+def run_scenario(scenario, qemu, args, run_dir):
+    elf = build(scenario, args.no_build)
+    if elf is None:
+        return EXIT_FAIL
+    if not os.path.exists(elf):
+        print(f"x86_smoke: missing image {elf}", file=sys.stderr)
+        return EXIT_FAIL
+    errors = verify_elf(elf) + verify_probe_marker(elf, scenario.expect_probe)
+    if errors:
+        for error in errors:
+            print(f"x86_smoke: image check: {error}", file=sys.stderr)
+        return EXIT_FAIL
+
+    try:
+        fp_simd = fp_simd_instructions(elf)
+    except (OSError, subprocess.CalledProcessError) as error:
+        return env_problem(f"cannot disassemble using pinned llvm-tools: {error}")
+    if fp_simd:
+        for line in fp_simd[:8]:
+            print(f"x86_smoke: codegen check: {line}", file=sys.stderr)
+        print("x86_smoke: codegen check: image contains floating-point/SIMD "
+              "instructions, but the probe never initialises that state",
+              file=sys.stderr)
+        return EXIT_FAIL
+    print("  codegen: no floating-point/SIMD instructions in the image")
+
+    log_path = os.path.join(run_dir, f"{scenario.name}.serial.log")
+    err_path = os.path.join(run_dir, f"{scenario.name}.qemu.stderr")
+    open(log_path, "wb").close()
+
+    argv = qemu_argv(qemu, elf, f"file:{log_path}")
+    print(f"  $ {' '.join(shlex.quote(a) for a in argv)}  (timeout {args.timeout}s)")
+    with open(err_path, "wb") as stderr_file:
+        try:
+            process = subprocess.Popen(argv, cwd=REPO, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL,
+                                       stderr=stderr_file, start_new_session=True)
+        except OSError as error:
+            return env_problem(f"cannot start QEMU: {error}")
+        try:
+            kind, exit_code = wait_for_exit(process, args.timeout)
+        finally:
+            terminate(process)
+
+    # One read, after QEMU has stopped (or been killed): the guest has written
+    # everything it ever will, so a read/poll race cannot lose its last line, and
+    # the verdict and the reported lines come from the same bytes.
+    data = read_bytes(log_path)
+    status = judge(scenario, kind, exit_code, data)
+    report(scenario, status, data, log_path, elf, read_bytes(err_path))
+    if status == "ok":
+        return EXIT_OK
+    if status == "timeout":
+        return EXIT_TIMEOUT
+    return EXIT_FAIL
+
+
+def run_interactive(qemu, args):
+    elf = build(SCENARIOS[0], args.no_build)
+    if elf is None:
+        return EXIT_FAIL
+    argv = qemu_argv(qemu, elf, serial=None, interactive=True)
+    print(f"$ {' '.join(shlex.quote(a) for a in argv)}")
+    print("(QEMU: Ctrl-A then X to quit)")
+    return subprocess.call(argv, cwd=REPO)
+
+
+def machine_available(qemu):
+    """Does this QEMU implement the pinned (versioned) machine type?"""
+    listed = subprocess.run([qemu, "-M", "help"], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True,
+                            check=False).stdout
+    return any(line.split()[:1] == [MACHINE] for line in listed.splitlines() if line.strip())
+
+
+def exit_device_available(qemu):
+    """Does this QEMU provide the `isa-debug-exit` test device?"""
+    listed = subprocess.run([qemu, "-device", "help"], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True,
+                            check=False).stdout
+    return "isa-debug-exit" in listed
+
+
+def target_installed():
+    """Is the pinned `x86_64-unknown-none` target available to this rustc?
+
+    That target is deliberately *not* in the repository's `rust-toolchain.toml`
+    target list, so a fresh AArch64 checkout does not download it for a slice it
+    never builds. Checking here turns a missing target into an actionable
+    environment problem instead of a "can't find crate for `core`" build error.
+    """
+    sysroot = subprocess.run(["rustc", "--print", "sysroot"], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, check=False).stdout.strip()
+    if sysroot and os.path.isdir(os.path.join(sysroot, "lib", "rustlib", TARGET_TRIPLE)):
+        return None
+    return (f"the Rust toolchain has no {TARGET_TRIPLE} target; add it explicitly "
+            f"with `rustup target add {TARGET_TRIPLE}` (in this repository that "
+            "applies to the pinned 1.100.1 toolchain; see "
+            "docs/x86-boot-contract.md section 9)")
+
+
+def main(argv):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    parser = Parser(description=__doc__.splitlines()[0])
+    parser.add_argument("--qemu", help="QEMU executable (default: PATH or $QEMU)")
+    parser.add_argument("--timeout", type=float, default=20.0,
+                        help="seconds to wait for the expected line and exit (default 20)")
+    parser.add_argument("--no-build", action="store_true",
+                        help="reuse the existing image instead of building")
+    parser.add_argument("--log-dir", default=os.path.join("target", "x86-smoke"),
+                        help="where serial logs are written (default target/x86-smoke)")
+    parser.add_argument("--scenario", action="append",
+                        choices=[scenario.name for scenario in SCENARIOS],
+                        help="run only this scenario (repeatable)")
+    parser.add_argument("--run", action="store_true",
+                        help="interactive boot: serial on stdio, no timeout")
+    args = parser.parse_args(argv)
+    # NaN or infinity would make the deadline comparison never expire.
+    if not math.isfinite(args.timeout):
+        parser.error("--timeout must be a finite number of seconds")
+    if args.timeout <= 0 and not args.run:
+        parser.error("--timeout must be positive")
+    if not os.path.isabs(args.log_dir):
+        args.log_dir = os.path.join(REPO, args.log_dir)
+    selected = [s for s in SCENARIOS if not args.scenario or s.name in args.scenario]
+
+    qemu = find_qemu(args.qemu)
+    if not machine_available(qemu):
+        raise SystemExit(env_problem(
+            f"this QEMU does not implement the pinned machine type \"{MACHINE}\""))
+    if not exit_device_available(qemu):
+        raise SystemExit(env_problem(
+            "this QEMU does not provide the isa-debug-exit device the probe "
+            "uses to stop the machine"))
+    missing_target = target_installed()
+    if missing_target is not None:
+        raise SystemExit(env_problem(missing_target))
+    version = subprocess.run([qemu, "--version"], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True,
+                             check=False).stdout.splitlines()
+    print(f"qemu: {qemu}")
+    print(f"      {version[0] if version else 'unknown version'}")
+    rustc = subprocess.run(["rustc", "--version"], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, check=False).stdout
+    rustc_lines = [line for line in rustc.splitlines() if line.strip()]
+    print(f"rustc: {rustc_lines[-1] if rustc_lines else 'not found'}")
+    print(f"machine: -M {MACHINE} -accel {ACCEL} -cpu {CPU} -smp {SMP} -m {RAM_MIB}")
+
+    if args.run:
+        return run_interactive(qemu, args)
+
+    failures = check_workspace_build()
+    if failures:
+        print("x86_smoke: the x86-64 slice broke the default-target "
+              f"({AARCH64_TRIPLE}) workspace build:", file=sys.stderr)
+        for command in failures:
+            print(f"  {command}", file=sys.stderr)
+        return EXIT_FAIL
+    print(f"workspace: {AARCH64_TRIPLE} builds OK "
+          "(--workspace and --workspace --all-features)")
+
+    os.makedirs(args.log_dir, exist_ok=True)
+    run_dir = tempfile.mkdtemp(prefix="run-", dir=args.log_dir)
+    print(f"run directory: {run_dir}")
+
+    exit_code = EXIT_OK
+    for scenario in selected:
+        print(f"scenario: {scenario.name}")
+        # worst case wins: timeout (2) > failure (1) > ok (0)
+        exit_code = max(exit_code, run_scenario(scenario, qemu, args, run_dir))
+    if exit_code == EXIT_OK:
+        print("x86_smoke: PASS")
+    elif exit_code == EXIT_TIMEOUT:
+        print("x86_smoke: FAIL (timeout)")
+    else:
+        print("x86_smoke: FAIL")
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

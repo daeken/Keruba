@@ -1,0 +1,10 @@
+[package]
+name = "arch-x86_64"
+description = "x86-64 (long mode, ring 0) platform layer for the Keruba serial boot probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "arch_x86_64"

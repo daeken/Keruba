@@ -7,7 +7,7 @@
 # here.
 [workspace]
 resolver = "3"
-members = ["crates/arch-aarch64", "kernel"]
+members = ["crates/arch-aarch64", "crates/arch-x86_64", "kernel"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,7 +16,8 @@ license = "MIT"
 rust-version = "1.100"
 
 # No unwinder, no unwinding tables, no `eh_personality`: panics abort, and the
-# panic path is the banner in `kernel/src/main.rs`.
+# panic path is the banner in `kernel/src/main.rs` (AArch64) or
+# `kernel/src/x86_boot/main.rs` (x86-64 boot probe).
 [profile.dev]
 panic = "abort"
 codegen-units = 1
