@@ -44,8 +44,10 @@ root, holder incarnation and exact grant selector, so scope checks don't need to
 consult a foreign table. A file selector includes slot and generation. Check the
 record's binding to that token, live object and source directory grant, then its
 rights. Copying a token creates no new grant. `want` is a nonempty subset of
-`{Read, Write}`; issue exactly `want + RevokeSelf`, all within the directory's
-ceiling. Allocate the lowest free non-retired slot of that root.
+`{Read, Write}`. Compute `issued = want ∪ {RevokeSelf}` and require
+`issued ⊆ ceiling` before consulting the binding or grant pool. For example,
+`want = {Read}` with `ceiling = {Read}` returns `Denied` with no state change.
+Allocate the lowest free non-retired slot of that root.
 
 `want` limits the newly issued grant, not the file: there is no file ACL. A
 `Lookup` holder with `Write` in its ceiling can acquire `Write` for any bound

@@ -50,6 +50,7 @@ struct FileId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DirId {
     PrimaryA,
+    PrimaryAWithoutRevoke,
     PrimaryB,
     PeerB,
 }
@@ -64,7 +65,7 @@ impl DirId {
     // Immutable fixture manifest. IDs are never reassigned during an instance.
     fn scope(self, instance: u64) -> Scope {
         let (root, holder) = match self {
-            Self::PrimaryA => (Root::A, Principal::Primary),
+            Self::PrimaryA | Self::PrimaryAWithoutRevoke => (Root::A, Principal::Primary),
             Self::PrimaryB => (Root::B, Principal::Primary),
             Self::PeerB => (Root::B, Principal::Peer),
         };
@@ -77,18 +78,18 @@ impl DirId {
 
     fn allows(self, op: Open) -> bool {
         match self {
-            Self::PrimaryA => true,
+            Self::PrimaryA | Self::PrimaryAWithoutRevoke => true,
             Self::PrimaryB => matches!(op, Open::Create),
             Self::PeerB => matches!(op, Open::Lookup),
         }
     }
 
     fn ceiling(self) -> u8 {
-        REVOKE_SELF
-            | match self {
-                Self::PrimaryB => READ,
-                Self::PrimaryA | Self::PeerB => IO,
-            }
+        match self {
+            Self::PrimaryAWithoutRevoke => READ, // Negative fixture: cannot issue a file grant.
+            Self::PrimaryB => READ | REVOKE_SELF,
+            Self::PrimaryA | Self::PeerB => IO | REVOKE_SELF,
+        }
     }
 }
 
@@ -180,6 +181,7 @@ struct Store {
 
 struct BootGrants {
     primary_a: DirGrant,
+    primary_a_without_revoke: DirGrant,
     primary_b: DirGrant,
     peer_b: DirGrant,
 }
@@ -208,6 +210,7 @@ impl Store {
             },
             BootGrants {
                 primary_a: mint(DirId::PrimaryA),
+                primary_a_without_revoke: mint(DirId::PrimaryAWithoutRevoke),
                 primary_b: mint(DirId::PrimaryB),
                 peer_b: mint(DirId::PeerB),
             },
@@ -286,8 +289,9 @@ impl Entry<'_> {
         if want == 0 || want & !IO != 0 {
             return Err(Error::Invalid);
         }
-        let rights = want | REVOKE_SELF;
-        if rights & !dir.id.ceiling() != 0 {
+        // The ceiling constrains the entire issued grant, not just `want`.
+        let issued = want | REVOKE_SELF;
+        if issued & !dir.id.ceiling() != 0 {
             return Err(Error::Denied);
         }
         let root = &mut self.store.roots[at as usize];
@@ -327,7 +331,7 @@ impl Entry<'_> {
                 scope: dir.scope,
                 object,
                 source: dir.id,
-                rights,
+                rights: issued,
             },
         );
         Ok(FileGrant {

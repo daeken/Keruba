@@ -341,6 +341,37 @@ fn ceiling_is_per_grant_and_create_observes_binding_even_without_lookup() {
 }
 
 #[test]
+fn ceiling_missing_revoke_self_denies_create_and_lookup_without_effect() {
+    let (mut store, boot) = Store::bootstrap().unwrap();
+    let dir = boot.primary_a_without_revoke;
+    assert_eq!(dir.id.ceiling(), READ);
+    let empty = store.roots.clone();
+    assert_eq!(
+        store.enter_primary().create(Root::A, dir, b"f", READ),
+        Err(Error::Denied)
+    );
+    assert_eq!(store.roots, empty);
+
+    // Use a ceiling with RevokeSelf to establish the same name with a free slot.
+    store
+        .enter_primary()
+        .create(Root::A, boot.primary_a, b"f", READ)
+        .unwrap();
+    let before_lookup = store.roots.clone();
+    assert_eq!(
+        store.enter_primary().lookup(Root::A, dir, b"f", READ),
+        Err(Error::Denied)
+    );
+    assert_eq!(store.roots, before_lookup);
+    assert!(
+        store
+            .enter_primary()
+            .lookup(Root::A, boot.primary_a, b"f", READ)
+            .is_ok()
+    );
+}
+
+#[test]
 fn range_overflow_holes_and_over_limit_are_atomic() {
     let (mut store, boot) = Store::bootstrap().unwrap();
     let grant = store
