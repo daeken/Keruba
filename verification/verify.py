@@ -32,9 +32,13 @@ def main():
         ).returncode
         if status:
             return status
-        return subprocess.run(
-            ["bash", "scripts/authority-verify.sh"], cwd=ROOT, env=env, check=False,
-        ).returncode
+        for script in ("scripts/authority-verify.sh", "crates/memory-plan/check.sh"):
+            status = subprocess.run(
+                ["bash", script], cwd=ROOT, env=env, check=False,
+            ).returncode
+            if status:
+                return status
+        return 0
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
         sys.exit(f"cannot use pinned Verus (see docs/verification.md): {error}")
 

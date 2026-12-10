@@ -30,9 +30,12 @@ This checks `checked_byte_end`, an executable helper for checked half-open byte
 range arithmetic. Its contract characterizes success **and** rejection for all
 inputs, and guarantees the exact end on success. It also runs the
 [host authority checks](authority-slice.md), including the internal transition
-proofs, tests over the same source, and external API probes. Both proof targets
-are **unlinked** from the kernel. Neither proves kernel caller authentication,
-physical memory ownership, isolation, or hardware behavior.
+proofs, tests over the same source, and external API probes. The
+[M2b interval planner](../crates/memory-plan/README.md) checks exact acceptance
+and output geometry for a bounded descriptor, using the same source for the
+proof and host tests. These targets are **unlinked** from the kernel. None proves
+kernel caller authentication, physical memory ownership, isolation, or hardware
+behavior.
 
 ## Evidence and trust
 
