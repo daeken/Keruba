@@ -2008,6 +2008,15 @@ spec fn inv(c: &Core) -> bool {
     &&& cut_ledger(c)
 }
 
+/// The published form of `inv`: a caller never holds a `Core`, only a
+/// `Dispatcher`, so the entry-level statement has to be made over the
+/// dispatcher itself. The predicate is closed, so a caller can carry the fact
+/// across the published entries without unfolding the placement, ledger and cut
+/// structure under it.
+pub closed spec fn dispatcher_inv(d: &Dispatcher) -> bool {
+    inv(&d.core)
+}
+
 spec fn ctx_ok(c: &Core, ctx: &AuthCtx) -> bool {
     &&& same_instance(ctx.instance, c.instance)
     &&& ctx.boot_id == c.boot_id
@@ -2863,8 +2872,10 @@ impl Core {
             match r {
                 Ok(_) => activity_ended(final(self), old(self), done.key),
                 Err(e) => unchanged(final(self), old(self)) && e == Error::Stale,
-            }
+            },
+            inv(old(self)) ==> inv(final(self)),
     {
+        broadcast use done_preserves_inv, unchanged_preserves_inv;
         let key = done.key;
         if !same_effect_key_option_exec(self.retained, Some(key)) {
             return Err(Error::Stale);
@@ -2901,11 +2912,15 @@ impl Core {
             match r {
                 Ok(c) => finalize_observed(final(self), old(self), ticket, c),
                 Err(e) => unchanged(final(self), old(self)) && e == Error::Stale,
-            }
+            },
+            inv(old(self)) ==> inv(final(self)),
     {
+        broadcast use finalize_preserves_inv, unchanged_preserves_inv;
         let rec = match self.record {
             Some(r) => r,
-            None => { return Err(Error::Stale); }
+            None => {
+                return Err(Error::Stale);
+            },
         };
         if !is_same_instance(rec.instance, ticket.instance)
             || !same_key_exec(rec.target, ticket.target)
@@ -3188,7 +3203,21 @@ impl Core {
         Ok(h)
     }
 
-    fn dispatch(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>) {
+    fn dispatch(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>)
+        ensures
+            // The reachable-state bridge: whichever request arrives, the step
+            // either refuses before touching the core or commits through a
+            // transition whose frame preserves the inductive invariant, so a
+            // client that can only reach the core through these entries can
+            // never move it out of the invariant.
+            inv(old(self)) ==> inv(final(self)),
+    {
+        // The lifting lemmas are broadcast here and nowhere else: each arm's own
+        // postcondition supplies the frame term that instantiates one, so the
+        // invariant is carried by the transitions rather than by a hand-written
+        // hypothesis.
+        broadcast use install_preserves_inv, exec_install_preserves_inv, attenuate_has_no_service_local,
+            retain_preserves_inv, unchanged_preserves_inv, use_preserves_inv, revoke_preserves_inv;
         if !is_same_instance(ctx.instance, self.instance) {
             return Err(Error::Stale);
         }
@@ -3288,7 +3317,13 @@ impl Dispatcher {
 
     /// The fixed `Root` entry. The request cannot name or select a principal;
     /// this entry constructs the authenticated context from the fixed manifest.
-    pub fn root(&mut self, request: Request) -> (r: Result<Response, Error>) {
+    pub fn root(&mut self, request: Request) -> (r: Result<Response, Error>)
+        ensures
+            // Both public entries pass the reachable-state bridge through, so a
+            // client of the published surface, not just of the private `entry`,
+            // stays inside the invariant.
+            dispatcher_inv(old(self)) ==> dispatcher_inv(final(self)),
+    {
         let ctx = AuthCtx {
             instance: self.core.instance,
             boot_id: self.core.boot_id,
@@ -3300,7 +3335,10 @@ impl Dispatcher {
 
     /// The fixed `Service` entry. No initial service grant exists; the service
     /// can act only through a handle explicitly delegated to it.
-    pub fn service(&mut self, request: Request) -> (r: Result<Response, Error>) {
+    pub fn service(&mut self, request: Request) -> (r: Result<Response, Error>)
+        ensures
+            dispatcher_inv(old(self)) ==> dispatcher_inv(final(self)),
+    {
         let ctx = AuthCtx {
             instance: self.core.instance,
             boot_id: self.core.boot_id,
@@ -3315,7 +3353,27 @@ impl Dispatcher {
     /// of a freshly committed retention: it reads the record that same
     /// serialized step just committed, so the provider never has to stamp a key
     /// from the slot when the activity ends.
-    fn entry(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>) {
+    fn entry(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>)
+        ensures
+            // A committed retention leaves the provider's capture naming exactly
+            // the key the core now retains: the capture reads the record that
+            // same serialized step wrote.
+            match request {
+                Request::Retain { .. } => match r {
+                    Ok(Response::Retained(_)) => same_effect_key_option(
+                        final(self).provider.captured,
+                        final(self).core.retained,
+                    ),
+                    _ => true,
+                },
+                _ => true,
+            },
+            // The composition root passes the reachable-state bridge through:
+            // routing adds only the provider's capture, which never touches the
+            // core, so every request the fixed entries accept preserves the
+            // invariant.
+            inv(&old(self).core) ==> inv(&final(self).core),
+    {
         let retain = match request {
             Request::Retain { .. } => true,
             _ => false,
@@ -3331,9 +3389,31 @@ impl Dispatcher {
     /// end-of-activity evidence. No fixture request routes here, and it takes no
     /// caller-supplied key: the provider only hands back the key it captured at
     /// a retention that committed.
-    fn deliver_done(&mut self) -> (r: Result<(), Error>) {
+    fn deliver_done(&mut self) -> (r: Result<(), Error>)
+        ensures
+            // The wrapper accepts exactly the evidence the core still owns.
+            r.is_ok() == match old(self).provider.captured {
+                Some(k) => same_effect_key_option(old(self).core.retained, Some(k)),
+                None => false,
+            },
+            match r {
+                Ok(_) => exists|dk: EffectKey|
+                    same_effect_key_option(old(self).provider.captured, Some(dk))
+                        && activity_ended(&final(self).core, &old(self).core, dk),
+                Err(_) => unchanged(&final(self).core, &old(self).core),
+            },
+            // The evidence is consumed either way: an end the core refuses is
+            // lost, not replayed.
+            effect_key_is_none(final(self).provider.captured),
+            inv(&old(self).core) ==> inv(&final(self).core),
+    {
         match self.provider.end() {
-            Some(done) => self.core.deliver_done(done),
+            Some(done) => {
+                let r = self.core.deliver_done(done);
+                assert(r.is_ok() == same_effect_key_option(old(self).core.retained, Some(done.key)));
+                assert(effect_key_is_none(self.provider.captured));
+                r
+            }
             None => Err(Error::Stale),
         }
     }
@@ -3341,7 +3421,14 @@ impl Dispatcher {
     /// Private composition entry: finalization against the exact current ticket.
     /// It has no grant-minting, admission or arbitrary-free operation; the stored
     /// affected set is the only thing it can remove.
-    fn finalize(&mut self, ticket: Ticket) -> (r: Result<Completion, Error>) {
+    fn finalize(&mut self, ticket: Ticket) -> (r: Result<Completion, Error>)
+        ensures
+            r.is_ok() == finalize_admissible(&old(self).core, ticket),
+            match r {
+                Ok(c) => finalize_observed(&final(self).core, &old(self).core, ticket, c),
+                Err(e) => unchanged(&final(self).core, &old(self).core) && e == Error::Stale,
+            },
+    {
         self.core.finalize(ticket)
     }
 }
@@ -3357,13 +3444,24 @@ fn boot_with_instance(bits: u64) -> (r: Result<Dispatcher, BootError>)
     ensures
         r.is_ok(),
         match r {
-            Ok(d) => is_booted(&d.core, &fixture_manifest_spec(), InstanceId { bits }),
+            Ok(d) => {
+                &&& is_booted(&d.core, &fixture_manifest_spec(), InstanceId { bits })
+                // The base case of the reachable-state bridge, in the same
+                // published form as the entries: every dispatcher the verified
+                // constructor returns starts inside the invariant.
+                &&& dispatcher_inv(&d)
+            },
             Err(_) => true,
         },
 {
     let instance = InstanceId { bits };
     match boot_core(instance) {
-        Ok(core) => Ok(Dispatcher { core, provider: Provider { captured: None } }),
+        Ok(core) => {
+            assert(inv(&core)) by {
+                inv_at_boot(&core, &fixture_manifest_spec(), instance);
+            }
+            Ok(Dispatcher { core, provider: Provider { captured: None } })
+        }
         Err(e) => Err(e),
     }
 }
@@ -3988,10 +4086,10 @@ proof fn install_ledger_record(old: &Core, new: &Core, idx: int, g: Grant)
 
 /// Installing one live, well-formed child through a live parent preserves the
 /// whole invariant.
-proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
     requires
         inv(old),
-        installs_child(old, new, idx, g),
+        #[trigger] installs_child(old, new, idx, g),
         child_link_ok(old, g),
         !g.fenced,
         same_domain(g.holder, old.manifest.root) || same_domain(g.holder, old.manifest.service),
@@ -4298,13 +4396,76 @@ proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
     }
 }
 
+/// Attenuation installs only into the caller's own domain, and the service
+/// domain's one spare local is permanently `Reserved`, so a caller holding a
+/// grant in the service domain has no local left to install into: local 0 holds
+/// the parent it derived from and local 1 can never hold anything but the
+/// reservation. Only the checked delegation reaches the manifest permit's
+/// service slot, so every attenuation leaves the permit's service clause true.
+/// This is what lets the install lemma take `attenuate`'s own postcondition as
+/// its input without a hand-written service clause.
+broadcast proof fn attenuate_has_no_service_local(
+    c: &Core,
+    ctx: &AuthCtx,
+    parent: Handle,
+    rights: Rights,
+    scope: Scope,
+)
+    requires
+        inv(c),
+        #[trigger] attenuate_admissible(c, ctx, parent, rights, scope),
+    ensures
+        !same_domain(ctx.domain, c.manifest.service),
+{
+    if same_domain(ctx.domain, c.manifest.service) {
+        let d = ctx.domain.id;
+        assert(same_domain(parent.domain, ctx.domain));
+        assert((parent.local as int) < domain_capacity(parent.domain.id));
+        assert(parent.domain.id.bits == d.bits);
+        assert(base(parent.domain.id) == base(d));
+        assert(base(d) == base(c.manifest.service.id));
+        assert(domain_capacity(d) == domain_capacity(c.manifest.service.id));
+        assert(domain_capacity(d) == SERVICE_CAPACITY as int);
+        assert(grant_at_is_some(c, parent.domain.id, parent.local));
+        grant_at_slot_grant(c, parent.domain.id, parent.local);
+        assert(!slot_empty(c, base(parent.domain.id) + (parent.local as int)));
+        assert(!slot_empty(c, base(d) + (parent.local as int)));
+        // Local 1 is reserved for the whole life of the core.
+        assert(reserved_wf(c, base(d) + SERVICE_RESERVED_LOCAL as int));
+        assert(slot_is_reserved(c, base(d) + SERVICE_RESERVED_LOCAL as int));
+        assert(base(d) + SERVICE_RESERVED_LOCAL as int == base(d) + 1);
+        assert(!slot_empty(c, base(d) + 1));
+        if parent.local == 0 {
+            assert(!slot_empty(c, base(d)));
+            assert(first_free(c, d) != Some(0));
+            assert(first_free(c, d) != Some(1));
+            assert(first_free(c, d) != Some(2));
+            assert(first_free(c, d) == None);
+            assert(!has_free_local(c, d));
+        } else {
+            assert(parent.local == 1) by {
+                assert(domain_capacity(d) > (parent.local as int));
+                assert(domain_capacity(d) == 2);
+            }
+            assert(false) by {
+                assert(grant_at(c, parent.domain.id, parent.local) == slot_grant(
+                    c,
+                    base(parent.domain.id) + (parent.local as int),
+                ));
+                assert(slot_is_grant(c, base(d) + 1));
+                assert(!slot_is_reserved(c, base(d) + 1));
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 /// Bridge from a real install to the invariant lemma: the proved success frame
 /// of `attenuate`/`delegate` supplies every input `install_preserves_inv`
 /// needs. Nothing here is assumed -- each fact is read off the transition's own
 /// postcondition, so the invariant is exercised by the executable transitions
 /// rather than only by a hand-written `installs_child` hypothesis.
-proof fn exec_install_preserves_inv(
+broadcast proof fn exec_install_preserves_inv(
     old: &Core,
     new: &Core,
     h: Handle,
@@ -4318,8 +4479,8 @@ proof fn exec_install_preserves_inv(
         same_instance(new.instance, old.instance),
         new.manifest == old.manifest,
         new.boot_id == old.boot_id,
-        child_installed(new, h, parent, holder, rights, scope),
-        old_parent_ok(old, parent, rights, scope),
+        #[trigger] child_installed(new, h, parent, holder, rights, scope),
+        #[trigger] old_parent_ok(old, parent, rights, scope),
         same_instance(h.instance, old.instance),
         same_instance(parent.instance, old.instance),
         same_domain(h.domain, holder),
@@ -5190,7 +5351,7 @@ proof fn retained_key_wf_at(
 /// Recording one retained activity keeps the invariant: the table, the serials
 /// and the retirement record are untouched, and the one new key names a live,
 /// unfenced grant the record cannot own.
-proof fn retain_preserves_inv(
+broadcast proof fn retain_preserves_inv(
     old: &Core,
     new: &Core,
     ctx: &AuthCtx,
@@ -5200,7 +5361,7 @@ proof fn retain_preserves_inv(
 )
     requires
         inv(old),
-        retention_recorded(new, old, ctx, h, effect, receipt),
+        #[trigger] retention_recorded(new, old, ctx, h, effect, receipt),
         effect_key_is_none(old.retained),
         same_instance(h.instance, new.instance),
     ensures inv(new)
@@ -5758,10 +5919,10 @@ proof fn frame_preserves_inv(old: &Core, new: &Core)
 
 /// A step that changes nothing keeps the invariant. `Poll` and the `Pending`
 /// exit of the private finalizer have exactly this frame.
-proof fn unchanged_preserves_inv(old: &Core, new: &Core)
+broadcast proof fn unchanged_preserves_inv(old: &Core, new: &Core)
     requires
         inv(old),
-        unchanged(new, old),
+        #[trigger] unchanged(new, old),
     ensures inv(new)
 {
     frame_preserves_inv(old, new);
@@ -5769,7 +5930,7 @@ proof fn unchanged_preserves_inv(old: &Core, new: &Core)
 
 /// A committed admission spends exactly one admission and touches nothing else,
 /// so the invariant carries across it.
-proof fn use_preserves_inv(
+broadcast proof fn use_preserves_inv(
     old: &Core,
     new: &Core,
     ctx: DomainKey,
@@ -5779,7 +5940,7 @@ proof fn use_preserves_inv(
 )
     requires
         inv(old),
-        use_admitted(new, old, ctx, h, effect, receipt),
+        #[trigger] use_admitted(new, old, ctx, h, effect, receipt),
     ensures inv(new)
 {
     frame_preserves_inv(old, new);
@@ -5983,11 +6144,11 @@ proof fn done_dependency_marked(
 /// Ending the one retained activity keeps the invariant: it changes no slot and
 /// no counter, clears the retained key, and can only move the record's own
 /// obligation from `Awaiting` to `Satisfied` under the same key.
-proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
+broadcast proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
     requires
         inv(old),
         done_matches(old, key),
-        activity_ended(new, old, key),
+        #[trigger] activity_ended(new, old, key),
     ensures inv(new)
 {
     assert(same_instance(new.instance, old.instance));
@@ -6812,7 +6973,7 @@ proof fn root_cut_owns_place(old: &Core, r_old: RetirementRecord, g0: Grant, i: 
 /// exactly the fenced grants go, so every surviving entry keeps its grant, its
 /// parent link and its place, and the one retained activity's grant survives
 /// because the record could not own it.
-proof fn finalize_preserves_inv(
+broadcast proof fn finalize_preserves_inv(
     old: &Core,
     new: &Core,
     ticket: Ticket,
@@ -6821,7 +6982,7 @@ proof fn finalize_preserves_inv(
     requires
         inv(old),
         cut_ledger(old),
-        finalize_observed(new, old, ticket, completion),
+        #[trigger] finalize_observed(new, old, ticket, completion),
     ensures inv(new)
 {
     assert(new.boot_id == BOOT_ID);
@@ -7737,7 +7898,7 @@ proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ti
 /// `BeginRevoke` preserves the invariant: no grant moves, the snapshot is frozen
 /// as the record's own affected set, and the cut turns exactly that set into the
 /// fenced grants the ledger describes.
-proof fn revoke_preserves_inv(
+broadcast proof fn revoke_preserves_inv(
     old: &Core,
     new: &Core,
     ctx: &AuthCtx,
@@ -7746,7 +7907,7 @@ proof fn revoke_preserves_inv(
 )
     requires
         inv(old),
-        revoke_started(new, old, ctx, target, ticket),
+        #[trigger] revoke_started(new, old, ctx, target, ticket),
     ensures
         inv(new),
         cut_ledger(new),
