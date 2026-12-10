@@ -148,6 +148,11 @@ def instructions_of(elf, objdump):
     return out
 
 
+def symbol_at(symbols, index):
+    """The symbol table entry at `index`, or None if the index is out of range."""
+    return symbols[index] if isinstance(index, int) and 0 <= index < len(symbols) else None
+
+
 def registers(operands):
     return re.findall(r"\bx(\d+)\b", operands)
 
@@ -303,6 +308,30 @@ def audit(elf, readobj, objdump):
         elif park is not None and here[0]["Addend"] != park["Value"]:
             problems.append("the %s relocation at 0x%x points at 0x%x, not at the park's 0x%x"
                             % (kind, offset, here[0]["Addend"], park["Value"]))
+        # The relocation prints its target's name and also indexes the symbol
+        # table. The index is what a linker uses, so the entry it resolves to has
+        # to be the one this check describes: matching names only would let a
+        # hand-built object carry a defined local symbol with the continuation's
+        # name and retarget the branch at it, so the branch would resolve inside
+        # .text while every name still matched.
+        target = symbol_at(symbols, here[0]["Symbol"]["Value"])
+        if target is None:
+            problems.append("the %s relocation at 0x%x names symbol index %s, which is not "
+                            "in the table" % (kind, offset, here[0]["Symbol"]["Value"]))
+        elif kind == "R_AARCH64_JUMP26":
+            if (target["Section"]["Name"], target["Name"]["Name"]) != ("Undefined", CONTINUATION):
+                problems.append("the %s relocation at 0x%x resolves to index %s, %r in %s, "
+                                "not the undefined %s"
+                                % (kind, offset, here[0]["Symbol"]["Value"],
+                                   target["Name"]["Name"], target["Section"]["Name"],
+                                   CONTINUATION))
+        elif (target["Type"]["Name"], target["Name"]["Name"],
+              target["Section"]["Name"]) != ("Section", ".text", ".text"):
+            problems.append("the %s relocation at 0x%x resolves to index %s, %r/%s in %s, "
+                            "not the .text section symbol"
+                            % (kind, offset, here[0]["Symbol"]["Value"],
+                               target["Name"]["Name"], target["Type"]["Name"],
+                               target["Section"]["Name"]))
     branches = [r for r in relocations if r["Type"]["Name"] == "R_AARCH64_JUMP26"]
     # Exactly one exported symbol, and it is the entry: an alias defined at any
     # offset would otherwise let something else claim to be part of this

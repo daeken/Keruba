@@ -113,7 +113,8 @@ fragment with the pinned toolchain, and audits the object - not the source:
   unique, so a later table entry cannot shadow the one the audit read;
 - symbols: exactly one undefined symbol, the continuation;
 - relocations: all three are in `.rela.text`, and each is bound to its offset,
-  its type, its symbol and the instruction that must be at that offset - the
+  its type, the symbol table entry its index resolves to and the instruction
+  that must be at that offset - the
   `adrp` half at `0x70` and the `add` half at `0x74` (both against `.text` with
   the park's value), and the `JUMP26` at `0x7c` against the continuation with
   addend `0`; a relocation anywhere else, or of another type, fails;
@@ -151,12 +152,24 @@ section, and an extra section. Those mutations live in the repository
 (`capture_check.py`), so a check that silently stops noticing one of these
 failures turns the gate red rather than leaving a claim in prose.
 
-One check is not reachable from a source mutation: the empty `.note.GNU-stack`
-size. Writing to that section in the source also creates it earlier in the
-section table, so the table check fires first and the size pin would never be
-exercised. It was verified instead against a copy of the built object with that
-section's `sh_size` patched from 0 to 4, which the audit rejects with
-`.note.GNU-stack is 4 bytes, not 0`.
+Two checks are not reachable from a source mutation and were verified against
+mutated copies of the built object instead.
+
+The empty `.note.GNU-stack` size: writing to that section in the source also
+creates it earlier in the section table, so the table check fires first and the
+size pin would never be exercised. A copy with that section's `sh_size` patched
+from 0 to 4 is rejected with `.note.GNU-stack is 4 bytes, not 0`.
+
+The symbol a relocation really points at: the relocation prints one target name
+and indexes another entry, so the audit resolves the index and requires an
+`Undefined` continuation for the branch and the `.text` section symbol for the
+two halves. A copy that gains a defined local `KerubaEl0SyncContinuation` in
+`.text` with the `JUMP26`'s `r_info` retargeted at it - every printed name still
+matching - is rejected with `the R_AARCH64_JUMP26 relocation at 0x7c resolves to
+index 8, 'KerubaEl0SyncContinuation' in .text, not the undefined
+KerubaEl0SyncContinuation`. The assembler never emits such an object and
+`check.sh` always builds from source, so this is the `--object` surface being
+held to the same standard as the build.
 
 ## 5. Trust, and the limits of this evidence
 
