@@ -118,7 +118,7 @@
       "id": "M6-NET-WIRE-ARP-REPLY",
       "scope": "crates/m6-net-wire/: pure RFC 826 Ethernet/IPv4 ARP request-to-reply frame transform; host-only, not linked into any kernel or device path",
       "status": "specified_unverified",
-      "claim": "For one configured local Ethernet/IPv4 identity, answer() accepts exactly an untagged Ethernet II ARP request of 42 to 60 bytes with only zero trailer bytes, EtherType 0x0806, HTYPE 1, PTYPE 0x0800, HLEN 6, PLEN 4, OPER 1, Ethernet destination equal to the configured MAC or broadcast, Ethernet source equal to a nonzero unicast ARP sender hardware address, and target protocol address equal to the configured IPv4 address; the sender protocol address and target hardware address are echoed or ignored as specified. It returns a fixed 42-byte owned reply with RFC 826 sender/target fields swapped, or a closed Refusal and no output. The crate has no NIC, queue, buffer custody, DMA, link state, ARP cache, allocation, socket or I/O. Host tests cover the committed literal request/reply pair, an independent Python reply builder, malformed and foreign cases and a bounded byte sweep; nothing is proved, no kernel or device was linked, and no packet was transmitted or captured.",
+      "claim": "For one configured local Ethernet/IPv4 identity, answer() accepts exactly an untagged Ethernet II ARP request of 42 to 60 bytes with only zero trailer bytes, EtherType 0x0806, HTYPE 1, PTYPE 0x0800, HLEN 6, PLEN 4, OPER 1, Ethernet destination equal to the configured MAC or broadcast, Ethernet source equal to a nonzero unicast ARP sender hardware address, and target protocol address equal to the configured IPv4 address; the sender protocol address and target hardware address are echoed or ignored as specified. It returns a fixed 42-byte owned reply with RFC 826 sender/target fields swapped, or a closed Refusal and no output. The crate has no NIC, queue, buffer custody, DMA, link state, ARP cache, allocation, socket or I/O. Host tests cover the committed literal request/reply pair, an independent Python reply builder, malformed and foreign cases and a bounded byte sweep; nothing is proved, no kernel or device was linked, and no packet was transmitted or captured. The zero-only trailer rule and the 42-to-60-byte input ceiling are an admitted local admission profile, not a general RFC 826 or Ethernet conformance claim.",
       "check": "bash crates/m6-net-wire/check.sh",
       "depends_on": [
         "SPEC-RFC826",
@@ -325,7 +325,7 @@
     {
       "id": "SPEC-ETHERNET-II",
       "scope": "RFC 894 Ethernet II encapsulation; IEEE EtherType registry; IEEE 802.1Q/802.1ad tag values",
-      "detail": "14-byte Ethernet II header (destination, source, EtherType), the 46-byte minimum data field and zero padding to the 60-byte frame without FCS, EtherTypes 0x0800 (IPv4) and 0x0806 (ARP), and the excluded VLAN TPIDs 0x8100, 0x88a8 and legacy 0x9100. No FCS handling, physical-layer, VLAN or 802.3 LLC/SNAP behavior is modeled."
+      "detail": "14-byte Ethernet II header (destination, source, EtherType), the 46-byte minimum data field and zero padding to the 60-byte frame without FCS, EtherTypes 0x0800 (IPv4) and 0x0806 (ARP), and the excluded VLAN TPIDs 0x8100, 0x88a8 and legacy 0x9100. The 46-byte minimum and sender-side zero padding are RFC 894's IP-datagram guidance; the endpoint's zero-only trailer admission is a local profile choice, not a receiver rule derived from those RFCs. No FCS handling, physical-layer, VLAN or 802.3 LLC/SNAP behavior is modeled."
     }
   ],
   "axioms": [],

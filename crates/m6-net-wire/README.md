@@ -8,15 +8,19 @@ has no I/O, allocator, global state, clock, randomness or device handle.
 
 This is host-only, **not proved**, and links into no kernel image. It opens no
 NIC, owns no queue or buffer, sends no frame and captures nothing. The caller
-retains every device and transmit authority. The normative source is the public
-RFC 826 field/procedure text plus the Ethernet II framing and padding rules;
-the tests are evidence about their inputs, not a proof or a compatibility claim.
+retains every device and transmit authority. The ARP message follows the public
+RFC 826 field/procedure text; Ethernet II framing and the 46-byte minimum data
+field follow RFC 894. The accepted-frame rules below -- untagged Ethernet II
+only, 42 to 60 bytes in, zero-only trailer -- are one **local admission
+profile**, not a general RFC 826 or Ethernet conformance claim. The tests are
+evidence about their inputs, not a proof or a compatibility claim.
 
 ## Status
 
 | Item | State |
 | --- | --- |
 | Acceptance and refusal for the stated subset | implemented, host-tested; **not proved** |
+| Accepted-frame profile | one local profile (untagged, 42..=60 bytes, zero-only trailer); **not a broad RFC 826 or Ethernet conformance claim** |
 | Exact reply bytes | committed literal vector plus an independent Python oracle; **not proved** |
 | Host tests | default `cargo test`, locked and offline |
 | Kernel linkage, NIC, DMA, queue, link state, transmit | not in this crate |
@@ -30,6 +34,15 @@ oracle, and structurally checks for `unsafe`, `std`/`alloc`, includes, links and
 dependencies. It also fails unless the literal-vector test and a
 foreign-target refusal test printed `ok`, so deleting either cannot leave a
 green run.
+
+A checkout run refuses to proceed unless this crate is clean against `HEAD`,
+counting untracked files: an untracked `build.rs`, test or source file would
+otherwise join the build and the test count while the run still looked exact.
+A source tree with no git metadata (an exported archive of a commit) is accepted
+instead, and is identified by a `source-tree sha256` over every crate file
+except `target/`, together with an optional `KERUBA_REVISION`; a clean checkout
+run of the same commit reproduces that digest. Evidence should be quoted with
+the revision and either the clean-crate line or that digest.
 
 ## Interface
 
@@ -97,6 +110,16 @@ Consequences of that table:
   one. At the minimum frame size a retained FCS makes 64 bytes and is refused;
   a short frame with four extra bytes cannot be distinguished from padding and
   is accepted only if those bytes are zero.
+
+  Requiring zero trailer bytes and capping the input at 60 bytes is a **local
+  admission profile**, not a rule taken from RFC 826 or a general Ethernet
+  receiver obligation. Ethernet II frames carry no length field, so bytes after
+  the ARP message are medium padding rather than part of the message; RFC 894's
+  zero-padding guidance addresses the sender's IP data field, and a receiver on
+  the wire normally ignores trailer content. This endpoint is deliberately
+  stricter: one bounded, checkable rule instead of arbitrary trailing bytes. An
+  adapter that owns the buffer can zero-fill the medium padding before handing
+  bytes in, and a later profile can relax the rule under its own contract.
 * **EtherType and VLAN.** Only untagged Ethernet II ARP is accepted. TPIDs
   `0x8100` (IEEE 802.1Q), `0x88a8` (IEEE 802.1ad) and legacy `0x9100` are
   refused as `VlanTagged`; the crate never de-tags or skips a tag, and never
