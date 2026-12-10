@@ -28,7 +28,10 @@ set, otherwise `rustc` on PATH - so a compiler override cannot build the image
 and leave a different compiler's tools checking it (`scripts/rust_tools.py`).
 This script does not check that compiler against `rust-toolchain.toml`;
 `scripts/x86_smoke.py` is the smoke that carries the pin guard, and nothing
-here names a compiler version as evidence.
+here names a compiler version as evidence. A set `RUSTC_WRAPPER`,
+`RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is refused as an
+environment problem (exit 3): it chooses or wraps the compiler, so the compiler
+whose disassembler checks the image cannot be identified.
 
 Exit codes
 ----------
@@ -36,7 +39,9 @@ Exit codes
   1  a scenario failed (wrong, missing or forbidden line, unfinished final
      line, build failure)
   2  a scenario timed out waiting for its lines
-  3  the environment is unusable (no QEMU, pinned machine unavailable)
+  3  the environment is unusable (no QEMU, pinned machine unavailable, a
+     compiler wrapper leaves the compiler unidentifiable, or the compiler's
+     disassembler cannot run)
   4  this script was called wrongly
 """
 
@@ -473,6 +478,9 @@ def main(argv):
                              check=False).stdout.splitlines()
     print(f"qemu: {qemu}")
     print(f"      {version[0] if version else 'unknown version'}")
+    wrapped = rust_tools.wrapper_problem()
+    if wrapped is not None:
+        raise SystemExit(env_problem(wrapped))
     rustc_line, rustc_source = rust_tools.compiler_version()
     print(f"rustc: {rustc_line}")
     if rustc_source is not None:

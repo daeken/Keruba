@@ -21,8 +21,12 @@ Two behaviours are shared here so no script can drift from them:
 * a set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or
   `CARGO_BUILD_RUSTC_WRAPPER` means the compiler cannot be identified at all: a
   wrapper chooses or wraps the compiler itself, so its own `--version` says
-  nothing about the compiler behind it. `RUSTC_WRAPPER_VARIABLES` names them for
-  the refusal `scripts/x86_smoke.py` performs.
+  nothing about the compiler behind it. `wrapper_problem` is that rule, and the
+  scripts that resolve the compiler act on it: `scripts/smoke.py`,
+  `scripts/entry_smoke.py` and `scripts/m3_el0_smoke.py` exit 3 at startup, and
+  `llvm_tool` refuses before it will locate a tool, so no lookup can fall back to
+  another compiler's `llvm-nm`/`llvm-objdump`. `scripts/x86_smoke.py` refuses the
+  same variables in its own pin check.
 
 What this does **not** do is check the compiler against `rust-toolchain.toml`.
 Only `scripts/x86_smoke.py` carries that pin guard, because that contract's
@@ -77,6 +81,26 @@ def rustc_program():
         if value:
             return value, f"`{name}` ({value})"
     return "rustc", PATH_SOURCE
+
+
+def wrapper_problem():
+    """Why a set compiler wrapper leaves the compiler unidentifiable, or None.
+
+    A wrapper chooses or wraps the compiler itself, so neither `RUSTC` nor
+    `PATH` says which compiler's `llvm-nm`/`llvm-objdump` belongs beside the
+    image, and the wrapper's own `--version` says nothing about the compiler
+    behind it. The same three variables `scripts/x86_smoke.py` refuses in its
+    pin check are refused here, and a non-empty value (after stripping) is what
+    counts as set; the sentence names the variable and its value so a caller can
+    say what to unset.
+    """
+    for name in RUSTC_WRAPPER_VARIABLES:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return (f"`{name}` is set to {value!r}: a compiler wrapper chooses "
+                    "or wraps the compiler itself, so the compiler whose LLVM "
+                    "tools would check the image cannot be identified - unset it")
+    return None
 
 
 def tool_stdout(exe, argv):
@@ -150,10 +174,15 @@ def llvm_tool(name):
     Returns `(path, problem)`. The libdir comes from that compiler's
     `--print target-libdir` - the same
     compiler every other query here uses - so a `RUSTC` override cannot build the
-    image and leave a different compiler's tools checking it. A query that
-    cannot be answered, or that answers with an empty path, is a problem naming
-    the compiler, never a path built out of nothing.
+    image and leave a different compiler's tools checking it. A set compiler
+    wrapper is refused before the query: the compiler it leaves behind cannot be
+    identified, so its tools are not a safe fallback. A query that cannot be
+    answered, or that answers with an empty path, is a problem naming the
+    compiler, never a path built out of nothing.
     """
+    problem = wrapper_problem()
+    if problem is not None:
+        return None, problem
     exe, source = rustc_program()
     libdir, problem = tool_stdout(exe, ["--print", "target-libdir"])
     if problem is not None:

@@ -36,7 +36,10 @@ cargo would run - `RUSTC` or `CARGO_BUILD_RUSTC` when either is set, otherwise
 different compiler's tools checking it (`scripts/rust_tools.py`). This script
 does not check that compiler against `rust-toolchain.toml`;
 `scripts/x86_smoke.py` is the smoke that carries the pin guard. The `rustc:` line
-it prints is informational: no check here is decided by a compiler version.
+it prints is informational: no check here is decided by a compiler version. A
+set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is
+refused as an environment problem (exit 3): it chooses or wraps the compiler, so
+the compiler whose tools check the image cannot be identified.
 
 Build isolation
 ---------------
@@ -53,7 +56,7 @@ Exit codes
      build failure)
   2  a scenario timed out waiting for its lines
   3  the environment is unusable (no QEMU, other QEMU version, pinned machine
-     unavailable)
+     unavailable, or a compiler wrapper leaves the compiler unidentifiable)
   4  this script was called wrongly
 """
 
@@ -838,6 +841,9 @@ def main(argv):
         raise SystemExit(env_problem(
             f"this QEMU reports version {release!r}, but the pinned profile "
             f"requires {QEMU_VERSION}"))
+    wrapped = rust_tools.wrapper_problem()
+    if wrapped is not None:
+        raise SystemExit(env_problem(wrapped))
     rustc_line, rustc_source = rust_tools.compiler_version()
     print(f"rustc: {rustc_line}")
     if rustc_source is not None:

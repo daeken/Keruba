@@ -444,7 +444,10 @@ load/store publication only. `scripts/entry_smoke.py` takes the LLVM
 disassembler from the `llvm-tools` component of the compiler cargo would run
 (`RUSTC`/`CARGO_BUILD_RUSTC` when set, otherwise `rustc` on PATH, selected by
 `scripts/rust_tools.py`), and a disassembler that cannot answer is an
-environment problem rather than a clean image. It does not check that compiler
+environment problem rather than a clean image, and so is a set `RUSTC_WRAPPER`,
+`RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER`, because a wrapper
+chooses or wraps the compiler and the disassembler could then belong to one that
+cannot be identified. It does not check that compiler
 against `rust-toolchain.toml`; `scripts/x86_smoke.py` is the smoke that carries
 the pin guard. The check rules out exclusive-monitor retry loops, not every
 possible source of unbounded execution; a boot smoke alone cannot observe

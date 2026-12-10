@@ -221,7 +221,10 @@ cargo would run (`RUSTC`/`CARGO_BUILD_RUSTC` when set, otherwise `rustc` on PATH
 selected by `scripts/rust_tools.py`); under `crates/frame-pool/check.sh` the pin
 is held by that script's own `RUSTUP_TOOLCHAIN` and `rustc --version` check, and
 run directly the smoke does not check the compiler against
-`rust-toolchain.toml`.
+`rust-toolchain.toml`. A set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or
+`CARGO_BUILD_RUSTC_WRAPPER` makes the target-libdir lookup refuse, so the smoke
+reports an image check that could not read the tools rather than trusting a
+compiler a wrapper chose.
 
 Known limit of the atomic scan, stated rather than closed: it matches the
 *disassembled text*. A word the objdump renders as `.word` is therefore

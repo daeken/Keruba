@@ -16,15 +16,19 @@ The compiler whose version this script prints is the one cargo would run -
 selected by `scripts/rust_tools.py` - and only a `<tool> <version>` stdout line
 counts, so a rustup notice on stderr cannot be printed as the version. This
 script does not check that compiler against `rust-toolchain.toml` (that guard is
-`scripts/x86_smoke.py`'s) and derives no disassembler at all.
+`scripts/x86_smoke.py`'s) and derives no disassembler at all. A set
+`RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is
+refused as an environment problem: a wrapper chooses or wraps the compiler, so
+the version printed could not be attributed to one.
 
 Exit codes
 ----------
   0  every scenario produced its exact line
   1  a scenario failed (wrong or missing line, build failure, bad image)
   2  a scenario timed out waiting for its line
-  3  the environment is unusable (no QEMU, or the pinned machine type is
-     not implemented by this QEMU)
+  3  the environment is unusable (no QEMU, the pinned machine type is not
+     implemented by this QEMU, or a compiler wrapper leaves the compiler
+     unidentifiable)
   4  this script was called wrongly
 
 Banner detection never assumes the process stays alive: QEMU may exit on its
@@ -415,6 +419,9 @@ def main(argv):
                              check=False).stdout.splitlines()
     print(f"qemu: {qemu}")
     print(f"      {version[0] if version else 'unknown version'}")
+    wrapped = rust_tools.wrapper_problem()
+    if wrapped is not None:
+        raise SystemExit(env_problem(wrapped))
     rustc_line, rustc_source = rust_tools.compiler_version()
     print(f"rustc: {rustc_line}")
     if rustc_source is not None:

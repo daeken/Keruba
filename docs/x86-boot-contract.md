@@ -398,7 +398,12 @@ become provider contracts:
   and their `llvm-nm`/`llvm-objdump`, from it. Those scripts do **not** check
   that compiler against `rust-toolchain.toml`: the pin guard described in this
   section is `scripts/x86_smoke.py`'s alone, and no other smoke's evidence names
-  a compiler version.
+  a compiler version. They do share the refusal of an unidentified compiler: a
+  set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER`
+  is `wrapper_problem` in that module, the three `scripts/` smokes exit `3` with
+  the variable and its value when it is set, and the target-libdir lookup
+  refuses before it will locate a tool, so none of them can fall back to a
+  compiler that cannot be attributed.
 * Only a line that actually looks like a version counts. The script reads the
   version from the `<tool> <version> ...` line of the command's **stdout** and
   keeps stderr separate, because rustup announces its own work (`info: syncing

@@ -447,7 +447,10 @@ Before boot, the image must pass all of these:
 would run (`RUSTC`/`CARGO_BUILD_RUSTC` when set, otherwise `rustc` on PATH,
 selected by `scripts/rust_tools.py`), so a compiler override cannot build the
 image and leave another compiler's tools checking it; a tool that cannot answer
-fails the image check instead of passing it. This script does not verify that
+fails the image check instead of passing it, and a set `RUSTC_WRAPPER`,
+`RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is refused as an
+environment problem (exit 3) because the wrapper can leave the compiler
+unidentified. This script does not verify that
 compiler against `rust-toolchain.toml` - `scripts/x86_smoke.py` is the smoke
 with the pin guard - so no evidence here names a compiler version.
 
