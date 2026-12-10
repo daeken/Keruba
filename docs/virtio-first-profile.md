@@ -1,26 +1,160 @@
 # Future VirtIO: one Ethernet exchange, then retire
 
-Design only, based on public main `77484705bab2832d2df6adb2926c1704bfb4630f`. [C4–C7](contracts.md#c4--frame-ownership-and-access) govern this work. The [M2b paused capture](m2b-platform.md) stays device/DMA-excluded and unchanged. Nothing here admits a device, grants runtime authority, or authorizes a launch.
+Offline design only, based on public main `77484705bab2832d2df6adb2926c1704bfb4630f`.
+[C4–C7](contracts.md#c4--frame-ownership-and-access) govern this work. The
+[M2b paused capture](m2b-platform.md) remains device/DMA-excluded and unchanged.
+No device admission, build, launch or provisioning is part of this note.
 
-## Profile
+## Profile and three separate checks
 
-**Modern PCI only:** QEMU 11.1.4 `virt-10.0`, AArch64 Cortex-A72, one PE, single-thread TCG, one non-transitional `virtio-net-pci` function at `00:01.0` on the SMMUv3-covered root bus (MAC `02:00:00:00:00:01`). One private Unix-stream test peer sends one known 60-byte Ethernet II frame and observes one known 60-byte frame in return (no FCS, VLAN, vnet header, bridging or external network). No vhost, passthrough, ATS, hotplug, other bus masters or fallback. The VMM and enforcing translation path are trusted platform code; device results and peer bytes are not trusted. Stock `virtio-mmio` is **not** this PCI requester path. PCI uses checked config-space capabilities and BAR subranges, `queue_enable`, and a 16-bit queue number written at `cap.offset + queue_notify_off × notify_off_multiplier`; no MMIO-transport `QueueReady`, `QueueNotify` or interrupt registers. BARs themselves *are* CPU MMIO, never RAM.
+**Modern PCI only:** QEMU 11.1.4 `virt-10.0`, AArch64 Cortex-A72, one PE,
+single-thread TCG, one non-transitional `virtio-net-pci` function at `00:01.0`
+(MAC `02:00:00:00:00:01`). A private Unix-stream peer sends one known 60-byte
+Ethernet II frame and observes one known 60-byte frame in return. No FCS, VLAN,
+vnet header, external network, vhost, passthrough, ATS, hotplug, other active
+bus masters or fallback. The VMM/enforcer is trusted; device results and peer
+bytes are not.
 
-Require QEMU to offer `ACCESS_PLATFORM` (`iommu_platform` in QEMU); negotiate exactly `VIRTIO_F_VERSION_1` (32), `VIRTIO_F_ACCESS_PLATFORM` (33), `VIRTIO_NET_F_MAC` (5), and `VIRTIO_NET_F_MRG_RXBUF` (15), mask `0x0000000300008020`. Missing bits or rejected `FEATURES_OK` stop the trial. Bit 15 is only to get a populated `num_buffers` on [the pinned QEMU RX path](https://github.com/qemu/qemu/blob/v11.1.4/hw/net/virtio-net.c): with the bit off that path sets a temporary value of 1 but does not copy it into the guest header. Post exactly one RX buffer and require `num_buffers == 1`; no merge implementation. All other bits are clear, including packed, indirect, event index, in-order, platform order, notification data, queue reset, control/multiqueue, status, hash and offloads. Reset and read `device_status == 0`, set `ACKNOWLEDGE` then `DRIVER`, negotiate and reread `FEATURES_OK`; read and match the pinned MAC with at most eight `config_generation` brackets. Select RX 0 and TX 1, require both support size 8, program split-ring addresses and enable only these queues before `DRIVER_OK`. No traffic before `DRIVER_OK`.
+1. **PCI requester identity** is the realized endpoint/routing binding to be
+   checked, from the pinned root-bus function to the effective SMMUv3 stream
+   and domain. A BDF, device ID or guest description alone is not proof of
+   that binding or of containment. Stock `virtio-mmio` does not use this PCI
+   requester path. PCI uses capabilities and BAR subranges, `queue_enable`,
+   and a 16-bit queue number at `cap.offset + queue_notify_off ×
+   notify_off_multiplier`, not MMIO-transport `QueueReady`/`QueueNotify`.
+   PCI BARs themselves are CPU MMIO, never RAM.
+2. **VirtIO negotiation** selects the address-use contract, not permission or
+   the effective routing. Require `VIRTIO_F_VERSION_1` (32),
+   `VIRTIO_F_ACCESS_PLATFORM` (33, QEMU `iommu_platform`), `VIRTIO_NET_F_MAC`
+   (5) and `VIRTIO_NET_F_MRG_RXBUF` (15), exactly `0x0000000300008020`.
+   No other bits (packed, indirect, event index, in-order, platform order,
+   notification data, queue reset, multiqueue/control, hash, status or
+   offloads). Reject missing bits or failed `FEATURES_OK`, with no fallback
+   to untranslated guest-physical addresses. See VirtIO 1.2 §6.
+3. **Actual SMMUv3 containment and withdrawal** are future platform effects.
+   C7 needs effective, default-deny translations for that exact requester,
+   with no bypass even across disabled/reset states, established before bus
+   mastering. Prove exclusion outside the dedicated pages for the pool's
+   lifetime, including other built-in requesters and aliases. At teardown
+   prove that this requester's old accesses cannot continue or recur. An
+   advertised SMMU or an installed mapping alone proves neither exclusion
+   nor withdrawal. Authority comes separately from C1/C7, not any of these
+   observations, the PCI device or the peer.
 
-## Ownership and one cycle
+## One cycle
 
-- Admission must separately authorize the one function's config fields and required BAR ranges (checked extent, offset arithmetic, width and R/W; privileged device attributes, NX, no user map) and each DMA range/direction. Use six dedicated pinned 4 KiB pages, a contiguous three-page run per queue: driver page (descriptor table at 0 and avail at 128), used page, payload page. This meets split alignment 16/2/4 and reserves 128/22/70 bytes respectively, including unused event-field space. Checked, nonoverlapping SMMU IOVAs are the only addresses in queue registers/descriptors. Device permissions: driver/TX pages R, RX payload W, used pages R/W (QEMU updates the suppression flags by read/modify/write). Before exposing addresses, record exact owner/frame leases, requester/domain, IOVA ranges, directions, and map generations. Page padding contains no other data. CPU VAs, user/allocator pages, code, tables and MMIO addresses are never DMA targets. `ACCESS_PLATFORM` is not evidence of enforcement.
-- The serialized CPU owns initialization and ring metadata in its private ledger; zero all staging/ring pages before exposure. Post head 0 once per queue: one 16-byte little-endian descriptor, no chain, RX `WRITE` and len 1526, TX read-only and len `12 + frame_len`. TX starts with 12 zero header bytes. Write `avail.ring[0] = 0`, release/order descriptor, TX data and ring entry before writing `avail.idx = 1`; order that store before reading used flags and the PCI doorbell. Honor `NO_NOTIFY`; suppression is only advisory and cannot extend the deadline. Use coherent Normal staging memory and explicit compiler and AArch64 device-visible barriers (conservatively full-system, including Normal-to-MMIO ordering); one PE and volatile alone are not ordering. After publication the device has the protocol right to read TX and write RX/used, not frame ownership. The CPU does not rewrite offered descriptors, slots or payload while the request is live.
-- Poll only: INTx/MSI/MSI-X disabled, no IRQ handler, avail `NO_INTERRUPT` is advisory. At most 100,000 polls and one second per completion/reset phase, with a separate future host deadline. Poll `used.idx` as an untrusted signal; use acquire/device ordering before reading any published used entry or payload. From cursor 0 require modulo-16-bit delta 0 (pending) or 1 for the single outstanding head. Consume once: unchanged index 1 is not a new completion. Reject extra entries, rollback, wrong full-width IDs, completion without a post, device failure/reset-needed state, or expiry. A valid TX completion has len 0 (no device-written bytes); it does not prove delivery. RX len must be 26–1526 inclusive; after device withdrawal, validate a stable snapshot, check `num_buffers == 1`, GSO none and no recognized offload flags, and copy only `[12, len)` (no bytes beyond reported len). Ignore unused header fields, never derive authority from metadata. Pass only owned, untagged Ethernet II bytes (14–1514, no FCS; preserve any padding) to net-wire; TX copies from the same byte boundary. No ring, DMA alias, device identity or CPU/user rights pass with the bytes.
-- One post → one used observation → close, never repost. On success or fault, fence queue/device admission, stop peer traffic, drain CPU operations and perform bounded whole-device reset; status zero is only a VirtIO protocol acknowledgement. Keep the buffer lease live for the final scoped C5 copy, not for new submissions. Disable bus mastering, block the exact requester and drain outstanding/posted effects, withdraw mappings and synchronize SMMU/device caches and visibility as required. Settle posted MMIO effects and withdraw the CPU's scoped device mappings too. Accept only fresh, sealed C7 evidence for the exact requester/domain, mapped ranges, rights, incarnations, map generations and cut; a used entry, PCI readback or CPU TLB acknowledgement is not that evidence. Only after acknowledged withdrawal may the CPU take the stable RX/used snapshot; recheck completion against the private outstanding records before publishing the owned result. No result on a fault. Then close the lease; reclaim only after all C5/C7 obligations and C6 scrub. Timeout, failed reset or uncertain withdrawal leaves resources pinned/quarantined.
+- Admit only scoped config and BAR fields (checked offset, extent, width and
+  R/W; privileged device attributes, NX, no user map) and directional DMA
+  against live pinned leases. Use six zeroed dedicated 4 KiB pages, a
+  contiguous run of three per queue: descriptor table and avail (offsets 0
+  and 128; device R), used (device R/W for suppression-flag RMW), and payload
+  (TX R, RX W). Size 8 gives split areas of 128/22/70 bytes with alignments
+  16/2/4 including reserved event-field space. Record the owner/frame
+  incarnations, requester/domain, checked nonoverlapping IOVA extents,
+  permissions and map generations before publication. Only those IOVAs go
+  in queue registers/descriptors; no CPU VA, user/allocator page, code, table
+  or MMIO range is a DMA target.
+- Follow VirtIO §3.1: write reset and read status zero, set `ACKNOWLEDGE` then
+  `DRIVER`, negotiate and reread `FEATURES_OK`; read and match the MAC within
+  eight `config_generation` brackets. Set size 8 on RX 0 and TX 1 only if
+  both support it; program ring addresses and enable these queues before
+  `DRIVER_OK`. Post only after `DRIVER_OK`, once per queue: head 0, one 16-byte
+  LE descriptor, no chain, RX `WRITE` length 1526, TX read-only length 72
+  (12 zero header bytes plus the 60-byte frame). Write `avail.ring[0] = 0`,
+  release/order descriptor, TX bytes and entry before `avail.idx = 1`; order
+  that store before reading used flags and ringing the PCI doorbell. Honor
+  `NO_NOTIFY`. Coherent Normal memory still needs compiler and device-visible
+  AArch64 barriers (conservatively full-system, including Normal-to-MMIO).
+  CPU owns the leases; device protocol access is not ownership. CPU never
+  rewrites an offered descriptor, slot or payload.
+- Poll only, INTx/MSI/MSI-X disabled; avail `NO_INTERRUPT` is advisory. Cap
+  completion and reset waits at the first of 100,000 polls or one second each,
+  with a separate future host deadline. `used.idx` is an **untrusted signal**:
+  from zero only delta 0 (pending) or 1 for an outstanding post is valid.
+  A repeated observation of 1 is not a second completion. Reject advance
+  beyond 1, rollback, unsolicited progress, failure/reset-needed or expiry.
+  Order reads after observing progress (device acquire); do not inspect or
+  copy the RX payload until acknowledged withdrawal.
 
-## What can be checked
+**Exact successful completion, after withdrawal.** In each stable ring
+snapshot require `used.idx == 1` and slot 0's full LE32 `id == 0` matching
+its one outstanding post. VirtIO §2.7.8 `len` describes the device-written
+prefix, not the offered length or bytes read. TX requires LE32 `len == 0`;
+that does not establish peer delivery. RX requires LE32 `len == 72` exactly
+(`12 + 60`, within the posted 1526 bytes) before interpreting any header.
+The modern no-hash header (§5.1.6) has `flags`/`gso_type` at offsets 0/1,
+four LE16 offload fields at 2–9, and LE16 `num_buffers` at 10–11. For this
+fixture require `00 00 00 00 00 00 00 00 00 00 01 00`: no flags, GSO none,
+unused fields zero as a **pinned-fixture check**, and `num_buffers == 1`.
+This is not a generic receive rule for unused fields. Consume both posts
+once; any other completion fails closed, no result and no repost. After
+these checks, copy only `[12,72)` into private owned bytes; never read the
+unreported tail. Publish only after both frame comparisons succeed, including
+peer-observed TX. Net-wire sees owned Ethernet bytes only, without a VirtIO
+header, device metadata, DMA alias or CPU/user authority.
 
-**Offline next, not implemented:** one real RX encoder/completion-check over local owned byte arrays, using an inert IOVA `0x0000000123456000`. Check the 16 descriptor bytes (`00 60 45 23 01 00 00 00 f6 05 00 00 02 00 00 00`) and avail slot/index bytes. Write one used entry (`idx=1, id=0, len=72`), a 12-byte header (`num_buffers=1`) and a known 60-byte frame into the owned arrays and require exactly the 60 original frame bytes in a separate owned result, even with a nonzero sentinel after offset 72. Mutate this same cycle to reject an index jump, wrong ID, invalid lengths and replay without publishing bytes. This exercises real wire encoding and bounded CPU-side validation, not barriers, quiescence or receipts; an integer is not a mapped address.
+**Why bit 15 with one buffer?** VirtIO §§5.1.6.3–5.1.6.4 specify the receive
+buffer count; a single buffer yields 1, and without bit 15 the modern spec
+still requires 1. In [pinned QEMU `virtio-net.c`][net], `receive_header`
+writes the ten-byte zero/no-offload base header on the no-vnet-header path.
+`virtio_net_receive_rcu` writes the used buffer count into guest memory via
+`mhdr_cnt` on the mergeable path; without it, setting the temporary value to
+1 does not write those two bytes to the guest in this no-hash profile. The
+1526-byte RX buffer fits the full frame; only one is offered and only count 1
+is accepted. No merge, scatter/gather or second RX buffer is implemented.
 
-**Actual C7/device ingress later:** separately review exact executable/graph, requester binding, BAR windows, memory attributes, default-deny/no-bypass SMMU state (including disabled/reset state), bus mastering enabled only once constraints are installed, and exclusion outside the DMA pages for the pool's entire lifetime. Prove the finished host/guest setup accounts for built-in masters as well as PCI; unknown reachability means no admission. Actual evidence needs both queue completions, both byte comparisons (including peer-observed TX), observed stop/drain and exact retirement, not just a boot log or a model. No platform/provisioning recipe here.
+**Withdrawal before copy or reuse.** Wait for both completion signals and
+collect the peer's bounded TX observation, or fail on fault/expiry. Close
+submission, stop peer traffic and drain software uses. Request bounded
+whole-device reset and require status zero for a successful run;
+reset initiation is not completion, and status zero only acknowledges the
+VirtIO protocol. Disable bus mastering, enforce the requester block, drain
+in-flight accesses/posted effects, withdraw translations and complete
+required SMMU synchronization and device/backend cache retirement. The
+future evidence must account for QEMU's retained queue mappings/readers
+(see [pinned `virtio.c`][ring], `virtio_virtqueue_reset_region_cache` and
+its deferred cleanup); a sync command alone need not prove drain. Settle and withdraw scoped MMIO access. Require
+fresh, sealed C7 evidence for the exact requester/domain, MMIO/DMA scopes,
+rights, incarnations, map generations and cut. No used progress, reset
+request/response, PCI readback, or C5 CPU TLB receipt substitutes for it.
+Only then take the stable snapshot under the still-live scoped C5 access.
+Then close the leases; C5 withdrawal and C6 scrub still precede freeing.
+A malformed completion, timeout or uncertain cleanup means no result and no
+reissue in this trial; unresolved effects leave storage pinned/quarantined.
 
-**Later read-only block:** carry over checked ranges, directional pins, completion and retirement obligations, not a shared driver framework. Storage sees a bounded byte-offset/length read over an admitted fixed capacity returning exact owned bytes or error. Capacity is a generation-stable admission snapshot; change stops reads. Check `sector × 512`, sizes and end bounds (protocol sectors are not filesystem blocks). For a bounded `IN` chain put the readable request before writable data and trailing status; expose bytes only on `OK` and used len exactly `data_len + 1`. Short/error responses publish no bytes; no writes, flush or image activation are implied.
+## Evidence boundary and block follow-on
 
-Sources: [OASIS VirtIO 1.2](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html), §§2.4–2.7, 3.1, 4.1.4–4.1.5, 5.1.5–5.1.6, 5.2.4–5.2.6 and 6; [QEMU `virt` PCI/SMMU topology](https://github.com/qemu/qemu/blob/v11.1.4/hw/arm/virt.c).
+**Offline next (specified, not implemented):** one RX encoder and completion
+check over local owned arrays. Encode inert IOVA `0x0000000123456000` as
+`00 60 45 23 01 00 00 00 f6 05 00 00 02 00 00 00` (full descriptor), then
+verify the avail head/index bytes. Set `idx=1, id=0, len=72`, exact header and
+one owned frame; require exactly that frame in a distinct owned result even
+with a sentinel at offset 72. Mutate that cycle to reject an index jump,
+wrong full-width ID, another length, bad header/count or replay without
+publishing bytes. No actual address, MMIO, barriers, or receipt is modeled.
+
+**Live trial remains blocked.** The base has no admitted device path,
+SMMUv3 enforcement/withdrawal backend, or provider for the exact C7 receipts
+above. If the pinned translation path cannot enforce a required direction or
+establish drain, do not widen rights or substitute a reset receipt. Public source pins a candidate, not an executable digest, realized
+graph/routing or evidence of effects. Those need separate review and real
+observations: both accepted completions, both frame comparisons (including
+peer-observed TX), and acknowledged withdrawal before copy/reuse. If the
+platform cannot provide the exact gate, this remains offline.
+
+**Later read-only block:** same range, pin, completion and retirement
+obligations, not a shared framework. Storage sees bounded byte-offset/length
+reads against a generation-stable admitted capacity, returning exact owned
+bytes or error. Check `sector × 512`, sizes and ends; capacity change stops
+reads. A bounded `IN` chain has readable request, then writable data and
+status; return data only on `OK` and exact used length `data_len + 1`.
+Short/error responses publish no bytes. No writes, flush or image activation.
+
+Sources: [OASIS VirtIO 1.2](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
+(§§2.4–2.7, 3.1, 4.1.4–4.1.5, 5.1.5–5.1.6, 5.2.4–5.2.6, 6); QEMU
+11.1.4 source `d82d183997549b1c62836a19621dad1cb48fbaf5`:
+[`virt.c` topology][virt], [`virtio-net.c`][net], [`virtio.c`][ring].
+
+[virt]: https://github.com/qemu/qemu/blob/d82d183997549b1c62836a19621dad1cb48fbaf5/hw/arm/virt.c
+[net]: https://github.com/qemu/qemu/blob/d82d183997549b1c62836a19621dad1cb48fbaf5/hw/net/virtio-net.c
+[ring]: https://github.com/qemu/qemu/blob/d82d183997549b1c62836a19621dad1cb48fbaf5/hw/virtio/virtio.c
