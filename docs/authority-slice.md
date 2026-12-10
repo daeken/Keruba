@@ -25,10 +25,11 @@ preserve it, including the auxiliary `cut_ledger` invariant across an install
 (attenuation or delegation) beneath an outstanding cut. Per entry: the verified
 constructor returns a dispatcher already inside the invariant, and `root`,
 `service`, the shared routing step, `deliver_done` and `finalize` each carry
-`inv(old.core) ==> inv(final.core)` -- in the public wrappers the same statement
-is published as the closed predicate `dispatcher_inv` -- so no sequence of
-requests a client holding a `Dispatcher` can issue leaves the invariant, and no
-entry gained a precondition. The increment is therefore graded `verified`
+`inv(old.core) ==> inv(final.core)` and the whole-dispatcher statement published
+as the closed predicate `dispatcher_inv` (the core invariant plus the
+provider-captured/retained correspondence) -- so no sequence of requests a client
+holding a `Dispatcher` can issue leaves the invariant, and no entry gained a
+precondition. The increment is therefore graded `verified`
 against this stated scope. Instance-id allocation remains the one seam
 deliberately *outside* the verified scope: it is plain host Rust that never
 appears inside the `verus!` block, no verified statement refers to it, and no
@@ -299,10 +300,16 @@ needs no later allocation: the record's capacity is the table size.
   key whose grant is in the affected set is exactly the record's dependency,
   and once satisfied that key must be absent.
 
-Siblings outside the affected set keep their authority and are unaffected by the
-cut; a second, disjoint effect can occupy the retained slot while a cut is
-outstanding; a second admissible cut against an occupied record is `Busy`; and a
-revoker naming an already fenced local target gets `Stale` before `Busy`. An
+"Unaffected" means exactly this: outside the affected set the slots, fenced bits,
+rights, scope and parent links are untouched, their selectors keep resolving,
+and an unrelated retained activity keeps its own ledger dependency. It does not
+mean admission cannot see the cut -- a fresh admission still needs the one
+ledger slot, an unexhausted admissions counter and, for a child, a free local
+and a serial, so a second retention is `NoSpace` and a second cut is `Busy`
+while one is outstanding. A second, disjoint effect can occupy the retained slot
+while a cut is outstanding; a second admissible cut against an occupied record is
+`Busy`; and a revoker naming an already fenced local target gets `Stale` before
+`Busy`. An
 install beneath an outstanding cut can still succeed outside the fenced lineage
 (proved by `install_keeps_cut_ledger` and tested directly); nothing normal
 admission does is blocked by an outstanding record.
@@ -353,9 +360,9 @@ source:
 Verus release and commit from `verification/toolchain.lock.json` (no fallback):
 
 1. `verus --no-cheating --crate-type=lib crates/authority/src/lib.rs`. Current
-   result: **214 verified, 0 errors** inside the `verus!` block. The verified
+   result: **217 verified, 0 errors** inside the `verus!` block. The verified
    source contains no `assume`, `admit`, `external_body` or `unsafe`.
-2. The same source compiled as host tests, then executed: **26 tests pass**.
+2. The same source compiled as host tests, then executed: **28 tests pass**.
 3. Thirteen negative compile probes with their expected codes, plus a positive
    probe that the public API is usable and a bounded external probe of the
    cross-instance and cross-observer cases.
@@ -398,20 +405,40 @@ Revoke-increment postconditions:
   the ticket only if it matches the current record in every field: instance,
   target key, object incarnation, revision, and the stored observer domain.
 - The fixed entries carry the composition. `boot_with_instance` returns a
-  dispatcher with `inv(&d.core)` (`inv_at_boot`); `Core::dispatch`,
-  `Core::deliver_done`, `Core::finalize` and `Dispatcher::entry`,
-  `deliver_done` and `finalize` each ensure
-  `inv(&old(self).core) ==> inv(&final(self).core)`; and the two public entries
-  `root` and `service` publish the same statement as
-  `dispatcher_inv(old(self)) ==> dispatcher_inv(final(self))`, where
-  `pub closed spec fn dispatcher_inv` is `inv` over the dispatcher's core. A
-  closed predicate is what the public surface needs: a caller never holds a
-  `Core`, so it can carry the fact without unfolding the placement, ledger and
-  cut structure underneath. Each postcondition is discharged by the frame lemmas
-  in broadcast form (see below), so the invariant is carried by the transitions
-  the code actually runs rather than by a hypothesis; routing adds only the
-  provider's capture, which never touches the core, and no entry gained a
-  precondition.
+  dispatcher satisfying `dispatcher_inv`: `inv_at_boot` for the core, and the
+  boot state retains and captures nothing, so the provider relation holds there
+  as well. `Core::dispatch`, `Core::deliver_done`, `Core::finalize` and
+  `Dispatcher::entry`, `deliver_done` and `finalize` each ensure
+  `inv(&old(self).core) ==> inv(&final(self).core)`; `Dispatcher::entry`,
+  `deliver_done` and `finalize` additionally ensure
+  `dispatcher_inv(old(self)) ==> dispatcher_inv(final(self))`, and the two public
+  entries `root` and `service` publish the same statement.
+  `pub closed spec fn dispatcher_inv(d)` is the core invariant together with the
+  one relation the routing step owns: `same_effect_key_option(d.provider.captured,
+  d.core.retained)` -- the key the provider captured names exactly the key the
+  core still retains, so the evidence the provider will hand back is the evidence
+  the core still owns. A closed predicate is what the public surface needs: a
+  caller never holds a `Core`, so it can carry the fact without unfolding the
+  placement, ledger and cut structure underneath. Each postcondition is
+  discharged by the frame lemmas in broadcast form (see below), so the invariant
+  is carried by the transitions the code actually runs rather than by a
+  hypothesis, and no entry gained a precondition.
+- The provider relation is carried by proof as well, and the one routing fact it
+  needs is proved rather than inspected. `Core::dispatch` proves that exactly one
+  outcome moves the retained key -- `committed_retention(r) == match request {
+  Request::Retain { .. } => r.is_ok(), _ => false }` -- and that every other
+  outcome, refusal included, leaves the whole core where it was
+  (`r.is_err() ==> unchanged`, which also covers the pre-lookup context checks).
+  `Dispatcher::entry`'s non-`Retain`-success branch therefore pins both
+  `provider.captured` and `core.retained`, and its `Retain`-success branch
+  installs the relation through `Provider::capture_from`; the chain across a step
+  is a broadcast lemma (`capture_unchanged_carries_relation`) whose triggers are
+  the two frame equalities. `Dispatcher::finalize` proves it never touches the
+  capture, `Dispatcher::deliver_done` proves that on a reachable state a refusal
+  is the "nothing was captured" case and so leaves the capture alone, and
+  `root`/`service` publish the whole statement. This added proof-only
+  postconditions and one snapshot local; no check, check order or committed state
+  changed.
 - `Core::deliver_done`: `activity_ended` -- exactly the named activity ends: the
   retained slot clears, the record keeps its identity and affected set, and its
   obligation becomes `Satisfied` only when it awaited the same key.
@@ -448,7 +475,12 @@ Revoke-increment postconditions:
   them bring them into scope (`broadcast use ...` inside `Core::dispatch`,
   `Core::deliver_done` and `Core::finalize`). That is how the conditional
   postcondition `inv(old) ==> inv(new)` is discharged without a new precondition
-  and without `assume`: the caller's own frame fact is the instantiation.
+  and without `assume`: the caller's own frame fact is the instantiation. The
+  same idiom carries the provider relation across `Dispatcher::entry`:
+  `capture_unchanged_carries_relation` is broadcast with the two frame equalities
+  (`captured` and `retained` unchanged) as separate triggers, because each step
+  supplies them in one fixed orientation, and `same_effect_key_option`'s symmetry
+  and transitivity are proved lemmas rather than assumed.
 - `attenuate_has_no_service_local` is the one new input the install frame needed:
   a caller holding a grant in the service domain has no local to install into
   (local 0 holds its parent, local 1 is the permanent reservation), so an
@@ -493,10 +525,11 @@ Revoke-increment postconditions:
   reachable from bootstrap as well: while a record for `Q` is outstanding, a
   finished ticket from an earlier cut is replayed at `poll` and then at
   `finalize` (both `Stale`, both leaving the whole state unchanged), a ticket
-  whose observer names the service incarnation is `Stale` even though the
-  service is a fixed entry -- the child-lineage check has to run for that one,
-  because the target's revoker is not the caller -- a sibling use still commits
-  during the cut, and only the current ticket reports `Ready` and finalizes.
+  whose observer names the service incarnation is `Stale` even though the service
+  is a fixed entry -- the stored record observer is part of the whole-record
+  match, and the caller-domain check alone would admit it -- a sibling use still
+  commits during the cut, and only the current ticket reports `Ready` and
+  finalizes.
 
 Host tests cover the four contracts' proposed traces, each against the real
 public entries:
@@ -504,9 +537,9 @@ public entries:
 | Contract trace | Host test |
 | --- | --- |
 | 1. Cut, blocked drain, unaffected sibling | `trace_one_cut_blocked_drain_and_unaffected_sibling`: subtree and `Revoke`-right denials; cut fences `P` and `S` but not `Q` or the root; `Pending` for the Root observer and `Denied` for Service; every affected use/attenuate/retain/delegate is `Stale` before permit checks; the sibling still commits; a second retention is `NoSpace`; a cut of the live root is `Busy`; wrong completion events discharge nothing; a saved ticket still polls and finalizes `Pending`; full Root attenuation is `NoSpace` |
-| 2. Exact completion and same-slot reuse | `trace_two_exact_completion_and_same_slot_reuse`: wrong-key events do nothing; the exact captured event makes the cut `Ready`; a new retention through `Q` survives a replay; finalization removes exactly `P` and `S`; re-attenuation into the same local mints a fresh serial and the old selector is `Stale`; the spent permit still denies; a second cut with only `Q`'s effect outstanding is `Ready`; old and wrong-revision tickets are `Stale` while the record is occupied; one finalization, duplicate `Stale`; `Q`'s effect releases its slot only on its own event |
-| 3. Other order, whole-root cut, unused slot | `trace_three_cancellation_and_ready_cut`, `trace_three_whole_root_cut_and_no_resurrection`, `trace_three_named_targets_and_revoker_authority`, `trace_three_blocked_delegation_after_a_cut`: pre-commit cancellation with full-state equality then live use/derive through the target; an effect that ends before its cut; a fenced target is `Stale` rather than `NoSpace` with an empty ledger; whole-root cut fences every descendant across both holders and still completes/finalizes with no live revoker; reissued `root_handle()` stays stale and a different host instance does not resurrect it; a live-but-foreign target (Service grant named by a Root caller) is `Denied` independently of its local bits, tested at the correct local, an out-of-range local and a wrong serial (the exact check order is inspected, not proved), and a foreign instance is `Stale`; delegation from a fenced parent is `Stale` and consumes nothing |
-| 4. Boundaries and visibility | `trace_four_exhausted_counters_keep_accepted_work_alive`: the admission and cut counters are parked at `u64::MAX` directly (a private boundary fixture no host run reaches), refuse every fresh number with full-state equality, and strand nothing -- the already accepted obligation still completes and finalizes. Serial exhaustion is covered by the transition contracts (`NoSpace` before install), not by parking the frontier. Plus the install-beneath-an-outstanding-cut test and every earlier baseline test |
+| 2. Exact completion and same-slot reuse | `trace_two_exact_completion_and_same_slot_reuse`: wrong-key events do nothing; the exact captured event makes the cut `Ready`; a new retention through `Q` survives a replay; a foreign select of `S` by the Root caller is `Denied` both while `S` is live and after its removal, while the Service caller's own selector for the removed grant is `Stale` (no occupancy oracle); finalization removes exactly `P` and `S`; re-attenuation into the same local mints a fresh serial and the old selector is `Stale`; the spent permit still denies; a second cut with only `Q`'s effect outstanding is `Ready`; old and wrong-revision tickets are `Stale` while the record is occupied; one finalization, duplicate `Stale`; `Q`'s effect releases its slot only on its own event |
+| 3. Other order, whole-root cut, unused slot | `trace_three_cancellation_and_ready_cut`, `trace_three_whole_root_cut_and_no_resurrection`, `trace_three_named_targets_and_revoker_authority`, `trace_three_blocked_delegation_after_a_cut`: pre-commit cancellation with full-state equality then live use/derive through the target; an effect that ends before its cut; a fenced target is `Stale` rather than `NoSpace` with an empty ledger; whole-root cut fences every descendant across both holders and still completes/finalizes with no live revoker; reissued `root_handle()` stays stale and a different host instance does not resurrect it; a live-but-foreign target (Service grant named by a Root caller) is `Denied` independently of its local bits, tested at the correct local, an out-of-range local and a wrong serial (the exact check order is inspected, not proved), and a foreign instance is `Stale`; delegation from a fenced parent is `Stale` and consumes nothing; `trace_three_unspent_permit_survives_a_pending_cut`: with the one delegation permit unspent, a fenced parent's `Delegate` is `Stale` with full-state equality, the live Root then spends the permit while the cut is `Pending` without disturbing the record, and the delegated Service grant (outside the cut) survives finalization |
+| 4. Boundaries and visibility | `trace_four_exhausted_counters_keep_accepted_work_alive`: the admission and cut counters are parked at `u64::MAX` directly (a private boundary fixture no host run reaches), refuse every fresh number with full-state equality, and strand nothing -- the already accepted obligation still completes and finalizes. `trace_four_last_issuable_counter_values_are_exact` covers the other side of each ceiling with real transitions: the serial counter parked one short mints the last serial through an attenuation (leaving a free local, so only the counter can refuse the next one) and the last child is fully usable; the admissions counter parked one short commits the final retained use, refuses every fresh admission afterwards with full-state equality, and still completes and finalizes the accepted obligation; the cut counter parked one short takes the last revision through a real cut and refuses the next cut once the record is gone. Plus the install-beneath-an-outstanding-cut test and every earlier baseline test |
 | (extra) Install beneath an outstanding cut | `install_beneath_an_outstanding_cut_keeps_the_cut_exact`: a live branch derives into a free Root local while a cut is outstanding; the child lands unfenced and usable, the fenced target stays `Stale`, the cut stays `Pending` until its own activity ends, and finalization removes only the cut |
 | (baseline) Bootstrap and derivation | `positive_witness_runs`, `public_entries_commit_once`, `receipt_names_the_admitted_effect`, `cross_domain_replay_is_denied`, `stale_and_invalid_selectors_are_denied`, `per_domain_geometry_and_revoke_rights`, `amplification_is_denied`, `derive_only_parent_cannot_spend_the_delegation_permit`, `cross_instance_selectors_are_stale`, `issuer_exhaustion_is_fail_closed`, `delegation_destination_and_one_shot_are_enforced`, `full_delegation_destination_reports_no_space`, `failed_transitions_leave_state_unchanged`, `manifest_inventory_is_checked` |
 
@@ -587,14 +620,23 @@ a condition on the proved transition contracts:
 
 - **Exact error variants.** Each transition proves success iff its named
   admissibility predicate. The `Error` returned on failure is body-inspected and
-  tested, not proved to be the specific variant named in this document.
+  tested, not proved to be the specific variant named in this document: that
+  holds for the baseline context/`Use`/`Attenuate`/`Delegate` codes above and
+  equally for the ordered lists of `Retain`, `BeginRevoke`, `Poll`,
+  `deliver_done` and `finalize`. What is proved is the commit/refuse split --
+  `r.is_ok() == <name>_admissible(...)` for every transition -- and, since those
+  predicates are defined from the same ordered check functions, that a request
+  committing means every listed check passed; it does not say which `Error` a
+  refusal carries. The prose order and the executable order agree by inspection.
 - **Public dispatch routing.** The invariant carries across the wrappers by
-  proof (see the entry postconditions above), but a full refinement statement is
-  not claimed: that `root`/`service` build exactly the authenticated context
-  they intend, that `entry` routes each `Request` variant to exactly the
-  internal transition the contract names, and that the returned `Response`
-  carries the internal outcome unchanged are body-inspected and tested. The gap
-  is the routing equality, not the invariant.
+  proof (see the entry postconditions above), and so does the one routing fact
+  the provider relation needs: `retain && r.is_ok()` is exactly
+  `committed_retention(r)`. A full refinement statement is still not claimed:
+  that `root`/`service` build exactly the authenticated context they intend,
+  that `entry` routes each `Request` variant to exactly the internal transition
+  the contract names, and that the returned `Response` carries the internal
+  outcome unchanged are body-inspected and tested. The gap is the rest of the
+  routing equality, not the invariant and not this gate.
 - **Provider evidence and custody.** The core proves exact matching and
   accounting against the sealed evidence. That the fixture provider really
   observed the activity end, that its custody is exclusive, and that the
@@ -611,7 +653,7 @@ a condition on the proved transition contracts:
 | Admissible success and defined denial | Each core transition proves `Ok` iff its named admissibility predicate. Exact rejection variants are only inspected and tested. |
 | Root provenance | Public host bootstrap installs one root in a new synthetic core via `BootstrapToken::consume` and the fixed checked manifest. No runtime request mints a root in an existing core, and `root_handle()` never recreates a retired one. |
 | Attenuation | Covered: `child_installed` gives bounded rights/scope, same object, parent link, fresh serial, one-slot write frame |
-| Admission versus revoke | Covered for this fixture: exact success frames for `Retain` and `BeginRevoke`, the inductive live-ancestor and ledger invariants, the admitted-dependent-before-cut and no-live-from-fenced result, the three executable witnesses, and `install_keeps_cut_ledger`, which proves an install beneath an outstanding cut keeps the cut exact. The reachable-state composition is proved at the entry layer too: `boot_with_instance` returns an invariant-satisfying dispatcher, every internal step carries `inv(old.core) ==> inv(final.core)`, and the public entries publish it as `dispatcher_inv(old) ==> dispatcher_inv(final)` |
+| Admission versus revoke | Covered for this fixture: exact success frames for `Retain` and `BeginRevoke`, the inductive live-ancestor and ledger invariants, the admitted-dependent-before-cut and no-live-from-fenced result, the three executable witnesses, and `install_keeps_cut_ledger`, which proves an install beneath an outstanding cut keeps the cut exact. The reachable-state composition is proved at the entry layer too: `boot_with_instance` returns a dispatcher satisfying the whole-dispatcher invariant (core invariant plus provider-captured/retained correspondence), every internal step carries `inv(old.core) ==> inv(final.core)`, and the public entries publish `dispatcher_inv(old) ==> dispatcher_inv(final)` |
 | Stale identities | Covered: instance id, boot id, domain incarnation, slot serial, object incarnation, grant holder, fence state, cut revision, and ticket observer are rechecked on every use |
 | Retirement and replay | Covered: one record and one retained slot with exact dependency accounting; `deliver_done` accepts only the current key; `Poll` and `finalize` are exact and read-only or state-exact; `Completed` removes exactly the affected set and resets no counter; old and duplicate tickets are `Stale` |
 | Trusted caller binding and bootstrap ingress | Named: `AuthCtx` is constructed only by the fixed `root`/`service` entries; the trusted composition root holds `&mut Dispatcher`; the one-time token is per core instance; instance ids are allocated outside the verified scope (uniqueness not proved, and not needed by any proof); the fixture provider and the private driver entries are trusted glue |
@@ -640,11 +682,14 @@ review, is
 host cut, synthetic retained effect and exact retirement, not linked into the
 kernel`, depending on `TOOL-VERUS`), with no attached condition. Each transition
 contract, all three witnesses, the invariant's preservation by every frame --
-including an install beneath an outstanding cut -- and its preservation across
-every entry from the verified constructor onward are proved unconditionally for
-that scope; the trust boundaries above and the unproved items in this section
-are outside it, not conditions on it. No inventory file is edited by this
-increment.
+including an install beneath an outstanding cut -- and the whole-dispatcher
+invariant's preservation across every entry from the verified constructor onward
+(core invariant plus the provider-captured/retained correspondence, seeded at
+boot, carried by `root`, `service`, `entry`, `deliver_done` and `finalize`) are
+proved unconditionally for that scope, as is the one routing fact that
+correspondence needs (`retain && r.is_ok()` iff the core retained). The trust
+boundaries above and the unproved items in this section are outside it, not
+conditions on it. No inventory file is edited by this increment.
 
 ## Trust boundaries and gaps
 
@@ -652,10 +697,11 @@ increment.
   holding `&mut Dispatcher` can call either fixture role; public `bootstrap`
   provisions a new independent synthetic root, not authority in any existing
   instance. A trusted harness controls custody. The request does not itself
-  select a caller. The invariant does carry across every wrapper by proof (the
-  entry postconditions above); what is not proved is kernel caller binding, a
-  routing refinement that the wrappers reach exactly the named internal
-  predicates, and a general inductive grant-forest invariant.
+  select a caller. The whole-dispatcher invariant does carry across every
+  wrapper by proof (the entry postconditions above); what is not proved is
+  kernel caller binding, the rest of the routing refinement (that the wrappers
+  reach exactly the named internal predicates and return their outcomes
+  unchanged), and a general inductive grant-forest invariant.
 - **Provider evidence is trusted evidence.** The core proves that a sealed event
   is matched exactly against the captured key and that only the matching event
   can satisfy the obligation. It does not prove that the named fixture provider
