@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
 """Explicit-path offline witness for the frozen M3 fixture.
 
-One open obtains at most 401 bytes. Exactly 400 bytes followed by EOF is
-required; size metadata alone is never trusted. The pinned full-file SHA-256 and
-the pinned copied-prefix SHA-256 are checked on that same in-memory snapshot,
-which is then piped byte-exactly to the Rust harness. The harness receives no
-path and no caller-supplied digest, re-inspects the same bytes, and compares the
-plan and a two-page model against independent literal values.
+One descriptor is opened non-blocking, fstat'ed and rejected unless it is a
+regular file, then read unbuffered for at most 401 bytes. Exactly 400 bytes
+followed by an observed EOF is required; size metadata alone is never trusted.
+The pinned full-file SHA-256 and the pinned copied-prefix SHA-256 are checked on
+that same in-memory snapshot, which is then piped byte-exactly to the in-tree
+Rust harness. The harness receives no path and no caller-supplied digest,
+re-inspects the same bytes, and compares the plan and a two-page model against
+independent literal values.
+
+The harness is not selectable from the command line: this script builds nothing
+and runs only the harness that `witness.sh` built from this directory with the
+pinned local toolchain. Treating an arbitrary executable as the witness would
+prove nothing.
 """
 
 import argparse
 import hashlib
 import os
+import stat
 import subprocess
 import sys
 import tempfile
 
 FIXTURE_LEN = 400
+HARNESS_NAME = "m3-real-witness"
 FULL_SHA256 = "cd0543b5fcd847bbcb43e55d06c679898c3003b40b05d7680f28418ca677ca34"
 PREFIX_LEN = 0xBB
 PREFIX_SHA256 = "896bbc717422d68e7a0aa8f0b691b605ed0b478b7f2526d2c0de66802a4606f6"
@@ -37,21 +46,67 @@ class Refusal(Exception):
 
 
 def load_exact(path):
-    """Open `path` once and return exactly 400 bytes only if EOF follows."""
+    """Return exactly 400 bytes read once from `path`, non-blocking.
+
+    A buffered `open` can park before any bound is applied (a FIFO with no
+    writer never delivers a byte) and may prefetch past the allowed window, so
+    custody is: one `os.open` with `O_NONBLOCK|O_CLOEXEC`, `fstat` on that same
+    descriptor and a non-regular rejection before any read, then unbuffered
+    `os.read` calls whose total never exceeds `FIXTURE_LEN + 1`.
+    """
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
     try:
-        handle = open(path, "rb")
+        fd = os.open(path, flags)
     except OSError as error:
         raise Refusal(f"cannot open {path}: {error}") from error
-    with handle:
-        data = handle.read(FIXTURE_LEN + 1)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise Refusal(
+                f"{path}: not a regular file "
+                f"(st_mode {stat.S_IFMT(info.st_mode):#o})"
+            )
+        chunks = []
+        total = 0
+        while total <= FIXTURE_LEN:
+            chunk = os.read(fd, FIXTURE_LEN + 1 - total)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        data = b"".join(chunks)
         if len(data) != FIXTURE_LEN:
             raise Refusal(
                 f"{path}: expected exactly {FIXTURE_LEN} bytes then EOF, "
                 f"read {len(data)}"
             )
-        if handle.read(1) != b"":
+        if os.read(fd, 1) != b"":
             raise Refusal(f"{path}: trailing data after {FIXTURE_LEN} bytes")
+    finally:
+        os.close(fd)
     return data
+
+
+def host_target():
+    """Return the host triple reported by the pinned local toolchain."""
+    try:
+        reported = subprocess.run(
+            ["rustc", "-vV"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise Refusal(f"cannot determine the host target from rustc -vV: {error}") from error
+    for line in reported.stdout.decode("utf-8", "replace").splitlines():
+        if line.startswith("host: "):
+            return line[len("host: "):].strip()
+    raise Refusal("rustc -vV did not report a host target")
+
+
+def built_harness(script_dir):
+    """Return the harness this directory's `witness.sh` built, if present."""
+    path = os.path.join(script_dir, "target", host_target(), "debug", HARNESS_NAME)
+    if not os.path.isfile(path):
+        raise Refusal(f"harness {path} is missing; run witness.sh to build it")
+    return path
 
 
 def run_harness(harness, data):
@@ -176,6 +231,32 @@ def self_test(data, harness, real_stdout):
             "structural plan unchanged"
         )
 
+        # A real-derived structural success that digest admission must still
+        # refuse: `p_memsz = 0x100` stays inside the same page, so the layout is
+        # admissible, but the file digest no longer matches.
+        grown = bytearray(data)
+        grown[0x68:0x70] = (0x100).to_bytes(8, "little")
+        if bytes(grown) == data:
+            raise Refusal("self-test memsz mutation changed nothing")
+        declared = os.path.join(scratch, "memsz")
+        with open(declared, "wb") as handle:
+            handle.write(grown)
+        expect_refusal(
+            "real-derived memsz change",
+            declared,
+            harness,
+            "full-file sha256 mismatch",
+        )
+
+        # Special files are refused before any read, so an unwritten FIFO cannot
+        # park the witness and a directory cannot be consumed as bytes.
+        fifo = os.path.join(scratch, "fifo")
+        os.mkfifo(fifo)
+        expect_refusal("unwritten fifo", fifo, harness, "not a regular file")
+        directory = os.path.join(scratch, "directory")
+        os.mkdir(directory)
+        expect_refusal("directory", directory, harness, "not a regular file")
+
         # The recipe binding must be live, not decorative: a single flipped byte
         # in an otherwise valid emitted page has to be refused.
         page = pinned_stack_page(real_stdout)
@@ -195,25 +276,26 @@ def self_test(data, harness, real_stdout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--path", required=True, help="frozen 400-byte fixture path")
-    parser.add_argument("--harness", required=True, help="built witness harness")
     args = parser.parse_args()
 
+    script_dir = os.path.dirname(os.path.abspath(__file__))
     try:
-        data, output = admit(args.path, args.harness)
+        harness = built_harness(script_dir)
+        data, output = admit(args.path, harness)
         print(
-            f"witness: admitted {args.path}: {FIXTURE_LEN} bytes, "
-            f"sha256 {FULL_SHA256}"
+            f"witness: host snapshot identity matched: {args.path}, "
+            f"{FIXTURE_LEN} bytes, sha256 {FULL_SHA256}"
         )
         for line in output.decode("utf-8", "replace").splitlines():
             if not line.startswith(PAGE_LINE):
                 print(line)
         print(f"witness: stack recipe: suffix sha256 {SUFFIX_SHA256}")
         print(f"witness: stack recipe: page sha256 {STACK_PAGE_SHA256}")
-        self_test(data, args.harness, output)
+        self_test(data, harness, output)
     except Refusal as error:
         print(f"witness: FAIL: {error}", file=sys.stderr)
         return 1
-    print("witness: self-tests ok")
+    print("witness: PASS")
     return 0
 
 

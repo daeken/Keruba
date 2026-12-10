@@ -61,18 +61,29 @@ impl Extent {
     }
 
     /// Whether the interval contains no bytes.
+    ///
+    /// A reversed interval (`hi < lo`) is also empty by this test: it denotes no
+    /// byte and is never a valid geometry.
     pub const fn is_empty(self) -> bool {
         self.lo >= self.hi
     }
 
     /// Whether `other` is wholly inside `self`.
+    ///
+    /// A reversed `other` contains nothing, so this is false. An empty `other`
+    /// is contained at any point inside `self`, and an empty `self` therefore
+    /// contains only empty extents at its own point.
     pub const fn contains(self, other: Self) -> bool {
-        self.lo <= other.lo && other.hi <= self.hi
+        other.lo <= other.hi && self.lo <= other.lo && other.hi <= self.hi
     }
 
-    /// Whether the two intervals share any byte. Empty intervals do not overlap.
+    /// Whether the two intervals share any byte.
+    ///
+    /// Empty and reversed intervals designate no byte and so overlap nothing:
+    /// `Extent::new(5, 5).overlaps(Extent::new(0, 10))` is false. Adjacent
+    /// intervals do not overlap either.
     pub const fn overlaps(self, other: Self) -> bool {
-        self.lo < other.hi && other.lo < self.hi
+        self.lo < self.hi && other.lo < other.hi && self.lo < other.hi && other.lo < self.hi
     }
 }
 
@@ -634,6 +645,26 @@ mod tests {
     }
 
     #[test]
+    fn extent_rejects_empty_and_reversed_queries() {
+        let page = Extent::new(0, 10);
+        // An empty extent designates no byte, so it overlaps nothing in either
+        // argument position; the same holds for a reversed extent.
+        assert!(!Extent::new(5, 5).overlaps(page));
+        assert!(!page.overlaps(Extent::new(5, 5)));
+        assert!(!Extent::new(7, 3).overlaps(page));
+        assert!(!page.overlaps(Extent::new(7, 3)));
+        assert!(Extent::new(0, 1).overlaps(page));
+        assert!(Extent::new(9, 11).overlaps(page));
+        // Adjacency is not overlap.
+        assert!(!Extent::new(10, 12).overlaps(page));
+        assert!(!Extent::new(10, 5).contains(Extent::new(6, 7)));
+        assert!(!page.contains(Extent::new(7, 3)));
+        assert!(page.contains(Extent::new(5, 5)));
+        assert!(page.contains(Extent::new(0, 10)));
+        assert!(!page.contains(Extent::new(0, 11)));
+    }
+
+    #[test]
     fn valid_plan_is_the_exact_literal_geometry() {
         let plan = accepted(&base_image());
         assert_eq!(plan.entry, 0x400078);
@@ -868,13 +899,8 @@ mod tests {
             assert_eq!(plan.entry, 0x400078, "p_align {align}");
             assert!(recipe_valid(&plan), "p_align {align}");
         }
-        // A one-byte VA shift is still refused, so `p_align = 1` cannot mask the
-        // page congruence.
-        let shifted_va = mutated(|bytes| {
-            put_u64(bytes, 0x70, 1);
-            put_u64(bytes, 0x50, 0x400001);
-        });
-        assert_eq!(rejected(&shifted_va), Reject::CongruenceMismatch);
+        // `p_align = 1` cannot mask the page congruence; the isolated negative is
+        // `offset_va_page_congruence_mismatch_is_rejected`.
         // The residue is not only checked but pinned: the EHDR must be covered
         // from file offset 0, so a congruent non-zero residue has no admissible
         // `p_offset` at all.
@@ -888,7 +914,14 @@ mod tests {
 
     #[test]
     fn offset_va_page_congruence_mismatch_is_rejected() {
-        let bytes = mutated(|bytes| put_u64(bytes, 0x50, 0x400010));
+        // Isolated on purpose: `p_align = 1` switches the separate alignment rule
+        // off and the entry stays a clean 0x40007c, so only the 4 KiB file/VA
+        // congruence can reject this candidate.
+        let bytes = mutated(|bytes| {
+            put_u64(bytes, 0x70, 1);
+            put_u64(bytes, 0x50, 0x400001);
+            put_u64(bytes, 24, 0x40007c);
+        });
         assert_eq!(rejected(&bytes), Reject::CongruenceMismatch);
     }
 
@@ -989,24 +1022,54 @@ mod tests {
 
     #[test]
     fn accepted_zero_fill_is_distinct_from_page_slack() {
-        // `memsz` above `filesz` inside the same page. The declared zero fill is
-        // the 0x200-byte tail of the load; the remaining 0xd45 bytes to the page
-        // end are slack. The recipe zeroes both, but only the tail is declared.
-        let plan = accepted(&mutated(|bytes| put_u64(bytes, 0x68, 0x2bb)));
+        // `p_memsz = 0x100` above `p_filesz = 0xbb` inside the same page. The
+        // declared zero fill is the 0x45-byte tail of the load; the remaining
+        // 0xf00 bytes to the page end are slack. The recipe zeroes both, but only
+        // the tail is declared.
+        let plan = accepted(&mutated(|bytes| put_u64(bytes, 0x68, 0x100)));
         assert_eq!(plan.initialized, Extent::new(0x400000, 0x4000bb));
-        assert_eq!(plan.declared_load, Extent::new(0x400000, 0x4002bb));
-        assert_eq!(plan.declared_zero, Extent::new(0x4000bb, 0x4002bb));
-        assert_eq!(plan.declared_zero.len(), Some(0x200));
+        assert_eq!(plan.declared_load, Extent::new(0x400000, 0x400100));
+        assert_eq!(plan.declared_zero, Extent::new(0x4000bb, 0x400100));
+        assert_eq!(plan.declared_zero.len(), Some(0x45));
         // `rx_zero` deliberately starts at the *initialized* end, so it covers
         // the declared tail and the undeclared slack together.
         assert_eq!(plan.rx_zero, Extent::new(0x4000bb, 0x401000));
         assert_eq!(plan.rx_zero.len(), Some(0xf45));
-        assert_eq!(plan.rx_page.hi - plan.declared_load.hi, 0xd45);
+        assert_eq!(plan.rx_page.hi - plan.declared_load.hi, 0xf00);
         assert_eq!(
-            plan.declared_zero.len().unwrap() + 0xd45,
+            plan.declared_zero.len().unwrap() + 0xf00,
             plan.rx_zero.len().unwrap()
         );
         assert_eq!(plan.entry_span, Extent::new(0x400078, 0x40007c));
+        assert!(recipe_valid(&plan));
+    }
+
+    #[test]
+    fn nonliteral_plan_follows_a_moved_phdr_table_and_alternate_entry() {
+        // Geometry the frozen literals do not cover: the PHDR table moves to file
+        // offset 0x100 (still inside the load) and the entry moves to 0x400140.
+        // Every derived field must follow the record rather than a constant.
+        let mut bytes = base_image();
+        let record = bytes[0x40..0x78].to_vec();
+        bytes[0x100..0x138].copy_from_slice(&record);
+        put_u64(&mut bytes, 32, 0x100);
+        // The record the loader reads is the moved copy at 0x100, so its sizes
+        // are written there (0x100 + 0x20 and 0x100 + 0x28).
+        put_u64(&mut bytes, 0x120, 0x160);
+        put_u64(&mut bytes, 0x128, 0x160);
+        put_u64(&mut bytes, 24, 0x400140);
+        bytes[0x140..0x144].copy_from_slice(&[0xaa, 0xbb, 0xcc, 0xdd]);
+        let plan = accepted(&bytes);
+        assert_eq!(plan.copy_file, Extent::new(0, 0x160));
+        assert_eq!(plan.initialized, Extent::new(0x400000, 0x400160));
+        assert_eq!(plan.ehdr_va, Extent::new(0x400000, 0x400040));
+        assert_eq!(plan.phdr_va, Extent::new(0x400100, 0x400138));
+        assert_eq!(plan.entry, 0x400140);
+        assert_eq!(plan.entry_span, Extent::new(0x400140, 0x400144));
+        assert_eq!(plan.declared_zero, Extent::new(0x400160, 0x400160));
+        assert_eq!(plan.rx_zero, Extent::new(0x400160, 0x401000));
+        assert_eq!(plan.stack_words[5], 0x400100);
+        assert_eq!(plan.stack_words[13], 0x400140);
         assert!(recipe_valid(&plan));
     }
 

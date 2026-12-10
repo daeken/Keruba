@@ -13,6 +13,13 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
+# Resolve the caller's path before any chdir, so a relative argument keeps
+# meaning what it meant in the caller's working directory.
+case "$1" in
+    /*) fixture="$1" ;;
+    *) fixture="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;;
+esac
+
 host="$(rustc -vV | sed -n 's/^host: //p')"
 if [ -z "$host" ]; then
     echo "cannot determine the host target from rustc -vV" >&2
@@ -21,9 +28,9 @@ fi
 
 cd "$here"
 export CARGO_TARGET_DIR="$here/target"
-cargo build --offline --quiet --manifest-path "$here/Cargo.toml" \
+cargo build --locked --offline --quiet --manifest-path "$here/Cargo.toml" \
     --bin m3-real-witness --target "$host"
 
-exec python3 "$here/witness.py" \
-    --path "$1" \
-    --harness "$here/target/$host/debug/m3-real-witness"
+# The harness is fixed by this directory and the host triple; witness.py derives
+# the same path and accepts no executable override.
+exec python3 "$here/witness.py" "--path=$fixture"

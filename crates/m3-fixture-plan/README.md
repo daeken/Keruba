@@ -22,7 +22,7 @@ SHA-256 `cd0543b5fcd847bbcb43e55d06c679898c3003b40b05d7680f28418ca677ca34`.
 | Item | State |
 | --- | --- |
 | Structural rejection/acceptance and plan derivation (`inspect`) | specified, implemented, host-tested; **not proved** |
-| Synthetic host tests (no external bytes) | 38 tests, default `cargo test` |
+| Synthetic host tests (no external bytes) | 40 tests, default `cargo test` |
 | Real-artifact witness (explicit path, pinned digest, same snapshot) | separate mandatory offline command |
 | Proof inventory / compatibility matrix | deliberately unchanged; this slice adds no `verified` claim |
 
@@ -114,6 +114,9 @@ snapshot that was inspected. A caller-provided digest or plan is never evidence.
   placement from the aligned page top, `lo <= SP < hi`, and the whole word vector, string and
   padding within the page. Production uses only the fixed page-aligned stack extent; there is no
   caller-supplied stack pointer, size, argv or auxv.
+* `Extent` is a half-open interval. An empty or reversed extent designates no byte: it overlaps
+  nothing and `contains` treats a reversed `other` as containing nothing, while an empty `other` is
+  contained at any point inside `self`.
 * The three pointer referents use checked span containment and are not interchangeable:
   `argv[0]` is the whole `/fixture\0` in the initialized stack suffix, `AT_PHDR` is the whole
   56-byte table in initialized ELF bytes, and `AT_ENTRY` is the full four-byte instruction in
@@ -129,18 +132,30 @@ slice:
 bash crates/m3-fixture-plan/witness.sh /Users/daeken/keruba-oracle/runs8/keruba-linux-reference-19vniruj/fixture
 ```
 
-`witness.py` opens that path once, reads at most 401 bytes, requires exactly 400 followed by EOF,
-and checks the pinned full-file and copied-prefix SHA-256 values on that same in-memory snapshot.
-It then pipes those exact bytes to the small Rust harness. The harness receives no path and no
-digest, reads at most 401 stdin bytes, re-inspects the same bytes, and compares the plan, raw ELF
-fields, a two-page model and the three referents against independent literal values. The harness
-builds the stack page from the *plan's own* recipe fields and emits it, and the wrapper hashes the
-144-byte suffix and the whole page against the two pinned recipe digests above, so a changed recipe
-cannot pass unnoticed. The same run also requires refusal of an absent path, a trailing byte, a
-short read, a wrong full-file digest and a forged stack page, and separately shows that flipping
-byte `0xbb` in the non-loaded suffix is denied by digest admission while leaving the structural plan
-unchanged. The mutations are temporary test copies, never replacements of the artifact. A missing or
-mismatching real artifact fails the witness; it is never skipped or substituted.
+`witness.py` opens that path once with `O_RDONLY | O_NONBLOCK | O_CLOEXEC`, rejects it unless
+`fstat` on that same descriptor says it is a regular file, and only then reads unbuffered, never
+more than 401 bytes in total, requiring exactly 400 followed by an observed EOF. A buffered `open`
+would be wrong here: it can park on a FIFO with no writer before any bound applies and can prefetch
+past the window. It then checks the pinned full-file and copied-prefix SHA-256 values on that same
+in-memory snapshot and pipes those exact bytes to the small Rust harness. The harness receives no
+path and no digest, reads at most 401 stdin bytes, re-inspects the same bytes, and compares the
+plan, raw ELF fields, a two-page model and the three referents against independent literal values.
+The harness builds the stack page from the *plan's own* recipe fields and emits it, and the wrapper
+hashes the 144-byte suffix and the whole page against the two pinned recipe digests above, so a
+changed recipe cannot pass unnoticed. The same run also requires refusal of an absent path, a
+trailing byte, a short read, a wrong full-file digest, an unwritten FIFO, a directory and a forged
+stack page, and separately shows that flipping byte `0xbb` in the non-loaded suffix is denied by
+digest admission while leaving the structural plan unchanged, and that a real-derived `p_memsz`
+change stays structurally admissible but is still denied by digest. The mutations are temporary test
+copies, never replacements of the artifact. A missing or mismatching real artifact fails the
+witness; it is never skipped or substituted.
+
+The witness is deliberately not configurable: there is no option to substitute another executable.
+`witness.sh` builds the in-tree harness with the pinned local toolchain and `witness.py` derives that
+same path itself, so the run means "this snapshot, this reviewed harness". The wrapper prints
+`host snapshot identity matched` after custody and admission, and a final `witness: PASS` only after
+every self-test. Both wrappers resolve a caller-relative fixture path before they `chdir`, and both
+build with `--locked`.
 
 No QEMU, kernel, guest or network access is involved. The witness admits nothing at runtime: it
 only binds one inspected snapshot to the reviewed constants.
@@ -169,7 +184,7 @@ trap dispatch, output authority and any paired Linux comparison, remain later C8
 
 ```sh
 cd crates/m3-fixture-plan
-cargo test                 # 38 synthetic host tests, no external bytes
+cargo test                 # 40 synthetic host tests, no external bytes
 bash check.sh /path/to/frozen/fixture   # tests, clippy, fmt, structural probe, real witness
 ```
 

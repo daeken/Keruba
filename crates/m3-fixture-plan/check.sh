@@ -14,14 +14,21 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
+# Resolve the caller's path before any chdir, so a relative argument keeps
+# meaning what it meant in the caller's working directory.
+case "$1" in
+    /*) fixture="$1" ;;
+    *) fixture="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;;
+esac
+
 cd "$here"
 export CARGO_TARGET_DIR="$here/target"
 
 printf '== cargo test\n'
-cargo test --offline
+cargo test --locked --offline
 
 printf '== cargo clippy\n'
-cargo clippy --offline --all-targets -- -D warnings
+cargo clippy --locked --offline --all-targets -- -D warnings
 
 printf '== cargo fmt --check\n'
 cargo fmt --check
@@ -43,4 +50,4 @@ if grep -nE '^\[dependencies\]' Cargo.toml; then
 fi
 
 printf '== explicit real witness\n'
-bash "$here/witness.sh" "$1"
+bash "$here/witness.sh" "$fixture"
