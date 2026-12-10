@@ -1820,6 +1820,7 @@ spec fn poll_error(c: &Core, ctx: &AuthCtx, ticket: Ticket) -> Option<Error> {
                             && same_object(r.object, ticket.object)
                             && r.revision == ticket.revision
                             && same_instance(r.instance, ticket.instance)
+                            && same_domain(r.observer, ticket.observer)
                         {
                             None
                         } else {
@@ -2839,6 +2840,8 @@ impl Core {
             || rec.revision != ticket.revision
             || rec.object.id != ticket.object.id
             || rec.object.inc != ticket.object.inc
+            || rec.observer.id.bits != ticket.observer.id.bits
+            || rec.observer.inc != ticket.observer.inc
         {
             return Err(Error::Stale);
         }
@@ -5459,15 +5462,29 @@ proof fn unchanged_keeps_inventory(old: &Core, new: &Core)
     }
 }
 
-/// A step that changes nothing keeps the invariant. `Poll` and the `Pending` exit
-/// of the private finalizer have exactly this frame. The rlimit is proof-search
-/// budget only: the frame must re-establish every pointwise conjunct plus the
-/// snapshot equality of the cut, and the default budget does not reach it.
+/// A step that leaves the tables, the record and the counters alone keeps the
+/// invariant, and the one counter it may move is `admissions`, upward: a commit
+/// that only spends an admission changes no table entry, no key and no record,
+/// and every admission-bounded clause in the invariant is monotone in that
+/// counter. `unchanged_preserves_inv` is the equality case; `use_preserves_inv`
+/// is the spending case.
+/// The rlimit is proof-search budget only: the frame must re-establish every
+/// pointwise conjunct plus the snapshot equality of the cut, and the default
+/// budget does not reach it.
 #[verifier::rlimit(4000000)]
-proof fn unchanged_preserves_inv(old: &Core, new: &Core)
+proof fn frame_preserves_inv(old: &Core, new: &Core)
     requires
         inv(old),
-        unchanged(new, old),
+        same_instance(new.instance, old.instance),
+        new.manifest == old.manifest,
+        new.boot_id == old.boot_id,
+        new.slots@ == old.slots@,
+        new.next_serial == old.next_serial,
+        new.admissions >= old.admissions,
+        new.delegation_used == old.delegation_used,
+        new.cut_revision == old.cut_revision,
+        same_record_option(new.record, old.record),
+        same_effect_key_option(new.retained, old.retained),
     ensures inv(new)
 {
     assert(same_instance(new.instance, old.instance));
@@ -5475,7 +5492,7 @@ proof fn unchanged_preserves_inv(old: &Core, new: &Core)
     assert(new.boot_id == old.boot_id);
     assert(new.slots@ == old.slots@);
     assert(new.next_serial == old.next_serial);
-    assert(new.admissions == old.admissions);
+    assert(new.admissions >= old.admissions);
     assert(new.delegation_used == old.delegation_used);
     assert(new.cut_revision == old.cut_revision);
     assert(same_effect_key_option(new.retained, old.retained));
@@ -5737,6 +5754,35 @@ proof fn unchanged_preserves_inv(old: &Core, new: &Core)
     // Nothing moves, so the cut stays exact.
     same_record_option_keeps_cut(new.record, old.record);
     cut_ledger_kept(old, new);
+}
+
+/// A step that changes nothing keeps the invariant. `Poll` and the `Pending`
+/// exit of the private finalizer have exactly this frame.
+proof fn unchanged_preserves_inv(old: &Core, new: &Core)
+    requires
+        inv(old),
+        unchanged(new, old),
+    ensures inv(new)
+{
+    frame_preserves_inv(old, new);
+}
+
+/// A committed admission spends exactly one admission and touches nothing else,
+/// so the invariant carries across it.
+proof fn use_preserves_inv(
+    old: &Core,
+    new: &Core,
+    ctx: DomainKey,
+    h: Handle,
+    effect: Effect,
+    receipt: UseReceipt,
+)
+    requires
+        inv(old),
+        use_admitted(new, old, ctx, h, effect, receipt),
+    ensures inv(new)
+{
+    frame_preserves_inv(old, new);
 }
 
 /// The field-level content of `same_record_option` on two known records.
@@ -8022,7 +8068,7 @@ pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
         &core, &ctx_root, root, Rights::USE_AND_DERIVE, Scope::READ_WRITE,
     ));
     let old_core = core;
-    let _q = match core.attenuate(&ctx_root, root, Rights::USE_AND_DERIVE, Scope::READ_WRITE) {
+    let q = match core.attenuate(&ctx_root, root, Rights::USE_AND_DERIVE, Scope::READ_WRITE) {
         Ok(h) => {
             assert((h.local as int) < domain_capacity(h.domain.id));
             assert(same_domain(ctx_root.domain, core.manifest.root)
@@ -8133,6 +8179,24 @@ pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
         assert(same_key(k.grant, grant_key(&before_cut, cg)));
         child_in_lineage(&before_cut, si, pi, cg, tg);
         retained_in_cut(&before_cut, &core, &ctx_root, p, ticket, k, si, cg, tg);
+    }
+    assert(inv(&core));
+    assert(cut_ledger(&core));
+
+    // A disjoint sibling keeps its authority through the cut: an admission
+    // through `Q` commits while the record is outstanding, and it touches no
+    // table entry, key or record.
+    assert(use_admissible(&core, &ctx_root, q, Effect::Read));
+    let before_sibling = core;
+    match core.use_grant(&ctx_root, q, Effect::Read) {
+        Ok(receipt) => {
+            proof {
+                use_preserves_inv(
+                    &before_sibling, &core, ctx_root.domain, q, Effect::Read, receipt,
+                );
+            }
+        }
+        Err(_) => { return false; }
     }
     assert(inv(&core));
     assert(cut_ledger(&core));
@@ -8418,6 +8482,231 @@ pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
     true
 }
 
+/// Executable witness, reachable from bootstrap: an old ticket is refused while
+/// a later record occupies the single retirement slot, and so is a ticket whose
+/// bound observer matches the caller but not the stored record. `Poll` and the
+/// private finalizer both match the whole current record, so neither the cut
+/// revision nor the observer can be taken from the caller's side.
+pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+    ensures ok
+{
+    let instance = InstanceId { bits: FIRST_INSTANCE_ID };
+    let booted = boot_core(instance);
+    assert(booted.is_ok());
+    let mut core = match booted {
+        Ok(c) => c,
+        Err(_) => { return false; }
+    };
+    proof {
+        inv_at_boot(&core, &fixture_manifest_spec(), instance);
+    }
+    let root = Handle {
+        instance,
+        domain: core.manifest.root,
+        local: 0,
+        serial: FIRST_ROOT_SERIAL,
+        object: core.manifest.object,
+    };
+    let ctx_root = AuthCtx {
+        instance,
+        boot_id: core.boot_id,
+        domain: core.manifest.root,
+        class: ExecClass::CORE,
+    };
+    let ctx_service = AuthCtx {
+        instance,
+        boot_id: core.boot_id,
+        domain: core.manifest.service,
+        class: ExecClass::CORE,
+    };
+
+    // Two siblings, so the two cuts below name different grants.
+    assert(attenuate_admissible(
+        &core, &ctx_root, root, Rights::USE_DERIVE_AND_REVOKE, Scope::READ_WRITE,
+    ));
+    let old_core = core;
+    let p = match core.attenuate(&ctx_root, root, Rights::USE_DERIVE_AND_REVOKE, Scope::READ_WRITE) {
+        Ok(h) => {
+            assert((h.local as int) < domain_capacity(h.domain.id));
+            assert(same_domain(ctx_root.domain, core.manifest.root)
+                || same_domain(ctx_root.domain, core.manifest.service));
+            proof {
+                exec_install_preserves_inv(
+                    &old_core,
+                    &core,
+                    h,
+                    root,
+                    ctx_root.domain,
+                    Rights::USE_DERIVE_AND_REVOKE,
+                    Scope::READ_WRITE,
+                );
+            }
+            h
+        }
+        Err(_) => { return false; }
+    };
+    assert(inv(&core));
+    assert(attenuate_admissible(
+        &core, &ctx_root, root, Rights::USE_AND_DERIVE, Scope::READ_WRITE,
+    ));
+    let old_core = core;
+    let q = match core.attenuate(&ctx_root, root, Rights::USE_AND_DERIVE, Scope::READ_WRITE) {
+        Ok(h) => {
+            assert((h.local as int) < domain_capacity(h.domain.id));
+            assert(same_domain(ctx_root.domain, core.manifest.root)
+                || same_domain(ctx_root.domain, core.manifest.service));
+            proof {
+                exec_install_preserves_inv(
+                    &old_core,
+                    &core,
+                    h,
+                    root,
+                    ctx_root.domain,
+                    Rights::USE_AND_DERIVE,
+                    Scope::READ_WRITE,
+                );
+            }
+            h
+        }
+        Err(_) => { return false; }
+    };
+    assert(inv(&core));
+
+    // The first cut of `P` has nothing to await, so it finalizes at once and
+    // leaves the record empty at revision 1.
+    assert(begin_revoke_admissible(&core, &ctx_root, p, p, Disposition::Proceed));
+    let before_first_cut = core;
+    let ticket1 = match core.begin_revoke(&ctx_root, p, p, Disposition::Proceed) {
+        Ok(t) => {
+            proof {
+                revoke_preserves_inv(&before_first_cut, &core, &ctx_root, p, t);
+            }
+            t
+        }
+        Err(_) => { return false; }
+    };
+    assert(inv(&core));
+    assert(finalize_admissible(&core, ticket1));
+    let before_first_finalize = core;
+    match core.finalize(ticket1) {
+        Ok(completion) => {
+            assert(completion == Completion::Completed);
+            proof {
+                finalize_preserves_inv(&before_first_finalize, &core, ticket1, completion);
+            }
+        }
+        Err(_) => { return false; }
+    }
+    assert(inv(&core));
+
+    // A second cut, of the other sibling, now occupies the slot at revision 2.
+    // `Q` has no `Revoke`, so the root is the revoker and `Q` the target.
+    assert(begin_revoke_admissible(&core, &ctx_root, root, q, Disposition::Proceed)) by {
+        // `Q` hangs from the root, so the root's key is in `Q`'s lineage.
+        let rq = choose|g: Grant| grant_at(&core, q.domain.id, q.local) == Some(g);
+        let rg = choose|g: Grant| grant_at(&core, root.domain.id, root.local) == Some(g);
+        assert(grant_at(&core, q.domain.id, q.local) == Some(rq));
+        assert(grant_at(&core, root.domain.id, root.local) == Some(rg));
+        slot_index_bounds(q.domain.id, q.local);
+        slot_index_bounds(root.domain.id, root.local);
+        grant_at_slot_grant(&core, q.domain.id, q.local);
+        grant_at_slot_grant(&core, root.domain.id, root.local);
+        let qi = base(q.domain.id) + (q.local as int);
+        let ri = base(root.domain.id) + (root.local as int);
+        assert(slot_grant(&core, qi) == Some(rq));
+        assert(slot_grant(&core, ri) == Some(rg));
+        assert(match rq.parent {
+            Some(pk) => same_key(pk, grant_key(&core, rg)),
+            None => false,
+        });
+        child_in_lineage(&core, qi, ri, rq, rg);
+    };
+    let before_second_cut = core;
+    let ticket2 = match core.begin_revoke(&ctx_root, root, q, Disposition::Proceed) {
+        Ok(t) => {
+            proof {
+                revoke_preserves_inv(&before_second_cut, &core, &ctx_root, q, t);
+            }
+            t
+        }
+        Err(_) => { return false; }
+    };
+    assert(inv(&core));
+    assert(cut_ledger(&core));
+
+    // Replaying the first ticket while the new record is occupied is refused
+    // and changes nothing.
+    assert(poll_error(&core, &ctx_root, ticket1) == Some(Error::Stale));
+    let before_replay = core;
+    match core.poll(&ctx_root, ticket1) {
+        Ok(_) => { return false; }
+        Err(_) => {
+            proof {
+                unchanged_preserves_inv(&before_replay, &core);
+            }
+        }
+    }
+    assert(inv(&core));
+    assert(finalize_error(&core, ticket1) == Some(Error::Stale));
+    let before_replay_finalize = core;
+    match core.finalize(ticket1) {
+        Ok(_) => { return false; }
+        Err(_) => {
+            proof {
+                unchanged_preserves_inv(&before_replay_finalize, &core);
+            }
+        }
+    }
+    assert(inv(&core));
+
+    // A ticket whose observer matches the polling caller but not the stored
+    // record is refused as well: the record's own observer is part of the
+    // match, not only the caller's binding.
+    let foreign_observer = Ticket {
+        observer: DomainKey { id: DomainId::SERVICE, inc: 1 },
+        ..ticket2
+    };
+    assert(poll_error(&core, &ctx_service, foreign_observer) == Some(Error::Stale));
+    assert(!poll_admissible(&core, &ctx_service, foreign_observer));
+    let before_observer_replay = core;
+    match core.poll(&ctx_service, foreign_observer) {
+        Ok(_) => { return false; }
+        Err(_) => {
+            proof {
+                unchanged_preserves_inv(&before_observer_replay, &core);
+            }
+        }
+    }
+    assert(inv(&core));
+
+    // The current ticket still sees and finalizes the second cut.
+    assert(poll_admissible(&core, &ctx_root, ticket2));
+    let before_poll = core;
+    match core.poll(&ctx_root, ticket2) {
+        Ok(progress) => {
+            assert(progress == Progress::Ready);
+            proof {
+                unchanged_preserves_inv(&before_poll, &core);
+            }
+        }
+        Err(_) => { return false; }
+    }
+    assert(inv(&core));
+    assert(finalize_admissible(&core, ticket2));
+    let before_finalize = core;
+    match core.finalize(ticket2) {
+        Ok(completion) => {
+            assert(completion == Completion::Completed);
+            proof {
+                finalize_preserves_inv(&before_finalize, &core, ticket2, completion);
+            }
+        }
+        Err(_) => { return false; }
+    }
+    assert(inv(&core));
+    true
+}
+
 } // verus!
 
 // ---------------------------------------------------------------------------
@@ -8490,6 +8779,45 @@ mod tests {
     #[test]
     fn revoke_witness_cancel_runs() {
         assert!(revoke_witness_cancel_and_cut_before_retain());
+    }
+
+    #[test]
+    fn revoke_witness_old_ticket_runs() {
+        assert!(revoke_witness_old_ticket_while_occupied());
+    }
+
+    /// `Poll` matches the stored record's own observer, not only the caller's
+    /// binding: a ticket naming the other fixed domain passes the caller check
+    /// and is still refused while the record is occupied.
+    #[test]
+    fn poll_matches_the_stored_record_observer() {
+        let mut d = boot();
+        let root = d.root_handle();
+        let child = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_DERIVE_AND_REVOKE,
+            scope: Scope::READ_WRITE,
+        }));
+        let ticket = match d.root(Request::BeginRevoke {
+            revoker: child,
+            target: child,
+            disposition: Disposition::Proceed,
+        }) {
+            Ok(Response::Started(t)) => t,
+            _ => panic!("the cut must be admitted"),
+        };
+        let foreign_observer = Ticket {
+            observer: DomainKey { id: DomainId::SERVICE, inc: 1 },
+            ..ticket
+        };
+        match d.service(Request::Poll { ticket: foreign_observer }) {
+            Err(Error::Stale) => {}
+            _ => panic!("a ticket naming the wrong observer must be stale"),
+        }
+        match d.root(Request::Poll { ticket }) {
+            Ok(Response::Progress(Progress::Ready)) => {}
+            _ => panic!("the stored record's own ticket must poll"),
+        }
     }
 
     #[test]

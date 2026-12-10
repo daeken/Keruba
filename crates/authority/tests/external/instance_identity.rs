@@ -9,8 +9,8 @@
 extern crate authority;
 
 use authority::{
-    Dispatcher, DomainId, Effect, Error, Handle, Request, Response, Rights, Scope,
-    DELEGATION_DESTINATION,
+    Dispatcher, Disposition, DomainId, Effect, Error, Handle, Progress, Request, Response, Rights,
+    Scope, Ticket, DELEGATION_DESTINATION,
 };
 
 fn boot() -> Dispatcher {
@@ -50,6 +50,13 @@ fn stale(label: &str, r: Result<Response, Error>) {
 fn admitted(label: &str, r: Result<Response, Error>) {
     if r.is_err() {
         panic!("{label}: own selector must work");
+    }
+}
+
+fn started(r: Result<Response, Error>) -> Ticket {
+    match r {
+        Ok(Response::Started(t)) => t,
+        _ => panic!("the cut must be admitted"),
     }
 }
 
@@ -111,6 +118,30 @@ fn main() {
         handle: b_delegated,
         effect: Effect::Read,
     }));
+
+    // Both dispatchers now hold a live retirement record over the same target
+    // key and revision: each cuts its own Root child. A ticket one returns is
+    // refused by the other, and each dispatcher's own ticket still polls.
+    let a_ticket = started(a.root(Request::BeginRevoke {
+        revoker: a_root,
+        target: a_child,
+        disposition: Disposition::Proceed,
+    }));
+    let b_ticket = started(b.root(Request::BeginRevoke {
+        revoker: b_root,
+        target: b_child,
+        disposition: Disposition::Proceed,
+    }));
+    stale("foreign ticket poll", b.root(Request::Poll { ticket: a_ticket }));
+    stale("foreign ticket poll reverse", a.root(Request::Poll { ticket: b_ticket }));
+    match a.root(Request::Poll { ticket: a_ticket }) {
+        Ok(Response::Progress(Progress::Ready)) => {}
+        _ => panic!("own ticket must poll as ready"),
+    }
+    match b.root(Request::Poll { ticket: b_ticket }) {
+        Ok(Response::Progress(Progress::Ready)) => {}
+        _ => panic!("own ticket must poll as ready"),
+    }
 
     // A dispatcher booted later refuses selectors issued by the earlier ones.
     let mut c = boot();
