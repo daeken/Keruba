@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Run Keruba's current proof targets with the pinned Verus release."""
+"""Run Keruba's current proof targets with the pinned Verus release.
+
+The proof targets are the byte-end arithmetic, the claim checks below and the
+host tests of the compiler choice every smoke shares. Those tests decide which
+`rustc` the smokes use and refuse one they cannot attribute, so they run here
+rather than only when someone remembers them (`scripts/rust_tools_test.py`).
+"""
 
 import json
 import os
@@ -28,6 +34,12 @@ def main():
             sys.exit(f"wrong Verus version: need {lock['verus']['tag']}")
         status = subprocess.run(
             [verus, "--no-cheating", "--crate-type=lib", "verification/checked_byte_end.rs"],
+            cwd=ROOT, env=env, check=False,
+        ).returncode
+        if status:
+            return status
+        status = subprocess.run(
+            [sys.executable, "scripts/rust_tools_test.py"],
             cwd=ROOT, env=env, check=False,
         ).returncode
         if status:
