@@ -488,6 +488,10 @@ def audit(elf, readobj, objdump):
                                 % (kind, offset, here[0]["Symbol"]["Value"],
                                    target["Name"]["Name"], target["Section"]["Name"],
                                    CONTINUATION))
+        # Defensive: no object the assembler or llvm-objcopy can produce
+        # reaches this branch (a retyped section symbol prints as `<null>` and
+        # is caught by the relocation triple; a second defined `.text` symbol
+        # trips the unique-name check). Kept for hand-built objects.
         elif (target["Type"]["Name"], target["Name"]["Name"],
               target["Section"]["Name"]) != ("Section", ".text", ".text"):
             problems.append("the %s relocation at 0x%x resolves to index %s, %r/%s in %s, "
@@ -842,7 +846,7 @@ def main(argv):
             print("capture_check: %d of %d mutations rejected for the stated reason"
                   % (len(MUTATIONS), len(MUTATIONS)))
 
-            # Three properties cannot be broken from the source at all: the
+            # These properties cannot be broken from the source at all: the
             # empty note section is created for the object by rustc, and the
             # symbol a relocation really points at is a fact of the table, not
             # of the assembly. The gate builds those broken objects itself, so

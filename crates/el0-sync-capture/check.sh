@@ -63,8 +63,8 @@ EOF
 readobj="$(printf '%s\n' "$tools" | sed -n 1p)"
 objdump="$(printf '%s\n' "$tools" | sed -n 2p)"
 objcopy="$(printf '%s\n' "$tools" | sed -n 3p)"
-if [ -z "$readobj" ] || [ -z "$objdump" ]; then
-    echo "el0-sync-capture: environment problem: the pinned toolchain has no llvm-readobj or llvm-objdump" >&2
+if [ -z "$readobj" ] || [ -z "$objdump" ] || [ -z "$objcopy" ]; then
+    echo "el0-sync-capture: environment problem: the pinned toolchain is missing one of llvm-readobj, llvm-objdump or llvm-objcopy" >&2
     exit 3
 fi
 

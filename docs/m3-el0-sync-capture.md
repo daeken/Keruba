@@ -178,8 +178,15 @@ Each of these was shown to be load-bearing by removing the check it names: the
 probe is then accepted, or rejected for a different reason, and the gate goes
 red. The assembler emits none of these objects and `check.sh` always builds from
 source, so this is the `--object` surface held to the same standard as the
-build - the checks are only reachable there, and a check nobody exercises is a
-claim, not a gate.
+build - a check nobody exercises is a claim, not a gate.
+
+One branch stays defensive. The two park halves must resolve to a `Section`
+symbol of `.text`, and no object reachable from the assembler or from
+`llvm-objcopy` exercises that branch: retyping the section symbol makes its
+printed name `<null>`, which the relocation-triple check rejects first, and
+adding a second defined `.text` symbol trips the unique-name check. It is kept
+because a hand-built object is the surface it guards, but it is a guard, not a
+demonstrated check, and removing it would not turn any probe red.
 
 ## 5. Trust, and the limits of this evidence
 
