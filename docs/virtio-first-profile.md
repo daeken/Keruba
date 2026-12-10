@@ -13,9 +13,10 @@ single-thread TCG, one non-transitional `virtio-net-pci` function at `00:01.0`
 60-byte frame and independently observes a different precomputed 60-byte TX
 frame, posted before teardown without using RX bytes. Not an echo, ARP reply
 or other causal witness; that would need a separately admitted fresh phase.
-The fixtures are untagged Ethernet II, with no FCS or vnet header. No
-external network, vhost, passthrough, ATS, hotplug, other active bus masters
-or fallback. The VMM/enforcer is trusted; device results and peer bytes are not.
+The fixtures are untagged Ethernet II. The QEMU peer in this profile supplies
+neither FCS nor a vnet header. No external network, vhost, passthrough, ATS,
+hotplug, other active bus masters or fallback. The VMM/enforcer is trusted;
+device results and peer bytes are not.
 
 1. **PCI requester identity** is the realized endpoint/routing binding to be
    checked, from the pinned root-bus function to the effective SMMUv3 stream
@@ -100,6 +101,18 @@ unreported tail. Publish only after both frame comparisons succeed, including
 peer-observed TX. Net-wire sees owned Ethernet bytes only, without a VirtIO
 header, device metadata, DMA alias or CPU/user authority. Ethernet II and
 VLAN classification belong to net-wire; length alone implies neither.
+
+**Later ARP-to-TX boundary, not part of this witness.** Net-wire's ARP
+reply is 42 owned protocol bytes (14-byte Ethernet header plus 28-byte ARP
+message). A later Ethernet TX adapter owns zero-padding responsibility: add
+18 zero bytes to reach the 60-byte medium minimum excluding FCS. The typed
+driver boundary takes owned Ethernet frame bytes with no FCS. This profile's
+QEMU peer supplies no FCS; the VirtIO driver does not detect or strip one.
+The 42-byte protocol length, the adapter's 60-byte frame length, and the
+opaque device envelope lengths are distinct. For example, a 72-byte TX
+staging descriptor includes the 12-byte VirtIO header but its used length
+is 0; ARP length is never derived from either descriptor or used length.
+This note does not implement or wire the adapter.
 
 **Why bit 15 with one buffer?** VirtIO §§5.1.6.3–5.1.6.4 specify the receive
 buffer count; a single buffer yields 1, and without bit 15 the modern spec
