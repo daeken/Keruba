@@ -16,6 +16,13 @@ build = "build.rs"
 [package.metadata.keruba]
 release-only = true
 
+# `frame-pool` is the clean image's dependency. Cargo declares dependencies per
+# package, not per bin, so the second (panic) bin carries it too and cargo warns
+# that this bin does not use it. That is the intended state: the panic image has
+# no pool, and the warning is about the package shape, not a missing use.
+[lints.cargo]
+unused_dependencies = "allow"
+
 # The image reuses only the reviewed M1 bootstrap layer (startup assembly,
 # console capability, panic banner, PSCI power-off) and the host-checked
 # `frame-pool` lifecycle core. The tables, vectors and leaf sequences are this
@@ -33,8 +40,26 @@ default = []
 # build overflows the 32 KiB RX window (the same limit the other layout-pinned
 # probes have).
 image = []
+# The terminal-slot panic image: a second, separate image that executes one of
+# the fifteen terminal vector slots and stops at the banner. It shares the
+# vector table source with the image above but nothing else, has its own linker
+# script, its own envelope (three LOADs, no tables arena, MMU off) and its own
+# enforced digest in `terminal_smoke.py`. `check.sh` selects it explicitly; a
+# default workspace build compiles nothing here.
+panic-image = []
 
 [[bin]]
 name = "m2b-frame-probe"
 path = "src/main.rs"
 required-features = ["image"]
+
+# The second image keeps its own entry point, module and linker script so the
+# clean image's source, artifact and seventeen-line oracle are untouched. Two
+# bins in one package cannot each choose a linker script from `build.rs`'s
+# package-wide `rustc-link-arg`, so `build.rs` emits `rustc-link-arg-bin` for
+# each of them; see `docs/m2b-frame-pool.md` section 10.
+
+[[bin]]
+name = "m2b-frame-panic-probe"
+path = "src/panic_main.rs"
+required-features = ["panic-image"]

@@ -8,11 +8,19 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=linker.ld");
+    println!("cargo:rerun-if-changed=linker-panic.ld");
     println!("cargo:rerun-if-changed=build.rs");
     let manifest_dir =
         std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by Cargo");
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     if target_arch == "aarch64" {
-        println!("cargo:rustc-link-arg=-T{manifest_dir}/linker.ld");
+        // One script per image, selected by bin: `rustc-link-arg` is
+        // package-wide and would give both images the same layout, which is
+        // exactly what the panic image must not have (it has no tables arena
+        // and no regime).
+        println!("cargo:rustc-link-arg-bin=m2b-frame-probe=-T{manifest_dir}/linker.ld");
+        println!(
+            "cargo:rustc-link-arg-bin=m2b-frame-panic-probe=-T{manifest_dir}/linker-panic.ld"
+        );
     }
 }
