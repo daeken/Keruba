@@ -380,7 +380,7 @@ struct Grant {
     fenced: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum SlotEntry {
     Empty,
     Reserved,
@@ -4774,5 +4774,623 @@ mod tests {
         widened_rights.root_rights = Rights::USE_ONLY;
         widened_rights.permit.rights = Rights::USE_AND_DERIVE;
         assert!(matches!(validate_manifest(&widened_rights), Err(BootError::InvalidManifest)));
+    }
+
+    // -----------------------------------------------------------------------
+    // Revoke and retirement traces (docs/authority-revoke.md, "Host traces")
+    // -----------------------------------------------------------------------
+
+    /// Every mutable piece of core state a rejection or observation must leave
+    /// exactly as it was: the counters, the permit, the whole table and both
+    /// ledger slots.
+    fn fingerprint(
+        d: &Dispatcher,
+    ) -> (u64, u64, bool, u64, [SlotEntry; TOTAL_SLOTS], Option<EffectKey>, Option<RetirementRecord>) {
+        (
+            d.core.next_serial,
+            d.core.admissions,
+            d.core.delegation_used,
+            d.core.cut_revision,
+            d.core.slots,
+            d.core.retained,
+            d.core.record,
+        )
+    }
+
+    struct Forest {
+        root: Handle,
+        p: Handle,
+        q: Handle,
+        s: Handle,
+    }
+
+    /// `R -> P -> S` plus the same-object sibling `Q` of `P`: four usable slots,
+    /// a common parent, a non-root cut target, its strict descendant and a
+    /// sibling that the cut must not absorb. `P` keeps `Revoke`, `Q` carries
+    /// `Use + Derive` only, and `S` is the Service grant delegated through the
+    /// one-shot permit.
+    fn forest(d: &mut Dispatcher) -> Forest {
+        let root = d.root_handle();
+        let p = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_DERIVE_AND_REVOKE,
+            scope: Scope::READ_WRITE,
+        }));
+        let q = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_AND_DERIVE,
+            scope: Scope::READ_WRITE,
+        }));
+        let s = expect_delegated(d.root(Request::Delegate {
+            parent: p,
+            target: DomainId::SERVICE,
+            destination: DELEGATION_DESTINATION,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        Forest { root, p, q, s }
+    }
+
+    fn expect_retained(r: Result<Response, Error>) -> UseReceipt {
+        match r {
+            Ok(Response::Retained(receipt)) => receipt,
+            _ => panic!("expected a retention"),
+        }
+    }
+
+    fn expect_started(r: Result<Response, Error>) -> Ticket {
+        match r {
+            Ok(Response::Started(ticket)) => ticket,
+            _ => panic!("expected a cut"),
+        }
+    }
+
+    fn expect_progress(r: Result<Response, Error>, expected: Progress) {
+        match r {
+            Ok(Response::Progress(flag)) if flag == expected => {}
+            _ => panic!("expected the stated progress"),
+        }
+    }
+
+    /// Test-only malformed evidence: an end event for a key the provider never
+    /// captured. It exists only so rejection is executable; it is not an
+    /// authorized completion source and the positive paths never use it.
+    fn forced_done(key: EffectKey) -> SyntheticDone {
+        SyntheticDone { key }
+    }
+
+    fn held_key(d: &Dispatcher) -> EffectKey {
+        match d.core.retained {
+            Some(k) => k,
+            None => panic!("expected a retained effect"),
+        }
+    }
+
+    #[test]
+    fn trace_one_cut_blocked_drain_and_unaffected_sibling() {
+        let mut d = boot();
+        let f = forest(&mut d);
+        expect_retained(d.service(Request::Retain { handle: f.s, effect: Effect::Read }));
+
+        // Outside the subtree: `P` cannot revoke its same-object sibling `Q`, and
+        // `Q` has `Derive` but no `Revoke`, so it cannot revoke itself.
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: f.p,
+                target: f.q,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Denied)
+        ));
+        assert!(fingerprint(&d) == before);
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: f.q,
+                target: f.q,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Denied)
+        ));
+        assert!(fingerprint(&d) == before);
+
+        // The cut: `P` revokes `P`. `S` is fenced with it and nothing is removed.
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: f.p,
+            target: f.p,
+            disposition: Disposition::Proceed,
+        }));
+        assert_eq!(d.core.cut_revision, 1);
+        assert!(matches!(d.core.slots[1], SlotEntry::Grant(Grant { fenced: true, .. })));
+        assert!(matches!(d.core.slots[3], SlotEntry::Grant(Grant { fenced: true, .. })));
+        assert!(matches!(d.core.slots[2], SlotEntry::Grant(Grant { fenced: false, .. })));
+        assert!(matches!(d.core.slots[0], SlotEntry::Grant(Grant { fenced: false, .. })));
+
+        // The Root caller owns the record and observes it; the Service caller is
+        // a different observer and is denied before the record is matched.
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Pending);
+        assert!(matches!(d.service(Request::Poll { ticket }), Err(Error::Denied)));
+
+        // Every affected operation is stale, including delegation through the
+        // fenced parent, which is rejected before the permit is examined.
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::Use { handle: f.p, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            d.root(Request::Attenuate {
+                parent: f.p,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            d.service(Request::Use { handle: f.s, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            d.service(Request::Retain { handle: f.s, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            d.root(Request::Delegate {
+                parent: f.p,
+                target: DomainId::SERVICE,
+                destination: DELEGATION_DESTINATION,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::Stale)
+        ));
+        assert!(fingerprint(&d) == before);
+
+        // The sibling still commits; a second retention is a capacity failure
+        // while the first effect holds the only ledger slot.
+        expect_used(d.root(Request::Use { handle: f.q, effect: Effect::Read }));
+        assert!(matches!(
+            d.root(Request::Retain { handle: f.q, effect: Effect::Read }),
+            Err(Error::NoSpace)
+        ));
+
+        // One record at a time: an otherwise valid cut of the live root is busy,
+        // and the unrelated live operations still commit.
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: f.root,
+                target: f.root,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Busy)
+        ));
+        assert!(fingerprint(&d) == before);
+        expect_used(d.root(Request::Use { handle: f.root, effect: Effect::Read }));
+
+        // A wrong completion event discharges nothing.
+        let held = held_key(&d);
+        let before = fingerprint(&d);
+        let mut wrong_number = held;
+        wrong_number.number = held.number + 1;
+        assert!(matches!(d.core.deliver_done(forced_done(wrong_number)), Err(Error::Stale)));
+        let mut wrong_kind = held;
+        wrong_kind.kind = Effect::Write;
+        assert!(matches!(d.core.deliver_done(forced_done(wrong_kind)), Err(Error::Stale)));
+        assert!(fingerprint(&d) == before);
+
+        // Stopping observation is not completion: the saved ticket still polls
+        // and finalization still reports the pending obligation.
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Pending);
+        assert_eq!(d.finalize(ticket), Ok(Completion::Pending));
+        assert!(fingerprint(&d) == before);
+
+        // The Root namespace is genuinely full: attenuation has nowhere to go
+        // while the fenced slot stays occupied.
+        assert!(matches!(
+            d.root(Request::Attenuate {
+                parent: f.root,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::NoSpace)
+        ));
+        assert!(fingerprint(&d) == before);
+    }
+
+    #[test]
+    fn trace_two_exact_completion_and_same_slot_reuse() {
+        let mut d = boot();
+        let f = forest(&mut d);
+        expect_retained(d.service(Request::Retain { handle: f.s, effect: Effect::Read }));
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: f.p,
+            target: f.p,
+            disposition: Disposition::Proceed,
+        }));
+        let cut_state = fingerprint(&d);
+        let held = held_key(&d);
+
+        // Nothing but the exact key ends the activity.
+        let mut wrong_instance = held;
+        wrong_instance.instance = InstanceId { bits: d.core.instance.bits.wrapping_add(997) };
+        assert!(matches!(d.core.deliver_done(forced_done(wrong_instance)), Err(Error::Stale)));
+        let mut wrong_serial = held;
+        wrong_serial.grant.serial = held.grant.serial + 1;
+        assert!(matches!(d.core.deliver_done(forced_done(wrong_serial)), Err(Error::Stale)));
+        let mut wrong_object = held;
+        wrong_object.object.id = held.object.id.wrapping_add(1);
+        assert!(matches!(d.core.deliver_done(forced_done(wrong_object)), Err(Error::Stale)));
+        let mut wrong_kind = held;
+        wrong_kind.kind = Effect::Write;
+        assert!(matches!(d.core.deliver_done(forced_done(wrong_kind)), Err(Error::Stale)));
+        assert!(fingerprint(&d) == cut_state);
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Pending);
+
+        // The provider's own captured evidence ends exactly that activity.
+        assert_eq!(d.deliver_done(), Ok(()));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Ready);
+        assert!(d.core.retained.is_none());
+
+        // The freed ledger slot accepts one unrelated effect, and replaying the
+        // old event leaves that new effect holding the slot.
+        expect_retained(d.root(Request::Retain { handle: f.q, effect: Effect::Read }));
+        let q_key = held_key(&d);
+        assert!(matches!(d.core.deliver_done(forced_done(held)), Err(Error::Stale)));
+        assert!(d.core.retained == Some(q_key));
+
+        // Finalize the original ticket: exactly `P` and `S` are removed, the
+        // record is consumed and `Q` with its own effect survives.
+        assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
+        assert!(matches!(d.core.slots[1], SlotEntry::Empty));
+        assert!(matches!(d.core.slots[3], SlotEntry::Empty));
+        assert!(matches!(d.core.slots[2], SlotEntry::Grant(_)));
+        assert!(d.core.record.is_none());
+        expect_used(d.root(Request::Use { handle: f.q, effect: Effect::Read }));
+        assert!(matches!(d.finalize(ticket), Err(Error::Stale)));
+
+        // Re-attenuating into the freed Root local mints a fresh incarnation: the
+        // old selector is stale and the replacement works with a new serial.
+        let p2 = expect_attenuated(d.root(Request::Attenuate {
+            parent: f.root,
+            rights: Rights::USE_DERIVE_AND_REVOKE,
+            scope: Scope::READ_WRITE,
+        }));
+        assert_eq!(p2.local, f.p.local);
+        assert!(p2.serial != f.p.serial);
+        assert!(matches!(
+            d.root(Request::Use { handle: f.p, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        expect_used(d.root(Request::Use { handle: p2, effect: Effect::Read }));
+
+        // The one permit stays spent although the Service destination is empty.
+        assert!(matches!(
+            d.root(Request::Delegate {
+                parent: p2,
+                target: DomainId::SERVICE,
+                destination: DELEGATION_DESTINATION,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::Denied)
+        ));
+
+        // A second cut with only `Q`'s effect outstanding is ready from the
+        // start: that effect's dependency is outside the new affected set.
+        let ticket2 = expect_started(d.root(Request::BeginRevoke {
+            revoker: f.root,
+            target: p2,
+            disposition: Disposition::Proceed,
+        }));
+        assert_eq!(d.core.cut_revision, 2);
+        expect_progress(d.root(Request::Poll { ticket: ticket2 }), Progress::Ready);
+
+        // The superseded ticket no longer names the current record, while the
+        // record is still occupied.
+        let before = fingerprint(&d);
+        assert!(matches!(d.root(Request::Poll { ticket }), Err(Error::Stale)));
+        assert!(matches!(d.finalize(ticket), Err(Error::Stale)));
+        let mut wrong_revision = ticket2;
+        wrong_revision.revision = ticket2.revision + 1;
+        assert!(matches!(d.root(Request::Poll { ticket: wrong_revision }), Err(Error::Stale)));
+        assert!(matches!(d.finalize(wrong_revision), Err(Error::Stale)));
+        assert!(fingerprint(&d) == before);
+
+        // One finalization; the duplicate is stale and changes nothing.
+        assert_eq!(d.finalize(ticket2), Ok(Completion::Completed));
+        let done = fingerprint(&d);
+        assert!(matches!(d.finalize(ticket2), Err(Error::Stale)));
+        assert!(fingerprint(&d) == done);
+
+        // `Q`'s live effect still holds the only ledger slot, and its own exact
+        // event releases it for a new retention.
+        assert!(matches!(
+            d.root(Request::Retain { handle: f.q, effect: Effect::Read }),
+            Err(Error::NoSpace)
+        ));
+        assert_eq!(d.deliver_done(), Ok(()));
+        expect_retained(d.root(Request::Retain { handle: f.q, effect: Effect::Read }));
+    }
+
+    #[test]
+    fn trace_three_cancellation_and_ready_cut() {
+        let mut d = boot();
+        let root = d.root_handle();
+        let p = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_DERIVE_AND_REVOKE,
+            scope: Scope::READ_WRITE,
+        }));
+        expect_retained(d.root(Request::Retain { handle: p, effect: Effect::Read }));
+
+        // Pre-commit cancellation leaves the whole state as it was.
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: p,
+                target: p,
+                disposition: Disposition::CancelBeforeCommit,
+            }),
+            Err(Error::Cancelled)
+        ));
+        assert!(fingerprint(&d) == before);
+
+        // The still-live target keeps its authority under fresh checks.
+        expect_used(d.root(Request::Use { handle: p, effect: Effect::Read }));
+        let child = expect_attenuated(d.root(Request::Attenuate {
+            parent: p,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        expect_used(d.root(Request::Use { handle: child, effect: Effect::Read }));
+
+        // An effect that ends before its cut leaves a cut that is ready at once.
+        assert_eq!(d.deliver_done(), Ok(()));
+        assert!(d.core.retained.is_none());
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: p,
+            target: p,
+            disposition: Disposition::Proceed,
+        }));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Ready);
+
+        // A fenced target with an empty ledger slot is stale, not out of space.
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::Retain { handle: p, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        assert!(fingerprint(&d) == before);
+
+        // The cut is finalized without delivering anything: no obligation was
+        // recorded, so the target and its child are removed and the ticket dies.
+        assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
+        assert!(matches!(d.core.slots[1], SlotEntry::Empty));
+        assert!(matches!(d.core.slots[2], SlotEntry::Empty));
+        assert!(matches!(
+            d.root(Request::Use { handle: p, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            d.root(Request::Use { handle: child, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+    }
+
+    #[test]
+    fn trace_three_whole_root_cut_and_no_resurrection() {
+        let mut d = boot();
+        let f = forest(&mut d);
+        expect_retained(d.service(Request::Retain { handle: f.s, effect: Effect::Read }));
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: f.root,
+            target: f.root,
+            disposition: Disposition::Proceed,
+        }));
+
+        // Every descendant is fenced with the root, across both holders.
+        for i in 0..TOTAL_SLOTS {
+            match d.core.slots[i] {
+                SlotEntry::Grant(g) => assert!(g.fenced),
+                _ => assert_eq!(i, TOTAL_SLOTS - 1),
+            }
+        }
+        assert!(matches!(
+            d.root(Request::Use { handle: f.q, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            d.service(Request::Use { handle: f.s, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+
+        // No live revoker is needed to observe, complete or finalize.
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Pending);
+        assert_eq!(d.deliver_done(), Ok(()));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Ready);
+        assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
+
+        // The object keeps no live grant, the original selector stays stale, and
+        // a different host instance does not resurrect it.
+        for i in 0..TOTAL_SLOTS {
+            assert!(matches!(d.core.slots[i], SlotEntry::Empty | SlotEntry::Reserved));
+        }
+        let root = d.root_handle();
+        assert!(matches!(
+            d.root(Request::Use { handle: root, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: root,
+                target: root,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Stale)
+        ));
+        let mut other = boot();
+        expect_used(other.root(Request::Use { handle: other.root_handle(), effect: Effect::Read }));
+        assert!(matches!(
+            other.root(Request::Use { handle: root, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+    }
+
+    #[test]
+    fn trace_three_named_targets_and_revoker_authority() {
+        let mut d = boot();
+        let f = forest(&mut d);
+        expect_retained(d.service(Request::Retain { handle: f.s, effect: Effect::Read }));
+
+        // `S` is a genuine descendant of the live root, but it is a Service
+        // grant: a Root caller naming it as a target is denied before any slot
+        // lookup, whatever its local bits or state are.
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: f.root,
+                target: f.s,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Denied)
+        ));
+        let mut wrong_local = f.s;
+        wrong_local.local = SERVICE_CAPACITY + 1;
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: f.root,
+                target: wrong_local,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Denied)
+        ));
+        let mut wrong_serial = f.s;
+        wrong_serial.serial = f.s.serial + 7;
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: f.root,
+                target: wrong_serial,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Denied)
+        ));
+        // A foreign instance is stale before the domain check.
+        let mut foreign = f.s;
+        foreign.instance = InstanceId { bits: d.core.instance.bits.wrapping_add(7) };
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: f.root,
+                target: foreign,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Stale)
+        ));
+        assert!(fingerprint(&d) == before);
+
+        // The root targets its proper local descendant `P`: `S` is fenced too,
+        // so the subtree closure crosses the holder boundary.
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: f.root,
+            target: f.p,
+            disposition: Disposition::Proceed,
+        }));
+        assert!(matches!(d.core.slots[1], SlotEntry::Grant(Grant { fenced: true, .. })));
+        assert!(matches!(d.core.slots[3], SlotEntry::Grant(Grant { fenced: true, .. })));
+        assert!(matches!(d.core.slots[2], SlotEntry::Grant(Grant { fenced: false, .. })));
+
+        // `R` stays live throughout, yet naming the fenced `S` is still denied:
+        // the target must resolve in the caller's namespace, not merely exist.
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: f.root,
+                target: f.s,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Denied)
+        ));
+        assert_eq!(d.finalize(ticket), Ok(Completion::Pending));
+    }
+
+    #[test]
+    fn trace_four_exhausted_counters_keep_accepted_work_alive() {
+        // Boundary fixture, not a public trace: the counters are parked at their
+        // last issuable value directly, which no host run reaches. The claim is
+        // about the state machine, not about 2^64 admissions.
+        let mut d = boot();
+        let root = d.root_handle();
+        let p = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_DERIVE_AND_REVOKE,
+            scope: Scope::READ_WRITE,
+        }));
+        expect_retained(d.root(Request::Retain { handle: p, effect: Effect::Read }));
+        d.core.admissions = u64::MAX;
+
+        // The accepted obligation is still exactly completable.
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: p,
+            target: p,
+            disposition: Disposition::Proceed,
+        }));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Pending);
+        assert_eq!(d.deliver_done(), Ok(()));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Ready);
+        assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
+
+        // Exhaustion refuses every fresh number with no state change, and an
+        // exhausted counter strands nothing already accepted.
+        let child = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::Use { handle: child, effect: Effect::Read }),
+            Err(Error::NoSpace)
+        ));
+        assert!(matches!(
+            d.root(Request::Retain { handle: child, effect: Effect::Read }),
+            Err(Error::NoSpace)
+        ));
+        assert!(fingerprint(&d) == before);
+        d.core.cut_revision = u64::MAX;
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: root,
+                target: child,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::NoSpace)
+        ));
+        assert!(fingerprint(&d) == before);
+    }
+
+    #[test]
+    fn trace_three_blocked_delegation_after_a_cut() {
+        let mut d = boot();
+        let f = forest(&mut d);
+        expect_retained(d.service(Request::Retain { handle: f.s, effect: Effect::Read }));
+        expect_started(d.root(Request::BeginRevoke {
+            revoker: f.p,
+            target: f.p,
+            disposition: Disposition::Proceed,
+        }));
+        // The permit was spent by this forest, so the fenced-parent rejection is
+        // the only answer: delegation from a fenced parent is stale and consumes
+        // nothing further.
+        assert!(d.core.delegation_used);
+        assert!(matches!(
+            d.root(Request::Delegate {
+                parent: f.p,
+                target: DomainId::SERVICE,
+                destination: DELEGATION_DESTINATION,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::Stale)
+        ));
     }
 }

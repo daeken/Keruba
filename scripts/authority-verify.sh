@@ -116,6 +116,12 @@ expect_rejected "$probes/construct_receipt.rs" E0603
 expect_rejected "$probes/construct_instance.rs" E0451
 expect_rejected "$probes/host_issuer_private.rs" E0603
 expect_rejected "$probes/boot_with_instance_private.rs" E0603
+expect_rejected "$probes/construct_done.rs" E0603
+expect_rejected "$probes/construct_ticket.rs" E0451
+expect_rejected "$probes/driver_deliver_private.rs" E0624
+expect_rejected "$probes/driver_finalize_private.rs" E0624
+expect_rejected "$probes/no_deliver_request.rs" E0599
+expect_rejected "$probes/no_finalize_request.rs" E0599
 
 printf '== public API\n'
 rustc --edition 2021 -L "dependency=$verus_dir" \

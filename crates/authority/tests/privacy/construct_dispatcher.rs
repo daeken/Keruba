@@ -4,5 +4,5 @@
 extern crate authority;
 
 fn main() {
-    let _direct = authority::Dispatcher { core: unimplemented!() };
+    let _direct = authority::Dispatcher { core: unimplemented!(), provider: unimplemented!() };
 }
