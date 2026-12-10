@@ -5,7 +5,7 @@
 #
 # This gate is static: it assembles one non-bootable AArch64 `ET_REL` object with
 # the pinned toolchain, audits every saved register, offset, relocation and
-# branch against `docs/m3-el0-sync-capture.md`, and then rebuilds seventeen
+# branch against `docs/m3-el0-sync-capture.md`, and then rebuilds eighteen
 # deliberately broken sources to show each check is load-bearing. Nothing is
 # booted, no vector table is installed and no guest runs: there is no image, no
 # linker script and no launcher, by construction and by design.

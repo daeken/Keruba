@@ -147,10 +147,16 @@ a second external edge, a late stack adjustment, an uncaptured `FAR_EL1`, the
 park address built in another register, the park `add` taking another base, the
 two park halves swapped between their words, a fourth relocation planted on the
 frame setup, an exported alias of the entry, the entry exported from another
-section, bytes in the empty note section, and an extra section. Those
-mutations live in the repository (`capture_check.py`), so a check that silently
-stops noticing one of these failures turns the gate red rather than leaving a
-claim in prose.
+section, and an extra section. Those mutations live in the repository
+(`capture_check.py`), so a check that silently stops noticing one of these
+failures turns the gate red rather than leaving a claim in prose.
+
+One check is not reachable from a source mutation: the empty `.note.GNU-stack`
+size. Writing to that section in the source also creates it earlier in the
+section table, so the table check fires first and the size pin would never be
+exercised. It was verified instead against a copy of the built object with that
+section's `sh_size` patched from 0 to 4, which the audit rejects with
+`.note.GNU-stack is 4 bytes, not 0`.
 
 ## 5. Trust, and the limits of this evidence
 
