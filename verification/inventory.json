@@ -30,6 +30,30 @@
       "state": "open",
       "scope": "BOOT-M1",
       "detail": "Refine bootstrap MMIO and platform calls against the stated address, width, alignment, control-register, ordering, and device assumptions. A QEMU observation is not proof of physical UART drain or general device safety."
+    },
+    {
+      "id": "OBL-M2-EXCEPTION-ENTRY",
+      "state": "open",
+      "scope": "docs/contracts.md#c2--execution-gate-and-authentic-caller",
+      "detail": "Establish entry/return state preservation, trustworthy trap classification, and no IRQ admission into the managed core. Unexpected privileged faults must not publish partial managed state."
+    },
+    {
+      "id": "OBL-M2A-AUTHORITY",
+      "state": "open",
+      "scope": "docs/contracts.md#c3--grant-provenance-use-and-revocation",
+      "detail": "Prove executable grant provenance, attenuation, authenticated admission, revocation cuts, and stale identity rejection. Keep dispatcher/bootstrap trust explicit; neither an abstract model nor universal rejection discharges this."
+    },
+    {
+      "id": "OBL-M2B-REUSE",
+      "state": "open",
+      "scope": "docs/contracts.md#c6--retirement-completion-and-reuse",
+      "detail": "Prove exclusive ownership and reclaim only after complete accounting, current retirement evidence, and scrub. Separate the ledger proof from trusted platform ingress, alias/DMA exclusion and architecture receipt refinement."
+    },
+    {
+      "id": "OBL-M3-EL0-FIXTURE",
+      "state": "open",
+      "scope": "docs/contracts.md#c8--linux-init-fixture-at-el0-m3",
+      "detail": "Establish exact mapping and caller bindings through checked user copies and EL0-only return; stop the context before retiring dependencies. The trusted fixture does not establish correctness for arbitrary binaries."
     }
   ],
   "trusted_code": [
