@@ -203,23 +203,44 @@ become provider contracts as the kernel grows:
 
 For each scenario it builds the image, checks the ELF (entry `0x4008_0000`, first
 `PT_LOAD` at `0x4008_0000`, no `PT_INTERP`/`PT_DYNAMIC`, all `PT_LOAD`s inside
-RAM), boots the pinned command line with serial redirected to a file, and polls
-that file for an **exact line**:
+RAM), checks that the image is the build the scenario asked for, boots the
+pinned command line with serial redirected to a file, and polls that file for an
+**exact line**:
 
-| Scenario | Build | Required exact line |
-| --- | --- | --- |
-| `banner` | `-p kernel` | `Hello from Keruba` |
-| `panic` | `-p kernel --features panic-probe` | `¡AY KERUBA! kernel panic: M1 panic-path probe` |
+| Scenario | Build | Target dir | Required exact line |
+| --- | --- | --- | --- |
+| `banner` | `-p kernel` | `target/` | `Hello from Keruba` |
+| `panic` | `-p kernel --features panic-probe` | `target/panic-probe/` | `¡AY KERUBA! kernel panic: M1 panic-path probe` |
+
+Build isolation and evidence checking, so one scenario's binary can never be
+passed off as another's:
+
+* each scenario has its own Cargo target directory, so the probe build cannot
+  overwrite the image `scripts/build.sh` reports at
+  `target/aarch64-unknown-none-softfloat/release/kernel`;
+* the probe string `M1 panic-path probe` is present in a probe image and absent
+  from a normal one, and that is checked before booting — a probe binary is
+  rejected as normal-boot evidence (it panics on purpose), and a normal image is
+  rejected as panic-banner evidence.
 
 It does not require the emulator to stay alive or to exit: the line decides, the
-process state only explains a failure. Every run — pass, fail or timeout — ends
-by `SIGTERM`ing the QEMU process group and `SIGKILL`ing it if it survives 5
-seconds, so no emulator is ever leaked.
+process state only explains a failure (`qemu exited (0)` after the banner is a
+pass; `no banner` is a failure; `no banner within the timeout` is a timeout).
+Every run — pass, fail or timeout — ends by `SIGTERM`ing the QEMU process group
+and `SIGKILL`ing it if it survives 5 seconds, so no emulator is ever leaked.
 
 Exit codes: `0` both lines seen, `1` failure (missing/wrong line, build error,
-bad image), `2` timeout waiting for a line, `3` no QEMU found. `--timeout`
-defaults to 20 s of wall clock per scenario; it is an external bound, not
-something the guest participates in.
+bad image, wrong-build evidence), `2` timeout waiting for a line, `3`
+environment problem (no QEMU, or this QEMU does not implement `virt-10.0`), `4`
+the script was called wrongly (bad flag, non-finite or negative `--timeout`).
+`--no-build` reuses the pre-built image of each selected scenario, reading it
+from that scenario's own target directory.
+
+`--timeout` defaults to 20 s of wall clock per scenario and is an external bound
+the guest does not participate in; the poll loop never sleeps past it, and a
+non-finite value (NaN, infinity) is rejected outright because a NaN deadline
+never expires. Timeout is the expected outcome for a wedged or exception-taking
+guest, so it is reported distinctly from a wrong banner.
 
 ## 10. References
 

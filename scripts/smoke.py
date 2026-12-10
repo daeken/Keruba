@@ -16,17 +16,27 @@ Exit codes
   0  every scenario produced its exact line
   1  a scenario failed (wrong or missing line, build failure, bad image)
   2  a scenario timed out waiting for its line
-  3  the environment is unusable (no QEMU)
+  3  the environment is unusable (no QEMU, or the pinned machine type is
+     not implemented by this QEMU)
+  4  this script was called wrongly
 
 Banner detection never assumes the process stays alive: QEMU may exit on its
 own (PSCI SYSTEM_OFF) or be killed by this script, and both count as success as
 long as the exact line appeared first.
+
+Build isolation
+---------------
+Each scenario has its own Cargo target directory (`target/` for the normal image,
+`target/panic-probe/` for the probe), so a probe build never overwrites the image
+that `scripts/build.sh` reports. Each image is also checked for the probe marker,
+so a probe binary can never be accepted as normal-boot evidence or vice versa.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import os
 import shlex
 import shutil
@@ -40,7 +50,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # --- Pinned boot contract (must match docs/boot-contract.md) ----------------
 TARGET_TRIPLE = "aarch64-unknown-none-softfloat"
-ELF_REL = os.path.join("target", TARGET_TRIPLE, "release", "kernel")
+# Where a Cargo target directory keeps the image on this triple.
+BUILD_TRIPLE_DIR = os.path.join(TARGET_TRIPLE, "release", "kernel")
+# A `panic-probe` image contains this string in .rodata; a normal image must not.
+PANIC_PROBE_MARKER = b"M1 panic-path probe"
 # `virt-10.0` is a *versioned* machine type: QEMU 11.x still implements it
 # exactly as QEMU 10.0 did, so newer emulators cannot drift M1's assumptions
 # (RAM base, PL011 address, PSCI conduit, DTB placement) underneath us.
@@ -56,6 +69,16 @@ HELLO = "Hello from Keruba"
 PANIC_LINE = "\u00a1AY KERUBA! kernel panic: M1 panic-path probe"
 
 EXIT_OK, EXIT_FAIL, EXIT_TIMEOUT, EXIT_ENV = 0, 1, 2, 3
+EXIT_USAGE = 4
+
+
+class Parser(argparse.ArgumentParser):
+    """A usage error must not be reported as the timeout exit code (2)."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
 
 ELF_HEADER = struct.Struct("<HHIQQQIHHHHHH")
 PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
@@ -64,17 +87,35 @@ PT_LOAD, PT_DYNAMIC, PT_INTERP = 1, 2, 3
 
 
 class Scenario:
-    """One boot configuration plus the exact serial lines it must produce."""
+    """One boot configuration, its own build directory and its exact lines.
 
-    def __init__(self, name, features, expected):
+    Each scenario owns a Cargo target directory, so a `panic-probe` build can
+    never overwrite - or be mistaken for - the normal image. The normal image
+    keeps the default `target/` path that `scripts/build.sh` reports; the probe
+    image is built under `target/panic-probe/`.
+    """
+
+    def __init__(self, name, features, expected, target_dir=None, expect_probe=False):
         self.name = name
         self.features = tuple(features)
         self.expected = tuple(expected)
+        self.target_dir = target_dir
+        self.expect_probe = expect_probe
+
+    def elf_path(self):
+        base = self.target_dir or os.path.join(REPO, "target")
+        return os.path.join(base, BUILD_TRIPLE_DIR)
 
 
 SCENARIOS = (
     Scenario("banner", (), (HELLO,)),
-    Scenario("panic", ("panic-probe",), (PANIC_LINE,)),
+    Scenario(
+        "panic",
+        ("panic-probe",),
+        (PANIC_LINE,),
+        target_dir=os.path.join(REPO, "target", "panic-probe"),
+        expect_probe=True,
+    ),
 )
 
 
@@ -161,19 +202,45 @@ def sha256(path):
 
 def build(scenario, no_build):
     """Build the image for one scenario; return its path or None on failure."""
+    elf = scenario.elf_path()
     if no_build:
-        return os.path.join(REPO, ELF_REL)
+        return elf
     argv = ["cargo", "build", "--release", "--locked", "--offline", "-p", "kernel"]
     if scenario.features:
         argv += ["--features", ",".join(scenario.features)]
+    env = dict(os.environ)
+    if scenario.target_dir:
+        # Isolated build directory: the probe image must not replace the normal
+        # one at `target/<triple>/release/kernel`.
+        env["CARGO_TARGET_DIR"] = scenario.target_dir
     print(f"  $ {' '.join(shlex.quote(a) for a in argv)}")
-    completed = subprocess.run(argv, cwd=REPO, stdout=subprocess.PIPE,
+    completed = subprocess.run(argv, cwd=REPO, env=env, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True)
     if completed.returncode != 0:
         print(completed.stdout)
         print(f"smoke: build failed for scenario {scenario.name!r}", file=sys.stderr)
         return None
-    return os.path.join(REPO, ELF_REL)
+    return elf
+
+
+def verify_probe_marker(path, expect_probe):
+    """A probe image must advertise the probe; a normal image must not.
+
+    The probe binary panics on purpose, so accepting one as normal-boot
+    evidence would silently weaken the banner check; and a normal image cannot
+    provide panic-banner evidence. Comparing the marker in the image is the
+    simplest check that the evidence came from the build it claims to come
+    from.
+    """
+    with open(path, "rb") as handle:
+        image = handle.read()
+    present = PANIC_PROBE_MARKER in image
+    if expect_probe and not present:
+        return [f"{path}: lacks {PANIC_PROBE_MARKER!r}, so it is not a probe image"]
+    if not expect_probe and present:
+        return [f"{path}: contains {PANIC_PROBE_MARKER!r}, so it is a probe image "
+                "and cannot serve as normal-boot evidence"]
+    return []
 
 
 def read_lines(path):
@@ -203,9 +270,11 @@ def wait_for_lines(process, log_path, expected, timeout_s):
             if satisfied(lines, expected):
                 return "ok", lines
             return f"exited ({exit_code})", lines
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             return "timeout", read_lines(log_path)
-        time.sleep(0.02)
+        # Never sleep past the deadline: a short --timeout must mean what it says.
+        time.sleep(min(0.02, remaining))
 
 
 def terminate(process):
@@ -251,7 +320,7 @@ def run_scenario(scenario, qemu, args):
     if not os.path.exists(elf):
         print(f"smoke: missing image {elf}", file=sys.stderr)
         return EXIT_FAIL
-    errors = verify_elf(elf)
+    errors = verify_elf(elf) + verify_probe_marker(elf, scenario.expect_probe)
     if errors:
         for error in errors:
             print(f"smoke: image check: {error}", file=sys.stderr)
@@ -305,7 +374,7 @@ def machine_available(qemu):
 def main(argv):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = Parser(description=__doc__.splitlines()[0])
     parser.add_argument("--qemu", help="QEMU executable (default: PATH or $QEMU)")
     parser.add_argument("--timeout", type=float, default=20.0,
                         help="seconds to wait for the expected line (default 20)")
@@ -319,10 +388,14 @@ def main(argv):
     parser.add_argument("--run", action="store_true",
                         help="interactive boot: serial on stdio, no timeout")
     args = parser.parse_args(argv)
+    # NaN or infinity would make the deadline comparison never expire.
+    if not math.isfinite(args.timeout):
+        parser.error("--timeout must be a finite number of seconds")
     if args.timeout <= 0 and not args.run:
         parser.error("--timeout must be positive")
     if not os.path.isabs(args.log_dir):
         args.log_dir = os.path.join(REPO, args.log_dir)
+    selected = [s for s in SCENARIOS if not args.scenario or s.name in args.scenario]
 
     qemu = find_qemu(args.qemu)
     if not machine_available(qemu):
@@ -343,7 +416,6 @@ def main(argv):
     if args.run:
         return run_interactive(qemu, args)
 
-    selected = [s for s in SCENARIOS if not args.scenario or s.name in args.scenario]
     exit_code = EXIT_OK
     for scenario in selected:
         print(f"scenario: {scenario.name}")
