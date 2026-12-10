@@ -1,13 +1,42 @@
 # Keruba
 
-Keruba is a from-scratch Rust kernel designed for compositional verification
-with Verus. Its long-term goal is to replace Linux without changes to userspace;
-Linux kernel modules and internal kernel APIs are not targets. The core is
-personality-agnostic, with explicit capability authority. Components share a
-privileged address space and interact through ordinary Rust calls and explicit
-contracts.
+Keruba is a from-scratch Rust **framekernel** designed for compositional
+verification with Verus. Components share one privileged address space and
+call each other directly, with explicit capabilities and contracts at their
+boundaries. The core is independent of the Linux ABI. The long-term goal is
+**full Linux userspace ABI compatibility**, so unmodified Linux programs can
+run on Keruba. Linux kernel modules and internal kernel APIs are not targets.
 
-## First boot: AArch64 QEMU
+## Where we are
+
+- **Boot and CPU entry:** AArch64 boots on QEMU and has smoke tests for serial
+  output, privileged exception entry, a GICv3 timer interrupt, and fail-stop
+  behavior. An opt-in x86-64 serial boot already exercises a second architecture;
+  it is not at parity with AArch64.
+- **Authority and memory:** Verus checks bounded host-only capability operations
+  (including revocation) and a [physical memory planner](crates/memory-plan/README.md).
+  The verified code is not linked into the kernel. The AArch64
+  [memory activation image](kernel/m2b-activation/README.md) builds and passes
+  static checks; that image has not been run, and managed RAM is not yet in use.
+- **Linux userspace:** The pinned Linux reference ran the first static test ELF.
+  Keruba’s [host witness](crates/m3-fixture-plan/README.md) checks that same ELF,
+  models its initial pages and stack, and exercises a bounded `write` and `exit`.
+  Keruba has not run the ELF at EL0, so there is no paired runtime result yet.
+
+## Where we’re going
+
+1. **Finish the AArch64 memory bring-up (M2).** Observe the activation image on
+   the pinned QEMU machine, then establish managed frames, mapping withdrawal,
+   and safe reuse after scrubbing.
+2. **Run real userspace (M3–M5).** Run the unmodified static Linux ELF at EL0
+   and compare its output and exit status against Linux. Then boot BusyBox from
+   an initramfs and bring up the equivalent userspace path on x86-64.
+3. **Build toward a full Linux userspace (M6–M10).** Add VirtIO networking and
+   TCP/IP, VirtIO block and ext4, dynamic linking and glibc, then aim for Ubuntu
+   with systemd and SSH. After QEMU, the hardware path is EC2 Nitro and then
+   selected physical hardware for a 10GbE router.
+
+## Try it: AArch64 QEMU
 
 Install [rustup](https://rustup.rs/), Python 3, and QEMU with
 `qemu-system-aarch64` (`brew install qemu` on macOS). From the repo root:
@@ -48,14 +77,9 @@ These are QEMU tests, not a proof of the exception or IRQ code.
 - [Verification workflow and trust inventory](docs/verification.md)
 - [Linux behavioral reference and compatibility tracking](docs/linux-compatibility.md)
 
-Verus checks standalone byte-range arithmetic and the internal transitions of
-an [authority fixture](docs/authority-slice.md): grant use, attenuation and
-delegation, plus a bounded host revoke with a synthetic retained effect and
-exact retirement. Neither proof target is linked into the kernel. Kernel caller
-binding, platform discovery and managed memory are still open parts of M2.
-The first Linux userspace milestone runs an unmodified statically linked init
-fixture; a working BusyBox shell follows. An early x86-64 port will test that the
-core contracts aren't tied to AArch64.
+We defer proofs, not provability. The trust inventory distinguishes what Verus
+proves from what is tested or only specified. Neither a standalone proof nor a
+QEMU smoke test establishes end-to-end kernel verification.
 
 Licensed under [MIT](LICENSE). Use public specifications, public reference
 implementations, and appropriately licensed dependencies.
