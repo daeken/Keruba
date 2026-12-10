@@ -1,0 +1,23 @@
+[package]
+name = "m3-fixture-plan"
+description = "Host-only pure plan for the M3 static ELF fixture (no load, no authority)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+publish = false
+
+# Standalone package. The repository workspace pins the bare-metal M1 target for
+# its kernel crates; this host-only planner must not join that workspace or
+# change its members. The empty `[workspace]` table makes this directory its own
+# workspace root.
+[workspace]
+
+[lib]
+name = "m3_fixture_plan"
+
+# The real-artifact witness is a separate explicit command (`witness.sh`); the
+# default `cargo test` run needs no external bytes and no network.
+[[bin]]
+name = "m3-real-witness"
+path = "src/bin/m3_real_witness.rs"

@@ -1,0 +1,171 @@
+# `m3-fixture-plan`: host-only plan for the M3 static fixture
+
+Pure, bounded geometry for one slice of [C8](../../docs/contracts.md): inspect the reviewed
+400-byte static AArch64 Linux fixture, reject layouts outside the closed profile, and describe the
+prospective one-page RX image, one-page stack, fixed initial stack recipe and guard. This is a
+host-only slice. It performs no load, copy into guest memory, mapping, ownership transfer or EL0
+entry, and it links into no kernel image.
+
+The normative inputs are the approved external design and acceptance addendum:
+
+| Document | SHA-256 |
+| --- | --- |
+| `/Users/daeken/keruba-oracle/m3-fixture-intake/DESIGN.md` | `44915cf796f573c284e70df83732bab0bbe3cc7a98d163d3bc01846f026326af` |
+| `/Users/daeken/keruba-oracle/m3-fixture-intake/IMPLEMENTATION-ACCEPTANCE.md` | review addendum to that design |
+
+The frozen artifact is **not** in this repository:
+`/Users/daeken/keruba-oracle/runs8/keruba-linux-reference-19vniruj/fixture`, 400 bytes, full-file
+SHA-256 `cd0543b5fcd847bbcb43e55d06c679898c3003b40b05d7680f28418ca677ca34`.
+
+## Status
+
+| Item | State |
+| --- | --- |
+| Structural rejection/acceptance and plan derivation (`inspect`) | specified, implemented, host-tested; **not proved** |
+| Synthetic host tests (no external bytes) | 35 tests, default `cargo test` |
+| Real-artifact witness (explicit path, pinned digest, same snapshot) | separate mandatory offline command |
+| Proof inventory / compatibility matrix | deliberately unchanged; this slice adds no `verified` claim |
+
+This crate is `specified_unverified` in the sense of [verification.md](../../docs/verification.md):
+the contract below is authoritative for review, but no Verus proof or proved refinement exists. A
+green test run is evidence about the test inputs, not a proof and not fixture admission.
+
+## Two separate results
+
+1. **Structural admissibility is deterministic.** `inspect(&[u8]) -> Result<Plan, Reject>` returns
+   `Ok` exactly when the closed profile predicates hold: bounded size, one complete `Elf64_Ehdr`
+   with the pinned identity, one 56-byte `PT_LOAD` record, exact `PF_R|PF_X`, `0 < filesz <= memsz`,
+   checked file/memory/rounded-page intervals, the gABI 4096-byte offset/VA congruence and the
+   separate `p_align` congruence, headers covered by the load and initialized VAs, exactly one page
+   inside the private aperture and disjoint from the whole guard and stack pages, and a 4-byte
+   entry instruction inside initialized executable bytes and outside both translated headers.
+   Rejection is a closed [`Reject`] variant. A multiply malformed candidate may return any
+   applicable reason; only unrelated single faults have a stable tested reason, and no caller should
+   depend on reason priority for a decision.
+2. **The returned `Plan` is the actual prospective geometry and recipe for that input.** Its fields
+   are derived with checked arithmetic from the decoded record, not filled from the literal expected
+   answers. For the frozen shape it is:
+
+| Plan part | Frozen-shape value |
+| --- | --- |
+| Entry | `0x400078`; instruction span `[0x400078,0x40007c)` |
+| RX page | `[0x400000,0x401000)` |
+| Copy | file `[0,0xbb)` to page offset `0` |
+| Initialized | `[0x400000,0x4000bb)` |
+| Declared load / declared zero fill | `[0x400000,0x4000bb)`; zero-fill tail empty |
+| RX zero remainder | `[0x4000bb,0x401000)`, 3909 bytes |
+| EHDR / PHDR | VA `[0x400000,0x400040)` / `[0x400040,0x400078)`; entry size 56, count 1 |
+| Guard | `[0x401000,0x402000)`, unmapped, no frame |
+| Stack page | `[0x402000,0x403000)`, user RW/NX |
+| Stack pointer / suffix / prefix | `0x402f70`; suffix `[0x402f70,0x403000)` (144 bytes); zero prefix `[0x402000,0x402f70)` |
+| `argv[0]` | `[0x402ff0,0x402ff9)`, `/fixture\0` including the NUL |
+| Stack words | `1, 0x402ff0, 0, 0, 3, 0x400040, 4, 0x38, 5, 1, 6, 0x1000, 9, 0x400078, 0, 0` |
+
+The population recipe is: zero each whole owned page, copy exactly `copy_file` to
+`copy_page_offset`, then write the fixed stack suffix. That covers declared zero fill and page
+slack, and copies no non-loaded file suffix byte. It deliberately says nothing about real RAM being
+zero or about any destination being owned.
+
+These two results are not interchangeable. Structural success over unaudited bytes gives geometry
+only; fixture admission separately requires the pinned full-file digest on the same immutable
+snapshot that was inspected. A caller-provided digest or plan is never evidence.
+
+## Closed profile details
+
+* The candidate is at most `0x1000` bytes, and an entire 64-byte EHDR plus the one PHDR record must
+  be present. `e_phentsize` must be 56 and `e_phnum` must be 1 before any record is visited;
+  `e_phoff >= 64` prevents the table from reusing EHDR bytes. Extended numbering (`PN_XNUM`), zero
+  records, a second record and every non-`PT_LOAD` type are rejected, with no ignore path.
+* Fields decode bytewise as little-endian. No struct cast, native alignment assumption, pointer,
+  callback or architecture operation is used. `p_paddr`, section headers, symbols, `EI_PAD`,
+  relocations, dynamic data and notes are not load inputs.
+* File offsets and VAs are `u64`; narrowing to `usize` happens only after a fallible range check
+  against the bounded host slice. Every addition, subtraction, multiplication, page rounding and
+  stack size is checked. Nothing is clipped, wrapped or saturated.
+* The EHDR file span `[0,64)` and PHDR file span must be contained in the load's *file* interval,
+  not merely in the input or in `p_memsz`. Their translated VAs must be inside initialized bytes.
+  The PHDR table VA is the `AT_PHDR` value; it is not derived from `e_entry` or a section address.
+* The rounded load extent is `page_floor(p_vaddr)` through `page_floor(p_vaddr+p_memsz-1)+0x1000`,
+  and must be exactly one page inside `[0x400000,0x403000)`, disjoint from the guard and stack
+  pages. Colliding code is never relocated or merged with the stack; it is rejected.
+* The entry is 4-byte aligned and its four-byte instruction span must lie in initialized
+  executable bytes and outside both translated headers. An entry in page slack, declared zero fill
+  or the stack is rejected; adjacency to the PHDR end is allowed.
+* Stack placement is a private pure helper: checked `16*8 + 9`, checked padding to 16, descending
+  placement from the aligned page top, `lo <= SP < hi`, and the whole word vector, string and
+  padding within the page. Production uses only the fixed page-aligned stack extent; there is no
+  caller-supplied stack pointer, size, argv or auxv.
+* The three pointer referents use checked span containment and are not interchangeable:
+  `argv[0]` is the whole `/fixture\0` in the initialized stack suffix, `AT_PHDR` is the whole
+  56-byte table in initialized ELF bytes, and `AT_ENTRY` is the full four-byte instruction in
+  initialized ELF bytes.
+
+## Explicit real-artifact witness
+
+Default tests are synthetic and relocatable; they never read the replay directory. Passing them is
+not completion evidence. The separate witness takes an explicit path and must be run for this
+slice:
+
+```sh
+bash crates/m3-fixture-plan/witness.sh /Users/daeken/keruba-oracle/runs8/keruba-linux-reference-19vniruj/fixture
+```
+
+`witness.py` opens that path once, reads at most 401 bytes, requires exactly 400 followed by EOF,
+and checks the pinned full-file and copied-prefix SHA-256 values on that same in-memory snapshot.
+It then pipes those exact bytes to the small Rust harness. The harness receives no path and no
+digest, reads at most 401 stdin bytes, re-inspects the same bytes, and compares the plan, raw ELF
+fields, a two-page model and the three referents against independent literal values. The same run
+also requires refusal of an absent path, a trailing byte, a short read and a wrong full-file digest,
+and separately shows that flipping byte `0xbb` in the non-loaded suffix is denied by digest
+admission while leaving the structural plan unchanged. The mutation is a temporary test copy, not a
+replacement artifact. A missing or mismatching real artifact fails the witness; it is never skipped
+or substituted.
+
+No QEMU, kernel, guest or network access is involved. The witness admits nothing at runtime: it
+only binds one inspected snapshot to the reviewed constants.
+
+## Proof statement (unverified)
+
+The intended executable contract is: with no precondition, `inspect` returns `Ok(plan)` iff the
+profile predicate above holds, and then `plan` equals the checked derived geometry and recipe;
+rejection returns no partial plan. A companion obligation is that no input can cause an
+out-of-bounds access, panic, wrapped address or truncated interval. An executable Verus source and
+proof are **not** present. These obligations remain stated, not discharged; host tests do not
+change that status, and this crate edits neither `verification/inventory.json` nor the compatibility
+matrix.
+
+## Not this crate
+
+There is no runtime ELF-file service, no load/copy/map/populate API, no destination-address
+parameter, no owned frame, no user address-space or context operation, no `unsafe`, no kernel
+linkage, no heap or dependency in the library, no digest-as-authority, and no arbitrary-ELF or
+general multi-`LOAD` support. The fixed VAs are proposed private identifiers, not pointers and not
+evidence that they are free in Keruba. The byte plan does not establish page-table permissions,
+ASID/root availability, M2b pool reuse, copy/zero effects or instruction visibility. Those, plus
+trap dispatch, output authority and any paired Linux comparison, remain later C8 gates.
+
+## Commands
+
+```sh
+cd crates/m3-fixture-plan
+cargo test                 # 35 synthetic host tests, no external bytes
+bash check.sh /path/to/frozen/fixture   # tests, clippy, fmt, structural probe, real witness
+```
+
+The repository root `.cargo/config.toml` selects the bare-metal M1 target; this host-only package
+overrides it in `.cargo/config.toml`. On a different host set `CARGO_BUILD_TARGET` to that host
+triple (the committed default names the macOS arm64 development host). `witness.sh` derives the
+host triple from `rustc -vV` explicitly instead of relying on the override.
+
+## Limitations
+
+* Only the closed one-record `ET_EXEC`/`EM_AARCH64` profile is supported. Other valid ELF layouts
+  are rejected, not generalized.
+* The synthetic tests share the frozen *geometry* with deliberately different payload and
+  non-loaded bytes. They exercise the real code path but are not evidence about the artifact.
+* The real witness covers exactly one artifact digest and one proposed geometry. It is Linux-side
+  replay provenance for that file, not a Keruba run and not C8 compatibility evidence.
+* Structural inspection ignores the non-loaded suffix; only digest admission distinguishes a
+  suffix mutation. That separation is intentional and is exercised by the witness self-test.
+* No claim is made about Linux initial-stack layout generally, vDSO, `AT_RANDOM`, credentials,
+  environment strings, dynamic linking or interpreter support.
