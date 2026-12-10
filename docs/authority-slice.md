@@ -54,10 +54,12 @@ not reissued by attenuation: a child always allocates a fresh serial.
 Serials, domains and the object are identical in every incarnation, so they
 alone would let a selector from one dispatcher resolve in another. Each core
 therefore also carries an opaque `InstanceId`, stamped into every handle,
-context and grant key, and every transition requires it to equal the core's
-before any slot lookup. The grant key's copy is recorded provenance for the
-receipt -- it proves which instance the admitted grant came from -- not a second
-active authorization check and not another lookup.
+context and grant key. The internal contracts prove that differing ids block
+admission and that rejection leaves the core unchanged. The precise `Stale`
+result and pre-lookup ordering are inspected and tested, not proved; the
+context checks run before the handle-id check. The grant key records the
+admitted grant's provenance for the receipt; it is not another lookup or an
+additional authorization check.
 
 ## Public surface
 
@@ -65,9 +67,9 @@ active authorization check and not another lookup.
   half of the instance seam, defined outside the `verus!` block: it takes one id
   from the private process-wide issuer and passes it to the verified constructor
   `boot_with_instance`, which installs the fixed manifest through a private
-  `BootstrapToken` consumed by value. The constructor proves that the booted core
-  records exactly the id it was handed and that manifest validation of the fixed
-  fixture succeeds, so issuer exhaustion is the only possible failure. The public
+  `BootstrapToken` consumed by value. The constructor proves success with the
+  exact fixed boot state for the supplied id; issuer exhaustion is a separate
+  failure at the host boundary. The public
   entry takes no caller-supplied manifest, domain, object, rights or id.
 - `InstanceId` is opaque: its field is private and it has no public constructor.
   The only production path for a public dispatcher goes through the verified
