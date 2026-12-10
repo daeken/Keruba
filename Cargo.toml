@@ -10,6 +10,11 @@ resolver = "3"
 members = [
     "crates/arch-aarch64",
     "crates/arch-x86_64",
+    # Offline XFS v5 primary-superblock geometry decoder. Host-tested, `no_std`, no
+    # dependencies and unlinked from every kernel image: nothing in this package exports a
+    # symbol an image links, so the M1 and x86 probes are unaffected. It is a member so its
+    # tests run with the rest of the workspace and its lockfile entry is pinned.
+    "crates/xfs-geometry",
     "kernel",
     # Opt-in M2b activation-only image. Its only bin requires the `image`
     # feature, so a default workspace build compiles nothing from this package

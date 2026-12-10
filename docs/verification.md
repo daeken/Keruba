@@ -35,7 +35,10 @@ proofs, tests over the same source, and external API probes. The
 and output geometry for a bounded descriptor, using the same source for the
 proof and host tests. These targets are **unlinked** from the kernel. None proves
 kernel caller authentication, physical memory ownership, isolation, or hardware
-behavior.
+behavior. The offline XFS v5 superblock decoder in
+[`crates/xfs-geometry`](../crates/xfs-geometry/README.md) is host-tested only:
+`bash crates/xfs-geometry/check.sh` runs its tests, a `no_std` build and a
+fixture check, and it carries no proof either.
 
 ## Evidence and trust
 

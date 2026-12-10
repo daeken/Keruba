@@ -21,3 +21,7 @@ dependencies = [
 [[package]]
 name = "m2b-activation"
 version = "0.1.0"
+
+[[package]]
+name = "xfs-geometry"
+version = "0.1.0"
