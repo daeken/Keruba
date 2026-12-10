@@ -40,10 +40,14 @@ check the override is to run it with an unrelated value, for example
 `CARGO_TARGET_DIR=/tmp/x86-unrelated python3 scripts/x86_smoke.py`, which must
 pass and leave `/tmp/x86-unrelated` untouched.
 
-The script also builds the AArch64 workspace, with and without
-`--all-features`, in its own target directory: the x86 slice adds a workspace
+The script also builds the AArch64 workspace three ways in its own target
+directory: dev-profile libraries, every dev-profile bin that can link
+unoptimized, and every bin in the release profile. The x86 slice adds a workspace
 member and a `kernel` bin, and both must keep building for the M1 target on
-machines that never run the x86 probe.
+machines that never run the x86 probe. One member is deliberately left out of the
+dev-profile bin build: the M3 EL0 probe image has a reviewed fixed-page layout
+whose dev-profile text/rodata/bss overflow its exact LOAD budgets, and everything
+that builds that image uses `--release` (see `EL0_PROBE_PACKAGE`).
 """
 
 from __future__ import annotations
@@ -70,6 +74,14 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # `CARGO_BUILD_TARGET` cannot move that build to another architecture.
 AARCH64_TRIPLE = "aarch64-unknown-none-softfloat"
 TARGET_TRIPLE = "x86_64-unknown-none"
+# The M3 EL0 probe image has a reviewed fixed-page layout: three LOADs at pinned
+# addresses with exact sizes (`kernel/m3-el0-probe/linker.ld`). An unoptimized
+# link overflows those budgets on every feature subset, and every script that
+# builds the image - `scripts/m3_el0_smoke.py` included - uses `--release`. A
+# dev-profile link of it is therefore not an artifact this repository supports,
+# so the dev-profile all-features workspace build below excludes it and the
+# release build covers it.
+EL0_PROBE_PACKAGE = "m3-el0-probe"
 # Where a Cargo target directory keeps the `x86-boot` bin on this triple.
 BUILD_TRIPLE_DIR = os.path.join(TARGET_TRIPLE, "release", "x86-boot")
 # A `panic-probe` image contains this string in .rodata; a normal image must not.
@@ -525,13 +537,29 @@ def check_workspace_build():
     The slice adds a workspace member and a `kernel` bin, neither of which any
     AArch64 check builds, so it can break the M1 workspace build without the
     QEMU runs saying anything. Returns the failing command lines.
+
+    Three builds, because one workspace image cannot exist unoptimized:
+    `kernel/m3-el0-probe/linker.ld` pins three LOADs at fixed addresses with exact
+    sizes, and its dev-profile text, rodata and bss overflow the RX, RO and BSS
+    budgets. Every script that builds that image, its own smoke included, uses
+    `--release`, so the dev-profile all-features build excludes the probe and the
+    release build covers it together with every other bin. The plain dev-profile
+    build is the one a developer runs from the repository root and is unchanged.
     """
     env = dict(os.environ, CARGO_TARGET_DIR=WORKSPACE_CHECK_DIR)
     failures = []
-    for extra in ([], ["--all-features"]):
+    builds = (
+        ([], "dev profile, libraries (no feature selects an image)"),
+        (["--all-features", "--exclude", EL0_PROBE_PACKAGE],
+         f"dev profile, every bin that links unoptimized ({EL0_PROBE_PACKAGE} excluded)"),
+        (["--all-features", "--release"],
+         f"release profile, every bin including {EL0_PROBE_PACKAGE}"),
+    )
+    for extra, reason in builds:
         argv = ["cargo", "build", "--workspace", "--target", AARCH64_TRIPLE,
                 *extra, "--locked", "--offline"]
         print(f"  $ {' '.join(shlex.quote(a) for a in argv)}")
+        print(f"    ({reason})")
         completed = subprocess.run(argv, cwd=REPO, env=env, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True)
         if completed.returncode != 0:
@@ -694,13 +722,16 @@ def main(argv):
 
     failures = check_workspace_build()
     if failures:
-        print("x86_smoke: the x86-64 slice broke the default-target "
-              f"({AARCH64_TRIPLE}) workspace build:", file=sys.stderr)
+        # Not attributed to the x86 slice on purpose: this check is how the whole
+        # workspace is built on an AArch64 host, so a failure here is a workspace
+        # defect first, wherever it came from.
+        print(f"x86_smoke: a default-target ({AARCH64_TRIPLE}) workspace build "
+              "failed:", file=sys.stderr)
         for command in failures:
             print(f"  {command}", file=sys.stderr)
         return EXIT_FAIL
-    print(f"workspace: {AARCH64_TRIPLE} builds OK "
-          "(--workspace and --workspace --all-features)")
+    print(f"workspace: {AARCH64_TRIPLE} builds OK (dev libraries, dev bins "
+          f"without {EL0_PROBE_PACKAGE}, and every bin in release)")
 
     os.makedirs(args.log_dir, exist_ok=True)
     run_dir = tempfile.mkdtemp(prefix="run-", dir=args.log_dir)
