@@ -431,7 +431,7 @@
     {
       "id": "TRUST-M2BF-LINK",
       "scope": "kernel/m2b-frame-probe/linker.ld, linker-panic.ld and build.rs",
-      "detail": "Section placement, the link-time address and size assertions, the four program headers of the clean image, the NOBITS tables window, the three program headers of the panic image (no tables window), the `.m2bf_record` placement both scripts pin and the per-bin -T/-nostartfiles flags are trusted; the runner re-derives the segment sizes, symbol addresses, section types and leaf disassembly from each built image. The two scripts are separate files, so neither bin's layout can move the other's."
+      "detail": "Section placement, the link-time address and size assertions, the four program headers of the clean image, the NOBITS tables window, the three program headers of the panic image (no tables window), the `.m2bf_record` placement both scripts pin and the per-bin -T linker-script selection (build.rs emits one rustc-link-arg-bin per bin; nothing passes -nostartfiles) is trusted; the runner re-derives the segment sizes, symbol addresses, section types and leaf disassembly from each built image. The two scripts are separate files, so neither bin's layout can move the other's."
     },
     {
       "id": "TRUST-M2BF-CORE",

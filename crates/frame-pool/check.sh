@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Full gate for the M2b scratch frame-pool slice.
 #
-#   bash crates/frame-pool/check.sh [frame_smoke.py options]
+#   bash crates/frame-pool/check.sh [smoke options]
+#
+# Options are forwarded to both smoke runners, which accept the same surface
+# (`--qemu`, `--timeout`, `--settle`, `--no-build`, `--log-dir`, `--run`;
+# `terminal_smoke.py` adds `--target-dir`). Each runner has its own default
+# target and log directory, so neither image can stand in for the other.
 #
 # Host evidence: the pinned Rust compiler, the host unit tests of the lifecycle
 # core, clippy and rustfmt, a structural probe that the core contains no
@@ -166,6 +171,6 @@ python3 "$here/frame_smoke.py" "$@"
 # own linker script, its own digest and its own exact oracle. `--mutations` also
 # shows the audit refusing each planted image and oracle defect.
 printf '== terminal-slot panic probe\n'
-python3 "$here/terminal_smoke.py" --mutations
+python3 "$here/terminal_smoke.py" --mutations "$@"
 
 printf 'ok: M2b frame-pool core host-tested, both probes booted\n'

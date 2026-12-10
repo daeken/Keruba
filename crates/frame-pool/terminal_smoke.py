@@ -35,9 +35,11 @@ Statically, before anything boots:
   `mov x0, #kind; b m2bf_unexpected`, and the `+0x200` slot one branch to the
   recoverable handler (the same table the clean image links, unchanged);
 * the linked recoverable handler through `frame_smoke.handler_errors` and
-  `__m2bf_probe_read` through the clean image's pinned two instructions, so the
-  share of `vectors.s` this image links is the reviewed one, instruction for
-  instruction;
+  `__m2bf_probe_read` through the clean image's pinned two instructions: the
+  fragments the terminal path depends on are checked instruction for
+  instruction. The rest of `vectors.s` (`__m2bf_enable_mmu`, linked but never
+  run here, and `m2bf_mmu_already_on`) is covered by the enforced digest and by
+  symbol presence, not by an instruction audit;
 * `__m2bf_sp0_sync_probe` is exactly `msr SP_EL0, x0; msr SPSel, #0; msr NZCV,
   xzr; isb; svc #0; mov x0, #0xff; b m2bf_unexpected`, `__m2bf_sp0_svc` names
   the `svc` itself, and the image contains no atomic RMW from the three

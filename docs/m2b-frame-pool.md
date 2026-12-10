@@ -541,9 +541,11 @@ built image of the same package moves one of them from "pinned" to "executed".
 
 The image is `kernel/m2b-frame-probe`'s second bin (`--features panic-image`,
 bin `m2b-frame-panic-probe`, sources `src/panic_main.rs` and
-`src/panic_image.rs`). It links the clean image's `vectors.s` - the same sixteen
-slot bodies, the same recoverable handler, the same pinned record section - and
-beyond the reused M1 bootstrap layer (`arch-aarch64`'s `_start`, console, banner
+`src/panic_image.rs`). It includes the same `vectors.s` source - the same
+sixteen slot bodies, the same recoverable handler, the same pinned record
+section - compiled into its own object; the two bins each compile that source,
+so what they share is the file, not a linked artefact. Beyond the reused M1
+bootstrap layer (`arch-aarch64`'s `_start`, console, banner
 and PSCI power-off) and the inert non-AArch64 stub it shares nothing else: its
 own entry point, its own module, its own linker script `linker-panic.ld`, its
 own marker string and its own enforced digest.
@@ -605,12 +607,17 @@ Four fields of the banner are decoded rather than copied:
 - `elr=` is `__m2bf_sp0_svc + 4`, and the runner builds the expected string from
   that symbol in the same ELF: for an SVC the preferred return address is the
   instruction *after* the `svc`. The static audit pins the label onto the `svc`
-  (the fifth of the probe's seven instructions) and pins the encodings of the
-  `svc` and of the two-instruction fall-through after it.
+  (the fifth of the probe's seven instructions) and pins the `svc`'s own
+  encoding; the `b m2bf_unexpected` that ends the probe is checked by mnemonic
+  and by its branch target, not by encoding, because its displacement is the
+  linker's and an encoding pin there would pin this layout, not the code.
 - `spsr=0x3c4` is `M = 0b0100` (EL1t: `SPSel` was 0 when the exception was
   taken) plus DAIF `0x3c0` (masked since `_start` and never unmasked) plus
   NZCV `0`, which the probe clears itself, so the value is a function of this
-  image's own state and not of whatever the compiler left in the flags.
+  image's own state and not of whatever the compiler left in the flags. The
+  pin is a full 32-bit equality, so it also requires the RES0 bits of the
+  pinned model (`SSBS`, `DIT`, `TCO`, `BTYPE`) to read as zero - true on
+  cortex-a72, and fail-closed rather than silent on a model that sets them.
 
 **The envelope.** `linker-panic.ld` pins three PT_LOADs and asserts every
 address in it: R+X `[0x4008_0000, 0x4008_8000)` with `_start` first and the
@@ -644,16 +651,19 @@ already carry.
 - exactly three PT_LOADs, with no duplicate virtual address, at the addresses,
   file sizes and memory sizes above; the record `SHT_NOBITS` at `0x4009_3000`
   of size `0x120`; the stack a 64 KiB NOBITS window; and no `.m2bf_tables`;
-- this image's marker in `.rodata`, and neither the clean image's marker nor
-  another milestone's, so neither image can serve as the other's evidence;
+- this image's own marker anywhere in the image (not scoped to a section), and
+  neither the clean image's marker nor another milestone's, so neither image
+  can serve as the other's evidence;
 - `_start`, `__image_start`, `__image_end`, `__stack_bottom`, `__stack_top`,
   both record symbols and all sixteen vector slot labels at their contractual
   addresses;
 - the sixteen slot bodies and the linked recoverable handler through the same
   two functions `frame_smoke.py` uses (`vector_slot_errors`, `handler_errors`),
-  and `__m2bf_probe_read` through the same pinned two instructions, so the
-  share of `vectors.s` this image links is the reviewed one, instruction for
-  instruction;
+  and `__m2bf_probe_read` through the same pinned two instructions: the
+  fragments the terminal path depends on are checked instruction for
+  instruction. The rest of `vectors.s` - `__m2bf_enable_mmu`, which this image
+  links but never runs, and `m2bf_mmu_already_on` - is covered by the enforced
+  digest and by symbol presence, not by an instruction audit;
 - `__m2bf_sp0_sync_probe` is exactly the seven instructions above, matched on
   mnemonic, operands and encoding with `nop` padding filtered; its label sits on
   the `svc` and its last instruction is a branch to `m2bf_unexpected`, with the
