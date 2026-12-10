@@ -16,7 +16,7 @@ the parent's own monotonic budget, or needs an operator.
 The tests cover the disarm refusal, the exact success contract (raw clean
 status, exactly `pass\\n`, stdout EOF, empty stderr EOF), the closed refusal
 set for status/bytes/stderr/exec, the finite budget with owned termination and
-reap, direct ownership and the exact child standard descriptors, two offline
+reap, direct ownership and the exact child standard descriptors, three offline
 source mutations that must change the observed outcome (proving the EOF,
 status and SIGKILL-escalation paths are live), and a structural check that the
 single owned reap sits in the shared teardown every post-fork refusal jumps to,
