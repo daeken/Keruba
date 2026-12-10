@@ -7,7 +7,17 @@
 # here.
 [workspace]
 resolver = "3"
-members = ["crates/arch-aarch64", "crates/arch-x86_64", "kernel"]
+members = [
+    "crates/arch-aarch64",
+    "crates/arch-x86_64",
+    "kernel",
+    # Opt-in M2b activation-only image. Its only bin requires the `image`
+    # feature, so a default workspace build compiles nothing from this package
+    # and the existing M1/x86 images are byte-for-byte unaffected. It is
+    # deliberately a separate crate: its exact three-segment ELF layout and
+    # private entry have nothing in common with the M1 linker script.
+    "kernel/m2b-activation",
+]
 
 [workspace.package]
 version = "0.1.0"

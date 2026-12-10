@@ -1,0 +1,24 @@
+[package]
+name = "m2b-activation"
+description = "M2b activation-only AArch64 image: static-inspection checkpoint, never booted by this slice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+# No dependencies: this image shares no code with the M1 bootstrap, the M2
+# entry probe or the authority/planner crates. Its only inputs are the Rust
+# core library and its own fixed linker script.
+[dependencies]
+
+[features]
+default = []
+# The image itself. `cargo build --workspace` therefore builds nothing here;
+# `--all-features` (the checked workspace build) does, and the static check
+# script selects it explicitly.
+image = []
+
+[[bin]]
+name = "m2b-activation"
+path = "src/main.rs"
+required-features = ["image"]

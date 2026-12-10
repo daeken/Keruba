@@ -17,3 +17,7 @@ dependencies = [
  "arch-aarch64",
  "arch-x86_64",
 ]
+
+[[package]]
+name = "m2b-activation"
+version = "0.1.0"
