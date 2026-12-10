@@ -17,12 +17,33 @@ The tests cover the disarm refusal, the exact success contract (raw clean
 status, exactly `pass\\n`, stdout EOF, empty stderr EOF), the closed refusal
 set for status/bytes/stderr/exec, the finite budget with owned termination and
 reap, direct ownership and the exact child standard descriptors, two offline
-source mutations that must change the observed outcome (proving the EOF and
-status checks are live), and a structural check that the single owned reap
-sits in the shared teardown every post-fork refusal jumps to, with no return
-between the fork and that label. A fault between the fork and the drain loop
-(setup, exec, deadline, io) cannot be forced deterministically from a benign
-stand-in, so that routing is pinned structurally rather than by behaviour.
+source mutations that must change the observed outcome (proving the EOF,
+status and SIGKILL-escalation paths are live), and a structural check that the
+single owned reap sits in the shared teardown every post-fork refusal jumps to,
+with no return between the fork and that label.
+
+A stand-in that ignores SIGTERM and outlives a fifty-millisecond budget pins
+the escalation itself: the parent must pay the TERM window, send its one
+SIGKILL and reap, so the line is the budget refusal and nothing is left
+running. The same shape compiled against the pre-fix source instead reports
+wait and leaves the child alive, which is what the escalation mutation test
+requires of it.
+
+A one-millisecond budget drives the refusal that is found between the fork and
+the drain loop: on this host the exec-confirmation deadline, not the drain
+loop, is the branch that fires in most runs. That child records its pid and
+then sleeps ten seconds, so a child the parent never terminated is still
+running after the parent has exited. The parent's own raw wait status is not
+visible from outside it, so the case asserts the observable instead: the exact
+refusal, no process whose command line still names the stand-in's literal path,
+and the recorded pid gone. Which of the two branches a one-millisecond budget
+takes is a timing property of the host, so the case does not assert that the
+pre-loop branch ran; it asserts the outcome both branches must produce. The
+previous shape (reap only after the drain loop) was shown on the reviewer's
+host to leave such a child behind; this host did not reach that branch at a
+one-millisecond budget, so the host dependence is reported rather than baked
+into a test that would go quiet where the branch never fires.
+
 They also lint the source and the built binary for extra spawn, socket,
 privilege and time primitives.
 
@@ -36,6 +57,7 @@ direct child. The stand-ins are not the verifier and are not approved input.
 """
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -46,6 +68,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(HERE, "m2b_direct_parent.c")
 CLANG = "/usr/bin/clang"
 NM = "/usr/bin/nm"
+PS = "/bin/ps"
 SCRATCH = "/private/tmp"
 FLAGS = ("-arch", "arm64", "-std=c11", "-Os", "-Wall", "-Wextra",
          "-Werror")
@@ -55,6 +78,7 @@ FLAGS = ("-arch", "arm64", "-std=c11", "-Os", "-Wall", "-Wextra",
 STANDIN_SOURCE = '''
 #define _DARWIN_C_SOURCE 1
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -64,7 +88,7 @@ STANDIN_SOURCE = '''
 #error "STANDIN_MODE must be defined"
 #endif
 
-#if STANDIN_MODE != 9
+#if STANDIN_MODE != 9 && STANDIN_MODE != 11
 static void put1(const char *s, size_t n)
 {
     while (n != 0u) {
@@ -77,7 +101,7 @@ static void put1(const char *s, size_t n)
 }
 #endif
 
-#if STANDIN_MODE == 8 || STANDIN_MODE == 9
+#if STANDIN_MODE == 8 || STANDIN_MODE == 9 || STANDIN_MODE == 11
 static char kind(mode_t m)
 {
     if (S_ISCHR(m))
@@ -151,6 +175,14 @@ int main(void)
     put1("pass\\n", 5);
     return 0;
 #elif STANDIN_MODE == 9
+    record("owner.txt");
+    {
+        struct timespec slow = {10, 0};
+        (void)nanosleep(&slow, NULL);
+    }
+    return 0;
+#elif STANDIN_MODE == 11
+    (void)signal(SIGTERM, SIG_IGN);
     record("owner.txt");
     {
         struct timespec slow = {10, 0};
@@ -289,6 +321,32 @@ def owner_record(path):
         key, _, value = token.partition("=")
         fields[key] = value
     return fields
+
+
+def processes_running(path):
+    """Every (pid, ppid) whose full command line contains this literal path."""
+    out = subprocess.run([PS, "-axo", "pid=,ppid=,command="],
+                         capture_output=True, text=True, check=True).stdout
+    found = []
+    for line in out.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) == 3 and path in fields[2]:
+            found.append((int(fields[0]), int(fields[1])))
+    return found
+
+
+def wait_for_live_child(path, seconds=0.3):
+    """A child that outlived its parent, or [] if none appears in the window.
+
+    The window is required, not a grace period: a child that has not exec'd yet
+    still shows its parent's command line, so an immediate scan would miss
+    exactly the leak this is looking for."""
+    end = time.monotonic() + seconds
+    while True:
+        found = processes_running(path)
+        if found or time.monotonic() >= end:
+            return found
+        time.sleep(0.01)
 
 
 def reap_sits_in_the_shared_teardown(text):
@@ -492,6 +550,35 @@ class ParentTests(unittest.TestCase):
                                   source=mutant)
         self.assert_refuse(run_parent(parent, self.case.dir.path), "deadline")
 
+    def test_pre_loop_deadline_refusal_leaves_no_child_behind(self):
+        """A 1 ms budget can expire during exec confirmation, which is the
+        pre-loop post-fork refusal path, depending on how slow this host is over
+        the parent's own setup; whichever branch fires must leave nothing
+        behind. The parent's own raw wait status is not externally visible, so
+        this pins the observable: refuse:deadline each time, no residual process
+        running the stand-in's literal path, and the recorded child pid gone.
+        The stand-in sleeps ten seconds, so a child left behind is still alive
+        after the parent has exited."""
+        standin = self.case.standin(9)
+        parent = self.case.parent(standin, budget_ms=1)
+        owner = os.path.join(self.case.dir.path, "owner.txt")
+        self.assertEqual(processes_running(standin), [])
+        for _ in range(10):
+            if os.path.exists(owner):
+                os.unlink(owner)
+            started = time.monotonic()
+            proc = run_parent(parent, self.case.dir.path)
+            self.assert_refuse(proc, "deadline")
+            self.assertLess(time.monotonic() - started, 3.4)
+            residual = wait_for_live_child(standin)
+            for pid, _ppid in residual:
+                os.kill(pid, signal.SIGKILL)
+            self.assertEqual(residual, [])
+            if os.path.exists(owner):
+                pid = int(owner_record(owner)["pid"])
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
+
     def test_owned_reap_is_reached_from_every_post_fork_refusal(self):
         with open(SOURCE, "r", encoding="ascii") as f:
             text = f.read()
@@ -505,11 +592,66 @@ class ParentTests(unittest.TestCase):
         self.assertEqual(text.count(block), 1)
         loop = "    for (iter = 0;; iter++) {\n"
         self.assertEqual(text.count(loop), 1)
-        old_shape = text.replace(block, "done:\n").replace(
-            loop, block[len("done:\n"):] + "\n" + loop)
+        body = block[len("done:\n"):]
+        old_shape = text.replace(block, body + "\ndone:\n")
         self.assertFalse(reap_sits_in_the_shared_teardown(old_shape))
         self.assertFalse(reap_sits_in_the_shared_teardown(
             text.replace(block, "done:\n")))
+
+    def test_sigterm_ignoring_child_is_escalated_to_sigkill(self):
+        """The one termination attempt escalates: SIGTERM, a bounded wait, and
+        SIGKILL only for a child still unreaped when that window closes. The
+        stand-in ignores SIGTERM and sleeps ten seconds, so the escalation is
+        the only thing that ends it; the budget refusal must arrive after the
+        TERM window (about two seconds) with no process left behind. The
+        pre-fix shape instead refused wait here and left the child running."""
+        standin = self.case.standin(11)
+        parent = self.case.parent(standin, budget_ms=50)
+        owner = os.path.join(self.case.dir.path, "owner.txt")
+        self.assertEqual(processes_running(standin), [])
+        started = time.monotonic()
+        proc = run_parent(parent, self.case.dir.path)
+        elapsed = time.monotonic() - started
+        self.assert_refuse(proc, "deadline")
+        self.assertGreater(elapsed, 1.9)
+        self.assertLess(elapsed, 3.4)
+        residual = wait_for_live_child(standin)
+        for pid, _ppid in residual:
+            os.kill(pid, signal.SIGKILL)
+        self.assertEqual(residual, [])
+        pid = int(owner_record(owner)["pid"])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_mutation_without_escalation_leaves_a_live_child(self):
+        """The escalation is live rather than decorative: compiling the exact
+        same shape against a mutant whose TERM wait treats the closed window as
+        a fault must produce refuse:wait and leave the SIGTERM-ignoring child
+        running, so a green parent suite cannot pass without the SIGKILL."""
+        with open(SOURCE, "r", encoding="ascii") as f:
+            text = f.read()
+        anchor = ("    r = kbp_wait_until(pid, ch, start + "
+                  "(int64_t)KBP_TERM_MS * 1000000LL);\n"
+                  "    if (r < 0)\n        return -1;\n"
+                  "    if (r == 0)\n        return 0;\n")
+        self.assertEqual(text.count(anchor), 1)
+        mutant_text = text.replace(
+            anchor,
+            "    if (kbp_wait_until(pid, ch, start +\n"
+            "                       (int64_t)KBP_TERM_MS * 1000000LL) != 0)\n"
+            "        return -1;\n")
+        mutant = self.case.file("mutant-c.c", mutant_text.encode("ascii"),
+                                0o600)
+        standin = self.case.standin(11)
+        parent = self.case.parent(standin, budget_ms=50, source=mutant)
+        try:
+            proc = run_parent(parent, self.case.dir.path)
+            self.assert_refuse(proc, "wait")
+            residual = wait_for_live_child(standin)
+            self.assertNotEqual(residual, [])
+        finally:
+            for pid, _ppid in processes_running(standin):
+                os.kill(pid, signal.SIGKILL)
 
     def test_mutation_without_status_check_verifies_a_nonzero_child(self):
         with open(SOURCE, "r", encoding="ascii") as f:

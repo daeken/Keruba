@@ -25,9 +25,21 @@
  *   forwarding, no handoff target and no other process's pids. No eligibility
  *   object and no transferable token: the word "verified" is one
  *   process-local observation line, not a grant, and nothing reads it.
- *   After the fork, every refusal path terminates and reaps that one child
- *   first, including a fault found before the drain loop starts; a child that
- *   cannot be reaped is itself a refusal.
+ *
+ * CHILD CLEANUP
+ *   After the fork, every refusal path, including a fault found before the
+ *   drain loop starts, makes exactly one termination attempt before it prints
+ *   its line: SIGTERM, then a wait of at most KBP_TERM_MS; only if the child
+ *   is still unreaped when that window closes, one SIGKILL and a further wait
+ *   of at most KBP_KILL_MS. SIGKILL is sent at most once and never before the
+ *   TERM window has closed; a fault during the TERM wait stops cleanup before
+ *   any SIGKILL. That attempt can fail -- a child that survives both signals,
+ *   or a wait that never completes -- and a child still unreaped after it is
+ *   reported as wait rather than as whatever fault came first. Nothing here
+ *   can promise a child is gone.
+ *
+ *   No closefrom is called: descriptors this process inherits are left as they
+ *   were, so a launcher must open its own descriptors close-on-exec.
  *
  * BUILD
  *   /usr/bin/clang -arch arm64 -std=c11 -Os -Wall -Wextra -Werror \
@@ -35,12 +47,13 @@
  *     -o kb-m2b-direct-parent m2b_direct_parent.c
  *   KBP_VERIFIER is the one literal path of the child to exec; NULL makes the
  *   production shape disarmed, which returns 2 before any open, fork or exec.
- *   KBP_BUDGET_MS bounds the observation phase: once it expires the parent
- *   stops observing and refuses, while its own termination and reap of the
- *   child is separately bounded (2 s after SIGTERM, then 2 s after SIGKILL).
- *   Both are compile-time literals: there is no argument, environment, file
- *   or other runtime override. The fixture driver compiles this same source
- *   with a literal stand-in path and a small budget in its own scratch
+ *   KBP_BUDGET_MS bounds exec confirmation and observation only. It is not a
+ *   bound on the run: cleanup may extend up to KBP_TERM_MS + KBP_KILL_MS
+ *   (about 4 s) past the deadline, and the final line is a plain blocking
+ *   write to stdout that is neither rechecked after it succeeds nor bounded
+ *   above. Both are compile-time literals: there is no argument, environment,
+ *   file or other runtime override. The fixture driver compiles this same
+ *   source with a literal stand-in path and a small budget in its own scratch
  *   directory.
  *
  * OUTPUT
@@ -57,7 +70,9 @@
  *   the owned child is reported as wait even when another fault came first.
  *   The case and budget checks run before any effect; the setup, exec,
  *   deadline and io faults after the fork all leave through the same teardown,
- *   which reaps that child before the one line is printed.
+ *   which attempts the one termination and reap before the line is printed, so
+ *   none of them can skip cleanup the way a refusal placed before the drain
+ *   loop would.
  */
 
 #define _DARWIN_C_SOURCE 1
@@ -258,6 +273,13 @@ static int kbp_exec_stage(int fd, int64_t deadline, int *exec_errno)
     }
 }
 
+/*
+ * Wait until pid is reaped or deadline passes. Returns 0 once reaped
+ * (ch->status holds the raw wait status), 1 when the deadline passes with the
+ * child still unreaped, and -1 on a fault (waitpid failed with anything but
+ * EINTR, or the monotonic clock failed). The values stay distinct so the
+ * caller can tell a closed window from a reason to stop asking.
+ */
 static int kbp_wait_until(pid_t pid, struct kbp_child *ch, int64_t deadline)
 {
     for (;;) {
@@ -273,8 +295,10 @@ static int kbp_wait_until(pid_t pid, struct kbp_child *ch, int64_t deadline)
         if (r < 0 && errno != EINTR)
             return -1;
         now = kbp_now_ns();
-        if (now < 0 || now >= deadline)
-            return ch->reaped != 0 ? 0 : -1;
+        if (now < 0)
+            return -1;
+        if (now >= deadline)
+            return ch->reaped != 0 ? 0 : 1;
         ts.tv_sec = 0;
         ts.tv_nsec = KBP_YIELD_NS;
         (void)nanosleep(&ts, NULL);
@@ -284,21 +308,24 @@ static int kbp_wait_until(pid_t pid, struct kbp_child *ch, int64_t deadline)
 static int kbp_reap(pid_t pid, struct kbp_child *ch)
 {
     int64_t start = kbp_now_ns();
+    int r;
     if (start < 0)
         return -1;
     if (kill(pid, SIGTERM) != 0 && errno != ESRCH)
         return -1;
-    if (kbp_wait_until(pid, ch, start + (int64_t)KBP_TERM_MS * 1000000LL) != 0)
+    r = kbp_wait_until(pid, ch, start + (int64_t)KBP_TERM_MS * 1000000LL);
+    if (r < 0)
         return -1;
-    if (ch->reaped)
+    if (r == 0)
         return 0;
+    /* The TERM window closed with the child still unreaped: escalate once.
+       This is the only SIGKILL this file sends, and never more than once. */
     if (kill(pid, SIGKILL) != 0 && errno != ESRCH)
         return -1;
-    if (kbp_wait_until(pid, ch,
+    r = kbp_wait_until(pid, ch,
                        start + (int64_t)(KBP_TERM_MS + KBP_KILL_MS) *
-                                   1000000LL) != 0)
-        return -1;
-    return ch->reaped != 0 ? 0 : -1;
+                                   1000000LL);
+    return r == 0 ? 0 : -1;
 }
 
 static int kbp_run(const char *path)
