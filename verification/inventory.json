@@ -13,27 +13,27 @@
     },
     {
       "id": "M2A-HOST-TRANSITIONS",
-      "scope": "crates/authority/src/lib.rs: fixed internal bootstrap, use, attenuation, delegation, and executable positive witness; not linked into the kernel",
+      "scope": "crates/authority/src/lib.rs: fixed internal bootstrap, verified instance constructor, use, attenuation, delegation, and executable positive witness; not linked into the kernel",
       "status": "verified",
-      "claim": "Internal admission succeeds exactly when its specified predicate holds, and errors leave state unchanged. Each successful use records the checked effect; each successful derivation installs one scoped child without widening authority. A real positive sequence establishes nonvacuity. No claim for exact errors, public dispatch refinement, revocation, or a general inductive forest invariant.",
+      "claim": "Internal admission succeeds exactly when its specified predicate holds, and errors leave state unchanged. The private constructor records its supplied instance id; differing ids prevent internal admission. Each successful use records the checked effect; each successful derivation installs one scoped child without widening authority. A real positive sequence establishes nonvacuity. No claim for exact errors, public dispatch refinement, revocation, or a general inductive forest invariant.",
       "check": "bash scripts/authority-verify.sh",
       "depends_on": ["TOOL-VERUS"]
     },
     {
       "id": "M2A-HOST-INSTANCE-SEPARATION",
-      "scope": "Handle and context lookup in the fixed synthetic host fixture",
-      "status": "conditionally_verified",
-      "claim": "The proved admission predicates rule out foreign issuer ids before slot lookup. Applying this to two separately bootstrapped dispatchers relies on reviewed public wrapper routing and unique ids from the private host issuer; both are exercised by the external host probe. Issuer uniqueness and progress are not themselves proved.",
+      "scope": "Host-side alias-freedom of separately bootstrapped dispatchers: the private local atomic issuer plus public wrapper routing, in the fixed synthetic host fixture",
+      "status": "specified_unverified",
+      "claim": "Two separately bootstrapped dispatchers in one process must reject one another's selectors. The internal proof establishes rejection on unequal ids and an unchanged core; code review and tests cover the implementation's Stale result (when earlier checks pass) and check placement before lookup. End-to-end separation additionally depends on unique ids and correct wrapper routing, reviewed and sampled by host tests, not proved. Allocator progress under contention is a separate unproved issue.",
       "check": "bash scripts/authority-verify.sh",
       "depends_on": ["M2A-HOST-TRANSITIONS", "M2A-HOST-ISSUER", "TRUST-HOST-ROUTING", "OBL-HOST-ROUTING"]
     },
     {
       "id": "M2A-HOST-ISSUER",
-      "scope": "Private monotonic process-local issuer used by the host fixture only",
+      "scope": "crates/authority/src/lib.rs: private host_issuer module (local AtomicU64, plain host Rust outside the verus! block, host fixture only)",
       "status": "specified_unverified",
-      "claim": "Successful calls allocate distinct ids without wrap, with exhaustion reported instead of reuse. The allocator algorithm is inspected and sampled through public bootstrap, not proved to satisfy this identity contract. Termination under contention is separate and not claimed.",
+      "claim": "Allocation hands out distinct monotonic ids from a private process-wide AtomicU64 using a checked try_update and reports exhaustion at u64::MAX instead of wrapping, so the host bootstrap fails closed. Because the allocator is outside the verified scope, Verus checks nothing about it, no verified function calls it and no proof depends on ids being distinct. The rule is inspected, sampled through public bootstrap and unit-tested near the ceiling; progress under contention is not claimed.",
       "check": "bash scripts/authority-verify.sh",
-      "depends_on": ["TRUST-HOST-ISSUER", "SPEC-HOST-ATOMIC", "OBL-HOST-ISSUER"]
+      "depends_on": ["TRUST-HOST-ISSUER", "OBL-HOST-ISSUER"]
     },
     {
       "id": "BOOT-M1",
@@ -98,7 +98,7 @@
       "id": "OBL-HOST-ISSUER",
       "state": "open",
       "scope": "M2A-HOST-INSTANCE-SEPARATION",
-      "detail": "Show that the private process-local issuer yields distinct ids across every successful public bootstrap, with no wrap or alternate ingress. The CAS retry loop has no verified progress bound; neither that bound nor cross-process identity is claimed. C1 kernel boot must establish its own issuer/provenance contract."
+      "detail": "If the host allocator is to be claimed as yielding distinct ids across every successful public bootstrap, that needs its own argument: the update loop has no verified progress bound and the allocator sits outside the verified scope. No wrap and no alternate public ingress are inspected and tested, not proved, and cross-process identity is not claimed. C1 kernel boot must instead establish its own boot-unique issuer/provenance contract."
     },
     {
       "id": "OBL-HOST-ROUTING",
@@ -161,8 +161,8 @@
     },
     {
       "id": "TRUST-HOST-ISSUER",
-      "scope": "crates/authority/src/lib.rs: NEXT_INSTANCE and issue_instance",
-      "detail": "A private process-local atomic counter issues a host-fixture id only after a successful CAS and fails closed at u64::MAX. Uniqueness is reviewed and tested, not a theorem or a kernel primitive."
+      "scope": "crates/authority/src/lib.rs: host_issuer::allocate and allocate_from (plain host Rust, outside the verus! block)",
+      "detail": "A private process-local atomic counter issues a host-fixture id only after a checked update and fails closed at u64::MAX. The code is outside the verified scope: it discharges no proof obligation and no verified statement mentions it. Uniqueness is reviewed and tested, not a theorem or a kernel primitive."
     },
     {
       "id": "TRUST-HOST-ROUTING",
@@ -186,12 +186,6 @@
     }
   ],
   "external_specifications": [
-    {
-      "id": "SPEC-HOST-ATOMIC",
-      "scope": "M2A-HOST-INSTANCE-SEPARATION",
-      "reference": "docs/authority-slice.md#contract-status",
-      "detail": "Rust AtomicU64 load and compare_exchange semantics and the corresponding external specifications shipped in the pinned vstd; no project-local atomic axioms are introduced."
-    },
     {
       "id": "SPEC-ARM-BOOT",
       "scope": "BOOT-M1",

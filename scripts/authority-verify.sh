@@ -3,8 +3,9 @@
 #
 # The same Verus source is verified, compiled as host tests and executed.
 # Negative compile probes then confirm that handles, contexts and the core state
-# cannot be constructed outside the crate, and a positive probe confirms the
-# documented public API is usable. No cargo and no network access.
+# cannot be constructed outside the crate and that the host instance-id source is
+# private, and a positive probe confirms the documented public API is usable. No
+# cargo and no network access.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -113,6 +114,7 @@ expect_rejected "$probes/construct_dispatcher.rs" E0451
 expect_rejected "$probes/construct_authctx.rs" E0603
 expect_rejected "$probes/construct_receipt.rs" E0603
 expect_rejected "$probes/construct_instance.rs" E0451
+expect_rejected "$probes/host_issuer_private.rs" E0603
 
 printf '== public API\n'
 rustc --edition 2021 -L "dependency=$verus_dir" \

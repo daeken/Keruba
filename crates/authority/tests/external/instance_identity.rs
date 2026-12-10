@@ -1,35 +1,128 @@
-//! Bounded external cross-instance probe: two dispatchers booted through the
-//! public API get distinct instance identities, and a selector from one is
-//! refused as `Stale` by the other without disturbing either dispatcher.
-//! Compiled and run by `scripts/authority-verify.sh`.
+//! Bounded external cross-instance probe: dispatchers booted independently
+//! through the public API have separate instance identities, so a selector from
+//! one is refused as `Stale` by another at every entry point and for both
+//! derive parents. The probe runs the same transitions on each dispatcher, so
+//! the refused selectors name the same slot and serial the receiving dispatcher
+//! really uses -- the collision case, not a dangling reference. Compiled and
+//! run by `scripts/authority-verify.sh`.
 
 extern crate authority;
 
-use authority::{Dispatcher, Effect, Error, Request};
+use authority::{
+    Dispatcher, DomainId, Effect, Error, Handle, Request, Response, Rights, Scope,
+    DELEGATION_DESTINATION,
+};
+
+fn boot() -> Dispatcher {
+    Dispatcher::bootstrap().expect("the fixed fixture must bootstrap")
+}
+
+fn attenuate(d: &mut Dispatcher, parent: Handle) -> Handle {
+    match d.root(Request::Attenuate {
+        parent,
+        rights: Rights::USE_ONLY,
+        scope: Scope::READ_ONLY,
+    }) {
+        Ok(Response::Attenuated(child)) => child,
+        _ => panic!("attenuation must be admitted"),
+    }
+}
+
+fn delegate_to_service(d: &mut Dispatcher, parent: Handle) -> Handle {
+    match d.root(Request::Delegate {
+        parent,
+        target: DomainId::SERVICE,
+        destination: DELEGATION_DESTINATION,
+        rights: Rights::USE_ONLY,
+        scope: Scope::READ_ONLY,
+    }) {
+        Ok(Response::Delegated(child)) => child,
+        _ => panic!("delegation must be admitted"),
+    }
+}
+
+fn stale(label: &str, r: Result<Response, Error>) {
+    if !matches!(r, Err(Error::Stale)) {
+        panic!("{label}: foreign selector must be stale");
+    }
+}
+
+fn admitted(label: &str, r: Result<Response, Error>) {
+    if r.is_err() {
+        panic!("{label}: own selector must work");
+    }
+}
 
 fn main() {
-    let mut a = Dispatcher::bootstrap().expect("first bootstrap");
-    let mut b = Dispatcher::bootstrap().expect("second bootstrap");
+    let mut a = boot();
+    let mut b = boot();
     let a_root = a.root_handle();
     let b_root = b.root_handle();
 
-    match b.root(Request::Use { handle: a_root, effect: Effect::Read }) {
-        Err(Error::Stale) => {}
-        other => panic!("foreign instance handle must be stale, got {:?}", other.is_ok()),
-    }
-    match a.root(Request::Use { handle: b_root, effect: Effect::Read }) {
-        Err(Error::Stale) => {}
-        other => panic!("foreign instance handle must be stale, got {:?}", other.is_ok()),
-    }
-    // Neither dispatcher was disturbed: its own selector still works, and each
-    // counts exactly its own admission.
-    match b.root(Request::Use { handle: b_root, effect: Effect::Read }) {
-        Ok(_) => {}
-        Err(_) => panic!("own handle must work"),
-    }
-    match a.root(Request::Use { handle: a_root, effect: Effect::Read }) {
-        Ok(_) => {}
-        Err(_) => panic!("own handle must work"),
-    }
-    println!("cross-instance selectors are stale; own selectors still work");
+    // A foreign root is refused at every entry point, before any grant lookup,
+    // even though both dispatchers use the same slots and serials.
+    stale("use", b.root(Request::Use { handle: a_root, effect: Effect::Read }));
+    stale("attenuate", b.root(Request::Attenuate {
+        parent: a_root,
+        rights: Rights::USE_ONLY,
+        scope: Scope::READ_ONLY,
+    }));
+    stale("delegate", b.root(Request::Delegate {
+        parent: a_root,
+        target: DomainId::SERVICE,
+        destination: DELEGATION_DESTINATION,
+        rights: Rights::USE_ONLY,
+        scope: Scope::READ_ONLY,
+    }));
+    stale("reverse use", a.root(Request::Use { handle: b_root, effect: Effect::Read }));
+
+    // The same attenuation on both sides lands in the same slot with the same
+    // serial; the foreign child is still stale in both directions.
+    let a_child = attenuate(&mut a, a_root);
+    let b_child = attenuate(&mut b, b_root);
+    stale("foreign child use", b.root(Request::Use { handle: a_child, effect: Effect::Read }));
+    stale("foreign child reverse", a.root(Request::Use { handle: b_child, effect: Effect::Read }));
+
+    // A foreign handle as the parent of either derive entry point is stale even
+    // where the receiving entry would otherwise deny on domain grounds, so the
+    // instance check runs first.
+    stale("foreign child attenuate", b.service(Request::Attenuate {
+        parent: a_child,
+        rights: Rights::USE_ONLY,
+        scope: Scope::READ_ONLY,
+    }));
+    stale("foreign child delegate", b.service(Request::Delegate {
+        parent: a_child,
+        target: DomainId::SERVICE,
+        destination: DELEGATION_DESTINATION,
+        rights: Rights::USE_ONLY,
+        scope: Scope::READ_ONLY,
+    }));
+
+    // Both dispatchers now hold a delegated grant in the identical destination
+    // slot; the foreign delegated handle is still stale there.
+    let a_delegated = delegate_to_service(&mut a, a_root);
+    let b_delegated = delegate_to_service(&mut b, b_root);
+    stale("foreign delegated use", b.service(Request::Use {
+        handle: a_delegated,
+        effect: Effect::Read,
+    }));
+    stale("foreign delegated reverse", a.service(Request::Use {
+        handle: b_delegated,
+        effect: Effect::Read,
+    }));
+
+    // A dispatcher booted later refuses selectors issued by the earlier ones.
+    let mut c = boot();
+    let c_root = c.root_handle();
+    stale("later dispatcher", c.root(Request::Use { handle: a_root, effect: Effect::Read }));
+    stale("later dispatcher 2", c.root(Request::Use { handle: b_delegated, effect: Effect::Read }));
+
+    // None of the refused selectors disturbed the owners' own authority.
+    admitted("own root a", a.root(Request::Use { handle: a_root, effect: Effect::Read }));
+    admitted("own root b", b.root(Request::Use { handle: b_root, effect: Effect::Read }));
+    admitted("own delegated b", b.service(Request::Use { handle: b_delegated, effect: Effect::Read }));
+    admitted("own root c", c.root(Request::Use { handle: c_root, effect: Effect::Read }));
+
+    println!("cross-instance selectors are stale at every entry; own selectors still work");
 }

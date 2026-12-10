@@ -7,17 +7,16 @@ there is no revocation, so the admission-versus-revoke obligation is absent
 rather than discharged, and there is no cancellation, retirement,
 outstanding-effect ledger, address space, hardware path, or Linux ABI contact.
 
-**Status:** `verified` for the executable transition contract stated here, and
-`conditionally_verified` for instance separation given distinct issuer ids,
-under [docs/verification.md](verification.md)'s status
-definitions. The transition proofs add no project-local axioms or external
-specifications and use no `assume`, `admit` or `external_body`; the instance
-provisioning rests on the named obligations in
-[Contract status](#contract-status). The trusted caller binding, bootstrap
-ingress and host-fixture issuer are named in
-[Trust boundaries and gaps](#trust-boundaries-and-gaps), and the gate coverage is
-listed in [Contract status](#contract-status). A wider claim, including the rest
-of the M2a proof gate, is not made.
+**Status:** `verified` for the executable transition contract stated here, under
+[docs/verification.md](verification.md)'s status definitions. The proofs add no
+project-local axioms or external specifications and use no `assume`, `admit` or
+`external_body`. Instance-id allocation is the one seam deliberately *outside*
+the verified scope: it is plain host Rust that never appears inside the `verus!`
+block, no verified statement refers to it, and no proof obligation is discharged
+by assuming anything about it. The trusted caller binding and bootstrap ingress
+are named in [Trust boundaries and gaps](#trust-boundaries-and-gaps), and the
+gate coverage is listed in [Contract status](#contract-status). A wider claim,
+including the rest of the M2a proof gate, is not made.
 
 The implementation is [`crates/authority/src/lib.rs`](../crates/authority/src/lib.rs).
 It is a single `no_std` Verus source: the same functions verified by Verus are
@@ -37,7 +36,7 @@ One compiled-in synthetic manifest, checked by `validate_manifest` before use:
 | Root rights / scope | `USE_AND_DERIVE` / `READ_WRITE` |
 | Delegation permit | `Root -> Service`, destination local `0`, `USE_ONLY` / `READ_ONLY` |
 | Boot id | `1` |
-| Instance id | issued by the private host-fixture issuer, starting at `1` |
+| Instance id | issued by the private process-wide host issuer (unverified host code), starting at `1` |
 
 Grants live in one four-slot table (`DOMAIN_CAPACITY = 2` per domain):
 
@@ -55,18 +54,25 @@ not reissued by attenuation: a child always allocates a fresh serial.
 Serials, domains and the object are identical in every incarnation, so they
 alone would let a selector from one dispatcher resolve in another. Each core
 therefore also carries an opaque `InstanceId`, stamped into every handle,
-context and grant key, and every transition requires it to equal the core's.
+context and grant key, and every transition requires it to equal the core's
+before any slot lookup. The grant key's copy is recorded provenance for the
+receipt -- it proves which instance the admitted grant came from -- not a second
+active authorization check and not another lookup.
 
 ## Public surface
 
-- `Dispatcher::bootstrap() -> Result<Dispatcher, BootError>`. It takes the next
-  id from the crate's single private monotonic issuer, then installs the fixed
-  manifest through a private `BootstrapToken` consumed by value. Manifest
-  validation of the fixed fixture is proved to succeed, so the only possible
-  failure is issuer exhaustion, and the postcondition says so.
+- `Dispatcher::bootstrap() -> Result<Dispatcher, BootError>`. It is the host
+  half of the instance seam, defined outside the `verus!` block: it takes one id
+  from the private process-wide issuer and passes it to the verified constructor
+  `boot_with_instance`, which installs the fixed manifest through a private
+  `BootstrapToken` consumed by value. The constructor proves that the booted core
+  records exactly the id it was handed and that manifest validation of the fixed
+  fixture succeeds, so issuer exhaustion is the only possible failure. The public
+  entry takes no caller-supplied manifest, domain, object, rights or id.
 - `InstanceId` is opaque: its field is private and it has no public constructor.
-  The only production path for a public dispatcher uses the private host issuer.
-  The executable proof witness constructs private synthetic input separately.
+  The only production path for a public dispatcher goes through the verified
+  constructor `boot_with_instance`, whose only caller is the host `bootstrap`;
+  the executable proof witness constructs private synthetic input separately.
   An instance id is an identity, not a credential.
 - `Dispatcher::root_handle() -> Handle` re-issues the existing root grant's
   selector. It mints no grant and creates no authority; using it still requires
@@ -154,13 +160,13 @@ of C3, not a feature of this slice.
 Verus release and commit from `verification/toolchain.lock.json` (no fallback):
 
 1. `verus --no-cheating --crate-type=lib crates/authority/src/lib.rs`. Current
-   result: **80 verified, 0 errors**. The source contains no `assume`, `admit`,
-   `external_body` or `unsafe`.
-2. The same source compiled as host tests, then executed: **12 tests pass**.
+   result: **77 verified, 0 errors** inside the `verus!` block. The verified
+   source contains no `assume`, `admit`, `external_body` or `unsafe`.
+2. The same source compiled as host tests, then executed: **13 tests pass**.
 3. Negative compile probes proving `Handle` fields, `InstanceId`, `AuthCtx`,
-   `GrantKey` and `Dispatcher::core` are unreachable outside the crate, plus a
-   positive probe that the public API is usable and a bounded external probe of
-   the cross-instance case.
+   `GrantKey`, `Dispatcher::core` and the host issuer module are unreachable
+   outside the crate, plus a positive probe that the public API is usable and a
+   bounded external probe of the cross-instance case.
 
 Proved postconditions:
 
@@ -169,8 +175,12 @@ Proved postconditions:
   reserved slot, instance id, boot id, serials, counters).
 - `boot_core`: succeeds, and yields the booted state for the fixed manifest and
   the given instance id.
-- `Dispatcher::bootstrap`: the fixed manifest always validates, so the only
-  possible failure is `BootError::Exhausted` from the issuer.
+- `boot_with_instance`: the fixed manifest always validates, and the booted core
+  records exactly the id it was handed (so every handle, context and grant key
+  derived from it carries that id); the only declared failure is
+  `BootError::Exhausted`. The host wrapper `Dispatcher::bootstrap` allocates the
+  id and calls this constructor; it is outside the verified scope and proves
+  nothing itself.
 - `Core::use_grant`: exact success characterization; on `Ok`, `use_admitted`
   states that the receipt names the resolved grant and effect and that only
   `admissions` changed; on `Err`, nothing changed.
@@ -193,18 +203,25 @@ amplification (including a derive-capable child that may not widen), a
 derive-only parent being denied a delegation that leaves the permit, the serial
 and the admission counter untouched, delegation destination/one-shot/target
 checks, cross-instance selectors being `Stale` while each instance's own
-selector still works, the full-destination `NoSpace` path, failure atomicity,
-the receipt naming the requested effect, and manifest inventory checks.
+selector still works (including a foreign parent for both derive entry points
+and foreign children that land in the same slot with the same serial), issuer
+exhaustion failing closed at `u64::MAX` without wrapping, the full-destination
+`NoSpace` path, failure atomicity, the receipt naming the requested effect, and
+manifest inventory checks.
 
 The probe crate sees `Handle` fields as private (`E0451`), `AuthCtx` and
-`GrantKey` as private (`E0603`), `InstanceId`'s field as private (`E0451`), and
-`Dispatcher`'s core field as private (`E0451`). Privacy of those types is
-therefore checked by the compiler, not only asserted in prose; it is not a Verus
-theorem about code outside the crate. The external probe boots two dispatchers
-through the public API, confirms an `A` handle is `Stale` at `B` (and the
-reverse), and confirms each dispatcher's own selector still works. A host unit
-test independently checks that rejected requests leave the admission counter
-unchanged.
+`GrantKey` as private (`E0603`), `InstanceId`'s field as private (`E0451`),
+`Dispatcher`'s core field as private (`E0451`), and the host issuer module as
+private (`E0603`), so an outside crate can neither forge an instance identity nor
+allocate or choose an id. Privacy of those types is therefore checked by the
+compiler, not only asserted in prose; it is not a Verus theorem about code
+outside the crate. The external probe boots three dispatchers through the public
+API in one process, runs the same attenuation and delegation on each so the
+selectors collide on live slots, and confirms every foreign root, child and
+delegated handle is `Stale` at every entry point -- including as the parent of
+both derive entries -- while each dispatcher's own selectors still work. A host
+unit test independently checks that rejected requests leave the admission
+counter unchanged.
 
 Tests above are evidence, not proof status; only the Verus postconditions are a
 proof, and only for this source under the named toolchain trust.
@@ -215,7 +232,7 @@ proof, and only for this source under the named toolchain trust.
 | --- | --- |
 | Status | `verified` ([verification.md](verification.md)) |
 | Scope | `crates/authority/src/lib.rs`, the executable contract stated above |
-| Assumptions | `TOOL-VERUS` for the internal boot and transition contracts. Public routing and the host issuer are separate boundaries below. |
+| Assumptions | `TOOL-VERUS`; the trusted composition root and fixed entries; fixed manifest. Instance-id allocation is outside the verified scope and is not an assumption of any proof |
 | Not claimed | the rest of the M2a proof gate, M2b/M3, kernel linkage, hardware |
 
 The transition contract above is `verified`: no project-local axioms and no
@@ -223,15 +240,35 @@ unpaid external contracts for the checks and frames it states. It is not the
 full M2a gate either, because that gate requires admission versus revoke, and
 this increment has no revocation.
 
-Instance separation is `conditionally_verified`: the proved admission
-predicates reject a foreign instance id. Applying that fact to two host
-instances depends on the issuer giving them distinct ids and the host wrappers
-routing to their own core. Cross-instance rejection is also tested end to end.
-Issuer uniqueness itself is reviewed and tested, **not proved**. Its current
-argument relies on Rust atomic semantics and on inspection that no public
-bootstrap bypasses the issuer. The Verus run uses vstd's external atomic specs
-for the `load` and `compare_exchange` calls. The retry loop's termination under
-contention is not proved and is not part of the separation claim.
+Instance identity is split at a named seam, and the split is honest about which
+side is proved:
+
+- **Proved, inside the `verus!` block:** the internal constructor records the
+  supplied id. The internal grant transitions cannot admit a handle or context
+  with a different id, and rejected requests leave the core unchanged. This
+  does not require the allocator to give distinct ids. Body inspection and
+  tests establish that the checks run before slot lookup and return `Stale`
+  for an instance mismatch when earlier checks have passed.
+- **Not proved, outside the `verus!` block:** that the process-wide atomic hands
+  out distinct, never-reused ids, and that its update loop terminates. That code
+  is plain safe host Rust in a private module; Verus never sees it, no verified
+  function calls it, and no postcondition mentions it. Distinctness of two
+  dispatchers booted in one process is therefore a *runtime property demonstrated
+  by the host tests and the external probe*, not a theorem. Cross-instance
+  rejection itself is proved by the admission predicates and also tested end to
+  end.
+
+The host-side separation property is graded `specified_unverified`
+(`M2A-HOST-INSTANCE-SEPARATION`, `M2A-HOST-ISSUER` in
+[`verification/inventory.json`](../verification/inventory.json)): it has a stated
+contract, and its implementation -- the local atomic issuer boundary and the
+fixed-role wrapper routing -- is reviewed and tested, not proved. It is not
+`conditionally_verified`, because no proof of the checks uses a named external
+contract: rejection on differing ids is proved internally, while the issuer's
+identity guarantee and correct public wrapper routing are both needed to apply
+that result to separately bootstrapped host dispatchers. Whether
+the allocator's update loop terminates under contention is an independent
+liveness question, not a premise of the safety checks.
 
 ### M2a proof gate ([contracts.md](contracts.md#evidence-and-minimum-test-matrix))
 
@@ -243,7 +280,7 @@ contention is not proved and is not part of the separation claim.
 | Attenuation | Covered: `child_installed` gives bounded rights/scope, same object, parent link, fresh serial, one-slot write frame |
 | Admission versus revoke | **Not covered**: there is no revocation, no admission fence, and no cut |
 | Stale identities | Covered: instance id, boot id, domain incarnation, slot serial, object incarnation, and grant holder are rechecked on every use |
-| Trusted caller binding and bootstrap ingress | Named: `AuthCtx` is constructed only by the fixed `root`/`service` entries; the trusted composition root holds `&mut Dispatcher`; the one-time token is per core instance; instance ids come from one private issuer (uniqueness not proved) |
+| Trusted caller binding and bootstrap ingress | Named: `AuthCtx` is constructed only by the fixed `root`/`service` entries; the trusted composition root holds `&mut Dispatcher`; the one-time token is per core instance; instance ids are allocated outside the verified scope (uniqueness not proved, and not needed by any proof) |
 
 ### M2a host cases ([contracts.md](contracts.md#evidence-and-minimum-test-matrix))
 
@@ -272,16 +309,22 @@ contention is not proved and is not part of the separation claim.
   `bootstrap()` call consumes one, so one core is installed per instance id. The
   image must call the C1 entry once; a process-global one-shot is not proved
   here.
-- **The host-fixture instance issuer is trusted and unproved.** `bootstrap`
-  takes its instance id from one private process-wide `AtomicU64`, which stops
-  issuing at `u64::MAX` rather than wrapping. Distinctness of the ids it hands
-  out is a runtime property of that atomic, not a theorem; the retry loop's
-  termination is not proved; and the code relies on vstd's external specs for
-  atomic load/compare-exchange. This is deliberate host provisioning for the
-  slice. It is **not** a kernel primitive, and this slice makes no claim about a
-  fleet, several boots sharing a process, or two independently created issuers.
-  At C1 integration the boot path must supply the boot-unique id and the claim
-  must record it.
+- **Instance-id allocation is host code outside the verified scope.**
+  `Dispatcher::bootstrap` is defined outside the `verus!` block: it takes one id
+  from a private process-wide `AtomicU64` (relaxed, `try_update`) and passes it
+  to the verified constructor. The counter stops at `u64::MAX` and reports
+  exhaustion instead of wrapping, so the host bootstrap fails closed with
+  `BootError::Exhausted`; a unit test checks that rule against a local counter
+  near the ceiling. Because the allocator is outside the verified scope, Verus
+  proves nothing about it and no proof assumes anything from it -- in
+  particular, no proof needs ids to be distinct. Distinctness within one process
+  is a runtime property demonstrated by the host tests and the external probe,
+  not a theorem. This is deliberate host provisioning for the slice. It is
+  **not** a kernel primitive, and this slice makes no claim about a fleet,
+  several boots sharing a process, or two independently created issuers. At C1
+  integration the boot path must supply the boot-unique id directly to the
+  verified constructor, and the inventory claim must record that the allocator
+  is no longer in the picture.
 - **The manifest is fixed.** `validate_manifest` is proved to identify the
   checked inventory, but in this slice it only ever receives the compiled-in
   fixture. Parsing an untrusted manifest and holding it to this contract is not
@@ -313,10 +356,12 @@ contention is not proved and is not part of the separation claim.
 Revocation with an admission fence, retirement tickets, an outstanding-effect
 ledger with drain and finalize, and removal/reuse of grant records, including
 ancestor liveness and the concurrency cut. Then: wire `boot_core` and the fixed
-entries into the C1 image path with a boot-unique instance id from the boot path
-(replacing the host-fixture issuer as the kernel's source) with separately
-reviewed linkage and caller binding. Only then consider additional domains,
-objects and an untrusted manifest source.
+entries into the C1 image path, passing the boot path's boot-unique instance id
+directly to the verified constructor so the process-wide host allocator is not
+used in the image at all, with separately reviewed linkage and caller binding,
+and record in `verification/inventory.json` that the host allocator stays outside
+the verified scope. Only then consider additional domains, objects and an
+untrusted manifest source.
 
 ## Running it
 

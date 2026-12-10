@@ -24,7 +24,60 @@
 //! claim. See `docs/authority-slice.md` for the evidence and trust inventory.
 
 use vstd::prelude::*;
-use core::sync::atomic::{AtomicU64, Ordering};
+
+// ---------------------------------------------------------------------------
+// Host-only instance-id seam (outside the verified scope)
+// ---------------------------------------------------------------------------
+
+/// The one unverified seam in this fixture: allocation of dispatcher instance
+/// ids. It is plain host Rust, outside the `verus!` block, so Verus never looks
+/// at it and nothing it returns can discharge a proof obligation. The verified
+/// entry that consumes an id is `boot_with_instance`, which takes the id as a
+/// parameter and proves only that the booted core records exactly that id; no
+/// verified claim depends on allocated ids being unique.
+///
+/// The counter is private to this module, process-wide and monotonic: a value
+/// is handed out once and never reused. At `u64::MAX` it stops and reports
+/// exhaustion rather than wrapping, so the host bootstrap fails closed with
+/// `BootError::Exhausted`. Uniqueness within one process is a runtime property
+/// of this atomic, demonstrated by the host tests; it is not a proved property
+/// and it is not a kernel primitive. An image boots once, and the C1 entry will
+/// supply the boot-unique id at integration.
+mod host_issuer {
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    /// The process-wide id source. Private: nothing outside this crate -- and
+    /// nothing outside this module's two functions -- can read or choose an id,
+    /// so the public surface offers no caller-supplied value.
+    static NEXT: AtomicU64 = AtomicU64::new(super::FIRST_INSTANCE_ID);
+
+    /// Take the next id from the shared process counter.
+    pub fn allocate() -> Option<u64> {
+        allocate_from(&NEXT)
+    }
+
+    /// The allocation rule, factored out so a host test can point it at a local
+    /// counter near `u64::MAX`. The only mutation is a checked atomic update:
+    /// the value advances if and only if it is below the ceiling, so it never
+    /// wraps.
+    pub fn allocate_from(next: &AtomicU64) -> Option<u64> {
+        loop {
+            match next.try_update(Ordering::Relaxed, Ordering::Relaxed, |seen| {
+                if seen == u64::MAX { None } else { Some(seen + 1) }
+            }) {
+                Ok(previous) => return Some(previous),
+                // The update was refused. At the ceiling that is exhaustion;
+                // otherwise another allocator advanced the counter first, so
+                // re-read and decide again.
+                Err(current) => {
+                    if current == u64::MAX {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+}
 
 verus! {
 
@@ -50,6 +103,8 @@ const FIRST_FREE_SERIAL: u64 = FIRST_ROOT_SERIAL + 1;
 
 const BOOT_ID: u64 = 1;
 const CORE_CLASS: u8 = 0;
+/// The first id the host issuer hands out; also the fixed id the non-vacuity
+/// witness boots with, so the witness stays deterministic.
 const FIRST_INSTANCE_ID: u64 = 1;
 
 // ---------------------------------------------------------------------------
@@ -89,42 +144,6 @@ fn is_same_instance(a: InstanceId, b: InstanceId) -> (r: bool)
     ensures r == same_instance(a, b)
 {
     a.bits == b.bits
-}
-
-/// The single process-wide monotonic issuer that provisions host-fixture
-/// dispatchers. It is private, and `Dispatcher::bootstrap` is its only caller,
-/// so two dispatchers created in one process never receive the same instance
-/// id. That uniqueness is a host-runtime property of this atomic issuer, named
-/// in `docs/authority-slice.md`; it is not proved and it is not a kernel
-/// primitive. An image boots once, and the C1 entry supplies the boot-unique id
-/// at integration.
-exec static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(FIRST_INSTANCE_ID);
-
-/// Take the next instance id. Ids are never reused: the counter stops issuing
-/// at `u64::MAX` with `BootError::Exhausted` instead of wrapping.
-///
-/// Termination of the compare-and-swap retry loop is not proved (it retries
-/// only on concurrent contention), which is why this function takes the
-/// no-decreases allowance; the host tests exercise it.
-#[verifier::exec_allows_no_decreases_clause]
-fn issue_instance() -> (r: Result<InstanceId, BootError>)
-    ensures
-        match r {
-            Ok(_) => true,
-            Err(e) => e == BootError::Exhausted,
-        },
-{
-    let mut cur = NEXT_INSTANCE.load(Ordering::SeqCst);
-    loop
-    {
-        if cur == u64::MAX {
-            return Err(BootError::Exhausted);
-        }
-        match NEXT_INSTANCE.compare_exchange(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst) {
-            Ok(_) => { return Ok(InstanceId { bits: cur }); }
-            Err(observed) => { cur = observed; }
-        }
-    }
 }
 
 /// A domain incarnation. Handles and grants name the incarnation, not only the
@@ -1154,28 +1173,6 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
-    /// Boot one dispatcher. It takes one instance id from the crate's single
-    /// private issuer, then installs the fixed manifest through the private
-    /// one-time token. The only possible failure is issuer exhaustion; manifest
-    /// validation of the fixed fixture is proved to succeed.
-    pub fn bootstrap() -> (r: Result<Dispatcher, BootError>)
-        ensures
-            match r {
-                Ok(_) => true,
-                Err(e) => e == BootError::Exhausted,
-            }
-    {
-        let instance = match issue_instance() {
-            Ok(i) => i,
-            Err(e) => { return Err(e); }
-        };
-        let core = match boot_core(instance) {
-            Ok(c) => c,
-            Err(e) => { return Err(e); }
-        };
-        Ok(Dispatcher { core })
-    }
-
     /// Explicit issue of the bootstrap root selector. It is the root grant's
     /// handle, not a new grant.
     pub fn root_handle(&self) -> (h: Handle) {
@@ -1210,6 +1207,26 @@ impl Dispatcher {
             class: ExecClass::CORE,
         };
         self.core.dispatch(&ctx, request)
+    }
+}
+
+/// Verified construction of one dispatcher from an instance id. The id is
+/// allocated by the host seam above; this function proves that the fixed
+/// manifest boots and that the booted core records exactly the id it was
+/// handed, so every handle and context derived from it carries that id. The
+/// only declared failure is issuer exhaustion (`boot_core` is proved to
+/// succeed for the fixed fixture, so the `Err` arm is unreachable).
+fn boot_with_instance(bits: u64) -> (r: Result<Dispatcher, BootError>)
+    ensures
+        match r {
+            Ok(d) => same_instance(d.core.instance, InstanceId { bits }),
+            Err(e) => e == BootError::Exhausted,
+        },
+{
+    let instance = InstanceId { bits };
+    match boot_core(instance) {
+        Ok(core) => Ok(Dispatcher { core }),
+        Err(e) => Err(e),
     }
 }
 
@@ -1301,6 +1318,28 @@ pub fn successful_scenario() -> (ok: bool)
 }
 
 } // verus!
+
+// ---------------------------------------------------------------------------
+// Host composition root (outside the verified scope)
+// ---------------------------------------------------------------------------
+
+impl Dispatcher {
+    /// Boot one dispatcher. This is the public bootstrap entry, and it is the
+    /// host-side half of the instance seam: it takes one id from the
+    /// process-wide private issuer and hands it to the verified constructor
+    /// `boot_with_instance`. It is deliberately outside the `verus!` block --
+    /// allocating the id is host plumbing, and the verified step starts at the
+    /// constructor, which receives the id as a parameter. The public surface
+    /// still takes no caller-supplied manifest, domain, object, rights or id.
+    /// Exhaustion of the issuer is the only failure; the fixed manifest itself
+    /// is proved to boot.
+    pub fn bootstrap() -> Result<Dispatcher, BootError> {
+        match host_issuer::allocate() {
+            Some(bits) => boot_with_instance(bits),
+            None => Err(BootError::Exhausted),
+        }
+    }
+}
 
 #[cfg(test)]
 extern crate std;
@@ -1601,11 +1640,58 @@ mod tests {
             }),
             Err(Error::Stale)
         ));
+        // Both derive entry points, not just one, refuse a foreign parent.
+        assert!(matches!(
+            b.root(Request::Delegate {
+                parent: a_root,
+                target: DomainId::SERVICE,
+                destination: DELEGATION_DESTINATION,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::Stale)
+        ));
+        // Run the same attenuation on both dispatchers: the two children land in
+        // the same slot with the same serial, so a foreign selector collides at a
+        // live entry instead of merely dangling.
+        let a_child = expect_attenuated(a.root(Request::Attenuate {
+            parent: a_root,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        let b_child = expect_attenuated(b.root(Request::Attenuate {
+            parent: b_root,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        assert_eq!(a_child.serial, b_child.serial);
+        assert!(matches!(
+            b.root(Request::Use { handle: a_child, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            a.root(Request::Use { handle: b_child, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
         // The rejected instance did not disturb either dispatcher.
         expect_used(b.root(Request::Use { handle: b_root, effect: Effect::Read }));
         expect_used(a.root(Request::Use { handle: a_root, effect: Effect::Read }));
         assert_eq!(a.core.admissions, 1);
         assert_eq!(b.core.admissions, 1);
+    }
+
+    #[test]
+    fn issuer_exhaustion_is_fail_closed() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // The production counter is private to the host seam, so the rule is
+        // tested against a local counter parked next to the ceiling: the last
+        // id is handed out, and after that the issuer reports exhaustion and
+        // leaves the counter at `u64::MAX` instead of wrapping.
+        let near = AtomicU64::new(u64::MAX - 1);
+        assert_eq!(host_issuer::allocate_from(&near), Some(u64::MAX - 1));
+        assert_eq!(near.load(Ordering::Relaxed), u64::MAX);
+        assert_eq!(host_issuer::allocate_from(&near), None);
+        assert_eq!(near.load(Ordering::Relaxed), u64::MAX);
     }
 
     #[test]
