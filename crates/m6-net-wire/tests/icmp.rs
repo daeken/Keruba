@@ -14,8 +14,9 @@ const ICMP: usize = 34;
 const PAYLOAD_START: usize = 42;
 
 // Committed literal vectors, not produced by the library. The payload is seven
-// bytes, so both checksums exercise the odd-length zero pad. `vectors.py`
-// rebuilds the reply independently and requires the same bytes.
+// bytes, so the 15-byte ICMP message is odd-length and exercises the RFC 1071
+// zero pad; the 20-byte IPv4 header is always even. `vectors.py` rebuilds the
+// reply independently and requires the same bytes.
 const REQUEST_HEX: &str = include_str!("../testdata/icmp-echo-request.hex");
 const REPLY_HEX: &str = include_str!("../testdata/icmp-echo-reply.hex");
 
@@ -144,8 +145,9 @@ fn echo_reply_swaps_addresses_and_recomputes_checksums() {
     assert_eq!(&bytes[ICMP + 6..ICMP + 8], &[0x00, 0x07]);
     assert!(verifies(&bytes[ICMP..]));
 
-    // Literal checksums of the committed reply: both cover an odd-length
-    // message, so the trailing zero pad is part of these values.
+    // Literal checksums of the committed reply: the ICMP message is 15 bytes,
+    // so its trailing zero pad is part of that checksum; the IPv4 header is
+    // even and is not padded.
     assert_eq!(&bytes[IP + 10..IP + 12], &[0xf6, 0xbb]);
     assert_eq!(&bytes[ICMP + 2..ICMP + 4], &[0xdf, 0xcc]);
 }

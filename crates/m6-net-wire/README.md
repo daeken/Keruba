@@ -43,16 +43,21 @@ green run.
 
 A checkout run refuses to proceed when this crate has modified or untracked
 non-ignored files, so an untracked `build.rs`, test or source file cannot
-silently join the build and the test count. That guard is a **diagnostic**, not
-proof that the inputs are controlled: Git does not list ignored files, the
-printed `source-tree regular-file sha256` covers file contents in this crate
-only (no symlinks, file modes, ignored files, parent `rust-toolchain.toml` or
-`.cargo` configuration, and no environment), and `KERUBA_REVISION` is an
-unauthenticated caller label. A tree with no git metadata (an exported archive)
-is accepted and prints the same diagnostic digest. Exact evidence therefore
-requires an independently obtained archive of the exact commit under a
-controlled toolchain and environment; the clean-tree line and digest are for
-comparing such runs, not authority.
+silently join the build and the test count. It still reads parent files (the
+`rust-toolchain.toml` pin, any `.cargo` configuration, the toolchain itself) and
+only warns when tracked files outside this crate are dirty, so a run from a
+checked-out tree is **not** exact evidence, even with this crate clean.
+
+That guard and the digest are **diagnostics**, not proof that the inputs are
+controlled: Git status does not list ignored files, and the printed
+`source-tree regular-file sha256` covers the contents of every regular file in
+this crate except `target/`, tracked or ignored (no symlinks, file modes, parent
+configuration, and no environment), so it is neither a complete nor a
+controlled identity. `KERUBA_REVISION` is an unauthenticated caller label. A
+tree with no git metadata (an exported archive) is accepted and prints the same
+diagnostic digest. Exact evidence therefore requires an independently obtained
+archive of the exact commit under a controlled toolchain and environment; the
+clean-tree line and digest are for comparing such runs, not authority.
 
 ## Interface
 
@@ -293,9 +298,10 @@ success (zero on refusal). No allocation, I/O, lock, timer, randomness or
 unbounded loop.
 
 The committed literal pair for the same identity and peer uses a 7-byte
-payload, so both checksums exercise the odd-length zero pad; `vectors.py`
-rebuilds the reply independently and the Rust tests compare field by field. The
-SHA-256 values are:
+payload. The IPv4 header is always 20 bytes, so only the ICMP message (8-byte
+header plus the 7-byte payload, 15 bytes) is odd-length and exercises the
+RFC 1071 zero pad; `vectors.py` rebuilds the reply independently and the Rust
+tests compare field by field. The SHA-256 values are:
 
 | File | SHA-256 |
 | --- | --- |

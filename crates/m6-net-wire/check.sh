@@ -11,13 +11,16 @@
 #
 # A checkout run refuses to proceed when this crate has modified or untracked
 # non-ignored files: an untracked `build.rs`, test or source file would silently
-# join the build and the test count. That guard and the fingerprints below are
-# DIAGNOSTICS, not proof that the inputs are controlled. Git does not list
-# ignored files here; the digest covers regular-file contents in this crate only
-# (no symlinks, file modes, ignored files, parent rust-toolchain.toml or .cargo
-# configuration); and KERUBA_REVISION is an unauthenticated caller label. Exact
-# evidence requires an independently obtained archive of the exact commit under
-# a controlled toolchain and environment.
+# join the build and the test count. It still reads parent files (the
+# rust-toolchain.toml pin, any .cargo configuration, the toolchain itself), so a
+# run from a checked-out tree is not exact evidence even when this crate is
+# clean. That guard and the fingerprints below are DIAGNOSTICS, not proof that
+# the inputs are controlled. Git status does not list ignored files; the digest
+# covers the contents of every regular file in this crate except target/, tracked
+# or ignored (no symlinks, file modes, parent configuration, no environment), so
+# it is neither a complete nor a controlled identity. KERUBA_REVISION is an
+# unauthenticated caller label. Exact evidence requires an independently obtained
+# archive of the exact commit under a controlled toolchain and environment.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,12 +41,12 @@ if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
     fi
     echo 'diagnostic: no modified or untracked non-ignored files (ignored files, symlinks, modes, parent config and environment are not covered)'
     if [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
-        echo 'warning: tracked files outside this crate are dirty; the crate evidence stands but the repository is not a clean commit' >&2
+        echo 'warning: tracked files outside this crate are dirty; a run from this tree is not exact evidence, since parent files (rust-toolchain.toml, .cargo config) can differ from the commit' >&2
     fi
 elif [ -n "${KERUBA_REVISION:-}" ]; then
     printf 'declared revision (unauthenticated caller label): %s\n' "$KERUBA_REVISION"
 else
-    echo 'no git metadata and KERUBA_REVISION unset: only the diagnostic digest below identifies this tree'
+    echo 'no git metadata and KERUBA_REVISION unset: this tree has no revision identity; the digest below is diagnostic only'
 fi
 
 printf '== source tree (regular-file contents except target/, diagnostic only)\n'
