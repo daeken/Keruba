@@ -9956,6 +9956,16 @@ mod tests {
         assert!(matches!(d.core.deliver_done(forced_done(held)), Err(Error::Stale)));
         assert!(d.core.retained == Some(q_key));
 
+        // A foreign select is refused before the slot is read: while `S` is live
+        // the Root caller is already denied, and the removal below does not
+        // change that answer.
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::Use { handle: f.s, effect: Effect::Read }),
+            Err(Error::Denied)
+        ));
+        assert!(fingerprint(&d) == before);
+
         // Finalize the original ticket: exactly `P` and `S` are removed, the
         // record is consumed and `Q` with its own effect survives.
         assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
@@ -9965,6 +9975,20 @@ mod tests {
         assert!(d.core.record.is_none());
         expect_used(d.root(Request::Use { handle: f.q, effect: Effect::Read }));
         assert!(matches!(d.finalize(ticket), Err(Error::Stale)));
+
+        // After the removal the same foreign select is still denied, so the
+        // answer does not depend on occupancy: a removed slot is not an oracle.
+        // The Service caller's own selector for the removed grant goes stale.
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::Use { handle: f.s, effect: Effect::Read }),
+            Err(Error::Denied)
+        ));
+        assert!(matches!(
+            d.service(Request::Use { handle: f.s, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        assert!(fingerprint(&d) == before);
 
         // Re-attenuating into the freed Root local mints a fresh incarnation: the
         // old selector is stale and the replacement works with a new serial.
@@ -10285,6 +10309,106 @@ mod tests {
         assert!(fingerprint(&d) == before);
     }
 
+    /// The last issuable value of each counter is consumed by a real transition,
+    /// not planted: the counter is parked one short, the transition takes exactly
+    /// that value, and the next request is refused with the whole state unchanged.
+    /// Parking is upward only, so every live grant still sits below the next
+    /// serial, every receipt below the admissions counter and every record at or
+    /// below the revision counter.
+    #[test]
+    fn trace_four_last_issuable_counter_values_are_exact() {
+        // Serials: an attenuation at `u64::MAX - 1` mints the last serial and
+        // leaves a free local, so the next attenuation is refused by the counter
+        // alone. The last-minted grant is fully usable.
+        let mut d = boot();
+        let root = d.root_handle();
+        d.core.next_serial = u64::MAX - 1;
+        let last = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        assert!(last.serial == u64::MAX - 1);
+        assert!(d.core.next_serial == u64::MAX);
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::Attenuate {
+                parent: root,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::NoSpace)
+        ));
+        assert!(fingerprint(&d) == before);
+        expect_used(d.root(Request::Use { handle: last, effect: Effect::Read }));
+
+        // Admissions: the last retained use commits as the final admission, and
+        // every fresh admission is refused afterwards. The accepted activity is
+        // still exactly completable, because cleanup allocates no admission.
+        let mut d = boot();
+        let root = d.root_handle();
+        let p = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_DERIVE_AND_REVOKE,
+            scope: Scope::READ_WRITE,
+        }));
+        d.core.admissions = u64::MAX - 1;
+        expect_retained(d.root(Request::Retain { handle: p, effect: Effect::Read }));
+        assert!(d.core.admissions == u64::MAX);
+        assert!(held_key(&d).number == u64::MAX);
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::Use { handle: root, effect: Effect::Read }),
+            Err(Error::NoSpace)
+        ));
+        assert!(matches!(
+            d.root(Request::Retain { handle: p, effect: Effect::Read }),
+            Err(Error::NoSpace)
+        ));
+        assert!(fingerprint(&d) == before);
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: p,
+            target: p,
+            disposition: Disposition::Proceed,
+        }));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Pending);
+        assert_eq!(d.deliver_done(), Ok(()));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Ready);
+        assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
+
+        // Cut revisions: the last revision is taken by a real cut, which
+        // completes with no outstanding activity, and the next cut is refused
+        // once the record is gone.
+        let mut d = boot();
+        let root = d.root_handle();
+        let p = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        d.core.cut_revision = u64::MAX - 1;
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: root,
+            target: p,
+            disposition: Disposition::Proceed,
+        }));
+        assert!(ticket.revision == u64::MAX);
+        assert!(d.core.cut_revision == u64::MAX);
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Ready);
+        assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
+        assert!(matches!(d.core.slots[1], SlotEntry::Empty));
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: root,
+                target: root,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::NoSpace)
+        ));
+        assert!(fingerprint(&d) == before);
+    }
+
     #[test]
     fn trace_three_blocked_delegation_after_a_cut() {
         let mut d = boot();
@@ -10309,5 +10433,78 @@ mod tests {
             }),
             Err(Error::Stale)
         ));
+    }
+
+    /// The same refusal, but from a cut that left the one delegation permit
+    /// unspent: a fenced parent cannot consume it, and the live Root still can
+    /// while the cut is pending.
+    #[test]
+    fn trace_three_unspent_permit_survives_a_pending_cut() {
+        let mut d = boot();
+        let root = d.root_handle();
+        let p = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_DERIVE_AND_REVOKE,
+            scope: Scope::READ_WRITE,
+        }));
+        expect_retained(d.root(Request::Retain { handle: p, effect: Effect::Read }));
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: p,
+            target: p,
+            disposition: Disposition::Proceed,
+        }));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Pending);
+
+        // This cut needed no delegation, so the permit is still unspent. A
+        // fenced parent is stale before the permit is examined and consumes
+        // nothing, and the cut state is exactly as the cut left it.
+        assert!(!d.core.delegation_used);
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::Delegate {
+                parent: p,
+                target: DomainId::SERVICE,
+                destination: DELEGATION_DESTINATION,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::Stale)
+        ));
+        assert!(fingerprint(&d) == before);
+
+        // The live Root can spend the permit while the cut is pending: the
+        // destination lies outside the cut's lineage and the permit is not part
+        // of the record, so the install leaves the record, its revision and its
+        // fenced target exactly as they were.
+        let s = expect_delegated(d.root(Request::Delegate {
+            parent: root,
+            target: DomainId::SERVICE,
+            destination: DELEGATION_DESTINATION,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        assert!(d.core.delegation_used);
+        assert_eq!(d.core.cut_revision, 1);
+        assert!(matches!(
+            d.core.slots[1],
+            SlotEntry::Grant(Grant { fenced: true, .. })
+        ));
+        assert!(matches!(
+            d.core.slots[3],
+            SlotEntry::Grant(Grant { fenced: false, .. })
+        ));
+        // The cut still blocks on the retained activity through its target.
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Pending);
+        expect_used(d.service(Request::Use { handle: s, effect: Effect::Read }));
+
+        // The retained activity ends, the pending cut becomes ready and removes
+        // exactly its own target. The delegation installed beneath the cut is
+        // outside it and survives.
+        assert_eq!(d.deliver_done(), Ok(()));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Ready);
+        assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
+        assert!(matches!(d.core.slots[1], SlotEntry::Empty));
+        assert!(matches!(d.core.slots[3], SlotEntry::Grant(_)));
+        expect_used(d.service(Request::Use { handle: s, effect: Effect::Read }));
     }
 }
