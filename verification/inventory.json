@@ -36,6 +36,13 @@
       "depends_on": ["TRUST-HOST-ISSUER", "OBL-HOST-ISSUER"]
     },
     {
+      "id": "M2A-HOST-REVOKE-CONTRACT",
+      "scope": "docs/authority-revoke.md: bounded host cut, synthetic retained effect, and exact retirement",
+      "status": "specified_unverified",
+      "claim": "An authorized local target cut fences its whole subtree, including cross-domain descendants; admitted synthetic effects retain their exact dependencies until sealed completion. Only the private finalizer releases grant slots. Design only; no executable revoke path, hardware receipt, or C6 frame-reuse claim.",
+      "depends_on": ["OBL-M2A-AUTHORITY", "OBL-HOST-ROUTING"]
+    },
+    {
       "id": "M2B-PLATFORM-CONTRACT",
       "scope": "docs/m2b-platform.md: fixed AArch64 QEMU launch, two-page pool planning, and local scratch retirement interface",
       "status": "specified_unverified",
