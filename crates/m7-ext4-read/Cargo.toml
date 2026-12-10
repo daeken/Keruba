@@ -1,0 +1,25 @@
+[package]
+name = "m7-ext4-read"
+description = "Host-only, bounded read-only ext4 root-filename slice (no mount, no VFS, no kernel linkage)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+publish = false
+
+# Standalone package, exactly like `crates/m3-fixture-plan`: the repository
+# workspace pins the bare-metal M1 target for its kernel crates, and this
+# host-only leaf must not join it or change its members. The empty `[workspace]`
+# table makes this directory its own workspace root. There is deliberately no
+# `[dependencies]` section: the library is dependency-free `no_std` and the
+# default `cargo test` run needs no network.
+[workspace]
+
+[lib]
+name = "m7_ext4_read"
+
+# The real-image witness is a separate explicit command (`witness.sh`); the
+# default `cargo test` run is synthetic and relocatable.
+[[bin]]
+name = "ext4-witness"
+path = "src/bin/ext4_witness.rs"
