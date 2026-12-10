@@ -1,0 +1,48 @@
+# `frame-pool`: the M2b scratch frame lifecycle core
+
+Host-tested lifecycle for one slice of [`docs/m2b-platform.md` §3 and §4](../../docs/m2b-platform.md):
+two pool frames behind one scratch window, from the initial scrub through reserve/publish/report,
+withdrawal and receipt acknowledgement, the private scrub, and the single finalization that hands a
+frame out again with a fresh identity. This is a host-only model. It links into no kernel, performs
+no store and claims no hardware behaviour.
+
+## Status
+
+| Item | State |
+| --- | --- |
+| Two-frame lifecycle, closed refusal set, witness | host tests, 25 passing |
+| A/B discriminator model walk (`the_ab_discriminator_produces_b_and_refuses_a`) | host test witness |
+| Composed probe image (`kernel/m2b-frame-probe`) | one pinned QEMU boot, exact serial lines |
+| Proof, kernel linkage, hardware claim | none; inventory `specified_unverified` |
+
+`bash crates/frame-pool/check.sh` is the only runner. It pins Rust from
+`verification/toolchain.lock.json`, runs the host tests with the witness line required, runs clippy
+and rustfmt, structurally confirms the source has no `unsafe`, no `std`/`alloc`, no includes and no
+dependencies, builds the library `no_std` for `aarch64-unknown-none-softfloat`, checks that only
+`image.rs` of the probe contains unsafe code, and boots the probe through
+[`frame_smoke.py`](frame_smoke.py).
+
+## What it models
+
+`Pool::new` leaves both frames `Fresh` with no grants. The lifecycle is
+`Fresh -> FreeClean -> Reserved -> Mapped | Uncertain -> Withdrawn -> Scrubbed -> FreeClean`, plus a
+terminal `Quarantined`. The window is `reservation`/`leaf`/`pass`, so a scrub holds it through a
+pass rather than a grant.
+
+Every handle — `Grant`, `Mapping`, `Receipt`, `ScrubPass`, `Scrub` — is plain data that confers
+nothing; whoever holds the `Pool` decides. The crate's job is to refuse the sequences the contract
+must refuse: a reservation on a frame whose previous withdrawal is unacknowledged, a revoked grant
+anywhere, a duplicate or forged receipt, a scrub without its matching acknowledged withdrawal, an
+allocation before the scrub or without the latest completion, an allocation while another clean
+frame is still unleased, an access through a dead mapping or outside one aligned word, and
+anything at all that would leave `Quarantined` (including an outstanding receipt).
+
+`read_word`/`write_word`/`fill_page`/`page` operate on modelled bytes; the probe performs the real
+stores under the same decisions.
+
+## What it does not claim
+
+No proof, no refinement of the image against this model, no architecture/ledger handoff, no C6 cut,
+no lease library, no launcher, no DMA or IOMMU policy, no concurrency, and nothing about silicon.
+`docs/m2b-frame-pool.md` is the normative text; the verification inventory records this as
+`M2B-FRAME-POOL` (`specified_unverified`).

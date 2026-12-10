@@ -1,0 +1,40 @@
+[package]
+name = "m2b-frame-probe"
+description = "M2b A/B scratch-frame discriminator: one EL1 regime, one window, two pool pages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+# This image's `linker.ld` pins exact LOAD region addresses and sizes, so it links
+# only in the release profile. The workspace check derives its exclusions from
+# this declaration: an unoptimised workspace build leaves this crate out, and the
+# release build still compiles and layout-checks it. The declaration has to ship
+# with the crate, because a crate without it fails its own unoptimised link; see
+# docs/m2b-frame-pool.md section 2.
+[package.metadata.keruba]
+release-only = true
+
+# The image reuses only the reviewed M1 bootstrap layer (startup assembly,
+# console capability, panic banner, PSCI power-off) and the host-checked
+# `frame-pool` lifecycle core. The tables, vectors and leaf sequences are this
+# package's own.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+arch-aarch64 = { path = "../../crates/arch-aarch64" }
+frame-pool = { path = "../../crates/frame-pool" }
+
+[features]
+default = []
+# The image itself. A default workspace build compiles nothing here;
+# `crates/frame-pool/check.sh` selects it explicitly, and `frame_smoke.py` builds
+# it as `cargo build --release -p m2b-frame-probe --features image`. Release is
+# required: the linker script pins exact segment windows, and an unoptimized
+# build overflows the 32 KiB RX window (the same limit the other layout-pinned
+# probes have).
+image = []
+
+[[bin]]
+name = "m2b-frame-probe"
+path = "src/main.rs"
+required-features = ["image"]

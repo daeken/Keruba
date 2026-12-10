@@ -1,0 +1,9 @@
+# The repository root `.cargo/config.toml` selects the bare-metal M1 target for
+# every cargo invocation below it. This package is host-tested, so its own config
+# wins for commands run in this directory. `check.sh` names the host triple on
+# the command line, and `CARGO_BUILD_TARGET` still overrides this value on a
+# different host, e.g.
+#
+#   CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu cargo test
+[build]
+target = "aarch64-apple-darwin"

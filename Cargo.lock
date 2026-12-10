@@ -11,6 +11,10 @@ name = "arch-x86_64"
 version = "0.1.0"
 
 [[package]]
+name = "frame-pool"
+version = "0.1.0"
+
+[[package]]
 name = "kernel"
 version = "0.1.0"
 dependencies = [
@@ -21,6 +25,14 @@ dependencies = [
 [[package]]
 name = "m2b-activation"
 version = "0.1.0"
+
+[[package]]
+name = "m2b-frame-probe"
+version = "0.1.0"
+dependencies = [
+ "arch-aarch64",
+ "frame-pool",
+]
 
 [[package]]
 name = "m3-el0-probe"

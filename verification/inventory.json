@@ -65,6 +65,27 @@
       "check": "bash crates/memory-plan/check.sh"
     },
     {
+      "id": "M2B-FRAME-POOL",
+      "scope": "crates/frame-pool/ (standalone host-tested core) and kernel/m2b-frame-probe/ (separate opt-in image with its own linker script) with the `image` feature; docs/m2b-frame-pool.md is the contract",
+      "status": "specified_unverified",
+      "claim": "On the pinned virt machine under TCG, the opt-in image builds the fixed 4 KiB EL1 regime of platform section 3 (identity map of the image and admitted bank, one Device block for the PL011, the pool's 2 MiB block left invalid, one leaf table for the single managed VA 0x5000_0000 with an invalid leaf), enables it with the exact MAIR/TCR/TTBR0/TTBR1/SCTLR values, and reads them back; the pool and scratch evidence is two table-entry readbacks, not fault observations. It then drives a host-tested two-frame lifecycle model while performing every leaf store and scratch access itself: both pool pages are scrubbed through the window before the first clean grant; B is seeded with 0x4242… at offset 0 through a read-write V->B mapping, read back and its mapping withdrawn with its receipt; A is filled and checked over all 4096 bytes with 0x41 and loads 0x4141…; A's grant is revoked first and both stale paths are refused; A's mapping is withdrawn and acknowledged; a fresh read-only V->B install, published into a known-invalid leaf, must load B's marker at the same VA and offset; B is unmapped with its lease retained; A is scrubbed over all 4096 bytes and reallocated as the only eligible page with a fresh incarnation, lease and revision; the old grant, receipt and mapping are refused; and a fresh checked read sees a full page of zeroes. The runner requires those exact ordered lines, a clean PSCI off, the exact four-PT_LOAD layout (counted, with no duplicate virtual address) including a zero-file-backed five-page NOBITS tables segment, the contractual symbol addresses, the exact compiled publish/withdraw instruction texts and encodings with `nop` padding ignored, no exclusive or LSE atomic instruction, and A's marker on no line but A's own. Nothing is proved: the model is not proved to refine the image, the live window's translation and ordering behaviour is trusted, and there is no claim about silicon, concurrency, multiple windows or spaces, DMA, a C6 cut, an ingress gate, a launcher, or any Linux ABI.",
+      "check": "bash crates/frame-pool/check.sh",
+      "depends_on": [
+        "TRUST-M2BF-ASM",
+        "TRUST-M2BF-UNSAFE",
+        "TRUST-M2BF-LINK",
+        "TRUST-M2BF-CORE",
+        "BOOT-ENTRY-TCB",
+        "BOOT-MMIO-TCB",
+        "TRUST-PANIC-PATH",
+        "SPEC-ARM-VMSA",
+        "SPEC-ARM-BARRIERS",
+        "SPEC-PSCI",
+        "HW-QEMU-VIRT-MMU",
+        "TOOL-RUST-LLVM-M2BF"
+      ]
+    },
+    {
       "id": "VFS-TMPFS-HOST",
       "scope": "docs/adr/0002-vfs-tmpfs-authority.md and the standalone host transition module in crates/tmpfs/src/lib.rs; not linked into the kernel",
       "status": "specified_unverified",
@@ -115,9 +136,9 @@
     },
     {
       "id": "M3-EL0-PROBE",
-      "scope": "kernel/m3-el0-probe/ (separate opt-in image with its own linker script) with the `image`/`refused-write-probe`/`reject-probe`/`wrong-site-probe` features; docs/m3-el0-probe.md is the contract",
+      "scope": "kernel/m3-el0-probe/ (separate opt-in image with its own linker script) with the `image`/`refused-write-probe`/`reject-probe` features; docs/m3-el0-probe.md is the contract",
       "status": "specified_unverified",
-      "claim": "On the pinned virt machine under TCG, the opt-in image builds five fixed 4 KiB EL1 translation tables in .bss (an identity map of the image and guest RAM, one Device block for the PL011, and three pinned user pages), enables the regime with the exact MAIR/TCR/TTBR0/TTBR1/SCTLR_EL1 values, and reads them all back. It then executes one pinned EL0 program with SP_EL0 = 0x2000_3000 and SPSR_EL1 = 0x3c0. In the positive build, EL0 reads the read-only word and executes `svc #0` at the compiled site; the trap is resumed exactly once only after the handler authenticates ESR, ELR_EL1, SPSR_EL1, SP_EL0, FAR_EL1 and the saved x0/x1, and EL1 re-reads the same word. In the refused-write build, EL0 first performs a control store of the same word to its own RW/NX stack page and then its store to the read-only page is reported as a permission fault (EC 0x24, IL, WnR, DFSC 0x0f, FAR 0x2000_1000, ELR 0x2000_0058); the trap is resumed only after the same authentication and EL1 reads the control word back from 0x2000_2000. In the reject build the positive expectation is compiled and EL0 executes `svc #1` at 0x2000_0080; the handler refuses the near-miss, the route takes its rejection sentinel (kind 0x400) into the fail-stop, which prints the banner with ESR 0x5600_0001 and ELR 0x2000_0084 and powers off. In the wrong-site build the same expectation is compiled and the program carries `svc #0` at 0x2000_001c as well as at the compiled site; the trap reports the admitted ESR 0x5600_0000 but ELR 0x2000_0020, one word before 0x2000_0024, so the ELR comparison alone refuses it and the banner prints kind 0x400 (sentinel), ESR 0x5600_0000, ELR 0x2000_0020 and SPSR 0x3c0 before PSCI off. Every other exception kind, a duplicate or nested trap, and any mismatch reach the panic banner and PSCI off. The smoke additionally requires the pinned three-entry PT_LOAD layout (an extra entry, even one duplicating a pinned vaddr, is a failure), the ELF identity bytes, the sixteen vector-slot and six EL0 label addresses, the exact EL0 instruction and read-only words, the reviewed MMU-enable/entry/return disassembly (including the exact BIC/ORR masks) and the absence of atomic RMW instructions. Nothing is proved, and there is no claim about silicon, caches, scheduling, a general EL0 facility, isolation between programs, or any Linux ABI.",
+      "claim": "On the pinned virt machine under TCG, the opt-in image builds five fixed 4 KiB EL1 translation tables in .bss (an identity map of the image and guest RAM, one Device block for the PL011, and three pinned user pages), enables the regime with the exact MAIR/TCR/TTBR0/TTBR1/SCTLR_EL1 values, and reads them all back. It then executes one pinned EL0 program with SP_EL0 = 0x2000_3000 and SPSR_EL1 = 0x3c0. In the positive build, EL0 reads the read-only word and executes `svc #0` at the compiled site; the trap is resumed exactly once only after the handler authenticates ESR, ELR_EL1, SPSR_EL1, SP_EL0, FAR_EL1 and the saved x0/x1, and EL1 re-reads the same word. In the refused-write build, EL0 first performs a control store of the same word to its own RW/NX stack page and then its store to the read-only page is reported as a permission fault (EC 0x24, IL, WnR, DFSC 0x0f, FAR 0x2000_1000, ELR 0x2000_0058); the trap is resumed only after the same authentication and EL1 reads the control word back from 0x2000_2000. In the reject build the positive expectation is compiled and EL0 executes `svc #1` at 0x2000_0080; the handler refuses the near-miss, the route takes its rejection sentinel (kind 0x400) into the fail-stop, which prints the banner with ESR 0x5600_0001 and ELR 0x2000_0084 and powers off. Every other exception kind, a duplicate or nested trap, and any mismatch reach the panic banner and PSCI off. The smoke additionally requires the pinned segment layout, the ELF identity bytes, the sixteen vector-slot and six EL0 label addresses, the exact EL0 instruction and read-only words, the reviewed MMU-enable/entry/return disassembly (including the exact BIC/ORR masks) and the absence of atomic RMW instructions. Nothing is proved, and there is no claim about silicon, caches, scheduling, a general EL0 facility, isolation between programs, or any Linux ABI.",
       "check": "python3 scripts/m3_el0_smoke.py",
       "depends_on": [
         "TRUST-M3-EL0-ASM",
@@ -275,13 +296,13 @@
     {
       "id": "PO-M3-EL0-TRAP",
       "scope": "kernel/m3-el0-probe/src/vectors.s lower-EL AArch64 route, image.rs m3_el0_trap/expected and the handler records",
-      "detail": "Unproved: the route saves the intended frame and only the intended registers, the handler's per-field comparisons and load/check/store publication are not reordered or elided, the route's ELR_EL1/SPSR_EL1 install and ERET are the only return path, and every rejected value reaches the fail-stop. Inspection, the disassembly lint and the single observed event per build are the only support; two of those events are rejections (the `svc #1` ESR mismatch and the off-site `svc #0` ELR mismatch), so the fail-stop is observed only for those mismatches and the ELR comparison is the only thing separating the admitted positive trap from the off-site one.",
+      "detail": "Unproved: the route saves the intended frame and only the intended registers, the handler's per-field comparisons and load/check/store publication are not reordered or elided, the route's ELR_EL1/SPSR_EL1 install and ERET are the only return path, and every rejected value reaches the fail-stop. Inspection, the disassembly lint and the single observed event per build are the only support; one of those events is a rejection (`svc #1`), so the fail-stop is observed once and only for that mismatch.",
       "state": "open"
     },
     {
       "id": "PO-M3-EL0-EL0ONLY",
-      "scope": "the whole M3 EL0 probe image and its four builds",
-      "detail": "Unproved: that EL0 can reach nothing outside the three mapped pages, that the kernel half of the address space is fully protected from EL0, or that the fixed regime is complete for any program other than the pinned one. One read, one accepted SVC, one EL0 stack store that succeeds, one refused store to a read-only page, one refused `svc #1` (ESR mismatch) and one refused off-site `svc #0` (ELR mismatch) exercise one program per build; no isolation, user-memory ownership, re-entry or multi-process claim exists.",
+      "scope": "the whole M3 EL0 probe image and its three builds",
+      "detail": "Unproved: that EL0 can reach nothing outside the three mapped pages, that the kernel half of the address space is fully protected from EL0, or that the fixed regime is complete for any program other than the pinned one. One read, one SVC, one EL0 stack store that succeeds, one refused store to a read-only page and one refused near-miss SVC exercise one program per build; no isolation, user-memory ownership, re-entry or multi-process claim exists.",
       "state": "open"
     },
     {
@@ -289,6 +310,24 @@
       "state": "open",
       "scope": "X86-BOOT-PROBE",
       "detail": "Establish that the PVH handoff pointer is never dereferenced, that the stub's 32-bit to 64-bit transition and its static page tables satisfy the Intel SDM rules on the pinned machine, and that the .bss clear, GDT load and stack switch all precede the first Rust read or write of that memory. Today only composition checks and inspection support this; QEMU's loader, its pvh.bin option ROM and SeaBIOS are trusted."
+    },
+    {
+      "id": "PO-M2BF-TABLES",
+      "state": "open",
+      "scope": "kernel/m2b-frame-probe/src/image.rs build_tables, the descriptor constants and the single Tables static",
+      "detail": "Unproved: that every entry, its index-to-VA/PA arithmetic, the identity property it is meant to establish and its permission bits are what the contract says. The readbacks prove only that each stored value equals the constant; the runner proves only that the section is NOBITS at its arena address and that the labels and segments have the listed addresses. Unproved too: that the shipped regime translates nothing else in the low half, and that a later table edit cannot widen it silently."
+    },
+    {
+      "id": "PO-M2BF-WINDOW",
+      "state": "open",
+      "scope": "kernel/m2b-frame-probe/src/leaf.s, image.rs publish_leaf/withdraw_leaf/window_* and the scratch leaf",
+      "detail": "Unproved: that one naturally aligned 64-bit store plus DSB ISHST; ISB is sufficient for the walker to observe the published descriptor on the sole PE; that DSB ISH; invalid store; DSB ISHST; TLBI VMALLE1; DSB ISH; ISB completes prior scratch accesses and invalidates the translations and walk state the next access could reuse; that no prior valid descriptor is overwritten by another valid one; that the volatile accesses touch exactly the intended word and page; and that the printed loads are hardware values rather than values captured or synthesised elsewhere. The disassembly check pins the compiled sequences; the semantics are trusted."
+    },
+    {
+      "id": "PO-M2BF-CORE",
+      "state": "open",
+      "scope": "crates/frame-pool/src/lib.rs",
+      "detail": "Unproved: that the model's transitions are the ones the image follows. The core is ordinary host-tested Rust with no proof, the image calls it for every decision but never proves its call sequence is the model's, and the composed run shows one path through both. The closed refusal set is tested and inspected, not characterised formally, and nothing establishes that an unmodelled interleaving cannot occur."
     }
   ],
   "trusted_code": [
@@ -366,6 +405,31 @@
       "id": "TRUST-X86-BOOT-PANIC",
       "scope": "kernel/src/x86_boot/probe.rs panic handler, the inert non-x86 stub's handler in kernel/src/x86_boot/other_arch.rs, arch_x86_64::emergency and arch_x86_64::exit",
       "detail": "The banner text, the emergency serial path and the stop conduit are trusted to print the exact first line and to terminate the emulator with the statuses the smoke script matches."
+    },
+    {
+      "id": "TRUST-M2BF-ASM",
+      "scope": "kernel/m2b-frame-probe/src/vectors.s, src/leaf.s and every asm! block in src/image.rs",
+      "detail": "The sixteen terminal vector slots, the reused MMU-enable sequence, the one aligned leaf store and the withdrawal sequence are trusted assembly text: their interaction with the Rust ABI, rustc/LLVM lowering and the assembler's encoding is trusted. The smoke pins each compiled instruction's mnemonic, operands and encoding and rejects exclusive-monitor and LSE atomic RMW instructions, including the pair, byte and halfword forms; it proves nothing about those instructions' semantics."
+    },
+    {
+      "id": "TRUST-M2BF-UNSAFE",
+      "scope": "unsafe volatile table, leaf and scratch-window accesses and system-register reads in kernel/m2b-frame-probe/src/image.rs",
+      "detail": "Writes through the fixed 4 KiB-aligned arena pages, volatile reads and writes at 0x5000_0000 and the MRS reads of ID_AA64MMFR0/SCTLR/MAIR/TCR/TTBR0/TTBR1/VBAR/DAIF/ESR/ELR/SPSR/FAR are trusted to touch only those addresses. The bin is deny(unsafe_code); this module is the single documented exception, and `check.sh` fails if any other module gains an unsafe block or function."
+    },
+    {
+      "id": "TRUST-M2BF-LINK",
+      "scope": "kernel/m2b-frame-probe/linker.ld and build.rs",
+      "detail": "Section placement, the link-time address and size assertions, the four program headers, the NOBITS tables window and the -T/-nostartfiles flags are trusted; the runner re-derives the segment sizes, symbol addresses, section type and leaf disassembly from the built image."
+    },
+    {
+      "id": "TRUST-M2BF-CORE",
+      "scope": "crates/frame-pool/src/lib.rs as executed by the image",
+      "detail": "The model's rules — which reservation, publication, withdrawal, acknowledgement, scrub and allocation are refused — are trusted to be the provider's rules. They are ordinary Rust exercised by host tests; the image runs the same code and treats its refusals as fail-stop, but no proof relates the model to the hardware steps the image performs."
+    },
+    {
+      "id": "TOOL-RUST-LLVM-M2BF",
+      "scope": "rustc 1.100.1, rust-lld, aarch64-unknown-none-softfloat, kernel/m2b-frame-probe/linker.ld",
+      "detail": "Code generation, static linking, the asserted section and program-header placement (text/vectors at 0x4008_0000/0x4008_1000, read-only at 0x4008_8000, data at 0x4008_c000, stack at 0x4009_4000, tables at 0x4020_0000) and the soft-float target's absence of FP/SIMD state are trusted for this claim. The runner re-derives the layout, the section type and the leaf disassembly with the matching LLVM tools; that is evidence about this build, not proof of lowering."
     }
   ],
   "external_specifications": [
@@ -384,6 +448,11 @@
       "id": "SPEC-ARM-VMSA",
       "scope": "ARM Architecture Reference Manual for A-profile, ARMv8-A, VMSA-format translation",
       "detail": "Descriptor formats and fields, TTBR0_EL1/TTBR1_EL1, TCR_EL1 granule/size/shareability/EPD, MAIR_EL1 attributes, SCTLR_EL1 M/C/I/WXN, stage-1 permissions (AP, PXN, UXN, nG), access-flag behavior, permission-fault syndromes and FAR_EL1, and the EL0/EL1 execute-never rules."
+    },
+    {
+      "id": "SPEC-ARM-BARRIERS",
+      "scope": "ARM Architecture Reference Manual for A-profile, ARMv8-A, barriers and translation maintenance",
+      "detail": "DSB and ISB ordering and completion semantics, the Inner Shareable domain on a single PE, the split between DSB ISHST and DSB ISH, TLBI VMALLE1 invalidation and its completion, the rule that a newly written invalid descriptor is not observed through a translation the completed invalidation covered, and the stage-1 walk/descriptor coherency rules the fixed regime relies on. No timing, performance or multi-PE claim."
     },
     {
       "id": "SPEC-GICV3",

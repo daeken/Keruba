@@ -79,6 +79,17 @@ panic banner instead of resuming. See the
 [EL0 probe contract](docs/m3-el0-probe.md). It is one program and one
 address-space layout, not a userspace or Linux ABI.
 
+Run `bash crates/frame-pool/check.sh` for the M2b scratch provider slice: a
+host-tested two-frame lifecycle core (initial scrub, reserve/publish/report, the
+withdrawal sequence, receipt acknowledgement, the private scrub and the single
+reallocation) and a separate opt-in image that performs the real page-table
+stores for those decisions and runs the A/B discriminator on one managed VA -
+B's seed, A's fill, A's revocation and withdrawal, a fresh read-only mapping of
+B that must load B's marker, then B unmapped with its lease live, A scrubbed
+over all 4096 bytes and reallocated with a fresh identity. See the
+[frame-pool contract](docs/m2b-frame-pool.md). Specification only: no proof, no
+C6 cut and no admission path.
+
 ## Design and evidence
 
 - [Architecture and component dependencies](docs/architecture.md)

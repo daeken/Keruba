@@ -1,0 +1,26 @@
+# Host-checked M2b scratch frame lifecycle core.
+#
+# `no_std` and dependency-free: the same source is compiled for the host tests
+# below and as a library dependency of the AArch64 probe image
+# (`kernel/m2b-frame-probe`), which uses its identity and ordering decisions but
+# performs every real store itself.
+[package]
+name = "frame-pool"
+description = "Host-checked frame lifecycle core for the M2b scratch provider"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+publish = false
+
+# Standalone package, exactly like `crates/m7-ext4-read` and
+# `crates/m3-fixture-plan`: the repository workspace pins the bare-metal M1
+# target for its kernel crates, and this host-testable leaf must not join it or
+# change its members. The empty `[workspace]` table makes this directory its own
+# workspace root. There is deliberately no `[dependencies]` section: the library
+# is dependency-free `no_std` and the default `cargo test` run needs no network.
+[workspace]
+
+[lib]
+name = "frame_pool"
+path = "src/lib.rs"

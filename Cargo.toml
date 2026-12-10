@@ -27,7 +27,19 @@ members = [
     # requires the `image` feature, so a default workspace build compiles
     # nothing from this package and the M1/x86/M2b images are unaffected.
     "kernel/m3-el0-probe",
+
+    # Opt-in M2b frame-pool scratch probe. Same rule as the other probes: its
+    # only bin requires the `image` feature, so a default workspace build
+    # compiles nothing from this package and the M1/x86/M2b-activation/M3
+    # images are unaffected. Its `frame-pool` dependency is a standalone crate
+    # reached by path, not a workspace member.
+    "kernel/m2b-frame-probe",
 ]
+# `crates/frame-pool` is its own workspace root: it is host-tested against the
+# host triple and a `no_std` library for the bare-metal target, and it is a path
+# dependency of the frame probe above. Cargo requires such a nested workspace
+# root to be excluded from the enclosing one.
+exclude = ["crates/frame-pool"]
 
 [workspace.package]
 version = "0.1.0"
