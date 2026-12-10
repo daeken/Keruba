@@ -16,6 +16,8 @@ use std::io::Read;
 use std::process::ExitCode;
 
 use m3_fixture_plan::{Extent, Plan, inspect};
+#[path = "witness/session.rs"]
+mod session;
 
 const FIXTURE_LEN: usize = 400;
 const PAGE_LEN: usize = 4096;
@@ -45,6 +47,7 @@ fn run() -> Result<(), String> {
     let (rx, stack) = page_model(&plan, &data)?;
     check_page_model(&plan, &data, &rx, &stack)?;
     check_referents(&rx, &stack)?;
+    check_session(rx)?;
     println!("witness: structural plan matches literal geometry");
     println!("witness: page model matches frozen prefix and zero recipe");
     println!("witness: argv0, AT_PHDR and AT_ENTRY referents verified");
@@ -298,6 +301,31 @@ fn check_page_model(
         stack[STACK_SP..] == stack_suffix()[..],
         "stack suffix literal mismatch",
     )?;
+    Ok(())
+}
+
+/// Drive the modeled write/exit seam over the same RX page the plan builds:
+/// `write(1,0x4000b0,11)` must commit the fixture's record and return 11, and
+/// `exit(42)` must stop without returning. This checks the host model silently;
+/// it adds no harness output and no evidence about a real EL0 execution.
+fn check_session(rx: [u8; PAGE_LEN]) -> Result<(), String> {
+    let mut session = session::Session::provision(rx);
+    // Bind each outcome once: dispatch advances the session, so it must not be
+    // re-evaluated inside a comparison.
+    let written = session.dispatch(64, 1, 0x4000b0, 11);
+    same!(
+        written,
+        session::Outcome::Returned(11),
+        "modeled write result"
+    );
+    ensure(
+        session.committed()[..] == b"KERUBA M3\0\n"[..],
+        "modeled stdout record differs",
+    )?;
+    let stopped = session.dispatch(93, 42, 0, 0);
+    same!(stopped, session::Outcome::Exited(42), "modeled exit result");
+    let after = session.dispatch(64, 1, 0x4000b0, 11);
+    same!(after, session::Outcome::NotLive, "modeled call after stop");
     Ok(())
 }
 

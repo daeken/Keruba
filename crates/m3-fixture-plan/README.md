@@ -12,6 +12,11 @@ The normative inputs are the approved external design and acceptance addendum:
 | --- | --- |
 | `/Users/daeken/keruba-oracle/m3-fixture-intake/DESIGN.md` | `44915cf796f573c284e70df83732bab0bbe3cc7a98d163d3bc01846f026326af` |
 | `/Users/daeken/keruba-oracle/m3-fixture-intake/IMPLEMENTATION-ACCEPTANCE.md` | review addendum to that design |
+| `/Users/daeken/keruba-oracle/m3-fixture-intake/WRITE-EXIT-SKETCH.md` | `71e991ac3b59680b6a3f063a9de4b824755e2c955adc6d9325688db47f57304b` |
+
+The first two documents remain the normative basis for the structural planner. The third is the
+approved, shorter basis for the modeled write/exit seam below; the longer `WRITE-EXIT-DESIGN.md` is
+archival and is not implemented here.
 
 The frozen artifact is **not** in this repository:
 `/Users/daeken/keruba-oracle/runs8/keruba-linux-reference-19vniruj/fixture`, 400 bytes, full-file
@@ -22,7 +27,8 @@ SHA-256 `cd0543b5fcd847bbcb43e55d06c679898c3003b40b05d7680f28418ca677ca34`.
 | Item | State |
 | --- | --- |
 | Structural rejection/acceptance and plan derivation (`inspect`) | specified, implemented, host-tested; **not proved** |
-| Synthetic host tests (no external bytes) | 40 tests, default `cargo test` |
+| Synthetic host tests (no external bytes) | 40 library + 13 witness-bin tests, default `cargo test` |
+| Modeled `write`/`exit` seam over the RX page (host data check) | implemented, host-tested; **not proved, no EL0 run** |
 | Real-artifact witness (explicit path, pinned digest, same snapshot) | separate mandatory offline command |
 | Proof inventory / compatibility matrix | deliberately unchanged; this slice adds no `verified` claim |
 
@@ -161,6 +167,31 @@ build with `--locked`.
 No QEMU, kernel, guest or network access is involved. The witness admits nothing at runtime: it
 only binds one inspected snapshot to the reviewed constants.
 
+## Modeled `write`/`exit` seam (host model, no execution)
+
+One private module of the same witness binary implements only the approved short sketch above. A
+session owns the 4 KiB RX page built from the admitted snapshot, an 11-byte stdout record and
+`Live | Stopped`; it takes raw `x8, x0, x1, x2` values as plain test inputs and returns
+`Returned(value)`, `Exited(low_byte)` (a stop, not a return), or `NotLive` for any call after a stop.
+The stopped state retains that masked exit byte: a later write or a later exit with a different
+status returns `NotLive` and leaves the reason and the record unchanged.
+
+Policy (Keruba choices, not Linux observations): only the full-width fd 1 is stdout, anything else
+is `-EBADF`; raw `count > 11` is `-EINVAL`; `count == 0` returns 0 without inspecting the pointer;
+`src + count` is checked and the whole interval must lie in `[0x400000,0x401000)` or it is `-EFAULT`;
+a full record is `-ENOSPC` without changing its bytes; any other syscall number is `-ENOSYS`. A
+successful call stages the copy in a fixed owned buffer, commits it to the record in one step and
+returns the count. Every rejected call preserves the record and length.
+
+The witness itself runs `write(1,0x4000b0,11)` then `exit(42)` over that same plan-built page and
+asserts, with Rust values only, that the committed record is the fixture's `KERUBA M3\0\n` including
+NUL and LF, the return is 11, the stop is `Exited(42)`, and a later call is `NotLive`. It prints
+nothing new: this is a host data check over one page, not an execution, and no Python or shell
+custody changed. Unit tests cover an alternate payload, split appends and capacity, an inclusive
+last page byte, source mutation after commit, non-stdout and high-bit fds, raw syscall numbers
+outside 64/93, oversized and high-bit counts, zero length with an invalid pointer, low/guard/crossing
+and wrapping ranges, exit-status masking, and calls after the stop.
+
 ## Proof statement (unverified)
 
 The intended executable contract is: with no precondition, `inspect` returns `Ok(plan)` iff the
@@ -176,7 +207,9 @@ matrix.
 There is no runtime ELF-file service, no load/copy/map/populate API, no destination-address
 parameter, no owned frame, no user address-space or context operation, no `unsafe`, no kernel
 linkage, no heap or dependency in the library, no digest-as-authority, and no arbitrary-ELF or
-general multi-`LOAD` support. The fixed VAs are proposed private identifiers, not pointers and not
+general multi-`LOAD` support. The modeled session adds no trap or SVC decode, origin, identity,
+epoch, grant, revocation, mapping, receipt or retirement state, and no user context; its record is
+a private array, not a console or fd. The fixed VAs are proposed private identifiers, not pointers and not
 evidence that they are free in Keruba. The byte plan does not establish page-table permissions,
 ASID/root availability, M2b pool reuse, copy/zero effects or instruction visibility. Those, plus
 trap dispatch, output authority and any paired Linux comparison, remain later C8 gates.
@@ -185,7 +218,7 @@ trap dispatch, output authority and any paired Linux comparison, remain later C8
 
 ```sh
 cd crates/m3-fixture-plan
-cargo test                 # 40 synthetic host tests, no external bytes
+cargo test                 # 40 library + 13 witness-bin synthetic tests, no external bytes
 bash check.sh /path/to/frozen/fixture   # tests, clippy, fmt, structural probe, real witness
 ```
 
@@ -205,5 +238,10 @@ host triple from `rustc -vV` explicitly instead of relying on the override.
   pinned recipe digests describe our planned pages only; they say nothing about what Linux produced.
 * Structural inspection ignores the non-loaded suffix; only digest admission distinguishes a
   suffix mutation. That separation is intentional and is exercised by the witness self-test.
+* The modeled `write`/`exit` seam is a host data check: no EL0 execution, no trap or SVC, no real
+  stdout, no console, no fd, no authority, no ownership or retirement, and no proof. Its policy
+  values are Keruba choices, not observations that Linux rejects the same calls. The one successful
+  sequence asserts the payload bytes already checked in the admitted snapshot; it is not a second
+  artifact observation and not a paired Linux result.
 * No claim is made about Linux initial-stack layout generally, vDSO, `AT_RANDOM`, credentials,
   environment strings, dynamic linking or interpreter support.
