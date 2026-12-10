@@ -23,8 +23,9 @@ Exit codes
      default-target workspace build broke
   2  a scenario did not stop QEMU within `--timeout`
   3  the environment is unusable (no QEMU, this QEMU does not list the pinned
-     machine type or the `isa-debug-exit` device, or the pinned Rust toolchain
-     has no `x86_64-unknown-none` target)
+     machine type or the `isa-debug-exit` device, the pinned Rust toolchain has
+     no `x86_64-unknown-none` target or cannot report its own sysroot or target
+     libdir, or its `llvm-objdump` cannot disassemble the image)
   4  this script was called wrongly
   5  the `rustc` or `cargo` that would build - `rustc` on PATH, or the one
      `RUSTC` / `CARGO_BUILD_RUSTC` names - does not report the version this
@@ -58,16 +59,18 @@ release build below covers them - so there is no name list here to keep in step.
 Toolchain pin
 The script refuses to run on a toolchain other than the one `rust-toolchain.toml`
 pins, and that check is not conditional on building: `--no-build` still runs it,
-because the image checks below disassemble the image with the `llvm-objdump` that
-belongs to whichever `rustc` answers, so an unpinned compiler would contribute to
-the evidence even when nothing is compiled. Every `rustc`, `cargo` and
-`llvm-objdump` call runs with this repository as its working directory, so rustup
-resolves `rust-toolchain.toml` from here and not from the directory the script
-was invoked from. The compiler probed is the one cargo would run: `RUSTC` (or
-`CARGO_BUILD_RUSTC`) when either is set, otherwise `rustc` on PATH. A set
-`RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is
-refused rather than trusted, because a wrapper decides the compiler itself and
-its own `--version` is not the compiler's version.
+because the image checks below ask that compiler for its target libdir and
+disassemble the image with the `llvm-objdump` installed beside it, so an unpinned
+compiler would contribute to the evidence even when nothing is compiled. Every
+`rustc`, `cargo` and `llvm-objdump` call runs with this repository as its working
+directory, so rustup resolves `rust-toolchain.toml` from here and not from the
+directory the script was invoked from. The compiler probed is the one cargo would
+run - `RUSTC` (or `CARGO_BUILD_RUSTC`) when either is set, otherwise `rustc` on
+PATH - and it is the same compiler every later toolchain query names
+(`rustc_program`), not PATH's `rustc` a second time. A set `RUSTC_WRAPPER`,
+`RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is refused rather than
+trusted, because a wrapper decides the compiler itself and its own `--version` is
+not the compiler's version.
 """
 
 from __future__ import annotations
@@ -509,16 +512,56 @@ def verify_probe_marker(path, expect_probe):
     return []
 
 
-def fp_simd_instructions(elf):
-    """Return any floating-point or SIMD instruction lines in the image.
+def tool_stdout(exe, argv):
+    """Return `(stdout, problem)` for `<exe> <argv>` run from the repository root.
 
-    Uses the compiler's pinned LLVM disassembler, like the AArch64 entry smoke.
+    stderr is captured separately and never merged into the answer: rustup
+    announces its own work there (`info: syncing channel updates for ...`), and a
+    probe that reads that as the value reports a bogus path or a bogus version.
+    A non-zero exit status, or an executable that cannot be started at all, is a
+    problem - its message quotes the first non-empty stderr line as the reason.
     """
-    libdir = subprocess.check_output(["rustc", "--print", "target-libdir"],
-                                     cwd=REPO, text=True).strip()
+    command = [exe, *argv]
+    shown = " ".join(shlex.quote(word) for word in command)
+    try:
+        completed = subprocess.run(command, cwd=REPO, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, check=False)
+    except OSError as error:
+        return None, f"`{shown}` cannot run ({error})"
+    if completed.returncode != 0:
+        complained = [line.strip() for line in completed.stderr.splitlines()
+                      if line.strip()]
+        noise = f": {complained[0]}" if complained else ""
+        return None, f"`{shown}` failed with exit status {completed.returncode}{noise}"
+    return completed.stdout, None
+
+
+def fp_simd_instructions(elf):
+    """Return `(lines, problem)`: the floating-point or SIMD instructions in `elf`.
+
+    The disassembler is the `llvm-objdump` installed beside the compiler
+    `rustc_program` selects - the one the pin check verified and the one cargo
+    builds these images with, not whatever `rustc` happens to be first on PATH.
+    (The AArch64 entry smoke derives its disassembler through the same
+    `--print target-libdir` path, but from bare `rustc`; that slice has no pin
+    guard, so nothing there can disagree with the choice.)
+    `problem` is `None` on success. Otherwise it is a sentence naming what could
+    not be answered, and the instruction list is `None`: a disassembler that did
+    not run must never read as "no floating-point instructions found".
+    """
+    rustc_exe, rustc_source = rustc_program()
+    libdir, problem = tool_stdout(rustc_exe, ["--print", "target-libdir"])
+    if problem is not None:
+        return None, f"{rustc_source}: {problem}"
+    libdir = libdir.strip()
+    if not libdir:
+        return None, f"{rustc_source}: `--print target-libdir` printed an empty path"
     tool = os.path.join(os.path.dirname(libdir), "bin", "llvm-objdump")
-    disassembly = subprocess.check_output([tool, "-d", elf], cwd=REPO, text=True)
-    return [line.strip() for line in disassembly.splitlines() if FP_SIMD_RE.search(line)]
+    disassembly, problem = tool_stdout(tool, ["-d", elf])
+    if problem is not None:
+        return None, f"the `llvm-objdump` from {rustc_source}: {problem}"
+    return [line.strip() for line in disassembly.splitlines()
+            if FP_SIMD_RE.search(line)], None
 
 
 def build(scenario, no_build):
@@ -681,10 +724,9 @@ def run_scenario(scenario, qemu, args, run_dir):
             print(f"x86_smoke: image check: {error}", file=sys.stderr)
         return EXIT_FAIL
 
-    try:
-        fp_simd = fp_simd_instructions(elf)
-    except (OSError, subprocess.CalledProcessError) as error:
-        return env_problem(f"cannot disassemble using pinned llvm-tools: {error}")
+    fp_simd, problem = fp_simd_instructions(elf)
+    if problem is not None:
+        return env_problem(f"cannot disassemble the image: {problem}")
     if fp_simd:
         for line in fp_simd[:8]:
             print(f"x86_smoke: codegen check: {line}", file=sys.stderr)
@@ -888,21 +930,30 @@ def unpinned_toolchain():
 
 
 def target_installed():
-    """Is the pinned `x86_64-unknown-none` target available to this rustc?
+    """Report a missing `x86_64-unknown-none` target for the compiler that builds.
 
     That target is deliberately *not* in the repository's `rust-toolchain.toml`
     target list, so a fresh AArch64 checkout does not download it for a slice it
     never builds. Checking here turns a missing target into an actionable
     environment problem instead of a "can't find crate for `core`" build error.
+    The sysroot is asked of the compiler `rustc_program` selects - the one the
+    pin check verified and cargo will run - not of `rustc` on PATH, and that
+    call's stderr is kept out of the answer, so a rustup notice cannot turn into
+    a bogus sysroot and a wrong "missing target" verdict.
     """
-    sysroot = subprocess.run(["rustc", "--print", "sysroot"], cwd=REPO,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, check=False).stdout.strip()
-    if sysroot and os.path.isdir(os.path.join(sysroot, "lib", "rustlib", TARGET_TRIPLE)):
+    rustc_exe, rustc_source = rustc_program()
+    sysroot, problem = tool_stdout(rustc_exe, ["--print", "sysroot"])
+    if problem is not None:
+        return f"cannot ask {rustc_source} for its sysroot: {problem}"
+    sysroot = sysroot.strip()
+    if not sysroot:
+        return (f"cannot ask {rustc_source} for its sysroot: `--print sysroot` "
+                "printed an empty path")
+    if os.path.isdir(os.path.join(sysroot, "lib", "rustlib", TARGET_TRIPLE)):
         return None
-    return (f"the Rust toolchain has no {TARGET_TRIPLE} target; add it explicitly "
-            f"with `rustup target add {TARGET_TRIPLE}` (in this repository that "
-            "applies to the pinned 1.100.1 toolchain; see "
+    return (f"the toolchain {rustc_source} has no {TARGET_TRIPLE} target; add it "
+            f"explicitly with `rustup target add {TARGET_TRIPLE}` (in this "
+            "repository that resolves to the pinned 1.100.1 toolchain; see "
             "docs/x86-boot-contract.md section 9)")
 
 
@@ -952,10 +1003,9 @@ def main(argv):
     print(f"qemu: {qemu}")
     print(f"      {version[0] if version else 'unknown version'}")
     rustc_exe, rustc_source = rustc_program()
-    rustc = subprocess.run([rustc_exe, "--version"], cwd=REPO, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True, check=False).stdout
-    rustc_lines = [line for line in rustc.splitlines() if line.strip()]
-    print(f"rustc: {rustc_lines[-1] if rustc_lines else 'not found'}")
+    rustc_version, problem = tool_stdout(rustc_exe, ["--version"])
+    rustc_line = version_line(rustc_version or "", "rustc")
+    print(f"rustc: {rustc_line or problem or 'no `rustc <version>` line on stdout'}")
     if rustc_exe != "rustc":
         print(f"       from {rustc_source}")
     print(f"machine: -M {MACHINE} -accel {ACCEL} -cpu {CPU} -smp {SMP} -m {RAM_MIB}")

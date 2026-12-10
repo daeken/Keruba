@@ -348,10 +348,15 @@ become provider contracts:
   `rust-toolchain.toml` target list: an AArch64 checkout should not download a
   target that only this optional slice builds. It is an explicit opt-in, added
   once per machine with `rustup target add x86_64-unknown-none` (inside this
-  repository that resolves to the pinned 1.100.1). `scripts/x86_smoke.py` checks
-  for it and reports a missing target as an environment problem (exit 3) naming
-  that command, instead of letting it surface as a `can't find crate for \`core\``
-  build error. Nothing about the AArch64 target changed.
+  repository that resolves to the pinned 1.100.1). `scripts/x86_smoke.py` asks
+  the compiler it would build with (the next bullet) for `--print sysroot`, and
+  reports a target missing from that sysroot as an environment problem (exit 3)
+  naming that command, instead of letting it surface as a `can't find crate for
+  \`core\`` build error. It asks the compiler for its sysroot instead of reading
+  a `rustlib` directory it guessed at, so the answer comes from the compiler
+  itself, and a query that cannot be answered at all is the same environment
+  problem rather than a missing-target claim. Nothing about the AArch64 target
+  changed.
 * `scripts/x86_smoke.py` refuses to run on an unpinned toolchain. It reads
   `channel` from the root `rust-toolchain.toml` and compares it with what `rustc
   --version` and `cargo --version` report, exiting `5` with both the observed and
@@ -366,9 +371,10 @@ become provider contracts:
   `llvm-objdump` call with the repository root as its cwd; invoking it by
   absolute path from another directory compares the pin the builds use rather
   than whatever that other directory resolves to. The check is not conditional
-  on building: `--no-build` runs it too, because the image checks disassemble the
-  image with the `llvm-objdump` that belongs to whichever `rustc` answers, which
-  puts an unpinned compiler into the evidence even when nothing is compiled.
+  on building: `--no-build` runs it too, because the image checks ask that
+  compiler for `--print target-libdir` and disassemble the image with the
+  `llvm-objdump` installed beside it, which puts an unpinned compiler into the
+  evidence even when nothing is compiled.
 * The compiler the check probes is the compiler cargo would run, and a compiler
   it cannot identify is refused rather than assumed. `RUSTC` and its config
   spelling `CARGO_BUILD_RUSTC` take precedence over `PATH` for cargo, so when
@@ -376,11 +382,14 @@ become provider contracts:
   message; a set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or
   `CARGO_BUILD_RUSTC_WRAPPER` is a refusal (exit `5`, naming the variable and its
   value), not a pass, because a wrapper chooses or wraps the compiler itself and
-  its own `--version` is not the compiler's version. Declining is the honest
-  answer there: passing on trust would let a build this contract cannot attribute
-  produce the evidence. The guard reads reported versions only and cannot see a
-  `build.rustc` or `build.rustc-wrapper` set in a Cargo config file, so it is not
-  proof of which binary answered.
+  its own `--version` is not the compiler's version. Every later toolchain query
+  reuses that one choice - the sysroot for the target check, and the target
+  libdir the disassembler is found from - so a `RUSTC` override cannot be
+  pin-checked while a different compiler answers the probes that follow.
+  Declining is the honest answer there: passing on trust would let a build this
+  contract cannot attribute produce the evidence. The guard reads reported
+  versions only and cannot see a `build.rustc` or `build.rustc-wrapper` set in a
+  Cargo config file, so it is not proof of which binary answered.
 * Only a line that actually looks like a version counts. The script reads the
   version from the `<tool> <version> ...` line of the command's **stdout** and
   keeps stderr separate, because rustup announces its own work (`info: syncing
@@ -525,13 +534,15 @@ Exit codes: `0` both scenarios passed, `1` failure (missing/wrong/partial line,
 wrong exit status, build error, bad image, wrong-build evidence, QEMU refusing to
 launch the pinned profile, or a broken default-target workspace build), `2`
 timeout, `3` environment problem (no QEMU, this QEMU does not list
-`pc-q35-10.0` or `isa-debug-exit`, or the pinned toolchain has no
-`x86_64-unknown-none` target), `4` the script was called wrongly (bad flag,
-non-finite or negative `--timeout`), `5` the `rustc` or `cargo` that would build
-does not report the pinned version, or a compiler override or wrapper leaves the
-compiler unconfirmed (section 9). A QEMU that cannot start the pinned profile
-is *not* an environment problem the script tries to diagnose in advance: it exits
-the scenario with a failure and its own stderr in the report.
+`pc-q35-10.0` or `isa-debug-exit`, the pinned toolchain has no
+`x86_64-unknown-none` target or cannot report its own sysroot or target libdir,
+or its `llvm-objdump` cannot disassemble the image), `4` the script was called
+wrongly (bad flag, non-finite or negative `--timeout`), `5` the `rustc` or
+`cargo` that would build does not report the pinned version, or a compiler
+override or wrapper leaves the compiler unconfirmed (section 9). A QEMU that
+cannot start the pinned profile is *not* an environment problem the script tries
+to diagnose in advance: it exits the scenario with a failure and its own stderr
+in the report.
 
 What the run proves, precisely: on the pinned QEMU machine and CPU under TCG, the
 whole chain from QEMU's ELF/PVH loader through the image's mode transition to the
