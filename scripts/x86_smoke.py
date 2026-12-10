@@ -26,6 +26,11 @@ Exit codes
      machine type or the `isa-debug-exit` device, or the pinned Rust toolchain
      has no `x86_64-unknown-none` target)
   4  this script was called wrongly
+  5  the `rustc` or `cargo` that would build - `rustc` on PATH, or the one
+     `RUSTC` / `CARGO_BUILD_RUSTC` names - does not report the version this
+     repository pins in `rust-toolchain.toml`, cannot be run at all, or a
+     compiler wrapper (`RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`,
+     `CARGO_BUILD_RUSTC_WRAPPER`) is set, so the compiler cannot be confirmed
 
 Build isolation
 ---------------
@@ -44,16 +49,32 @@ The script also builds the AArch64 workspace three ways in its own target
 directory: dev-profile libraries, every dev-profile bin that can link
 unoptimized, and every bin in the release profile. The x86 slice adds a workspace
 member and a `kernel` bin, and both must keep building for the M1 target on
-machines that never run the x86 probe. Crates whose linker script pins exact
-LOAD addresses and sizes are left out of the dev-profile bin build instead of
-being excluded from the check: they link only when optimized, so the release
-build below covers them (see `RELEASE_ONLY_PACKAGES`).
+machines that never run the x86 probe. An image whose linker script pins exact
+LOAD addresses and sizes links only when optimized; the crate that builds it
+declares itself `release-only` in its own manifest, the dev-profile bin build
+excludes exactly the crates that declare it (see `RELEASE_ONLY_KEY`), and the
+release build below covers them - so there is no name list here to keep in step.
+
+Toolchain pin
+The script refuses to run on a toolchain other than the one `rust-toolchain.toml`
+pins, and that check is not conditional on building: `--no-build` still runs it,
+because the image checks below disassemble the image with the `llvm-objdump` that
+belongs to whichever `rustc` answers, so an unpinned compiler would contribute to
+the evidence even when nothing is compiled. Every `rustc`, `cargo` and
+`llvm-objdump` call runs with this repository as its working directory, so rustup
+resolves `rust-toolchain.toml` from here and not from the directory the script
+was invoked from. The compiler probed is the one cargo would run: `RUSTC` (or
+`CARGO_BUILD_RUSTC`) when either is set, otherwise `rustc` on PATH. A set
+`RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is
+refused rather than trusted, because a wrapper decides the compiler itself and
+its own `--version` is not the compiler's version.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import math
 import os
 import re
@@ -67,6 +88,8 @@ import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The root toolchain pin this script refuses to bypass; see `unpinned_toolchain`.
+TOOLCHAIN_FILE = os.path.join(REPO, "rust-toolchain.toml")
 
 # --- Pinned boot contract (must match docs/x86-boot-contract.md) -------------
 # The M1 image triple. `.cargo/config.toml` already makes it the default build
@@ -74,18 +97,29 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # `CARGO_BUILD_TARGET` cannot move that build to another architecture.
 AARCH64_TRIPLE = "aarch64-unknown-none-softfloat"
 TARGET_TRIPLE = "x86_64-unknown-none"
-# Crates whose image pins its LOAD layout in its own linker script: exact region
-# addresses and sizes that only fit an optimized link. The M3 EL0 probe
-# (`kernel/m3-el0-probe/linker.ld`) and the M2b frame probe
-# (`kernel/m2b-frame-probe/linker.ld`) overflow those budgets unoptimized, and
-# every script that builds either image uses `--release`. A dev-profile link of
-# one is therefore not an artifact this repository supports, so the dev-profile
-# all-features workspace build below excludes these crates and the release build
-# covers all of them. Add a crate here when its linker script fixes region
-# budgets; do not add one for a compile or link problem, which this check exists
-# to catch. Naming a crate whose slice has not landed yet is a cargo warning, not
-# an error, so the list may lead the code it describes.
-RELEASE_ONLY_PACKAGES = ("m3-el0-probe", "m2b-frame-probe")
+# A crate whose image pins its LOAD layout in its own linker script - exact
+# region addresses and sizes that only fit an optimized link - declares that in
+# its own manifest:
+#
+#     [package.metadata.keruba]
+#     release-only = true
+#
+# The dev-profile all-features workspace build below excludes exactly the crates
+# that declare it, and the release build covers them, because a dev-profile link
+# of such an image is not an artifact this repository supports: every script that
+# builds one, `scripts/m3_el0_smoke.py` included, uses `--release`. Declaring it
+# in the crate instead of listing names here keeps the exclusion from going stale
+# and travelling with the crate's own commit: whatever order the crates and this
+# script land in, a crate is excluded as soon as the build sees its declaration.
+# The declaration is still the crate's own obligation - a fixed-layout crate that
+# lands without one fails the dev-profile build below until it adds it - so this
+# derives the exclusion, it does not remove the need to declare it. Declare it
+# only because the linker script fixes region budgets, never
+# to hide a compile or link error, which this check exists to catch: removing the
+# declaration makes that crate's unoptimized link fail here again. Spellings that
+# differ only in case or in `_` versus `-` are accepted, so a near miss cannot
+# silently drop the exclusion.
+RELEASE_ONLY_KEY = "release-only"
 # Where a Cargo target directory keeps the `x86-boot` bin on this triple.
 BUILD_TRIPLE_DIR = os.path.join(TARGET_TRIPLE, "release", "x86-boot")
 # A `panic-probe` image contains this string in .rodata; a normal image must not.
@@ -126,6 +160,7 @@ PANIC_FIRST_LINE = "\u00a1AY KERUBA! kernel panic: x86-64 boot panic-path probe"
 
 EXIT_OK, EXIT_FAIL, EXIT_TIMEOUT, EXIT_ENV = 0, 1, 2, 3
 EXIT_USAGE = 4
+EXIT_TOOLCHAIN = 5
 
 # Each scenario builds into its own directory. It is set explicitly on every
 # build, so the image path this script verifies is always the path this build
@@ -535,6 +570,54 @@ def report(scenario, status, data, log_path, elf, qemu_stderr=b""):
         print(f"  scenario {scenario.name}: FAILED ({status})", file=sys.stderr)
 
 
+def release_only_packages():
+    """Workspace package names that declare themselves `release-only`.
+
+    Reads `[package.metadata.keruba] release-only = true` from every workspace
+    package through `cargo metadata --no-deps`, so the exclusion below follows
+    the crates' own manifests: no list in this script can go stale, and a crate
+    that adds the declaration is excluded from the first build that sees it.
+    Returns `(names, problem)`; `problem` describes why the derivation could not
+    run, and `names` is then empty rather than guessed.
+    """
+    argv = ["cargo", "metadata", "--no-deps", "--format-version", "1",
+            "--locked", "--offline"]
+    try:
+        completed = subprocess.run(argv, cwd=REPO, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, check=False)
+    except OSError as error:
+        return [], f"cannot run it ({error})"
+    if completed.returncode != 0:
+        # The first line of cargo's diagnostic is the one that names the broken
+        # manifest and the reason (`error: key with no value, expected `=`'); what
+        # follows is the "while parsing ..." trail.
+        detail = [line.strip() for line in (completed.stderr or completed.stdout).splitlines()
+                  if line.strip()]
+        return [], (f"it failed with status {completed.returncode}: "
+                    f"{detail[0] if detail else 'no output'}")
+    try:
+        document = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        return [], f"it did not print JSON ({error})"
+    names = []
+    for package in document.get("packages") or []:
+        keruba = (package.get("metadata") or {}).get("keruba")
+        if not isinstance(keruba, dict):
+            continue
+        declared = {key: value for key, value in keruba.items()
+                    if key.replace("_", "-").lower() == RELEASE_ONLY_KEY}
+        if not declared:
+            continue
+        if any(value is not True for value in declared.values()):
+            # A string like "true" reads as a declaration to a human and as
+            # nothing to this check, so say so instead of quietly skipping it.
+            return [], (f"package {package.get('name')!r} sets "
+                        f"metadata.keruba.{RELEASE_ONLY_KEY} to "
+                        f"{next(iter(declared.values()))!r}; it must be `true`")
+        names.append(package["name"])
+    return sorted(names), None
+
+
 def check_workspace_build():
     """Do the default-target workspace builds still succeed with the x86 slice?
 
@@ -542,25 +625,35 @@ def check_workspace_build():
     AArch64 check builds, so it can break the M1 workspace build without the
     QEMU runs saying anything. Returns the failing command lines.
 
-    Three builds, because some workspace images cannot exist unoptimized: a few
-    crates pin exact LOAD addresses and sizes in their linker scripts, so a
-    dev-profile link overflows those budgets and no script builds those images
-    that way. They are named in `RELEASE_ONLY_PACKAGES`; the dev-profile
-    all-features build excludes exactly those crates and the release build covers
-    every bin, so a broken layout still fails here. The plain dev-profile build is
-    the one a developer runs from the repository root and is unchanged.
+    Three builds, because some workspace images cannot exist unoptimized: a crate
+    whose linker script pins exact LOAD addresses and sizes declares that in its
+    own manifest (`[package.metadata.keruba] release-only = true`), a dev-profile
+    link overflows those budgets, and no script builds such an image that way.
+    The names come from `cargo metadata`, so the dev-profile all-features build
+    excludes exactly the crates that declare themselves - nothing here to update
+    and no merge-order coupling - while the release build covers every bin, so a
+    broken layout still fails this check. The plain dev-profile build is the one
+    a developer runs from the repository root and is unchanged.
     """
+    release_only, problem = release_only_packages()
+    if problem is not None:
+        # Guessing the names would recreate the stale-list failure this replaces,
+        # so report the derivation itself as the workspace defect.
+        return [f"cargo metadata --no-deps --format-version 1 --locked --offline: {problem}"]
+    listed = ", ".join(release_only) if release_only else "none"
+    print(f"release-only crates (declared in package metadata): {listed}")
     env = dict(os.environ, CARGO_TARGET_DIR=WORKSPACE_CHECK_DIR)
     failures = []
-    exclude = [argument for package in RELEASE_ONLY_PACKAGES
+    exclude = [argument for package in release_only
                for argument in ("--exclude", package)]
-    excluded = ", ".join(RELEASE_ONLY_PACKAGES)
     builds = (
         ([], "dev profile, libraries (no feature selects an image)"),
         (["--all-features", *exclude],
-         f"dev profile, every bin that links unoptimized ({excluded} excluded)"),
+         "dev profile, every bin that links unoptimized"
+         + (f" ({listed} excluded)" if release_only else "")),
         (["--all-features", "--release"],
-         f"release profile, every bin, {excluded} included"),
+         "release profile, every bin"
+         + (f" ({listed} included)" if release_only else "")),
     )
     for extra, reason in builds:
         argv = ["cargo", "build", "--workspace", "--target", AARCH64_TRIPLE,
@@ -658,6 +751,142 @@ def exit_device_available(qemu):
     return "isa-debug-exit" in listed
 
 
+def toolchain_problem(message):
+    print(f"x86_smoke: toolchain problem: {message}", file=sys.stderr)
+    return EXIT_TOOLCHAIN
+
+
+# Environment variables that decide which compiler cargo runs. The first two name
+# an executable, so the pin check probes it; the wrappers choose or wrap the
+# compiler on their own, so a set wrapper is refused rather than trusted - see
+# `unpinned_toolchain`. `CARGO_BUILD_RUSTC*` are cargo's config-file settings
+# spelled as environment variables.
+RUSTC_SELECTOR_VARIABLES = ("RUSTC", "CARGO_BUILD_RUSTC")
+RUSTC_WRAPPER_VARIABLES = ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+                           "CARGO_BUILD_RUSTC_WRAPPER")
+
+
+def version_line(text, tool):
+    """The `<tool> <version> ...` line of `text`, or None.
+
+    Only a line whose first word is the tool's own name counts as the answer.
+    rustup prints its own progress (`info: syncing channel updates for ...`) while
+    it installs a channel, and a first run on a fresh clone would otherwise be
+    refused with that notice quoted as the compiler's version. Every other line
+    is noise: it is reported as the reason a version could not be read, never
+    used as one. Scanning all of the text, not just its first line, also covers a
+    notice that ends up on stdout.
+    """
+    for line in text.splitlines():
+        fields = line.split()
+        if fields and fields[0] == tool:
+            return line.strip()
+    return None
+
+
+def rustc_program():
+    """The `rustc` the builds will run, and where that choice came from.
+
+    Cargo prefers `RUSTC` (or its config spelling `CARGO_BUILD_RUSTC`) over
+    `rustc` on PATH, so a guard that probes PATH alone can be satisfied while
+    cargo compiles with something else. The first set variable wins, as it does
+    for cargo; the returned source string names it in every message.
+    """
+    for name in RUSTC_SELECTOR_VARIABLES:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return value, f"`{name}` ({value})"
+    return "rustc", "`rustc` on PATH"
+
+
+def pinned_channel():
+    """The `channel` string from the root `rust-toolchain.toml`, or None.
+
+    Read with a regular expression rather than a TOML parser: the pinned
+    interpreter is Python 3.9, which has no `tomllib`, and the file is ours with a
+    single-line `channel = "..."`.
+    """
+    try:
+        with open(TOOLCHAIN_FILE, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    match = re.search(r'^\s*channel\s*=\s*"([^"]*)"\s*$', text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def unpinned_toolchain():
+    """Report a toolchain that does not match the repository's pin.
+
+    The scripts run bare `cargo` and `rustc`, which on a rustup install are shims
+    that honour `rust-toolchain.toml`, and those shims resolve that file from the
+    process working directory - so every probe runs with `REPO` as its cwd and
+    compares against the same file this function reads. A toolchain installed
+    earlier on PATH bypasses the shims silently, and every image would then be
+    built by a compiler this contract does not name with nothing in the evidence
+    showing it. So compare what the commands report with the pinned channel and
+    refuse to run otherwise.
+    `RUSTC` and `CARGO_BUILD_RUSTC` are honoured rather than ignored: the
+    executable one of them names is probed, because that is what cargo would run.
+    A set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or
+    `CARGO_BUILD_RUSTC_WRAPPER` is refused instead: a wrapper chooses or wraps the
+    compiler itself and its own `--version` says nothing about the compiler
+    behind it, so there is no way here to confirm the pin - the honest answer is
+    to decline, not to pass on trust.
+    This reads reported versions only; it cannot prove which binary answered
+    beyond what it says, it does not try to fix PATH, and it cannot see a
+    `build.rustc` or `build.rustc-wrapper` set in a Cargo config file.
+    """
+    pinned = pinned_channel()
+    if not pinned:
+        return (f"cannot read `channel` from "
+                f"{os.path.relpath(TOOLCHAIN_FILE, REPO)}; refusing to build with a "
+                "toolchain this repository does not pin")
+    problems = []
+    for name in RUSTC_WRAPPER_VARIABLES:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            problems.append(
+                f"`{name}` is set to {value!r}: a compiler wrapper chooses the "
+                f"compiler itself, so the pinned {pinned} cannot be confirmed - "
+                "unset it")
+    rustc_exe, rustc_source = rustc_program()
+    for tool, exe, source in (("rustc", rustc_exe, rustc_source),
+                              ("cargo", "cargo", "`cargo` on PATH")):
+        try:
+            # `cwd=REPO` because a rustup shim resolves `rust-toolchain.toml` from
+            # the process working directory: asked from anywhere else it answers
+            # for another toolchain and this check would refuse a pinned one.
+            # stderr is kept apart from the version stream: rustup announces its
+            # own work there, and that is noise, not the answer.
+            completed = subprocess.run([exe, "--version"], cwd=REPO,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       text=True, check=False)
+        except OSError as error:
+            problems.append(f"{source}: `{exe} --version` cannot run ({error}); "
+                            f"expected {pinned}")
+            continue
+        line = version_line(completed.stdout, tool)
+        fields = line.split() if line else []
+        if not line:
+            printed = [text.strip() for text in completed.stdout.splitlines()
+                       if text.strip()]
+            complained = [text.strip() for text in completed.stderr.splitlines()
+                          if text.strip()]
+            # stderr is quoted as the reason, never as the version.
+            noise = f"; its stderr said {complained[0]!r}" if complained else ""
+            problems.append(f"{source}: `{exe} --version` printed no `{tool} <version>` "
+                            f"line on stdout ({printed[0] if printed else 'nothing'!r})"
+                            f"{noise}; expected {pinned}")
+        elif len(fields) < 2:
+            problems.append(f"{source}: `{exe} --version` printed {line!r}; expected a "
+                            f"version for {pinned}")
+        elif fields[1] != pinned:
+            problems.append(f"{source} reports {fields[1]}, but this repository pins "
+                            f"{pinned} ({os.path.relpath(TOOLCHAIN_FILE, REPO)})")
+    return "; ".join(problems) if problems else None
+
+
 def target_installed():
     """Is the pinned `x86_64-unknown-none` target available to this rustc?
 
@@ -666,8 +895,9 @@ def target_installed():
     never builds. Checking here turns a missing target into an actionable
     environment problem instead of a "can't find crate for `core`" build error.
     """
-    sysroot = subprocess.run(["rustc", "--print", "sysroot"], stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, check=False).stdout.strip()
+    sysroot = subprocess.run(["rustc", "--print", "sysroot"], cwd=REPO,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, check=False).stdout.strip()
     if sysroot and os.path.isdir(os.path.join(sysroot, "lib", "rustlib", TARGET_TRIPLE)):
         return None
     return (f"the Rust toolchain has no {TARGET_TRIPLE} target; add it explicitly "
@@ -710,6 +940,9 @@ def main(argv):
         raise SystemExit(env_problem(
             "this QEMU does not provide the isa-debug-exit device the probe "
             "uses to stop the machine"))
+    unpinned = unpinned_toolchain()
+    if unpinned is not None:
+        raise SystemExit(toolchain_problem(unpinned))
     missing_target = target_installed()
     if missing_target is not None:
         raise SystemExit(env_problem(missing_target))
@@ -718,10 +951,13 @@ def main(argv):
                              check=False).stdout.splitlines()
     print(f"qemu: {qemu}")
     print(f"      {version[0] if version else 'unknown version'}")
-    rustc = subprocess.run(["rustc", "--version"], stdout=subprocess.PIPE,
+    rustc_exe, rustc_source = rustc_program()
+    rustc = subprocess.run([rustc_exe, "--version"], cwd=REPO, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, check=False).stdout
     rustc_lines = [line for line in rustc.splitlines() if line.strip()]
     print(f"rustc: {rustc_lines[-1] if rustc_lines else 'not found'}")
+    if rustc_exe != "rustc":
+        print(f"       from {rustc_source}")
     print(f"machine: -M {MACHINE} -accel {ACCEL} -cpu {CPU} -smp {SMP} -m {RAM_MIB}")
 
     if args.run:
@@ -737,8 +973,8 @@ def main(argv):
         for command in failures:
             print(f"  {command}", file=sys.stderr)
         return EXIT_FAIL
-    print(f"workspace: {AARCH64_TRIPLE} builds OK (dev libraries, dev bins "
-          f"without {', '.join(RELEASE_ONLY_PACKAGES)}, and every bin in release)")
+    print(f"workspace: {AARCH64_TRIPLE} builds OK (dev libraries, dev bins, and "
+          "every bin in release)")
 
     os.makedirs(args.log_dir, exist_ok=True)
     run_dir = tempfile.mkdtemp(prefix="run-", dir=args.log_dir)

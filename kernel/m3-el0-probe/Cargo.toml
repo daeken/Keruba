@@ -7,6 +7,13 @@ license.workspace = true
 rust-version.workspace = true
 build = "build.rs"
 
+# This image's `linker.ld` pins exact LOAD region addresses and sizes, so it links
+# only in the release profile. `scripts/x86_smoke.py` excludes every crate that
+# declares this from its unoptimized workspace build and still builds it in
+# release; see docs/x86-boot-contract.md section 10.
+[package.metadata.keruba]
+release-only = true
+
 # The image reuses only the reviewed M1 bootstrap layer (startup assembly,
 # console capability, panic banner, PSCI power-off). It does not use the M2
 # `entry-probe` feature: its vector table needs a resumable lower-EL route that

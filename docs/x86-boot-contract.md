@@ -352,6 +352,42 @@ become provider contracts:
   for it and reports a missing target as an environment problem (exit 3) naming
   that command, instead of letting it surface as a `can't find crate for \`core\``
   build error. Nothing about the AArch64 target changed.
+* `scripts/x86_smoke.py` refuses to run on an unpinned toolchain. It reads
+  `channel` from the root `rust-toolchain.toml` and compares it with what `rustc
+  --version` and `cargo --version` report, exiting `5` with both the observed and
+  the expected version when they differ (or when either command cannot be run at
+  all). Bare `cargo` and `rustc` from `PATH` are rustup shims that honour that
+  file, but a foreign toolchain installed earlier on `PATH` bypasses the pin
+  silently, and nothing else in the evidence would show it. The script does not
+  try to fix `PATH`; it declines to build these images with a compiler this
+  contract does not name. It compares reported versions only, so it is not proof
+  of which binary answered. Those shims resolve `rust-toolchain.toml` from the
+  process working directory, so the script runs every `rustc`, `cargo` and
+  `llvm-objdump` call with the repository root as its cwd; invoking it by
+  absolute path from another directory compares the pin the builds use rather
+  than whatever that other directory resolves to. The check is not conditional
+  on building: `--no-build` runs it too, because the image checks disassemble the
+  image with the `llvm-objdump` that belongs to whichever `rustc` answers, which
+  puts an unpinned compiler into the evidence even when nothing is compiled.
+* The compiler the check probes is the compiler cargo would run, and a compiler
+  it cannot identify is refused rather than assumed. `RUSTC` and its config
+  spelling `CARGO_BUILD_RUSTC` take precedence over `PATH` for cargo, so when
+  either is set the script probes that executable and names the variable in the
+  message; a set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or
+  `CARGO_BUILD_RUSTC_WRAPPER` is a refusal (exit `5`, naming the variable and its
+  value), not a pass, because a wrapper chooses or wraps the compiler itself and
+  its own `--version` is not the compiler's version. Declining is the honest
+  answer there: passing on trust would let a build this contract cannot attribute
+  produce the evidence. The guard reads reported versions only and cannot see a
+  `build.rustc` or `build.rustc-wrapper` set in a Cargo config file, so it is not
+  proof of which binary answered.
+* Only a line that actually looks like a version counts. The script reads the
+  version from the `<tool> <version> ...` line of the command's **stdout** and
+  keeps stderr separate, because rustup announces its own work (`info: syncing
+  channel updates for '1.100.1-...'`) while it installs a channel: a first run on
+  a fresh clone would otherwise be refused with that notice quoted as the
+  compiler's version. Any other line is treated as noise, reported as the reason
+  a version could not be read and never used as the answer.
 * `.cargo/config.toml` sets, for this target only: `linker=rust-lld`,
   `relocation-model=static` (the boot stub loads absolute physical addresses),
   `target-cpu=x86-64` (the architecture baseline: SSE2, no AVX; matches the
@@ -375,8 +411,8 @@ become provider contracts:
   architecture`; it defines no `_start` (the AArch64 image owns that symbol) and
   is not part of any image. `scripts/x86_smoke.py` builds the workspace three
   ways as a regression check, so breaking it fails this slice rather than the
-  next AArch64 build (see section 10 for the exact commands and why the
-  fixed-layout images are excluded from the unoptimized link).
+  next AArch64 build (see section 10 for the exact commands and for how a crate
+  declares that its image links only in release).
 * The image contains **no floating-point or SIMD instruction**: the target is
   soft-float and the stub never enables SSE state (`CR4.OSFXSR` stays 0), so
   `scripts/x86_smoke.py` disassembles the image with the pinned LLVM tools and
@@ -407,6 +443,14 @@ developer test rather than by fixture directories inside the run, for example
 `CARGO_TARGET_DIR=/tmp/x86-unrelated python3 scripts/x86_smoke.py`, which must
 pass and leave `/tmp/x86-unrelated` untouched.
 
+Before it builds or disassembles anything - `--no-build` included - the script
+requires the compiler it would use (`rustc` on `PATH`, or the executable
+`RUSTC` / `CARGO_BUILD_RUSTC` names) and `cargo` to report exactly the version
+pinned in `rust-toolchain.toml`. It exits `5`, naming the observed and the
+expected version or the variable it could not confirm, otherwise (section 9), so
+a foreign toolchain earlier on `PATH`, a compiler override or a compiler wrapper
+cannot build these images or contribute to their evidence unnoticed.
+
 Before the scenarios, the script builds the whole workspace for the default M1
 target three times, each `--target aarch64-unknown-none-softfloat --locked
 --offline` into `target/x86-workspace-check/`, because the workspace member and
@@ -415,25 +459,37 @@ bin this slice adds are otherwise never built by any AArch64 check:
 | Build | Why that profile |
 | --- | --- |
 | `--workspace` | the plain dev-profile build a developer runs from the root; no feature selects an image, so this compiles the libraries |
-| `--workspace --all-features --exclude m3-el0-probe --exclude m2b-frame-probe` | dev-profile links of every bin that can link unoptimized |
-| `--workspace --all-features --release` | every bin, both fixed-layout probes included, in the profile the project actually links |
+| `--workspace --all-features --exclude <release-only crates>` | dev-profile links of every bin that can link unoptimized |
+| `--workspace --all-features --release` | every bin, release-only images included, in the profile the project actually links |
 
-The fixed-layout images are the exception, and they are left out of the
-unoptimized build rather than of the check. `kernel/m3-el0-probe/linker.ld` and
-`kernel/m2b-frame-probe/linker.ld` pin their LOADs at fixed addresses with exact
-region sizes, and an unoptimized link overflows those budgets - for the EL0 probe
-its dev-profile text and bss against RX and BSS, and rodata against RO once its
-`wrong-site` feature is selected - so no unoptimized link of either image can
-exist. Every script that builds one of them, `scripts/m3_el0_smoke.py` included,
-uses `--release`. The release build above therefore covers both, and the check
-names them explicitly instead of failing on a configuration nothing produces.
-Those names are the `RELEASE_ONLY_PACKAGES` list in the script: a crate belongs
-on it because its own linker script fixes region budgets, never to hide a compile
-or link error, which this check exists to catch. Excluding a package that cargo
-does not know is a warning rather than an error, so the list may name a probe
-whose slice has not landed on the branch under test; the name then starts
-mattering the moment that member appears. A failure here is reported as a
-workspace defect, not attributed to this slice.
+`<release-only crates>` is not a list kept in the script. A crate whose
+`linker.ld` pins exact LOAD addresses and region sizes links only when optimized,
+so it declares that in its own manifest:
+
+    [package.metadata.keruba]
+    release-only = true
+
+`scripts/x86_smoke.py` runs `cargo metadata --no-deps --format-version 1 --locked
+--offline`, prints the names it found, and passes one `--exclude` for each to the
+unoptimized bin build. The declaration travels with the crate's own commit, so
+the exclusion cannot go stale and the order the crates and this script land in
+does not matter: a crate is excluded as soon as a build sees its declaration.
+Declaring it is still the crate's own obligation - a crate whose `linker.ld` pins
+region sizes and which lands without the declaration fails this dev-profile build
+until it adds one - so this derives the exclusion rather than removing the need
+for the declaration. A key spelled differently only in case or in `_` versus `-`
+is accepted, so a near miss cannot silently drop the exclusion.
+
+Declaring `release-only` is only for fixed region budgets, never to hide a
+compile or link error: removing the declaration from a crate makes that crate's
+unoptimized link fail here again, and that reproduction is how the derivation is
+shown to be doing real work. For the M3 EL0 probe the failure is its dev-profile
+text and bss against the RX and BSS budgets, and rodata against RO once its
+`wrong-site` feature is selected; the M2b frame probe overflows its own RX budget
+the same way. Every script that builds one of them, `scripts/m3_el0_smoke.py`
+included, uses `--release`. The release build above still covers every bin, so a
+broken layout fails here too, and a failure is reported as a workspace defect
+rather than attributed to this slice.
 
 Before booting, each image is checked for: ELF64, `ET_EXEC`, `EM_X86_64`,
 `e_entry == 0x0010_0000`, `e_phentsize` of the ELF64 program-header size, a
@@ -471,7 +527,9 @@ launch the pinned profile, or a broken default-target workspace build), `2`
 timeout, `3` environment problem (no QEMU, this QEMU does not list
 `pc-q35-10.0` or `isa-debug-exit`, or the pinned toolchain has no
 `x86_64-unknown-none` target), `4` the script was called wrongly (bad flag,
-non-finite or negative `--timeout`). A QEMU that cannot start the pinned profile
+non-finite or negative `--timeout`), `5` the `rustc` or `cargo` that would build
+does not report the pinned version, or a compiler override or wrapper leaves the
+compiler unconfirmed (section 9). A QEMU that cannot start the pinned profile
 is *not* an environment problem the script tries to diagnose in advance: it exits
 the scenario with a failure and its own stderr in the report.
 
