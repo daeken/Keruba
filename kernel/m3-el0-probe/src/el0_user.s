@@ -18,14 +18,26 @@
  *   0x24  14000000  b    .                   ; never reached
  *   0x28  d4200020  brk  #1                   ; fail path, must not run
  *
- * Refused-write entry, 0x2000_0040:
+ * Refused-write entry, 0x2000_0040. The first store is a control: it writes a
+ * known word to the program's own RW/NX stack page, which must succeed, so a
+ * fault there would be caught instead of being mistaken for the event. Only
+ * then does the program store the same word to the read-only page:
  *   0x40  d2a40001  movz x1, #0x2000, lsl #16
- *   0x44  f2820001  movk x1, #0x1000          ; x1 = 0x2000_1000 (read-only)
- *   0x48  aa1f03e2  mov  x2, xzr
- *   0x4c  f9000022  str  x2, [x1]             ; permission fault, FAR = x1
- *   0x50  d4200ee0  brk  #0x77                ; must not run
- *   0x54  14000000  b    .
+ *   0x44  f2840001  movk x1, #0x2000          ; x1 = 0x2000_2000 (stack page)
+ *   0x48  d2a968a2  movz x2, #0x4b45, lsl #16
+ *   0x4c  f28a4aa2  movk x2, #0x5255          ; x2 = 0x4b45_5255
+ *   0x50  f9000022  str  x2, [x1]             ; control store: must succeed
+ *   0x54  f2820001  movk x1, #0x1000          ; x1 = 0x2000_1000 (read-only)
+ *   0x58  f9000022  str  x2, [x1]             ; permission fault, FAR = x1
+ *   0x5c  d4200ee0  brk  #0x77                ; must not run
+ *   0x60  14000000  b    .
  *
+ * Rejection entry, 0x2000_0080 (`reject-probe`): the image compiles the
+ * positive SVC event, and this program issues `svc #1` instead. The immediate
+ * is part of the admitted event, so the handler refuses it and the route
+ * fail-stops instead of resuming.
+ *   0x80  d4000021  svc  #1
+ *   0x84  14000000  b    .                   ; never reached
  * The read-only page holds one little-endian word; EL0 reads it as `w0` and the
  * trap handler checks the captured x0 against it.
  */
@@ -51,13 +63,22 @@ __m3_el0_svc_site:
     .space 0x40 - (. - __m3_el0_code), 0
     .global __m3_el0_refused
 __m3_el0_refused:
-    .word 0xd2a40001
-    .word 0xf2820001
-    .word 0xaa1f03e2
+    .word 0xd2a40001                  /* movz x1, #0x2000, lsl #16 */
+    .word 0xf2840001                  /* movk x1, #0x2000: stack page */
+    .word 0xd2a968a2                  /* movz x2, #0x4b45, lsl #16 */
+    .word 0xf28a4aa2                  /* movk x2, #0x5255 */
+    .word 0xf9000022                  /* str x2, [x1]: control store */
+    .word 0xf2820001                  /* movk x1, #0x1000: read-only page */
     .global __m3_el0_store_site
 __m3_el0_store_site:
-    .word 0xf9000022
-    .word 0xd4200ee0
+    .word 0xf9000022                  /* str x2, [x1]: must fault */
+    .word 0xd4200ee0                  /* brk #0x77: must not run */
+    .word 0x14000000                  /* b . */
+    /* Pad to the rejection entry at offset 0x80. */
+    .space 0x80 - (. - __m3_el0_code), 0
+    .global __m3_el0_reject
+__m3_el0_reject:
+    .word 0xd4000021                  /* svc #1: the near-miss trap */
     .word 0x14000000
 
     .section .m3.el0.rodata, "a", %progbits

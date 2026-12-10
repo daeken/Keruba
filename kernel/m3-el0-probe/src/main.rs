@@ -5,7 +5,8 @@
 //! region for the console, no writable-executable mapping), enters one pinned
 //! EL0 program on a read-only code page with a read-only data page and one
 //! RW/NX stack page, and reports exactly one trapping event back at EL1:
-//! either the planned `svc #0` or the refused write to the read-only page.
+//! the planned `svc #0`, the refused write to the read-only page, or (in the
+//! `reject` build) a refused near-miss `svc #1` that ends at the panic banner.
 //!
 //! * The image is opt-in (`--features image`), so a default workspace build
 //!   compiles nothing from this package and the M1, x86 and M2 entry images are

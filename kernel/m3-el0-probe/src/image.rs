@@ -17,7 +17,9 @@
 //! 5. Reads the EL0 program through its user mapping (evidence that the map is
 //!    live and points at the linked bytes), enters EL0 at the compiled entry
 //!    with SP_EL0 = 0x2000_3000 and SPSR_EL1 = 0x3c0, and returns only after
-//!    the trap handler has authenticated the one expected event.
+//!    the trap handler has authenticated the one expected event. The `reject`
+//!    build enters a program that issues `svc #1` instead, which the handler
+//!    refuses, so nothing returns and the failure path is the observed result.
 //! 6. Prints the exact observation, powers the machine off with PSCI.
 //!
 //! # Failure containment
@@ -78,6 +80,7 @@ unsafe extern "C" {
     static __m3_el0_svc_site: u8;
     static __m3_el0_store_site: u8;
     static __m3_el0_refused: u8;
+    static __m3_el0_reject: u8;
     static __m3_el0_resume: u8;
     fn __m3_el0_enter(pc: u64, sp: u64, spsr: u64);
     fn __m3_enable_mmu(l1: u64, mair: u64, tcr: u64);
@@ -117,10 +120,13 @@ const USER_L2_INDEX: usize = 256;
 
 /// Offset of the `svc #0` word in the code page; its `ELR_EL1` is + 4.
 const SVC_SITE_OFFSET: u64 = 0x20;
-/// Offset of the `str x2, [x1]` word in the code page (the abort `ELR_EL1`).
-const STORE_SITE_OFFSET: u64 = 0x4c;
+/// Offset of the faulting `str x2, [x1]` word in the code page (the abort
+/// `ELR_EL1`).
+const STORE_SITE_OFFSET: u64 = 0x58;
 /// Offset of the refused-write entry point in the code page.
 const REFUSED_ENTRY_OFFSET: u64 = 0x40;
+/// Offset of the rejection entry point in the code page (`svc #1`).
+const REJECT_ENTRY_OFFSET: u64 = 0x80;
 
 /// The little-endian word in the EL0 read-only page (`"KERU"`).
 const USER_DATA_WORD: u32 = 0x4b45_5255;
@@ -128,6 +134,9 @@ const USER_DATA_WORD: u32 = 0x4b45_5255;
 const SVC_WORD: u32 = 0xd400_0001;
 /// Encoding of `str x2, [x1]`, checked through the user mapping before entry.
 const STORE_WORD: u32 = 0xf900_0022;
+/// Encoding of `svc #1`, the near-miss trap of the rejection build, checked
+/// through the user mapping before entry in every build.
+const REJECT_SVC_WORD: u32 = 0xd400_0021;
 
 #[cfg(not(feature = "refused-write-probe"))]
 const EC_SVC64: u64 = 0x15;
@@ -146,12 +155,18 @@ const DFSC_L3_PERMISSION: u64 = 0x0f;
 const MAIR_EL1_VALUE: u64 = 0x00ff;
 const TCR_EL1_VALUE: u64 = 0xb590_3519;
 
-const ID_AA64MMFR0_TGRAN4: u64 = 0xf << 28;
+/// `ID_AA64MMFR0_EL1.TGran4[31:28]`: `0b0000` means the 4 KiB granule is
+/// supported and `0b1111` means it is not, so support is tested by requiring
+/// the field to be zero, not by looking for a set bit.
+const ID_AA64MMFR0_TGRAN4_SHIFT: u32 = 28;
+const ID_AA64MMFR0_TGRAN4_MASK: u64 = 0xf << ID_AA64MMFR0_TGRAN4_SHIFT;
 const SCTLR_M: u64 = 1 << 0;
 const SCTLR_C: u64 = 1 << 2;
 const SCTLR_I: u64 = 1 << 12;
 const SCTLR_WXN: u64 = 1 << 19;
-const SCTLR_MUST_BE_CLEAR: u64 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 24) | (1 << 25);
+/// `A` (1), `SA` (3), `SA0` (4), `EE` (25) and `E0E` (26). Bit 24 is RES0 and
+/// is deliberately not part of the contract.
+const SCTLR_MUST_BE_CLEAR: u64 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 25) | (1 << 26);
 const SCTLR_MUST_BE_SET: u64 = SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_WXN;
 
 // --- Translation-table descriptor encoding ---------------------------------
@@ -234,10 +249,16 @@ static TRAP_X1: AtomicU64 = AtomicU64::new(0);
 
 // --- Build markers ---------------------------------------------------------
 
-#[cfg(not(feature = "refused-write-probe"))]
-const MODE_MARKER: &str = "M3 EL0 positive probe";
+// The three builds are one image with one EL0 code page; only the feature
+// decides which pinned program is entered and which event is admitted. When
+// `--all-features` enables both probe features, the refused-write build wins so
+// the combined build is a well-defined one of the three.
 #[cfg(feature = "refused-write-probe")]
 const MODE_MARKER: &str = "M3 EL0 refused-write probe";
+#[cfg(all(feature = "reject-probe", not(feature = "refused-write-probe")))]
+const MODE_MARKER: &str = "M3 EL0 reject probe";
+#[cfg(not(any(feature = "refused-write-probe", feature = "reject-probe")))]
+const MODE_MARKER: &str = "M3 EL0 positive probe";
 
 // --- Composition entry point -----------------------------------------------
 
@@ -308,10 +329,15 @@ pub extern "C" fn keruba_kernel_main(mut uart: Uart) -> ! {
     psci::system_off()
 }
 
-#[cfg(not(feature = "refused-write-probe"))]
-const OUTCOME: &str = "svc";
+// The rejection build never reaches a success line: the handler refuses the
+// near-miss trap and the route fails closed, so its `OUTCOME` is unreachable by
+// construction and exists only to keep the shared code well typed.
 #[cfg(feature = "refused-write-probe")]
 const OUTCOME: &str = "refused-write";
+#[cfg(all(feature = "reject-probe", not(feature = "refused-write-probe")))]
+const OUTCOME: &str = "rejected";
+#[cfg(not(any(feature = "refused-write-probe", feature = "reject-probe")))]
+const OUTCOME: &str = "svc";
 
 // --- Boot contract ---------------------------------------------------------
 
@@ -357,9 +383,12 @@ impl Setup {
 
 /// Build the tables, install the vectors, enable the regime and read it all back.
 fn prepare() -> Setup {
-    let mmfr0 = read_id_aa64mmfr0();
-    if mmfr0 & ID_AA64MMFR0_TGRAN4 != 0 {
-        panic!("M3 EL0: the CPU does not support the 4 KiB translation granule");
+    let tgran4 = (read_id_aa64mmfr0() & ID_AA64MMFR0_TGRAN4_MASK) >> ID_AA64MMFR0_TGRAN4_SHIFT;
+    if tgran4 != 0 {
+        panic!(
+            "M3 EL0: the CPU does not support the 4 KiB translation granule: \
+             ID_AA64MMFR0_EL1.TGran4={tgran4:#x}"
+        );
     }
     if read_sctlr() & SCTLR_M != 0 {
         panic!("M3 EL0: the MMU must be off before the fixed regime is installed");
@@ -386,10 +415,11 @@ fn prepare() -> Setup {
     let user_data_word = read_user_u32(USER_RODATA_VA);
     let svc_word = read_user_u32(USER_CODE_VA + SVC_SITE_OFFSET);
     let store_word = read_user_u32(USER_CODE_VA + STORE_SITE_OFFSET);
-    if svc_word != SVC_WORD || store_word != STORE_WORD {
+    let reject_word = read_user_u32(USER_CODE_VA + REJECT_ENTRY_OFFSET);
+    if svc_word != SVC_WORD || store_word != STORE_WORD || reject_word != REJECT_SVC_WORD {
         panic!(
             "M3 EL0: the user code page does not hold the compiled program: \
-             svc={svc_word:#x} store={store_word:#x}"
+             svc={svc_word:#x} store={store_word:#x} reject={reject_word:#x}"
         );
     }
 
@@ -452,6 +482,7 @@ fn build_tables() -> u64 {
     if addr_of!(__m3_el0_svc_site) as u64 != tables.code + SVC_SITE_OFFSET
         || addr_of!(__m3_el0_store_site) as u64 != tables.code + STORE_SITE_OFFSET
         || addr_of!(__m3_el0_refused) as u64 != tables.code + REFUSED_ENTRY_OFFSET
+        || addr_of!(__m3_el0_reject) as u64 != tables.code + REJECT_ENTRY_OFFSET
     {
         panic!("M3 EL0: the EL0 site labels do not match the pinned offsets");
     }
@@ -671,6 +702,8 @@ fn expected() -> Expected {
 fn entry_offset() -> u64 {
     if cfg!(feature = "refused-write-probe") {
         REFUSED_ENTRY_OFFSET
+    } else if cfg!(feature = "reject-probe") {
+        REJECT_ENTRY_OFFSET
     } else {
         0
     }
@@ -766,11 +799,22 @@ fn report_event(uart: &mut Uart, observation: &Observation, expected: &Expected)
 
 #[cfg(feature = "refused-write-probe")]
 fn report_event(uart: &mut Uart, observation: &Observation, expected: &Expected) {
+    // The EL0 control store wrote this word to the program's own stack page
+    // before the faulting store. Reading it back at EL1 is what makes the run
+    // discriminate "EL0 can write" from "every EL0 store faults".
+    let stack_word = read_user_u32(USER_STACK_VA);
+    if stack_word != USER_DATA_WORD {
+        panic!(
+            "M3 EL0: the EL0 control store to the stack page did not land: \
+             {stack_word:#x}"
+        );
+    }
     let esr = observation.esr;
     let _ = writeln!(
         uart,
         "M3 EL0: el0 write refused ec={:#x} dfsc={:#x} wnr={} far={:#x} \
-         far_matches={} elr={:#x} elr_matches={} spsr={:#x} sp_el0={:#x} x0={:#x}",
+         far_matches={} elr={:#x} elr_matches={} spsr={:#x} sp_el0={:#x} x0={:#x} \
+         stack_word={:#x}",
         (esr >> 26) & 0x3f,
         esr & DFSC_MASK,
         yes(esr & ESR_WNR != 0),
@@ -781,6 +825,7 @@ fn report_event(uart: &mut Uart, observation: &Observation, expected: &Expected)
         observation.spsr,
         observation.sp_el0,
         observation.x0,
+        stack_word,
     );
     uart.sync();
 }

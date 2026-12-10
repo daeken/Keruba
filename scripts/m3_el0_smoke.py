@@ -4,14 +4,18 @@
 Boots the opt-in `m3-el0-probe` image on the pinned machine, watches the serial
 log for exact lines in order, and always tears the emulator down again.
 
-What this proves and what it does not
--------------------------------------
-It proves that, on this machine and CPU, the composed image installs the fixed
+What this demonstrates and what it does not
+-------------------------------------------
+It demonstrates that, on this machine and CPU, the composed image installs the fixed
 4 KiB identity regime (one Device block for the PL011, user pages at the pinned
 virtual addresses), executes one pinned EL0 program that reads the read-only
 page and traps on `svc #0` from the compiled site, and (in the refused-write
 scenario) reports the EL0 store to the read-only page as a permission fault
-instead of hanging or resuming. It does not prove anything about scheduling,
+instead of hanging or resuming, after a control store to the program's own
+stack page succeeded and was read back. In the rejection scenario the same image enters
+an EL0 program that issues `svc #1`: the immediate is part of the admitted
+event, so the handler must refuse the near-miss and the route must fail-stop at
+the panic banner rather than resume. It does not prove anything about scheduling,
 multiple processes, memory ownership, Linux ABI compatibility, silicon, or
 verification; `docs/m3-el0-probe.md` is the normative text.
 
@@ -35,7 +39,8 @@ Exit codes
   1  a scenario failed (wrong, missing or forbidden line, failed image check,
      build failure)
   2  a scenario timed out waiting for its lines
-  3  the environment is unusable (no QEMU, pinned machine unavailable)
+  3  the environment is unusable (no QEMU, other QEMU version, pinned machine
+     unavailable)
   4  this script was called wrongly
 """
 
@@ -56,6 +61,11 @@ import smoke
 REPO = smoke.REPO
 
 # --- Pinned EL0 probe profile (must match docs/m3-el0-probe.md) -------------
+# The emulator version is part of the pinned profile in `docs/m3-el0-probe.md`:
+# the observed syndromes and the QEMU behaviours this probe relies on were
+# reviewed for exactly this release, so any other version is an environment
+# error rather than quietly different evidence.
+QEMU_VERSION = "11.1.4"
 MACHINE = "virt-10.0,gic-version=3,virtualization=off,secure=off"
 CPU = "cortex-a72"
 SMP = "1"
@@ -93,6 +103,7 @@ VECTOR_SLOTS = (
 COMMON_MARKER = b"M3 EL0: probe complete"
 POSITIVE_MARKER = b"M3 EL0 positive probe"
 REFUSED_MARKER = b"M3 EL0 refused-write probe"
+REJECT_MARKER = b"M3 EL0 reject probe"
 # Another milestone's image must never serve as evidence here.
 M1_PANIC_MARKER = b"M1 panic-path probe"
 M2_ENTRY_MARKER = b"M2 entry: probe complete"
@@ -109,13 +120,16 @@ EL0_CODE_WORDS = {
     0x20: 0xD400_0001,                     # svc #0 (the SVC site)
     0x24: 0x1400_0000,                     # b . (never reached)
     0x28: 0xD420_0020,                     # brk #1 (fail path)
-    0x40: 0xD2A4_0001, 0x44: 0xF282_0001,  # refused-write entry
-    0x48: 0xAA1F_03E2,                     # mov x2, xzr
-    0x4C: 0xF900_0022,                     # str x2, [x1] (the store site)
-    0x50: 0xD420_0EE0,                     # brk #0x77 (must not run)
-    0x54: 0x1400_0000,                     # b . (must not run)
+    0x40: 0xD2A4_0001, 0x44: 0xF284_0001,  # refused-write entry: x1 = 0x2000_2000
+    0x48: 0xD2A9_68A2, 0x4C: 0xF28A_4AA2,  # movz/movk x2, 0x4b45_5255
+    0x50: 0xF900_0022,                     # str x2, [x1] (control store)
+    0x54: 0xF282_0001,                     # movk x1, #0x1000: the RO page
+    0x58: 0xF900_0022,                     # str x2, [x1] (the store site)
+    0x5C: 0xD420_0EE0,                     # brk #0x77 (must not run)
+    0x60: 0x1400_0000,                     # b . (must not run)
+    0x80: 0xD400_0021,                     # svc #1 (the rejection entry)
+    0x84: 0x1400_0000,                     # b . (must not run)
 }
-EL0_CODE_USED = 0x58
 EL0_RODATA_WORD = 0x4B45_5255            # "KERU"
 
 # Hand-written assembly sequences, checked in the disassembly. `nop` padding is
@@ -130,6 +144,19 @@ MMU_TOKENS = ["mrs", "tbnz", "dsb", "tlbi", "dsb", "isb",
               "msr", "msr", "msr", "msr", "dsb", "isb",
               "mrs", "mov", "movk", "bic", "mov", "movk", "orr",
               "msr", "isb", "dsb", "tlbi", "dsb", "isb", "ret"]
+# The masks are contract, not just the mnemonics: `bic` clears A|SA|SA0 (bits 1,
+# 3, 4) and EE|E0E (bits 25, 26) -- never the RES0 bit 24 -- and `orr` sets
+# M|C|I (bits 0, 2, 12) and WXN (bit 19). These follow the second
+# `SCTLR_EL1` read.
+MMU_MASK_SEQUENCE = (
+    ("mov", "x4, #0x1a"),
+    ("movk", "x4, #0x600, lsl #16"),
+    ("bic", "x3, x3, x4"),
+    ("mov", "x5, #0x1005"),
+    ("movk", "x5, #0x8, lsl #16"),
+    ("orr", "x3, x3, x5"),
+    ("msr", "SCTLR_EL1, x3"),
+)
 
 # Atomic RMW lowers to an exclusive-monitor retry loop on AArch64; the handler
 # deliberately uses load/check/store publication instead.
@@ -162,13 +189,22 @@ SVC_LINES = PRELUDE_POSITIVE + (
 )
 REFUSED_LINES = PRELUDE_REFUSED + (
     "M3 EL0: el0 write refused ec=0x24 dfsc=0xf wnr=yes far=0x20001000 "
-    "far_matches=yes elr=0x2000004c elr_matches=yes spsr=0x3c0 "
-    "sp_el0=0x20003000 x0=0x20000040",
+    "far_matches=yes elr=0x20000058 elr_matches=yes spsr=0x3c0 "
+    "sp_el0=0x20003000 x0=0x20000040 stack_word=0x4b455255",
     "M3 EL0: probe complete, outcome=refused-write",
 )
+# The rejection scenario never reports a completed probe: its evidence is that
+# the near-miss trap reached the fail-stop (kind 0x400, the route's rejection
+# sentinel) with the captured ESR/ELR/SPSR of the unadmitted `svc #1`.
+REJECT_LINES = PRELUDE_POSITIVE[:3] + (
+    "M3 EL0: entering el0, pc=0x20000080 sp=0x20003000 spsr=0x3c0",
+    "\u00a1AY KERUBA! kernel panic: M3 EL0: unexpected exception kind=1024 "
+    "esr=0x56000001 elr=0x20000084 spsr=0x3c0",
+)
 
-# Lines that must never appear: the panic banner (outside a scenario that
-# requires it, which none does) and any unexpected M3 EL0 line.
+# Lines that must never appear: any M3 EL0 line the scenario does not expect,
+# and the panic banner unless the scenario requires that exact line (only the
+# rejection scenario does, because the fail-stop is its evidence).
 FORBIDDEN_PREFIXES = (
     "M3 EL0: unexpected exception kind=",
 )
@@ -207,6 +243,7 @@ SCENARIOS = (
     Scenario("positive", ("image",), SVC_LINES, POSITIVE_MARKER),
     Scenario("refused-write", ("image", "refused-write-probe"),
              REFUSED_LINES, REFUSED_MARKER),
+    Scenario("reject", ("image", "reject-probe"), REJECT_LINES, REJECT_MARKER),
 )
 
 
@@ -327,18 +364,28 @@ def instruction_blocks(elf):
     return disassembly, blocks
 
 
-def token_sequence(instructions):
-    """Mnemonics with padding/relaxation noise removed."""
-    tokens = []
-    for _addr, mnemonic, _operands in instructions:
+def instruction_text(instructions):
+    """(mnemonic, operands) with padding filtered and comments stripped.
+
+    `llvm-objdump` prints a `movz` as `mov` plus a trailing `// =N` comment, so
+    the comment is cut before the operands are compared.
+    """
+    text = []
+    for _addr, mnemonic, operands in instructions:
         if mnemonic == "nop":
             continue
         if mnemonic == "adrp":
             mnemonic = "adr"
         elif mnemonic == "movz":
             mnemonic = "mov"
-        tokens.append(mnemonic)
-    return tokens
+        operands = operands.split("//")[0]
+        text.append((mnemonic, " ".join(operands.split())))
+    return text
+
+
+def token_sequence(instructions):
+    """Mnemonics with padding/relaxation noise removed."""
+    return [mnemonic for mnemonic, _operands in instruction_text(instructions)]
 
 
 def check_image(path, scenario):
@@ -346,6 +393,21 @@ def check_image(path, scenario):
     errors = list(smoke.verify_elf(path))
     with open(path, "rb") as handle:
         image = handle.read()
+
+    # --- ELF identity bytes. -----------------------------------------------
+    # The shared `smoke.verify_elf` checks the header fields that name the
+    # machine, not these; a 32-bit or big-endian file would otherwise be read
+    # with this profile's field layout.
+    for index, name, expected, meaning in (
+            (4, "EI_CLASS", 2, "ELFCLASS64"),
+            (5, "EI_DATA", 1, "ELFDATA2LSB"),
+            (6, "EI_VERSION", 1, "EV_CURRENT")):
+        if image[index] != expected:
+            errors.append(f"{path}: {name} is {image[index]}, expected "
+                          f"{expected} ({meaning})")
+    if errors:
+        # Every later check reads the file with this profile's field layout.
+        return errors
 
     # --- Provenance: this file is the build it claims to be. ----------------
     if COMMON_MARKER not in image:
@@ -365,22 +427,40 @@ def check_image(path, scenario):
 
     # --- Pinned segment layout. ---------------------------------------------
     loads = load_segments(image)
+    # (vaddr, filesz or None, memsz). The RW segment is zero-initialised here,
+    # so its file size is not part of the contract while its memory size is;
+    # `None` accepts any file size that fits inside the memory size.
     expected_segments = [
-        (IMAGE_BASE, TEXT_END - IMAGE_BASE),
-        (EL0_CODE, RO_END - EL0_CODE),
+        (IMAGE_BASE, TEXT_END - IMAGE_BASE, TEXT_END - IMAGE_BASE),
+        (EL0_CODE, RO_END - EL0_CODE, RO_END - EL0_CODE),
+        (RO_END, None, IMAGE_END - RO_END),
     ]
     by_vaddr = {vaddr: (filesz, memsz) for vaddr, filesz, memsz, _off in loads}
-    for vaddr, size in expected_segments:
-        if by_vaddr.get(vaddr) != (size, size):
-            errors.append(f"{path}: no PT_LOAD of {size:#x} bytes at {vaddr:#x}"
-                          f" (found {by_vaddr.get(vaddr)!r})")
+    for vaddr, filesz, memsz in expected_segments:
+        found = by_vaddr.get(vaddr)
+        if found is None:
+            errors.append(f"{path}: no PT_LOAD at {vaddr:#x} (found "
+                          f"{sorted(by_vaddr)!r})")
+            continue
+        actual_filesz, actual_memsz = found
+        if (actual_memsz != memsz or actual_filesz > actual_memsz
+                or (filesz is not None and actual_filesz != filesz)):
+            errors.append(f"{path}: PT_LOAD at {vaddr:#x} is {found!r} "
+                          f"(filesz, memsz), expected ({filesz!r}, {memsz:#x})")
+    for vaddr in sorted(set(by_vaddr) - {segment[0] for segment in expected_segments}):
+        errors.append(f"{path}: unexpected PT_LOAD at {vaddr:#x}")
     first = min(by_vaddr) if by_vaddr else None
     if first != IMAGE_BASE:
         errors.append(f"{path}: first PT_LOAD is {first!r}, expected the image "
                       f"base {IMAGE_BASE:#x}")
 
     # --- Symbols at their contractual addresses. ----------------------------
-    found, duplicates = symbols(path)
+    try:
+        found, duplicates = symbols(path)
+    except (OSError, subprocess.CalledProcessError) as error:
+        errors.append(f"{path}: cannot read symbols using pinned llvm-tools: "
+                      f"{error}")
+        return errors
     for name in duplicates:
         errors.append(f"{path}: symbol {name!r} is defined more than once")
 
@@ -395,7 +475,8 @@ def check_image(path, scenario):
     want("__m3_el0_code", EL0_CODE)
     want("__m3_el0_svc_site", EL0_CODE + 0x20)
     want("__m3_el0_refused", EL0_CODE + 0x40)
-    want("__m3_el0_store_site", EL0_CODE + 0x4C)
+    want("__m3_el0_reject", EL0_CODE + 0x80)
+    want("__m3_el0_store_site", EL0_CODE + 0x58)
     want("__m3_el0_rodata", EL0_RODATA)
     want("__image_start", IMAGE_BASE)
     want("__stack_top", IMAGE_END)
@@ -500,6 +581,19 @@ def check_image(path, scenario):
     if sum(m == "tlbi" and "vmalle1" in o for _a, m, o in mmu) != 2:
         errors.append(f"{path}: __m3_enable_mmu does not contain the two "
                       "TLBI VMALLE1 barriers")
+    # The read-modify-write masks, after the second SCTLR_EL1 read.
+    mmu_text = instruction_text(mmu)
+    reads = [index for index, (mnemonic, operands) in enumerate(mmu_text)
+             if mnemonic == "mrs" and "SCTLR_EL1" in operands]
+    if len(reads) != 2:
+        errors.append(f"{path}: __m3_enable_mmu has {len(reads)} SCTLR_EL1 "
+                      "reads, expected two")
+    else:
+        start = reads[1] + 1
+        found = tuple(mmu_text[start:start + len(MMU_MASK_SEQUENCE)])
+        if found != MMU_MASK_SEQUENCE:
+            errors.append(f"{path}: __m3_enable_mmu BIC/ORR masks are "
+                          f"{list(found)!r}, expected {list(MMU_MASK_SEQUENCE)!r}")
     return errors
 
 
@@ -567,6 +661,19 @@ def settle(process, log_path, expected, seconds):
     if bad:
         return "forbidden", lines, bad
     return ("ok" if exit_code == 0 else f"exited ({exit_code})"), lines, []
+
+
+def qemu_release(qemu):
+    """(version line, release) as printed by `qemu --version`, either may be None."""
+    output = subprocess.run([qemu, "--version"], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True,
+                            check=False).stdout
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    for line in lines:
+        match = re.search(r"\bversion\s+(\S+)", line)
+        if match:
+            return line, match.group(1)
+    return (lines[0] if lines else None), None
 
 
 def machine_available(qemu):
@@ -676,11 +783,13 @@ def main(argv):
         raise SystemExit(env_problem(
             f"this QEMU does not implement the pinned machine type "
             f"\"{MACHINE.split(',')[0]}\""))
-    version = subprocess.run([qemu, "--version"], stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True,
-                             check=False).stdout.splitlines()
+    version_line, release = qemu_release(qemu)
     print(f"qemu: {qemu}")
-    print(f"      {version[0] if version else 'unknown version'}")
+    print(f"      {version_line or 'unknown version'}")
+    if release != QEMU_VERSION:
+        raise SystemExit(env_problem(
+            f"this QEMU reports version {release!r}, but the pinned profile "
+            f"requires {QEMU_VERSION}"))
     rustc = subprocess.run(["rustc", "--version"], stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, check=False).stdout
     rustc_lines = [line for line in rustc.splitlines() if line.strip()]

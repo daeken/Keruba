@@ -24,6 +24,10 @@ image = []
 # read-only data page and the resulting permission fault is reported instead of
 # being resumed as an SVC.
 refused-write-probe = ["image"]
+# Keeps the compiled event and builds the positive configuration, but enters the
+# program that executes `svc #1` instead: the trap handler must refuse the
+# near-miss and the route must fail-stop rather than resume.
+reject-probe = ["image"]
 
 [[bin]]
 name = "m3-el0-probe"
