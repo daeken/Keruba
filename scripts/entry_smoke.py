@@ -23,7 +23,8 @@ image is also checked for its build marker before boot.
 Exit codes
 ----------
   0  every scenario produced its exact lines
-  1  a scenario failed (wrong, missing or forbidden line, build failure)
+  1  a scenario failed (wrong, missing or forbidden line, unfinished final
+     line, build failure)
   2  a scenario timed out waiting for its lines
   3  the environment is unusable (no QEMU, pinned machine unavailable)
   4  this script was called wrongly
@@ -236,11 +237,65 @@ def forbidden(lines, expected):
     return bad
 
 
+def serial_text(path):
+    """Raw serial log text, or "" before QEMU has created or written the file."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read().decode("utf-8", "replace")
+    except FileNotFoundError:
+        return ""
+
+
+def finished_lines(text):
+    """Lines that end in a newline, in order.
+
+    QEMU appends the serial log a byte at a time, so a poll can land in the
+    middle of a line. A fragment with no terminating newline is not a line yet:
+    it is neither evidence for nor against anything until the guest finishes
+    writing it. Judging fragments is wrong in a way this harness used to hit:
+    the panic banner is long, so a poll that caught a partial banner reported it
+    as a forbidden banner line, failed a healthy run, and then killed QEMU
+    mid-line. Only a *complete* forbidden line fails a run at once.
+    """
+    return text.split("\n")[:-1]
+
+
+def unfinished_tail(text):
+    """Bytes after the final newline, or "" when the log ends on a boundary."""
+    return text.split("\n")[-1]
+
+
+def judge_stopped(text, expected, exit_code):
+    """Judge the final log of a guest that has stopped writing.
+
+    A log that does not end on a newline lost bytes at shutdown, so it is
+    reported as such rather than as a forbidden line or a clean run; these
+    release builds otherwise end every line they print with `\\n`.
+    """
+    lines = finished_lines(text)
+    bad = forbidden(lines, expected)
+    if bad:
+        return "forbidden", lines, bad
+    tail = unfinished_tail(text)
+    if tail:
+        return "ended mid-line", lines + [tail], []
+    if exit_code != 0:
+        return f"exited ({exit_code})", lines, []
+    if not ordered_complete(lines, expected):
+        return "missing lines", lines, []
+    return "ok", lines, []
+
+
 def wait_for_scenario(process, log_path, expected, timeout_s):
-    """Poll the serial log until the ordered lines appear, QEMU dies, or timeout."""
+    """Poll the serial log until the ordered lines appear, QEMU dies, or timeout.
+
+    While QEMU runs, only newline-terminated lines are judged (see
+    `finished_lines`); a complete forbidden line still fails the run at once.
+    """
     deadline = time.monotonic() + timeout_s
     while True:
-        lines = smoke.read_lines(log_path)
+        text = serial_text(log_path)
+        lines = finished_lines(text)
         bad = forbidden(lines, expected)
         if bad:
             return "forbidden", lines, bad
@@ -248,16 +303,10 @@ def wait_for_scenario(process, log_path, expected, timeout_s):
             return "ok", lines, []
         exit_code = process.poll()
         if exit_code is not None:
-            lines = smoke.read_lines(log_path)
-            bad = forbidden(lines, expected)
-            if bad:
-                return "forbidden", lines, bad
-            if ordered_complete(lines, expected):
-                return "ok", lines, []
-            return f"exited ({exit_code})", lines, []
+            return judge_stopped(serial_text(log_path), expected, exit_code)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return "timeout", smoke.read_lines(log_path), []
+            return "timeout", serial_text(log_path).split("\n"), []
         # Never sleep past the deadline: a short --timeout must mean what it says.
         time.sleep(min(0.02, remaining))
 
@@ -267,12 +316,9 @@ def settle(process, log_path, expected, seconds):
     try:
         exit_code = process.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
-        return "did not stop after the expected lines", smoke.read_lines(log_path), []
-    lines = smoke.read_lines(log_path)
-    bad = forbidden(lines, expected)
-    if bad:
-        return "forbidden", lines, bad
-    return ("ok" if exit_code == 0 else f"exited ({exit_code})"), lines, []
+        return ("did not stop after the expected lines",
+                finished_lines(serial_text(log_path)), [])
+    return judge_stopped(serial_text(log_path), expected, exit_code)
 
 
 def machine_available(qemu):
@@ -344,6 +390,14 @@ def run_scenario(scenario, qemu, args):
     if status == "forbidden":
         print(f"  scenario {scenario.name}: FAILED (forbidden lines {bad!r})",
               file=sys.stderr)
+        return EXIT_FAIL
+    if status == "ended mid-line":
+        print(f"  scenario {scenario.name}: FAILED (the serial log ends in the "
+              f"unfinished line {lines[-1]!r})", file=sys.stderr)
+        return EXIT_FAIL
+    if status == "missing lines":
+        print(f"  scenario {scenario.name}: FAILED (the guest stopped without "
+              "every expected line)", file=sys.stderr)
         return EXIT_FAIL
     print(f"  scenario {scenario.name}: FAILED (qemu {status})", file=sys.stderr)
     return EXIT_FAIL

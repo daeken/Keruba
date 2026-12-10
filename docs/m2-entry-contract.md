@@ -395,7 +395,13 @@ INTID 30 from the timer, to complete EOI, or to read back disabled source
 state changes a required line (or triggers a panic), so the scenario fails.
 The script requires both the expected serial evidence and a clean QEMU exit
 within the shutdown grace period, then checks the final serial log. An exit
-alone cannot pass. On failure the harness cleans up QEMU, but that cleanup is
+alone cannot pass. Only newline-terminated lines are judged while the guest is
+still writing: QEMU appends the log byte by byte, and a poll that catches a
+partial line is not evidence of anything, so a partial line can neither pass a
+scenario nor fail it. A complete forbidden line still fails the run at once.
+After the guest stops, a log that does not end on a newline is reported as
+unfinished evidence rather than as a clean run, because bytes were lost at
+shutdown. On failure the harness cleans up QEMU, but that cleanup is
 not evidence that the guest stopped. Exit codes match M1's hardened runner:
 `0` pass, `1` failure, `2` serial timeout, `3` environment/tooling problem,
 `4` usage error. `--timeout` and the shutdown grace period `--settle` must be
