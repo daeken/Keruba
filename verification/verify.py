@@ -26,9 +26,14 @@ def main():
             lock["verus"]["release"], lock["verus"]["commit"],
         ):
             sys.exit(f"wrong Verus version: need {lock['verus']['tag']}")
-        return subprocess.run(
+        status = subprocess.run(
             [verus, "--no-cheating", "--crate-type=lib", "verification/checked_byte_end.rs"],
             cwd=ROOT, env=env, check=False,
+        ).returncode
+        if status:
+            return status
+        return subprocess.run(
+            ["bash", "scripts/authority-verify.sh"], cwd=ROOT, env=env, check=False,
         ).returncode
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
         sys.exit(f"cannot use pinned Verus (see docs/verification.md): {error}")

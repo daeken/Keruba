@@ -36,9 +36,10 @@ These are QEMU tests, not a proof of the exception or IRQ code.
 - [Verification workflow and trust inventory](docs/verification.md)
 - [Linux behavioral reference and compatibility tracking](docs/linux-compatibility.md)
 
-The first Verus check is a standalone executable proof of checked byte-range
-arithmetic; no kernel code relies on that proof yet. Platform discovery and
-managed memory are still open parts of M2.
+Verus checks standalone byte-range arithmetic and the internal transitions of
+an [authority fixture](docs/authority-slice.md) for grant use, attenuation, and
+delegation. Neither proof target is linked into the kernel. Revocation, platform
+discovery, and managed memory are still open parts of M2.
 The first Linux userspace milestone runs an unmodified statically linked init
 fixture; a working BusyBox shell follows. An early x86-64 port will test that the
 core contracts aren't tied to AArch64.

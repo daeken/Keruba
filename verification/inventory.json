@@ -12,6 +12,30 @@
       ]
     },
     {
+      "id": "M2A-HOST-TRANSITIONS",
+      "scope": "crates/authority/src/lib.rs: fixed internal bootstrap, use, attenuation, delegation, and executable positive witness; not linked into the kernel",
+      "status": "verified",
+      "claim": "Internal admission succeeds exactly when its specified predicate holds, and errors leave state unchanged. Each successful use records the checked effect; each successful derivation installs one scoped child without widening authority. A real positive sequence establishes nonvacuity. No claim for exact errors, public dispatch refinement, revocation, or a general inductive forest invariant.",
+      "check": "bash scripts/authority-verify.sh",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
+      "id": "M2A-HOST-INSTANCE-SEPARATION",
+      "scope": "Handle and context lookup in the fixed synthetic host fixture",
+      "status": "conditionally_verified",
+      "claim": "The proved admission predicates rule out foreign issuer ids before slot lookup. Applying this to two separately bootstrapped dispatchers relies on reviewed public wrapper routing and unique ids from the private host issuer; both are exercised by the external host probe. Issuer uniqueness and progress are not themselves proved.",
+      "check": "bash scripts/authority-verify.sh",
+      "depends_on": ["M2A-HOST-TRANSITIONS", "M2A-HOST-ISSUER", "TRUST-HOST-ROUTING", "OBL-HOST-ROUTING"]
+    },
+    {
+      "id": "M2A-HOST-ISSUER",
+      "scope": "Private monotonic process-local issuer used by the host fixture only",
+      "status": "specified_unverified",
+      "claim": "Successful calls allocate distinct ids without wrap, with exhaustion reported instead of reuse. The allocator algorithm is inspected and sampled through public bootstrap, not proved to satisfy this identity contract. Termination under contention is separate and not claimed.",
+      "check": "bash scripts/authority-verify.sh",
+      "depends_on": ["TRUST-HOST-ISSUER", "SPEC-HOST-ATOMIC", "OBL-HOST-ISSUER"]
+    },
+    {
       "id": "BOOT-M1",
       "scope": "kernel/ + crates/arch-aarch64/: single-core QEMU serial boot",
       "status": "specified_unverified",
@@ -71,6 +95,18 @@
       "detail": "Prove executable grant provenance, attenuation, authenticated admission, revocation cuts, and stale identity rejection. Keep dispatcher/bootstrap trust explicit; neither an abstract model nor universal rejection discharges this."
     },
     {
+      "id": "OBL-HOST-ISSUER",
+      "state": "open",
+      "scope": "M2A-HOST-INSTANCE-SEPARATION",
+      "detail": "Show that the private process-local issuer yields distinct ids across every successful public bootstrap, with no wrap or alternate ingress. The CAS retry loop has no verified progress bound; neither that bound nor cross-process identity is claimed. C1 kernel boot must establish its own issuer/provenance contract."
+    },
+    {
+      "id": "OBL-HOST-ROUTING",
+      "state": "open",
+      "scope": "M2A-HOST-INSTANCE-SEPARATION",
+      "detail": "Refine the tested public fixed-role wrappers and handle issue to the internal predicates; independently establish actual kernel caller authentication and dispatcher custody before kernel linkage."
+    },
+    {
       "id": "OBL-M2B-REUSE",
       "state": "open",
       "scope": "docs/contracts.md#c6--retirement-completion-and-reuse",
@@ -124,6 +160,16 @@
       "detail": "Privileged CPU operations, barriers, and the PSCI power-off conduit are reviewed against the supported platform; not verified."
     },
     {
+      "id": "TRUST-HOST-ISSUER",
+      "scope": "crates/authority/src/lib.rs: NEXT_INSTANCE and issue_instance",
+      "detail": "A private process-local atomic counter issues a host-fixture id only after a successful CAS and fails closed at u64::MAX. Uniqueness is reviewed and tested, not a theorem or a kernel primitive."
+    },
+    {
+      "id": "TRUST-HOST-ROUTING",
+      "scope": "Dispatcher bootstrap, root_handle and fixed root/service calls in the unlinked host fixture",
+      "detail": "The harness controls which code can call each fixed role. Wrapper routing and private type construction are tested and reviewed, not proof of authentic kernel caller binding."
+    },
+    {
       "id": "TRUST-ENTRY-ASM",
       "scope": "crates/arch-aarch64/src/vectors.s and every asm! block in entry.rs/gic.rs/timer.rs/cpu.rs",
       "detail": "Assembly text, its interaction with the Rust ABI, the linker placement of .text.vectors, and rustc/LLVM lowering of asm! and of the surrounding Rust are trusted. No proof covers instruction selection or register allocation on the exception path."
@@ -140,6 +186,12 @@
     }
   ],
   "external_specifications": [
+    {
+      "id": "SPEC-HOST-ATOMIC",
+      "scope": "M2A-HOST-INSTANCE-SEPARATION",
+      "reference": "docs/authority-slice.md#contract-status",
+      "detail": "Rust AtomicU64 load and compare_exchange semantics and the corresponding external specifications shipped in the pinned vstd; no project-local atomic axioms are introduced."
+    },
     {
       "id": "SPEC-ARM-BOOT",
       "scope": "BOOT-M1",

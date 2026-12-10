@@ -6,7 +6,7 @@ transitions, concurrency and progress guarantees, and authority/lifetime effects
 A `Result` type, a successful Verus run, or a host test isn't a substitute for
 those contracts.
 
-## Running the first proof
+## Running the proof and host checks
 
 Install Rust through rustup. The root `rust-toolchain.toml` selects the compiler
 and bare-metal target used for the kernel. For the verifier, also install the host
@@ -28,9 +28,11 @@ VERUS=/absolute/path/to/verus python3 verification/verify.py
 
 This checks `checked_byte_end`, an executable helper for checked half-open byte
 range arithmetic. Its contract characterizes success **and** rejection for all
-inputs, and guarantees the exact end on success. It is a standalone toolchain
-and proof baseline, **not linked into the kernel**. Neither a range fit check
-nor a boot smoke test proves memory ownership, isolation, or hardware behavior.
+inputs, and guarantees the exact end on success. It also runs the
+[host authority checks](authority-slice.md), including the internal transition
+proofs, tests over the same source, and external API probes. Both proof targets
+are **unlinked** from the kernel. Neither proves kernel caller authentication,
+physical memory ownership, isolation, or hardware behavior.
 
 ## Evidence and trust
 
