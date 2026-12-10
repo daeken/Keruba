@@ -17,11 +17,14 @@
 //! * typed opaque handles with an opaque instance id, explicit rights and a
 //!   closed effect set;
 //! * denial of cross-domain replay, foreign-instance selectors, stale
-//!   selectors, rights/scope amplification and missing capacity.
+//!   selectors, rights/scope amplification and missing capacity;
+//! * a bounded serialized revoke: one admission cut that fences the target's
+//!   exact lineage, one retained synthetic effect, and exact retirement of the
+//!   fenced storage (see `docs/authority-revoke.md`).
 //!
-//! Not in this slice: revocation, admission fencing, retirement tickets,
-//! outstanding-effect ledgers, cancellation, address spaces, or any hardware
-//! claim. See `docs/authority-slice.md` for the evidence and trust inventory.
+//! Not in this slice: address spaces, frames, translations, device effects, a
+//! scheduler, slot reuse beyond the fixed tables, or any hardware claim. See
+//! `docs/authority-slice.md` for the evidence and trust inventory.
 
 use vstd::prelude::*;
 
@@ -286,9 +289,10 @@ pub enum Effect {
 // Defined outcomes
 // ---------------------------------------------------------------------------
 
-/// C1-C3 outcomes used by this slice. `Busy`, `Cancelled` and `Unsupported` are
-/// defined for the contract but unreachable here: there is no concurrent
-/// operation, no cancellation path, and the only entry class is `Core`.
+/// C1-C3 outcomes used by this slice. `Busy` is a cut against an occupied
+/// retirement record; `Cancelled` is a request-local cancellation before a
+/// cut commits. `Unsupported` is defined for the contract but unreachable
+/// here: the only entry class is `Core`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
     Denied,
@@ -498,7 +502,8 @@ impl Provider {
             final(self).captured == None,
             match r {
                 Some(d) => same_effect_key_option(old(self).captured, Some(d.key)),
-                None => true,
+                // Nothing captured is exactly the case with nothing to end.
+                None => effect_key_is_none(old(self).captured),
             },
     {
         match self.captured {
@@ -1151,8 +1156,12 @@ spec fn serials_distinct(c: &Core) -> bool {
             #[trigger] serials_distinct_at(c, i, j)
 }
 
-/// The bootstrap root is always placed, at its fixed slot, with the manifest's
-/// root rights. Its `fenced` bit is the only part a cut may change.
+/// Whatever sits at the bootstrap root's fixed slot is the exact root
+/// incarnation, with no parent and the manifest's root rights; its `fenced` bit
+/// is the only part a cut may change. A completed whole-root cut retires the
+/// root along with the rest of its lineage -- the contract admits exactly that
+/// cut -- so the slot may be empty afterwards; the arm says nothing then, and
+/// nothing resolves.
 spec fn root_placed(c: &Core) -> bool {
     match grant_at(c, c.manifest.root.id, 0) {
         Some(g) => match g.parent {
@@ -1165,23 +1174,33 @@ spec fn root_placed(c: &Core) -> bool {
             },
             Some(_) => false,
         },
-        None => false,
+        None => true,
     }
 }
 
-/// Bounded traversal of the exact parent chain. `fuel` is the table size, which
-/// bounds every chain because serials strictly decrease along it.
-spec fn reaches(c: &Core, anc: GrantKey, k: GrantKey, fuel: nat) -> bool
+/// Bounded traversal of the exact parent chain. The bound is the serial: every
+/// link names an older grant, so a walk that starts at `k` takes at most
+/// `k.serial` steps and no chain can outrun the table. The guard makes a link
+/// that does not name an older grant a definite "no" rather than a walk, so the
+/// recursion always terminates on `fuel`. Nothing here truncates a real chain,
+/// so the relation is the exact transitive lineage, not a bounded prefix.
+spec fn reach_serial(c: &Core, anc: GrantKey, k: GrantKey, fuel: nat) -> bool
     decreases fuel
 {
-    if fuel == 0 {
-        false
-    } else if same_key(k, anc) {
+    if same_key(k, anc) {
         true
+    } else if fuel == 0 {
+        false
     } else {
         match key_resolve(c, k) {
             Some(g) => match g.parent {
-                Some(p) => reaches(c, anc, p, (fuel - 1) as nat),
+                Some(p) => {
+                    if (p.serial as nat) < fuel {
+                        reach_serial(c, anc, p, p.serial as nat)
+                    } else {
+                        false
+                    }
+                },
                 None => false,
             },
             None => false,
@@ -1189,8 +1208,10 @@ spec fn reaches(c: &Core, anc: GrantKey, k: GrantKey, fuel: nat) -> bool
     }
 }
 
+/// `k` is the anchor itself or one of its exact descendants: the walk starts
+/// with exactly the fuel its own serial allows.
 spec fn descendant_or_self(c: &Core, anc: GrantKey, k: GrantKey) -> bool {
-    reaches(c, anc, k, TOTAL_SLOTS as nat)
+    reach_serial(c, anc, k, k.serial as nat)
 }
 
 spec fn affected_has(r: RetirementRecord, i: int, k: GrantKey) -> bool {
@@ -1305,6 +1326,10 @@ spec fn ledger_wf(c: &Core) -> bool {
             &&& in_affected(r, r.target)
             &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] fenced_matches(c, r, i))
             &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] affected_wf(c, r, i))
+            &&& match c.retained {
+                Some(k) => retained_key_wf(c, k),
+                None => true,
+            }
             &&& dependency_wf(c, r)
         },
     }
@@ -1632,15 +1657,27 @@ spec fn begin_revoke_admissible(
 
 /// The exact success frame of `BeginRevoke`: one record installed with the
 /// exact ticket identity, the snapshot equal to the target's inclusive lineage,
-/// exactly those slots fenced and nothing else changed.
-spec fn revoke_started(new: &Core, old: &Core, ctx: &AuthCtx, ticket: Ticket) -> bool {
+/// exactly those slots fenced and nothing else changed. The cut commits only
+/// from a state with no retirement record, so the one record it installs is the
+/// only record either state holds.
+spec fn revoke_started(
+    new: &Core,
+    old: &Core,
+    ctx: &AuthCtx,
+    target: Handle,
+    ticket: Ticket,
+) -> bool {
     &&& same_instance(new.instance, old.instance)
     &&& new.manifest == old.manifest
     &&& new.boot_id == old.boot_id
     &&& new.next_serial == old.next_serial
     &&& new.admissions == old.admissions
     &&& new.delegation_used == old.delegation_used
+    // The checked capacity: a cut at the ceiling is refused, so the increment
+    // below is exact and the new revision is never the reserved zero.
+    &&& old.cut_revision != u64::MAX
     &&& new.cut_revision == old.cut_revision + 1
+    &&& record_is_none(old.record)
     &&& same_effect_key_option(new.retained, old.retained)
     &&& match new.record {
         None => false,
@@ -1653,6 +1690,23 @@ spec fn revoke_started(new: &Core, old: &Core, ctx: &AuthCtx, ticket: Ticket) ->
             &&& same_domain(r.observer, ticket.observer)
             &&& same_domain(r.observer, ctx.domain)
             &&& same_instance(ticket.instance, new.instance)
+            // The call was authenticated: the observer's domain is one of the two
+            // fixture domains. `BeginRevoke` checks that before anything else.
+            &&& (same_domain(ctx.domain, old.manifest.root)
+                || same_domain(ctx.domain, old.manifest.service))
+            // The checked target still occupies its own slot in the old state,
+            // and the record's key is exactly the key of that placement: the
+            // record's own target is therefore a placed grant key, and the
+            // snapshot taken from it owns that key. The selector checks also
+            // fixed the record's object to that placement's object.
+            &&& match grant_at(old, target.domain.id, target.local) {
+                Some(tg) => {
+                    &&& same_domain(tg.holder, target.domain)
+                    &&& same_key(r.target, grant_key(old, tg))
+                    &&& same_object(ticket.object, tg.object)
+                },
+                None => false,
+            }
             &&& r.affected@ == lineage_snapshot(old, r.target)
             &&& new.slots@ == cut_table(old, r.affected@)
             // The one dependency is exactly the outstanding activity when the
@@ -2055,7 +2109,6 @@ spec fn retain_admissible(c: &Core, ctx: &AuthCtx, h: Handle, effect: Effect) ->
 }
 
 /// The authority, scope and counter checks one synthetic admission performed,
-/// plus its exact write frame:/// The authority, scope and counter checks one synthetic admission performed,
 /// plus its exact write frame: the table, serials and the ledger untouched, the
 /// admission counter advanced by exactly one, and a receipt naming exactly the
 /// grant and effect. `Use` and `Retain` share this frame; `Retain` adds the one
@@ -2201,45 +2254,53 @@ impl Core {
 
     /// Whether the grant named by `k` is the anchor itself or one of its exact
     /// descendants. The walk follows stored parent links and is bounded by the
-    /// table size; serials strictly decrease along a parent link, so every chain
-    /// is shorter than the table.
+    /// strictly decreasing serial: every link names an older grant, so the walk
+    /// from a key with serial `s` takes at most `s` steps. A link that does not
+    /// name an older grant stops the walk with "no", exactly as the contract's
+    /// guard does, so no honest chain is ever truncated and no broken one is
+    /// followed.
     fn descends_from(&self, anchor: GrantKey, k: GrantKey) -> (r: bool)
         ensures r == descendant_or_self(self, anchor, k)
     {
         let mut cur = k;
-        let mut fuel: usize = 0;
-        while fuel < TOTAL_SLOTS
+        loop
             invariant
-                fuel <= TOTAL_SLOTS,
-                reaches(self, anchor, k, TOTAL_SLOTS as nat)
-                    == reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat),
-            decreases TOTAL_SLOTS - fuel,
+                reach_serial(self, anchor, k, k.serial as nat)
+                    == reach_serial(self, anchor, cur, cur.serial as nat),
+            decreases cur.serial as nat,
         {
             if same_key_exec(cur, anchor) {
-                assert(reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat));
+                assert(reach_serial(self, anchor, cur, cur.serial as nat));
                 return true;
+            }
+            assert(!same_key(cur, anchor));
+            if cur.serial == 0 {
+                assert(!reach_serial(self, anchor, cur, 0));
+                return false;
             }
             match self.resolve_key(cur) {
                 Some(g) => match g.parent {
                     Some(p) => {
-                        assert(reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat)
-                            == reaches(self, anchor, p, (TOTAL_SLOTS - fuel - 1) as nat));
-                        fuel = fuel + 1;
-                        cur = p;
-                    }
+                        if p.serial < cur.serial {
+                            assert(reach_serial(self, anchor, cur, cur.serial as nat)
+                                == reach_serial(self, anchor, p, p.serial as nat));
+                            cur = p;
+                        } else {
+                            assert(!reach_serial(self, anchor, cur, cur.serial as nat));
+                            return false;
+                        }
+                    },
                     None => {
-                        assert(!reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat));
+                        assert(!reach_serial(self, anchor, cur, cur.serial as nat));
                         return false;
                     }
                 },
                 None => {
-                    assert(!reaches(self, anchor, cur, (TOTAL_SLOTS - fuel) as nat));
+                    assert(!reach_serial(self, anchor, cur, cur.serial as nat));
                     return false;
                 }
             }
         }
-        assert(!reaches(self, anchor, cur, 0));
-        false
     }
 
     /// One snapshot entry, resolved from the table at this index: the key of a
@@ -2525,7 +2586,7 @@ impl Core {
         ensures
             r.is_ok() == begin_revoke_admissible(old(self), ctx, revoker, target, disposition),
             match r {
-                Ok(ticket) => revoke_started(final(self), old(self), ctx, ticket),
+                Ok(ticket) => revoke_started(final(self), old(self), ctx, target, ticket),
                 Err(e) => unchanged(final(self), old(self))
                     && begin_revoke_error(old(self), ctx, revoker, target, disposition) == Some(e),
             }
@@ -2663,7 +2724,7 @@ impl Core {
             revision,
             observer: ctx.domain,
         };
-        assert(revoke_started(self, old(self), ctx, ticket));
+        assert(revoke_started(self, old(self), ctx, target, ticket));
         Ok(ticket)
     }
 
@@ -3435,6 +3496,22 @@ proof fn in_affected_same_key(r: RetirementRecord, k1: GrantKey, k2: GrantKey)
     }
 }
 
+/// A key that resolves to a live, unfenced grant is not in the affected set:
+/// every affected key resolves to a fenced one.
+proof fn live_key_not_affected(c: &Core, r: RetirementRecord, k: GrantKey, g: Grant)
+    requires
+        forall|j: int| 0 <= j < TOTAL_SLOTS ==> #[trigger] affected_wf(c, r, j),
+        key_resolve(c, k) == Some(g),
+        !g.fenced,
+    ensures !in_affected(r, k)
+{
+    if in_affected(r, k) {
+        affected_resolves(c, r, k);
+        assert(resolves_fenced(c, k));
+        assert(g.fenced);
+    }
+}
+
 /// Every key a record calls affected resolves, and to a fenced grant. So a key
 /// that does not resolve at all cannot be in the set.
 proof fn affected_resolves(c: &Core, r: RetirementRecord, k: GrantKey)
@@ -3458,17 +3535,19 @@ proof fn affected_resolves(c: &Core, r: RetirementRecord, k: GrantKey)
 
 /// Lineage traversal is unaffected by an install: every key on a chain that
 /// existed before still resolves to the same grant.
-proof fn reaches_unchanged(old: &Core, new: &Core, idx: int, anc: GrantKey, k: GrantKey, fuel: nat)
+proof fn reach_unchanged(old: &Core, new: &Core, idx: int, anc: GrantKey, k: GrantKey, fuel: nat)
     requires
         only_slot_changed(old.slots@, new.slots@, idx),
         same_instance(new.instance, old.instance),
         old.slots[idx] == SlotEntry::Empty,
-        reaches(old, anc, k, fuel),
-    ensures reaches(new, anc, k, fuel)
+        reach_serial(old, anc, k, fuel),
+    ensures reach_serial(new, anc, k, fuel)
     decreases fuel
 {
-    if fuel == 0 {
-    } else if same_key(k, anc) {
+    if same_key(k, anc) {
+        assert(reach_serial(new, anc, k, fuel));
+    } else if fuel == 0 {
+        assert(false);
     } else {
         match key_resolve(old, k) {
             Some(g) => {
@@ -3478,32 +3557,41 @@ proof fn reaches_unchanged(old: &Core, new: &Core, idx: int, anc: GrantKey, k: G
                 assert(key_resolve(new, k) == Some(g));
                 match g.parent {
                     Some(p) => {
-                        reaches_unchanged(old, new, idx, anc, p, (fuel - 1) as nat);
+                        if (p.serial as nat) < fuel {
+                            reach_unchanged(old, new, idx, anc, p, p.serial as nat);
+                            assert(reach_serial(new, anc, k, fuel));
+                        } else {
+                            assert(false);
+                        }
                     },
-                    None => {},
+                    None => { assert(false); }
                 }
             },
-            None => {},
+            None => { assert(false); }
         }
     }
 }
 
 /// Traversal only compares the ancestor key by `same_key`, so equal ancestors
 /// give equal traversal.
-proof fn reaches_anc_same_key(c: &Core, a1: GrantKey, a2: GrantKey, k: GrantKey, fuel: nat)
+proof fn reach_anc_same_key(c: &Core, a1: GrantKey, a2: GrantKey, k: GrantKey, fuel: nat)
     requires same_key(a1, a2)
-    ensures reaches(c, a1, k, fuel) == reaches(c, a2, k, fuel)
+    ensures reach_serial(c, a1, k, fuel) == reach_serial(c, a2, k, fuel)
     decreases fuel
 {
-    if fuel == 0 {
-    } else if same_key(k, a1) {
+    if same_key(k, a1) {
         assert(same_key(k, a2));
+    } else if fuel == 0 {
+        assert(!reach_serial(c, a1, k, 0));
+        assert(!reach_serial(c, a2, k, 0));
     } else {
         assert(!same_key(k, a2));
         match key_resolve(c, k) {
             Some(g) => match g.parent {
                 Some(p) => {
-                    reaches_anc_same_key(c, a1, a2, p, (fuel - 1) as nat);
+                    if (p.serial as nat) < fuel {
+                        reach_anc_same_key(c, a1, a2, p, p.serial as nat);
+                    }
                 },
                 None => {},
             },
@@ -3605,6 +3693,15 @@ proof fn install_ledger_record(old: &Core, new: &Core, idx: int, g: Grant)
                 in_affected_same_key(r_new, r_new.target, r_old.target);
                 assert(in_affected(r_new, r_new.target));
 
+                // The one retained activity's grant survives an install elsewhere.
+                match new.retained {
+                    None => {},
+                    Some(k) => {
+                        assert(retained_key_wf(old, k));
+                        retained_preserved(old, new, idx, k);
+                    },
+                }
+
                 // The fenced set is exactly the affected set.
                 assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] fenced_matches(new, r_new, i) by {
                     if i == idx {
@@ -3658,9 +3755,9 @@ proof fn install_ledger_record(old: &Core, new: &Core, idx: int, g: Grant)
                             resolve_unchanged(old, new, idx, k);
                             assert(resolves_fenced(new, k));
                             assert(descendant_or_self(old, r_old.target, k));
-                            reaches_anc_same_key(old, r_old.target, r_new.target, k, TOTAL_SLOTS as nat);
+                            reach_anc_same_key(old, r_old.target, r_new.target, k, k.serial as nat);
                             assert(descendant_or_self(old, r_new.target, k));
-                            reaches_unchanged(old, new, idx, r_new.target, k, TOTAL_SLOTS as nat);
+                            reach_unchanged(old, new, idx, r_new.target, k, k.serial as nat);
                             assert(descendant_or_self(new, r_new.target, k));
                         },
                     }
@@ -3930,18 +4027,36 @@ proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
     // The bootstrap root keeps its fixed slot: the install was elsewhere.
     assert(root_placed(new)) by {
         assert(base(old.manifest.root.id) == 0);
-        assert(grant_at(old, old.manifest.root.id, 0) == grant_at(new, old.manifest.root.id, 0)) by {
-            slot_grant_untouched(old, new, idx, 0);
-        }
+        // The install is not the root's own slot: the child hangs from a live
+        // parent, so some live grant is placed, so the root slot is occupied.
         assert(idx != 0) by {
             if idx == 0 {
                 assert(old.slots[0] == SlotEntry::Empty);
-                match grant_at(old, old.manifest.root.id, 0) {
-                    Some(_) => {},
-                    None => {},
+                match g.parent {
+                    None => { assert(false); },
+                    Some(p) => {
+                        match key_resolve(old, p) {
+                            None => { assert(false); },
+                            Some(pg) => {
+                                assert(!pg.fenced);
+                                resolved_grant_placed(old, p, pg);
+                                let j = base(pg.holder.id) + (pg.local as int);
+                                assert(slot_grant(old, j) == Some(pg));
+                                live_has_root(old, j, pg, pg.serial as nat);
+                                assert(grant_at(old, old.manifest.root.id, 0) == None) by {
+                                    assert((0 as int) < domain_capacity(old.manifest.root.id));
+                                    assert(old.slots[0] == SlotEntry::Empty);
+                                    assert(slot_grant(old, 0) == None);
+                                }
+                                assert(false);
+                            },
+                        }
+                    },
                 }
-                assert(false);
             }
+        }
+        assert(grant_at(old, old.manifest.root.id, 0) == grant_at(new, old.manifest.root.id, 0)) by {
+            slot_grant_untouched(old, new, idx, 0);
         }
     }
 
@@ -4068,6 +4183,2688 @@ proof fn exec_install_preserves_inv(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Helpers: what a cut, a clearing and a table-preserving step do to the table
+// ---------------------------------------------------------------------------
+
+/// Two grants are the same incarnation when every field but the fenced bit
+/// agrees. Fencing and clearing never change one.
+spec fn same_incarnation(a: Grant, b: Grant) -> bool {
+    &&& same_domain(a.holder, b.holder)
+    &&& a.local == b.local
+    &&& same_object(a.object, b.object)
+    &&& a.parent == b.parent
+    &&& a.rights == b.rights
+    &&& a.scope == b.scope
+    &&& a.serial == b.serial
+}
+
+/// A local index inside a domain's namespace is a table index.
+proof fn slot_index_bounds(d: DomainId, l: usize)
+    requires (l as int) < domain_capacity(d)
+    ensures 0 <= base(d) + (l as int) < TOTAL_SLOTS
+{
+    assert(ROOT_CAPACITY as int + SERVICE_CAPACITY as int == TOTAL_SLOTS);
+    if d.bits == DomainId::ROOT.bits {
+        assert(base(d) == 0);
+        assert(domain_capacity(d) == ROOT_CAPACITY as int);
+    } else {
+        assert(base(d) == ROOT_CAPACITY as int);
+        assert(domain_capacity(d) == SERVICE_CAPACITY as int);
+    }
+}
+
+/// `grant_at` is `slot_grant` at the holder's own index, bounds permitting.
+proof fn grant_at_slot_grant(c: &Core, d: DomainId, l: usize)
+    requires
+        (l as int) < domain_capacity(d),
+        0 <= base(d) + (l as int) < TOTAL_SLOTS,
+    ensures grant_at(c, d, l) == slot_grant(c, base(d) + (l as int))
+{
+}
+
+/// A cut rewrites one entry into the same grant, fenced exactly when the
+/// affected set names its key.
+proof fn cut_entry(old: &Core, new: &Core, affected: Seq<Option<GrantKey>>, i: int)
+    requires
+        new.slots@ == cut_table(old, affected),
+        0 <= i < TOTAL_SLOTS,
+    ensures
+        slot_is_reserved(new, i) == slot_is_reserved(old, i),
+        slot_empty(new, i) == slot_empty(old, i),
+        match slot_grant(old, i) {
+            None => slot_grant(new, i) == None,
+            Some(g) => match slot_grant(new, i) {
+                None => false,
+                Some(g2) => {
+                    &&& same_incarnation(g2, g)
+                    // A grant the snapshot owns is fenced; every other entry keeps
+                    // its exact grant, fence bit included.
+                    &&& g2.fenced == (g.fenced || match affected[i] {
+                        Some(k) => same_key(k, grant_key(old, g)),
+                        None => false,
+                    })
+                },
+            },
+        },
+{
+    assert(new.slots@[i] == cut_table(old, affected)[i]);
+    assert(cut_table(old, affected)[i] == fenced_entry(old, i, affected));
+    match old.slots[i] {
+        SlotEntry::Empty => {},
+        SlotEntry::Reserved => {},
+        SlotEntry::Grant(g) => {
+            assert(slot_grant(old, i) == Some(g));
+            match affected[i] {
+                Some(k) => {
+                    if same_key(k, grant_key(old, g)) {
+                        assert(new.slots@[i] == SlotEntry::Grant(fence(g)));
+                    } else {
+                        assert(new.slots@[i] == SlotEntry::Grant(g));
+                    }
+                },
+                None => {
+                    assert(new.slots@[i] == SlotEntry::Grant(g));
+                },
+            }
+        },
+    }
+}
+
+/// A completed finalization rewrites one entry: an affected grant is removed and
+/// every other entry keeps its exact contents.
+proof fn clear_entry_facts(old: &Core, new: &Core, affected: Seq<Option<GrantKey>>, i: int)
+    requires
+        new.slots@ == cleared_table(old, affected),
+        0 <= i < TOTAL_SLOTS,
+    ensures
+        slot_is_reserved(new, i) == slot_is_reserved(old, i),
+        match slot_grant(old, i) {
+            None => slot_grant(new, i) == None,
+            Some(g0) => match slot_grant(new, i) {
+                None => match affected[i] {
+                    Some(k) => same_key(k, grant_key(old, g0)),
+                    None => false,
+                },
+                Some(g) => {
+                    &&& g == g0
+                    &&& !(match affected[i] {
+                        Some(k) => same_key(k, grant_key(old, g0)),
+                        None => false,
+                    })
+                },
+            },
+        },
+{
+    assert(new.slots@[i] == cleared_table(old, affected)[i]);
+    assert(cleared_table(old, affected)[i] == cleared_entry(old, i, affected));
+    match old.slots[i] {
+        SlotEntry::Empty => {},
+        SlotEntry::Reserved => {},
+        SlotEntry::Grant(g) => {
+            assert(slot_grant(old, i) == Some(g));
+            match affected[i] {
+                Some(k) => {
+                    if same_key(k, grant_key(old, g)) {
+                        assert(new.slots@[i] == SlotEntry::Empty);
+                    } else {
+                        assert(new.slots@[i] == SlotEntry::Grant(g));
+                    }
+                },
+                None => {
+                    assert(new.slots@[i] == SlotEntry::Grant(g));
+                },
+            }
+        },
+    }
+}
+
+/// A key that resolved before a cut still resolves, to the same incarnation: the
+/// cut keeps every entry's incident (holder, local, serial, object, parent,
+/// rights, scope) and only writes the fenced bit.
+proof fn cut_resolve(old: &Core, new: &Core, affected: Seq<Option<GrantKey>>, k: GrantKey)
+    requires
+        new.slots@ == cut_table(old, affected),
+        same_instance(new.instance, old.instance),
+    ensures
+        match key_resolve(old, k) {
+            None => key_resolve(new, k) == None,
+            Some(g) => match key_resolve(new, k) {
+                None => false,
+                Some(g2) => same_incarnation(g2, g),
+            },
+        },
+{
+    if !same_instance(k.instance, old.instance) {
+        assert(!same_instance(k.instance, new.instance));
+    } else if !((k.local as int) < domain_capacity(k.domain.id)) {
+    } else {
+        let li = base(k.domain.id) + (k.local as int);
+        slot_index_bounds(k.domain.id, k.local);
+        assert(0 <= li && li < TOTAL_SLOTS);
+        grant_at_slot_grant(old, k.domain.id, k.local);
+        grant_at_slot_grant(new, k.domain.id, k.local);
+        cut_entry(old, new, affected, li);
+        match grant_at(old, k.domain.id, k.local) {
+            None => {
+                assert(slot_grant(old, li) == None);
+                assert(slot_grant(new, li) == None);
+                assert(key_resolve(old, k) == None);
+                assert(key_resolve(new, k) == None);
+            },
+            Some(g) => {
+                assert(slot_grant(old, li) == Some(g));
+                // The key also checks the serial and the resolved holder domain, so
+                // a grant at the right slot may still not be the one it names.
+                if g.serial == k.serial && same_domain(k.domain, g.holder) {
+                    assert(key_resolve(old, k) == Some(g));
+                    match slot_grant(new, li) {
+                        None => { assert(false); }
+                        Some(g2) => {
+                            assert(same_incarnation(g2, g));
+                            assert(key_resolve(new, k) == Some(g2));
+                        },
+                    }
+                } else {
+                    assert(key_resolve(old, k) == None) by {
+                        assert(slot_grant(old, li) == Some(g));
+                    }
+                    match slot_grant(new, li) {
+                        None => {},
+                        Some(g2) => {
+                            assert(same_incarnation(g2, g));
+                            assert(!(g2.serial == k.serial && same_domain(k.domain, g2.holder)));
+                            assert(key_resolve(new, k) == None);
+                        },
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// Resolution depends only on the instance and the table.
+proof fn resolve_cong(c1: &Core, c2: &Core, k: GrantKey)
+    requires
+        same_instance(c1.instance, c2.instance),
+        c1.slots@ == c2.slots@,
+    ensures key_resolve(c1, k) == key_resolve(c2, k)
+{
+    if same_instance(k.instance, c1.instance) {
+        assert(same_instance(k.instance, c2.instance));
+        assert(grant_at(c1, k.domain.id, k.local) == grant_at(c2, k.domain.id, k.local)) by {
+            if (k.local as int) < domain_capacity(k.domain.id) {
+                assert(c1.slots@[base(k.domain.id) + (k.local as int)]
+                    == c2.slots@[base(k.domain.id) + (k.local as int)]);
+                assert(c1.slots[base(k.domain.id) + (k.local as int)]
+                    == c2.slots[base(k.domain.id) + (k.local as int)]);
+            }
+        }
+    }
+}
+
+/// The lineage walk only tests keys by `same_key` and follows stored parent
+/// links, so equal keys give equal answers.
+proof fn reach_same_key(c: &Core, a1: GrantKey, a2: GrantKey, k1: GrantKey, k2: GrantKey, fuel: nat)
+    requires
+        same_key(a1, a2),
+        same_key(k1, k2),
+    ensures reach_serial(c, a1, k1, fuel) == reach_serial(c, a2, k2, fuel)
+    decreases fuel
+{
+    if same_key(k1, a1) {
+        assert(same_key(k2, a2));
+        assert(reach_serial(c, a1, k1, fuel));
+        assert(reach_serial(c, a2, k2, fuel));
+    } else if fuel == 0 {
+        assert(!same_key(k2, a2));
+        assert(!reach_serial(c, a1, k1, 0));
+        assert(!reach_serial(c, a2, k2, 0));
+    } else {
+        assert(!same_key(k2, a2));
+        resolve_same_key(c, k1, k2);
+        match key_resolve(c, k1) {
+            Some(g) => match g.parent {
+                Some(p) => {
+                    if (p.serial as nat) < fuel {
+                        reach_same_key(c, a1, a2, p, p, p.serial as nat);
+                    }
+                },
+                None => {},
+            },
+            None => {},
+        }
+    }
+}
+
+/// A cut changes no key's answer to the lineage question.
+proof fn reach_cut(
+    old: &Core,
+    new: &Core,
+    affected: Seq<Option<GrantKey>>,
+    a1: GrantKey,
+    a2: GrantKey,
+    k: GrantKey,
+    fuel: nat,
+)
+    requires
+        new.slots@ == cut_table(old, affected),
+        same_instance(new.instance, old.instance),
+        same_key(a1, a2),
+        reach_serial(old, a1, k, fuel),
+    ensures reach_serial(new, a2, k, fuel)
+    decreases fuel
+{
+    if same_key(k, a1) {
+        assert(same_key(k, a2));
+        assert(reach_serial(new, a2, k, fuel));
+    } else if fuel == 0 {
+        assert(false);
+    } else {
+        assert(!same_key(k, a2));
+        match key_resolve(old, k) {
+            Some(g) => {
+                cut_resolve(old, new, affected, k);
+                match g.parent {
+                    Some(p) => {
+                        if (p.serial as nat) < fuel {
+                            reach_cut(old, new, affected, a1, a2, p, p.serial as nat);
+                            match key_resolve(new, k) {
+                                Some(g2) => {
+                                    assert(g2.parent == g.parent);
+                                    assert(g2.serial == g.serial);
+                                    assert((p.serial as nat) < fuel);
+                                    assert(reach_serial(new, a2, k, fuel));
+                                },
+                                None => { assert(false); }
+                            }
+                        } else {
+                            assert(false);
+                        }
+                    },
+                    None => { assert(false); }
+                }
+            },
+            None => { assert(false); }
+        }
+    }
+}
+
+/// The lineage answer is an equality, not just an implication: a step that leaves
+/// the table and the instance alone decides every walk the same way.
+proof fn reach_slots_eq(c1: &Core, c2: &Core, anc: GrantKey, k: GrantKey, fuel: nat)
+    requires
+        same_instance(c1.instance, c2.instance),
+        c1.slots@ == c2.slots@,
+    ensures reach_serial(c1, anc, k, fuel) == reach_serial(c2, anc, k, fuel)
+    decreases fuel
+{
+    if same_key(k, anc) {
+        assert(reach_serial(c2, anc, k, fuel));
+    } else if fuel == 0 {
+        assert(!reach_serial(c2, anc, k, fuel));
+    } else {
+        resolve_cong(c1, c2, k);
+        match key_resolve(c1, k) {
+            Some(g) => match g.parent {
+                Some(p) => {
+                    assert(key_resolve(c2, k) == Some(g));
+                    if (p.serial as nat) < fuel {
+                        reach_slots_eq(c1, c2, anc, p, p.serial as nat);
+                    }
+                },
+                None => {
+                    assert(key_resolve(c2, k) == Some(g));
+                },
+            },
+            None => {
+                assert(key_resolve(c2, k) == None);
+            },
+        }
+    }
+}
+
+/// A step that leaves the table and the instance alone keeps every reachable
+/// answer reachable.
+proof fn reach_same_slots(c1: &Core, c2: &Core, anc: GrantKey, k: GrantKey, fuel: nat)
+    requires
+        same_instance(c1.instance, c2.instance),
+        c1.slots@ == c2.slots@,
+        reach_serial(c1, anc, k, fuel),
+    ensures reach_serial(c2, anc, k, fuel)
+    decreases fuel
+{
+    if same_key(k, anc) {
+        assert(reach_serial(c2, anc, k, fuel));
+    } else if fuel == 0 {
+        assert(false);
+    } else {
+        resolve_cong(c1, c2, k);
+        match key_resolve(c1, k) {
+            Some(g) => match g.parent {
+                Some(p) => {
+                    if (p.serial as nat) < fuel {
+                        reach_same_slots(c1, c2, anc, p, p.serial as nat);
+                        assert(reach_serial(c2, anc, k, fuel));
+                    } else {
+                        assert(false);
+                    }
+                },
+                None => { assert(false); },
+            },
+            None => { assert(false); },
+        }
+    }
+}
+
+/// Every key the record calls affected is in its target's lineage.
+proof fn affected_is_lineage(c: &Core, r: RetirementRecord, k: GrantKey)
+    requires
+        forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] affected_wf(c, r, i),
+        in_affected(r, k),
+    ensures descendant_or_self(c, r.target, k)
+{
+    let j = choose|j: int| 0 <= j < TOTAL_SLOTS && affected_has(r, j, k);
+    assert(affected_wf(c, r, j));
+    match r.affected[j] {
+        Some(k2) => {
+            assert(same_key(k2, k));
+            assert(descendant_or_self(c, r.target, k2));
+            assert(k2.serial == k.serial);
+            reach_same_key(c, r.target, r.target, k2, k, k2.serial as nat);
+            assert(descendant_or_self(c, r.target, k));
+        },
+        None => {},
+    }
+}
+
+/// A placed grant in the target's exact lineage is in the record's affected set.
+proof fn lineage_is_affected(c: &Core, r: RetirementRecord, g: Grant, i: int)
+    requires
+        r.affected@ == lineage_snapshot(c, r.target),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+        descendant_or_self(c, r.target, grant_key(c, g)),
+    ensures in_affected(r, grant_key(c, g))
+{
+    assert(lineage_snapshot(c, r.target)[i] == lineage_key(c, r.target, i));
+    assert(lineage_key(c, r.target, i) == Some(grant_key(c, g)));
+    assert(r.affected@[i] == Some(grant_key(c, g)));
+    assert(r.affected[i] == Some(grant_key(c, g)));
+    assert(affected_has(r, i, grant_key(c, g)));
+    assert(in_affected(r, grant_key(c, g)));
+}
+
+/// A placed child of a grant the record owns is itself owned: `live_wf` says a
+/// live grant has a live parent, and `fenced_matches` turns ownership into the
+/// fenced bit and back.
+proof fn affected_child_affected(
+    c: &Core,
+    r: RetirementRecord,
+    i: int,
+    j: int,
+    g: Grant,
+    pg: Grant,
+)
+    requires
+        0 <= i < TOTAL_SLOTS,
+        0 <= j < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+        slot_grant(c, j) == Some(pg),
+        match g.parent {
+            Some(p) => key_resolve(c, p) == Some(pg),
+            None => false,
+        },
+        forall|x: int| 0 <= x < TOTAL_SLOTS ==> #[trigger] fenced_matches(c, r, x),
+        forall|x: int| 0 <= x < TOTAL_SLOTS ==> #[trigger] live_at(c, x),
+        in_affected(r, grant_key(c, pg)),
+    ensures in_affected(r, grant_key(c, g))
+{
+    assert(fenced_matches(c, r, j));
+    assert(pg.fenced);
+    assert(fenced_matches(c, r, i));
+    if !in_affected(r, grant_key(c, g)) {
+        assert(!g.fenced);
+        assert(live_at(c, i));
+        match g.parent {
+            Some(p) => {
+                assert(key_resolve(c, p) == Some(pg));
+                assert(!pg.fenced);
+            },
+            None => {},
+        }
+        assert(false);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The retirement transitions preserve the invariant
+// ---------------------------------------------------------------------------
+
+/// A grant some key resolves to is placed at its holder's own table index.
+proof fn resolved_grant_placed(c: &Core, k: GrantKey, g: Grant)
+    requires
+        inv(c),
+        key_resolve(c, k) == Some(g),
+    ensures
+        slot_grant(c, base(g.holder.id) + (g.local as int)) == Some(g),
+        0 <= base(g.holder.id) + (g.local as int) < TOTAL_SLOTS,
+{
+    assert(same_instance(k.instance, c.instance));
+    assert(grant_at(c, k.domain.id, k.local) == Some(g));
+    assert((k.local as int) < domain_capacity(k.domain.id));
+    assert(same_domain(k.domain, g.holder));
+    assert(g.serial == k.serial);
+    assert(base(g.holder.id) == base(k.domain.id));
+    // A placed grant sits at the index its own holder and local name, so the slot
+    // the key named is the grant's own index.
+    let li = base(k.domain.id) + (k.local as int);
+    slot_index_bounds(k.domain.id, k.local);
+    grant_at_slot_grant(c, k.domain.id, k.local);
+    assert(slot_grant(c, li) == Some(g));
+    assert(placed_wf(c, li));
+    assert(base(g.holder.id) + (g.local as int) == li);
+    assert(base(g.holder.id) + (g.local as int) == base(g.holder.id) + (k.local as int));
+    slot_index_bounds(g.holder.id, g.local);
+}
+
+/// The affected set owns a placed grant's key exactly when the snapshot entry at
+/// that grant's own index names it: grant keys are unique in the table.
+proof fn affected_at_own_index(c: &Core, r: RetirementRecord, g: Grant, i: int)
+    requires
+        inv(c),
+        r.affected@ == lineage_snapshot(c, r.target),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+    ensures
+        in_affected(r, grant_key(c, g)) == (match r.affected[i] {
+            Some(k) => same_key(k, grant_key(c, g)),
+            None => false,
+        })
+{
+    let gk = grant_key(c, g);
+    if match r.affected[i] {
+        Some(k) => same_key(k, gk),
+        None => false,
+    } {
+        assert(affected_has(r, i, gk));
+        assert(in_affected(r, gk));
+    }
+    if in_affected(r, gk) {
+        let j = choose|j: int| 0 <= j < TOTAL_SLOTS && affected_has(r, j, gk);
+        assert(affected_has(r, j, gk));
+        assert(r.affected@[j] == lineage_snapshot(c, r.target)[j]);
+        assert(lineage_snapshot(c, r.target)[j] == lineage_key(c, r.target, j));
+        match r.affected[j] {
+            Some(kj) => {
+                assert(same_key(kj, gk));
+                match slot_grant(c, j) {
+                    Some(gj) => {
+                        assert(descendant_or_self(c, r.target, grant_key(c, gj)));
+                        assert(lineage_key(c, r.target, j) == Some(grant_key(c, gj)));
+                        assert(same_key(grant_key(c, gj), kj));
+                        assert(gj.serial == gk.serial);
+                        if j != i {
+                            assert(serials_distinct_at(c, i, j)) by {
+                                assert(serials_distinct(c));
+                            }
+                            assert(g.serial != gj.serial);
+                            assert(g.serial == gk.serial);
+                            assert(false);
+                        }
+                        assert(j == i);
+                    },
+                    None => { assert(false); },
+                }
+            },
+            None => { assert(false); },
+        }
+    }
+}
+
+/// A key that resolves names a placed grant: under the invariant the grant sits
+/// at the key's own index, so the key and that grant's exact key agree.
+proof fn resolved_key_is_exact(c: &Core, p: GrantKey, pg: Grant)
+    requires
+        inv(c),
+        key_resolve(c, p) == Some(pg),
+    ensures same_key(p, grant_key(c, pg))
+{
+    assert(same_instance(p.instance, c.instance));
+    assert(grant_at(c, p.domain.id, p.local) == Some(pg));
+    assert((p.local as int) < domain_capacity(p.domain.id));
+    assert(pg.serial == p.serial);
+    assert(same_domain(p.domain, pg.holder));
+    assert(base(pg.holder.id) == base(p.domain.id));
+    let li = base(p.domain.id) + (p.local as int);
+    slot_index_bounds(p.domain.id, p.local);
+    grant_at_slot_grant(c, p.domain.id, p.local);
+    assert(slot_grant(c, li) == Some(pg));
+    assert(placed_wf(c, li));
+    assert(base(pg.holder.id) + (pg.local as int) == li);
+    assert(base(pg.holder.id) + (pg.local as int) == base(p.domain.id) + (p.local as int));
+    assert(same_instance(p.instance, grant_key(c, pg).instance));
+    assert(same_domain(p.domain, grant_key(c, pg).domain));
+    assert(p.local == grant_key(c, pg).local);
+    assert(p.serial == grant_key(c, pg).serial);
+    assert(same_key(p, grant_key(c, pg)));
+}
+
+/// A live grant's ancestor chain ends at the bootstrap root: `live_wf` keeps every
+/// link of that chain live, `link_at` makes it strictly descend in serial, and a
+/// chain can only end at the parentless grant in the root's own slot. So while
+/// anything live is placed, the root slot is occupied.
+proof fn live_has_root(c: &Core, i: int, g: Grant, fuel: nat)
+    requires
+        inv(c),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+        !g.fenced,
+        (g.serial as nat) <= fuel,
+    ensures grant_at(c, c.manifest.root.id, 0) != None
+    decreases fuel
+{
+    assert(live_at(c, i));
+    assert(link_at(c, i));
+    match g.parent {
+        None => {
+            assert(i == base(c.manifest.root.id));
+            assert(base(c.manifest.root.id) == 0);
+            assert((0 as int) < domain_capacity(c.manifest.root.id));
+            assert(grant_at(c, c.manifest.root.id, 0) == slot_grant(c, i));
+            assert(grant_at(c, c.manifest.root.id, 0) == Some(g));
+        },
+        Some(p) => {
+            match key_resolve(c, p) {
+                None => { assert(false); },
+                Some(pg) => {
+                    assert(!pg.fenced);
+                    assert(p.serial < g.serial);
+                    assert(p.serial == pg.serial);
+                    resolved_grant_placed(c, p, pg);
+                    let j = base(pg.holder.id) + (pg.local as int);
+                    assert(slot_grant(c, j) == Some(pg));
+                    assert((pg.serial as nat) <= (p.serial as nat));
+                    assert((p.serial as nat) < (g.serial as nat));
+                    assert((p.serial as nat) < fuel);
+                    live_has_root(c, j, pg, p.serial as nat);
+                },
+            }
+        },
+    }
+}
+
+/// The exact key of a placed grant resolves to that grant.
+proof fn grant_key_resolves(c: &Core, i: int, g: Grant)
+    requires
+        inv(c),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+    ensures key_resolve(c, grant_key(c, g)) == Some(g)
+{
+    assert(placed_wf(c, i));
+    assert(base(g.holder.id) + (g.local as int) == i);
+    assert((g.local as int) < domain_capacity(g.holder.id));
+    assert(0 <= base(g.holder.id) + (g.local as int) < TOTAL_SLOTS);
+    grant_at_slot_grant(c, g.holder.id, g.local);
+    assert(grant_at(c, g.holder.id, g.local) == Some(g));
+    assert(same_instance(grant_key(c, g).instance, c.instance));
+    assert(grant_key(c, g).serial == g.serial);
+    assert(same_domain(grant_key(c, g).domain, g.holder));
+}
+
+/// A placed child of a grant the record owns is itself owned: the affected set is
+/// the exact lineage, and a live parent link is one descent step inside it.
+proof fn lineage_child_owned(
+    c: &Core,
+    r: RetirementRecord,
+    i: int,
+    j: int,
+    g: Grant,
+    pg: Grant,
+)
+    requires
+        inv(c),
+        r.affected@ == lineage_snapshot(c, r.target),
+        0 <= i < TOTAL_SLOTS,
+        0 <= j < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+        slot_grant(c, j) == Some(pg),
+        match g.parent {
+            Some(p) => key_resolve(c, p) == Some(pg),
+            None => false,
+        },
+        in_affected(r, grant_key(c, pg)),
+    ensures in_affected(r, grant_key(c, g))
+{
+    // The owned key names the slot it sits in, so it is a true lineage entry.
+    affected_at_own_index(c, r, pg, j);
+    assert(lineage_key(c, r.target, j) == Some(grant_key(c, pg)));
+    assert(descendant_or_self(c, r.target, grant_key(c, pg)));
+    // One more step down the same chain stays inside the lineage.
+    let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+    assert(g.parent == Some(p));
+    assert(key_resolve(c, p) == Some(pg));
+    resolved_key_is_exact(c, p, pg);
+    assert(same_key(p, grant_key(c, pg)));
+    assert(reach_serial(c, r.target, grant_key(c, pg), pg.serial as nat));
+    assert(p.serial == pg.serial);
+    reach_same_key(c, r.target, r.target, grant_key(c, pg), p, p.serial as nat);
+    assert(reach_serial(c, r.target, p, p.serial as nat));
+    assert(link_at(c, i));
+    assert(p.serial < g.serial);
+    assert(placed_wf(c, i));
+    assert(g.serial != 0);
+    grant_key_resolves(c, i, g);
+    assert(key_resolve(c, grant_key(c, g)) == Some(g));
+    assert(descendant_or_self(c, r.target, grant_key(c, g)));
+    lineage_is_affected(c, r, g, i);
+}
+
+/// The key a `Retain` records names exactly the grant it was admitted through,
+/// still resolving in the new state with a scope that admits the effect.
+proof fn retained_key_wf_at(
+    old: &Core,
+    new: &Core,
+    ctx: &AuthCtx,
+    h: Handle,
+    g: Grant,
+    effect: Effect,
+    receipt: UseReceipt,
+    k: EffectKey,
+)
+    requires
+        retention_recorded(new, old, ctx, h, effect, receipt),
+        grant_at(old, h.domain.id, h.local) == Some(g),
+        same_object(g.object, old.manifest.object),
+        same_instance(h.instance, new.instance),
+        new.retained == Some(k),
+    ensures retained_key_wf(new, k)
+{
+    // Bind the recorded key: `retention_recorded` states the recording for the
+    // key the slot actually holds, and the caller names that same key.
+    let kx = choose|kx: EffectKey| new.retained == Some(kx)
+        && same_key(kx.grant, receipt.grant)
+        && kx.kind == effect
+        && same_instance(kx.instance, new.instance)
+        && same_object(kx.object, new.manifest.object)
+        && kx.number == new.admissions;
+    assert(new.retained == Some(kx));
+    assert(kx == k);
+    assert(same_instance(k.instance, new.instance));
+    assert(same_object(k.object, new.manifest.object));
+    assert(k.number != 0);
+    assert(k.number <= new.admissions);
+    assert(new.slots@ == old.slots@);
+    assert(same_key(k.grant, receipt.grant));
+    assert(same_instance(receipt.grant.instance, h.instance));
+    assert(same_instance(k.grant.instance, new.instance));
+    assert(k.grant.local == h.local);
+    assert(k.grant.serial == h.serial);
+    assert(same_domain(k.grant.domain, h.domain));
+    assert(g.serial == h.serial);
+    assert(same_domain(h.domain, g.holder));
+    assert((h.local as int) < domain_capacity(h.domain.id));
+    slot_index_bounds(h.domain.id, h.local);
+    grant_at_slot_grant(old, h.domain.id, h.local);
+    grant_at_slot_grant(new, h.domain.id, h.local);
+    assert(slot_grant(old, base(h.domain.id) + (h.local as int)) == Some(g));
+    assert(slot_grant(new, base(h.domain.id) + (h.local as int)) == Some(g));
+    assert(grant_at(new, k.grant.domain.id, k.grant.local) == Some(g));
+    assert(key_resolve(new, k.grant) == Some(g));
+    assert(g.scope.allows(effect));
+    assert(k.kind == effect);
+}
+
+/// Recording one retained activity keeps the invariant: the table, the serials
+/// and the retirement record are untouched, and the one new key names a live,
+/// unfenced grant the record cannot own.
+proof fn retain_preserves_inv(
+    old: &Core,
+    new: &Core,
+    ctx: &AuthCtx,
+    h: Handle,
+    effect: Effect,
+    receipt: UseReceipt,
+)
+    requires
+        inv(old),
+        retention_recorded(new, old, ctx, h, effect, receipt),
+        effect_key_is_none(old.retained),
+        same_instance(h.instance, new.instance),
+    ensures inv(new)
+{
+    assert(admission_frame(new, old, ctx.domain, h, effect, receipt));
+    let g = choose|g: Grant| grant_at(old, h.domain.id, h.local) == Some(g);
+    assert(grant_at(old, h.domain.id, h.local) == Some(g));
+    assert(same_instance(new.instance, old.instance));
+    assert(new.manifest == old.manifest);
+    assert(new.boot_id == old.boot_id);
+    assert(new.slots@ == old.slots@);
+    assert(new.next_serial == old.next_serial);
+    assert(new.admissions == old.admissions + 1);
+    assert(new.cut_revision == old.cut_revision);
+    assert(same_record_option(new.record, old.record));
+    assert(new.boot_id == BOOT_ID);
+    assert(base(new.manifest.root.id) == 0);
+    assert(base(new.manifest.service.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.root.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.service.id) == SERVICE_CAPACITY as int);
+    assert(new.next_serial != 0);
+    assert(same_domain(h.domain, ctx.domain));
+    assert(!g.fenced);
+    assert(g.rights.may_use);
+    assert(g.scope.allows(effect));
+    assert(same_domain(g.holder, ctx.domain));
+    assert(same_domain(h.domain, g.holder));
+    assert((h.local as int) < domain_capacity(h.domain.id));
+    slot_index_bounds(h.domain.id, h.local);
+    assert(0 <= base(h.domain.id) + (h.local as int) < TOTAL_SLOTS);
+    grant_at_slot_grant(old, h.domain.id, h.local);
+    assert(slot_grant(old, base(h.domain.id) + (h.local as int)) == Some(g));
+    assert(placed_wf(old, base(h.domain.id) + (h.local as int)));
+    assert(same_object(g.object, old.manifest.object));
+    let k = choose|k: EffectKey| new.retained == Some(k);
+    assert(new.retained == Some(k));
+
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] placed_wf(new, i) by {
+        assert(placed_wf(old, i));
+        assert(new.slots@[i] == old.slots@[i]);
+        assert(new.slots[i] == old.slots[i]);
+        assert(slot_grant(new, i) == slot_grant(old, i));
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(new, i) by {
+        assert(reserved_wf(old, i));
+        assert(new.slots[i] == old.slots[i]);
+        assert(slot_is_reserved(new, i) == slot_is_reserved(old, i));
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(new, i) by {
+        assert(link_at(old, i));
+        assert(new.slots[i] == old.slots[i]);
+        assert(slot_grant(new, i) == slot_grant(old, i));
+        match slot_grant(old, i) {
+            None => {},
+            Some(gi) => match gi.parent {
+                None => {},
+                Some(p) => match key_resolve(old, p) {
+                    Some(pg) => {
+                        resolve_cong(old, new, p);
+                        assert(key_resolve(new, p) == Some(pg));
+                    },
+                    None => {},
+                },
+            },
+        }
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] live_at(new, i) by {
+        assert(live_at(old, i));
+        assert(new.slots[i] == old.slots[i]);
+        assert(slot_grant(new, i) == slot_grant(old, i));
+        match slot_grant(old, i) {
+            None => {},
+            Some(gi) => match gi.parent {
+                None => {},
+                Some(p) => match key_resolve(old, p) {
+                    Some(pg) => {
+                        resolve_cong(old, new, p);
+                        assert(key_resolve(new, p) == Some(pg));
+                    },
+                    None => {},
+                },
+            },
+        }
+    }
+    assert forall|i: int, j: int|
+        0 <= i < TOTAL_SLOTS && 0 <= j < TOTAL_SLOTS && i != j implies
+            #[trigger] serials_distinct_at(new, i, j) by {
+        assert(serials_distinct_at(old, i, j));
+        assert(new.slots[i] == old.slots[i]);
+        assert(new.slots[j] == old.slots[j]);
+        assert(slot_grant(new, i) == slot_grant(old, i));
+        assert(slot_grant(new, j) == slot_grant(old, j));
+    }
+    assert(root_placed(new)) by {
+        assert(root_placed(old));
+        assert(grant_at(new, new.manifest.root.id, 0)
+            == grant_at(old, old.manifest.root.id, 0));
+        match grant_at(old, old.manifest.root.id, 0) {
+            None => {},
+            Some(rg) => match rg.parent {
+                None => {},
+                Some(_) => { assert(false); },
+            },
+        }
+    }
+
+    match new.record {
+        None => {
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] unfenced_at(new, i) by {
+                assert(unfenced_at(old, i));
+                assert(slot_grant(new, i) == slot_grant(old, i));
+            }
+            retained_key_wf_at(old, new, ctx, h, g, effect, receipt, k);
+        },
+        Some(r_new) => {
+            let r_old = choose|r_old: RetirementRecord| old.record == Some(r_old);
+            assert(old.record == Some(r_old));
+            assert(same_dependency_option(r_new.dependency, r_old.dependency));
+            assert(r_new.affected@ == r_old.affected@);
+            assert(same_instance(r_new.instance, new.instance));
+            assert(same_object(r_new.object, new.manifest.object));
+            assert(r_new.revision != 0);
+            assert(r_new.revision <= new.cut_revision);
+            assert(same_domain(r_new.observer, new.manifest.root)
+                || same_domain(r_new.observer, new.manifest.service));
+            assert(same_key(r_new.target, r_old.target));
+            assert(in_affected(r_old, r_old.target));
+            in_affected_cong(r_old, r_new, r_old.target);
+            assert(in_affected(r_new, r_old.target));
+            in_affected_same_key(r_new, r_old.target, r_new.target);
+            assert(in_affected(r_new, r_new.target));
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] fenced_matches(new, r_new, i) by {
+                assert(fenced_matches(old, r_old, i));
+                assert(new.slots[i] == old.slots[i]);
+                assert(slot_grant(new, i) == slot_grant(old, i));
+                match slot_grant(old, i) {
+                    None => {},
+                    Some(gi) => {
+                        assert(grant_key(new, gi) == grant_key(old, gi));
+                        in_affected_cong(r_new, r_old, grant_key(old, gi));
+                    },
+                }
+            }
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] affected_wf(new, r_new, i) by {
+                match r_new.affected[i] {
+                    None => {},
+                    Some(kk) => {
+                        assert(affected_wf(old, r_old, i));
+                        assert(r_old.affected[i] == Some(kk));
+                        assert(resolves_fenced(old, kk));
+                        resolve_cong(old, new, kk);
+                        assert(resolves_fenced(new, kk));
+                        assert(descendant_or_self(old, r_old.target, kk));
+                        assert(same_key(r_new.target, r_old.target));
+                        assert(kk.serial as nat == kk.serial as nat);
+                        reach_same_key(old, r_old.target, r_new.target, kk, kk, kk.serial as nat);
+                        assert(descendant_or_self(old, r_new.target, kk));
+                        reach_same_slots(old, new, r_new.target, kk, kk.serial as nat);
+                        assert(descendant_or_self(new, r_new.target, kk));
+                    },
+                }
+            }
+            match r_new.dependency {
+                None => {
+                    retained_key_wf_at(old, new, ctx, h, g, effect, receipt, k);
+                    // The retained key names a live grant, so it cannot be one of
+                    // the cut's affected keys.
+                    assert(key_resolve(new, k.grant) == Some(g));
+                    assert(!g.fenced);
+                    live_key_not_affected(new, r_new, k.grant, g);
+                },
+                Some(d) => {
+                    match r_old.dependency {
+                        None => { assert(false); },
+                        Some(d_old) => {
+                            assert(same_effect_key(d.key, d_old.key));
+                            assert(d.satisfied == d_old.satisfied);
+                            if !d.satisfied {
+                                assert(dependency_wf(old, r_old));
+                                assert(false);
+                            }
+                            assert(same_instance(d.key.instance, new.instance));
+                            assert(same_object(d.key.object, new.manifest.object));
+                            assert(d.key.number != 0);
+                            assert(d.key.number <= new.admissions);
+                            resolve_cong(old, new, d_old.key.grant);
+                            resolve_same_key(new, d.key.grant, d_old.key.grant);
+                            assert(key_resolve(new, d.key.grant)
+                                == key_resolve(old, d_old.key.grant));
+                            assert(d.key.kind == d_old.key.kind);
+                            assert(match key_resolve(new, d.key.grant) {
+                                Some(g) => g.scope.allows(d.key.kind),
+                                None => false,
+                            }) by {
+                                match key_resolve(old, d_old.key.grant) {
+                                    Some(g_d) => {
+                                        assert(g_d.scope.allows(d_old.key.kind));
+                                        assert(g_d.scope.allows(d.key.kind));
+                                    },
+                                    None => {},
+                                }
+                            }
+                            // The new activity carries this admission's number, which
+                            // is strictly above the record's own: the two differ.
+                            assert(k.number == new.admissions);
+                            assert(d.key.number <= old.admissions);
+                            assert(k.number != d.key.number);
+                            assert(!same_effect_key(k, d.key));
+                            in_affected_cong(r_new, r_old, d.key.grant);
+                            in_affected_cong(r_new, r_old, k.grant);
+                            assert(in_affected(r_new, d.key.grant));
+                            // The retained key names a live grant, so it is
+                            // outside the cut's affected set.
+                            retained_key_wf_at(old, new, ctx, h, g, effect, receipt, k);
+                            assert(key_resolve(new, k.grant) == Some(g));
+                            assert(!g.fenced);
+                            live_key_not_affected(new, r_new, k.grant, g);
+                        },
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// A step that changes nothing keeps the invariant. `Poll` and the `Pending` exit
+/// of the private finalizer have exactly this frame.
+proof fn unchanged_preserves_inv(old: &Core, new: &Core)
+    requires
+        inv(old),
+        unchanged(new, old),
+    ensures inv(new)
+{
+    assert(same_instance(new.instance, old.instance));
+    assert(new.manifest == old.manifest);
+    assert(new.boot_id == old.boot_id);
+    assert(new.slots@ == old.slots@);
+    assert(new.next_serial == old.next_serial);
+    assert(new.admissions == old.admissions);
+    assert(new.delegation_used == old.delegation_used);
+    assert(new.cut_revision == old.cut_revision);
+    assert(same_effect_key_option(new.retained, old.retained));
+    assert(same_record_option(new.record, old.record));
+    assert(base(new.manifest.root.id) == 0);
+    assert(base(new.manifest.service.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.root.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.service.id) == SERVICE_CAPACITY as int);
+    assert(new.next_serial != 0);
+
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] placed_wf(new, i) by {
+        assert(placed_wf(old, i));
+        assert(slot_grant(new, i) == slot_grant(old, i));
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(new, i) by {
+        assert(reserved_wf(old, i));
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(new, i) by {
+        assert(link_at(old, i));
+        match slot_grant(old, i) {
+            None => {},
+            Some(gi) => match gi.parent {
+                None => {},
+                Some(p) => match key_resolve(old, p) {
+                    Some(pg) => {
+                        resolve_cong(old, new, p);
+                        assert(key_resolve(new, p) == Some(pg));
+                    },
+                    None => {},
+                },
+            },
+        }
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] live_at(new, i) by {
+        assert(live_at(old, i));
+        match slot_grant(old, i) {
+            None => {},
+            Some(gi) => match gi.parent {
+                None => {},
+                Some(p) => match key_resolve(old, p) {
+                    Some(pg) => {
+                        resolve_cong(old, new, p);
+                        assert(key_resolve(new, p) == Some(pg));
+                    },
+                    None => {},
+                },
+            },
+        }
+    }
+    assert forall|i: int, j: int|
+        0 <= i < TOTAL_SLOTS && 0 <= j < TOTAL_SLOTS && i != j implies
+            #[trigger] serials_distinct_at(new, i, j) by {
+        assert(serials_distinct_at(old, i, j));
+        assert(slot_grant(new, i) == slot_grant(old, i));
+        assert(slot_grant(new, j) == slot_grant(old, j));
+    }
+    assert(root_placed(new)) by {
+        assert(root_placed(old));
+        assert(grant_at(new, new.manifest.root.id, 0) == grant_at(old, old.manifest.root.id, 0));
+    }
+
+    match old.record {
+        None => {
+            assert(record_is_none(new.record));
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] unfenced_at(new, i) by {
+                assert(unfenced_at(old, i));
+                assert(slot_grant(new, i) == slot_grant(old, i));
+            }
+            match old.retained {
+                None => { assert(effect_key_is_none(new.retained)); },
+                Some(k) => {
+                    assert(retained_key_wf(old, k));
+                    let k2 = choose|k2: EffectKey| new.retained == Some(k2) && same_effect_key(k2, k);
+                    assert(new.retained == Some(k2));
+                    assert(retained_key_wf(new, k2)) by {
+                        assert(same_instance(k2.instance, new.instance));
+                        assert(same_object(k2.object, new.manifest.object));
+                        assert(k2.number != 0);
+                        assert(k2.number <= new.admissions);
+                        resolve_same_key(new, k2.grant, k.grant);
+                        resolve_cong(old, new, k.grant);
+                        assert(key_resolve(new, k2.grant) == key_resolve(old, k.grant));
+                    }
+                },
+            }
+        },
+        Some(r_old) => {
+            let r_new = choose|r: RetirementRecord|
+                new.record == Some(r) && same_record_option(new.record, old.record);
+            assert(new.record == Some(r_new));
+            assert(same_instance(r_new.instance, new.instance));
+            assert(same_object(r_new.object, new.manifest.object));
+            assert(r_new.revision != 0);
+            assert(r_new.revision <= new.cut_revision);
+            assert(same_domain(r_new.observer, new.manifest.root)
+                || same_domain(r_new.observer, new.manifest.service));
+            assert(r_new.affected@ == r_old.affected@);
+            assert(same_key(r_new.target, r_old.target));
+            assert(in_affected(r_old, r_old.target));
+            in_affected_cong(r_old, r_new, r_old.target);
+            in_affected_same_key(r_new, r_old.target, r_new.target);
+            assert(in_affected(r_new, r_new.target));
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] fenced_matches(new, r_new, i) by {
+                assert(fenced_matches(old, r_old, i));
+                match slot_grant(old, i) {
+                    None => {},
+                    Some(gi) => {
+                        assert(grant_key(new, gi) == grant_key(old, gi));
+                        in_affected_cong(r_old, r_new, grant_key(old, gi));
+                    },
+                }
+            }
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] affected_wf(new, r_new, i) by {
+                match r_old.affected[i] {
+                    None => {},
+                    Some(kk) => {
+                        assert(affected_wf(old, r_old, i));
+                        assert(resolves_fenced(old, kk));
+                        resolve_cong(old, new, kk);
+                        assert(resolves_fenced(new, kk));
+                        assert(descendant_or_self(old, r_old.target, kk));
+                        reach_same_key(old, r_old.target, r_new.target, kk, kk, kk.serial as nat);
+                        assert(descendant_or_self(old, r_new.target, kk));
+                        reach_same_slots(old, new, r_new.target, kk, kk.serial as nat);
+                        assert(descendant_or_self(new, r_new.target, kk));
+                    },
+                }
+            }
+            assert(dependency_wf(new, r_new)) by {
+                assert(dependency_wf(old, r_old));
+                assert(same_dependency_option(r_new.dependency, r_old.dependency));
+                match r_old.dependency {
+                    None => {
+                        assert(r_new.dependency == None);
+                        match old.retained {
+                            None => { assert(effect_key_is_none(new.retained)); },
+                            Some(k) => {
+                                assert(retained_key_wf(old, k));
+                                assert(!in_affected(r_old, k.grant));
+                                let k2 = choose|k2: EffectKey|
+                                    new.retained == Some(k2) && same_effect_key(k2, k);
+                                assert(new.retained == Some(k2));
+                                assert(retained_key_wf(new, k2)) by {
+                                    assert(same_instance(k2.instance, new.instance));
+                                    assert(same_object(k2.object, new.manifest.object));
+                                    assert(k2.number != 0);
+                                    assert(k2.number <= new.admissions);
+                                    resolve_same_key(new, k2.grant, k.grant);
+                                    resolve_cong(old, new, k.grant);
+                                    assert(key_resolve(new, k2.grant) == key_resolve(old, k.grant));
+                                }
+                                in_affected_same_key(r_new, k2.grant, k.grant);
+                                in_affected_cong(r_old, r_new, k.grant);
+                                assert(!in_affected(r_new, k2.grant));
+                            },
+                        }
+                    },
+                    Some(d_old) => {
+                        let d = choose|d: Dependency|
+                            r_new.dependency == Some(d) && same_effect_key(d.key, d_old.key)
+                                && d.satisfied == d_old.satisfied;
+                        assert(r_new.dependency == Some(d));
+                        assert(same_instance(d.key.instance, new.instance));
+                        assert(same_object(d.key.object, new.manifest.object));
+                        assert(d.key.number != 0);
+                        assert(d.key.number <= new.admissions);
+                        resolve_same_key(new, d.key.grant, d_old.key.grant);
+                        resolve_cong(old, new, d_old.key.grant);
+                        assert(match key_resolve(new, d.key.grant) {
+                            Some(g) => g.scope.allows(d.key.kind),
+                            None => false,
+                        });
+                        in_affected_cong(r_old, r_new, d_old.key.grant);
+                        in_affected_same_key(r_new, d.key.grant, d_old.key.grant);
+                        assert(in_affected(r_new, d.key.grant));
+                        // The slot and the copied obligation move together: an
+                        // unchanged frame keeps whichever of the two arms held.
+                        match new.retained {
+                            None => {},
+                            Some(kn) => {
+                                match old.retained {
+                                    None => { assert(false); },
+                                    Some(k_old) => {
+                                        assert(same_effect_key(kn, k_old));
+                                        if !d.satisfied {
+                                            assert(same_effect_key(k_old, d_old.key));
+                                            assert(same_effect_key(kn, d.key));
+                                        } else {
+                                            assert(!same_effect_key(k_old, d_old.key));
+                                            assert(!same_effect_key(kn, d.key));
+                                            assert(!in_affected(r_old, k_old.grant));
+                                            in_affected_cong(r_old, r_new, k_old.grant);
+                                            in_affected_same_key(r_new, kn.grant, k_old.grant);
+                                            assert(!in_affected(r_new, kn.grant));
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+                // The one retained activity's key survives an unchanged frame.
+                match new.retained {
+                    None => {},
+                    Some(kn) => {
+                        match old.retained {
+                            None => { assert(false); },
+                            Some(k_old) => {
+                                assert(same_effect_key(kn, k_old));
+                                assert(retained_key_wf(old, k_old));
+                                assert(same_instance(kn.instance, new.instance));
+                                assert(same_object(kn.object, new.manifest.object));
+                                assert(kn.number != 0);
+                                assert(kn.number <= new.admissions);
+                                resolve_same_key(new, kn.grant, k_old.grant);
+                                resolve_cong(old, new, k_old.grant);
+                                assert(key_resolve(new, k_old.grant)
+                                    == key_resolve(old, k_old.grant));
+                                assert(match key_resolve(new, kn.grant) {
+                                    Some(g) => g.scope.allows(kn.kind),
+                                    None => false,
+                                });
+                            },
+                        }
+                    },
+                }
+            }
+        },
+    }
+}
+
+/// The field-level content of `same_record_option` on two known records.
+proof fn same_record_parts(
+    a: Option<RetirementRecord>,
+    b: Option<RetirementRecord>,
+    ra: RetirementRecord,
+    rb: RetirementRecord,
+)
+    requires
+        same_record_option(a, b),
+        a == Some(ra),
+        b == Some(rb),
+    ensures
+        same_instance(ra.instance, rb.instance),
+        same_key(ra.target, rb.target),
+        same_object(ra.object, rb.object),
+        ra.revision == rb.revision,
+        same_domain(ra.observer, rb.observer),
+        ra.affected@ == rb.affected@,
+        same_dependency_option(ra.dependency, rb.dependency),
+{
+}
+
+/// The record's identity, target, object, revision, observer and affected set are
+/// the same on both sides of any `DeliverDone` step: only the one obligation may
+/// move.
+proof fn record_fields_after_done(
+    old: &Core,
+    new: &Core,
+    r_old: RetirementRecord,
+    r_new: RetirementRecord,
+    key: EffectKey,
+)
+    requires
+        activity_ended(new, old, key),
+        old.record == Some(r_old),
+        new.record == Some(r_new),
+    ensures
+        same_instance(r_new.instance, r_old.instance),
+        same_key(r_new.target, r_old.target),
+        same_object(r_new.object, r_old.object),
+        r_new.revision == r_old.revision,
+        same_domain(r_new.observer, r_old.observer),
+        r_new.affected@ == r_old.affected@,
+{
+    match r_old.dependency {
+        None => {
+            same_record_parts(old.record, new.record, r_old, r_new);
+        },
+        Some(d_old) => {
+            if same_effect_key(d_old.key, key) && !d_old.satisfied {
+                // The marking arm states the field equalities outright; it also
+                // states that the new obligation is the satisfied same key.
+                match r_new.dependency {
+                    None => { assert(false); },
+                    Some(nd) => {
+                        assert(same_effect_key(nd.key, d_old.key));
+                        assert(nd.satisfied);
+                    },
+                }
+            } else {
+                same_record_parts(old.record, new.record, r_old, r_new);
+            }
+        },
+    }
+}
+
+/// `DeliverDone` always names the single retained activity, so a record it leaves
+/// awaiting is a record whose obligation is already satisfied.
+proof fn done_key_satisfies(old: &Core, r: RetirementRecord, key: EffectKey)
+    requires
+        inv(old),
+        old.record == Some(r),
+        done_matches(old, key),
+    ensures
+        match r.dependency {
+            Some(d) => d.satisfied || same_effect_key(d.key, key),
+            None => true,
+        },
+{
+    assert(same_effect_key_option(old.retained, Some(key)));
+    match r.dependency {
+        None => {},
+        Some(d) => {
+            if !d.satisfied {
+                // An awaiting record owns the retained slot, and that slot is
+                // this delivery's own key.
+                assert(in_affected(r, d.key.grant));
+                match old.retained {
+                    None => { assert(false); },
+                    Some(k) => {
+                        assert(same_effect_key(k, d.key));
+                        assert(same_effect_key(k, key));
+                        assert(same_effect_key(d.key, key));
+                    },
+                }
+            }
+        },
+    }
+}
+
+/// The "record untouched" arm: the obligation is copied, so a record that was
+/// not awaiting keeps its whole dependency contract once the slot clears.
+proof fn done_dependency_kept(
+    old: &Core,
+    new: &Core,
+    r_old: RetirementRecord,
+    r_new: RetirementRecord,
+)
+    requires
+        inv(old),
+        old.record == Some(r_old),
+        new.record == Some(r_new),
+        !record_awaits(r_old),
+        same_dependency_option(r_new.dependency, r_old.dependency),
+        same_instance(new.instance, old.instance),
+        new.manifest == old.manifest,
+        new.slots@ == old.slots@,
+        new.admissions == old.admissions,
+        effect_key_is_none(new.retained),
+        r_new.affected@ == r_old.affected@,
+    ensures dependency_wf(new, r_new)
+{
+    assert(dependency_wf(old, r_old));
+    match r_old.dependency {
+        None => {
+            assert(r_new.dependency == None);
+        },
+        Some(d_old) => {
+            assert(d_old.satisfied);
+            match r_new.dependency {
+                None => { assert(false); },
+                Some(d) => {
+                    assert(same_effect_key(d.key, d_old.key));
+                    assert(d.satisfied);
+                    assert(same_instance(d.key.instance, new.instance));
+                    assert(same_object(d.key.object, new.manifest.object));
+                    assert(d.key.number != 0);
+                    assert(d.key.number <= new.admissions);
+                    resolve_same_key(new, d.key.grant, d_old.key.grant);
+                    resolve_cong(old, new, d_old.key.grant);
+                    assert(match key_resolve(new, d.key.grant) {
+                        Some(g) => g.scope.allows(d.key.kind),
+                        None => false,
+                    });
+                    in_affected_cong(r_old, r_new, d_old.key.grant);
+                    in_affected_same_key(r_new, d.key.grant, d_old.key.grant);
+                    assert(in_affected(r_new, d.key.grant));
+                },
+            }
+        },
+    }
+}
+
+/// The "obligation satisfied" arm: the same key moves to `Satisfied` and the
+/// retained slot clears, which is exactly what `dependency_wf` asks for.
+proof fn done_dependency_marked(
+    old: &Core,
+    new: &Core,
+    r_old: RetirementRecord,
+    r_new: RetirementRecord,
+    d_old: Dependency,
+    nd: Dependency,
+)
+    requires
+        inv(old),
+        old.record == Some(r_old),
+        new.record == Some(r_new),
+        r_old.dependency == Some(d_old),
+        r_new.dependency == Some(nd),
+        same_effect_key(nd.key, d_old.key),
+        nd.satisfied,
+        same_instance(new.instance, old.instance),
+        new.manifest == old.manifest,
+        new.slots@ == old.slots@,
+        new.admissions == old.admissions,
+        effect_key_is_none(new.retained),
+        r_new.affected@ == r_old.affected@,
+    ensures dependency_wf(new, r_new)
+{
+    assert(dependency_wf(old, r_old));
+    assert(same_instance(nd.key.instance, new.instance));
+    assert(same_object(nd.key.object, new.manifest.object));
+    assert(nd.key.number != 0);
+    assert(nd.key.number <= new.admissions);
+    resolve_same_key(new, nd.key.grant, d_old.key.grant);
+    resolve_cong(old, new, d_old.key.grant);
+    assert(match key_resolve(new, nd.key.grant) {
+        Some(g) => g.scope.allows(nd.key.kind),
+        None => false,
+    });
+    in_affected_cong(r_old, r_new, d_old.key.grant);
+    in_affected_same_key(r_new, nd.key.grant, d_old.key.grant);
+    assert(in_affected(r_new, nd.key.grant));
+}
+
+/// Ending the one retained activity keeps the invariant: it changes no slot and
+/// no counter, clears the retained key, and can only move the record's own
+/// obligation from `Awaiting` to `Satisfied` under the same key.
+proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
+    requires
+        inv(old),
+        done_matches(old, key),
+        activity_ended(new, old, key),
+    ensures inv(new)
+{
+    assert(same_instance(new.instance, old.instance));
+    assert(new.manifest == old.manifest);
+    assert(new.boot_id == old.boot_id);
+    assert(new.slots@ == old.slots@);
+    assert(new.next_serial == old.next_serial);
+    assert(new.admissions == old.admissions);
+    assert(new.delegation_used == old.delegation_used);
+    assert(new.cut_revision == old.cut_revision);
+    assert(effect_key_is_none(new.retained));
+    assert(base(new.manifest.root.id) == 0);
+    assert(base(new.manifest.service.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.root.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.service.id) == SERVICE_CAPACITY as int);
+    assert(new.next_serial != 0);
+
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] placed_wf(new, i) by {
+        assert(placed_wf(old, i));
+        assert(slot_grant(new, i) == slot_grant(old, i));
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(new, i) by {
+        assert(reserved_wf(old, i));
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(new, i) by {
+        assert(link_at(old, i));
+        match slot_grant(old, i) {
+            None => {},
+            Some(gi) => match gi.parent {
+                None => {},
+                Some(p) => match key_resolve(old, p) {
+                    Some(pg) => {
+                        resolve_cong(old, new, p);
+                        assert(key_resolve(new, p) == Some(pg));
+                    },
+                    None => {},
+                },
+            },
+        }
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] live_at(new, i) by {
+        assert(live_at(old, i));
+        match slot_grant(old, i) {
+            None => {},
+            Some(gi) => match gi.parent {
+                None => {},
+                Some(p) => match key_resolve(old, p) {
+                    Some(pg) => {
+                        resolve_cong(old, new, p);
+                        assert(key_resolve(new, p) == Some(pg));
+                    },
+                    None => {},
+                },
+            },
+        }
+    }
+    assert forall|i: int, j: int|
+        0 <= i < TOTAL_SLOTS && 0 <= j < TOTAL_SLOTS && i != j implies
+            #[trigger] serials_distinct_at(new, i, j) by {
+        assert(serials_distinct_at(old, i, j));
+        assert(slot_grant(new, i) == slot_grant(old, i));
+        assert(slot_grant(new, j) == slot_grant(old, j));
+    }
+    assert(root_placed(new)) by {
+        assert(root_placed(old));
+        assert(grant_at(new, new.manifest.root.id, 0) == grant_at(old, old.manifest.root.id, 0));
+    }
+
+    match old.record {
+        None => {
+            assert(record_is_none(new.record));
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] unfenced_at(new, i) by {
+                assert(unfenced_at(old, i));
+                assert(slot_grant(new, i) == slot_grant(old, i));
+            }
+        },
+        Some(r_old) => {
+            assert(record_is_some(new.record));
+            let r_new = choose|r: RetirementRecord| new.record == Some(r);
+            assert(new.record == Some(r_new));
+            record_fields_after_done(old, new, r_old, r_new, key);
+            assert(same_instance(r_new.instance, new.instance));
+            assert(same_object(r_new.object, new.manifest.object));
+            assert(r_new.revision != 0);
+            assert(r_new.revision <= new.cut_revision);
+            assert(same_domain(r_new.observer, new.manifest.root)
+                || same_domain(r_new.observer, new.manifest.service));
+            assert(r_new.affected@ == r_old.affected@);
+            assert(same_key(r_new.target, r_old.target));
+            assert(in_affected(r_old, r_old.target));
+            in_affected_cong(r_old, r_new, r_old.target);
+            in_affected_same_key(r_new, r_old.target, r_new.target);
+            assert(in_affected(r_new, r_new.target));
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] fenced_matches(new, r_new, i) by {
+                assert(fenced_matches(old, r_old, i));
+                match slot_grant(old, i) {
+                    None => {},
+                    Some(gi) => {
+                        assert(grant_key(new, gi) == grant_key(old, gi));
+                        in_affected_cong(r_old, r_new, grant_key(old, gi));
+                    },
+                }
+            }
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] affected_wf(new, r_new, i) by {
+                match r_old.affected[i] {
+                    None => {},
+                    Some(kk) => {
+                        assert(affected_wf(old, r_old, i));
+                        assert(resolves_fenced(old, kk));
+                        resolve_cong(old, new, kk);
+                        assert(resolves_fenced(new, kk));
+                        assert(descendant_or_self(old, r_old.target, kk));
+                        reach_same_key(old, r_old.target, r_new.target, kk, kk, kk.serial as nat);
+                        assert(descendant_or_self(old, r_new.target, kk));
+                        reach_same_slots(old, new, r_new.target, kk, kk.serial as nat);
+                        assert(descendant_or_self(new, r_new.target, kk));
+                    },
+                }
+            }
+            // Which arm of the frame fired decides how the obligation moves.
+            match r_old.dependency {
+                None => {
+                    same_record_parts(old.record, new.record, r_old, r_new);
+                    done_dependency_kept(old, new, r_old, r_new);
+                },
+                Some(d_old) => {
+                    if same_effect_key(d_old.key, key) && !d_old.satisfied {
+                        match r_new.dependency {
+                            None => { assert(false); },
+                            Some(nd) => {
+                                done_dependency_marked(old, new, r_old, r_new, d_old, nd);
+                            },
+                        }
+                    } else {
+                        assert(!record_awaits(r_old));
+                        same_record_parts(old.record, new.record, r_old, r_new);
+                        done_dependency_kept(old, new, r_old, r_new);
+                    }
+                },
+            }
+        },
+    }
+}
+
+/// While a cut is outstanding its affected set is the target's exact lineage
+/// snapshot: `BeginRevoke` writes the snapshot, and every later frame keeps the
+/// record's own affected set and cannot grow the table below a fenced target (an
+/// install needs an unfenced parent, and every lineage grant is fenced). So the
+/// entry at a grant's own index decides whether the cut owns that grant.
+spec fn cut_ledger(c: &Core) -> bool {
+    match c.record {
+        None => true,
+        Some(r) => r.affected@ == lineage_snapshot(c, r.target),
+    }
+}
+
+/// The part of a record a later frame must keep for `cut_ledger`: its target key
+/// and its own affected set. `DeliverDone` keeps both while flipping its one
+/// dependency flag, so this is weaker than `same_record_option`.
+spec fn same_record_cut(a: Option<RetirementRecord>, b: Option<RetirementRecord>) -> bool {
+    match a {
+        None => match b {
+            None => true,
+            Some(_) => false,
+        },
+        Some(x) => match b {
+            None => false,
+            Some(y) => same_key(x.target, y.target) && x.affected@ == y.affected@,
+        },
+    }
+}
+
+/// A frame that leaves the table and the record's own target and affected set
+/// unchanged keeps `cut_ledger`.
+proof fn cut_ledger_kept(old: &Core, new: &Core)
+    requires
+        cut_ledger(old),
+        same_instance(new.instance, old.instance),
+        new.slots@ == old.slots@,
+        same_record_cut(new.record, old.record),
+    ensures cut_ledger(new)
+{
+    match new.record {
+        None => {},
+        Some(r_new) => {
+            let r_old = choose|r: RetirementRecord| old.record == Some(r);
+            assert(old.record == Some(r_old));
+            assert(same_key(r_new.target, r_old.target));
+            assert(cut_ledger(old));
+            assert(r_old.affected@ == lineage_snapshot(old, r_old.target));
+            assert(r_new.affected@ == lineage_snapshot(old, r_old.target));
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies
+                lineage_key(new, r_new.target, i)
+                    == lineage_key(old, r_old.target, i) by {
+                match slot_grant(old, i) {
+                    None => {},
+                    Some(g) => {
+                        assert(slot_grant(new, i) == Some(g));
+                        assert(grant_key(new, g) == grant_key(old, g));
+                        reach_same_key(old, r_old.target, r_new.target, grant_key(old, g),
+                            grant_key(old, g), grant_key(old, g).serial as nat);
+                        reach_slots_eq(old, new, r_new.target, grant_key(old, g),
+                            grant_key(old, g).serial as nat);
+                        assert(reach_serial(new, r_new.target, grant_key(old, g),
+                            grant_key(old, g).serial as nat)
+                            == reach_serial(old, r_old.target, grant_key(old, g),
+                                grant_key(old, g).serial as nat));
+                        assert(descendant_or_self(new, r_new.target, grant_key(old, g))
+                            == descendant_or_self(old, r_old.target, grant_key(old, g)));
+                    },
+                }
+            }
+            assert(lineage_snapshot(new, r_new.target)
+                =~= lineage_snapshot(old, r_old.target));
+        },
+    }
+}
+
+/// A grant the completion leaves in place was not fenced: under `cut_ledger` a
+/// fenced grant's own key sits at its own index, so the clear removes it.
+proof fn clear_survivor_unfenced(
+    old: &Core,
+    new: &Core,
+    r_old: RetirementRecord,
+    i: int,
+    g0: Grant,
+)
+    requires
+        inv(old),
+        cut_ledger(old),
+        old.record == Some(r_old),
+        new.slots@ == cleared_table(old, r_old.affected@),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(old, i) == Some(g0),
+        slot_grant(new, i) == Some(g0),
+    ensures !g0.fenced
+{
+    affected_at_own_index(old, r_old, g0, i);
+    assert(!(match r_old.affected[i] {
+        Some(k) => same_key(k, grant_key(old, g0)),
+        None => false,
+    }));
+    assert(!in_affected(r_old, grant_key(old, g0)));
+    assert(fenced_matches(old, r_old, i));
+    assert(g0.fenced == in_affected(r_old, grant_key(old, g0)));
+}
+
+/// A key outside the record's affected set keeps its resolution across the
+/// completion: the grant it names sits at its own index, which the clear keeps.
+proof fn clear_resolve_kept(
+    old: &Core,
+    new: &Core,
+    r_old: RetirementRecord,
+    k: GrantKey,
+    g: Grant,
+)
+    requires
+        inv(old),
+        cut_ledger(old),
+        old.record == Some(r_old),
+        new.slots@ == cleared_table(old, r_old.affected@),
+        same_instance(new.instance, old.instance),
+        key_resolve(old, k) == Some(g),
+        !in_affected(r_old, k),
+    ensures key_resolve(new, k) == Some(g)
+{
+    resolved_key_is_exact(old, k, g);
+    assert(same_key(k, grant_key(old, g)));
+    resolved_grant_placed(old, k, g);
+    let gi = base(g.holder.id) + (g.local as int);
+    assert(slot_grant(old, gi) == Some(g));
+    affected_at_own_index(old, r_old, g, gi);
+    assert(!(match r_old.affected[gi] {
+        Some(kk) => same_key(kk, grant_key(old, g)),
+        None => false,
+    }));
+    clear_entry_facts(old, new, r_old.affected@, gi);
+    assert(slot_grant(new, gi) == Some(g));
+    assert(same_instance(k.instance, new.instance));
+    assert((k.local as int) < domain_capacity(k.domain.id));
+    assert(base(k.domain.id) == base(g.holder.id));
+    assert(base(k.domain.id) + (k.local as int) == gi);
+    slot_index_bounds(k.domain.id, k.local);
+    grant_at_slot_grant(new, k.domain.id, k.local);
+    assert(grant_at(new, k.domain.id, k.local) == Some(g));
+    assert(g.serial == k.serial);
+    assert(same_domain(k.domain, g.holder));
+    assert(key_resolve(new, k) == Some(g));
+}
+
+/// A surviving grant's parent survives too, resolving to the same grant: the
+/// survivor is unfenced, so `live_wf` makes its parent live, and a live grant is
+/// outside the cut.
+proof fn clear_parent_survives(
+    old: &Core,
+    new: &Core,
+    r_old: RetirementRecord,
+    i: int,
+    g0: Grant,
+    p: GrantKey,
+    pg: Grant,
+)
+    requires
+        inv(old),
+        cut_ledger(old),
+        old.record == Some(r_old),
+        new.slots@ == cleared_table(old, r_old.affected@),
+        same_instance(new.instance, old.instance),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(old, i) == Some(g0),
+        slot_grant(new, i) == Some(g0),
+        g0.parent == Some(p),
+        key_resolve(old, p) == Some(pg),
+    ensures
+        key_resolve(new, p) == Some(pg),
+        !pg.fenced,
+{
+    clear_survivor_unfenced(old, new, r_old, i, g0);
+    assert(!g0.fenced);
+    // A live grant keeps its whole ancestor chain live: the survivor is
+    // unfenced, so `live_wf` makes the grant its parent link names live too.
+    assert(live_at(old, i));
+    assert(!pg.fenced);
+    resolved_key_is_exact(old, p, pg);
+    assert(same_key(p, grant_key(old, pg)));
+    resolved_grant_placed(old, p, pg);
+    let pi = base(pg.holder.id) + (pg.local as int);
+    assert(slot_grant(old, pi) == Some(pg));
+    assert(fenced_matches(old, r_old, pi));
+    assert(pg.fenced == in_affected(r_old, grant_key(old, pg)));
+    assert(!in_affected(r_old, grant_key(old, pg)));
+    in_affected_same_key(r_old, p, grant_key(old, pg));
+    assert(!in_affected(r_old, p));
+    clear_resolve_kept(old, new, r_old, p, pg);
+}
+
+/// A completed finalization keeps the invariant: the record is consumed and
+/// exactly the fenced grants go, so every surviving entry keeps its grant, its
+/// parent link and its place, and the one retained activity's grant survives
+/// because the record could not own it.
+proof fn finalize_preserves_inv(
+    old: &Core,
+    new: &Core,
+    ticket: Ticket,
+    completion: Completion,
+)
+    requires
+        inv(old),
+        cut_ledger(old),
+        finalize_observed(new, old, ticket, completion),
+    ensures inv(new)
+{
+    assert(new.boot_id == BOOT_ID);
+    let r_old = choose|r: RetirementRecord| old.record == Some(r);
+    assert(old.record == Some(r_old));
+    assert(same_instance(new.instance, old.instance));
+    assert(new.manifest == old.manifest);
+    assert(new.next_serial == old.next_serial);
+    assert(new.admissions == old.admissions);
+    assert(new.delegation_used == old.delegation_used);
+    assert(new.cut_revision == old.cut_revision);
+    assert(same_effect_key_option(new.retained, old.retained));
+    assert(base(new.manifest.root.id) == 0);
+    assert(base(new.manifest.service.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.root.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.service.id) == SERVICE_CAPACITY as int);
+    assert(new.next_serial != 0);
+
+    if record_awaits(r_old) {
+        // Still awaiting: the observation changes nothing.
+        assert(unchanged(new, old));
+        unchanged_preserves_inv(old, new);
+    } else {
+        assert(record_is_none(new.record));
+        assert(new.slots@ == cleared_table(old, r_old.affected@));
+        assert(r_old.affected@ == lineage_snapshot(old, r_old.target));
+
+        assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] placed_wf(new, i) by {
+            assert(placed_wf(old, i));
+            clear_entry_facts(old, new, r_old.affected@, i);
+            match slot_grant(old, i) {
+                None => {},
+                Some(g0) => match slot_grant(new, i) {
+                    None => {},
+                    Some(g) => {
+                        assert(g == g0);
+                        assert(slot_grant(new, i) == Some(g0));
+                    },
+                },
+            }
+        }
+        assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(new, i) by {
+            assert(reserved_wf(old, i));
+            clear_entry_facts(old, new, r_old.affected@, i);
+            if slot_is_reserved(new, i) {
+                assert(slot_is_reserved(old, i));
+            }
+        }
+        assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(new, i) by {
+            assert(link_at(old, i));
+            clear_entry_facts(old, new, r_old.affected@, i);
+            match slot_grant(old, i) {
+                None => {},
+                Some(g0) => match slot_grant(new, i) {
+                    None => {},
+                    Some(g) => {
+                        assert(g == g0);
+                        assert(slot_grant(new, i) == Some(g0));
+                        match g0.parent {
+                            None => {},
+                            Some(p) => match key_resolve(old, p) {
+                                None => {},
+                                Some(pg) => {
+                                    clear_parent_survives(old, new, r_old, i, g0, p, pg);
+                                },
+                            },
+                        }
+                    },
+                },
+            }
+        }
+        assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] live_at(new, i) by {
+            assert(live_at(old, i));
+            clear_entry_facts(old, new, r_old.affected@, i);
+            match slot_grant(old, i) {
+                None => {},
+                Some(g0) => match slot_grant(new, i) {
+                    None => {},
+                    Some(g) => {
+                        assert(g == g0);
+                        assert(slot_grant(new, i) == Some(g0));
+                        if !g0.fenced {
+                            match g0.parent {
+                                None => {},
+                                Some(p) => match key_resolve(old, p) {
+                                    None => {},
+                                    Some(pg) => {
+                                        clear_parent_survives(old, new, r_old, i, g0, p, pg);
+                                    },
+                                },
+                            }
+                        }
+                    },
+                },
+            }
+        }
+        assert forall|i: int, j: int|
+            0 <= i < TOTAL_SLOTS && 0 <= j < TOTAL_SLOTS && i != j implies
+                #[trigger] serials_distinct_at(new, i, j) by {
+            assert(serials_distinct_at(old, i, j));
+            clear_entry_facts(old, new, r_old.affected@, i);
+            clear_entry_facts(old, new, r_old.affected@, j);
+            match slot_grant(old, i) {
+                None => {},
+                Some(g0) => match slot_grant(new, i) {
+                    None => {},
+                    Some(g) => {
+                        assert(g == g0);
+                        match slot_grant(old, j) {
+                            None => {},
+                            Some(h0) => match slot_grant(new, j) {
+                                None => {},
+                                Some(h) => {
+                                    assert(h == h0);
+                                    assert(g0.serial != h0.serial);
+                                },
+                            },
+                        }
+                    },
+                },
+            }
+        }
+        assert(root_placed(new)) by {
+            assert(root_placed(old));
+            assert(base(new.manifest.root.id) == 0);
+            assert(grant_at(new, new.manifest.root.id, 0)
+                == slot_grant(new, 0));
+            assert(grant_at(old, old.manifest.root.id, 0)
+                == slot_grant(old, 0));
+            clear_entry_facts(old, new, r_old.affected@, 0);
+            match slot_grant(old, 0) {
+                None => {},
+                Some(g0) => match slot_grant(new, 0) {
+                    None => {},
+                    Some(g) => {
+                        assert(g == g0);
+                    },
+                },
+            }
+        }
+
+        // With no record nothing is fenced and the one retained activity's grant
+        // survived the completion.
+        assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] unfenced_at(new, i) by {
+            clear_entry_facts(old, new, r_old.affected@, i);
+            match slot_grant(old, i) {
+                None => {},
+                Some(g0) => match slot_grant(new, i) {
+                    None => {},
+                    Some(g) => {
+                        assert(g == g0);
+                        assert(slot_grant(new, i) == Some(g0));
+                        clear_survivor_unfenced(old, new, r_old, i, g0);
+                    },
+                },
+            }
+        }
+        match new.retained {
+            None => {},
+            Some(kn) => {
+                match old.retained {
+                    None => { assert(false); },
+                    Some(k_old) => {
+                        assert(same_effect_key(kn, k_old));
+                        assert(retained_key_wf(old, k_old));
+                        // A satisfied record cannot own the retained key, so the
+                        // completion keeps that key's grant.
+                        assert(dependency_wf(old, r_old));
+                        assert(same_instance(kn.instance, new.instance));
+                        assert(same_object(kn.object, new.manifest.object));
+                        assert(kn.number != 0);
+                        assert(kn.number <= new.admissions);
+                        assert(kn.kind == k_old.kind);
+                        assert(!in_affected(r_old, k_old.grant));
+                        assert(same_key(kn.grant, k_old.grant));
+                        in_affected_same_key(r_old, kn.grant, k_old.grant);
+                        assert(!in_affected(r_old, k_old.grant));
+                        match key_resolve(old, k_old.grant) {
+                            None => { assert(false); },
+                            Some(gk) => {
+                                clear_resolve_kept(old, new, r_old, k_old.grant, gk);
+                                assert(key_resolve(new, k_old.grant) == Some(gk));
+                                resolve_same_key(new, kn.grant, k_old.grant);
+                                assert(key_resolve(new, kn.grant) == Some(gk));
+                                assert(gk.scope.allows(k_old.kind));
+                                assert(gk.scope.allows(kn.kind));
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The cut preserves the invariant
+// ---------------------------------------------------------------------------
+
+/// The part of `revoke_started` every cut obligation reads: the scalars, the one
+/// written record, and the exact snapshot/table pair. `BeginRevoke` commits only
+/// from a recordless state, so the cut is the sole ledger writer of the step.
+spec fn revoke_frame(new: &Core, old: &Core, r: RetirementRecord) -> bool {
+    &&& same_instance(new.instance, old.instance)
+    &&& new.manifest == old.manifest
+    &&& new.boot_id == old.boot_id
+    &&& new.next_serial == old.next_serial
+    &&& new.admissions == old.admissions
+    &&& new.delegation_used == old.delegation_used
+    &&& new.cut_revision == old.cut_revision + 1
+    &&& record_is_none(old.record)
+    &&& new.record == Some(r)
+    &&& r.affected@ == lineage_snapshot(old, r.target)
+    &&& new.slots@ == cut_table(old, r.affected@)
+}
+
+/// A key that resolves after a cut resolved before it, to the same incarnation:
+/// a cut only ever adds a fence bit, and no key names a fence.
+proof fn reach_cut_rev(
+    old: &Core,
+    new: &Core,
+    affected: Seq<Option<GrantKey>>,
+    a1: GrantKey,
+    a2: GrantKey,
+    k: GrantKey,
+    fuel: nat,
+)
+    requires
+        new.slots@ == cut_table(old, affected),
+        same_instance(new.instance, old.instance),
+        same_key(a1, a2),
+        reach_serial(new, a2, k, fuel),
+    ensures reach_serial(old, a1, k, fuel)
+    decreases fuel
+{
+    if same_key(k, a2) {
+        assert(same_key(k, a1));
+        assert(reach_serial(old, a1, k, fuel));
+    } else if fuel == 0 {
+        assert(false);
+    } else {
+        assert(!same_key(k, a1));
+        match key_resolve(new, k) {
+            Some(g2) => {
+                cut_resolve(old, new, affected, k);
+                match key_resolve(old, k) {
+                    Some(g) => {
+                        assert(same_incarnation(g2, g));
+                        assert(g2.parent == g.parent);
+                        match g.parent {
+                            Some(p) => {
+                                if (p.serial as nat) < fuel {
+                                    assert(g2.serial == g.serial);
+                                    assert((p.serial as nat) < fuel);
+                                    reach_cut_rev(old, new, affected, a1, a2, p, p.serial as nat);
+                                    assert(reach_serial(old, a1, k, fuel));
+                                } else {
+                                    assert(false);
+                                }
+                            },
+                            None => { assert(false); },
+                        }
+                    },
+                    None => { assert(false); },
+                }
+            },
+            None => { assert(false); },
+        }
+    }
+}
+
+/// A cut does not move any key into or out of the lineage: it keeps every entry's
+/// identity and the walk follows identity alone, so the snapshot the record holds
+/// is still the target's exact lineage in the cut state.
+proof fn snapshot_after_cut(old: &Core, new: &Core, r: RetirementRecord)
+    requires
+        same_instance(new.instance, old.instance),
+        new.slots@ == cut_table(old, r.affected@),
+        r.affected@ == lineage_snapshot(old, r.target),
+    ensures r.affected@ == lineage_snapshot(new, r.target)
+{
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies
+        lineage_key(new, r.target, i) == lineage_key(old, r.target, i) by {
+        match slot_grant(old, i) {
+            None => {
+                cut_entry(old, new, r.affected@, i);
+                assert(slot_grant(new, i) == None);
+            },
+            Some(g) => {
+                cut_entry(old, new, r.affected@, i);
+                match slot_grant(new, i) {
+                    None => { assert(false); },
+                    Some(g2) => {
+                        assert(same_incarnation(g2, g));
+                        assert(grant_key(new, g2) == grant_key(old, g));
+                        if descendant_or_self(old, r.target, grant_key(old, g)) {
+                            // The same walk happens in the cut table.
+                            reach_cut(old, new, r.affected@, r.target, r.target,
+                                grant_key(old, g), grant_key(old, g).serial as nat);
+                            assert(descendant_or_self(new, r.target, grant_key(new, g2)));
+                            assert(lineage_key(new, r.target, i) == Some(grant_key(new, g2)));
+                        } else {
+                            // And a walk that only the cut table allowed would have
+                            // appeared in the old table too.
+                            if descendant_or_self(new, r.target, grant_key(new, g2)) {
+                                reach_cut_rev(old, new, r.affected@, r.target, r.target,
+                                    grant_key(old, g), grant_key(old, g).serial as nat);
+                                assert(descendant_or_self(old, r.target, grant_key(old, g)));
+                                assert(false);
+                            }
+                            assert(!descendant_or_self(new, r.target, grant_key(new, g2)));
+                            assert(lineage_key(new, r.target, i) == None);
+                        }
+                    },
+                }
+            },
+        }
+    }
+    assert(lineage_snapshot(new, r.target) =~= lineage_snapshot(old, r.target));
+}
+
+/// The cut keeps every entry placed, with the same identity and serial bound.
+proof fn revoke_placed(old: &Core, new: &Core, r: RetirementRecord)
+    requires
+        inv(old),
+        revoke_frame(new, old, r),
+    ensures forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] placed_wf(new, i)
+{
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] placed_wf(new, i) by {
+        assert(placed_wf(old, i));
+        cut_entry(old, new, r.affected@, i);
+        match slot_grant(old, i) {
+            None => { assert(slot_grant(new, i) == None); },
+            Some(g) => match slot_grant(new, i) {
+                None => { assert(false); },
+                Some(g2) => {
+                    assert(same_incarnation(g2, g));
+                },
+            },
+        }
+    }
+}
+
+/// The cut never turns a grant entry into the reservation, or the reverse.
+proof fn revoke_reserved(old: &Core, new: &Core, r: RetirementRecord)
+    requires
+        inv(old),
+        revoke_frame(new, old, r),
+    ensures forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] reserved_wf(new, i)
+{
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(new, i) by {
+        assert(reserved_wf(old, i));
+        cut_entry(old, new, r.affected@, i);
+        if slot_is_reserved(new, i) {
+            assert(slot_is_reserved(old, i));
+            assert(i == base(old.manifest.service.id) + SERVICE_RESERVED_LOCAL);
+            assert(base(new.manifest.service.id) == base(old.manifest.service.id));
+        }
+    }
+}
+
+/// Every surviving parent link still names the same grant: the cut keeps each
+/// entry's incident, so a link resolves exactly as it did.
+proof fn revoke_link(old: &Core, new: &Core, r: RetirementRecord)
+    requires
+        inv(old),
+        revoke_frame(new, old, r),
+    ensures link_wf(new)
+{
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(new, i) by {
+        assert(link_at(old, i));
+        cut_entry(old, new, r.affected@, i);
+        match slot_grant(old, i) {
+            None => {},
+            Some(g) => match slot_grant(new, i) {
+                None => { assert(false); },
+                Some(g2) => {
+                    assert(same_incarnation(g2, g));
+                    assert(g2.parent == g.parent);
+                    match g2.parent {
+                        None => {
+                            assert(i == base(new.manifest.root.id));
+                            assert(same_domain(g2.holder, new.manifest.root));
+                            assert(g2.serial == FIRST_ROOT_SERIAL);
+                            assert(g2.rights.same(new.manifest.root_rights));
+                            assert(g2.scope.same(new.manifest.root_scope));
+                        },
+                        Some(p) => {
+                            assert(p.serial < g2.serial);
+                            match key_resolve(old, p) {
+                                None => { assert(false); },
+                                Some(pg) => {
+                                    cut_resolve(old, new, r.affected@, p);
+                                    match key_resolve(new, p) {
+                                        None => { assert(false); },
+                                        Some(pg2) => {
+                                            assert(same_incarnation(pg2, pg));
+                                            assert(same_object(pg2.object, g2.object));
+                                            assert(g2.rights.subset_of(pg2.rights));
+                                            assert(g2.scope.subset_of(pg2.scope));
+                                        },
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+            },
+        }
+    }
+}
+
+/// A surviving unfenced grant keeps its whole ancestor chain unfenced: the record
+/// owns the target's exact lineage, so a grant whose parent the cut owns is
+/// itself owned and would have been fenced.
+proof fn revoke_live(old: &Core, new: &Core, r: RetirementRecord)
+    requires
+        inv(old),
+        revoke_frame(new, old, r),
+    ensures live_wf(new)
+{
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] live_at(new, i) by {
+        assert(live_at(old, i));
+        assert(unfenced_at(old, i));
+        cut_entry(old, new, r.affected@, i);
+        match slot_grant(old, i) {
+            None => {},
+            Some(g) => match slot_grant(new, i) {
+                None => { assert(false); },
+                Some(g2) => {
+                    assert(same_incarnation(g2, g));
+                    if !g2.fenced {
+                        assert(!g.fenced);
+                        assert(g2.fenced == (g.fenced || match r.affected[i] {
+                            Some(k) => same_key(k, grant_key(old, g)),
+                            None => false,
+                        }));
+                        match g.parent {
+                            None => {
+                                assert(live_at(new, i));
+                            },
+                            Some(p) => {
+                                match key_resolve(old, p) {
+                                    None => { assert(false); },
+                                    Some(pg) => {
+                                        assert(!pg.fenced);
+                                        resolved_grant_placed(old, p, pg);
+                                        let pj = base(pg.holder.id) + (pg.local as int);
+                                        assert(slot_grant(old, pj) == Some(pg));
+                                        if in_affected(r, grant_key(old, pg)) {
+                                            lineage_child_owned(old, r, i, pj, g, pg);
+                                            affected_at_own_index(old, r, g, i);
+                                            assert(false);
+                                        }
+                                        assert(!in_affected(r, grant_key(old, pg)));
+                                        affected_at_own_index(old, r, pg, pj);
+                                        cut_entry(old, new, r.affected@, pj);
+                                        match slot_grant(new, pj) {
+                                            None => { assert(false); },
+                                            Some(pg2) => {
+                                                assert(same_incarnation(pg2, pg));
+                                                assert(!pg2.fenced);
+                                                cut_resolve(old, new, r.affected@, p);
+                                                match key_resolve(new, p) {
+                                                    None => { assert(false); },
+                                                    Some(pg3) => {
+                                                        assert(same_incarnation(pg3, pg));
+                                                        assert(!pg3.fenced);
+                                                        assert(live_at(new, i));
+                                                    },
+                                                }
+                                            },
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    }
+                },
+            },
+        }
+    }
+}
+
+/// The cut keeps every grant's serial, so distinctness is untouched.
+proof fn revoke_serials(old: &Core, new: &Core, r: RetirementRecord)
+    requires
+        inv(old),
+        revoke_frame(new, old, r),
+    ensures serials_distinct(new)
+{
+    assert forall|i: int, j: int|
+        0 <= i < TOTAL_SLOTS && 0 <= j < TOTAL_SLOTS && i != j implies
+            #[trigger] serials_distinct_at(new, i, j) by {
+        assert(serials_distinct_at(old, i, j));
+        cut_entry(old, new, r.affected@, i);
+        cut_entry(old, new, r.affected@, j);
+        match slot_grant(old, i) {
+            None => {},
+            Some(a) => match slot_grant(new, i) {
+                None => {},
+                Some(a2) => match slot_grant(old, j) {
+                    None => {},
+                    Some(b) => match slot_grant(new, j) {
+                        None => {},
+                        Some(b2) => {
+                            assert(same_incarnation(a2, a));
+                            assert(same_incarnation(b2, b));
+                        },
+                    },
+                },
+            },
+        }
+    }
+}
+
+/// The bootstrap root's fixed slot keeps the same incarnation, so the cut either
+/// fences it (a whole-root cut) or leaves it exactly as `root_placed` described.
+proof fn revoke_root(old: &Core, new: &Core, r: RetirementRecord)
+    requires
+        inv(old),
+        revoke_frame(new, old, r),
+    ensures root_placed(new)
+{
+    assert(root_placed(old));
+    assert(base(new.manifest.root.id) == 0);
+    assert(grant_at(new, new.manifest.root.id, 0) == slot_grant(new, 0));
+    assert(grant_at(old, old.manifest.root.id, 0) == slot_grant(old, 0));
+    cut_entry(old, new, r.affected@, 0);
+    match slot_grant(old, 0) {
+        None => {
+            assert(slot_grant(new, 0) == None);
+        },
+        Some(g0) => match slot_grant(new, 0) {
+            None => {},
+            Some(g2) => {
+                assert(same_incarnation(g2, g0));
+                assert(g2.parent == None);
+                assert(same_domain(g2.holder, new.manifest.root));
+                assert(g2.local == 0);
+                assert(g2.serial == FIRST_ROOT_SERIAL);
+                assert(g2.rights.same(new.manifest.root_rights));
+                assert(g2.scope.same(new.manifest.root_scope));
+            },
+        },
+    }
+}
+
+/// A placed strict child of the record's target is inside the cut's snapshot: its
+/// parent resolves to the target, so one link from the target reaches it.
+proof fn snapshot_has_placed_child(c: &Core, r: RetirementRecord, i: int, j: int, g: Grant, pg: Grant)
+    requires
+        inv(c),
+        r.affected@ == lineage_snapshot(c, r.target),
+        0 <= i < TOTAL_SLOTS,
+        0 <= j < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+        slot_grant(c, j) == Some(pg),
+        match g.parent {
+            Some(p) => key_resolve(c, p) == Some(pg),
+            None => false,
+        },
+        same_key(r.target, grant_key(c, pg)),
+    ensures snapshot_has(r.affected@, grant_key(c, g))
+{
+    assert(link_at(c, i));
+    let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+    assert(g.parent == Some(p));
+    assert(key_resolve(c, p) == Some(pg));
+    resolved_key_is_exact(c, p, pg);
+    assert(same_key(p, grant_key(c, pg)));
+    assert(same_key(p, r.target));
+    assert(p.serial < g.serial);
+    grant_key_resolves(c, i, g);
+    assert(placed_wf(c, i));
+    assert(g.serial != 0);
+    assert((p.serial as nat) < (grant_key(c, g).serial as nat));
+    assert(reach_serial(c, r.target, p, p.serial as nat));
+    assert(reach_serial(c, r.target, grant_key(c, g), grant_key(c, g).serial as nat));
+    assert(descendant_or_self(c, r.target, grant_key(c, g)));
+    lineage_is_affected(c, r, g, i);
+    assert(snapshot_at(r.affected@, i, grant_key(c, g)));
+    assert(snapshot_has(r.affected@, grant_key(c, g)));
+}
+
+/// The cut's ledger: the one record it writes is the target's exact lineage, the
+/// fenced set is that snapshot, and the one dependency is the outstanding
+/// activity exactly when the snapshot owns it.
+proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ticket: Ticket)
+    requires
+        inv(old),
+        revoke_started(new, old, ctx, target, ticket),
+    ensures
+        ledger_wf(new),
+        cut_ledger(new),
+{
+    let r = choose|r: RetirementRecord| new.record == Some(r);
+    assert(new.record == Some(r));
+    assert(same_instance(r.instance, new.instance));
+    assert(same_key(r.target, ticket.target));
+    assert(same_object(r.object, ticket.object));
+    assert(r.revision == new.cut_revision);
+    assert(same_domain(r.observer, ctx.domain));
+    assert(r.affected@ == lineage_snapshot(old, r.target));
+    assert(new.slots@ == cut_table(old, r.affected@));
+
+    let tg = choose|tg: Grant| grant_at(old, target.domain.id, target.local) == Some(tg);
+    assert(grant_at(old, target.domain.id, target.local) == Some(tg));
+    assert(same_domain(tg.holder, target.domain));
+    assert(same_key(r.target, grant_key(old, tg)));
+    assert(same_object(ticket.object, tg.object));
+
+    // The checked target occupies its own slot, so the record's own key is the
+    // key of a placed grant and the snapshot taken from it owns that key.
+    assert((target.local as int) < domain_capacity(target.domain.id));
+    slot_index_bounds(target.domain.id, target.local);
+    grant_at_slot_grant(old, target.domain.id, target.local);
+    let li = base(target.domain.id) + (target.local as int);
+    assert(slot_grant(old, li) == Some(tg));
+    assert(placed_wf(old, li));
+    assert(same_object(tg.object, old.manifest.object));
+    assert(lineage_snapshot(old, r.target)[li] == lineage_key(old, r.target, li));
+    assert(descendant_or_self(old, r.target, grant_key(old, tg)));
+    assert(lineage_key(old, r.target, li) == Some(grant_key(old, tg)));
+    assert(grant_key(old, tg) == r.target);
+    assert(r.affected@[li] == Some(r.target));
+    assert(affected_has(r, li, r.target));
+    assert(in_affected(r, r.target));
+
+    // The record's identity.
+    assert(same_object(r.object, new.manifest.object));
+    assert(r.revision != 0);
+    assert(r.revision <= new.cut_revision);
+    assert(same_domain(r.observer, new.manifest.root)
+        || same_domain(r.observer, new.manifest.service));
+
+    // The fenced set is exactly the snapshot: no grant in the recordless old state
+    // is fenced, so the cut decides each entry by the snapshot alone.
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] fenced_matches(new, r, i) by {
+        assert(unfenced_at(old, i));
+        cut_entry(old, new, r.affected@, i);
+        match slot_grant(old, i) {
+            None => { assert(slot_grant(new, i) == None); },
+            Some(g) => match slot_grant(new, i) {
+                None => { assert(false); },
+                Some(g2) => {
+                    assert(same_incarnation(g2, g));
+                    assert(!g.fenced);
+                    assert(grant_key(new, g2) == grant_key(old, g));
+                    affected_at_own_index(old, r, g, i);
+                    assert(in_affected(r, grant_key(new, g2))
+                        == in_affected(r, grant_key(old, g)));
+                },
+            },
+        }
+    }
+
+    // Every key the snapshot names resolves to a fenced grant inside the lineage.
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] affected_wf(new, r, i) by {
+        match r.affected[i] {
+            None => {},
+            Some(k) => {
+                match slot_grant(old, i) {
+                    None => { assert(false); },
+                    Some(g) => {
+                        assert(grant_key(old, g) == k);
+                        assert(descendant_or_self(old, r.target, k));
+                        grant_key_resolves(old, i, g);
+                        assert(key_resolve(old, k) == Some(g));
+                        cut_entry(old, new, r.affected@, i);
+                        match slot_grant(new, i) {
+                            None => { assert(false); },
+                            Some(g2) => {
+                                assert(same_incarnation(g2, g));
+                                assert(match r.affected[i] {
+                                    Some(k2) => same_key(k2, grant_key(old, g)),
+                                    None => false,
+                                });
+                                assert(g2.fenced);
+                                cut_resolve(old, new, r.affected@, k);
+                                assert(key_resolve(new, k) == Some(g2));
+                                reach_cut(old, new, r.affected@, r.target, r.target, k,
+                                    k.serial as nat);
+                                assert(descendant_or_self(new, r.target, k));
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    // The retained activity keeps its shape across the cut.
+    match new.retained {
+        None => {},
+        Some(k) => {
+            match old.retained {
+                None => { assert(false); },
+                Some(k0) => {
+                    assert(same_effect_key(k, k0));
+                    assert(retained_key_wf(old, k0));
+                    assert(same_instance(k.instance, new.instance));
+                    assert(same_object(k.object, new.manifest.object));
+                    assert(k.number != 0);
+                    assert(k.number <= new.admissions);
+                    assert(same_key(k.grant, k0.grant));
+                    match key_resolve(old, k0.grant) {
+                        None => { assert(false); },
+                        Some(gk) => {
+                            assert(gk.scope.allows(k0.kind));
+                            cut_resolve(old, new, r.affected@, k0.grant);
+                            match key_resolve(new, k0.grant) {
+                                None => { assert(false); },
+                                Some(gk2) => {
+                                    assert(same_incarnation(gk2, gk));
+                                    resolve_same_key(new, k.grant, k0.grant);
+                                    assert(key_resolve(new, k.grant) == Some(gk2));
+                                    assert(gk2.scope.allows(k0.kind));
+                                    assert(gk2.scope.allows(k.kind));
+                                    assert(retained_key_wf(new, k));
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+
+    // The one dependency is exactly the outstanding activity when the cut owns it.
+    match old.retained {
+        None => {
+            assert(r.dependency == None);
+        },
+        Some(k0) => {
+            match r.dependency {
+                None => {
+                    if in_affected(r, k0.grant) {
+                        let j = choose|j: int| 0 <= j < TOTAL_SLOTS && affected_has(r, j, k0.grant);
+                        assert(affected_has(r, j, k0.grant));
+                        assert(snapshot_at(r.affected@, j, k0.grant));
+                        assert(snapshot_has(r.affected@, k0.grant));
+                        assert(false);
+                    }
+                    assert(!in_affected(r, k0.grant));
+                    assert(dependency_wf(new, r));
+                },
+                Some(d) => {
+                    assert(same_effect_key(d.key, k0));
+                    assert(!d.satisfied);
+                    assert(snapshot_has(r.affected@, k0.grant));
+                    assert(retained_key_wf(old, k0));
+                    assert(same_instance(d.key.instance, new.instance));
+                    assert(same_object(d.key.object, new.manifest.object));
+                    assert(d.key.number != 0);
+                    assert(d.key.number <= new.admissions);
+                    match key_resolve(old, k0.grant) {
+                        None => { assert(false); },
+                        Some(gk) => {
+                            assert(gk.scope.allows(k0.kind));
+                            cut_resolve(old, new, r.affected@, k0.grant);
+                            match key_resolve(new, k0.grant) {
+                                None => { assert(false); },
+                                Some(gk2) => {
+                                    assert(same_incarnation(gk2, gk));
+                                    resolve_same_key(new, d.key.grant, k0.grant);
+                                    assert(key_resolve(new, d.key.grant) == Some(gk2));
+                                    assert(gk2.scope.allows(d.key.kind));
+                                },
+                            }
+                        },
+                    }
+                    let j = choose|j: int| 0 <= j < TOTAL_SLOTS && snapshot_at(r.affected@, j, k0.grant);
+                    assert(snapshot_at(r.affected@, j, k0.grant));
+                    assert(affected_has(r, j, k0.grant));
+                    assert(in_affected(r, k0.grant));
+                    in_affected_same_key(r, d.key.grant, k0.grant);
+                    assert(in_affected(r, d.key.grant));
+                    assert(dependency_wf(new, r));
+                },
+            }
+        },
+    }
+    assert(ledger_wf(new));
+
+    snapshot_after_cut(old, new, r);
+    match new.record {
+        None => { assert(false); },
+        Some(rn) => {
+            assert(rn == r);
+            assert(rn.affected@ == lineage_snapshot(new, rn.target));
+            assert(cut_ledger(new));
+        },
+    }
+}
+
+/// `BeginRevoke` preserves the invariant: no grant moves, the snapshot is frozen
+/// as the record's own affected set, and the cut turns exactly that set into the
+/// fenced grants the ledger describes.
+proof fn revoke_preserves_inv(
+    old: &Core,
+    new: &Core,
+    ctx: &AuthCtx,
+    target: Handle,
+    ticket: Ticket,
+)
+    requires
+        inv(old),
+        revoke_started(new, old, ctx, target, ticket),
+    ensures
+        inv(new),
+        cut_ledger(new),
+{
+    let r = choose|r: RetirementRecord| new.record == Some(r);
+    assert(new.record == Some(r));
+    assert(revoke_frame(new, old, r));
+    assert(new.boot_id == BOOT_ID);
+    assert(base(new.manifest.root.id) == 0);
+    assert(base(new.manifest.service.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.root.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(new.manifest.service.id) == SERVICE_CAPACITY as int);
+    assert(new.next_serial != 0);
+    revoke_placed(old, new, r);
+    revoke_reserved(old, new, r);
+    revoke_link(old, new, r);
+    revoke_live(old, new, r);
+    revoke_serials(old, new, r);
+    revoke_root(old, new, r);
+    revoke_ledger(old, new, ctx, target, ticket);
+    assert(inv(new));
+}
+/// A placed grant whose stored parent key is the anchor placement's own key sits
+/// one link inside the anchor's lineage.
+proof fn child_in_lineage(c: &Core, i: int, ai: int, g: Grant, ag: Grant)
+    requires
+        inv(c),
+        0 <= i < TOTAL_SLOTS,
+        0 <= ai < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+        slot_grant(c, ai) == Some(ag),
+        match g.parent {
+            Some(p) => same_key(p, grant_key(c, ag)),
+            None => false,
+        },
+    ensures descendant_or_self(c, grant_key(c, ag), grant_key(c, g))
+{
+    assert(link_at(c, i));
+    let p = choose|p: GrantKey| g.parent == Some(p);
+    assert(g.parent == Some(p));
+    assert(p.serial < g.serial);
+    grant_key_resolves(c, i, g);
+    grant_key_resolves(c, ai, ag);
+    assert(placed_wf(c, i));
+    assert(g.serial != 0);
+    assert((p.serial as nat) < (grant_key(c, g).serial as nat));
+    assert(reach_serial(c, grant_key(c, ag), p, p.serial as nat));
+    assert(reach_serial(c, grant_key(c, ag), grant_key(c, g), grant_key(c, g).serial as nat));
+}
+
+/// The executable witness of the blocked drain: the one retained activity runs
+/// through a placed grant inside the cut's lineage, so `BeginRevoke` recorded the
+/// awaiting dependency on it and the cut is not ready.
+proof fn retained_in_cut(
+    old: &Core,
+    new: &Core,
+    ctx: &AuthCtx,
+    target: Handle,
+    ticket: Ticket,
+    k: EffectKey,
+    i: int,
+    cg: Grant,
+    tg: Grant,
+)
+    requires
+        inv(old),
+        revoke_started(new, old, ctx, target, ticket),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(old, i) == Some(cg),
+        grant_at(old, target.domain.id, target.local) == Some(tg),
+        old.retained == Some(k),
+        same_key(k.grant, grant_key(old, cg)),
+        descendant_or_self(old, grant_key(old, tg), grant_key(old, cg)),
+    ensures
+        match new.record {
+            Some(r) => match r.dependency {
+                Some(d) => !d.satisfied,
+                None => false,
+            },
+            None => false,
+        },
+{
+    let r = choose|r: RetirementRecord| new.record == Some(r);
+    assert(new.record == Some(r));
+    assert(r.affected@ == lineage_snapshot(old, r.target));
+    // The record's target key is the checked placement's own key.
+    assert(same_key(r.target, grant_key(old, tg)));
+    // So the child is in the record's target lineage.
+    reach_same_key(old, grant_key(old, tg), r.target, grant_key(old, cg), grant_key(old, cg),
+        grant_key(old, cg).serial as nat);
+    assert(descendant_or_self(old, r.target, grant_key(old, cg)));
+    lineage_is_affected(old, r, cg, i);
+    assert(snapshot_at(r.affected@, i, grant_key(old, cg)));
+    let j = choose|j: int| 0 <= j < TOTAL_SLOTS && snapshot_at(r.affected@, j, grant_key(old, cg));
+    assert(0 <= j < TOTAL_SLOTS && snapshot_at(r.affected@, j, grant_key(old, cg)));
+    assert(snapshot_at(r.affected@, j, k.grant));
+    assert(snapshot_has(r.affected@, k.grant));
+    // The cut owns the retained activity, so its one dependency awaits it.
+    assert(match r.dependency {
+        Some(d) => !d.satisfied,
+        None => false,
+    });
+}
 // Executable non-vacuity witness
 // ---------------------------------------------------------------------------
 
@@ -4188,6 +6985,466 @@ pub fn successful_scenario() -> (ok: bool)
     true
 }
 
+/// Executable witness, reachable from bootstrap: the `R -> P -> S` forest with the
+/// same-object sibling `Q`, a retention through `S`, a cut of the non-root `P`
+/// that also fences its strict descendant `S`, a blocked drain, exact provider
+/// completion, one finalization, and a fresh incarnation in the same Root local
+/// whose predecessor's selector is rejected.
+pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+    ensures ok
+{
+    let instance = InstanceId { bits: FIRST_INSTANCE_ID };
+    let booted = boot_core(instance);
+    assert(booted.is_ok());
+    let mut core = match booted {
+        Ok(c) => c,
+        Err(_) => { return false; }
+    };
+    proof {
+        inv_at_boot(&core, &fixture_manifest_spec(), instance);
+    }
+    let root = Handle {
+        instance,
+        domain: core.manifest.root,
+        local: 0,
+        serial: FIRST_ROOT_SERIAL,
+        object: core.manifest.object,
+    };
+    let ctx_root = AuthCtx {
+        instance,
+        boot_id: core.boot_id,
+        domain: core.manifest.root,
+        class: ExecClass::CORE,
+    };
+
+    // `R -> P`, keeping `Revoke`.
+    assert(attenuate_admissible(
+        &core, &ctx_root, root, Rights::USE_DERIVE_AND_REVOKE, Scope::READ_WRITE,
+    ));
+    let old_core = core;
+    let p = match core.attenuate(&ctx_root, root, Rights::USE_DERIVE_AND_REVOKE, Scope::READ_WRITE) {
+        Ok(h) => {
+            assert((h.local as int) < domain_capacity(h.domain.id));
+            assert(same_domain(ctx_root.domain, core.manifest.root)
+                || same_domain(ctx_root.domain, core.manifest.service));
+            proof {
+                exec_install_preserves_inv(
+                    &old_core,
+                    &core,
+                    h,
+                    root,
+                    ctx_root.domain,
+                    Rights::USE_DERIVE_AND_REVOKE,
+                    Scope::READ_WRITE,
+                );
+            }
+            h
+        }
+        Err(_) => { return false; }
+    };
+    assert(inv(&core));
+
+    // The same-object sibling `Q`, with no `Revoke`.
+    assert(attenuate_admissible(
+        &core, &ctx_root, root, Rights::USE_AND_DERIVE, Scope::READ_WRITE,
+    ));
+    let old_core = core;
+    let _q = match core.attenuate(&ctx_root, root, Rights::USE_AND_DERIVE, Scope::READ_WRITE) {
+        Ok(h) => {
+            assert((h.local as int) < domain_capacity(h.domain.id));
+            assert(same_domain(ctx_root.domain, core.manifest.root)
+                || same_domain(ctx_root.domain, core.manifest.service));
+            proof {
+                exec_install_preserves_inv(
+                    &old_core,
+                    &core,
+                    h,
+                    root,
+                    ctx_root.domain,
+                    Rights::USE_AND_DERIVE,
+                    Scope::READ_WRITE,
+                );
+            }
+            h
+        }
+        Err(_) => { return false; }
+    };
+    assert(inv(&core));
+
+    // `P -> S` across the holder boundary, through the one-shot permit.
+    assert(delegate_admissible(
+        &core,
+        &ctx_root,
+        p,
+        DomainId::SERVICE,
+        DELEGATION_DESTINATION,
+        Rights::USE_ONLY,
+        Scope::READ_ONLY,
+    ));
+    let old_core = core;
+    let s = match core.delegate(
+        &ctx_root,
+        p,
+        DomainId::SERVICE,
+        DELEGATION_DESTINATION,
+        Rights::USE_ONLY,
+        Scope::READ_ONLY,
+    ) {
+        Ok(h) => {
+            assert((h.local as int) < domain_capacity(h.domain.id));
+            assert(same_domain(core.manifest.permit.target, core.manifest.root)
+                || same_domain(core.manifest.permit.target, core.manifest.service));
+            proof {
+                exec_install_preserves_inv(
+                    &old_core,
+                    &core,
+                    h,
+                    p,
+                    core.manifest.permit.target,
+                    Rights::USE_ONLY,
+                    Scope::READ_ONLY,
+                );
+            }
+            h
+        }
+        Err(_) => { return false; }
+    };
+    assert(inv(&core));
+    let ctx_service = AuthCtx {
+        instance,
+        boot_id: core.boot_id,
+        domain: core.manifest.service,
+        class: ExecClass::CORE,
+    };
+
+    // The provider captures the key of the retention that commits, in the same
+    // serialized step.
+    let mut provider = Provider { captured: None };
+    assert(retain_admissible(&core, &ctx_service, s, Effect::Read));
+    match core.retain(&ctx_service, s, Effect::Read) {
+        Ok(_) => {
+            assert(effect_key_is_some(core.retained));
+            provider.capture_from(&core);
+            assert(effect_key_is_some(provider.captured));
+        }
+        Err(_) => { return false; }
+    }
+    assert(inv(&core));
+
+    // The cut of the non-root target `P`. `S` is a strict descendant, so the
+    // affected set spans both holders; `Q` is a sibling and stays outside it.
+    let before_cut = core;
+    assert(begin_revoke_admissible(&before_cut, &ctx_root, p, p, Disposition::Proceed));
+    let ticket = match core.begin_revoke(&ctx_root, p, p, Disposition::Proceed) {
+        Ok(t) => t,
+        Err(_) => { return false; }
+    };
+    proof {
+        revoke_preserves_inv(&before_cut, &core, &ctx_root, p, ticket);
+        // `S` is one link below `P` and is the grant the retained activity runs
+        // through, so the cut's snapshot owns it.
+        let tg = choose|tg: Grant| grant_at(&before_cut, p.domain.id, p.local) == Some(tg);
+        let cg = choose|cg: Grant| grant_at(&before_cut, s.domain.id, s.local) == Some(cg);
+        let k = choose|k: EffectKey| before_cut.retained == Some(k);
+        assert(grant_at(&before_cut, p.domain.id, p.local) == Some(tg));
+        assert(grant_at(&before_cut, s.domain.id, s.local) == Some(cg));
+        assert(before_cut.retained == Some(k));
+        slot_index_bounds(p.domain.id, p.local);
+        slot_index_bounds(s.domain.id, s.local);
+        grant_at_slot_grant(&before_cut, p.domain.id, p.local);
+        grant_at_slot_grant(&before_cut, s.domain.id, s.local);
+        let pi = base(p.domain.id) + (p.local as int);
+        let si = base(s.domain.id) + (s.local as int);
+        assert(slot_grant(&before_cut, pi) == Some(tg));
+        assert(slot_grant(&before_cut, si) == Some(cg));
+        assert(same_key(k.grant, grant_key(&before_cut, cg)));
+        child_in_lineage(&before_cut, si, pi, cg, tg);
+        retained_in_cut(&before_cut, &core, &ctx_root, p, ticket, k, si, cg, tg);
+    }
+    assert(inv(&core));
+    assert(cut_ledger(&core));
+
+    // Blocked drain: the snapshotted activity is still outstanding.
+    assert(poll_admissible(&core, &ctx_root, ticket));
+    let before_poll = core;
+    match core.poll(&ctx_root, ticket) {
+        Ok(observed) => {
+            assert(observed == Progress::Pending);
+            proof {
+                unchanged_preserves_inv(&before_poll, &core);
+                cut_ledger_kept(&before_poll, &core);
+            }
+        }
+        Err(_) => { return false; }
+    }
+    assert(inv(&core));
+    assert(cut_ledger(&core));
+
+    // Exact completion from the provider's captured evidence.
+    let before_done = core;
+    assert(effect_key_is_some(provider.captured));
+    let done = match provider.end() {
+        Some(d) => d,
+        None => { return false; }
+    };
+    assert(done_matches(&before_done, done.key));
+    match core.deliver_done(done) {
+        Ok(_) => {}
+        Err(_) => { return false; }
+    }
+    proof {
+        done_preserves_inv(&before_done, &core, done.key);
+        cut_ledger_kept(&before_done, &core);
+    }
+    assert(inv(&core));
+    assert(cut_ledger(&core));
+    assert(poll_admissible(&core, &ctx_root, ticket));
+    let before_poll2 = core;
+    match core.poll(&ctx_root, ticket) {
+        Ok(observed) => {
+            assert(observed == Progress::Ready);
+            proof {
+                unchanged_preserves_inv(&before_poll2, &core);
+                cut_ledger_kept(&before_poll2, &core);
+            }
+        }
+        Err(_) => { return false; }
+    }
+    assert(inv(&core));
+    assert(cut_ledger(&core));
+
+    // One finalization consumes the record and removes exactly the cut.
+    let before_finalize = core;
+    assert(finalize_admissible(&before_finalize, ticket));
+    match core.finalize(ticket) {
+        Ok(completion) => {
+            assert(completion == Completion::Completed);
+            proof {
+                finalize_preserves_inv(&before_finalize, &core, ticket, completion);
+            }
+        }
+        Err(_) => { return false; }
+    }
+    assert(inv(&core));
+
+    // The freed Root local takes a fresh incarnation: its predecessor's selector
+    // is rejected and the replacement works.
+    assert(attenuate_admissible(
+        &core, &ctx_root, root, Rights::USE_DERIVE_AND_REVOKE, Scope::READ_WRITE,
+    ));
+    let replacement = match core.attenuate(
+        &ctx_root, root, Rights::USE_DERIVE_AND_REVOKE, Scope::READ_WRITE,
+    ) {
+        Ok(h) => h,
+        Err(_) => { return false; }
+    };
+    assert(replacement.local == p.local);
+    assert(replacement.serial != p.serial);
+    assert(!use_admissible(&core, &ctx_root, p, Effect::Read));
+    match core.use_grant(&ctx_root, p, Effect::Read) {
+        Ok(_) => { return false; }
+        Err(_) => {}
+    }
+    assert(use_admissible(&core, &ctx_root, replacement, Effect::Read));
+    match core.use_grant(&ctx_root, replacement, Effect::Read) {
+        Ok(_) => {}
+        Err(_) => { return false; }
+    }
+    true
+}
+
+/// Executable witness, reachable from bootstrap: an otherwise admissible cut is
+/// cancelled before commit and changes nothing, the still-live target keeps its
+/// authority, and a cut taken before any retention is ready at once while a
+/// retention through its fenced target is stale -- not a capacity failure --
+/// with the ledger slot and the admissions counter both available.
+pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+    ensures ok
+{
+    let instance = InstanceId { bits: FIRST_INSTANCE_ID };
+    let booted = boot_core(instance);
+    assert(booted.is_ok());
+    let mut core = match booted {
+        Ok(c) => c,
+        Err(_) => { return false; }
+    };
+    proof {
+        inv_at_boot(&core, &fixture_manifest_spec(), instance);
+    }
+    let root = Handle {
+        instance,
+        domain: core.manifest.root,
+        local: 0,
+        serial: FIRST_ROOT_SERIAL,
+        object: core.manifest.object,
+    };
+    let ctx_root = AuthCtx {
+        instance,
+        boot_id: core.boot_id,
+        domain: core.manifest.root,
+        class: ExecClass::CORE,
+    };
+
+    // `R -> P -> S`, with `S` a real delegated descendant of `P`.
+    assert(attenuate_admissible(
+        &core, &ctx_root, root, Rights::USE_DERIVE_AND_REVOKE, Scope::READ_WRITE,
+    ));
+    let old_core = core;
+    let p = match core.attenuate(&ctx_root, root, Rights::USE_DERIVE_AND_REVOKE, Scope::READ_WRITE) {
+        Ok(h) => {
+            assert((h.local as int) < domain_capacity(h.domain.id));
+            assert(same_domain(ctx_root.domain, core.manifest.root)
+                || same_domain(ctx_root.domain, core.manifest.service));
+            proof {
+                exec_install_preserves_inv(
+                    &old_core,
+                    &core,
+                    h,
+                    root,
+                    ctx_root.domain,
+                    Rights::USE_DERIVE_AND_REVOKE,
+                    Scope::READ_WRITE,
+                );
+            }
+            h
+        }
+        Err(_) => { return false; }
+    };
+    assert(inv(&core));
+    assert(delegate_admissible(
+        &core,
+        &ctx_root,
+        p,
+        DomainId::SERVICE,
+        DELEGATION_DESTINATION,
+        Rights::USE_ONLY,
+        Scope::READ_ONLY,
+    ));
+    let old_core = core;
+    let s = match core.delegate(
+        &ctx_root,
+        p,
+        DomainId::SERVICE,
+        DELEGATION_DESTINATION,
+        Rights::USE_ONLY,
+        Scope::READ_ONLY,
+    ) {
+        Ok(h) => {
+            assert((h.local as int) < domain_capacity(h.domain.id));
+            assert(same_domain(core.manifest.permit.target, core.manifest.root)
+                || same_domain(core.manifest.permit.target, core.manifest.service));
+            proof {
+                exec_install_preserves_inv(
+                    &old_core,
+                    &core,
+                    h,
+                    p,
+                    core.manifest.permit.target,
+                    Rights::USE_ONLY,
+                    Scope::READ_ONLY,
+                );
+            }
+            h
+        }
+        Err(_) => { return false; }
+    };
+    assert(inv(&core));
+    let ctx_service = AuthCtx {
+        instance,
+        boot_id: core.boot_id,
+        domain: core.manifest.service,
+        class: ExecClass::CORE,
+    };
+
+    // A reachable pre-commit cancellation: every other check passes, the
+    // request-local input decides, and the whole state is unchanged.
+    let before_cancel = core;
+    assert(begin_revoke_error(&before_cancel, &ctx_root, p, p, Disposition::CancelBeforeCommit)
+        == Some(Error::Cancelled));
+    match core.begin_revoke(&ctx_root, p, p, Disposition::CancelBeforeCommit) {
+        Ok(_) => { return false; }
+        Err(e) => {
+            assert(e == Error::Cancelled);
+        }
+    }
+    assert(core.slots == before_cancel.slots);
+    assert(core.record == before_cancel.record);
+    assert(core.retained == before_cancel.retained);
+    assert(core.cut_revision == before_cancel.cut_revision);
+    assert(core.admissions == before_cancel.admissions);
+    assert(inv(&core));
+
+    // The still-live target keeps its authority under fresh checks.
+    assert(use_admissible(&core, &ctx_root, p, Effect::Read));
+    match core.use_grant(&ctx_root, p, Effect::Read) {
+        Ok(_) => {}
+        Err(_) => { return false; }
+    }
+
+    // Cut before any retention: the ledger slot and the admissions counter are
+    // both available, so the cut is ready as soon as it commits.
+    let before_cut = core;
+    assert(begin_revoke_admissible(&before_cut, &ctx_root, p, p, Disposition::Proceed));
+    let ticket = match core.begin_revoke(&ctx_root, p, p, Disposition::Proceed) {
+        Ok(t) => t,
+        Err(_) => { return false; }
+    };
+    proof {
+        revoke_preserves_inv(&before_cut, &core, &ctx_root, p, ticket);
+    }
+    assert(inv(&core));
+    assert(cut_ledger(&core));
+    assert(poll_admissible(&core, &ctx_root, ticket));
+    let before_poll = core;
+    match core.poll(&ctx_root, ticket) {
+        Ok(observed) => {
+            assert(observed == Progress::Ready);
+            proof {
+                unchanged_preserves_inv(&before_poll, &core);
+                cut_ledger_kept(&before_poll, &core);
+            }
+        }
+        Err(_) => { return false; }
+    }
+    assert(inv(&core));
+    assert(cut_ledger(&core));
+
+    // A retention through the fenced target is stale rather than a capacity
+    // failure, and it changes nothing.
+    assert(retain_error(&core, &ctx_service, s, Effect::Read) == Some(Error::Stale));
+    let before_retain = core;
+    match core.retain(&ctx_service, s, Effect::Read) {
+        Ok(_) => { return false; }
+        Err(e) => {
+            assert(e == Error::Stale);
+        }
+    }
+    assert(core.slots == before_retain.slots);
+    assert(core.retained == before_retain.retained);
+    assert(core.admissions == before_retain.admissions);
+    proof {
+        unchanged_preserves_inv(&before_retain, &core);
+        cut_ledger_kept(&before_retain, &core);
+    }
+    assert(inv(&core));
+    assert(cut_ledger(&core));
+
+    // Nothing was awaiting, so the finalization completes at once.
+    let before_finalize = core;
+    assert(finalize_admissible(&before_finalize, ticket));
+    match core.finalize(ticket) {
+        Ok(completion) => {
+            assert(completion == Completion::Completed);
+            proof {
+                finalize_preserves_inv(&before_finalize, &core, ticket, completion);
+            }
+        }
+        Err(_) => { return false; }
+    }
+    assert(inv(&core));
+    true
+}
+
 } // verus!
 
 // ---------------------------------------------------------------------------
@@ -4250,6 +7507,16 @@ mod tests {
     #[test]
     fn positive_witness_runs() {
         assert!(successful_scenario());
+    }
+
+    #[test]
+    fn revoke_witness_blocked_then_ready_runs() {
+        assert!(revoke_witness_blocked_then_ready());
+    }
+
+    #[test]
+    fn revoke_witness_cancel_runs() {
+        assert!(revoke_witness_cancel_and_cut_before_retain());
     }
 
     #[test]
@@ -4996,6 +8263,60 @@ mod tests {
             Err(Error::NoSpace)
         ));
         assert!(fingerprint(&d) == before);
+    }
+
+    #[test]
+    fn install_beneath_an_outstanding_cut_keeps_the_cut_exact() {
+        let mut d = boot();
+        let root = d.root_handle();
+        let p = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_DERIVE_AND_REVOKE,
+            scope: Scope::READ_WRITE,
+        }));
+        expect_retained(d.root(Request::Retain { handle: p, effect: Effect::Read }));
+        let ticket = expect_started(d.root(Request::BeginRevoke {
+            revoker: p,
+            target: p,
+            disposition: Disposition::Proceed,
+        }));
+
+        // A live branch outside the cut can still derive. The fresh child lands
+        // in the third Root local, outside the cut: it is unfenced and usable,
+        // because the record owns exactly `P`'s lineage, not the whole table.
+        let sibling = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_AND_DERIVE,
+            scope: Scope::READ_WRITE,
+        }));
+        assert!(matches!(
+            d.core.slots[1],
+            SlotEntry::Grant(Grant { fenced: true, .. })
+        ));
+        assert!(matches!(
+            d.core.slots[2],
+            SlotEntry::Grant(Grant { fenced: false, .. })
+        ));
+        expect_used(d.root(Request::Use { handle: sibling, effect: Effect::Read }));
+        assert!(matches!(
+            d.root(Request::Use { handle: p, effect: Effect::Read }),
+            Err(Error::Stale)
+        ));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Pending);
+
+        // The retained activity through the cut target ends, and only then can
+        // the finalization remove exactly the cut and leave the new incarnation.
+        assert_eq!(d.deliver_done(), Ok(()));
+        expect_progress(d.root(Request::Poll { ticket }), Progress::Ready);
+        assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
+        assert!(matches!(d.core.slots[1], SlotEntry::Empty));
+        assert!(matches!(
+            d.core.slots[2],
+            SlotEntry::Grant(Grant { fenced: false, .. })
+        ));
+        assert!(d.core.record.is_none());
+        expect_used(d.root(Request::Use { handle: sibling, effect: Effect::Read }));
+        assert!(matches!(d.root(Request::Poll { ticket }), Err(Error::Stale)));
     }
 
     #[test]
