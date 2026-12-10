@@ -34,7 +34,8 @@ Static checks
 * The disassembly of `__m2bf_publish_leaf` and `__m2bf_withdraw_leaf` is exactly
   the reviewed instructions, matched on mnemonic, operands and encoding, and the
   whole image contains no atomic RMW: neither an exclusive-monitor load/store
-  nor an LSE atomic memory instruction.
+  nor an LSE atomic memory instruction; the single-copy-atomic FEAT_LS64
+  accesses (`ld64b`, `st64b`, `st64bv`, `st64bv0`) are rejected too.
 
 The serial oracle is exact, not a substring match: every complete line must be
 one of the expected lines, in order. On top of that an explicit discriminator
@@ -174,17 +175,18 @@ WITHDRAW_INSTRUCTIONS = [
     ("d65f03c0", "ret"),
 ]
 
-# Any atomic read-modify-write: the exclusive-monitor loads/stores (single and
-# pair forms, byte/halfword variants) and the LSE atomic memory operations of
-# ARMv8.1 including the byte and halfword forms of LD*, ST*, SWP and CAS. The
-# image uses none; the A/B discriminator is a single-PE barrier argument, not an
-# atomic one.
+# Atomic and single-copy-atomic memory instructions: the exclusive-monitor
+# loads/stores (single and pair forms, byte/halfword variants), the LSE atomic
+# memory operations of ARMv8.1 (including the byte and halfword forms of LD*,
+# ST*, SWP and CAS), and the FEAT_LS64 64-byte accesses LD64B, ST64B, ST64BV
+# and ST64BV0. The image uses none of them; the A/B discriminator is a single-PE
+# barrier argument, not an atomic one.
 EXCLUSIVE_RE = re.compile(
     r"\b(?:"
     r"ld(?:a)?x(?:p|r[bh]?)|st(?:l)?x(?:p|r[bh]?)|"
     r"ld(?:add|clr|eor|set|smax|smin|umax|umin)(?:a|al|l)?[bh]?|"
     r"st(?:add|clr|eor|set|smax|smin|umax|umin)(?:a|al|l)?[bh]?|"
-    r"swp(?:a|al|l)?[bh]?|casp?(?:a|al|l)?[bh]?"
+    r"swp(?:a|al|l)?[bh]?|casp?(?:a|al|l)?[bh]?|ld64b|st64b(?:v0?)?"
     r")\b")
 INSN_RE = re.compile(r"^([0-9a-f]+):\s+([0-9a-f]{8})\s+(\S+)(.*)$")
 LABEL_RE = re.compile(r"^([0-9a-f]+) <(\S+)>:$|^([0-9a-f]+) <(\S+)>:")

@@ -210,7 +210,8 @@ What the runner also checks statically, independent of what the guest says:
   ignored (the one stated relaxation), and the whole image contains no atomic
   RMW: neither an exclusive-monitor load/store (single or pair form, byte or
   halfword) nor an LSE atomic memory instruction (including the byte and
-  halfword forms of LD*, ST*, SWP and CAS).
+  halfword forms of LD*, ST*, SWP and CAS), and no FEAT_LS64 single-copy-atomic
+  64-byte access (`ld64b`, `st64b`, `st64bv`, `st64bv0`).
 
 ## 7. What each step actually demonstrates
 
@@ -277,7 +278,7 @@ sequence is the compiled sequence the disassembly check reads.
 | --- | --- |
 | Check | `bash crates/frame-pool/check.sh` |
 | Host tests | 25, including the A/B discriminator witness, the quarantined-frame refusals and the full-page scrub |
-| Image check | exactly four PT_LOADs (count, no duplicate address), symbols, NOBITS tables, marker, leaf instruction texts and encodings, no exclusive or LSE atomic instruction |
+| Image check | exactly four PT_LOADs (count, no duplicate address), symbols, NOBITS tables, marker, leaf instruction texts and encodings, no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction |
 | Boot evidence | one pinned boot, the exact lines above, clean PSCI off |
 | Trusted | the assembly text and its Rust ABI interaction, the `unsafe` table/leaf/register accesses in `image.rs`, the linker script and build flags, the host model's rules, and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation and the PL011 |
 | Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`) |
@@ -300,6 +301,7 @@ patched copy of this image or its source, run once against the same runner:
 | withdraw `tlbi vmalle1` (`d508871f`) rewritten as `tlbi vmalle1is` (`d508831f`) | rejected: image check (encoding) |
 | `ldadd x1, x2, [x3]` (`f8210062`) planted outside the leaf functions | rejected: image check (atomic scan) |
 | `ldxp` (`c87f0861`), `ldaxp` (`c87f8861`), `stxp` (`c8240861`), `stlxp` (`c8248861`), `ldaddb` (`38210062`), `ldaddalb` (`38e10062`), `staddb` (`3821007f`), `swpb` (`38218062`), `swph` (`78218062`), `casb` (`08a17c62`) or `casalb` (`08e1fc62`) planted in the RX padding | rejected: image check (atomic scan); all eleven were accepted before the scan was widened |
+| `ld64b` (`f83fd040`), `st64b` (`f83f9040`), `st64bv` (`f824b040`) or `st64bv0` (`f824a040`) planted in the RX padding | rejected: image check (atomic scan); all four (FEAT_LS64) were accepted before the scan was widened |
 | `e_phnum` bumped to 5 with `phdr[0]` duplicated | rejected: image check (count, duplicate address) |
 
 These are evidence about this runner and this build. They do not prove the
