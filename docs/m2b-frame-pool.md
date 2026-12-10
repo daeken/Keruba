@@ -70,13 +70,14 @@ It does **not** claim, and must not be read as claiming:
   never enters stays terminal. Nor is it recovery from a fault raised by the
   recoverable handler itself - its frame subtraction or its capture stores -
   because that has no bootstrap: the same vector is re-entered with `SP`
-  already moved and nowhere to save a frame, so it reaches neither the pinned
-  gate nor, unless the nested frame happens to be writable, the banner. Review
-  observed both: a nested entry whose capture runs fails closed as an
-  unexpected synchronous exception (`kind=16 esr=0x96000047`), and one whose
-  capture store faults spins with no banner. Neither is designed around. The
-  record is
-  one pinned static, not a stack or task context;
+  already moved and nowhere to save a frame. It cannot reach the pinned gate
+  at all: a nested `ELR_EL1` is an address inside this handler, never
+  `__m2bf_probe_read`. Whether it reaches the banner depends on the nested
+  frame: review observed both outcomes - a nested entry whose capture runs
+  fails closed as an unexpected synchronous exception (`kind=16
+  esr=0x96000047`), and one whose capture store faults spins with no banner.
+  Neither is designed around. The record is one pinned static, not a stack or
+  task context;
 - that removing a barrier would fail, that QEMU retained a stale TLB entry, or
   anything about silicon, caches, or another machine type;
 - any Linux ABI, userspace, or M3 behaviour.
