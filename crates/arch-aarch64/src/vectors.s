@@ -2,8 +2,11 @@
  * Keruba M2 entry vector table and planned-SVC probe.
  *
  * Only the current-EL synchronous and IRQ entries can return. Every entry
- * saves x0-x30 on the current SP_EL1 before entering Rust, and restores them
- * before ERET. No FP/SIMD state exists for the soft-float target.
+ * that may return saves x0-x30 on the current SP_EL1 before entering Rust,
+ * and restores them before ERET. The lower-EL AArch64 synchronous entry
+ * (offset 0x400) is terminal: it captures the protected frame and stops the
+ * core through the existing fatal diagnostic instead of returning. No
+ * FP/SIMD state exists for the soft-float target.
  *
  * The vector block is 16 architectural entries of 0x80 bytes and must be
  * 2 KiB aligned for VBAR_EL1. Rust verifies the runtime alignment and the
@@ -46,7 +49,18 @@ __keruba_vector_\name:
     ventry  1, spx_irq
     ventry  2, spx_fiq
     ventry  3, spx_serror
-    ventry  8, lower_a64_sync
+/* Lower-EL AArch64 synchronous (`+0x400`) is the one slot that does not join
+ * the shared save/call/restore stub. An exception from a lower EL must not
+ * reuse the interrupted kernel LR or SP_EL0, and this route is terminal: the
+ * slot holds one direct branch, with no veneer and no prior clobber, to a
+ * capture body outside the 16-entry table. That body saves the protected
+ * frame, passes the captured ESR/ELR/SPSR values to a private fatal handler
+ * and never returns; it has no edge to `keruba_entry_common` or its `eret`.
+ * The slot label and its 0x80 spacing are unchanged. */
+    .balign 0x80
+    .global __keruba_vector_lower_a64_sync
+__keruba_vector_lower_a64_sync:
+    b       __keruba_lower_a64_sync_capture
     ventry  9, lower_a64_irq
     ventry 10, lower_a64_fiq
     ventry 11, lower_a64_serror
@@ -54,6 +68,83 @@ __keruba_vector_\name:
     ventry 13, lower_a32_irq
     ventry 14, lower_a32_fiq
     ventry 15, lower_a32_serror
+
+/* Lower-EL AArch64 synchronous capture, reached only by the direct branch in
+ * the `+0x400` slot and placed deliberately outside the 2 KiB table. Hardware
+ * has already selected SP_EL1 (a protected, mapped, 16-byte-aligned stack) and
+ * masked DAIF; nothing here re-enables interrupts, and SP_EL0 is only read
+ * into the frame, never used for allocation or addressing.
+ *
+ * Frame: 0x120 bytes at that aligned SP. All of x0..x30 are stored at 8*i
+ * (x30 at 0xf0) before any of them is reused, then SP_EL0, ELR_EL1, SPSR_EL1,
+ * ESR_EL1 and FAR_EL1 at 0xf8, 0x100, 0x108, 0x110 and 0x118. The frame never
+ * escapes: no captured address is dereferenced, FAR_EL1 is diagnostic only,
+ * and the original x29 is preserved here and cleared live before the call so
+ * the terminal diagnostic starts a clean frame chain instead of inheriting
+ * whatever the interrupted context had.
+ *
+ * The three scalar loads are the whole C-ABI handoff: x0 = ESR_EL1 (0x110),
+ * x1 = ELR_EL1 (0x100), x2 = SPSR_EL1 (0x108). `bl` is the only call; the
+ * original x30 is already saved, so the call's return address is not the
+ * guest's LR. If the terminal handler ever returned, the self-branch at
+ * `bl + 4` parks this core at this stack depth rather than falling into other
+ * entry code. There is no path from here to the shared restore/`eret` stub,
+ * no additional ERET and no lower-EL return. Note that this fragment does not
+ * contain a faulting stack: 0x120 bytes of headroom are the caller's
+ * precondition, not something proved here. */
+    .balign 0x80
+    .global __keruba_lower_a64_sync_capture
+    .type   __keruba_lower_a64_sync_capture, %function
+__keruba_lower_a64_sync_capture:
+    sub     sp, sp, #0x120
+    str     x0, [sp, #0x0]
+    str     x1, [sp, #0x8]
+    str     x2, [sp, #0x10]
+    str     x3, [sp, #0x18]
+    str     x4, [sp, #0x20]
+    str     x5, [sp, #0x28]
+    str     x6, [sp, #0x30]
+    str     x7, [sp, #0x38]
+    str     x8, [sp, #0x40]
+    str     x9, [sp, #0x48]
+    str     x10, [sp, #0x50]
+    str     x11, [sp, #0x58]
+    str     x12, [sp, #0x60]
+    str     x13, [sp, #0x68]
+    str     x14, [sp, #0x70]
+    str     x15, [sp, #0x78]
+    str     x16, [sp, #0x80]
+    str     x17, [sp, #0x88]
+    str     x18, [sp, #0x90]
+    str     x19, [sp, #0x98]
+    str     x20, [sp, #0xa0]
+    str     x21, [sp, #0xa8]
+    str     x22, [sp, #0xb0]
+    str     x23, [sp, #0xb8]
+    str     x24, [sp, #0xc0]
+    str     x25, [sp, #0xc8]
+    str     x26, [sp, #0xd0]
+    str     x27, [sp, #0xd8]
+    str     x28, [sp, #0xe0]
+    str     x29, [sp, #0xe8]
+    str     x30, [sp, #0xf0]
+    mrs     x9, sp_el0
+    str     x9, [sp, #0xf8]
+    mrs     x9, elr_el1
+    str     x9, [sp, #0x100]
+    mrs     x9, spsr_el1
+    str     x9, [sp, #0x108]
+    mrs     x9, esr_el1
+    str     x9, [sp, #0x110]
+    mrs     x9, far_el1
+    str     x9, [sp, #0x118]
+    ldr     x0, [sp, #0x110]
+    ldr     x1, [sp, #0x100]
+    ldr     x2, [sp, #0x108]
+    mov     x29, #0
+    bl      keruba_lower_a64_sync_fatal
+    b       .
+    .size   __keruba_lower_a64_sync_capture, . - __keruba_lower_a64_sync_capture
 
 /* Shared save/call/restore stub. On entry x0 holds the vector kind and
  * [sp, #0]/[sp, #8] hold the original x0/x1. */
