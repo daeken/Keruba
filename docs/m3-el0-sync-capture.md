@@ -15,7 +15,9 @@ Present: one assembly fragment (`crates/el0-sync-capture/src/capture.S`),
 assembled by the pinned toolchain into the crate object, one exported entry
 symbol, one local non-returning park, and exactly one unresolved external edge.
 
-Absent by design, and checked to be absent:
+Absent by design. The gate audits one object, so these are properties of its
+instruction sequence, its section table and its symbol table rather than one
+check each; a fragment that added any of them would change what the gate reads.
 
 - no vector table, no `VBAR_EL1` write, and no installation path;
 - no image, linker script, launcher, loader or guest: the artifact is `ET_REL`
@@ -65,16 +67,23 @@ The 33 instructions, in order:
    storing it at its slot above, in table order;
 4. `mov x0, sp` - the continuation's only argument is the frame address;
 5. `adrp`/`add` of the local park into `x1`, then `mov x30, x1` - the live LR
-   is replaced before the branch, so a continuation that returns lands in the
-   park instead of resuming the interrupted lower-EL context at EL1;
+   is replaced before the branch, so a continuation that performs a conventional
+   LR-based return lands in the park instead of resuming the interrupted
+   lower-EL context at EL1. That is all it catches: a continuation that reloads
+   the saved `x30` from the frame, or that erets deliberately, can still resume
+   the interrupted context, and nothing in this object prevents it;
 6. `b KerubaEl0SyncContinuation` - the single external edge;
 7. the park: `b KerubaEl0SyncCapturePark` at `0x80`, one self-branch.
 
 ## 3. The seam
 
 `KerubaEl0SyncContinuation` is undefined in this object and carries exactly one
-`R_AARCH64_JUMP26`. Nothing else is external: the only other relocations are the
-two halves of the park's own address, which resolve inside `.text`. Whatever
+`R_AARCH64_JUMP26`, at the word of the branch itself. Nothing else is external:
+the only other relocations are the two halves of the park's own address, at the
+`adrp` and `add` words that build it and against `.text` with the park's own
+value as addend. The gate binds each relocation to its offset, its type, its
+symbol and the instruction that must be at that offset, so a half cannot be
+moved onto another word and still pass. Whatever
 composes this fragment must supply that symbol and must itself be the trusted
 C2/C8 composition, which authenticates active context, address space and
 principal, validates `EL0t` and the syndrome, and decides whether and how to
@@ -87,14 +96,29 @@ restore. Capturing an `ELR`, a syndrome or a slot is not admitting anything.
 fragment with the pinned toolchain, and audits the object - not the source:
 
 - ELF identity: `ET_REL`, `EM_AARCH64`, zero program headers, entry `0x0`;
-- allocated sections are exactly `['.text']`, and `.text` is 33 instructions;
+- the section table is exactly six sections in order - `.strtab`, `.text`,
+  `.rela.text`, `.comment`, `.note.GNU-stack`, `.symtab` - each with its type and
+  every flag pinned; an extra section of any kind fails, allocated or not. The
+  `.comment` section is where the assembler writes its identity string and
+  `.note.GNU-stack` is the empty marker `rustc` emits; neither is allocated, so
+  neither can carry bytes into an image, and the gate pins that they are there
+  rather than their contents;
+- allocated sections are exactly `['.text']`; `.text` is 33 instructions (132
+  bytes) and `.rela.text` is three entries (72 bytes);
 - the exported entry is a global function at offset 0 of the documented size;
-  the park is local and one instruction;
+  the park is local and one instruction; the defined global symbols are exactly
+  the entry, and no other function symbol is defined;
 - symbols: exactly one undefined symbol, the continuation;
-- relocations: exactly three - one `JUMP26` to the continuation and the two
-  park-address halves, both pointing at the park; nothing else;
+- relocations: all three are in `.rela.text`, and each is bound to its offset,
+  its type, its symbol and the instruction that must be at that offset - the
+  `adrp` half at `0x70` and the `add` half at `0x74` (both against `.text` with
+  the park's value), and the `JUMP26` at `0x7c` against the continuation with
+  addend `0`; a relocation anywhere else, or of another type, fails;
 - instructions: the exact sequence of §2, instruction by instruction, with the
-  documented operands;
+  documented operands. The two relocated words are the ones whose pre-link
+  rendering is a placeholder, so their registers are pinned instead: `adrp`
+  must name exactly `x1` and `add` exactly `x1` as both destination and base,
+  which a relocation alone would not establish;
 - no forbidden instruction (§1) and no SIMD/FP register anywhere;
 - one `SP` write, and it is instruction 0;
 - frame coverage: every one of the 36 slots written exactly once, each holding
@@ -104,24 +128,40 @@ fragment with the pinned toolchain, and audits the object - not the source:
 - the live LR is reassigned before the branch, and the branch is followed
   immediately by the one-instruction park, with nothing after it.
 
-The gate then rebuilds eleven deliberately broken sources and requires the
+`check.sh` also asserts the compiler it resolved really is the pinned one: a
+`RUSTC` naming another release that still satisfies `rust-version` is refused
+with exit 3, so the bytes under audit are the pin's output and not some other
+compiler's.
+
+The gate then rebuilds seventeen deliberately broken sources and requires the
 audit to reject each for its own stated reason: a changed frame size, a moved
 `x30` slot, a dropped save, swapped slots, a register clobbered before capture,
 a call before capture, the live LR left in place, a `ret` added after the park,
-a second external edge, a late stack adjustment, and an uncaptured `FAR_EL1`.
-Those mutations live in the repository (`capture_check.py`), so a check that
-silently stops noticing one of these failures turns the gate red rather than
-leaving a claim in prose.
+a second external edge, a late stack adjustment, an uncaptured `FAR_EL1`, the
+park address built in another register, the park `add` taking another base, the
+two park halves swapped between their words, a fourth relocation planted on the
+frame setup, an exported alias of the entry, and an extra section. Those
+mutations live in the repository (`capture_check.py`), so a check that silently
+stops noticing one of these failures turns the gate red rather than leaving a
+claim in prose.
 
 ## 5. Trust, and the limits of this evidence
 
 Trusted: the assembler and disassembler (`rustc`'s LLVM tools at the pinned
-version), and the assumption that the pinned `llvm-objdump` renders every
+version, with the version asserted rather than printed), and the assumption that
+the pinned `llvm-objdump` renders every
 instruction in this object as text - a word it renders as data would not be
 matched by the instruction audit, exactly as the frame-probe scan documents for
 literal-pool words. The gate has no such word today; it pins the whole
 32-bit encoding sequence through the disassembly, so a data-rendered
 instruction would also break the sequence check.
+
+The build itself is only partly hermetic: the base artifact is assembled by
+`cargo` in the crate directory with nothing but `CARGO_TARGET_DIR` redirected
+(the committed `Cargo.lock` is current, and the tree stays clean), while every
+mutant is built from scratch copies outside the repository. Importing
+`scripts/rust_tools.py` leaves the root-ignored `scripts/__pycache__/`, as every
+other smoke here does.
 
 Not covered: whether the caller's `SP_EL1` is really private, aligned, mapped
 and large enough; whether the exception path is really exclusive; whether the

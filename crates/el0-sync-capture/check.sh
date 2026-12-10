@@ -5,7 +5,7 @@
 #
 # This gate is static: it assembles one non-bootable AArch64 `ET_REL` object with
 # the pinned toolchain, audits every saved register, offset, relocation and
-# branch against `docs/m3-el0-sync-capture.md`, and then rebuilds eleven
+# branch against `docs/m3-el0-sync-capture.md`, and then rebuilds seventeen
 # deliberately broken sources to show each check is load-bearing. Nothing is
 # booted, no vector table is installed and no guest runs: there is no image, no
 # linker script and no launcher, by construction and by design.
@@ -63,16 +63,26 @@ if [ -z "$readobj" ] || [ -z "$objdump" ]; then
 fi
 
 printf '== assembler and tools (%s)\n' "$rust_pin"
-python3 - <<'EOF'
+# The compiler that assembles the bytes has to be the pinned one, not merely one
+# that satisfies `rust-version`: `RUSTC` may name another release, and the object
+# this gate audits would then be that compiler's output while
+# `TOOL-RUST-LLVM-SYNC` names the pin. A mismatch is an environment problem
+# (exit 3), as in the other pinned gates.
+python3 - "$rust_pin" <<'EOF'
 import sys
 sys.path.insert(0, "scripts")
 import rust_tools
 
+pin = sys.argv[1]
 exe, source = rust_tools.rustc_program()
 version, problem = rust_tools.compiler_version()
 if problem is not None:
     print(problem, file=sys.stderr)
-    sys.exit(1)
+    sys.exit(3)
+if not version.startswith("rustc %s " % pin):
+    print("the compiler is %r, not the pinned %s (chosen by %s)"
+          % (version, pin, source), file=sys.stderr)
+    sys.exit(3)
 print("  rustc: %s" % version)
 print("  chosen by: %s" % source)
 EOF

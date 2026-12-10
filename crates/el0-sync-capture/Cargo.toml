@@ -18,7 +18,7 @@ publish = false
 # bare-metal M1 target for its kernel crates, and this fragment must not join it
 # or change its members. The empty `[workspace]` table makes this directory its
 # own workspace root. No dependencies: the crate is `no_std` and contains no
-# Rust code at all, only the assembled fragment.
+# Rust item at all, only the assembled fragment.
 [workspace]
 
 [lib]

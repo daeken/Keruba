@@ -40,6 +40,32 @@ GPR_SLOTS = {8 * reg: reg for reg in range(31)}
 SPECIALS = [("SP_EL0", 0xF8), ("ELR_EL1", 0x100), ("SPSR_EL1", 0x108),
             ("ESR_EL1", 0x110), ("FAR_EL1", 0x118)]
 
+# The exact section table, in order and ignoring SHT_NULL: name, type and every
+# flag. `.text` holds the fragment, `.rela.text` holds its one external edge's
+# relocation, `.comment` holds the assembler's identity string, `.note.GNU-stack`
+# is the empty marker rustc emits, and the two string and symbol tables are
+# ordinary. Sizes are pinned where they carry the contract (below); the rest are
+# inert, but a change to any of them means a different toolchain or a source
+# change that this gate should not pass silently.
+EXPECTED_SECTIONS = [
+    (".strtab", "SHT_STRTAB", ()),
+    (".text", "SHT_PROGBITS", ("SHF_ALLOC", "SHF_EXECINSTR")),
+    (".rela.text", "SHT_RELA", ("SHF_INFO_LINK",)),
+    (".comment", "SHT_PROGBITS", ("SHF_MERGE", "SHF_STRINGS")),
+    (".note.GNU-stack", "SHT_PROGBITS", ()),
+    (".symtab", "SHT_SYMTAB", ()),
+]
+
+# Every relocation, by the instruction offset it patches and the instruction
+# that must be there: the two halves that build the park address in `x1`, and the
+# one external edge. A relocation anywhere else, of another type, or on another
+# instruction is a fragment this gate does not describe.
+EXPECTED_RELOCATIONS = [
+    (0x70, "adrp", "R_AARCH64_ADR_PREL_PG_HI21", ".text"),
+    (0x74, "add", "R_AARCH64_ADD_ABS_LO12_NC", ".text"),
+    (0x7C, "b", "R_AARCH64_JUMP26", CONTINUATION),
+]
+
 # Instructions this fragment must never contain: calls, returns, exception
 # returns, exception entries, system-register writes, atomics and - through the
 # `ld` prefix - every load form, so a fragment that reads the frame it just
@@ -53,8 +79,33 @@ FORBIDDEN_PREFIX = ("ld", "stlxr", "stxr", "cas", "swp")
 INSN = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{8})\s+\t(\S+)(?:\t(.*?))?\s*$")
 
 
+def environment_problem(message):
+    """Report an unusable environment as exit 3 and stop.
+
+    `check.sh` and the smokes give an unusable toolchain this code, so a broken
+    environment is never reported as a fragment that failed its contract.
+    """
+    print("capture_check: %s" % message, file=sys.stderr)
+    raise SystemExit(3)
+
+
+def require_tools(readobj, objdump):
+    """Refuse before any audit if a pinned tool is not runnable where it was found.
+
+    `scripts/rust_tools.llvm_tool` returns the path it resolved without touching
+    it, so a toolchain that lost its tools must be caught here rather than
+    surfacing as a traceback in the middle of an audit.
+    """
+    for name, path in (("llvm-readobj", readobj), ("llvm-objdump", objdump)):
+        if not os.access(path, os.X_OK):
+            environment_problem("cannot execute %s at %r" % (name, path))
+
+
 def run(argv, cwd=None, env=None):
-    return subprocess.run(argv, capture_output=True, text=True, cwd=cwd, env=env)
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, cwd=cwd, env=env)
+    except OSError as error:
+        environment_problem("cannot run %s: %s" % (" ".join(argv), error))
 
 
 def must_run(argv, cwd=None, env=None):
@@ -74,13 +125,15 @@ def elf_facts(elf, readobj):
     if len(records) != 1:
         raise SystemExit("expected one ELF in %s, found %d" % (elf, len(records)))
     record = records[0]
+    sections = [entry["Section"] for entry in record["Sections"]]
+    groups = [{"section": sections[group["SectionIndex"]]["Name"]["Name"],
+               "relocs": [reloc["Relocation"] for reloc in group["Relocs"]]}
+              for group in record.get("Relocations", [])]
     return {
         "header": record["ElfHeader"],
-        "sections": [entry["Section"] for entry in record["Sections"]],
+        "sections": sections,
         "symbols": [entry["Symbol"] for entry in record["Symbols"]],
-        "relocations": [reloc["Relocation"]
-                        for group in record.get("Relocations", [])
-                        for reloc in group["Relocs"]],
+        "relocation_groups": groups,
     }
 
 
@@ -109,20 +162,25 @@ def frame_offset(operands):
 def expected_sequence():
     """The exact instruction sequence §2 of the document specifies.
 
-    Relocation-bearing instructions are checked against their relocations, so
-    their operands are `None` here.
+    Each entry is `(mnemonic, operands, registers)`. `operands` is the text
+    `llvm-objdump` must print, or `None` where the instruction carries a
+    relocation and the pre-link rendering is a placeholder; `registers` is then
+    the exact list of GPRs the operands must mention, so a relocation cannot
+    pin an instruction that builds the park address somewhere else.
     """
-    sequence = [("sub", "sp, sp, #0x120")]
+    sequence = [("sub", "sp, sp, #0x120", None)]
     for pair in range(15):
         low = 2 * pair
         sequence.append(("stp", "x%d, x%d, [sp%s]"
-                         % (low, low + 1, "" if low == 0 else ", #0x%x" % (8 * low))))
-    sequence.append(("str", "x30, [sp, #0xf0]"))
+                         % (low, low + 1, "" if low == 0 else ", #0x%x" % (8 * low)),
+                         None))
+    sequence.append(("str", "x30, [sp, #0xf0]", None))
     for sysreg, slot in SPECIALS:
-        sequence.append(("mrs", "x0, %s" % sysreg))
-        sequence.append(("str", "x0, [sp, #0x%x]" % slot))
-    sequence.append(("mov", "x0, sp"))
-    sequence += [("adrp", None), ("add", None), ("mov", "x30, x1"), ("b", None), ("b", None)]
+        sequence.append(("mrs", "x0, %s" % sysreg, None))
+        sequence.append(("str", "x0, [sp, #0x%x]" % slot, None))
+    sequence.append(("mov", "x0, sp", None))
+    sequence += [("adrp", None, ["1"]), ("add", None, ["1", "1"]),
+                 ("mov", "x30, x1", None), ("b", None, None), ("b", None, None)]
     return sequence
 
 
@@ -130,8 +188,9 @@ def audit(elf, readobj, objdump):
     """Return a list of problems; empty means the object is the documented fragment."""
     problems = []
     facts = elf_facts(elf, readobj)
-    header, sections, symbols, relocations = (facts["header"], facts["sections"],
-                                              facts["symbols"], facts["relocations"])
+    header, sections, symbols = facts["header"], facts["sections"], facts["symbols"]
+    groups = facts["relocation_groups"]
+    relocations = [reloc for group in groups for reloc in group["relocs"]]
     instructions = instructions_of(elf, objdump)
 
     if header["Type"] != "Relocatable (0x1)":
@@ -144,15 +203,23 @@ def audit(elf, readobj, objdump):
     if header["Entry"] != 0:
         problems.append("the object names entry 0x%x" % header["Entry"])
 
-    allocated = [s["Name"]["Name"] for s in sections
-                 if any(f["Name"] == "SHF_ALLOC" for f in s["Flags"]["Flags"])]
+    expected = expected_sequence()
+    table = [(section["Name"]["Name"], section["Type"]["Name"],
+              tuple(flag["Name"] for flag in section["Flags"]["Flags"]))
+             for section in sections if section["Type"]["Name"] != "SHT_NULL"]
+    if table != EXPECTED_SECTIONS:
+        problems.append("the section table is %r, not the documented six sections %r"
+                        % (table, EXPECTED_SECTIONS))
+    allocated = [name for name, _, flags in table if "SHF_ALLOC" in flags]
     if allocated != [".text"]:
         problems.append("allocated sections are %r, not exactly ['.text']" % (allocated,))
-    expected = expected_sequence()
-    text = [s for s in sections if s["Name"]["Name"] == ".text"]
-    if text and text[0]["Size"] != 4 * len(expected):
-        problems.append(".text is %d bytes, not %d (one word per instruction)"
-                        % (text[0]["Size"], 4 * len(expected)))
+    sizes = {".text": 4 * len(expected),
+             ".rela.text": 24 * len(EXPECTED_RELOCATIONS)}
+    for section in sections:
+        name = section["Name"]["Name"]
+        if name in sizes and section["Size"] != sizes[name]:
+            problems.append("%s is %d bytes, not %d"
+                            % (name, section["Size"], sizes[name]))
 
     defined = {s["Name"]["Name"]: s for s in symbols
                if s["Section"]["Name"] != "Undefined"}
@@ -184,38 +251,74 @@ def audit(elf, readobj, objdump):
         if park["Size"] != 4:
             problems.append("%s is %d bytes, not one instruction" % (PARK, park["Size"]))
 
-    if len(relocations) != 3:
-        problems.append("expected exactly 3 relocations, found %d" % len(relocations))
+    # Every relocation, bound to the instruction it patches and to what it
+    # points at: the two park halves may not move off the `adrp`/`add` pair, and
+    # the branch may not move off its own word.
+    if [group["section"] for group in groups] != [".rela.text"]:
+        problems.append("relocation sections are %r, not exactly ['.rela.text']"
+                        % ([group["section"] for group in groups],))
+    observed = sorted((r["Offset"], r["Type"]["Name"], r["Symbol"]["Name"])
+                      for r in relocations)
+    wanted = sorted((offset, kind, symbol)
+                    for offset, _, kind, symbol in EXPECTED_RELOCATIONS)
+    if observed != wanted:
+        problems.append("relocations are %r, not exactly %r" % (observed, wanted))
+    by_offset = {insn["offset"]: insn for insn in instructions}
+    for offset, mnemonic, kind, symbol in EXPECTED_RELOCATIONS:
+        here = [r for r in relocations if r["Offset"] == offset]
+        if not here:
+            problems.append("no relocation at 0x%x, where the %s belongs" % (offset, kind))
+            continue
+        insn = by_offset.get(offset)
+        if insn is None:
+            problems.append("no instruction at 0x%x, where a %s relocation points"
+                            % (offset, kind))
+        elif insn["mnemonic"] != mnemonic:
+            problems.append("the %s relocation at 0x%x patches '%s', not '%s'"
+                            % (kind, offset, insn["mnemonic"], mnemonic))
+        if kind == "R_AARCH64_JUMP26":
+            if here[0]["Addend"] != 0:
+                problems.append("the %s relocation at 0x%x has addend 0x%x, not 0"
+                                % (kind, offset, here[0]["Addend"]))
+        elif park is not None and here[0]["Addend"] != park["Value"]:
+            problems.append("the %s relocation at 0x%x points at 0x%x, not at the park's 0x%x"
+                            % (kind, offset, here[0]["Addend"], park["Value"]))
     branches = [r for r in relocations if r["Type"]["Name"] == "R_AARCH64_JUMP26"]
-    if len(branches) != 1:
-        problems.append("expected exactly one R_AARCH64_JUMP26, found %d" % len(branches))
-    elif branches[0]["Symbol"]["Name"] != CONTINUATION:
-        problems.append("the branch relocates to %r, not to %s"
-                        % (branches[0]["Symbol"]["Name"], CONTINUATION))
-    halves = [r for r in relocations if r["Type"]["Name"] in
-              ("R_AARCH64_ADR_PREL_PG_HI21", "R_AARCH64_ADD_ABS_LO12_NC")]
-    if len(halves) != 2:
-        problems.append("expected the two park-address halves, found %d" % len(halves))
-    elif park is not None and any(r["Addend"] != park["Value"] for r in halves):
-        problems.append("the park-address halves do not both point at 0x%x" % park["Value"])
-    stray = [r for r in relocations if r["Symbol"]["Name"] not in (".text", CONTINUATION)]
-    if stray:
-        problems.append("relocations against something other than .text or the continuation: %r"
-                        % [(r["Type"]["Name"], r["Symbol"]["Name"]) for r in stray])
+    # Exactly one exported symbol, and it is the entry: an alias defined at any
+    # offset would otherwise let something else claim to be part of this
+    # fragment without an instruction to match.
+    extra_globals = [s["Name"]["Name"] for s in symbols
+                     if s["Binding"]["Name"] == "Global" and s["Name"]["Name"]
+                     and s["Section"]["Name"] != "Undefined"]
+    if extra_globals != [ENTRY]:
+        problems.append("defined global symbols are %r, not exactly ['%s']"
+                        % (extra_globals, ENTRY))
+    other_functions = [s["Name"]["Name"] for s in symbols
+                       if s["Type"]["Name"] == "Function"
+                       and s["Name"]["Name"] not in (ENTRY, PARK)]
+    if other_functions:
+        problems.append("function symbols other than the entry and the park: %r"
+                        % (other_functions,))
 
     if len(instructions) != len(expected):
         problems.append("the fragment is %d instructions, not %d"
                         % (len(instructions), len(expected)))
-    for index, (mnemonic, operands) in enumerate(expected):
+    for index, (mnemonic, operands, pinned) in enumerate(expected):
         if index >= len(instructions):
             break
         actual = instructions[index]
         if actual["mnemonic"] != mnemonic:
             problems.append("instruction %d is '%s %s', expected '%s'"
                             % (index, actual["mnemonic"], actual["operands"], mnemonic))
-        elif operands is not None and actual["operands"] != operands:
+            continue
+        if operands is not None and actual["operands"] != operands:
             problems.append("instruction %d is '%s %s', expected '%s %s'"
                             % (index, mnemonic, actual["operands"], mnemonic, operands))
+            continue
+        if pinned is not None and registers(actual["operands"]) != pinned:
+            problems.append("instruction %d is '%s %s', which uses registers %r, not %r"
+                            % (index, mnemonic, actual["operands"],
+                               registers(actual["operands"]), pinned))
 
     for index, insn in enumerate(instructions):
         mnemonic = insn["mnemonic"]
@@ -371,6 +474,46 @@ MUTATIONS = [
     ("FAR_EL1 not captured",
      ("    mrs x0, far_el1\n    str x0, [sp, #0x118]\n", ""),
      "0x118 is never written"),
+    # The park address is built by two relocated instructions whose registers a
+    # relocation alone would not pin, so a fragment can keep both halves and
+    # still hand the continuation something other than the park.
+    ("the park address built in another register",
+     ("    adrp x1, KerubaEl0SyncCapturePark",
+      "    adrp x2, KerubaEl0SyncCapturePark"),
+     "not ['1']"),
+    ("the park add takes another base",
+     ("    add x1, x1, :lo12:KerubaEl0SyncCapturePark",
+      "    add x1, x2, :lo12:KerubaEl0SyncCapturePark"),
+     "not ['1', '1']"),
+    ("the park halves swapped places",
+     ("    adrp x1, KerubaEl0SyncCapturePark\n"
+      "    add x1, x1, :lo12:KerubaEl0SyncCapturePark",
+      "    add x1, x1, :lo12:KerubaEl0SyncCapturePark\n"
+      "    adrp x1, KerubaEl0SyncCapturePark"),
+     "relocations are"),
+    # A relocation on the first instruction would patch the frame setup or a
+    # save, so it must be refused even though its type is one the fragment uses.
+    ("a fourth relocation on the frame setup",
+     ("    sub sp, sp, #0x120\n",
+      "    sub sp, sp, #0x120\n"
+      "    .reloc 0x00, R_AARCH64_ADR_PREL_PG_HI21, KerubaEl0SyncCapturePark\n"),
+     "relocations are"),
+    # Something else exported from this object would let a consumer link a symbol
+    # whose bytes no instruction in this fragment was checked against.
+    ("an exported alias of the entry",
+     ("    .size KerubaEl0SyncCapture, .-KerubaEl0SyncCapture\n",
+      "    .size KerubaEl0SyncCapture, .-KerubaEl0SyncCapture\n"
+      "    .globl KerubaEl0SyncAlias\n"
+      "    .set KerubaEl0SyncAlias, KerubaEl0SyncCapture\n"),
+     "defined global symbols are"),
+    # Bytes that are allocated are loadable, and bytes that are not allocated are
+    # still a change to what this object is; the whole table is pinned.
+    ("an extra section",
+     ("    .size KerubaEl0SyncCapturePark, .-KerubaEl0SyncCapturePark\n",
+      "    .size KerubaEl0SyncCapturePark, .-KerubaEl0SyncCapturePark\n"
+      "    .section .extra, \"MS\", %progbits, 1\n"
+      "    .byte 0x00\n"),
+     "the section table is"),
 ]
 
 
@@ -384,6 +527,7 @@ def main(argv):
     parser.add_argument("--crate", default=os.path.dirname(os.path.abspath(__file__)))
     parser.add_argument("--keep-scratch", action="store_true")
     args = parser.parse_args(argv)
+    require_tools(args.readobj, args.objdump)
 
     scratch = tempfile.mkdtemp(prefix="el0-sync-capture.")
     try:
