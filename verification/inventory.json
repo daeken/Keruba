@@ -113,6 +113,17 @@
         "HW-QEMU-Q35-X86",
         "TOOL-RUST-LLVM-X86"
       ]
+    },
+    {
+      "id": "M6-NET-WIRE-ARP-REPLY",
+      "scope": "crates/m6-net-wire/: pure RFC 826 Ethernet/IPv4 ARP request-to-reply frame transform; host-only, not linked into any kernel or device path",
+      "status": "specified_unverified",
+      "claim": "For one configured local Ethernet/IPv4 identity, answer() accepts exactly an untagged Ethernet II ARP request of 42 to 60 bytes with only zero trailer bytes, EtherType 0x0806, HTYPE 1, PTYPE 0x0800, HLEN 6, PLEN 4, OPER 1, Ethernet destination equal to the configured MAC or broadcast, Ethernet source equal to a nonzero unicast ARP sender hardware address, and target protocol address equal to the configured IPv4 address; the sender protocol address and target hardware address are echoed or ignored as specified. It returns a fixed 42-byte owned reply with RFC 826 sender/target fields swapped, or a closed Refusal and no output. The crate has no NIC, queue, buffer custody, DMA, link state, ARP cache, allocation, socket or I/O. Host tests cover the committed literal request/reply pair, an independent Python reply builder, malformed and foreign cases and a bounded byte sweep; nothing is proved, no kernel or device was linked, and no packet was transmitted or captured.",
+      "check": "bash crates/m6-net-wire/check.sh",
+      "depends_on": [
+        "SPEC-RFC826",
+        "SPEC-ETHERNET-II"
+      ]
     }
   ],
   "proof_obligations": [
@@ -305,6 +316,16 @@
       "id": "SPEC-UART-16550",
       "scope": "16550-compatible UART register set on an ISA COM1",
       "detail": "Transmit-holding-empty and transmitter-empty line-status bits as transmit readiness, the divisor/DLAB and FIFO programming sequence used at init, and the fact that this port is the serial sink QEMU exposes for -serial. No baud-rate, flow-control or physical-line claim."
+    },
+    {
+      "id": "SPEC-RFC826",
+      "scope": "RFC 826, An Ethernet Address Resolution Protocol; IANA Address Resolution Protocol (ARP) Parameters",
+      "detail": "ARP packet field order and widths, hardware type 1 (Ethernet), protocol type 0x0800 (IPv4), operation 1 (request) and 2 (reply), and the request/reply sender-target swap. The IANA ARP parameters registry supplies the hardware type and operation codes; no ARP cache, probe or conflict-detection behavior is taken from it."
+    },
+    {
+      "id": "SPEC-ETHERNET-II",
+      "scope": "RFC 894 Ethernet II encapsulation; IEEE EtherType registry; IEEE 802.1Q/802.1ad tag values",
+      "detail": "14-byte Ethernet II header (destination, source, EtherType), the 46-byte minimum data field and zero padding to the 60-byte frame without FCS, EtherTypes 0x0800 (IPv4) and 0x0806 (ARP), and the excluded VLAN TPIDs 0x8100, 0x88a8 and legacy 0x9100. No FCS handling, physical-layer, VLAN or 802.3 LLC/SNAP behavior is modeled."
     }
   ],
   "axioms": [],
