@@ -647,6 +647,7 @@ impl ExecClass {
     const CORE: ExecClass = ExecClass { bits: CORE_CLASS };
 }
 
+#[derive(Clone, Copy)]
 struct Core {
     instance: InstanceId,
     manifest: Manifest,
@@ -722,6 +723,7 @@ spec fn child_installed(
                 &&& g.rights.subset_of(pg.rights)
                 &&& g.scope.subset_of(pg.scope)
                 &&& same_object(g.object, pg.object)
+                &&& same_domain(pg.holder, parent.domain)
                 &&& parent_is(g, GrantKey {
                     instance: parent.instance,
                     domain: parent.domain,
@@ -729,8 +731,25 @@ spec fn child_installed(
                     serial: parent.serial,
                 })
                 &&& g.serial == h.serial
+                &&& g.local == h.local
             },
             None => false,
+        },
+        None => false,
+    }
+}
+
+/// The parent check a commit performed against its own pre-state: the parent
+/// grant was live, carried the parent handle's serial, and bounded the requested
+/// rights and scope. Stated over `old(self)` so the install bridge can consume
+/// it without re-deriving the transition's pre-state reads.
+spec fn old_parent_ok(old: &Core, parent: Handle, rights: Rights, scope: Scope) -> bool {
+    match grant_at(old, parent.domain.id, parent.local) {
+        Some(pg) => {
+            &&& !pg.fenced
+            &&& pg.serial == parent.serial
+            &&& rights.subset_of(pg.rights)
+            &&& scope.subset_of(pg.scope)
         },
         None => false,
     }
@@ -1211,7 +1230,6 @@ spec fn installs_child(old: &Core, new: &Core, idx: int, g: Grant) -> bool {
     &&& old.next_serial < u64::MAX
     &&& g.serial == old.next_serial
     &&& new.admissions == old.admissions
-    &&& new.delegation_used == old.delegation_used
     &&& new.cut_revision == old.cut_revision
     &&& same_record_option(new.record, old.record)
     &&& same_effect_key_option(new.retained, old.retained)
@@ -1509,6 +1527,7 @@ impl Core {
             match r {
                 Ok(h) => {
                     &&& child_installed(final(self), h, parent, ctx.domain, rights, scope)
+                    &&& old_parent_ok(old(self), parent, rights, scope)
                     &&& same_instance(final(self).instance, old(self).instance)
                     &&& final(self).manifest == old(self).manifest
                     &&& final(self).boot_id == old(self).boot_id
@@ -1516,6 +1535,9 @@ impl Core {
                     &&& final(self).next_serial == old(self).next_serial + 1
                     &&& final(self).admissions == old(self).admissions
                     &&& final(self).delegation_used == old(self).delegation_used
+                    &&& final(self).cut_revision == old(self).cut_revision
+                    &&& same_record_option(final(self).record, old(self).record)
+                    &&& same_effect_key_option(final(self).retained, old(self).retained)
                     &&& old(self).slots[base(ctx.domain.id) + h.local] == SlotEntry::Empty
                     &&& only_slot_changed(old(self).slots@, final(self).slots@, base(ctx.domain.id) + h.local)
                 },
@@ -1619,6 +1641,7 @@ impl Core {
             match r {
                 Ok(h) => {
                     &&& child_installed(final(self), h, parent, final(self).manifest.permit.target, rights, scope)
+                    &&& old_parent_ok(old(self), parent, rights, scope)
                     &&& h.domain.id.bits == final(self).manifest.permit.target.id.bits
                     &&& h.domain.inc == final(self).manifest.permit.target.inc
                     &&& h.local == destination
@@ -1629,6 +1652,9 @@ impl Core {
                     &&& final(self).delegation_used == true
                     &&& final(self).next_serial == old(self).next_serial + 1
                     &&& final(self).admissions == old(self).admissions
+                    &&& final(self).cut_revision == old(self).cut_revision
+                    &&& same_record_option(final(self).record, old(self).record)
+                    &&& same_effect_key_option(final(self).retained, old(self).retained)
                     &&& old(self).slots[base(final(self).manifest.permit.target.id) + destination] == SlotEntry::Empty
                     &&& only_slot_changed(old(self).slots@, final(self).slots@, base(final(self).manifest.permit.target.id) + destination)
                     &&& rights.subset_of(final(self).manifest.permit.rights)
@@ -2575,6 +2601,119 @@ proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
 }
 
 // ---------------------------------------------------------------------------
+/// Bridge from a real install to the invariant lemma: the proved success frame
+/// of `attenuate`/`delegate` supplies every input `install_preserves_inv`
+/// needs. Nothing here is assumed -- each fact is read off the transition's own
+/// postcondition, so the invariant is exercised by the executable transitions
+/// rather than only by a hand-written `installs_child` hypothesis.
+proof fn exec_install_preserves_inv(
+    old: &Core,
+    new: &Core,
+    h: Handle,
+    parent: Handle,
+    holder: DomainKey,
+    rights: Rights,
+    scope: Scope,
+)
+    requires
+        inv(old),
+        same_instance(new.instance, old.instance),
+        new.manifest == old.manifest,
+        new.boot_id == old.boot_id,
+        child_installed(new, h, parent, holder, rights, scope),
+        old_parent_ok(old, parent, rights, scope),
+        same_instance(h.instance, old.instance),
+        same_instance(parent.instance, old.instance),
+        same_domain(h.domain, holder),
+        h.serial == old.next_serial,
+        new.next_serial == old.next_serial + 1,
+        new.admissions == old.admissions,
+        new.cut_revision == old.cut_revision,
+        same_record_option(new.record, old.record),
+        same_effect_key_option(new.retained, old.retained),
+        old.slots[base(h.domain.id) + h.local] == SlotEntry::Empty,
+        only_slot_changed(old.slots@, new.slots@, base(h.domain.id) + h.local),
+        (h.local as int) < domain_capacity(h.domain.id),
+        same_domain(holder, old.manifest.root) || same_domain(holder, old.manifest.service),
+    ensures inv(new)
+{
+    let idx = base(h.domain.id) + (h.local as int);
+    assert(same_domain(h.domain, holder));
+    assert(base(h.domain.id) == base(holder.id));
+    assert(idx == base(holder.id) + (h.local as int));
+    assert(0 <= idx && idx < TOTAL_SLOTS) by {
+        assert(ROOT_CAPACITY as int + SERVICE_CAPACITY as int == TOTAL_SLOTS);
+        if h.domain.id.bits == DomainId::ROOT.bits {
+            assert(base(h.domain.id) == 0);
+            assert(domain_capacity(h.domain.id) == ROOT_CAPACITY as int);
+        } else {
+            assert(base(h.domain.id) == ROOT_CAPACITY as int);
+            assert(domain_capacity(h.domain.id) == SERVICE_CAPACITY as int);
+        }
+    }
+    match grant_at(new, h.domain.id, h.local) {
+        Some(g) => {
+            assert(child_installed(new, h, parent, holder, rights, scope));
+            assert(same_domain(g.holder, holder));
+            assert(!g.fenced);
+            assert(g.serial == h.serial);
+            assert(g.local == h.local);
+            assert(same_domain(g.holder, old.manifest.root)
+                || same_domain(g.holder, old.manifest.service));
+            let pkey = GrantKey {
+                instance: parent.instance,
+                domain: parent.domain,
+                local: parent.local,
+                serial: parent.serial,
+            };
+            assert(parent_is(g, pkey));
+            match g.parent {
+                Some(p) => {
+                    assert(same_instance(p.instance, pkey.instance));
+                    assert(p.domain.id.bits == pkey.domain.id.bits);
+                    assert(p.domain.inc == pkey.domain.inc);
+                    assert(p.local == pkey.local);
+                    assert(p.serial == pkey.serial);
+                    match grant_at(old, parent.domain.id, parent.local) {
+                        Some(pg) => {
+                            assert(old_parent_ok(old, parent, rights, scope));
+                            assert(grant_at(old, p.domain.id, p.local) == Some(pg));
+                            assert(same_domain(p.domain, pg.holder));
+                            assert((p.local as int) < domain_capacity(p.domain.id));
+                            let pidx = base(p.domain.id) + (p.local as int);
+                            assert(0 <= pidx && pidx < TOTAL_SLOTS) by {
+                                assert(ROOT_CAPACITY as int + SERVICE_CAPACITY as int == TOTAL_SLOTS);
+                                if p.domain.id.bits == DomainId::ROOT.bits {
+                                    assert(base(p.domain.id) == 0);
+                                    assert(domain_capacity(p.domain.id) == ROOT_CAPACITY as int);
+                                } else {
+                                    assert(base(p.domain.id) == ROOT_CAPACITY as int);
+                                    assert(domain_capacity(p.domain.id) == SERVICE_CAPACITY as int);
+                                }
+                            }
+                            assert(placed_wf(old, pidx));
+                            assert(pg.serial < old.next_serial);
+                            assert(same_object(pg.object, old.manifest.object));
+                            assert(same_object(g.object, old.manifest.object));
+                            assert(pg.serial == p.serial);
+                            assert(p.serial < g.serial);
+                            assert(key_resolve(old, p) == Some(pg));
+                            assert(child_link_ok(old, g));
+                        },
+                        None => { assert(false); }
+                    }
+                },
+                None => { assert(false); }
+            }
+            assert(installs_child(old, new, idx, g)) by {
+                assert(new.slots[idx] == SlotEntry::Grant(g));
+            }
+            install_preserves_inv(old, new, idx, g);
+        },
+        None => { assert(false); }
+    }
+}
+
 // Executable non-vacuity witness
 // ---------------------------------------------------------------------------
 
@@ -2593,6 +2732,10 @@ pub fn successful_scenario() -> (ok: bool)
         Err(_) => { return false; }
     };
     assert(is_booted(&core, &fixture_manifest_spec(), instance));
+    proof {
+        inv_at_boot(&core, &fixture_manifest_spec(), instance);
+    }
+    assert(inv(&core));
     let root = Handle {
         instance,
         domain: core.manifest.root,
@@ -2618,10 +2761,22 @@ pub fn successful_scenario() -> (ok: bool)
         Err(_) => { return false; }
     }
     assert(attenuate_admissible(&core, &ctx_root, root, Rights::USE_ONLY, Scope::READ_ONLY));
+    let old_core = core;
     let child = match core.attenuate(&ctx_root, root, Rights::USE_ONLY, Scope::READ_ONLY) {
-        Ok(h) => h,
+        Ok(h) => {
+            assert((h.local as int) < domain_capacity(h.domain.id));
+            assert(same_domain(ctx_root.domain, core.manifest.root)
+                || same_domain(ctx_root.domain, core.manifest.service));
+            proof {
+                exec_install_preserves_inv(
+                    &old_core, &core, h, root, ctx_root.domain, Rights::USE_ONLY, Scope::READ_ONLY,
+                );
+            }
+            h
+        }
         Err(_) => { return false; }
     };
+    assert(inv(&core));
     assert(use_admissible(&core, &ctx_root, child, Effect::Read));
     match core.use_grant(&ctx_root, child, Effect::Read) {
         Ok(_) => {}
@@ -2636,6 +2791,7 @@ pub fn successful_scenario() -> (ok: bool)
         Rights::USE_ONLY,
         Scope::READ_ONLY,
     ));
+    let old_core = core;
     let delegated = match core.delegate(
         &ctx_root,
         root,
@@ -2644,9 +2800,26 @@ pub fn successful_scenario() -> (ok: bool)
         Rights::USE_ONLY,
         Scope::READ_ONLY,
     ) {
-        Ok(h) => h,
+        Ok(h) => {
+            assert((h.local as int) < domain_capacity(h.domain.id));
+            assert(same_domain(core.manifest.permit.target, core.manifest.root)
+                || same_domain(core.manifest.permit.target, core.manifest.service));
+            proof {
+                exec_install_preserves_inv(
+                    &old_core,
+                    &core,
+                    h,
+                    root,
+                    core.manifest.permit.target,
+                    Rights::USE_ONLY,
+                    Scope::READ_ONLY,
+                );
+            }
+            h
+        }
         Err(_) => { return false; }
     };
+    assert(inv(&core));
     let ctx_service = AuthCtx {
         instance,
         boot_id: core.boot_id,
