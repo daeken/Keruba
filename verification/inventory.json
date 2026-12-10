@@ -124,6 +124,19 @@
         "SPEC-RFC826",
         "SPEC-ETHERNET-II"
       ]
+    },
+    {
+      "id": "M6-NET-WIRE-ICMP-ECHO",
+      "scope": "crates/m6-net-wire/: pure IPv4 ICMPv4 echo request-to-reply transform; host-only, not linked into any kernel or device path",
+      "status": "specified_unverified",
+      "claim": "For one configured local Ethernet/IPv4 identity, echo_reply() accepts exactly an untagged Ethernet II IPv4 frame (42 to 590 bytes, frame length exactly 14 plus the IPv4 total length, no trailer) with EtherType 0x0800, the configured MAC as Ethernet destination, a nonzero unicast Ethernet source, IPv4 version 4 and IHL 5, a total length of 28 to 576 bytes matching the frame, a valid IPv4 header checksum, protocol 1 (ICMP), MF clear and fragment offset zero, a nonzero unicast source address, the configured IPv4 destination address, a valid ICMP checksum, and ICMP type 8 (echo request) with code 0; a payload of 0 to 548 bytes is copied unchanged. It returns an owned frame of at most 590 bytes with Ethernet, IPv4 and ICMP source/destination swapped, ICMP type 0, DSCP/ECN and identification zero, DF clear, TTL 64, identifier and sequence echoed, and both checksums recomputed with the RFC 1071 sum; otherwise it returns a closed EchoRefusal and no output. No fragment is reassembled, no ICMP error is emitted, and the crate has no NIC, queue, buffer custody, DMA, link state, ARP cache, allocation, socket or I/O. Host tests cover a committed literal request/reply pair with an odd-length payload, an independent Python reply builder, field, corruption, fragmentation, boundary and foreign cases, and a bounded byte sweep; nothing is proved, no kernel or device was linked, and no packet was transmitted or captured. The fixed reply defaults and the 576-byte datagram ceiling are an admitted local profile, not a general RFC 791 or RFC 792 conformance claim.",
+      "check": "bash crates/m6-net-wire/check.sh",
+      "depends_on": [
+        "SPEC-RFC791",
+        "SPEC-RFC792",
+        "SPEC-RFC1071",
+        "SPEC-ETHERNET-II"
+      ]
     }
   ],
   "proof_obligations": [
@@ -321,6 +334,21 @@
       "id": "SPEC-RFC826",
       "scope": "RFC 826, An Ethernet Address Resolution Protocol; IANA Address Resolution Protocol (ARP) Parameters",
       "detail": "ARP packet field order and widths, hardware type 1 (Ethernet), protocol type 0x0800 (IPv4), operation 1 (request) and 2 (reply), and the request/reply sender-target swap. The IANA ARP parameters registry supplies the hardware type and operation codes; no ARP cache, probe or conflict-detection behavior is taken from it."
+    },
+    {
+      "id": "SPEC-RFC791",
+      "scope": "RFC 791, Internet Protocol",
+      "detail": "IPv4 header field order and widths, version 4, IHL in 32-bit words, total length including the header, the 576-byte minimum datagram every implementation must accept, the identification and flags fields, MF and fragment offset, protocol number 1 for ICMP, and the header checksum position. No routing, options processing, fragmentation or reassembly behavior is taken from it."
+    },
+    {
+      "id": "SPEC-RFC792",
+      "scope": "RFC 792, Internet Control Message Protocol",
+      "detail": "Echo request (type 8, code 0) and echo reply (type 0, code 0) message format, the identifier and sequence fields, the echo data field, and the ICMP checksum covering the ICMP message. No ICMP error messages, redirects, timestamps or rate limiting are taken from it."
+    },
+    {
+      "id": "SPEC-RFC1071",
+      "scope": "RFC 1071, Computing the Internet Checksum",
+      "detail": "The 16-bit one's complement sum of big-endian words, zero padding of an odd trailing byte, end-around carry folding, and the property that a message carrying its own checksum sums to 0xFFFF."
     },
     {
       "id": "SPEC-ETHERNET-II",

@@ -82,7 +82,7 @@ fi
 printf '== cargo test (locked, offline, host %s)\n' "$host"
 mkdir -p target
 cargo test --locked --offline --target "$host" 2>&1 | tee target/test.log
-witnesses='literal_broadcast_request_emits_exact_committed_reply foreign_target_protocol_address_is_refused_without_output'
+witnesses='literal_broadcast_request_emits_exact_committed_reply foreign_target_protocol_address_is_refused_without_output icmp_echo_literal_vector_is_exact every_icmp_input_byte_is_handled_without_panic_or_partial_output'
 for witness in $witnesses; do
     if ! grep -qxE "^test $witness \\.\\.\\. ok$" target/test.log; then
         echo "the required test '$witness' did not run and pass" >&2
@@ -100,7 +100,8 @@ printf '== bare-metal no_std build\n'
 cargo build --locked --offline --lib --target aarch64-unknown-none-softfloat
 
 printf '== vector digests\n'
-shasum -a 256 testdata/broadcast-request.hex testdata/broadcast-reply.hex
+shasum -a 256 testdata/broadcast-request.hex testdata/broadcast-reply.hex \
+    testdata/icmp-echo-request.hex testdata/icmp-echo-reply.hex
 
 printf '== independent Python vector oracle\n'
 python3 vectors.py
