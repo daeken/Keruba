@@ -1,0 +1,10 @@
+[package]
+name = "arch-aarch64"
+description = "AArch64 (ARMv8.0-A, EL1) platform layer for Keruba M1"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "arch_aarch64"

@@ -1,0 +1,27 @@
+# Cross-compilation settings for the M1 bare-metal image.
+#
+# The target is the stock tier-2 `aarch64-unknown-none-softfloat` profile:
+# `softfloat` means the target's feature set has `fp-armv8` and `neon` off, so
+# LLVM never emits floating point or SIMD instructions (including in its
+# `memcpy`/`memset` lowering). There is therefore no FP/SIMD state to save or
+# initialise and no `CPACR_EL1.FPEN` trapping to set up in M1. A custom target
+# JSON would give the same codegen but would require `-Z build-std`, i.e. a
+# nightly compiler, which the pinned toolchain is not.
+#
+# `cortex-a72` matches the `-cpu cortex-a72` in the pinned QEMU command line
+# (see `scripts/smoke.py`); codegen for it runs unchanged on any newer CPU.
+#
+# The linker script is *not* listed here: `kernel/build.rs` passes it to
+# `rust-lld` by absolute path, which keeps `cargo build` correct from any
+# working directory.
+[build]
+target = "aarch64-unknown-none-softfloat"
+
+[target.aarch64-unknown-none-softfloat]
+rustflags = [
+  "-C", "linker=rust-lld",
+  "-C", "relocation-model=static",
+  "-C", "target-cpu=cortex-a72",
+  "-C", "link-arg=--build-id=none",
+  "-C", "link-arg=-zmax-page-size=4096",
+]

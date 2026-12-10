@@ -1,0 +1,3 @@
+/target/
+*.serial.log
+.DS_Store

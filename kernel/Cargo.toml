@@ -1,0 +1,17 @@
+[package]
+name = "kernel"
+description = "Keruba M1 composition crate: bare-metal AArch64 kernel image for QEMU virt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[dependencies]
+arch-aarch64 = { path = "../crates/arch-aarch64" }
+
+[features]
+default = []
+# Compile-time probe that exercises the panic banner. `scripts/smoke.py` boots
+# this configuration as its second scenario; it is not part of a normal image.
+panic-probe = []

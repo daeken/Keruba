@@ -1,0 +1,28 @@
+# Keruba workspace root.
+#
+# Ownership note: this file, `Cargo.lock`, `.cargo/`, `crates/arch-aarch64/`,
+# `kernel/`, `scripts/` and `docs/boot-contract.md` belong to the M1 boot
+# milestone. `rust-toolchain.toml` is owned elsewhere (it pins the compiler for
+# every crate and for the Verus toolchain) and is deliberately not duplicated
+# here.
+[workspace]
+resolver = "3"
+members = ["crates/arch-aarch64", "kernel"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+
+# No unwinder, no unwinding tables, no `eh_personality`: panics abort, and the
+# panic path is the banner in `kernel/src/main.rs`.
+[profile.dev]
+panic = "abort"
+codegen-units = 1
+incremental = false
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+incremental = false
