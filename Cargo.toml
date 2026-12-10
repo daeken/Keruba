@@ -22,6 +22,11 @@ members = [
     # deliberately a separate crate: its exact three-segment ELF layout and
     # private entry have nothing in common with the M1 linker script.
     "kernel/m2b-activation",
+
+    # Opt-in M3 EL0 execution probe. Same rule as the M2b image: its only bin
+    # requires the `image` feature, so a default workspace build compiles
+    # nothing from this package and the M1/x86/M2b images are unaffected.
+    "kernel/m3-el0-probe",
 ]
 
 [workspace.package]
