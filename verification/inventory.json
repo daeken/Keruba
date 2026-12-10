@@ -8,18 +8,74 @@
       "claim": "A nonempty range is accepted exactly when its exclusive end fits in u64; acceptance returns that end without wraparound.",
       "check": "python3 verification/verify.py",
       "depends_on": ["TOOL-VERUS"]
+    },
+    {
+      "id": "BOOT-M1",
+      "scope": "kernel/ + crates/arch-aarch64/: single-core QEMU serial boot",
+      "status": "specified_unverified",
+      "claim": "The supported boot recipe enters Rust and emits the hello line; a separate panic-probe image exercises the panic banner.",
+      "check": "python3 scripts/smoke.py",
+      "depends_on": ["BOOT-ENTRY-TCB", "BOOT-MMIO-TCB", "BOOT-PLATFORM-TCB", "PLAT-VIRT", "SPEC-ARM-BOOT", "TOOL-BUILD-LINK"]
     }
   ],
-  "proof_obligations": [],
-  "trusted_code": [],
-  "external_specifications": [],
+  "proof_obligations": [
+    {
+      "id": "OBL-BOOT-ENTRY",
+      "state": "open",
+      "scope": "BOOT-M1",
+      "detail": "Establish that the linked stack and BSS bounds lie within exclusive reserved RAM, startup assembly establishes the Rust entry ABI, and no exception or competing CPU can access pre-initialized state before entry."
+    },
+    {
+      "id": "OBL-BOOT-MMIO",
+      "state": "open",
+      "scope": "BOOT-M1",
+      "detail": "Refine bootstrap MMIO and platform calls against the stated address, width, alignment, control-register, ordering, and device assumptions. A QEMU observation is not proof of physical UART drain or general device safety."
+    }
+  ],
+  "trusted_code": [
+    {
+      "id": "BOOT-ENTRY-TCB",
+      "scope": "crates/arch-aarch64/ startup, kernel/ entry and linker script",
+      "detail": "Loader handoff, interrupt masks, stack setup, BSS stores, symbol layout and calling convention are trusted in M1."
+    },
+    {
+      "id": "BOOT-MMIO-TCB",
+      "scope": "crates/arch-aarch64/ console implementation",
+      "detail": "Fixed PL011 bootstrap MMIO and panic diagnostics are trusted; they do not represent a reusable runtime capability API."
+    },
+    {
+      "id": "BOOT-PLATFORM-TCB",
+      "scope": "crates/arch-aarch64/ CPU and power-off primitives",
+      "detail": "Privileged CPU operations, barriers, and the PSCI power-off conduit are reviewed against the supported platform; not verified."
+    }
+  ],
+  "external_specifications": [
+    {
+      "id": "SPEC-ARM-BOOT",
+      "scope": "BOOT-M1",
+      "reference": "docs/boot-contract.md",
+      "detail": "AArch64 entry, ELF loading, PL011 register effects and PSCI semantics are external dependencies, not Verus axioms or in-tree proofs."
+    }
+  ],
   "axioms": [],
-  "hardware_assumptions": [],
+  "hardware_assumptions": [
+    {
+      "id": "PLAT-VIRT",
+      "scope": "BOOT-M1",
+      "reference": "docs/boot-contract.md",
+      "detail": "The pinned one-core QEMU machine supplies the specified EL1 startup and reserved image/RAM layout, interrupt and translation state, device address, and PSCI conduit. This is not a physical hardware, DMA or SMP claim."
+    }
+  ],
   "verifier_limitations": [
     {
       "id": "TOOL-VERUS",
       "scope": "All current Verus claims",
       "detail": "Verus, its Rust frontend, vstd and the bundled solver are trusted for soundness. A successful source proof does not validate compiler lowering, linker output, or the machine."
+    },
+    {
+      "id": "TOOL-BUILD-LINK",
+      "scope": "BOOT-M1",
+      "detail": "The pinned Rust compiler, assembler, and linker correctly lower and lay out the selected image. Neither the machine code nor the compiler or linker is currently verified."
     }
   ]
 }
