@@ -1,22 +1,36 @@
-# M2a authority slice (first increment)
+# M2a host authority slice
 
-This document records what the first host-testable M2a authority slice
-implements, what Verus proves about it, and what remains trusted or missing. It
-is an increment of [C1-C3](contracts.md), not the [M2a proof gate](contracts.md#evidence-and-minimum-test-matrix):
-there is no revocation, so the admission-versus-revoke obligation is absent
-rather than discharged, and there is no cancellation, retirement,
-outstanding-effect ledger, address space, hardware path, or Linux ABI contact.
+This document records what the host-testable M2a authority fixture implements,
+what Verus proves about it, and what remains trusted or missing. It began as the
+first increment of [C1-C3](contracts.md) -- bootstrap, authenticated entry, use,
+attenuation and one-shot delegation -- and now also carries the executable
+increment that implements the reviewed [revoke and retire
+contract](authority-revoke.md): a serialized admission cut, one synthetic
+retained effect and exact retirement of fenced grant storage.
 
-**Status:** `verified` for the executable transition contract stated here, under
-[docs/verification.md](verification.md)'s status definitions. The proofs add no
-project-local axioms or external specifications and use no `assume`, `admit` or
-`external_body`. Instance-id allocation is the one seam deliberately *outside*
-the verified scope: it is plain host Rust that never appears inside the `verus!`
-block, no verified statement refers to it, and no proof obligation is discharged
-by assuming anything about it. The trusted caller binding and bootstrap ingress
-are named in [Trust boundaries and gaps](#trust-boundaries-and-gaps), and the
-gate coverage is listed in [Contract status](#contract-status). A wider claim,
-including the rest of the M2a proof gate, is not made.
+It is still an increment, not the [M2a proof
+gate](contracts.md#evidence-and-minimum-test-matrix), C6, or a public ABI: there
+is no address space, frame, translation, device effect, scheduler, general grant
+forest or kernel linkage, and nothing here is claimed for a CPU, MMU or Linux
+userspace. What is not proved is listed under [Contract
+status](#contract-status) and [Trust boundaries and
+gaps](#trust-boundaries-and-gaps).
+
+**Status:** each transition contract stated here is proved exactly
+(`--no-cheating`, no `assume`, `admit`, `external_body` or project-local
+axioms), and so are the two executable whole-run witnesses. The increment as a
+whole is graded `conditionally_verified`, because one composition step is not
+proved: the auxiliary `cut_ledger` invariant (see [Open
+obligations](#open-obligations)) is established at the cut and kept by every
+frame that leaves the table alone, but its preservation across an install
+beneath an outstanding cut is argued and tested, not proved, and
+`finalize_preserves_inv` uses it as a hypothesis. The condition is exactly that
+undischarged step; nothing else in the claim depends on an unproved assumption. Instance-id allocation remains the one seam deliberately
+*outside* the verified scope: it is plain host Rust that never appears inside the
+`verus!` block, no verified statement refers to it, and no proof obligation is
+discharged by assuming anything about it. The trusted provider evidence,
+dispatcher custody and bootstrap ingress are named in [Trust boundaries and
+gaps](#trust-boundaries-and-gaps).
 
 The implementation is [`crates/authority/src/lib.rs`](../crates/authority/src/lib.rs).
 It is a single `no_std` Verus source: the same functions verified by Verus are
@@ -33,33 +47,51 @@ One compiled-in synthetic manifest, checked by `validate_manifest` before use:
 | Root domain | id `0`, incarnation `1` |
 | Service domain | id `1`, incarnation `1` |
 | Synthetic object | id `1`, incarnation `1` |
-| Root rights / scope | `USE_AND_DERIVE` / `READ_WRITE` |
+| Root rights / scope | `Use + Derive + Revoke` / `READ_WRITE` |
 | Delegation permit | `Root -> Service`, destination local `0`, `USE_ONLY` / `READ_ONLY` |
 | Boot id | `1` |
 | Instance id | issued by the private process-wide host issuer (unverified host code), starting at `1` |
 
-Grants live in one four-slot table (`DOMAIN_CAPACITY = 2` per domain):
+Grants live in one five-slot table (`ROOT_CAPACITY = 3`, `SERVICE_CAPACITY = 2`,
+four usable):
 
 | Global slot | Owner | Bootstrap content |
 | --- | --- | --- |
 | 0 | Root local 0 | root grant, serial `1`, no parent |
 | 1 | Root local 1 | empty (first attenuation destination) |
-| 2 | Service local 0 | empty (the one authorized delegation destination) |
-| 3 | Service local 1 | `Reserved`; a bootstrap reservation, never a grant |
+| 2 | Root local 2 | empty (second attenuation destination) |
+| 3 | Service local 0 | empty (the one authorized delegation destination) |
+| 4 | Service local 1 | `Reserved`; a bootstrap reservation, never a grant |
 
-Serials start at `2` (`FIRST_FREE_SERIAL`), increase by one per installed child,
-never wrap, and are checked against the handle at every use. The root grant is
-not reissued by attenuation: a child always allocates a fresh serial.
+Per-domain bounds are exclusive (`Root` locals `0..3`, `Service` locals `0..2`),
+first-free selection stays in local order, and the service namespace was not
+widened for the revoke increment. The remainder of the per-core state:
+
+| Item | Bootstrap value |
+| --- | --- |
+| Grant serial frontier (`next_serial`) | `2` (`FIRST_FREE_SERIAL`) |
+| Admissions counter | `0` |
+| Delegation permit | unused |
+| Cut revision | `0` (the first accepted cut issues `1`) |
+| Retirement record | empty (capacity one) |
+| Retained effect slot | empty (capacity one) |
+
+Serials start at `2`, increase by one per installed child, never wrap, and are
+checked against the handle at every use. The root grant is not reissued by
+attenuation: a child always allocates a fresh serial. `Use` and `Retain` share
+the admissions counter; `BeginRevoke` draws the separate cut revision, which can
+issue `u64::MAX` once and then reports `NoSpace`. Finalization and completion
+reset no counter. Revocation never restores the delegation permit.
 
 Serials, domains and the object are identical in every incarnation, so they
 alone would let a selector from one dispatcher resolve in another. Each core
 therefore also carries an opaque `InstanceId`, stamped into every handle,
-context and grant key. The internal contracts prove that differing ids block
-admission and that rejection leaves the core unchanged. The precise `Stale`
-result and pre-lookup ordering are inspected and tested, not proved; the
-context checks run before the handle-id check. The grant key records the
-admitted grant's provenance for the receipt; it is not another lookup or an
-additional authorization check.
+context, grant key, effect key, ticket and retirement record. The internal
+contracts prove that differing ids block admission and that rejection leaves
+the core unchanged. The precise `Stale` result and pre-lookup ordering are
+inspected and tested, not proved; the context checks run before the handle-id
+check. The grant key records the admitted grant's provenance for the receipt;
+it is not another lookup or an additional authorization check.
 
 ## Public surface
 
@@ -74,87 +106,239 @@ additional authorization check.
 - `InstanceId` is opaque: its field is private and it has no public constructor.
   The only production path for a public dispatcher goes through the verified
   constructor `boot_with_instance`, whose only caller is the host `bootstrap`;
-  the executable proof witness constructs private synthetic input separately.
+  the executable proof witnesses construct private synthetic input separately.
   An instance id is an identity, not a credential.
 - `Dispatcher::root_handle() -> Handle` re-issues the existing root grant's
   selector. It mints no grant and creates no authority; using it still requires
-  the authenticated root context.
+  the authenticated root context, and after whole-root retirement it is stale.
 - `Dispatcher::root(request)` / `Dispatcher::service(request)` are the fixed
   entries. They build the `AuthCtx` from the instance id, the compiled-in
   manifest and the boot id; the request cannot name or select a principal.
-- `Request` = `Use { handle, effect }`, `Attenuate { parent, rights, scope }`,
-  `Delegate { parent, target, destination, rights, scope }`. A request carries
-  selectors only; every field is rechecked.
-- `Response` = `Used(UseReceipt)`, `Attenuated(Handle)`, `Delegated(Handle)`.
+- `Request` = `Use { handle, effect }`, `Retain { handle, effect }`,
+  `Attenuate { parent, rights, scope }`, `Delegate { parent, target,
+  destination, rights, scope }`, `BeginRevoke { revoker, target, disposition }`,
+  `Poll { ticket }`. A request carries selectors and request-local input only;
+  every field is rechecked. No request can carry completion evidence or a
+  finalization directive.
+- `Response` = `Used(UseReceipt)`, `Retained(UseReceipt)`, `Attenuated(Handle)`,
+  `Delegated(Handle)`, `Started(Ticket)`, `Progress(Progress)`.
+- `Rights` = `{ may_use, may_derive, may_revoke }`; `USE_ONLY` and
+  `USE_AND_DERIVE` contain no `Revoke`, and only the fixed manifest installs
+  `USE_DERIVE_AND_REVOKE`.
 - `Effect` = `Read | Write`, a closed enum. There is no bit pattern outside the
   set and no default arm in `Scope::allows`, so an effect cannot be mapped to
   the wrong scope by a value the object does not recognize.
+- `Ticket` is copyable and opaque: it selects the instance, exact target grant
+  key, object incarnation, cut revision and the original authenticated observer.
+  It is not a credential; matching it is necessary but never sufficient to
+  authorize a cut, and it grants no data access.
+- `Disposition` = `Proceed | CancelBeforeCommit`, a request-local
+  `BeginRevoke` input sampled after every other check. `Progress` =
+  `Pending | Ready`. `Completion` = `Pending | Completed`. All three are closed
+  enums.
+
+Two **private** composition entries exist on `Dispatcher` under the same
+serialized owner, and no fixture request routes to them:
+
+- `deliver_done()` takes no key at all: it asks the one fixture provider for
+  the evidence it captured at a committed retention, and delivers that. The
+  provider's captured key, not a caller-supplied or slot-derived key, is what
+  the core checks.
+- `finalize(ticket)` forwards the exact current ticket. It has no
+  grant-minting, admit or arbitrary-free operation: it can only remove the
+  stored affected set of the current record.
 
 `Handle` is `Copy` but opaque: its fields are private, it has no public
 constructor, and the only sources are `root_handle`, attenuation and delegation.
 Its bits are untrusted selectors. Every use resolves them in the authenticated
 domain's namespace and checks the instance, and the full
-domain/local/serial/object identity, plus the grant's holder, rights and scope.
-A handle copied between domains is denied; a handle from another dispatcher
-instance is `Stale`; copying bits never creates a grant. As C3 states,
-same-domain handle discovery is not treated as a protection boundary.
+domain/local/serial/object identity, plus the grant's holder, liveness, rights and
+scope. A handle copied between domains is denied; a handle from another
+dispatcher instance is `Stale`; copying bits never creates a grant. As C3
+states, same-domain handle discovery is not treated as a protection boundary.
 
 `UseReceipt` records that one effect was admitted. It is evidence, not a
 credential: no operation accepts it, and it cannot be used to retry or derive
-authority.
+authority, or to complete an effect.
 
 ## Transitions and exact outcomes
 
 Every transition checks in a fixed order and commits at one point. A pre-commit
 error leaves the whole state unchanged (`unchanged` in the spec, which includes
-the instance id, manifest, boot id, slots, serial counter, admission counter and
-delegation flag). The spec states success exactly, not just soundness:
+the instance id, manifest, boot id, slots, serial frontier, admission counter,
+delegation flag, cut revision, retirement record and retained slot). The spec
+states success exactly, not just soundness:
 
 ```text
-Core::use_grant   says r.is_ok() == use_admissible(old, ctx, handle, effect)
-Core::attenuate   says r.is_ok() == attenuate_admissible(old, ctx, parent, rights, scope)
-Core::delegate    says r.is_ok() == delegate_admissible(old, ctx, parent, target, destination, rights, scope)
+Core::use_grant    says r.is_ok() == use_admissible(old, ctx, handle, effect)
+Core::retain       says r.is_ok() == retain_admissible(old, ctx, handle, effect)
+Core::attenuate    says r.is_ok() == attenuate_admissible(old, ctx, parent, rights, scope)
+Core::delegate     says r.is_ok() == delegate_admissible(old, ctx, parent, target, destination, rights, scope)
+Core::begin_revoke says r.is_ok() == begin_revoke_admissible(old, ctx, revoker, target, disposition)
+Core::poll         says r.is_ok() == poll_admissible(old, ctx, ticket)
+Core::deliver_done says r == Ok(()) iff the key is the current retained key
+Core::finalize     says r.is_ok() == finalize_admissible(old, ticket)
 ```
 
 so a request is rejected iff it fails the named predicate. The error variants
-below describe the executable check order; the transition postconditions do
+below describe the executable check order; the transitions postconditions do
 not prove the exact `Error` variant.
 
 `use_grant`, in order: context instance equals the core's (`Stale`), boot id
 (`Stale`), exec class (`Unsupported`), domain is one of the fixed two (`Denied`),
 handle instance equals the core's (`Stale`), handle domain equals caller domain
 (`Denied`), local in range (`Invalid`), slot holds a grant (`Stale`), handle
-serial/object match (`Stale`), grant holder equals caller (`Denied`), `may_use`
-(`Denied`), scope allows the effect (`Denied`), admission counter not exhausted
-(`NoSpace`). Commit increments `admissions` and returns the receipt.
+serial/object match (`Stale`), grant holder equals caller (`Denied`), grant not
+fenced (`Stale`), `may_use` (`Denied`), scope allows the effect (`Denied`),
+admission counter not exhausted (`NoSpace`). Commit increments `admissions` and
+returns the receipt.
 
 `attenuate`, in order: the same context checks, parent instance (`Stale`), the
-parent-holder check, the parent holding both `may_use` and `may_derive`
-(`Denied`), requested rights/scope within the parent (`Denied`), serial not
-exhausted (`NoSpace`), a free local in the caller's domain (`NoSpace`).
-Commit installs one new grant at the first free local with the parent's object,
-the requested rights/scope, a fresh serial and the parent link, and increments
-`next_serial`. Only that one slot changes.
+parent-holder check, the parent not fenced (`Stale`), the parent holding both
+`may_use` and `may_derive` (`Denied`), requested rights/scope within the parent
+(`Denied`), serial not exhausted (`NoSpace`), a free local in the caller's domain
+(`NoSpace`). Commit installs one new grant at the first free local with the
+parent's object, the requested rights/scope, a fresh serial and the parent link,
+and increments `next_serial`. Only that one slot changes.
 
 `delegate`, in order: the same context checks, parent instance (`Stale`), the
-parent-holder check, the parent holding both `may_use` and `may_derive`,
-rights/scope within the parent, permit source equals caller (`Denied`), target
-id equals the permitted domain (`Denied`), destination in
-range (`Invalid`), destination equals the permitted slot (`Denied`), rights/scope
-within the permit (`Denied`), permit not already used (`Denied`), serial not
-exhausted (`NoSpace`), destination slot empty (`NoSpace`). Commit installs the
-service's grant with the parent link, consumes the permit
+parent-holder check, the parent not fenced (`Stale`), the parent holding both
+`may_use` and `may_derive`, rights/scope within the parent, permit source equals
+caller (`Denied`), target id equals the permitted domain (`Denied`), destination
+in range (`Invalid`), destination equals the permitted slot (`Denied`),
+rights/scope within the permit (`Denied`), permit not already used (`Denied`),
+serial not exhausted (`NoSpace`), destination slot empty (`NoSpace`). Commit
+installs the service's grant with the parent link, consumes the permit
 (`delegation_used = true`) and increments `next_serial`.
 
 The public entries repeat the instance, boot-id, class and domain checks, then
-dispatch.
+dispatch. The live-ancestry rule is not a separate walk in any transition: the
+inductive invariant states that every unfenced grant has an unfenced ancestor
+chain ending at the checked bootstrap root, so the single `fenced` test on the
+resolved selector covers the whole chain.
 
 Derivation is conjunctive: a parent must hold **both** `may_use` and
-`may_derive` to attenuate or delegate. A derive-only grant can still exist as a
-child, but it can neither mint children nor consume the one-shot delegation
-permit. Rights
-that are deliberately independent of Use would be a separate reviewed extension
-of C3, not a feature of this slice.
+`may_derive` to attenuate or delegate, and the rights subset check carries
+`Revoke` the same way, so an attenuation can keep it only if its live parent
+already had it. A derive-only grant can still exist as a child, but it can
+neither mint children, consume the one-shot delegation permit, nor start a cut.
+Rights that are deliberately independent of Use would be a separate reviewed
+extension of C3, not a feature of this slice.
+
+## Revoke and retirement
+
+This is the executable form of the [revoke and retire
+contract](authority-revoke.md). The contract remains the specification; this
+section records what the code and proofs actually cover.
+
+### State
+
+Grants are `Live` (unfenced) or `Fenced` while occupied; fencing keeps the
+occupant, its identity and its parent link, and removes its authority. The core
+holds at most one `RetirementRecord` and at most one retained effect key:
+
+- A record stores the instance, exact target grant key, object incarnation, cut
+  revision, the original authenticated observer domain, the exact affected grant
+  keys (one optional key per table slot) and either no dependency or the exact
+  retained effect key with an `Awaiting`/`Satisfied` flag.
+- An effect key is `(instance, object incarnation, exact grant key, kind,
+  admission number)`. The one fixture provider captures it from the retention
+  that committed, in the same serialized step, so it never stamps a key from the
+  slot when the activity ends.
+- An occupied grant is fenced **iff** the current record owns its exact key. That
+  is the `fenced_matches` conjunct of the ledger invariant, not a convention.
+
+### Cut
+
+`BeginRevoke`, in order: context checks; the revoker's ordered live-selector
+resolution (instance `Stale`, caller domain `Denied`, bounds `Invalid`, occupancy
+`Stale`, serial/object `Stale`, holder `Denied`, fenced `Stale`); `may_revoke`
+(`Denied`); the target's ordered live-selector resolution with the same codes;
+the exact target being in the revoker's inclusive subtree (`Denied`); an
+occupied record (`Busy`); cut-revision exhaustion (`NoSpace`); and the
+request-local disposition (`Cancelled`). A same-instance target in the other
+domain fails the caller-domain check before its bounds, occupancy or ancestry are
+examined: `Denied`, no target slot lookup, no state change.
+
+Commit is one step: compute the target's exact inclusive lineage snapshot
+(`lineage_snapshot`, one optional key per slot, derived from the exact parent
+links across holders), fence exactly those entries (`cut_table`), install the
+record, advance the cut revision and return `Started(ticket)`. No grant is
+removed. If a retained activity's exact grant is inside the snapshot, the record
+stores it as an `Awaiting` dependency; otherwise it stores no dependency. The cut
+needs no later allocation: the record's capacity is the table size.
+
+### Drain and finalize
+
+- `Poll { ticket }`, in order: context checks, ticket instance (`Stale`),
+  ticket observer equals the authenticated caller (`Denied`), then the whole
+  current record (target, object, revision, instance; `Stale` on any mismatch or
+  an empty record). It is read-only and reports exactly `Pending` while the one
+  obligation is awaiting, otherwise `Ready`. `Ready` frees nothing.
+- `deliver_done` (private, provider-only, no key from the caller) accepts
+  exactly the current retained key (`Stale` otherwise). It clears the retained
+  slot, and it flips the record's obligation to `Satisfied` -- keeping the
+  original key -- only when that obligation was awaiting the same key. A
+  completion that arrives before its cut, or that is disjoint from the current
+  cut, leaves the record untouched. A replay is `Stale` and changes nothing.
+- `finalize(ticket)` (private) matches the entire current ticket (`Stale` on any
+  mismatch or an empty record) before looking at readiness. While the obligation
+  is `Awaiting` it reports `Pending` and changes nothing. Otherwise it removes
+  exactly the record's affected fenced records (their parent links go with
+  them), returns those slots to `Empty`, consumes the record and reports
+  `Completed`. It resets no counter, mints no grant and has no arbitrary free.
+  The "no retained effect still depends on the affected set" condition is not
+  rechecked at finalization because the invariant already states it: a retained
+  key whose grant is in the affected set is exactly the record's dependency,
+  and once satisfied that key must be absent.
+
+Siblings outside the affected set keep their authority and are unaffected by the
+cut; a second, disjoint effect can occupy the retained slot while a cut is
+outstanding; a second admissible cut against an occupied record is `Busy`; and a
+revoker naming an already fenced local target gets `Stale` before `Busy`. An
+install beneath an outstanding cut can still succeed outside the fenced lineage
+(this is tested directly); nothing normal admission does is blocked by an
+outstanding record.
+
+### Specification choices made by the implementation
+
+The frozen contract left these to the implementation; each is stated in the
+source:
+
+- `revoke_started` records that the cut was taken below the revision ceiling
+  (`old.cut_revision != u64::MAX`, so the increment is exact and the new revision
+  is never the reserved zero), and that the observer domain is one of the two
+  fixed domains, which `BeginRevoke` checked before anything else.
+- The record's object is pinned to the checked placement's object
+  (`same_object(ticket.object, tg.object)`), so the recorded identity cannot
+  drift from the target it fenced.
+- `Provider::end`'s contract says its `None` result means exactly "nothing was
+  captured", so a provider cannot present an end for an activity it never saw.
+- The ledger invariant's record arm keeps the retained-key clause: `Satisfied`
+  keeps the original key but requires the activity to be absent, and any other
+  retained activity must sit outside the affected set.
+- `same_record_cut` is the weaker record relation used only for
+  `cut_ledger`: it keeps the target key and the affected set, while `deliver_done`
+  legitimately flips only the dependency flag. It is not a proxy for the
+  whole-record equalities used by the transition frames.
+- `clear_parent_survives` and the finalize lemmas take the surviving grant's
+  parent link as an explicit hypothesis where they need `live_at`; nothing was
+  assumed silently.
+- The lineage walk that decides membership is exact, and its termination
+  measure is the parent serial, not a fixed step bound: every link names a
+  strictly older grant, so `reach_serial` starts with exactly `k.serial` fuel
+  and the exec loop `descends_from` decreases on `cur.serial`. A link that does
+  not name an older grant is a definite "no", so no honest chain is truncated
+  and no broken one is followed. The contract's "bounded traversal terminates
+  and the computed set is exactly the transitive lineage" is met by that
+  argument and the `revoke_started` affected-set equation.
+- `root_placed` now says: whatever sits at the root's fixed slot is the exact
+  root incarnation with no parent and the manifest's rights, and the slot may be
+  empty after a completed whole-root cut (the contract admits that cut, and
+  nothing resolves from an empty slot). The earlier version required the root to
+  be placed at all times, which a whole-root finalization would contradict. The
+  `fenced` bit is still the only part a cut may change, and no other conjunct of
+  the invariant was weakened.
 
 ## Verification evidence
 
@@ -162,27 +346,22 @@ of C3, not a feature of this slice.
 Verus release and commit from `verification/toolchain.lock.json` (no fallback):
 
 1. `verus --no-cheating --crate-type=lib crates/authority/src/lib.rs`. Current
-   result: **77 verified, 0 errors** inside the `verus!` block. The verified
+   result: **198 verified, 0 errors** inside the `verus!` block. The verified
    source contains no `assume`, `admit`, `external_body` or `unsafe`.
-2. The same source compiled as host tests, then executed: **13 tests pass**.
-3. Negative compile probes proving `Handle` fields, `InstanceId`, `AuthCtx`,
-   `GrantKey`, `Dispatcher::core` and the host issuer module are unreachable
-   outside the crate, plus a positive probe that the public API is usable and a
-   bounded external probe of the cross-instance case.
+2. The same source compiled as host tests, then executed: **24 tests pass**.
+3. Thirteen negative compile probes with their expected codes, plus a positive
+   probe that the public API is usable and a bounded external probe of the
+   cross-instance and cross-observer cases.
 
-Proved postconditions:
+Baseline postconditions (still proved):
 
 - `BootstrapToken::consume`: `Ok` iff `manifest_valid`; on `Ok` the core is in
   `is_booted` state for that manifest and instance id (exact slots, root grant,
-  reserved slot, instance id, boot id, serials, counters).
-- `boot_core`: succeeds, and yields the booted state for the fixed manifest and
-  the given instance id.
-- `boot_with_instance`: the fixed manifest always validates, and the booted core
-  records exactly the id it was handed (so every handle, context and grant key
-  derived from it carries that id); the only declared failure is
-  `BootError::Exhausted`. The host wrapper `Dispatcher::bootstrap` allocates the
-  id and calls this constructor; it is outside the verified scope and proves
-  nothing itself.
+  reserved slot, instance id, boot id, serials, counters, empty record and empty
+  retained slot).
+- `boot_core` / `boot_with_instance`: the fixed manifest validates, the booted
+  core records exactly the id it was handed, and the only declared failure is
+  `BootError::Exhausted` (unreachable inside the constructor).
 - `Core::use_grant`: exact success characterization; on `Ok`, `use_admitted`
   states that the receipt names the resolved grant and effect and that only
   `admissions` changed; on `Err`, nothing changed.
@@ -192,38 +371,86 @@ Proved postconditions:
   permit), the permanent parent link, the fresh serial, the exposed handle and
   its instance id, the changed slot being the installed one and no other state
   drift; on `Err`, nothing changed.
-- `successful_scenario`: proved `true` as an executable function. It is the
-  non-vacuity witness: it boots, uses the root for `READ` and `WRITE`,
-  attenuates to `USE_ONLY`/`READ_ONLY`, uses the child for `READ`, delegates to
-  `Service`, and uses the delegated grant as `Service`, all through the real
-  transitions.
-  `--no-cheating` plus this witness is what rules out a reject-everything spec.
+- `successful_scenario`: proved `true` as an executable function over the real
+  transitions (boot, root `READ` and `WRITE`, attenuation, child `READ`,
+  delegation, service `READ`), which with `--no-cheating` rules out a
+  reject-everything spec.
 
-Host tests cover: the positive witness, the fixed entries committing once,
-cross-domain replay and forged/stale/out-of-range selectors, rights and scope
-amplification (including a derive-capable child that may not widen), a
-derive-only parent being denied a delegation that leaves the permit, the serial
-and the admission counter untouched, delegation destination/one-shot/target
-checks, cross-instance selectors being `Stale` while each instance's own
-selector still works (including a foreign parent for both derive entry points
-and foreign children that land in the same slot with the same serial), issuer
-exhaustion failing closed at `u64::MAX` without wrapping, the full-destination
-`NoSpace` path, failure atomicity, the receipt naming the requested effect, and
-manifest inventory checks.
+Revoke-increment postconditions:
 
-The probe crate sees `Handle` fields as private (`E0451`), `AuthCtx` and
-`GrantKey` as private (`E0603`), `InstanceId`'s field as private (`E0451`),
-`Dispatcher`'s core field as private (`E0451`), and the host issuer module as
-private (`E0603`), so an outside crate can neither forge an instance identity nor
-allocate or choose an id. Privacy of those types is therefore checked by the
-compiler, not only asserted in prose; it is not a Verus theorem about code
-outside the crate. The external probe boots three dispatchers through the public
-API in one process, runs the same attenuation and delegation on each so the
-selectors collide on live slots, and confirms every foreign root, child and
-delegated handle is `Stale` at every entry point -- including as the parent of
-both derive entries -- while each dispatcher's own selectors still work. A host
-unit test independently checks that rejected requests leave the admission
-counter unchanged.
+- `Core::retain`: exact success characterization; on `Ok`, `retention_recorded`
+  gives the shared admission frame plus the one retained slot holding this
+  effect's full key with its new admission number; on `Err`, nothing changed.
+- `Core::begin_revoke`: exact success characterization; on `Ok`,
+  `revoke_started` gives the exact frame -- one record with the exact ticket
+  identity and observer, the affected set equal to the target's inclusive
+  lineage snapshot, the table equal to `cut_table` of that set, the revision
+  advanced by one, and every other field unchanged; on `Err`, nothing changed.
+- `Core::poll`: `poll_observed` -- the whole state unchanged and exactly
+  `Pending` while the one obligation is awaiting, otherwise `Ready`.
+- `Core::deliver_done`: `activity_ended` -- exactly the named activity ends: the
+  retained slot clears, the record keeps its identity and affected set, and its
+  obligation becomes `Satisfied` only when it awaited the same key.
+- `Core::finalize`: `finalize_observed` -- `Pending` with the whole state
+  unchanged while awaiting, otherwise `Completed` with the table equal to
+  `cleared_table` of the affected set, the record consumed and every counter
+  unchanged.
+- `Provider::capture_from` captures exactly the retained key;
+  `Provider::end` yields a sealed event for exactly the captured key, at most
+  once, and `None` exactly when nothing was captured.
+- Invariant `inv`: exact fixed geometry, link/parent well-formedness, live
+  ancestor chains rooted at the checked bootstrap root, distinct serials, the
+  root placed, and `ledger_wf`. It holds at boot (`inv_at_boot`) and is proved
+  preserved by every enabled frame: `install_preserves_inv` (with the exec
+  wrapper `exec_install_preserves_inv`), `retain_preserves_inv`,
+  `unchanged_preserves_inv`, `done_preserves_inv`, `revoke_preserves_inv` (which
+  also yields `cut_ledger(new)`) and `finalize_preserves_inv` (which takes
+  `cut_ledger(old)`), with the helper lemmas `reach_*`, `cut_*`, `clear_*`,
+  `revoke_*`, `child_in_lineage` and `retained_in_cut`.
+- `revoke_witness_blocked_then_ready` and
+  `revoke_witness_cancel_and_cut_before_retain` are proved `true` as executable
+  functions over the real transitions. The first builds `R -> P -> S` and
+  `R -> Q`, retains through `S`, cuts `P` (so the affected set spans both
+  holders and `Q` is outside it), shows `Pending`, ends the activity with the
+  provider's captured evidence, shows `Ready`, finalizes once, and reuses the
+  freed Root local with a fresh serial while the old selector stays stale. The
+  second is reachable from bootstrap: an otherwise admissible cut is cancelled
+  before commit with the whole state unchanged, the still-live target keeps its
+  authority, and a cut taken before any retention is `Ready` at once while a
+  retention through its fenced target is `Stale`, not a capacity failure, with
+  both the ledger slot and the admissions counter available.
+
+Host tests cover the four contracts' proposed traces, each against the real
+public entries:
+
+| Contract trace | Host test |
+| --- | --- |
+| 1. Cut, blocked drain, unaffected sibling | `trace_one_cut_blocked_drain_and_unaffected_sibling`: subtree and `Revoke`-right denials; cut fences `P` and `S` but not `Q` or the root; `Pending` for the Root observer and `Denied` for Service; every affected use/attenuate/retain/delegate is `Stale` before permit checks; the sibling still commits; a second retention is `NoSpace`; a cut of the live root is `Busy`; wrong completion events discharge nothing; a saved ticket still polls and finalizes `Pending`; full Root attenuation is `NoSpace` |
+| 2. Exact completion and same-slot reuse | `trace_two_exact_completion_and_same_slot_reuse`: wrong-key events do nothing; the exact captured event makes the cut `Ready`; a new retention through `Q` survives a replay; finalization removes exactly `P` and `S`; re-attenuation into the same local mints a fresh serial and the old selector is `Stale`; the spent permit still denies; a second cut with only `Q`'s effect outstanding is `Ready`; old and wrong-revision tickets are `Stale` while the record is occupied; one finalization, duplicate `Stale`; `Q`'s effect releases its slot only on its own event |
+| 3. Other order, whole-root cut, unused slot | `trace_three_cancellation_and_ready_cut`, `trace_three_whole_root_cut_and_no_resurrection`, `trace_three_named_targets_and_revoker_authority`, `trace_three_blocked_delegation_after_a_cut`: pre-commit cancellation with full-state equality then live use/derive through the target; an effect that ends before its cut; a fenced target is `Stale` rather than `NoSpace` with an empty ledger; whole-root cut fences every descendant across both holders and still completes/finalizes with no live revoker; reissued `root_handle()` stays stale and a different host instance does not resurrect it; a live-but-foreign target (Service grant named by a Root caller) is `Denied` independently of its local bits, tested at the correct local, an out-of-range local and a wrong serial (the exact check order is inspected, not proved), and a foreign instance is `Stale`; delegation from a fenced parent is `Stale` and consumes nothing |
+| 4. Boundaries and visibility | `trace_four_exhausted_counters_keep_accepted_work_alive`: the admission and cut counters are parked at `u64::MAX` directly (a private boundary fixture no host run reaches), refuse every fresh number with full-state equality, and strand nothing -- the already accepted obligation still completes and finalizes. Serial exhaustion is covered by the transition contracts (`NoSpace` before install), not by parking the frontier. Plus the install-beneath-an-outstanding-cut test and every earlier baseline test |
+| (extra) Install beneath an outstanding cut | `install_beneath_an_outstanding_cut_keeps_the_cut_exact`: a live branch derives into a free Root local while a cut is outstanding; the child lands unfenced and usable, the fenced target stays `Stale`, the cut stays `Pending` until its own activity ends, and finalization removes only the cut |
+| (baseline) Bootstrap and derivation | `positive_witness_runs`, `public_entries_commit_once`, `receipt_names_the_admitted_effect`, `cross_domain_replay_is_denied`, `stale_and_invalid_selectors_are_denied`, `per_domain_geometry_and_revoke_rights`, `amplification_is_denied`, `derive_only_parent_cannot_spend_the_delegation_permit`, `cross_instance_selectors_are_stale`, `issuer_exhaustion_is_fail_closed`, `delegation_destination_and_one_shot_are_enforced`, `full_delegation_destination_reports_no_space`, `failed_transitions_leave_state_unchanged`, `manifest_inventory_is_checked` |
+
+The proof witnesses are also run by the host (`revoke_witness_blocked_then_ready_runs`,
+`revoke_witness_cancel_runs`), so a change that makes a witness unprovable fails
+the gate instead of silently disappearing.
+
+The probe crate sees `Handle` fields, `InstanceId`'s field, `Ticket`'s fields and
+`Dispatcher`'s core field as private (`E0451`), `AuthCtx`, `GrantKey`,
+`SyntheticDone` and the host issuer module as private types (`E0603`),
+`Dispatcher::deliver_done` and `Dispatcher::finalize` as private methods
+(`E0624`), and `Request` as having no completion or finalization variant
+(`E0599`). An outside crate can therefore neither forge an instance identity,
+allocate an id, construct provider evidence, construct a ticket, reach the
+private driver, nor add a completion arm to public dispatch. Privacy of those
+items is checked by the compiler, not only asserted in prose; it is not a Verus
+theorem about code outside the crate. The external probe boots three dispatchers
+through the public API in one process, runs the same attenuation and delegation
+on each so the selectors collide on live slots, and confirms every foreign root,
+child and delegated handle is `Stale` at every entry point -- including as the
+parent of both derive entries -- while each dispatcher's own selectors still
+work.
 
 Tests above are evidence, not proof status; only the Verus postconditions are a
 proof, and only for this source under the named toolchain trust.
@@ -232,60 +459,85 @@ proof, and only for this source under the named toolchain trust.
 
 | Field | Value |
 | --- | --- |
-| Status | `verified` ([verification.md](verification.md)) |
+| Status | `conditionally_verified` for the increment as a whole, with the one exact obligation attached: the `cut_ledger` install frame below. Each transition contract and witness in this document is proved exactly and unconditionally ([verification.md](verification.md)) |
 | Scope | `crates/authority/src/lib.rs`, the executable contract stated above |
-| Assumptions | `TOOL-VERUS`; the trusted composition root and fixed entries; fixed manifest. Instance-id allocation is outside the verified scope and is not an assumption of any proof |
-| Not claimed | the rest of the M2a proof gate, M2b/M3, kernel linkage, hardware |
+| Assumptions | `TOOL-VERUS`; the trusted composition root and fixed entries; fixed manifest; the named fixture provider's evidence and dispatcher custody. Instance-id allocation is outside the verified scope and is not an assumption of any proof |
+| Not claimed | the rest of the M2a proof gate, C6 reuse, M2b/M3, kernel linkage, hardware, Linux ABI |
 
 The transition contract above is `verified`: no project-local axioms and no
 unpaid external contracts for the checks and frames it states. It is not the
-full M2a gate either, because that gate requires admission versus revoke, and
-this increment has no revocation.
+full M2a gate, because that gate requires kernel caller binding, a general
+forest, and the parts listed as open below.
 
 Instance identity is split at a named seam, and the split is honest about which
 side is proved:
 
 - **Proved, inside the `verus!` block:** the private constructor succeeds with
   the exact fixed boot state for the supplied id. The internal grant transitions
-  cannot admit a handle or context with a different id, and rejected requests
-  leave the core unchanged. This
-  does not require the allocator to give distinct ids. Body inspection and
-  tests establish that the checks run before slot lookup and return `Stale`
-  for an instance mismatch when earlier checks have passed.
+  cannot admit a handle, context, effect key or ticket with a different id, and
+  rejected requests leave the core unchanged. This does not require the
+  allocator to give distinct ids. Body inspection and tests establish that the
+  checks run before slot lookup and return `Stale` for an instance mismatch when
+  earlier checks have passed.
 - **Not proved, outside the `verus!` block:** that the process-wide atomic hands
   out distinct, never-reused ids, and that its update loop terminates. That code
   is plain safe host Rust in a private module; Verus never sees it, no verified
   function calls it, and no postcondition mentions it. Distinctness of two
-  dispatchers booted in one process is therefore a *runtime property demonstrated
-  by the host tests and the external probe*, not a theorem. Cross-instance
-  rejection itself is proved by the admission predicates and also tested end to
-  end.
+  dispatchers booted in one process is therefore a *runtime property
+  demonstrated by the host tests and the external probe*, not a theorem.
+  Cross-instance rejection itself is proved by the admission predicates and also
+  tested end to end.
 
 The host-side separation property is graded `specified_unverified`
 (`M2A-HOST-INSTANCE-SEPARATION`, `M2A-HOST-ISSUER` in
 [`verification/inventory.json`](../verification/inventory.json)): it has a stated
 contract, and its implementation -- the local atomic issuer boundary and the
-fixed-role wrapper routing -- is reviewed and tested, not proved. It is not
-`conditionally_verified`, because no proof of the checks uses a named external
-contract: rejection on differing ids is proved internally, while the issuer's
-identity guarantee and correct public wrapper routing are both needed to apply
-that result to separately bootstrapped host dispatchers. Whether
-the allocator's update loop terminates under contention is an independent
-liveness question, not a premise of the safety checks.
-The external compile probes certify that safe callers cannot name the private
-issuer module or call `boot_with_instance` to choose an instance id.
+fixed-role wrapper routing -- is reviewed and tested, not proved.
+
+### Open obligations
+
+- **`cut_ledger` across an install beneath an outstanding cut.** The auxiliary
+  invariant `cut_ledger` says the record's affected set is always the target's
+  current lineage snapshot. `revoke_preserves_inv` establishes it at the cut,
+  and `cut_ledger_kept` preserves it across every frame that leaves the table
+  alone (`poll`, a delivery that leaves the record's identity alone, rejections,
+  retention). An install (attenuation or delegation) beneath an outstanding cut
+  is only *argued*: a new child needs a live parent, liveness implies an
+  unfenced ancestor chain, no fenced grant is in the affected set, so the new
+  child cannot be a descendant of the target and cannot appear in the snapshot.
+  That argument is inspected and covered by
+  `install_beneath_an_outstanding_cut_keeps_the_cut_exact`, but it is not a
+  theorem, and `finalize_preserves_inv` therefore takes `cut_ledger(old)` as a
+  hypothesis. This is the one proof obligation of the increment left open;
+  closing it needs a `cut_ledger` lemma for the install frame (or `live_wf`
+  strengthened to state "no fenced grant has a live descendant" for the new
+  child's parent), not a weaker finalize contract.
+- **Exact error variants.** Each transition proves success iff its named
+  admissibility predicate. The `Error` returned on failure is body-inspected and
+  tested, not proved to be the specific variant named in this document.
+- **Public dispatch refinement.** The fixed role wrappers and the private
+  driver's composition are reviewed and tested; a refinement proof that they
+  route exactly to the internal predicates is not claimed.
+- **Provider evidence and custody.** The core proves exact matching and
+  accounting against the sealed evidence. That the fixture provider really
+  observed the activity end, that its custody is exclusive, and that the
+  malformed-evidence constructor is test-only are trusted, named assumptions.
+- **Cancellation scope.** Pre-commit cancellation exists only on `BeginRevoke`;
+  there is no cancellation of an in-flight admission, no worker, no wake/resume
+  race and no timeout.
 
 ### M2a proof gate ([contracts.md](contracts.md#evidence-and-minimum-test-matrix))
 
 | Gate item | This slice |
 | --- | --- |
-| Executable transitions | Internal `BootstrapToken::consume`, `boot_core`, `Core::use_grant`, `Core::attenuate`, and `Core::delegate` contracts are proved. Public request dispatch and role routing are tested and reviewed, not proved against those contracts. |
+| Executable transitions | Internal `BootstrapToken::consume`, `boot_core`, `Core::use_grant`, `Core::retain`, `Core::attenuate`, `Core::delegate`, `Core::begin_revoke`, `Core::poll`, `Core::deliver_done` and `Core::finalize` contracts are proved. Public request dispatch and role routing are tested and reviewed, not proved against those contracts. |
 | Admissible success and defined denial | Each core transition proves `Ok` iff its named admissibility predicate. Exact rejection variants are only inspected and tested. |
-| Root provenance | Public host bootstrap installs one root in a new synthetic core via `BootstrapToken::consume` and the fixed checked manifest. No runtime request mints a root in an existing core. |
+| Root provenance | Public host bootstrap installs one root in a new synthetic core via `BootstrapToken::consume` and the fixed checked manifest. No runtime request mints a root in an existing core, and `root_handle()` never recreates a retired one. |
 | Attenuation | Covered: `child_installed` gives bounded rights/scope, same object, parent link, fresh serial, one-slot write frame |
-| Admission versus revoke | **Not covered**: there is no revocation, no admission fence, and no cut |
-| Stale identities | Covered: instance id, boot id, domain incarnation, slot serial, object incarnation, and grant holder are rechecked on every use |
-| Trusted caller binding and bootstrap ingress | Named: `AuthCtx` is constructed only by the fixed `root`/`service` entries; the trusted composition root holds `&mut Dispatcher`; the one-time token is per core instance; instance ids are allocated outside the verified scope (uniqueness not proved, and not needed by any proof) |
+| Admission versus revoke | Covered for this fixture: exact success frames for `Retain` and `BeginRevoke`, the inductive live-ancestor and ledger invariants, the admitted-dependent-before-cut and no-live-from-fenced result, and the two executable witnesses. An install beneath an outstanding cut keeps `cut_ledger` only by the argument above. |
+| Stale identities | Covered: instance id, boot id, domain incarnation, slot serial, object incarnation, grant holder, fence state, cut revision, and ticket observer are rechecked on every use |
+| Retirement and replay | Covered: one record and one retained slot with exact dependency accounting; `deliver_done` accepts only the current key; `Poll` and `finalize` are exact and read-only or state-exact; `Completed` removes exactly the affected set and resets no counter; old and duplicate tickets are `Stale` |
+| Trusted caller binding and bootstrap ingress | Named: `AuthCtx` is constructed only by the fixed `root`/`service` entries; the trusted composition root holds `&mut Dispatcher`; the one-time token is per core instance; instance ids are allocated outside the verified scope (uniqueness not proved, and not needed by any proof); the fixture provider and the private driver entries are trusted glue |
 
 ### M2a host cases ([contracts.md](contracts.md#evidence-and-minimum-test-matrix))
 
@@ -293,14 +545,26 @@ issuer module or call `boot_with_instance` to choose an instance id.
 | --- | --- |
 | Valid bootstrap use, attenuation, delegation each commit once | Covered by `successful_scenario` and `positive_witness_runs`/`public_entries_commit_once` |
 | Reject invalid caller/holder | Covered: `Denied` on handle-domain, holder, right or scope mismatch |
-| Cross-domain replay | Covered: a root handle at the service entry and a delegated handle at the root entry are denied |
-| Stale handle/instance | Covered: forged serial, object incarnation, empty slot, out-of-range local, wrong domain incarnation, and a handle from another dispatcher instance (`Stale`) |
-| Escalation or narrowed-right use | Covered: rights/scope widening is denied at attenuation and delegation; a write through a read-only child is denied |
+| Cross-domain replay | Covered: a root handle at the service entry, a delegated handle at the root entry, and a Root caller naming a Service target |
+| Stale handle/instance | Covered: forged serial, object incarnation, empty slot, out-of-range local, wrong domain incarnation, a fenced incarnation, and a handle from another dispatcher instance (`Stale`) |
+| Escalation or narrowed-right use | Covered: rights/scope widening is denied at attenuation and delegation, including keeping `Revoke`; a write through a read-only child is denied |
 | Delegation into a wrong or full slot | Covered: wrong target/destination and one-shot reuse are denied; full destination returns `NoSpace` |
-| Revoke a subtree; affected use denied at/after the cut; valid sibling use admitted | **Pending**: no revocation in this increment |
-| Pre-commit cancel and full-table failure leave no changes | Full-table failure and all pre-commit errors are covered by the `unchanged` postcondition and failure-atomicity test; cancellation is **pending** (no cancel path) |
-| Outstanding synthetic effects block completion | **Pending**: no effect ledger or retirement |
-| Duplicate/old ticket cannot finalize reused slots | **Pending**: no ticket or slot reuse |
+| Revoke a subtree; affected use denied at/after the cut; valid sibling use admitted | Covered: `P` fences `P` and `S`; `Q`, the root and an unrelated install outside the lineage stay live and usable; the affected effect keeps its slot until exact completion |
+| Pre-commit cancel and full-table failure leave no changes | Covered: `CancelBeforeCommit` on an otherwise admissible cut with full-state equality; full-table failures and every pre-commit error leave the state unchanged |
+| Outstanding synthetic effects block completion | Covered: `Pending` while awaiting, `Ready` only after the exact captured event, finalization blocked until then |
+| Duplicate/old ticket cannot finalize reused slots | Covered: superseded, wrong-revision and duplicate tickets are `Stale`; the freed slot is reused only by a fresh child with a new serial and the old selector stays stale |
+
+`verification/inventory.json` still records `M2A-HOST-REVOKE-CONTRACT` as
+`specified_unverified` (the contract document) and has no claim for the
+executable increment yet. The proposed claim, to be recorded with independent
+review, is
+`M2A-HOST-REVOKE` (`conditionally_verified`, check
+`bash scripts/authority-verify.sh`, scope `crates/authority/src/lib.rs: bounded
+host cut, synthetic retained effect and exact retirement, not linked into the
+kernel`, depending on `TOOL-VERUS`), attaching the `cut_ledger` install-frame
+obligation above and no other condition. Each transition contract is proved
+unconditionally; the grade reflects composition over reachable states only. No
+inventory file is edited by this increment.
 
 ## Trust boundaries and gaps
 
@@ -310,6 +574,17 @@ issuer module or call `boot_with_instance` to choose an instance id.
   instance. A trusted harness controls custody. The request does not itself
   select a caller. Kernel caller binding, public-wrapper refinement and a general
   inductive grant-forest invariant are not proved here.
+- **Provider evidence is trusted evidence.** The core proves that a sealed event
+  is matched exactly against the captured key and that only the matching event
+  can satisfy the obligation. It does not prove that the named fixture provider
+  observed the end of the work, that its custody is exclusive, or that the
+  test-only malformed-event constructor is never reachable in a composition.
+  `SyntheticDone`, `Ready` and `Completed` establish nothing about real
+  completion or frame reuse.
+- **The private driver is trusted glue.** `Dispatcher::deliver_done` and
+  `Dispatcher::finalize` are private methods with no request arm; an outside
+  crate cannot call them (compile probes), but the crate's own composition is
+  trusted to expose them only where the contract allows.
 - **One-time is per instance.** `BootstrapToken` is linear and private, and each
   `bootstrap()` call consumes one, so one core is installed per instance id. The
   image must call the C1 entry once; a process-global one-shot is not proved
@@ -320,53 +595,50 @@ issuer module or call `boot_with_instance` to choose an instance id.
   to the verified constructor. The counter stops at `u64::MAX` and reports
   exhaustion instead of wrapping, so the host bootstrap fails closed with
   `BootError::Exhausted`; a unit test checks that rule against a local counter
-  near the ceiling. Because the allocator is outside the verified scope, Verus
-  proves nothing about it and no proof assumes anything from it -- in
-  particular, no proof needs ids to be distinct. Distinctness within one process
-  is a runtime property demonstrated by the host tests and the external probe,
-  not a theorem. This is deliberate host provisioning for the slice. It is
-  **not** a kernel primitive, and this slice makes no claim about a fleet,
-  several boots sharing a process, or two independently created issuers. At C1
-  integration the boot path must supply the boot-unique id directly to the
-  verified constructor, and the inventory claim must record that the allocator
-  is no longer in the picture.
+  near the ceiling. Verus proves nothing about it and no proof assumes anything
+  from it. At C1 integration the boot path must supply the boot-unique id
+  directly to the verified constructor, and the inventory must record that the
+  allocator is no longer in the picture.
 - **The manifest is fixed.** `validate_manifest` is proved to identify the
   checked inventory, but in this slice it only ever receives the compiled-in
   fixture. Parsing an untrusted manifest and holding it to this contract is not
   in scope.
-- **No revocation or liveness.** There is no `Revoke`, no admission fence, no
-  parent/ancestor liveness check, no retirement ticket, no outstanding-effect
-  ledger and no cancellation. "No use after revoke" is absent rather than
-  proved. Parent liveness is trivial only because no grant is ever removed.
-- **No retirement or slot reuse.** Slots are never freed; serials never wrap
-  (`NoSpace` instead). `Busy` and `Cancelled` are defined but unreachable;
-  `Unsupported` is reachable only for a non-`Core` execution class, which has no
-  public constructor.
+- **One cut at a time, one activity per core.** There is one retirement record
+  and one retained effect slot. A second cut is `Busy`; a second retention is
+  `NoSpace`; there is no queue, timeout, retry scan or second effect pool. Only
+  `Read`/`Write` on one synthetic object exists.
+- **No storage reuse beyond the tables.** Finalization frees the fenced slots,
+  which a later child may reuse with a fresh serial; there is no tombstone pool,
+  no independently reusable object storage, and serials never wrap (`NoSpace`
+  instead). `Unsupported` is reachable only for a non-`Core` execution class,
+  which has no public constructor.
 - **Serialized only.** Transitions take `&mut self` and there is no interrupt or
   concurrent entry. The C2 single-owner discipline is a usage assumption, not a
   theorem, and no lock or memory ordering is modeled.
 - **No hardware, no isolation, no ABI.** Nothing here is linked into the kernel
-  image or claimed for a CPU, MMU, or Linux userspace. The proof trusts Verus,
-  vstd, the bundled solver, and Rust lowering and linking, per
+  image or claimed for a CPU, MMU, device or Linux userspace. The proof trusts
+  Verus, vstd, the bundled solver, and Rust lowering and linking, per
   `verification/inventory.json`'s `TOOL-VERUS` limitation.
-- **Test-only reach.** One host test writes `SlotEntry::Reserved` into the
-  delegation destination directly to exercise `NoSpace`. That is not a verified
-  transition and creates no authority; every other test uses public entries.
+- **Test-only reach.** Tests write `SlotEntry::Reserved` directly (to exercise
+  `NoSpace`) and mint `SyntheticDone` for a key the provider never captured (to
+  exercise rejection). Neither is a verified transition and neither creates
+  authority; every positive path uses the provider.
 - **Unlinked evidence only.** `verification/verify.py` runs the host checks and
   `verification/inventory.json` records their scope. Neither puts this crate
   into the kernel image.
 
 ## Next increment
 
-Revocation with an admission fence, retirement tickets, an outstanding-effect
-ledger with drain and finalize, and removal/reuse of grant records, including
-ancestor liveness and the concurrency cut. Then: wire `boot_core` and the fixed
-entries into the C1 image path, passing the boot path's boot-unique instance id
-directly to the verified constructor so the process-wide host allocator is not
-used in the image at all, with separately reviewed linkage and caller binding,
-and record in `verification/inventory.json` that the host allocator stays outside
-the verified scope. Only then consider additional domains, objects and an
-untrusted manifest source.
+Wire `boot_core` and the fixed entries into the C1 image path, passing the boot
+path's boot-unique instance id directly to the verified constructor so the
+process-wide host allocator is not used in the image at all, with separately
+reviewed linkage and caller binding, and record in
+`verification/inventory.json` that the host allocator stays outside the verified
+scope. Then close the open obligations that make the composition narrower than
+C3: the `cut_ledger` install frame, a refinement proof for the public wrappers,
+and only then additional domains, objects, an untrusted manifest source and
+more than one record or retained effect. C6 frame reuse, M2b and any hardware
+path come after that.
 
 ## Running it
 

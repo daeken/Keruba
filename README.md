@@ -49,9 +49,10 @@ These are QEMU tests, not a proof of the exception or IRQ code.
 - [Linux behavioral reference and compatibility tracking](docs/linux-compatibility.md)
 
 Verus checks standalone byte-range arithmetic and the internal transitions of
-an [authority fixture](docs/authority-slice.md) for grant use, attenuation, and
-delegation. Neither proof target is linked into the kernel. Revocation, platform
-discovery, and managed memory are still open parts of M2.
+an [authority fixture](docs/authority-slice.md): grant use, attenuation and
+delegation, plus a bounded host revoke with a synthetic retained effect and
+exact retirement. Neither proof target is linked into the kernel. Kernel caller
+binding, platform discovery and managed memory are still open parts of M2.
 The first Linux userspace milestone runs an unmodified statically linked init
 fixture; a working BusyBox shell follows. An early x86-64 port will test that the
 core contracts aren't tied to AArch64.
