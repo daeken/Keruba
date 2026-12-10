@@ -1,8 +1,8 @@
 # M2a host authority: revoke and retire
 
-**Proposed, `specified_unverified`.** This is the next unlinked host increment from `41b818c`, not a change to [C1–C3 or C6](contracts.md) and not a public ABI. [The first increment](authority-slice.md) remains the baseline for bootstrap, caller routing, use, attenuation and one-shot delegation. Here revocation ends authority at a serialized **admission cut**. Previously admitted retained effects end only on exact completion; grant storage is released only by a separate finalization. The slice has no frames, translations, device effects, scheduler, async request state, or kernel linkage.
+**Specification, `specified_unverified`.** This is the next unlinked host increment from `41b818c`, not a change to [C1–C3 or C6](contracts.md) and not a public ABI. [The first increment](authority-slice.md) remains the baseline for bootstrap, caller routing, use, attenuation and one-shot delegation. Here revocation ends authority at a serialized **admission cut**. Previously admitted retained effects end only on exact completion; grant storage is released only by a separate finalization. The slice has no frames, translations, device effects, scheduler, async request state, or kernel linkage.
 
-The executable increment implementing this contract is in `crates/authority/src/lib.rs` and recorded in [the authority slice](authority-slice.md), which notes the one proof obligation it leaves open. This document remains the specification.
+See [the executable authority slice](authority-slice.md) for the separate proof scope and evidence, and for the routing, provider and issuer boundaries. This document remains the broader specification.
 
 The executable follow-up should start from the latest landed authority baseline, not rewind to `41b818c`. Preserve the host issuer seam published in `0c7611b`: the process-wide host allocator is outside verified scope; verified bootstrap records the supplied instance ID. Prove rejection for mismatched IDs, not uniqueness or progress of the allocator.
 

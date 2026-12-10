@@ -39,8 +39,16 @@
       "id": "M2A-HOST-REVOKE-CONTRACT",
       "scope": "docs/authority-revoke.md: bounded host cut, synthetic retained effect, and exact retirement",
       "status": "specified_unverified",
-      "claim": "An authorized local target cut fences its whole subtree, including cross-domain descendants; admitted synthetic effects retain their exact dependencies until sealed completion. Only the private finalizer releases grant slots. Design only; no executable revoke path, hardware receipt, or C6 frame-reuse claim.",
+      "claim": "An authorized local target cut fences its whole subtree, including cross-domain descendants; admitted synthetic effects retain their exact dependencies until sealed completion. Only the private finalizer releases grant slots. This is the broader specification; see M2A-HOST-REVOKE for the separate executable proof scope. No hardware receipt or C6 frame-reuse claim.",
       "depends_on": ["OBL-M2A-AUTHORITY", "OBL-HOST-ROUTING"]
+    },
+    {
+      "id": "M2A-HOST-REVOKE",
+      "scope": "crates/authority/src/lib.rs: bounded host admission cut, synthetic retained effect, and exact grant retirement; not linked into the kernel",
+      "status": "verified",
+      "claim": "The five new Core operations prove exact admission, outcomes and frames against their specifications. Three executable revoke witnesses establish nonvacuity. The Core invariant includes the exact cut ledger across unaffected installs; the checked Dispatcher constructor and all dispatch and cleanup entries preserve the invariant with provider capture equal to the retained key. The capture gate is proved, not full routing or public response refinement. Actual lookup order, baseline exact error variants, host issuer uniqueness, provider authenticity and custody, kernel caller binding and hardware retirement are outside this claim.",
+      "check": "bash scripts/authority-verify.sh",
+      "depends_on": ["TOOL-VERUS"]
     },
     {
       "id": "M2B-PLATFORM-CONTRACT",

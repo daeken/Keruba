@@ -10240,6 +10240,7 @@ mod tests {
         assert!(matches!(d.core.slots[3], SlotEntry::Grant(Grant { fenced: true, .. })));
         assert!(matches!(d.core.slots[2], SlotEntry::Grant(Grant { fenced: false, .. })));
 
+        let before = fingerprint(&d);
         // `R` stays live throughout, yet naming the fenced `S` is still denied:
         // the target must resolve in the caller's namespace, not merely exist.
         assert!(matches!(
@@ -10250,7 +10251,24 @@ mod tests {
             }),
             Err(Error::Denied)
         ));
+        assert!(fingerprint(&d) == before);
         assert_eq!(d.finalize(ticket), Ok(Completion::Pending));
+        assert_eq!(d.deliver_done(), Ok(()));
+        assert_eq!(d.finalize(ticket), Ok(Completion::Completed));
+        assert!(matches!(d.core.slots[3], SlotEntry::Empty));
+
+        // Even without a live record or a Service occupant, the same foreign
+        // target is denied with no change. `R` is still a live revoker.
+        let before = fingerprint(&d);
+        assert!(matches!(
+            d.root(Request::BeginRevoke {
+                revoker: f.root,
+                target: f.s,
+                disposition: Disposition::Proceed,
+            }),
+            Err(Error::Denied)
+        ));
+        assert!(fingerprint(&d) == before);
     }
 
     #[test]
