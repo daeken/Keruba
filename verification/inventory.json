@@ -409,7 +409,7 @@
     {
       "id": "TRUST-M2BF-ASM",
       "scope": "kernel/m2b-frame-probe/src/vectors.s, src/leaf.s and every asm! block in src/image.rs",
-      "detail": "The sixteen terminal vector slots, the reused MMU-enable sequence, the one aligned leaf store and the withdrawal sequence are trusted assembly text: their interaction with the Rust ABI, rustc/LLVM lowering and the assembler's encoding is trusted. The smoke pins each compiled instruction's mnemonic, operands and encoding and rejects exclusive-monitor and LSE atomic RMW instructions, including the pair, byte and halfword forms, and the FEAT_LS64 single-copy-atomic accesses LD64B/ST64B/ST64BV/ST64BV0; it proves nothing about those instructions' semantics."
+      "detail": "The sixteen terminal vector slots, the reused MMU-enable sequence, the one aligned leaf store and the withdrawal sequence are trusted assembly text: their interaction with the Rust ABI, rustc/LLVM lowering and the assembler's encoding is trusted. The smoke pins each compiled instruction's mnemonic, operands and encoding and rejects exclusive-monitor and LSE atomic RMW instructions, including the pair, byte and halfword forms, and the FEAT_LS64 single-copy-atomic accesses LD64B/ST64B/ST64BV/ST64BV0. Those three families are a closed enumerated list, LS64 being the newest; the scan matches disassembled instruction text only, so a word rendered as data (a literal-pool .word slot) is not matched, and the image's five literal-pool words contain no atomic encoding. It proves nothing about those instructions' semantics."
     },
     {
       "id": "TRUST-M2BF-UNSAFE",

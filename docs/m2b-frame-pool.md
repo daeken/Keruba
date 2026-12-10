@@ -208,10 +208,21 @@ What the runner also checks statically, independent of what the guest says:
   `dsb ish; str xzr, [x0]; dsb ishst; tlbi vmalle1; dsb ish; isb; ret`, each
   instruction matched on mnemonic, operands and encoding with `nop` padding
   ignored (the one stated relaxation), and the whole image contains no atomic
-  RMW: neither an exclusive-monitor load/store (single or pair form, byte or
-  halfword) nor an LSE atomic memory instruction (including the byte and
-  halfword forms of LD*, ST*, SWP and CAS), and no FEAT_LS64 single-copy-atomic
-  64-byte access (`ld64b`, `st64b`, `st64bv`, `st64bv0`).
+  RMW from the three families the scan enumerates: an exclusive-monitor
+  load/store (single or pair form, byte or halfword), an ARMv8.1 LSE atomic
+  memory instruction (including the byte and halfword forms of LD*, ST*, SWP
+  and CAS), and an ARMv8.7 FEAT_LS64 single-copy-atomic 64-byte access
+  (`ld64b`, `st64b`, `st64bv`, `st64bv0`). FEAT_LS64 is the newest family on
+  that list, and the list is closed: an atomic instruction from a later
+  extension would pass the scan until it is added here.
+
+Known limit of the atomic scan, stated rather than closed: it matches the
+*disassembled text*. A word the pinned objdump renders as `.word` is therefore
+not matched as an instruction, and the image has five such words at
+`0x4008_0050`..`0x4008_0060` (values `0x400a_4000`, `0`, `0x4008_c000`, `0`,
+`0x4008_c000` — the image's own linker constants, none of them an atomic
+encoding). A planted atomic word in that literal-pool slot would pass the scan.
+Closing it means decoding `.word` data too, which this slice does not do.
 
 ## 7. What each step actually demonstrates
 
@@ -301,8 +312,9 @@ patched copy of this image or its source, run once against the same runner:
 | withdraw `tlbi vmalle1` (`d508871f`) rewritten as `tlbi vmalle1is` (`d508831f`) | rejected: image check (encoding) |
 | `ldadd x1, x2, [x3]` (`f8210062`) planted outside the leaf functions | rejected: image check (atomic scan) |
 | `ldxp` (`c87f0861`), `ldaxp` (`c87f8861`), `stxp` (`c8240861`), `stlxp` (`c8248861`), `ldaddb` (`38210062`), `ldaddalb` (`38e10062`), `staddb` (`3821007f`), `swpb` (`38218062`), `swph` (`78218062`), `casb` (`08a17c62`) or `casalb` (`08e1fc62`) planted in the RX padding | rejected: image check (atomic scan); all eleven were accepted before the scan was widened |
-| `ld64b` (`f83fd040`), `st64b` (`f83f9040`), `st64bv` (`f824b040`) or `st64bv0` (`f824a040`) planted in the RX padding | rejected: image check (atomic scan); all four (FEAT_LS64) were accepted before the scan was widened |
+| `ld64b` (`f83fd020`, `f83fd040`), `st64b` (`f83f9020`, `f83f9040`), `st64bv` (`f822b020`, `f824b040`) or `st64bv0` (`f822a020`, `f824a040`) planted in the RX padding | rejected: image check (atomic scan); all four FEAT_LS64 forms were accepted before the scan was widened, in both register variants |
 | `e_phnum` bumped to 5 with `phdr[0]` duplicated | rejected: image check (count, duplicate address) |
+| `ldadd x1, x2, [x3]` (`f8210062`) planted in the literal-pool word at `0x4008_0050` | **accepted**: the same word is rejected at `0x4008_219c`, so this row records the known limit of section 6, not a defence |
 
 These are evidence about this runner and this build. They do not prove the
 translation regime, the model, or silicon.

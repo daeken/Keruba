@@ -33,9 +33,11 @@ Static checks
   slot labels have their contractual addresses.
 * The disassembly of `__m2bf_publish_leaf` and `__m2bf_withdraw_leaf` is exactly
   the reviewed instructions, matched on mnemonic, operands and encoding, and the
-  whole image contains no atomic RMW: neither an exclusive-monitor load/store
-  nor an LSE atomic memory instruction; the single-copy-atomic FEAT_LS64
-  accesses (`ld64b`, `st64b`, `st64bv`, `st64bv0`) are rejected too.
+  whole image contains no atomic RMW from the three enumerated families: the
+  exclusive-monitor load/store, the ARMv8.1 LSE atomic memory instructions, and
+  the ARMv8.7 FEAT_LS64 single-copy-atomic accesses (`ld64b`, `st64b`, `st64bv`,
+  `st64bv0`). The scan matches disassembled instruction text only, so a word the
+  pinned objdump renders as `.word` (a literal-pool slot) is not matched.
 
 The serial oracle is exact, not a substring match: every complete line must be
 one of the expected lines, in order. On top of that an explicit discriminator
