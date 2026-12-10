@@ -152,35 +152,51 @@ section, and an extra section. Those mutations live in the repository
 (`capture_check.py`), so a check that silently stops noticing one of these
 failures turns the gate red rather than leaving a claim in prose.
 
-Two checks are not reachable from a source mutation and were verified against
-mutated copies of the built object instead.
+Four further properties cannot be broken from the source at all, so the gate
+builds its own broken objects from the one it just assembled, audits each, and
+requires the documented sentence. Every patched copy is checked before use: the
+patcher asserts its own bytes landed, that they differ from the original, and
+that no byte outside the fields it meant to edit moved.
 
-The empty `.note.GNU-stack` size: writing to that section in the source also
-creates it earlier in the section table, so the table check fires first and the
-size pin would never be exercised. A copy with that section's `sh_size` patched
-from 0 to 4 is rejected with `.note.GNU-stack is 4 bytes, not 0`.
+- The empty `.note.GNU-stack` size. Writing to that section in the source also
+  creates it earlier in the section table, so the table check would fire first
+  and the size pin would never be exercised. A copy with `sh_size` set from 0 to
+  4 is rejected with `.note.GNU-stack is 4 bytes, not 0`.
+- The continuation defined inside `.text`. Setting the undefined symbol's
+  section to `.text` at `0x40` is rejected with `... in .text, not the undefined
+  KerubaEl0SyncContinuation`.
+- The continuation made local. Flipping its binding byte is rejected with
+  `resolves to a Local symbol`; an undefined symbol only another object can
+  satisfy has to be global.
+- The branch retargeted at a defined duplicate name. `llvm-objcopy` adds a local
+  `KerubaEl0SyncContinuation` at `.text+0x40` and the `JUMP26`'s `r_info` is
+  pointed at it, so every name in the object still reads correctly and only the
+  symbol index tells the two apart; it is rejected with `resolves to a Local
+  symbol`.
 
-The symbol a relocation really points at: the relocation prints one target name
-and indexes another entry, so the audit resolves the index and requires an
-`Undefined` continuation for the branch and the `.text` section symbol for the
-two halves. A copy that gains a defined local `KerubaEl0SyncContinuation` in
-`.text` with the `JUMP26`'s `r_info` retargeted at it - every printed name still
-matching - is rejected with `the R_AARCH64_JUMP26 relocation at 0x7c resolves to
-index 8, 'KerubaEl0SyncContinuation' in .text, not the undefined
-KerubaEl0SyncContinuation`. The assembler never emits such an object and
-`check.sh` always builds from source, so this is the `--object` surface being
-held to the same standard as the build.
+Each of these was shown to be load-bearing by removing the check it names: the
+probe is then accepted, or rejected for a different reason, and the gate goes
+red. The assembler emits none of these objects and `check.sh` always builds from
+source, so this is the `--object` surface held to the same standard as the
+build - the checks are only reachable there, and a check nobody exercises is a
+claim, not a gate.
 
 ## 5. Trust, and the limits of this evidence
 
-Trusted: the assembler and disassembler (`rustc`'s LLVM tools at the pinned
-version, with the version asserted rather than printed), and the assumption that
-the pinned `llvm-objdump` renders every
+Trusted: the assembler, the disassembler and `llvm-objcopy` (`rustc`'s LLVM
+tools at the pinned version, with the version asserted rather than printed), and
+the assumption that the pinned `llvm-objdump` renders every
 instruction in this object as text - a word it renders as data would not be
 matched by the instruction audit, exactly as the frame-probe scan documents for
 literal-pool words. The gate has no such word today; it pins the whole
 32-bit encoding sequence through the disassembly, so a data-rendered
 instruction would also break the sequence check.
+
+The object probes trust the ELF parser in `capture_check.py` (a mis-parse would
+have to satisfy the patcher's own landing and no-stray-byte assertions as well
+as the audit) and they trust `llvm-objcopy`'s `--add-symbol` to place a local
+symbol exactly where it is asked; both are pinned to the toolchain above, and
+the probe asserts the symbol and its section before it patches anything.
 
 The build itself is only partly hermetic: the base artifact is assembled by
 `cargo` in the crate directory with nothing but `CARGO_TARGET_DIR` redirected

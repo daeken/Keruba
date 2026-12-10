@@ -24,6 +24,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -89,14 +90,15 @@ def environment_problem(message):
     raise SystemExit(3)
 
 
-def require_tools(readobj, objdump):
+def require_tools(readobj, objdump, objcopy):
     """Refuse before any audit if a pinned tool is not runnable where it was found.
 
     `scripts/rust_tools.llvm_tool` returns the path it resolved without touching
     it, so a toolchain that lost its tools must be caught here rather than
     surfacing as a traceback in the middle of an audit.
     """
-    for name, path in (("llvm-readobj", readobj), ("llvm-objdump", objdump)):
+    for name, path in (("llvm-readobj", readobj), ("llvm-objdump", objdump),
+                       ("llvm-objcopy", objcopy)):
         if not os.access(path, os.X_OK):
             environment_problem("cannot execute %s at %r" % (name, path))
 
@@ -151,6 +153,160 @@ def instructions_of(elf, objdump):
 def symbol_at(symbols, index):
     """The symbol table entry at `index`, or None if the index is out of range."""
     return symbols[index] if isinstance(index, int) and 0 <= index < len(symbols) else None
+
+
+def elf_sections(data):
+    """Section headers of a 64-bit little-endian ELF file, headers included."""
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        raise SystemExit("capture_check: not a 64-bit little-endian ELF object")
+    shoff = struct.unpack_from("<Q", data, 0x28)[0]
+    shentsize = struct.unpack_from("<H", data, 0x3A)[0]
+    shnum = struct.unpack_from("<H", data, 0x3C)[0]
+    shstrndx = struct.unpack_from("<H", data, 0x3E)[0]
+    sections = []
+    for index in range(shnum):
+        base = shoff + index * shentsize
+        sections.append({
+            "header": base,
+            "name_offset": struct.unpack_from("<I", data, base)[0],
+            "offset": struct.unpack_from("<Q", data, base + 0x18)[0],
+            "size": struct.unpack_from("<Q", data, base + 0x20)[0],
+            "link": struct.unpack_from("<I", data, base + 0x28)[0],
+            "entsize": struct.unpack_from("<Q", data, base + 0x38)[0],
+        })
+    names = sections[shstrndx]["offset"]
+    for section in sections:
+        end = data.index(b"\0", names + section["name_offset"])
+        section["name"] = data[names + section["name_offset"]:end].decode()
+    return sections
+
+
+def patched_object(source, target, edits, description):
+    """Write `source` to `target` with `edits` applied, and prove only they moved.
+
+    `edits` are `(offset, bytes, field)`. Every probe has to show its own patch
+    landed: a patcher that silently writes nothing would otherwise report a
+    working object as an unexplained pass.
+    """
+    original = open(source, "rb").read()
+    patched = bytearray(original)
+    allowed = set()
+    for offset, payload, _ in edits:
+        patched[offset:offset + len(payload)] = payload
+        allowed.update(range(offset, offset + len(payload)))
+    if bytes(patched) == original:
+        raise SystemExit("capture_check: %s changed no byte" % description)
+    with open(target, "wb") as handle:
+        handle.write(bytes(patched))
+    written = open(target, "rb").read()
+    if written != bytes(patched):
+        raise SystemExit("capture_check: %s did not write what it computed" % description)
+    moved = [index for index in range(len(original)) if original[index] != written[index]]
+    stray = [index for index in moved if index not in allowed]
+    if stray:
+        raise SystemExit("capture_check: %s changed bytes outside its fields: %r"
+                         % (description, stray[:8]))
+    for offset, payload, field in edits:
+        if written[offset:offset + len(payload)] != payload:
+            raise SystemExit("capture_check: %s did not land in %s" % (description, field))
+    return moved
+
+
+def object_probes(source, scratch, objcopy):
+    """Copies of the built object that break a property no source can break."""
+    data = open(source, "rb").read()
+    layout = elf_sections(data)
+    sections = {section["name"]: section for section in layout}
+    wanted = ("", ".strtab", ".text", ".rela.text", ".comment", ".note.GNU-stack",
+              ".symtab")
+    if sorted(sections) != sorted(wanted):
+        raise SystemExit("capture_check: the object has sections %r, not %r"
+                         % (sorted(sections), sorted(wanted)))
+    probes = []
+
+    note = sections[".note.GNU-stack"]
+    if note["size"] != 0:
+        raise SystemExit("capture_check: the built .note.GNU-stack is %d bytes, not empty"
+                         % note["size"])
+    path = os.path.join(scratch, "probe-note-size.o")
+    patched_object(source, path,
+                   [(note["header"] + 0x20, struct.pack("<Q", 4), ".note.GNU-stack sh_size")],
+                   "the empty note section probe")
+    probes.append(("four bytes in the empty note section", path,
+                   ".note.GNU-stack is 4 bytes, not 0"))
+
+    symtab = sections[".symtab"]
+    strings = layout[symtab["link"]]["offset"]
+    continuation = None
+    entries = symtab["size"] // symtab["entsize"]
+    for index in range(entries):
+        base = symtab["offset"] + index * symtab["entsize"]
+        name_offset = struct.unpack_from("<I", data, base)[0]
+        end = data.index(b"\0", strings + name_offset)
+        name = data[strings + name_offset:end].decode()
+        section = struct.unpack_from("<H", data, base + 6)[0]
+        if name == CONTINUATION and section == 0:
+            continuation = (base, index)
+    if continuation is None:
+        raise SystemExit("capture_check: %s is not undefined in the built object"
+                         % CONTINUATION)
+    where, index = continuation
+
+    path = os.path.join(scratch, "probe-defined-continuation.o")
+    text_index = [section["name"] for section in layout].index(".text")
+    patched_object(source, path,
+                   [(where + 6, struct.pack("<H", text_index), "st_shndx"),
+                    (where + 8, struct.pack("<Q", 0x40), "st_value")],
+                   "the defined continuation probe")
+    probes.append(("the continuation defined inside .text", path,
+                   "not the undefined %s" % CONTINUATION))
+
+    path = os.path.join(scratch, "probe-local-continuation.o")
+    patched_object(source, path,
+                   [(where + 4, struct.pack("<B", 0), "st_info")],
+                   "the local continuation probe")
+    probes.append(("the continuation made a local symbol", path,
+                   "resolves to a Local symbol"))
+
+    # The one that needs the symbol index rather than the printed name: a second
+    # symbol with the continuation's name, defined inside .text, with the branch
+    # retargeted at it. The duplicate is local, so it adds no global symbol and
+    # the undefined continuation is still there by name: with the index
+    # resolution removed this object passes every other check.
+    alias = os.path.join(scratch, "probe-alias.o")
+    must_run([objcopy, "--add-symbol=%s=.text:0x40,local" % CONTINUATION, source, alias])
+    aliased = open(alias, "rb").read()
+    alias_layout = elf_sections(aliased)
+    alias_symtab = {section["name"]: section for section in alias_layout}[".symtab"]
+    alias_strings = alias_layout[alias_symtab["link"]]["offset"]
+    text_index = [section["name"] for section in alias_layout].index(".text")
+    alias_index = None
+    for index in range(alias_symtab["size"] // alias_symtab["entsize"]):
+        base = alias_symtab["offset"] + index * alias_symtab["entsize"]
+        name_offset = struct.unpack_from("<I", aliased, base)[0]
+        end = aliased.index(b"\0", alias_strings + name_offset)
+        name = aliased[alias_strings + name_offset:end].decode()
+        section = struct.unpack_from("<H", aliased, base + 6)[0]
+        if name == CONTINUATION and section == text_index:
+            alias_index = index
+    if alias_index is None:
+        raise SystemExit("capture_check: the alias probe did not gain a defined %s"
+                         % CONTINUATION)
+    rela = {section["name"]: section for section in alias_layout}[".rela.text"]
+    edit = None
+    for index in range(rela["size"] // 24):
+        base = rela["offset"] + index * 24
+        if struct.unpack_from("<Q", aliased, base)[0] == 0x7c:
+            info = struct.unpack_from("<Q", aliased, base + 8)[0]
+            edit = (base + 8, struct.pack("<Q", (alias_index << 32) | (info & 0xFFFFFFFF)),
+                    "the JUMP26 r_info")
+    if edit is None:
+        raise SystemExit("capture_check: the alias probe has no relocation at 0x7c")
+    path = os.path.join(scratch, "probe-retargeted.o")
+    patched_object(alias, path, [edit], "the retargeted branch probe")
+    probes.append(("the branch retargeted at a defined duplicate name", path,
+                   "resolves to a Local symbol"))
+    return probes
 
 
 def registers(operands):
@@ -318,6 +474,13 @@ def audit(elf, readobj, objdump):
         if target is None:
             problems.append("the %s relocation at 0x%x names symbol index %s, which is not "
                             "in the table" % (kind, offset, here[0]["Symbol"]["Value"]))
+        elif kind == "R_AARCH64_JUMP26" and target["Binding"]["Name"] != "Global":
+            # An undefined symbol another object can satisfy has to be global; a
+            # local one fails closed at link, but it fails, so it is not this
+            # fragment either.
+            problems.append("the %s relocation at 0x%x resolves to a %s symbol; the "
+                            "continuation is global"
+                            % (kind, offset, target["Binding"]["Name"]))
         elif kind == "R_AARCH64_JUMP26":
             if (target["Section"]["Name"], target["Name"]["Name"]) != ("Undefined", CONTINUATION):
                 problems.append("the %s relocation at 0x%x resolves to index %s, %r in %s, "
@@ -593,10 +756,11 @@ def main(argv):
     parser.add_argument("--mutations", action="store_true")
     parser.add_argument("--readobj", required=True)
     parser.add_argument("--objdump", required=True)
+    parser.add_argument("--objcopy", required=True)
     parser.add_argument("--crate", default=os.path.dirname(os.path.abspath(__file__)))
     parser.add_argument("--keep-scratch", action="store_true")
     args = parser.parse_args(argv)
-    require_tools(args.readobj, args.objdump)
+    require_tools(args.readobj, args.objdump, args.objcopy)
 
     scratch = tempfile.mkdtemp(prefix="el0-sync-capture.")
     try:
@@ -677,6 +841,28 @@ def main(argv):
                 print("capture_check: rejected %s (%d problems)" % (name, len(problems)))
             print("capture_check: %d of %d mutations rejected for the stated reason"
                   % (len(MUTATIONS), len(MUTATIONS)))
+
+            # Three properties cannot be broken from the source at all: the
+            # empty note section is created for the object by rustc, and the
+            # symbol a relocation really points at is a fact of the table, not
+            # of the assembly. The gate builds those broken objects itself, so
+            # a check that stops noticing them turns it red rather than leaving
+            # a paragraph in a document.
+            probes = object_probes(objects[0], scratch, args.objcopy)
+            for name, path, expectation in probes:
+                problems = audit(path, args.readobj, args.objdump)
+                if not problems:
+                    print("capture_check: probe %r was ACCEPTED - the audit is not "
+                          "load-bearing" % name, file=sys.stderr)
+                    return 1
+                if not any(expectation in sentence for sentence in problems):
+                    print("capture_check: probe %r was rejected, but not for the stated "
+                          "reason (%r); first problem: %s"
+                          % (name, expectation, problems[0]), file=sys.stderr)
+                    return 1
+                print("capture_check: rejected %s (%d problems)" % (name, len(problems)))
+            print("capture_check: %d of %d object probes rejected for the stated reason"
+                  % (len(probes), len(probes)))
         print("capture_check: PASS")
         return 0
     finally:

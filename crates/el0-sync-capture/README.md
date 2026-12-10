@@ -14,8 +14,8 @@ assembled object - ELF identity, the full section table, the global and function
 symbols, all three relocations bound to the words they patch, every saved
 register and frame offset, the capture-before-clobber order, the LR replacement,
 the single unresolved `R_AARCH64_JUMP26` and the terminal park - and then
-rebuilds eighteen deliberately broken sources to show each check is
-load-bearing.
+rebuilds eighteen deliberately broken sources and four deliberately broken
+objects to show each check is load-bearing.
 
 There is no image, no linker script, no vector table and no launcher here, and
 nothing in this directory runs: the object is not loadable and is never

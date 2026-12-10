@@ -49,14 +49,20 @@ objdump, problem = rust_tools.llvm_tool("llvm-objdump")
 if problem is not None:
     print(problem, file=sys.stderr)
     sys.exit(1)
+objcopy, problem = rust_tools.llvm_tool("llvm-objcopy")
+if problem is not None:
+    print(problem, file=sys.stderr)
+    sys.exit(1)
 print(readobj)
 print(objdump)
+print(objcopy)
 EOF
 )" || { echo "el0-sync-capture: environment problem: cannot resolve the pinned LLVM tools" >&2
        exit 3; }
 
 readobj="$(printf '%s\n' "$tools" | sed -n 1p)"
 objdump="$(printf '%s\n' "$tools" | sed -n 2p)"
+objcopy="$(printf '%s\n' "$tools" | sed -n 3p)"
 if [ -z "$readobj" ] || [ -z "$objdump" ]; then
     echo "el0-sync-capture: environment problem: the pinned toolchain has no llvm-readobj or llvm-objdump" >&2
     exit 3
@@ -94,6 +100,6 @@ EOF
 
 printf '== static audit and mutations\n'
 python3 "$here/capture_check.py" --mutations --readobj "$readobj" --objdump "$objdump" \
-    --crate "$here"
+    --objcopy "$objcopy" --crate "$here"
 
 printf 'el0-sync-capture: PASS\n'
