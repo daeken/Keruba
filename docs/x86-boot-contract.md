@@ -375,8 +375,8 @@ become provider contracts:
   architecture`; it defines no `_start` (the AArch64 image owns that symbol) and
   is not part of any image. `scripts/x86_smoke.py` builds the workspace three
   ways as a regression check, so breaking it fails this slice rather than the
-  next AArch64 build (see section 10 for the exact commands and why the M3 EL0
-  probe is excluded from the unoptimized link).
+  next AArch64 build (see section 10 for the exact commands and why the
+  fixed-layout images are excluded from the unoptimized link).
 * The image contains **no floating-point or SIMD instruction**: the target is
   soft-float and the stub never enables SSE state (`CR4.OSFXSR` stays 0), so
   `scripts/x86_smoke.py` disassembles the image with the pinned LLVM tools and
@@ -415,17 +415,25 @@ bin this slice adds are otherwise never built by any AArch64 check:
 | Build | Why that profile |
 | --- | --- |
 | `--workspace` | the plain dev-profile build a developer runs from the root; no feature selects an image, so this compiles the libraries |
-| `--workspace --all-features --exclude m3-el0-probe` | dev-profile links of every bin that can link unoptimized |
-| `--workspace --all-features --release` | every bin, the EL0 probe included, in the profile the project actually links |
+| `--workspace --all-features --exclude m3-el0-probe --exclude m2b-frame-probe` | dev-profile links of every bin that can link unoptimized |
+| `--workspace --all-features --release` | every bin, both fixed-layout probes included, in the profile the project actually links |
 
-The M3 EL0 probe image is the one exception, and it is left out of the
-unoptimized build rather than of the check: `kernel/m3-el0-probe/linker.ld` pins
-three LOADs at fixed addresses with exact sizes, and its dev-profile text, rodata
-and bss overflow the RX, RO and BSS budgets, so no unoptimized link of it can
-exist. Every script that builds that image - its own `scripts/m3_el0_smoke.py`
-included - uses `--release`. The release build above therefore covers it, and the
-check names it explicitly instead of failing on a configuration nothing produces.
-A failure here is reported as a workspace defect, not attributed to this slice.
+The fixed-layout images are the exception, and they are left out of the
+unoptimized build rather than of the check. `kernel/m3-el0-probe/linker.ld` and
+`kernel/m2b-frame-probe/linker.ld` pin their LOADs at fixed addresses with exact
+region sizes, and an unoptimized link overflows those budgets - for the EL0 probe
+its dev-profile text and bss against RX and BSS, and rodata against RO once its
+`wrong-site` feature is selected - so no unoptimized link of either image can
+exist. Every script that builds one of them, `scripts/m3_el0_smoke.py` included,
+uses `--release`. The release build above therefore covers both, and the check
+names them explicitly instead of failing on a configuration nothing produces.
+Those names are the `RELEASE_ONLY_PACKAGES` list in the script: a crate belongs
+on it because its own linker script fixes region budgets, never to hide a compile
+or link error, which this check exists to catch. Excluding a package that cargo
+does not know is a warning rather than an error, so the list may name a probe
+whose slice has not landed on the branch under test; the name then starts
+mattering the moment that member appears. A failure here is reported as a
+workspace defect, not attributed to this slice.
 
 Before booting, each image is checked for: ELF64, `ET_EXEC`, `EM_X86_64`,
 `e_entry == 0x0010_0000`, `e_phentsize` of the ELF64 program-header size, a

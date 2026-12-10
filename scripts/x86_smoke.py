@@ -44,10 +44,10 @@ The script also builds the AArch64 workspace three ways in its own target
 directory: dev-profile libraries, every dev-profile bin that can link
 unoptimized, and every bin in the release profile. The x86 slice adds a workspace
 member and a `kernel` bin, and both must keep building for the M1 target on
-machines that never run the x86 probe. One member is deliberately left out of the
-dev-profile bin build: the M3 EL0 probe image has a reviewed fixed-page layout
-whose dev-profile text/rodata/bss overflow its exact LOAD budgets, and everything
-that builds that image uses `--release` (see `EL0_PROBE_PACKAGE`).
+machines that never run the x86 probe. Crates whose linker script pins exact
+LOAD addresses and sizes are left out of the dev-profile bin build instead of
+being excluded from the check: they link only when optimized, so the release
+build below covers them (see `RELEASE_ONLY_PACKAGES`).
 """
 
 from __future__ import annotations
@@ -74,14 +74,18 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # `CARGO_BUILD_TARGET` cannot move that build to another architecture.
 AARCH64_TRIPLE = "aarch64-unknown-none-softfloat"
 TARGET_TRIPLE = "x86_64-unknown-none"
-# The M3 EL0 probe image has a reviewed fixed-page layout: three LOADs at pinned
-# addresses with exact sizes (`kernel/m3-el0-probe/linker.ld`). An unoptimized
-# link overflows those budgets on every feature subset, and every script that
-# builds the image - `scripts/m3_el0_smoke.py` included - uses `--release`. A
-# dev-profile link of it is therefore not an artifact this repository supports,
-# so the dev-profile all-features workspace build below excludes it and the
-# release build covers it.
-EL0_PROBE_PACKAGE = "m3-el0-probe"
+# Crates whose image pins its LOAD layout in its own linker script: exact region
+# addresses and sizes that only fit an optimized link. The M3 EL0 probe
+# (`kernel/m3-el0-probe/linker.ld`) and the M2b frame probe
+# (`kernel/m2b-frame-probe/linker.ld`) overflow those budgets unoptimized, and
+# every script that builds either image uses `--release`. A dev-profile link of
+# one is therefore not an artifact this repository supports, so the dev-profile
+# all-features workspace build below excludes these crates and the release build
+# covers all of them. Add a crate here when its linker script fixes region
+# budgets; do not add one for a compile or link problem, which this check exists
+# to catch. Naming a crate whose slice has not landed yet is a cargo warning, not
+# an error, so the list may lead the code it describes.
+RELEASE_ONLY_PACKAGES = ("m3-el0-probe", "m2b-frame-probe")
 # Where a Cargo target directory keeps the `x86-boot` bin on this triple.
 BUILD_TRIPLE_DIR = os.path.join(TARGET_TRIPLE, "release", "x86-boot")
 # A `panic-probe` image contains this string in .rodata; a normal image must not.
@@ -538,22 +542,25 @@ def check_workspace_build():
     AArch64 check builds, so it can break the M1 workspace build without the
     QEMU runs saying anything. Returns the failing command lines.
 
-    Three builds, because one workspace image cannot exist unoptimized:
-    `kernel/m3-el0-probe/linker.ld` pins three LOADs at fixed addresses with exact
-    sizes, and its dev-profile text, rodata and bss overflow the RX, RO and BSS
-    budgets. Every script that builds that image, its own smoke included, uses
-    `--release`, so the dev-profile all-features build excludes the probe and the
-    release build covers it together with every other bin. The plain dev-profile
-    build is the one a developer runs from the repository root and is unchanged.
+    Three builds, because some workspace images cannot exist unoptimized: a few
+    crates pin exact LOAD addresses and sizes in their linker scripts, so a
+    dev-profile link overflows those budgets and no script builds those images
+    that way. They are named in `RELEASE_ONLY_PACKAGES`; the dev-profile
+    all-features build excludes exactly those crates and the release build covers
+    every bin, so a broken layout still fails here. The plain dev-profile build is
+    the one a developer runs from the repository root and is unchanged.
     """
     env = dict(os.environ, CARGO_TARGET_DIR=WORKSPACE_CHECK_DIR)
     failures = []
+    exclude = [argument for package in RELEASE_ONLY_PACKAGES
+               for argument in ("--exclude", package)]
+    excluded = ", ".join(RELEASE_ONLY_PACKAGES)
     builds = (
         ([], "dev profile, libraries (no feature selects an image)"),
-        (["--all-features", "--exclude", EL0_PROBE_PACKAGE],
-         f"dev profile, every bin that links unoptimized ({EL0_PROBE_PACKAGE} excluded)"),
+        (["--all-features", *exclude],
+         f"dev profile, every bin that links unoptimized ({excluded} excluded)"),
         (["--all-features", "--release"],
-         f"release profile, every bin including {EL0_PROBE_PACKAGE}"),
+         f"release profile, every bin, {excluded} included"),
     )
     for extra, reason in builds:
         argv = ["cargo", "build", "--workspace", "--target", AARCH64_TRIPLE,
@@ -731,7 +738,7 @@ def main(argv):
             print(f"  {command}", file=sys.stderr)
         return EXIT_FAIL
     print(f"workspace: {AARCH64_TRIPLE} builds OK (dev libraries, dev bins "
-          f"without {EL0_PROBE_PACKAGE}, and every bin in release)")
+          f"without {', '.join(RELEASE_ONLY_PACKAGES)}, and every bin in release)")
 
     os.makedirs(args.log_dir, exist_ok=True)
     run_dir = tempfile.mkdtemp(prefix="run-", dir=args.log_dir)
