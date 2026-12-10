@@ -1394,6 +1394,51 @@ fn same_key_exec(a: GrantKey, b: GrantKey) -> (r: bool)
         && a.local == b.local
         && a.serial == b.serial
 }
+fn same_object_exec(a: ObjectKey, b: ObjectKey) -> (r: bool)
+    ensures r == same_object(a, b)
+{
+    a.id == b.id && a.inc == b.inc
+}
+
+fn same_effect_kind_exec(a: Effect, b: Effect) -> (r: bool)
+    ensures r == (a == b)
+{
+    match a {
+        Effect::Read => match b {
+            Effect::Read => true,
+            Effect::Write => false,
+        },
+        Effect::Write => match b {
+            Effect::Read => false,
+            Effect::Write => true,
+        },
+    }
+}
+
+fn same_effect_key_exec(a: EffectKey, b: EffectKey) -> (r: bool)
+    ensures r == same_effect_key(a, b)
+{
+    is_same_instance(a.instance, b.instance)
+        && same_object_exec(a.object, b.object)
+        && same_key_exec(a.grant, b.grant)
+        && same_effect_kind_exec(a.kind, b.kind)
+        && a.number == b.number
+}
+
+fn same_effect_key_option_exec(a: Option<EffectKey>, b: Option<EffectKey>) -> (r: bool)
+    ensures r == same_effect_key_option(a, b)
+{
+    match a {
+        None => match b {
+            None => true,
+            Some(_) => false,
+        },
+        Some(x) => match b {
+            None => false,
+            Some(y) => same_effect_key_exec(x, y),
+        },
+    }
+}
 
 fn grant_key_exec(c: &Core, g: Grant) -> (r: GrantKey)
     ensures r == grant_key(c, g)
@@ -1683,6 +1728,142 @@ spec fn poll_admissible(c: &Core, ctx: &AuthCtx, ticket: Ticket) -> bool {
     match poll_error(c, ctx, ticket) {
         None => true,
         Some(_) => false,
+    }
+}
+/// `DeliverDone` accepts exactly the current retained effect key. The core proves
+/// the exact match and accounting; whether the named fixture provider's activity
+/// really ended is that provider's contract, not this one.
+spec fn done_matches(c: &Core, key: EffectKey) -> bool {
+    same_effect_key_option(c.retained, Some(key))
+}
+
+/// The exact `DeliverDone` frame: exactly the activity the key names ends. The
+/// retained slot clears; the record keeps its identity and affected set, and its
+/// one obligation becomes `Satisfied` -- keeping the original key -- only when it
+/// was awaiting that same key. Otherwise the record is untouched.
+spec fn activity_ended(new: &Core, old: &Core, key: EffectKey) -> bool {
+    &&& same_instance(new.instance, old.instance)
+    &&& new.manifest == old.manifest
+    &&& new.boot_id == old.boot_id
+    &&& new.slots@ == old.slots@
+    &&& new.next_serial == old.next_serial
+    &&& new.admissions == old.admissions
+    &&& new.delegation_used == old.delegation_used
+    &&& new.cut_revision == old.cut_revision
+    &&& effect_key_is_none(new.retained)
+    &&& match old.record {
+        None => same_record_option(new.record, old.record),
+        Some(r) => match r.dependency {
+            None => same_record_option(new.record, old.record),
+            Some(d) => if same_effect_key(d.key, key) && !d.satisfied {
+                match new.record {
+                    Some(n) => {
+                        &&& same_instance(n.instance, r.instance)
+                        &&& same_key(n.target, r.target)
+                        &&& same_object(n.object, r.object)
+                        &&& n.revision == r.revision
+                        &&& same_domain(n.observer, r.observer)
+                        &&& n.affected@ == r.affected@
+                        &&& match n.dependency {
+                            Some(nd) => same_effect_key(nd.key, d.key) && nd.satisfied,
+                            None => false,
+                        }
+                    },
+                    None => false,
+                }
+            } else {
+                same_record_option(new.record, old.record)
+            },
+        },
+    }
+}
+
+/// The record still holds an awaiting obligation.
+spec fn record_awaits(r: RetirementRecord) -> bool {
+    match r.dependency {
+        Some(d) => !d.satisfied,
+        None => false,
+    }
+}
+
+/// `Finalize` matches the entire current ticket before it looks at readiness.
+spec fn finalize_error(c: &Core, ticket: Ticket) -> Option<Error> {
+    match c.record {
+        None => Some(Error::Stale),
+        Some(r) => {
+            if same_instance(r.instance, ticket.instance)
+                && same_key(r.target, ticket.target)
+                && same_object(r.object, ticket.object)
+                && r.revision == ticket.revision
+                && same_domain(r.observer, ticket.observer)
+            {
+                None
+            } else {
+                Some(Error::Stale)
+            }
+        },
+    }
+}
+
+/// `Finalize` accepts exactly the current record and ticket.
+spec fn finalize_admissible(c: &Core, ticket: Ticket) -> bool {
+    match finalize_error(c, ticket) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+/// The slot after finalization: a grant the record's affected set owns is
+/// removed, every other entry keeps its exact contents.
+spec fn cleared_entry(c: &Core, i: int, affected: Seq<Option<GrantKey>>) -> SlotEntry {
+    if 0 <= i < TOTAL_SLOTS {
+        match c.slots[i] {
+            SlotEntry::Grant(g) => match affected[i] {
+                Some(k) => {
+                    if same_key(k, grant_key(c, g)) {
+                        SlotEntry::Empty
+                    } else {
+                        SlotEntry::Grant(g)
+                    }
+                }
+                None => SlotEntry::Grant(g),
+            },
+            other => other,
+        }
+    } else {
+        SlotEntry::Empty
+    }
+}
+
+spec fn cleared_table(c: &Core, affected: Seq<Option<GrantKey>>) -> Seq<SlotEntry> {
+    Seq::new(TOTAL_SLOTS as nat, |i: int| cleared_entry(c, i, affected))
+}
+
+/// `Finalize`'s exact outcomes: `Pending` while the one obligation is awaiting
+/// (nothing changes), otherwise `Completed` with exactly the affected slots
+/// removed and the record consumed. It mints nothing and resets no counter.
+spec fn finalize_observed(new: &Core, old: &Core, ticket: Ticket, completion: Completion) -> bool {
+    match old.record {
+        None => false,
+        Some(r) => {
+            &&& same_instance(new.instance, old.instance)
+            &&& new.manifest == old.manifest
+            &&& new.boot_id == old.boot_id
+            &&& new.next_serial == old.next_serial
+            &&& new.admissions == old.admissions
+            &&& new.delegation_used == old.delegation_used
+            &&& new.cut_revision == old.cut_revision
+            &&& same_effect_key_option(new.retained, old.retained)
+            &&& if record_awaits(r) {
+                &&& completion == Completion::Pending
+                &&& same_record_option(new.record, old.record)
+                &&& new.slots@ == old.slots@
+            } else {
+                &&& completion == Completion::Completed
+                &&& record_is_none(new.record)
+                &&& new.slots@ == cleared_table(old, r.affected@)
+            }
+        },
     }
 }
 
@@ -2119,6 +2300,28 @@ impl Core {
         }
     }
 
+    /// One entry of the post-finalization table: a grant the record's affected
+    /// set owns is removed, every other entry keeps its exact contents.
+    fn cleared_entry_at(&self, i: usize, affected: &[Option<GrantKey>; TOTAL_SLOTS]) -> (r: SlotEntry)
+        requires (i as int) < TOTAL_SLOTS
+        ensures r == cleared_entry(self, i as int, affected@)
+    {
+        match self.slots[i] {
+            SlotEntry::Grant(g) => match affected[i] {
+                Some(k) => {
+                    let gk = grant_key_exec(self, g);
+                    if same_key_exec(k, gk) {
+                        SlotEntry::Empty
+                    } else {
+                        SlotEntry::Grant(g)
+                    }
+                }
+                None => SlotEntry::Grant(g),
+            },
+            other => other,
+        }
+    }
+
     /// The one retained-effect slot is occupied.
     fn retained_occupied(&self) -> (r: bool)
         ensures r == effect_key_is_some(self.retained)
@@ -2516,6 +2719,96 @@ impl Core {
         Ok(progress)
     }
 
+    /// Private retirement entry: sealed provider evidence ends exactly the
+    /// activity the evidence names. It clears the retained slot and marks a
+    /// recorded obligation on that same key `Satisfied`; a wrong, replayed or
+    /// already-ended key is `Stale` and changes neither slot nor record.
+    fn deliver_done(&mut self, done: SyntheticDone) -> (r: Result<(), Error>)
+        ensures
+            r.is_ok() == done_matches(old(self), done.key),
+            match r {
+                Ok(_) => activity_ended(final(self), old(self), done.key),
+                Err(e) => unchanged(final(self), old(self)) && e == Error::Stale,
+            }
+    {
+        let key = done.key;
+        if !same_effect_key_option_exec(self.retained, Some(key)) {
+            return Err(Error::Stale);
+        }
+        // End exactly that activity. The key came from the provider's capture at
+        // retention, never from the current slot, so an affected grant that has
+        // since been fenced or removed cannot be confused for a live one.
+        self.retained = None;
+        match self.record {
+            Some(r) => match r.dependency {
+                Some(d) => {
+                    if same_effect_key_exec(d.key, key) && !d.satisfied {
+                        self.record = Some(RetirementRecord {
+                            dependency: Some(Dependency { key: d.key, satisfied: true }),
+                            ..r
+                        });
+                    }
+                },
+                None => {}
+            },
+            None => {},
+        }
+        assert(activity_ended(self, old(self), key));
+        Ok(())
+    }
+
+    /// Private finalizer: match the exact current ticket, then either report
+    /// `Pending` while the one obligation is awaiting, or remove exactly the
+    /// fenced grants in the record's affected set, consume the record and report
+    /// `Completed`. It mints no grant, admits nothing and needs no fresh number.
+    fn finalize(&mut self, ticket: Ticket) -> (r: Result<Completion, Error>)
+        ensures
+            r.is_ok() == finalize_admissible(old(self), ticket),
+            match r {
+                Ok(c) => finalize_observed(final(self), old(self), ticket, c),
+                Err(e) => unchanged(final(self), old(self)) && e == Error::Stale,
+            }
+    {
+        let rec = match self.record {
+            Some(r) => r,
+            None => { return Err(Error::Stale); }
+        };
+        if !is_same_instance(rec.instance, ticket.instance)
+            || !same_key_exec(rec.target, ticket.target)
+            || !same_object_exec(rec.object, ticket.object)
+            || rec.revision != ticket.revision
+            || !same_domain_exec(rec.observer, ticket.observer)
+        {
+            return Err(Error::Stale);
+        }
+        assert(finalize_error(old(self), ticket) == None);
+        // Readiness is checked before anything is removed: an awaiting
+        // obligation, or one a late completion has already satisfied, decides
+        // between `Pending` and `Completed`.
+        match rec.dependency {
+            Some(d) => {
+                if !d.satisfied {
+                    assert(finalize_observed(self, old(self), ticket, Completion::Pending));
+                    return Ok(Completion::Pending);
+                }
+            },
+            None => {},
+        }
+        let affected = rec.affected;
+        let cleared: [SlotEntry; TOTAL_SLOTS] = [
+            self.cleared_entry_at(0, &affected),
+            self.cleared_entry_at(1, &affected),
+            self.cleared_entry_at(2, &affected),
+            self.cleared_entry_at(3, &affected),
+            self.cleared_entry_at(4, &affected),
+        ];
+        self.slots = cleared;
+        self.record = None;
+        assert(self.slots@ =~= cleared_table(old(self), rec.affected@));
+        assert(finalize_observed(self, old(self), ticket, Completion::Completed));
+        Ok(Completion::Completed)
+    }
+
     /// Install a same-domain child with rights/scope no broader than the parent.
     fn attenuate(&mut self, ctx: &AuthCtx, parent: Handle, rights: Rights, scope: Scope) -> (r: Result<Handle, Error>)
         ensures
@@ -2898,6 +3191,24 @@ impl Dispatcher {
             self.provider.capture_from(&self.core);
         }
         r
+    }
+
+    /// Private composition entry: the one fixture provider delivers sealed
+    /// end-of-activity evidence. No fixture request routes here, and it takes no
+    /// caller-supplied key: the provider only hands back the key it captured at
+    /// a retention that committed.
+    fn deliver_done(&mut self) -> (r: Result<(), Error>) {
+        match self.provider.end() {
+            Some(done) => self.core.deliver_done(done),
+            None => Err(Error::Stale),
+        }
+    }
+
+    /// Private composition entry: finalization against the exact current ticket.
+    /// It has no grant-minting, admission or arbitrary-free operation; the stored
+    /// affected set is the only thing it can remove.
+    fn finalize(&mut self, ticket: Ticket) -> (r: Result<Completion, Error>) {
+        self.core.finalize(ticket)
     }
 }
 
