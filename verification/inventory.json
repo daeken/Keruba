@@ -36,6 +36,13 @@
       "depends_on": ["TRUST-HOST-ISSUER", "OBL-HOST-ISSUER"]
     },
     {
+      "id": "M2B-PLATFORM-CONTRACT",
+      "scope": "docs/m2b-platform.md: fixed AArch64 QEMU launch, two-page pool planning, and local scratch retirement interface",
+      "status": "specified_unverified",
+      "claim": "The contract requires exclusive ingress from a checked platform, separation of geometry from authority, exact one-PE withdrawal evidence and full scrub before reissue. Requirements only: paused observations used the earlier entry ELF, not a running M2b image; no launcher, MMU backend, linked reuse path, or proof is evidenced by this claim.",
+      "depends_on": ["OBL-M2B-INGRESS", "OBL-M2B-LOCAL-WITHDRAWAL", "OBL-M2B-REUSE"]
+    },
+    {
       "id": "BOOT-M1",
       "scope": "kernel/ + crates/arch-aarch64/: single-core QEMU serial boot",
       "status": "specified_unverified",
@@ -105,6 +112,18 @@
       "state": "open",
       "scope": "M2A-HOST-INSTANCE-SEPARATION",
       "detail": "Refine the tested public fixed-role wrappers and handle issue to the internal predicates; independently establish actual kernel caller authentication and dispatcher custody before kernel linkage."
+    },
+    {
+      "id": "OBL-M2B-INGRESS",
+      "state": "open",
+      "scope": "docs/m2b-platform.md#1-one-admitted-launch",
+      "detail": "Check exact executable, launch, RAM, loader and device facts before admission, justify lifetime DMA/alias exclusion and show exact one-shot handoff of the pool. A successful numeric plan is not that handoff."
+    },
+    {
+      "id": "OBL-M2B-LOCAL-WITHDRAWAL",
+      "state": "open",
+      "scope": "docs/m2b-platform.md#3-architectureledger-handoff",
+      "detail": "Refine activation, mapping publication, prior-access completion and local invalidation to the exact sealed withdrawal receipt on the admitted profile. Inspect linked code and exercise distinct-PA remap and separate whole-page scrub; neither replaces the refinement argument."
     },
     {
       "id": "OBL-M2B-REUSE",
