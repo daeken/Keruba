@@ -5,7 +5,9 @@ scratch provider: a host-tested frame lifecycle core (`crates/frame-pool`) and a
 separate opt-in AArch64 image (`kernel/m2b-frame-probe`) that performs the real
 page-table stores for the same decisions and runs the exact A/B discriminator of
 [`m2b-platform.md`](m2b-platform.md#4-exact-ab-discriminator-and-claim-boundary)
-section 4. It is what `bash crates/frame-pool/check.sh` checks and the scope the
+section 4. A second, separately built image of the same package executes one of
+the fifteen terminal vector slots and stops at the banner (section 10). Both
+images are what `bash crates/frame-pool/check.sh` checks and the scope the
 verification inventory records as `M2B-FRAME-POOL`, status
 `specified_unverified`.
 
@@ -46,6 +48,12 @@ On the pinned QEMU machine the image does exactly this:
    is not exactly that one - and any failed readback reaches the `¡AY KERUBA!`
    banner and powers off instead.
 
+The second bin of the same package (section 10) is a separate image with a
+separate gate (`terminal_smoke.py`): it executes one of the fifteen terminal
+vector slots and stops at the banner. It shares `vectors.s` with the image above
+and nothing else, and it is not part of the seventeen-line sequence described
+here.
+
 It does **not** claim, and must not be read as claiming:
 
 - any proof. Every table value, instruction, barrier, store and register access
@@ -78,6 +86,9 @@ It does **not** claim, and must not be read as claiming:
   esr=0x96000047`), and one whose capture store faults spins with no banner.
   Neither is designed around. The record is one pinned static, not a stack or
   task context;
+- more than one terminal vector slot: section 10 executes `+0x000` only, of
+  the fifteen terminal slots, and says nothing about the other fourteen even
+  though each is the same two-instruction shape;
 - that removing a barrier would fail, that QEMU retained a stale TLB entry, or
   anything about silicon, caches, or another machine type;
 - any Linux ABI, userspace, or M3 behaviour.
@@ -312,7 +323,9 @@ What the runner also checks statically, independent of what the guest says:
 - all sixteen slot labels are checked together with their slot bodies: fifteen
   are `mov x0, #kind; b m2bf_unexpected`, and the current-EL SP_ELx
   synchronous slot at `+0x200` is a single `b` to
-  `__m2bf_spx_sync_handler`;
+  `__m2bf_spx_sync_handler`; the panic image of section 10 re-runs these two
+  checks (`vector_slot_errors`, `handler_errors`) on its own linked copy, so
+  the shared table is verified in both images;
 - the linked instruction sequence of `__m2bf_spx_sync_handler` is exactly 75
   checked instructions with `nop` padding filtered (the link relaxes the record
   and probe `adrp` + `add` pairs into `nop` + `adr`, so the handler occupies 77
@@ -469,8 +482,10 @@ sequence is the compiled sequence the disassembly check reads.
 | Image check | the enforced SHA-256 of the reviewed artefact, checked before boot; exactly four PT_LOADs (count, no duplicate address), symbols including the record and probe symbols, NOBITS tables and record, marker, leaf instruction texts and encodings, all sixteen vector slots and their bodies, the 75-instruction linked handler sequence, no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction |
 | Object audit | `crates/frame-pool/handler_check.py --mutations`: the scratch `vectors.s` `ET_REL` object, its sections, symbols, relocations and exact 77-instruction handler sequence, plus 12 planted source mutations, each rejected for the stated reason. Twelve edits do not reach every branch: a check no listed mutation exercises is defensive, not demonstrated |
 | Boot evidence | one pinned boot, exactly the seventeen complete lines above once each (fifteen A/B, then two negative-phase carrying the observed `elr=`/`spsr=`), clean PSCI off |
-| Trusted | the assembly text and its Rust ABI interaction, the recoverable handler and its pinned record, the `unsafe` table/leaf/register accesses in `image.rs`, the linker script and build flags, the host model's rules, and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation and the PL011 |
-| Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated |
+| Terminal-slot image | the second bin (`--features panic-image`) built into its own target directory, with its own linker script and enforced SHA-256, checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the seven probe instructions, no atomic RMW; boot evidence is exactly the four complete lines of section 10 once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x5600_0000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, the location line) and a clean PSCI off |
+| Terminal-slot rejections | `terminal_smoke.py --mutations` (run by `check.sh`): six oracle and five image defects, each refused for the stated reason |
+| Trusted | the assembly text and its Rust ABI interaction (both images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs`, both linker scripts and the per-bin build flags, the host model's rules, and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries and the PL011 |
+| Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated; the terminal-slot image proves one route to the banner, not a terminal-slot mechanism, and the other fourteen terminal slots are pinned but unexecuted (section 10) |
 
 Negative evidence, owner-produced and not part of `check.sh`; each row is a
 patched copy of this image or its source, run once against the same runner.
@@ -517,7 +532,197 @@ replaced by `ret`, and the record base moved to `x2`.
 These are evidence about this runner and this build. They do not prove the
 translation regime, the model, or silicon.
 
-## 10. References
+## 10. The terminal-slot panic probe
+
+The composed image executes exactly one of the sixteen vector slots: the
+recoverable current-EL SP_ELx synchronous slot at `+0x200`. The other fifteen
+are pinned instructions that nothing enters (section 6). A second, separately
+built image of the same package moves one of them from "pinned" to "executed".
+
+The image is `kernel/m2b-frame-probe`'s second bin (`--features panic-image`,
+bin `m2b-frame-panic-probe`, sources `src/panic_main.rs` and
+`src/panic_image.rs`). It includes the same `vectors.s` source - the same
+sixteen slot bodies, the same recoverable handler, the same pinned record
+section - compiled into its own object; the two bins each compile that source,
+so what they share is the file, not a linked artefact. Beyond the reused M1
+bootstrap layer (`arch-aarch64`'s `_start`, console, banner
+and PSCI power-off) and the inert non-AArch64 stub it shares nothing else: its
+own entry point, its own module, its own linker script `linker-panic.ld`, its
+own marker string and its own enforced digest.
+`crates/frame-pool/terminal_smoke.py` is its gate; `check.sh` runs it after
+`frame_smoke.py`.
+
+**Why `+0x000`.** Any of the fifteen terminal slots would exercise the same
+thing - the architectural selection of a slot and the terminal path it reaches -
+so the cheapest one wins. A synchronous exception from the current EL with
+`SP_EL0` selected needs no GIC, timer, DMA, lower EL or interrupt state: the
+image only has to write `SPSel` and execute one `svc`. And the slot is selected
+by `SPSel` alone, which the probe writes immediately before the exception, so
+the path taken does not depend on any state the rest of the image maintains.
+
+**What it does.**
+
+1. Checks the state the M1 boot contract hands over: EL1h with `SP_EL1`
+   selected, all of DAIF masked, affinity 0, and `SCTLR_EL1.M` clear (there is
+   no regime, so every address is a physical address).
+2. Installs the same sixteen-slot table, checks its address and 2 KiB
+   alignment, writes `VBAR_EL1`, reads it back, and checks that the pinned
+   `0x120`-byte record section sits at `0x4009_3000`, below the stack.
+3. Prints the boot line, then the line naming the `SP_EL0` value it is about to
+   install, and enters `__m2bf_sp0_sync_probe` (`src/sp0_probe.s`):
+   `msr SP_EL0, x0; msr SPSel, #0; msr NZCV, xzr; isb; svc #0`. Nothing between
+   the `SPSel` write and the `svc` reads or writes memory through a stack
+   pointer, and taking the exception to EL1 sets `SPSel` back to 1, so the
+   handler runs on the valid `SP_EL1`. `SP_EL0` is installed only so that the
+   architecturally unreachable fall-through (`mov x0, #0xff; b
+   m2bf_unexpected`) would have mapped memory if it ever ran.
+4. The exception is taken from EL1t, so the architectural table selects the
+   current-EL SP_EL0 synchronous slot at `VBAR_EL1 + 0x000`, whose body is
+   `mov x0, #0; b m2bf_unexpected`. That terminal path prints the banner with
+   the syndrome it was entered with and powers the machine off through PSCI.
+   The image never returns from the exception.
+
+`terminal_smoke.py` requires exactly these four complete lines, once each, with
+nothing else on a settled log and a clean PSCI off:
+
+| Line | Notes |
+| --- | --- |
+| `boot ok, el=1 spsel=1 daif_masked=yes aff0=0 mmu_off=yes` | the state the image checked, read back before anything else happens |
+| `selecting SP_EL0 and issuing svc #0, sp_el0=0x400a4000` | the stack top it installs, from `linker-panic.ld` |
+| `¡AY KERUBA! kernel panic: M2b frame panic: unexpected exception kind=0 esr=0x56000000 elr=0x40081948 spsr=0x3c4` | the banner, decoded below; `elr` is a relation to the `svc` symbol, not this address |
+| `  at kernel/m2b-frame-probe/src/panic_image.rs:156:5` | the panic formatter's location, matched as a pattern: only the file is pinned, because the line moves with any edit above it |
+
+Four fields of the banner are decoded rather than copied:
+
+- `kind=0` is the `+0x000` slot's own immediate (`d2800000`, `mov x0, #0`). It
+  is the one field that says *which* slot ran, and the runner pins it separately
+  from the slot body's own check.
+- `esr=0x5600_0000` is the syndrome the architecture forces for this exception:
+  EC `0b010101` (SVC instruction execution in AArch64 state) in bits 31:26, IL
+  `1` in bit 25, and ISS `0` in bits 15:0 because the `svc`'s imm16 is zero.
+  Nothing about a `svc` can make it another value, so the field is a check that
+  the exception really is this instruction. `FAR_EL1` is not reported on this
+  line because it is architecturally unknown for this EC; the clean image's
+  terminal path prints `far=` because its own fault is a data abort.
+- `elr=` is `__m2bf_sp0_svc + 4`, and the runner builds the expected string from
+  that symbol in the same ELF: for an SVC the preferred return address is the
+  instruction *after* the `svc`. The static audit pins the label onto the `svc`
+  (the fifth of the probe's seven instructions) and pins the `svc`'s own
+  encoding; the `b m2bf_unexpected` that ends the probe is checked by mnemonic
+  and by its branch target, not by encoding, because its displacement is the
+  linker's and an encoding pin there would pin this layout, not the code.
+- `spsr=0x3c4` is `M = 0b0100` (EL1t: `SPSel` was 0 when the exception was
+  taken) plus DAIF `0x3c0` (masked since `_start` and never unmasked) plus
+  NZCV `0`, which the probe clears itself, so the value is a function of this
+  image's own state and not of whatever the compiler left in the flags. The
+  pin is a full 32-bit equality, so it also requires the RES0 bits of the
+  pinned model (`SSBS`, `DIT`, `TCO`, `BTYPE`) to read as zero - true on
+  cortex-a72, and fail-closed rather than silent on a model that sets them.
+
+**The envelope.** `linker-panic.ld` pins three PT_LOADs and asserts every
+address in it: R+X `[0x4008_0000, 0x4008_8000)` with `_start` first and the
+vectors at `0x4008_1000`, R `[0x4008_8000, 0x4008_c000)` for `.rodata`, and RW
+`[0x4008_c000, 0x4009_4000)` for data and BSS, with the `0x120`-byte record
+`SHT_NOBITS` at `0x4009_3000` and a 64 KiB NOBITS stack above it. The RX window,
+the vector page, the record address and the stack are the clean image's
+numbers, but the script is a separate file: a change here cannot move that
+image, and its digest pin is unchanged by this addition. There is no fourth
+LOAD and no tables arena at all, and the runner fails the audit if a
+`.m2bf_tables` section appears - this image never builds or enables a regime.
+
+**Why the MMU stays off.** Vector selection, `VBAR_EL1` and the exception entry
+that runs the terminal path do not depend on translation, so the probe needs
+none, and with the MMU off every address it uses is a physical address - the
+state the M1 boot contract hands over. The counter-argument is that the clean
+image takes its own banner path with translation live, so this image's banner
+is not literally the same path. The answer is narrower than "the same memory":
+the regime that image installs maps the PL011 through one Device-nGnRnE 2 MiB
+block at `0x0900_0000`, and with the MMU off the same register accesses are
+Device-nGnRnE too, while the cacheability of this image's own code, stack and
+`.rodata` differs and no step of the terminal path depends on it (it loads the
+format string and writes the UART). That is an argument from the regime's
+contents, not an observation, and a regime-on variant was rejected because it
+would duplicate the tables arena, the enable sequence and their checks -
+roughly three hundred reviewed lines - for no gate the argument does not
+already carry.
+
+**Static audit.** Before it boots anything, `terminal_smoke.py` checks:
+
+- exactly three PT_LOADs, with no duplicate virtual address, at the addresses,
+  file sizes and memory sizes above; the record `SHT_NOBITS` at `0x4009_3000`
+  of size `0x120`; the stack a 64 KiB NOBITS window; and no `.m2bf_tables`;
+- this image's own marker anywhere in the image (not scoped to a section), and
+  neither the clean image's marker nor another milestone's, so neither image
+  can serve as the other's evidence;
+- `_start`, `__image_start`, `__image_end`, `__stack_bottom`, `__stack_top`,
+  both record symbols and all sixteen vector slot labels at their contractual
+  addresses;
+- the sixteen slot bodies and the linked recoverable handler through the same
+  two functions `frame_smoke.py` uses (`vector_slot_errors`, `handler_errors`),
+  and `__m2bf_probe_read` through the same pinned two instructions: the
+  fragments the terminal path depends on are checked instruction for
+  instruction. The rest of `vectors.s` - `__m2bf_enable_mmu`, which this image
+  links but never runs, and `m2bf_mmu_already_on` - is covered by the enforced
+  digest and by symbol presence, not by an instruction audit;
+- `__m2bf_sp0_sync_probe` is exactly the seven instructions above, matched on
+  mnemonic, operands and encoding with `nop` padding filtered; its label sits on
+  the `svc` and its last instruction is a branch to `m2bf_unexpected`, with the
+  two disassembly blocks the label splits re-joined and required to be
+  contiguous;
+- no atomic RMW from the three families section 6 enumerates, and the same
+  `.word` limit applies to this image's literal-pool words;
+- the image's SHA-256 is the reviewed digest, compared before the boot, so a
+  rebuilt or patched image fails the gate instead of redefining the lines.
+
+**Mutation evidence.** `terminal_smoke.py --mutations`, which `check.sh` runs,
+shows the gate refusing six oracle and five image defects for their stated
+reasons:
+
+| Planted defect | Refused as |
+| --- | --- |
+| `kind=1` in the expected banner (the `+0x080` slot's kind) | settled serial line 3 |
+| `esr=0x54000000` (IL clear) | settled serial line 3 |
+| `elr=` pointing at the `svc` instead of the instruction after it | settled serial line 3 |
+| `spsr=0x3c5` (EL1h instead of EL1t) | settled serial line 3 |
+| `spsel=0` on the boot line | settled serial line 1 |
+| one extra line with the boot line's text after the four | unexpected complete line |
+| the `+0x000` slot patched to `mov x0, #0x1` | `slot sp0_sync` |
+| the `+0x000` slot patched to branch to the recoverable handler | does not branch to the fail-stop |
+| the `svc` immediate patched from 0 to 1 | probe instruction 4 |
+| `msr SPSel, #0` patched to select `SP_EL1` | probe instruction 1 |
+| `msr NZCV, xzr` patched to `nop` | probe instruction 2 |
+
+The first six perturb the expected lines in process, which is how an exact
+comparison is shown to be exact rather than a prefix match; the last five patch
+the built artifact and re-run the static audit, so they need no second build and
+no second boot. They show that the audit refuses the defect; they say nothing
+about what QEMU would do with a patched image, and none is booted.
+
+**The trust boundary.** Both images link `vectors.s`, and the gate re-verifies
+the same facts about each linked copy; that is not a proof that the two copies
+came from one file, because each bin compiles the source itself. What this
+image does **not** share is the terminal path: `m2bf_unexpected` is Rust inside
+each bin, and this bin's copy is its own function with the same shape but its
+own text. It is not reused because sharing it would mean moving it into a
+common crate and changing the clean image's bytes and digest. The pinned claim
+is therefore about *this* terminal path: the slot's immediate, its branch
+target, and the banner line that path prints.
+
+Bounded further:
+
+- one slot, not fifteen. The other fourteen terminal slots remain pinned
+  instructions that nothing executes; nothing here says a `+0x080`, `+0x400`
+  or `+0x600` entry would behave the same, even though each is the same two
+  instructions;
+- the exception is one `svc` with a known immediate from a known mode. There is
+  no IRQ, FIQ or SError, no lower-EL entry, no nested exception, and no
+  exception raised by the terminal path itself;
+- the MMU is off, so nothing here says anything about a vector entry or a
+  banner access through a regime (above);
+- it is one boot on the pinned QEMU, not silicon, and nothing is proved. The
+  row stays `M2B-FRAME-POOL`, `specified_unverified`.
+
+## 11. References
 
 - [`m2b-platform.md`](m2b-platform.md) sections 3 and 4 — the contract this
   slice implements.
