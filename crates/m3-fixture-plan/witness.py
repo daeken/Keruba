@@ -242,7 +242,7 @@ def self_test(data, harness, real_stdout):
         with open(declared, "wb") as handle:
             handle.write(grown)
         expect_refusal(
-            "real-derived memsz change",
+            "actual fixture BSS header (p_memsz) change",
             declared,
             harness,
             "full-file sha256 mismatch",
@@ -295,7 +295,10 @@ def main():
     except Refusal as error:
         print(f"witness: FAIL: {error}", file=sys.stderr)
         return 1
-    print("witness: PASS")
+    print(
+        "witness: host witness complete: identity matched, recipe pinned, "
+        "refusal self-tests passed"
+    )
     return 0
 
 

@@ -1045,10 +1045,12 @@ mod tests {
     }
 
     #[test]
-    fn nonliteral_plan_follows_a_moved_phdr_table_and_alternate_entry() {
-        // Geometry the frozen literals do not cover: the PHDR table moves to file
-        // offset 0x100 (still inside the load) and the entry moves to 0x400140.
-        // Every derived field must follow the record rather than a constant.
+    fn alternate_phdr_location_without_relocating_the_code_page() {
+        // Geometry the frozen literals do not cover: the PHDR *table* moves to file
+        // offset 0x100 (still inside initialized bytes) with adjusted sizes and an
+        // alternate entry, while the loaded page keeps its VA at 0x400000. Nothing
+        // is relocated here; every derived field must follow the record rather than
+        // a constant.
         let mut bytes = base_image();
         let record = bytes[0x40..0x78].to_vec();
         bytes[0x100..0x138].copy_from_slice(&record);
@@ -1070,6 +1072,15 @@ mod tests {
         assert_eq!(plan.rx_zero, Extent::new(0x400160, 0x401000));
         assert_eq!(plan.stack_words[5], 0x400100);
         assert_eq!(plan.stack_words[13], 0x400140);
+        // The load page and the stack page keep the frozen layout, so this is a
+        // moved header table, not a relocated image.
+        assert_eq!(plan.rx_page, Extent::new(0x400000, 0x401000));
+        assert_eq!(plan.stack_page, Extent::new(0x402000, 0x403000));
+        assert_eq!(plan.stack_sp, 0x402f70);
+        // None of these fields is the frozen literal value.
+        assert_ne!(plan.phdr_va, Extent::new(0x400040, 0x400078));
+        assert_ne!(plan.entry, 0x400078);
+        assert_ne!(plan.initialized, Extent::new(0x400000, 0x4000bb));
         assert!(recipe_valid(&plan));
     }
 

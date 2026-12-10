@@ -145,16 +145,17 @@ hashes the 144-byte suffix and the whole page against the two pinned recipe dige
 changed recipe cannot pass unnoticed. The same run also requires refusal of an absent path, a
 trailing byte, a short read, a wrong full-file digest, an unwritten FIFO, a directory and a forged
 stack page, and separately shows that flipping byte `0xbb` in the non-loaded suffix is denied by
-digest admission while leaving the structural plan unchanged, and that a real-derived `p_memsz`
-change stays structurally admissible but is still denied by digest. The mutations are temporary test
+digest admission while leaving the structural plan unchanged, and that rewriting the actual
+fixture's BSS header (`p_memsz`, grown into the same-page zero fill) stays structurally admissible
+but is still denied by digest. The mutations are temporary test
 copies, never replacements of the artifact. A missing or mismatching real artifact fails the
 witness; it is never skipped or substituted.
 
 The witness is deliberately not configurable: there is no option to substitute another executable.
 `witness.sh` builds the in-tree harness with the pinned local toolchain and `witness.py` derives that
 same path itself, so the run means "this snapshot, this reviewed harness". The wrapper prints
-`host snapshot identity matched` after custody and admission, and a final `witness: PASS` only after
-every self-test. Both wrappers resolve a caller-relative fixture path before they `chdir`, and both
+`host snapshot identity matched` after custody and admission, and a neutral completion line only
+after every self-test. Both wrappers resolve a caller-relative fixture path before they `chdir`, and both
 build with `--locked`.
 
 No QEMU, kernel, guest or network access is involved. The witness admits nothing at runtime: it
