@@ -1431,8 +1431,6 @@ spec fn child_link_ok(c: &Core, g: Grant) -> bool {
     }
 }
 
-/// The inductive invariant preserved by every enabled transition from the
-/// checked initial state.
 // ---------------------------------------------------------------------------
 // The admission cut: exact lineage snapshot and the fenced table
 // ---------------------------------------------------------------------------
@@ -1978,7 +1976,12 @@ spec fn finalize_observed(new: &Core, old: &Core, ticket: Ticket, completion: Co
     }
 }
 
-spec fn inv(c: &Core) -> bool {
+/// The invariant's frame-preserved core: the boot identity, the checked
+/// manifest, the fixed geometry, and the placement, reservation, link,
+/// liveness, serial and ledger facts every transition keeps. These are the
+/// facts the helper lemmas read, so they are named apart from the cut's own
+/// exactness, which `inv` adds.
+spec fn inv_core(c: &Core) -> bool {
     &&& c.boot_id == BOOT_ID
     &&& manifest_valid(&c.manifest)
     &&& base(c.manifest.root.id) == 0
@@ -1994,6 +1997,14 @@ spec fn inv(c: &Core) -> bool {
     &&& serials_distinct(c)
     &&& root_placed(c)
     &&& ledger_wf(c)
+}
+
+/// The inductive invariant preserved by every enabled transition from the
+/// checked initial state: the core facts, plus that an outstanding cut's
+/// affected set is still exactly its target's current lineage snapshot.
+spec fn inv(c: &Core) -> bool {
+    &&& inv_core(c)
+    &&& cut_ledger(c)
 }
 
 spec fn ctx_ok(c: &Core, ctx: &AuthCtx) -> bool {
@@ -3442,6 +3453,8 @@ proof fn inv_at_boot(c: &Core, m: &Manifest, instance: InstanceId)
         if i == 0 {
         }
     }
+    // No record was ever written, so there is no cut to keep exact.
+    assert(cut_ledger(c));
 }
 
 /// With no grant in any slot, no holder's own index holds one either.
@@ -4269,6 +4282,17 @@ proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
         assert(record_is_some(old.record));
         install_ledger_record(old, new, idx, g);
     }
+
+    // An install beneath an outstanding cut keeps the cut exact: the new child
+    // hangs from a live parent, so it cannot descend from the fenced target.
+    assert(inv_core(new));
+    if record_is_none(old.record) {
+        assert(cut_ledger(new));
+    } else {
+        let r_old = choose|r: RetirementRecord| old.record == Some(r);
+        assert(old.record == Some(r_old));
+        install_keeps_cut_ledger(old, new, idx, g, r_old);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4888,7 +4912,7 @@ proof fn affected_child_affected(
 /// A grant some key resolves to is placed at its holder's own table index.
 proof fn resolved_grant_placed(c: &Core, k: GrantKey, g: Grant)
     requires
-        inv(c),
+        inv_core(c),
         key_resolve(c, k) == Some(g),
     ensures
         slot_grant(c, base(g.holder.id) + (g.local as int)) == Some(g),
@@ -4970,7 +4994,7 @@ proof fn affected_at_own_index(c: &Core, r: RetirementRecord, g: Grant, i: int)
 /// at the key's own index, so the key and that grant's exact key agree.
 proof fn resolved_key_is_exact(c: &Core, p: GrantKey, pg: Grant)
     requires
-        inv(c),
+        inv_core(c),
         key_resolve(c, p) == Some(pg),
     ensures same_key(p, grant_key(c, pg))
 {
@@ -5041,7 +5065,7 @@ proof fn live_has_root(c: &Core, i: int, g: Grant, fuel: nat)
 /// The exact key of a placed grant resolves to that grant.
 proof fn grant_key_resolves(c: &Core, i: int, g: Grant)
     requires
-        inv(c),
+        inv_core(c),
         0 <= i < TOTAL_SLOTS,
         slot_grant(c, i) == Some(g),
     ensures key_resolve(c, grant_key(c, g)) == Some(g)
@@ -5410,6 +5434,10 @@ proof fn retain_preserves_inv(
             }
         }
     }
+    // No slot moves and the record keeps its target and affected set, so the
+    // outstanding cut is still exactly the target's lineage.
+    same_record_option_keeps_cut(new.record, old.record);
+    cut_ledger_kept(old, new);
 }
 
 /// A step that leaves the manifest and the table alone keeps the manifest
@@ -5432,7 +5460,10 @@ proof fn unchanged_keeps_inventory(old: &Core, new: &Core)
 }
 
 /// A step that changes nothing keeps the invariant. `Poll` and the `Pending` exit
-/// of the private finalizer have exactly this frame.
+/// of the private finalizer have exactly this frame. The rlimit is proof-search
+/// budget only: the frame must re-establish every pointwise conjunct plus the
+/// snapshot equality of the cut, and the default budget does not reach it.
+#[verifier::rlimit(4000000)]
 proof fn unchanged_preserves_inv(old: &Core, new: &Core)
     requires
         inv(old),
@@ -5703,6 +5734,9 @@ proof fn unchanged_preserves_inv(old: &Core, new: &Core)
             }
         },
     }
+    // Nothing moves, so the cut stays exact.
+    same_record_option_keeps_cut(new.record, old.record);
+    cut_ledger_kept(old, new);
 }
 
 /// The field-level content of `same_record_option` on two known records.
@@ -6051,6 +6085,8 @@ proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
             }
         },
     }
+    // The step keeps the record's target and affected set and changes no slot.
+    done_keeps_cut_ledger(old, new, key);
 }
 
 /// While a cut is outstanding its affected set is the target's exact lineage
@@ -6123,6 +6159,306 @@ proof fn cut_ledger_kept(old: &Core, new: &Core)
             }
             assert(lineage_snapshot(new, r_new.target)
                 =~= lineage_snapshot(old, r_old.target));
+        },
+    }
+}
+
+/// A full record equality implies the weaker cut relation: it keeps strictly
+/// more of the record.
+proof fn same_record_option_keeps_cut(a: Option<RetirementRecord>, b: Option<RetirementRecord>)
+    requires same_record_option(a, b)
+    ensures same_record_cut(a, b)
+{
+    match a {
+        None => {},
+        Some(x) => match b {
+            None => { assert(false); },
+            Some(y) => {},
+        },
+    }
+}
+
+/// A live grant has no fenced ancestor: `live_wf` makes the parent of an
+/// unfenced grant resolve unfenced, so every step up the chain is unfenced and
+/// the walk's anchor cannot be a fenced grant. It reads only the invariant's
+/// core layer, so it applies to a frame's new state before that state is known
+/// to keep the cut exact.
+proof fn live_ancestors_live(c: &Core, anc: GrantKey, i: int, g: Grant, fuel: nat)
+    requires
+        inv_core(c),
+        0 <= i < TOTAL_SLOTS,
+        slot_grant(c, i) == Some(g),
+        !g.fenced,
+        reach_serial(c, anc, grant_key(c, g), fuel),
+    ensures
+        match key_resolve(c, anc) {
+            Some(a) => !a.fenced,
+            None => true,
+        },
+    decreases fuel
+{
+    assert(live_at(c, i));
+    if same_key(grant_key(c, g), anc) {
+        grant_key_resolves(c, i, g);
+        assert(key_resolve(c, anc) == Some(g));
+    } else {
+        assert(fuel != 0);
+        grant_key_resolves(c, i, g);
+        assert(key_resolve(c, grant_key(c, g)) == Some(g));
+        match g.parent {
+            None => {
+                // A parentless grant is the only place the walk can stop without
+                // finding the anchor, and it is not the anchor here.
+                assert(false);
+            },
+            Some(p) => {
+                match key_resolve(c, p) {
+                    None => { assert(false); },
+                    Some(pg) => {
+                        assert(!pg.fenced);
+                        assert((p.serial as nat) < fuel);
+                        resolved_grant_placed(c, p, pg);
+                        resolved_key_is_exact(c, p, pg);
+                        assert(same_key(p, grant_key(c, pg)));
+                        let j = base(pg.holder.id) + (pg.local as int);
+                        assert(slot_grant(c, j) == Some(pg));
+                        reach_same_key(c, anc, anc, p, grant_key(c, pg), p.serial as nat);
+                        live_ancestors_live(c, anc, j, pg, p.serial as nat);
+                    },
+                }
+            },
+        }
+    }
+}
+
+/// An install adds one grant at an index that held nothing. Every key a lineage
+/// walk can visit below the new grant's serial resolves the same way in both
+/// states -- the new grant's own key is the only key that names the installed
+/// index, and its serial is above every pre-existing one -- so the answer is
+/// the same.
+proof fn reach_install_agree(
+    old: &Core,
+    new: &Core,
+    idx: int,
+    gnew: Grant,
+    anc: GrantKey,
+    k: GrantKey,
+    fuel: nat,
+)
+    requires
+        only_slot_changed(old.slots@, new.slots@, idx),
+        same_instance(new.instance, old.instance),
+        old.slots[idx] == SlotEntry::Empty,
+        new.slots[idx] == SlotEntry::Grant(gnew),
+        (fuel as int) <= (k.serial as int),
+        (k.serial as int) < (gnew.serial as int),
+    ensures reach_serial(old, anc, k, fuel) == reach_serial(new, anc, k, fuel)
+    decreases fuel
+{
+    if same_key(k, anc) {
+        assert(reach_serial(old, anc, k, fuel));
+        assert(reach_serial(new, anc, k, fuel));
+    } else if fuel == 0 {
+        assert(!reach_serial(old, anc, k, fuel));
+        assert(!reach_serial(new, anc, k, fuel));
+    } else {
+        let li = base(k.domain.id) + (k.local as int);
+        // The one key that can name the installed index is the new grant's own,
+        // and no key visited here has its serial.
+        assert(key_resolve(old, k) == key_resolve(new, k)) by {
+            if 0 <= li < TOTAL_SLOTS {
+                if li == idx {
+                    assert(old.slots[li] == SlotEntry::Empty);
+                    assert(new.slots[li] == SlotEntry::Grant(gnew));
+                    assert(grant_at(old, k.domain.id, k.local) == None);
+                    assert(match grant_at(new, k.domain.id, k.local) {
+                        None => true,
+                        Some(g2) => !(g2.serial == k.serial),
+                    });
+                } else {
+                    assert(old.slots@[li] == new.slots@[li]);
+                    assert(grant_at(old, k.domain.id, k.local)
+                        == grant_at(new, k.domain.id, k.local));
+                }
+            } else {
+                assert(grant_at(old, k.domain.id, k.local) == None);
+                assert(grant_at(new, k.domain.id, k.local) == None);
+            }
+        }
+        match key_resolve(old, k) {
+            None => {
+                assert(!reach_serial(old, anc, k, fuel));
+                assert(!reach_serial(new, anc, k, fuel));
+            },
+            Some(g) => {
+                assert(key_resolve(new, k) == Some(g));
+                match g.parent {
+                    None => {
+                        assert(!reach_serial(old, anc, k, fuel));
+                        assert(!reach_serial(new, anc, k, fuel));
+                    },
+                    Some(p) => {
+                        if (p.serial as nat) < fuel {
+                            assert((p.serial as nat) <= (k.serial as nat));
+                            assert((p.serial as int) < (gnew.serial as int));
+                            reach_install_agree(old, new, idx, gnew, anc, p, p.serial as nat);
+                        } else {
+                            assert(!reach_serial(old, anc, k, fuel));
+                            assert(!reach_serial(new, anc, k, fuel));
+                        }
+                    },
+                }
+            },
+        }
+    }
+}
+
+/// An install beneath an outstanding cut keeps the cut exact. The record's
+/// target is a fenced grant at its own index, the new child hangs from a live
+/// parent and so cannot descend from that target, and every other grant keeps
+/// both its place and its lineage answer: the affected set is still exactly the
+/// target's current lineage snapshot.
+proof fn install_keeps_cut_ledger(
+    old: &Core,
+    new: &Core,
+    idx: int,
+    g: Grant,
+    r_old: RetirementRecord,
+)
+    requires
+        inv(old),
+        inv_core(new),
+        installs_child(old, new, idx, g),
+        child_link_ok(old, g),
+        !g.fenced,
+        old.record == Some(r_old),
+    ensures cut_ledger(new)
+{
+    assert(inv_core(old));
+    assert(cut_ledger(old));
+    assert(same_instance(new.instance, old.instance));
+    assert(old.slots[idx] == SlotEntry::Empty);
+    assert(new.slots[idx] == SlotEntry::Grant(g));
+    assert(0 <= idx < TOTAL_SLOTS);
+    assert(same_record_option(new.record, old.record));
+    let r_new = choose|r: RetirementRecord|
+        new.record == Some(r) && same_record_option(new.record, old.record);
+    assert(new.record == Some(r_new));
+    assert(same_key(r_new.target, r_old.target));
+    assert(r_new.affected@ == r_old.affected@);
+
+    // The record's target is a fenced grant placed at its own index, and that
+    // index is not the installed one.
+    assert(ledger_wf(old));
+    assert(in_affected(r_old, r_old.target));
+    assert forall|j: int| 0 <= j < TOTAL_SLOTS implies #[trigger] affected_wf(old, r_old, j) by {
+        assert(ledger_wf(old));
+    }
+    let j0 = choose|j: int| 0 <= j < TOTAL_SLOTS && affected_has(r_old, j, r_old.target);
+    assert(0 <= j0 < TOTAL_SLOTS);
+    assert(affected_has(r_old, j0, r_old.target));
+    assert(affected_wf(old, r_old, j0));
+    match r_old.affected[j0] {
+        None => { assert(false); },
+        Some(kj) => {
+            assert(same_key(kj, r_old.target));
+            match key_resolve(old, kj) {
+                None => { assert(false); },
+                Some(tg) => {
+                    assert(tg.fenced);
+                    resolve_same_key(old, kj, r_old.target);
+                    assert(key_resolve(old, r_old.target) == Some(tg));
+                    // The target sits at its own index, which the install left
+                    // alone, so it resolves the same way afterwards.
+                    resolve_unchanged(old, new, idx, r_old.target);
+                    assert(key_resolve(new, r_old.target) == Some(tg));
+                    resolve_same_key(new, r_new.target, r_old.target);
+                    assert(key_resolve(new, r_new.target) == Some(tg));
+
+                    // The new child is live, so it cannot descend from the
+                    // fenced target.
+                    if descendant_or_self(new, r_new.target, grant_key(new, g)) {
+                        reach_same_key(new, r_new.target, r_old.target, grant_key(new, g),
+                            grant_key(new, g), grant_key(new, g).serial as nat);
+                        assert(descendant_or_self(new, r_old.target, grant_key(new, g)));
+                        live_ancestors_live(new, r_old.target, idx, g,
+                            grant_key(new, g).serial as nat);
+                        assert(false);
+                    }
+                    assert(!descendant_or_self(new, r_new.target, grant_key(new, g)));
+
+                    // Every other entry keeps its lineage answer.
+                    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies
+                        lineage_key(new, r_new.target, i) == lineage_key(old, r_old.target, i) by {
+                        if i == idx {
+                            assert(slot_grant(old, i) == None);
+                            assert(slot_grant(new, i) == Some(g));
+                            assert(lineage_key(old, r_old.target, i) == None);
+                            assert(lineage_key(new, r_new.target, i) == None);
+                        } else {
+                            match slot_grant(old, i) {
+                                None => {
+                                    assert(slot_grant(new, i) == None);
+                                    assert(lineage_key(old, r_old.target, i) == None);
+                                    assert(lineage_key(new, r_new.target, i) == None);
+                                },
+                                Some(gi) => {
+                                    assert(slot_grant(new, i) == Some(gi));
+                                    assert(grant_key(new, gi) == grant_key(old, gi));
+                                    assert(placed_wf(old, i));
+                                    assert((gi.serial as int) < (g.serial as int));
+                                    reach_install_agree(old, new, idx, g, r_old.target,
+                                        grant_key(old, gi), gi.serial as nat);
+                                    reach_same_key(new, r_new.target, r_old.target,
+                                        grant_key(new, gi), grant_key(new, gi),
+                                        grant_key(new, gi).serial as nat);
+                                    assert(descendant_or_self(new, r_new.target, grant_key(new, gi))
+                                        == descendant_or_self(old, r_old.target, grant_key(old, gi)));
+                                    assert(lineage_key(new, r_new.target, i)
+                                        == lineage_key(old, r_old.target, i));
+                                },
+                            }
+                        }
+                    }
+                    assert(lineage_snapshot(new, r_new.target)
+                        =~= lineage_snapshot(old, r_old.target));
+                    assert(cut_ledger(new));
+                },
+            }
+        },
+    }
+}
+
+/// Ending the one retained activity keeps the cut exact: its frame either keeps
+/// the whole record or flips only the dependency flag, leaving the target and
+/// the affected set alone.
+proof fn done_keeps_cut_ledger(old: &Core, new: &Core, key: EffectKey)
+    requires
+        cut_ledger(old),
+        activity_ended(new, old, key),
+    ensures cut_ledger(new)
+{
+    match new.record {
+        None => {},
+        Some(r_new) => {
+            let r_old = choose|r: RetirementRecord| old.record == Some(r);
+            assert(old.record == Some(r_old));
+            match r_old.dependency {
+                None => {
+                    same_record_option_keeps_cut(new.record, old.record);
+                    cut_ledger_kept(old, new);
+                },
+                Some(d) => {
+                    if same_effect_key(d.key, key) && !d.satisfied {
+                        assert(same_key(r_new.target, r_old.target));
+                        assert(r_new.affected@ == r_old.affected@);
+                        cut_ledger_kept(old, new);
+                    } else {
+                        same_record_option_keeps_cut(new.record, old.record);
+                        cut_ledger_kept(old, new);
+                    }
+                },
+            }
         },
     }
 }
@@ -6722,6 +7058,9 @@ proof fn finalize_preserves_inv(
                 }
             },
         }
+        // The record is consumed and the fenced grants are gone, so no cut is
+        // outstanding and the cut invariant is vacuous.
+        assert(cut_ledger(new));
     }
 }
 
