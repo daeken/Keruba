@@ -1,6 +1,6 @@
 # 0002: One-component VFS authority and a bounded tmpfs
 
-**Proposed for review.** Host-only design based on
+**Reviewed for a standalone host slice only.** Design based on
 `77484705bab2832d2df6adb2926c1704bfb4630f` and the public
 [architecture](../architecture.md), [contracts](../contracts.md), and
 [authority ADR](0001-core-authority-boundaries.md). Not a dependency of M2b/M3
@@ -46,6 +46,13 @@ record's binding to that token, live object and source directory grant, then its
 rights. Copying a token creates no new grant. `want` is a nonempty subset of
 `{Read, Write}`; issue exactly `want + RevokeSelf`, all within the directory's
 ceiling. Allocate the lowest free non-retired slot of that root.
+
+`want` limits the newly issued grant, not the file: there is no file ACL. A
+`Lookup` holder with `Write` in its ceiling can acquire `Write` for any bound
+file in its root even if the creator asked for `Read` only. The two grant
+slots are a shared root-local quota, not reserved per holder; lookup alone
+can exhaust it. `Create` alone can distinguish `Exists` from a full root for
+an unbound name. This is not a name-secrecy boundary.
 
 | Call (all take a target root and the explicit grant) | Admitted result and state frame |
 | --- | --- |
@@ -97,8 +104,15 @@ private fixture dispatcher (`rustc --test`, no workspace/kernel linkage):
    then replay old write and revoke requests at A: `Stale`; fresh reads still
    succeed. Check a rejected out-of-bounds write leaves bytes and length unchanged.
 
-Design only (`specified_unverified` if adopted); no implementation, tests, proof
-or inventory promotion. Future tests exercise host transitions under trusted
+Also test a valid grant presented by the wrong holder in its own root
+(`Denied`), a grant from another independently bootstrapped store with matching
+local selectors (`Stale` before local lookup), and valid lookup with both slots
+occupied (`NoSpace`, exact state unchanged). Exercise read-only creator versus
+write-capable lookup and atomic over-ceiling rejection. The store is not
+clonable; its private process-local issuer does not accept caller IDs or wrap.
+Fixture entry points select fixed bindings independently of the supplied grant.
+
+Status: `specified_unverified`. Tests exercise host transitions under trusted
 fixture entry/instance issuance and serialized ownership, not kernel
 caller authentication, isolation against privileged code, or hardware behavior.
 Admitted work is bounded by the fixed sizes; no scheduling or deadline
