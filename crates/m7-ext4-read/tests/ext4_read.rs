@@ -562,6 +562,46 @@ fn inode_table_outside_the_block_count_is_refused() {
 }
 
 #[test]
+fn inode_table_that_runs_past_the_block_count_is_refused() {
+    // The table starts inside the device but its last blocks do not fit, so the
+    // last inodes would be read from whatever follows the declared blocks.
+    let mut img = Img::standard();
+    img.u32(GDT_BLOCK * BS + 8, BLOCKS as u32 - 2);
+    expect_open_error(img.image(), Error::BadGeometry);
+}
+
+#[test]
+fn inode_group_beyond_the_declared_group_count_is_refused() {
+    // One group only, yet the root directory points at inode 33, which belongs
+    // to a hypothetical second group whose descriptor slot is inside the group
+    // descriptor table and holds a plausible, fully readable inode.
+    let mut img = Img::standard();
+    img.u32(1024 + 0x20, 8192); // s_blocks_per_group: a single group remains
+    img.u32(1024, 64); // s_inodes_count: inode 33 is nominally declared
+    img.u32(img.gdt_offset() + 32 + 8, ITABLE); // plausible group 1 descriptor
+
+    let slot = ITABLE as usize * BS;
+    img.u16(slot, 0x81A4); // mode: regular file
+    img.u32(slot + 0x04, HELLO_BYTES.len() as u32);
+    img.u16(slot + 0x1A, 1);
+    img.u32(slot + 0x1C, 2);
+    img.u32(slot + 0x20, EXTENTS_FL);
+    img.u16(slot + 0x28, 0xF30A);
+    img.u16(slot + 0x28 + 2, 1);
+    img.u16(slot + 0x28 + 4, 4);
+    img.u16(slot + 0x28 + 6, 0);
+    img.u32(slot + 0x28 + 12, 0);
+    img.u16(slot + 0x28 + 16, 1);
+    img.u32(slot + 0x28 + 20, HELLO_BLOCK);
+
+    img.dir(
+        ROOT_DIR_BLOCK,
+        &[(2, b".", 2), (2, b"..", 2), (33, b"hello", 1)],
+    );
+    expect_error(img.image(), b"hello", Error::BadGeometry);
+}
+
+#[test]
 fn short_image_slices_are_refused() {
     let img = Img::standard();
     for len in [0usize, 512, 1500, 2048, 4096, BLOCKS * BS - 1] {
@@ -635,6 +675,31 @@ fn extent_beyond_the_block_count_is_refused() {
     let mut img = Img::standard();
     img.file_extents(12, &[(0, 1, 200)]);
     expect_error(img.image(), b"hello", Error::BadExtentMap);
+}
+
+#[test]
+fn leaf_block_outside_the_device_is_refused_even_with_trailing_bytes() {
+    // The one index entry points one block past the declared block count, where
+    // the caller happened to leave bytes shaped exactly like a valid leaf.
+    let mut img = Img::standard();
+    img.inode(12, 0x81A4, 1024, 2, EXTENTS_FL);
+    img.extent_root(12, 1, 4, 1);
+    let root = img.inode_offset(12) + 0x28;
+    img.index_entry(root, 0, 0, BLOCKS as u32);
+
+    let mut bytes = img.bytes.clone();
+    let mut leaf = vec![0u8; BS];
+    leaf[0..2].copy_from_slice(&0xF30Au16.to_le_bytes());
+    leaf[2..4].copy_from_slice(&1u16.to_le_bytes());
+    leaf[4..6].copy_from_slice(&84u16.to_le_bytes());
+    leaf[6..8].copy_from_slice(&0u16.to_le_bytes());
+    leaf[12..16].copy_from_slice(&0u32.to_le_bytes()); // ee_block
+    leaf[16..18].copy_from_slice(&1u16.to_le_bytes()); // ee_len
+    leaf[18..20].copy_from_slice(&0u16.to_le_bytes()); // ee_start_hi
+    leaf[20..24].copy_from_slice(&HELLO_BLOCK.to_le_bytes());
+    bytes.extend_from_slice(&leaf);
+
+    expect_error(&bytes, b"hello", Error::BadExtentMap);
 }
 
 #[test]
@@ -716,6 +781,23 @@ fn depth_one_index_must_start_at_zero_and_ascend() {
     let root = img.inode_offset(12) + 0x28;
     img.index_entry(root, 0, 1, 60);
     img.index_entry(root, 1, 0, 61);
+    expect_error(img.image(), b"hello", Error::BadExtentMap);
+}
+
+#[test]
+fn depth_one_index_key_must_equal_the_leaf_first_logical_block() {
+    // The keys ascend and the leaves tile the file exactly, but the second key
+    // claims file block 5 while its leaf starts at file block 1.
+    let mut img = Img::standard();
+    img.inode(12, 0x81A4, 2000, 6, EXTENTS_FL);
+    let first = img.node(60, 1, 84, 0);
+    img.extent_entry(first, 0, 0, 1, HELLO_BLOCK);
+    let second = img.node(61, 1, 84, 0);
+    img.extent_entry(second, 0, 1, 1, 30);
+    img.extent_root(12, 2, 4, 1);
+    let root = img.inode_offset(12) + 0x28;
+    img.index_entry(root, 0, 0, 60);
+    img.index_entry(root, 1, 5, 61);
     expect_error(img.image(), b"hello", Error::BadExtentMap);
 }
 

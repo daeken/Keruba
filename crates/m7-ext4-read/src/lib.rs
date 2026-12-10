@@ -228,12 +228,19 @@ struct Inode {
 /// A validated ext4 image view for one closed profile.
 #[derive(Clone, Copy)]
 pub struct Fs<'a> {
+    /// Only `[..s_blocks_count * block_size]` of the caller's slice: every read
+    /// below is bounded by this, so bytes after the declared device are never
+    /// reachable, whatever the caller passed in.
     image: &'a [u8],
     block_size: usize,
     blocks_count: u64,
+    /// Number of block groups implied by `s_blocks_count` and `s_blocks_per_group`.
+    groups: u64,
     inodes_count: u32,
     inodes_per_group: u32,
     inode_size: usize,
+    /// Blocks occupied by one group's inode table.
+    inode_table_blocks: u64,
     gdt_offset: usize,
 }
 
@@ -241,8 +248,10 @@ impl<'a> Fs<'a> {
     /// Validate the closed profile over `image` and return a read-only view.
     ///
     /// The image is the whole filesystem as a byte slice, in filesystem block
-    /// order from block 0. Trailing bytes beyond `s_blocks_count * block_size`
-    /// are tolerated and never read; a slice shorter than that is refused.
+    /// order from block 0. Only the declared device is read: the view keeps
+    /// `image[..s_blocks_count * block_size]`, so trailing bytes are tolerated
+    /// and cannot be reached by any block, inode table or descriptor pointer;
+    /// a slice shorter than the declared device is refused.
     pub fn open(image: &'a [u8]) -> Result<Self, Error> {
         let sb = image
             .get(SUPERBLOCK_OFFSET..SUPERBLOCK_OFFSET + SUPERBLOCK_BYTES)
@@ -308,6 +317,19 @@ impl<'a> Fs<'a> {
         if device_bytes > image.len() as u64 {
             return Err(Error::Truncated);
         }
+        // Everything below works on the declared device only. Keeping the
+        // caller's slice would let a crafted block or inode table pointer
+        // resolve into bytes that are not part of the filesystem.
+        let device_bytes = usize::try_from(device_bytes).map_err(|_| Error::Truncated)?;
+        let image = image.get(..device_bytes).ok_or(Error::Truncated)?;
+
+        let data_blocks = blocks_count
+            .checked_sub(first_data_block)
+            .ok_or(Error::BadGeometry)?;
+        if data_blocks == 0 {
+            return Err(Error::BadGeometry);
+        }
+        let groups = data_blocks.div_ceil(blocks_per_group);
 
         let gdt_block = first_data_block.checked_add(1).ok_or(Error::BadGeometry)?;
         let gdt_bytes = gdt_block
@@ -315,30 +337,36 @@ impl<'a> Fs<'a> {
             .ok_or(Error::BadGeometry)?;
         let gdt_offset = usize::try_from(gdt_bytes).map_err(|_| Error::BadGeometry)?;
 
+        // The group descriptor table must hold one 32-byte descriptor per
+        // declared group inside the declared device.
+        let gdt_descriptors = groups
+            .checked_mul(GROUP_DESC_BYTES as u64)
+            .and_then(|bytes| bytes.checked_add(gdt_offset as u64))
+            .ok_or(Error::BadGeometry)?;
+        if gdt_descriptors > device_bytes as u64 {
+            return Err(Error::BadGeometry);
+        }
+
+        let table_bytes = (inodes_per_group as u64)
+            .checked_mul(inode_size as u64)
+            .ok_or(Error::BadGeometry)?;
+        let inode_table_blocks = table_bytes.div_ceil(block_size as u64);
+
         let fs = Self {
             image,
             block_size,
             blocks_count,
+            groups,
             inodes_count,
             inodes_per_group,
             inode_size,
+            inode_table_blocks,
             gdt_offset,
         };
 
         // Group 0 must be addressable and its inode table must fit in the
         // declared block count; otherwise nothing later can be trusted.
-        let table_block = fs.inode_table_block(0)?;
-        let table_bytes = (inodes_per_group as u64)
-            .checked_mul(inode_size as u64)
-            .ok_or(Error::BadGeometry)?;
-        let table_blocks = table_bytes.div_ceil(block_size as u64);
-        if table_block
-            .checked_add(table_blocks)
-            .ok_or(Error::BadGeometry)?
-            > blocks_count
-        {
-            return Err(Error::BadGeometry);
-        }
+        fs.inode_table_block(0)?;
 
         Ok(fs)
     }
@@ -462,7 +490,14 @@ impl<'a> Fs<'a> {
     }
 
     /// The block number of the inode table for `group`.
+    ///
+    /// The group must be one the superblock actually declares, so a descriptor
+    /// slot past the table cannot resolve to unrelated in-image bytes, and the
+    /// whole table must lie inside the declared block count.
     fn inode_table_block(&self, group: u32) -> Result<u64, Error> {
+        if group as u64 >= self.groups {
+            return Err(Error::BadGeometry);
+        }
         let offset = (group as u64)
             .checked_mul(GROUP_DESC_BYTES as u64)
             .and_then(|group_bytes| group_bytes.checked_add(self.gdt_offset as u64))
@@ -473,7 +508,12 @@ impl<'a> Fs<'a> {
             .ok_or(Error::BadGeometry)?;
         let descriptor = self.image.get(offset..end).ok_or(Error::Truncated)?;
         let table = rd32(descriptor, 8).ok_or(Error::Truncated)? as u64;
-        if table == 0 || table >= self.blocks_count {
+        if table == 0
+            || table
+                .checked_add(self.inode_table_blocks)
+                .ok_or(Error::BadGeometry)?
+                > self.blocks_count
+        {
             return Err(Error::BadGeometry);
         }
         Ok(table)
@@ -574,6 +614,13 @@ impl<'a> Fs<'a> {
                 }
                 let node_slots = (self.block_size - EXTENT_HEADER_BYTES) / EXTENT_ENTRY_BYTES;
                 if leaf_max as usize > node_slots || leaf_entries == 0 || leaf_entries > leaf_max {
+                    return Err(Error::BadExtentMap);
+                }
+                // The index key is the first file block of the subtree, so it
+                // must equal the leaf's own first logical block. Ascending keys
+                // plus exact tiling of the file do not imply this.
+                let leaf_first = rd32(leaf, EXTENT_HEADER_BYTES).ok_or(Error::BadExtentMap)? as u64;
+                if leaf_first != first {
                     return Err(Error::BadExtentMap);
                 }
                 collect_leaf(&mut map, leaf, leaf_entries)?;

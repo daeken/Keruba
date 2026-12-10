@@ -41,7 +41,8 @@ else is refused with a specific error rather than interpreted.
 | Revision | `s_rev_level = 1` (dynamic) |
 | Block size | 1024, 2048 or 4096 (`s_log_block_size` 0..=2) |
 | Cluster size | equal to the block size; bigalloc refused |
-| Group descriptors | 32 bytes each (`s_desc_size = 0`) |
+| Group descriptors | 32 bytes each (`s_desc_size = 0`), one per group implied by `s_blocks_count` / `s_blocks_per_group`; a group past that count is refused |
+| Inode tables | each addressed table must fit entirely inside `s_blocks_count` |
 | State | `s_state` has `VALID_FS`, does not have `ERROR_FS` |
 | Incompat features | exactly `FILETYPE | EXTENTS` (`0x42`) |
 | Compat features | subset of `EXT_ATTR | DIR_INDEX` (`0x28`) |
@@ -50,7 +51,7 @@ else is refused with a specific error rather than interpreted.
 | Root inode | inode 2, directory mode, `EXTENTS_FL`, `i_size_high = 0` |
 | Root directory | size > 0, whole blocks, at most 1 MiB |
 | Directory form | every block is a linear `rec_len` chain; `EXT4_INDEX_FL` is not interpreted, so an indexed directory is accepted only if its blocks parse as chains |
-| Root extent tree | depth 0 or 1, at most 4 inline index entries, one leaf level |
+| Root extent tree | depth 0 or 1, at most 4 inline index entries, one leaf level; every index key equals the first logical block of its leaf |
 | File extent tree | same shape, at most 16 leaf extents in total |
 | Extent map | initialized extents only, ordered, gap-free, `[0, blocks)` exactly |
 | Target | directory entry says regular and the inode is regular, `i_links_count != 0`, `i_size_high = 0` |
@@ -94,6 +95,11 @@ Why these flags, and not others:
 | `MAX_FILE_BYTES` | 65536 | largest file this slice returns |
 | Inline extent slots | 4 | entries addressable in the 60-byte `i_block` array |
 
+The view keeps only `image[..s_blocks_count * block_size]`. Bytes the caller
+left after the declared device are never read, whatever a block number, inode
+table pointer or descriptor slot says: an out-of-device pointer is refused, not
+resolved into those bytes.
+
 One call does a fixed, small amount of work: validate the superblock, read the
 group descriptors for at most the two inodes it needs (root and target), scan
 at most 1 MiB of directory blocks, decode at most two extent trees of depth at
@@ -118,7 +124,7 @@ Twenty closed variants, all before any output byte is written:
 | `UnsupportedFeature` | feature bit outside the closed profile | any feature bit outside the table above, missing `FILETYPE`/`EXTENTS`, or nonzero `s_desc_size` |
 | `UnsupportedBlockSize` | unsupported block or cluster size | `s_log_block_size > 2` or cluster size != block size |
 | `UnsupportedInodeSize` | unsupported inode size | inode size below 128, not multiple of 4, or above a block |
-| `BadGeometry` | inconsistent superblock or group descriptor geometry | zero/contradictory counts, wrong `s_first_data_block`, block group too large, inode table outside the block count |
+| `BadGeometry` | inconsistent superblock or group descriptor geometry | zero/contradictory counts, wrong `s_first_data_block`, block group too large, group index past the declared group count, inode table outside the block count |
 | `NotClean` | filesystem not marked cleanly unmounted | `VALID_FS` clear or `ERROR_FS` set |
 | `BadRoot` | root inode is not an extent-mapped directory | inode 2 wrong mode, no `EXTENTS_FL`, or nonzero `i_size_high` |
 | `BadName` | invalid name | empty, over 255 bytes, contains `/` or NUL, or is `.`/`..` |
@@ -128,7 +134,7 @@ Twenty closed variants, all before any output byte is written:
 | `NotRegular` | target is not a regular file | directory entry or inode is not regular |
 | `NotExtents` | inode is not extent-mapped | `EXTENTS_FL` clear or extent header magic wrong |
 | `DeepExtentTree` | extent tree deeper than the profile allows | depth > 1 at any node |
-| `BadExtentMap` | extent map outside the profile | unordered, overlapping, hole, unwritten/zero/short extent, out of range, more than 4 inline entries, more than 16 spans, or not exactly `[0, blocks)` |
+| `BadExtentMap` | extent map outside the profile | unordered, overlapping, hole, unwritten/zero/short extent, out of range, index key not equal to its leaf's first logical block, more than 4 inline entries, more than 16 spans, or not exactly `[0, blocks)` |
 | `BadInode` | self-contradictory inode | zero links, nonzero `i_size_high`, or `i_blocks` below the required sectors |
 | `FileTooLarge` | file larger than MAX_FILE_BYTES | size above 65536 |
 | `BufferTooSmall` | output buffer smaller than the file | `out.len() < size`; checked before copying |
@@ -223,7 +229,7 @@ witness: htree ok: hello + item-00/40/79 read from a 5120 byte, depth 1 extent t
 
 ## Grounded versus synthetic
 
-The host suite (`tests/ext4_read.rs`, 65 tests) builds every image in memory,
+The host suite (`tests/ext4_read.rs`, 69 tests) builds every image in memory,
 byte by byte, from the public on-disk layout. Its synthetic geometry (160
 blocks, 32 inodes, inode table at block 3, different inode numbers) is unlike the
 witness images, so a pass cannot be an accident of one layout. It needs no
@@ -251,7 +257,9 @@ What a future VFS/mount layer must supply or accept for this operation:
 
 - **Whole-image buffer.** The caller owns one contiguous, immutable byte slice
   of the entire filesystem, at least `s_blocks_count * block_size` bytes.
-  There is no block-device callback, no scatter/gather, no page cache.
+  Longer slices are accepted but only the declared device is read: the view
+  retains `image[..s_blocks_count * block_size]` for its whole lifetime. There
+  is no block-device callback, no scatter/gather, no page cache.
 - **No concurrent mutation.** The slice must not change while the call runs
   (no aliasing mutable access). This crate makes no claim about live or
   mounted filesystems, journal replay, or crash consistency; it refuses dirty
@@ -282,7 +290,7 @@ was copied from e2fsprogs, the Linux kernel or any other GPL implementation; the
 witness uses those tools as external generators and checkers only. This crate is
 MIT like the rest of Keruba.
 
-What is claimed: a closed, specified read operation over a narrow profile, 65
+What is claimed: a closed, specified read operation over a narrow profile, 69
 host tests, two pinned real images admitted by length and digest with literal
 content checks, and refusal self-tests around custody.
 
