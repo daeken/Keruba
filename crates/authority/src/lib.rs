@@ -85,10 +85,37 @@ verus! {
 // Finite capacity
 // ---------------------------------------------------------------------------
 
-/// Grant slots per fixture domain. The table is a single four-entry array:
-/// `Root` owns locals `0..2`, `Service` owns locals `2..4` (global indices).
-pub const DOMAIN_CAPACITY: usize = 2;
-pub const TOTAL_SLOTS: usize = 2 * DOMAIN_CAPACITY;
+/// Grant slots per fixture domain. The table is one five-entry array: `Root`
+/// owns locals `0..3` (global indices `0..3`) and `Service` owns locals `0..2`
+/// (global indices `3..5`). Both ranges are half-open: a local is addressable
+/// only below its own domain's capacity.
+pub const ROOT_CAPACITY: usize = 3;
+pub const SERVICE_CAPACITY: usize = 2;
+pub const TOTAL_SLOTS: usize = ROOT_CAPACITY + SERVICE_CAPACITY;
+
+/// Global index of a domain's local slot `0`. `Root` owns `0..3` and `Service`
+/// owns `3..5`, so a local index is always interpreted in its holder's
+/// namespace rather than as a raw table index.
+pub open spec fn base(d: DomainId) -> int {
+    if d.bits == DomainId::ROOT.bits { 0 } else { ROOT_CAPACITY as int }
+}
+
+fn base_exec(d: DomainId) -> (r: usize)
+    ensures r as int == base(d)
+{
+    if d.bits == DomainId::ROOT.bits { 0 } else { ROOT_CAPACITY }
+}
+
+/// Usable local slots in one domain incarnation's namespace.
+pub open spec fn domain_capacity(d: DomainId) -> int {
+    if d.bits == DomainId::ROOT.bits { ROOT_CAPACITY as int } else { SERVICE_CAPACITY as int }
+}
+
+fn domain_capacity_exec(d: DomainId) -> (r: usize)
+    ensures r as int == domain_capacity(d)
+{
+    if d.bits == DomainId::ROOT.bits { ROOT_CAPACITY } else { SERVICE_CAPACITY }
+}
 
 /// The one slot reserved for an accepted delegation into `Service`. The other
 /// `Service` slot is a bootstrap reservation, so a second delegation cannot
@@ -162,31 +189,42 @@ pub struct ObjectKey {
     pub inc: u64,
 }
 
-/// Explicit use/derive rights. `Revoke` is intentionally absent in this
-/// increment; revocation is the next slice and must add its own right and
-/// admission-fence checks rather than reusing `Derive`.
+/// Explicit use/derive/revoke rights. `Revoke` authorizes no data access: it is
+/// checked only by `BeginRevoke`, so a revoker needs `Revoke` and the ordinary
+/// derivation rules still need `Use` and `Derive`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Rights {
     pub may_use: bool,
     pub may_derive: bool,
+    pub may_revoke: bool,
 }
 
 impl Rights {
-    pub const USE_ONLY: Rights = Rights { may_use: true, may_derive: false };
-    pub const USE_AND_DERIVE: Rights = Rights { may_use: true, may_derive: true };
+    pub const USE_ONLY: Rights = Rights { may_use: true, may_derive: false, may_revoke: false };
+    pub const USE_AND_DERIVE: Rights = Rights { may_use: true, may_derive: true, may_revoke: false };
+    /// The bootstrap root's rights. Only the fixed manifest installs `Revoke`;
+    /// an attenuation can keep it only if its live parent already had it.
+    pub const USE_DERIVE_AND_REVOKE: Rights =
+        Rights { may_use: true, may_derive: true, may_revoke: true };
 
     pub open spec fn subset_of(self, other: Rights) -> bool {
-        (!self.may_use || other.may_use) && (!self.may_derive || other.may_derive)
+        &&& (!self.may_use || other.may_use)
+        &&& (!self.may_derive || other.may_derive)
+        &&& (!self.may_revoke || other.may_revoke)
     }
 
     pub open spec fn same(self, other: Rights) -> bool {
-        self.may_use == other.may_use && self.may_derive == other.may_derive
+        &&& self.may_use == other.may_use
+        &&& self.may_derive == other.may_derive
+        &&& self.may_revoke == other.may_revoke
     }
 
     fn is_subset_of(self, other: Rights) -> (r: bool)
         ensures r == self.subset_of(other)
     {
-        (!self.may_use || other.may_use) && (!self.may_derive || other.may_derive)
+        (!self.may_use || other.may_use)
+            && (!self.may_derive || other.may_derive)
+            && (!self.may_revoke || other.may_revoke)
     }
 }
 
@@ -288,11 +326,18 @@ struct GrantKey {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Grant {
     holder: DomainKey,
+    /// This grant's local slot in `holder`'s namespace. Stored so a grant's
+    /// exact key is well defined without index arithmetic.
+    local: usize,
     object: ObjectKey,
     parent: Option<GrantKey>,
     rights: Rights,
     scope: Scope,
     serial: u64,
+    /// `false` is `Live`, `true` is `Fenced`. An occupied fenced slot keeps its
+    /// identity but has no live authority; it stays occupied until the exact
+    /// retirement record is finalized.
+    fenced: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -328,6 +373,55 @@ impl UseReceipt {
     pub fn effect(&self) -> (e: Effect) {
         self.effect
     }
+}
+
+/// The full key of one retained effect: the exact grant incarnation, object
+/// incarnation, kind and the admission number that ordered it. The private
+/// provider captures this at retention; nothing public accepts one as a
+/// credential.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct EffectKey {
+    instance: InstanceId,
+    object: ObjectKey,
+    grant: GrantKey,
+    kind: Effect,
+    number: u64,
+}
+
+/// The retirement record's dependency on the one retained effect. `satisfied`
+/// false is `Awaiting`; true is `Satisfied`, which keeps the original key but
+/// requires the activity itself to be absent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Dependency {
+    key: EffectKey,
+    satisfied: bool,
+}
+
+/// The sole retirement record. It stores the exact target, revision, observer
+/// and affected grant keys, plus either no dependency or the exact retained
+/// effect key with its state. Capacity is the fixed table size, so installing a
+/// record never needs a later allocation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RetirementRecord {
+    instance: InstanceId,
+    target: GrantKey,
+    object: ObjectKey,
+    revision: u64,
+    observer: DomainKey,
+    affected: [Option<GrantKey>; TOTAL_SLOTS],
+    dependency: Option<Dependency>,
+}
+
+/// The opaque, copyable retirement ticket. It selects the exact target, the
+/// cut revision and the original authenticated observer; it is not a credential
+/// for any other operation and matching it is never enough to authorize a cut.
+#[derive(Clone, Copy)]
+pub struct Ticket {
+    instance: InstanceId,
+    target: GrantKey,
+    object: ObjectKey,
+    revision: u64,
+    observer: DomainKey,
 }
 
 // ---------------------------------------------------------------------------
@@ -373,7 +467,7 @@ pub open spec fn manifest_valid(m: &Manifest) -> bool {
     &&& same_domain(m.permit.source, m.root)
     &&& same_domain(m.permit.target, m.service)
     &&& m.permit.destination == DELEGATION_DESTINATION
-    &&& m.permit.destination < DOMAIN_CAPACITY
+    &&& m.permit.destination < domain_capacity(m.permit.target.id)
     &&& m.permit.rights.subset_of(m.root_rights)
     &&& m.permit.scope.subset_of(m.root_scope)
 }
@@ -390,7 +484,9 @@ fn validate_manifest(m: &Manifest) -> (r: Result<(), BootError>)
     if !same_domain_exec(m.permit.source, m.root) || !same_domain_exec(m.permit.target, m.service) {
         return Err(BootError::InvalidManifest);
     }
-    if m.permit.destination != DELEGATION_DESTINATION || m.permit.destination >= DOMAIN_CAPACITY {
+    if m.permit.destination != DELEGATION_DESTINATION
+        || m.permit.destination >= domain_capacity_exec(m.permit.target.id)
+    {
         return Err(BootError::InvalidManifest);
     }
     if !m.permit.rights.is_subset_of(m.root_rights) || !m.permit.scope.is_subset_of(m.root_scope) {
@@ -410,7 +506,7 @@ pub open spec fn fixture_manifest_spec() -> Manifest {
         root: DomainKey { id: DomainId::ROOT, inc: 1 },
         service: DomainKey { id: DomainId::SERVICE, inc: 1 },
         object: ObjectKey { id: 1, inc: 1 },
-        root_rights: Rights::USE_AND_DERIVE,
+        root_rights: Rights::USE_DERIVE_AND_REVOKE,
         root_scope: Scope::READ_WRITE,
         permit: DelegatePermit {
             source: DomainKey { id: DomainId::ROOT, inc: 1 },
@@ -429,7 +525,7 @@ fn fixture_manifest() -> (m: Manifest)
         root: DomainKey { id: DomainId::ROOT, inc: 1 },
         service: DomainKey { id: DomainId::SERVICE, inc: 1 },
         object: ObjectKey { id: 1, inc: 1 },
-        root_rights: Rights::USE_AND_DERIVE,
+        root_rights: Rights::USE_DERIVE_AND_REVOKE,
         root_scope: Scope::READ_WRITE,
         permit: DelegatePermit {
             source: DomainKey { id: DomainId::ROOT, inc: 1 },
@@ -474,7 +570,7 @@ impl BootstrapToken {
         let root_base = base_exec(m.root.id);
         let service_base = base_exec(m.service.id);
         assert(root_base == 0);
-        assert(service_base == 2);
+        assert(service_base == ROOT_CAPACITY);
         assert(root_base < TOTAL_SLOTS);
         assert(service_base + SERVICE_RESERVED_LOCAL < TOTAL_SLOTS);
 
@@ -483,14 +579,17 @@ impl BootstrapToken {
             SlotEntry::Empty,
             SlotEntry::Empty,
             SlotEntry::Empty,
+            SlotEntry::Empty,
         ];
         slots[root_base] = SlotEntry::Grant(Grant {
             holder: m.root,
+            local: 0,
             object: m.object,
             parent: None,
             rights: m.root_rights,
             scope: m.root_scope,
             serial: FIRST_ROOT_SERIAL,
+            fenced: false,
         });
         slots[service_base + SERVICE_RESERVED_LOCAL] = SlotEntry::Reserved;
 
@@ -502,6 +601,9 @@ impl BootstrapToken {
             next_serial: FIRST_FREE_SERIAL,
             admissions: 0,
             delegation_used: false,
+            cut_revision: 0,
+            record: None,
+            retained: None,
         };
         assert(is_booted(&core, m, instance));
         Ok(core)
@@ -553,20 +655,18 @@ struct Core {
     next_serial: u64,
     admissions: u64,
     delegation_used: bool,
-}
-
-spec fn base(d: DomainId) -> int {
-    if d.bits == DomainId::ROOT.bits { 0 } else { 2 }
-}
-
-fn base_exec(d: DomainId) -> (r: usize)
-    ensures r as int == base(d)
-{
-    if d.bits == DomainId::ROOT.bits { 0 } else { 2 }
+    /// Last issued cut revision. `0` means no cut has been issued; the first
+    /// accepted cut issues `1`.
+    cut_revision: u64,
+    /// The sole retirement record, empty at boot.
+    record: Option<RetirementRecord>,
+    /// The sole retained-effect slot: the exact key of the one synthetic
+    /// activity the provider may still settle, empty at boot.
+    retained: Option<EffectKey>,
 }
 
 spec fn grant_at(c: &Core, d: DomainId, local: usize) -> Option<Grant> {
-    if local < DOMAIN_CAPACITY {
+    if local < domain_capacity(d) {
         match c.slots[base(d) + local] {
             SlotEntry::Grant(g) => Some(g),
             _ => None,
@@ -589,6 +689,14 @@ spec fn parent_is(g: Grant, p: GrantKey) -> bool {
     }
 }
 
+/// Exact grant-key equality, field by field.
+spec fn same_key(a: GrantKey, b: GrantKey) -> bool {
+    &&& same_instance(a.instance, b.instance)
+    &&& same_domain(a.domain, b.domain)
+    &&& a.local == b.local
+    &&& a.serial == b.serial
+}
+
 /// The success witness for attenuation/delegation: the returned handle resolves
 /// to exactly one new grant whose holder, object, parent link, rights and scope
 /// are the checked values, and whose rights/scope are bounded by the parent.
@@ -607,6 +715,8 @@ spec fn child_installed(
                 &&& same_domain(h.domain, holder)
                 &&& same_domain(g.holder, holder)
                 &&& same_object(h.object, g.object)
+                &&& !g.fenced
+                &&& !pg.fenced
                 &&& g.rights.same(rights)
                 &&& g.scope.same(scope)
                 &&& g.rights.subset_of(pg.rights)
@@ -626,6 +736,63 @@ spec fn child_installed(
     }
 }
 
+/// Structural equality of two optional retirement records. Written as a spec
+/// helper because the record holds a fixed array, which has no spec equality.
+spec fn same_record_option(a: Option<RetirementRecord>, b: Option<RetirementRecord>) -> bool {
+    match a {
+        None => match b {
+            None => true,
+            Some(_) => false,
+        },
+        Some(x) => match b {
+            None => false,
+            Some(y) => {
+                &&& same_instance(x.instance, y.instance)
+                &&& same_key(x.target, y.target)
+                &&& same_object(x.object, y.object)
+                &&& x.revision == y.revision
+                &&& same_domain(x.observer, y.observer)
+                &&& x.affected@ == y.affected@
+                &&& same_dependency_option(x.dependency, y.dependency)
+            },
+        },
+    }
+}
+
+spec fn same_dependency_option(a: Option<Dependency>, b: Option<Dependency>) -> bool {
+    match a {
+        None => match b {
+            None => true,
+            Some(_) => false,
+        },
+        Some(x) => match b {
+            None => false,
+            Some(y) => same_effect_key(x.key, y.key) && x.satisfied == y.satisfied,
+        },
+    }
+}
+
+spec fn same_effect_key(a: EffectKey, b: EffectKey) -> bool {
+    &&& same_instance(a.instance, b.instance)
+    &&& same_object(a.object, b.object)
+    &&& same_key(a.grant, b.grant)
+    &&& a.kind == b.kind
+    &&& a.number == b.number
+}
+
+spec fn same_effect_key_option(a: Option<EffectKey>, b: Option<EffectKey>) -> bool {
+    match a {
+        None => match b {
+            None => true,
+            Some(_) => false,
+        },
+        Some(x) => match b {
+            None => false,
+            Some(y) => same_effect_key(x, y),
+        },
+    }
+}
+
 /// The whole mutable state is unchanged. Used for every pre-commit failure.
 spec fn unchanged(new: &Core, old: &Core) -> bool {
     &&& same_instance(new.instance, old.instance)
@@ -635,6 +802,9 @@ spec fn unchanged(new: &Core, old: &Core) -> bool {
     &&& new.next_serial == old.next_serial
     &&& new.admissions == old.admissions
     &&& new.delegation_used == old.delegation_used
+    &&& new.cut_revision == old.cut_revision
+    &&& same_record_option(new.record, old.record)
+    &&& same_effect_key_option(new.retained, old.retained)
 }
 
 /// Only the named slot changed, and it changed in place. This is the bounded
@@ -655,18 +825,37 @@ spec fn slot_empty(c: &Core, idx: int) -> bool {
     }
 }
 
+/// Some local slot of `d` is empty.
 spec fn has_free_local(c: &Core, d: DomainId) -> bool {
-    slot_empty(c, base(d)) || slot_empty(c, base(d) + 1)
+    match first_free(c, d) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The lowest empty local of `d`, the baseline's first-free selection order.
+spec fn first_free(c: &Core, d: DomainId) -> Option<usize> {
+    if slot_empty(c, base(d)) {
+        Some(0)
+    } else if domain_capacity(d) > 1 && slot_empty(c, base(d) + 1) {
+        Some(1)
+    } else if domain_capacity(d) > 2 && slot_empty(c, base(d) + 2) {
+        Some(2)
+    } else {
+        None
+    }
 }
 
 spec fn root_grant(m: &Manifest) -> Grant {
     Grant {
         holder: m.root,
+        local: 0,
         object: m.object,
         parent: None,
         rights: m.root_rights,
         scope: m.root_scope,
         serial: FIRST_ROOT_SERIAL,
+        fenced: false,
     }
 }
 
@@ -677,14 +866,393 @@ spec fn is_booted(c: &Core, m: &Manifest, instance: InstanceId) -> bool {
     &&& c.manifest == *m
     &&& c.boot_id == BOOT_ID
     &&& base(m.root.id) == 0
-    &&& base(m.service.id) == 2
+    &&& base(m.service.id) == ROOT_CAPACITY as int
     &&& grant_at(c, m.root.id, 0) == Some(root_grant(m))
     &&& c.slots[1] == SlotEntry::Empty
     &&& c.slots[2] == SlotEntry::Empty
-    &&& c.slots[2 + SERVICE_RESERVED_LOCAL] == SlotEntry::Reserved
+    &&& c.slots[ROOT_CAPACITY as int] == SlotEntry::Empty
+    &&& c.slots[(ROOT_CAPACITY + SERVICE_RESERVED_LOCAL) as int] == SlotEntry::Reserved
     &&& c.next_serial == FIRST_FREE_SERIAL
     &&& c.admissions == 0
     &&& !c.delegation_used
+    &&& c.cut_revision == 0
+    &&& record_is_none(c.record)
+    &&& effect_key_is_none(c.retained)
+}
+
+spec fn record_is_none(a: Option<RetirementRecord>) -> bool {
+    match a {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+spec fn record_is_some(a: Option<RetirementRecord>) -> bool {
+    match a {
+        None => false,
+        Some(_) => true,
+    }
+}
+
+spec fn effect_key_is_none(a: Option<EffectKey>) -> bool {
+    match a {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Inductive invariant: table geometry, live forest and the retirement ledger
+// ---------------------------------------------------------------------------
+
+/// The grant placed at a table index, without any resolution.
+spec fn slot_grant(c: &Core, i: int) -> Option<Grant> {
+    if 0 <= i < TOTAL_SLOTS {
+        match c.slots[i] {
+            SlotEntry::Grant(g) => Some(g),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+spec fn slot_is_reserved(c: &Core, i: int) -> bool {
+    if 0 <= i < TOTAL_SLOTS {
+        match c.slots[i] {
+            SlotEntry::Reserved => true,
+            _ => false,
+        }
+    } else {
+        false
+    }
+}
+
+/// The exact key of a placed grant in this core.
+spec fn grant_key(c: &Core, g: Grant) -> GrantKey {
+    GrantKey { instance: c.instance, domain: g.holder, local: g.local, serial: g.serial }
+}
+
+/// Resolution: the grant named by a key, if the key is exact.
+spec fn key_resolve(c: &Core, k: GrantKey) -> Option<Grant> {
+    if same_instance(k.instance, c.instance) {
+        match grant_at(c, k.domain.id, k.local) {
+            Some(g) => if g.serial == k.serial && same_domain(k.domain, g.holder) {
+                Some(g)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// A placed grant sits in its holder's namespace, at its own local index, with
+/// a serial below the allocator frontier.
+spec fn placed_wf(c: &Core, i: int) -> bool {
+    match slot_grant(c, i) {
+        None => true,
+        Some(g) => {
+            &&& (same_domain(g.holder, c.manifest.root)
+                || same_domain(g.holder, c.manifest.service))
+            &&& base(g.holder.id) + (g.local as int) == i
+            &&& (g.local as int) < domain_capacity(g.holder.id)
+            &&& same_object(g.object, c.manifest.object)
+            &&& g.serial != 0
+            &&& g.serial < c.next_serial
+        },
+    }
+}
+
+/// The one bootstrap reservation keeps its exact place.
+spec fn reserved_wf(c: &Core, i: int) -> bool {
+    slot_is_reserved(c, i) ==> i == base(c.manifest.service.id) + SERVICE_RESERVED_LOCAL
+}
+
+/// The only parentless grant is the bootstrap root, and every parent link names
+/// an older same-object grant with no narrower rights or scope.
+spec fn link_at(c: &Core, i: int) -> bool {
+    match slot_grant(c, i) {
+        None => true,
+        Some(g) => match g.parent {
+            None => {
+                &&& i == base(c.manifest.root.id)
+                &&& same_domain(g.holder, c.manifest.root)
+                &&& g.serial == FIRST_ROOT_SERIAL
+                &&& g.rights.same(c.manifest.root_rights)
+                &&& g.scope.same(c.manifest.root_scope)
+            },
+            Some(p) => {
+                &&& p.serial < g.serial
+                &&& match key_resolve(c, p) {
+                    Some(pg) => {
+                        &&& same_object(pg.object, g.object)
+                        &&& g.rights.subset_of(pg.rights)
+                        &&& g.scope.subset_of(pg.scope)
+                    },
+                    None => false,
+                }
+            },
+        },
+    }
+}
+
+spec fn link_wf(c: &Core) -> bool {
+    forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] link_at(c, i)
+}
+
+/// No live grant hangs below a fenced one. Together with `link_wf` this is the
+/// whole live-ancestor rule: a grant is usable only if every ancestor is live.
+spec fn live_at(c: &Core, i: int) -> bool {
+    match slot_grant(c, i) {
+        None => true,
+        Some(g) => !g.fenced ==> match g.parent {
+            None => true,
+            Some(p) => match key_resolve(c, p) {
+                Some(pg) => !pg.fenced,
+                None => false,
+            },
+        },
+    }
+}
+
+spec fn live_wf(c: &Core) -> bool {
+    forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] live_at(c, i)
+}
+
+spec fn serials_distinct_at(c: &Core, i: int, j: int) -> bool {
+    match slot_grant(c, i) {
+        None => true,
+        Some(a) => match slot_grant(c, j) {
+            None => true,
+            Some(b) => a.serial != b.serial,
+        },
+    }
+}
+
+spec fn serials_distinct(c: &Core) -> bool {
+    forall|i: int, j: int|
+        0 <= i < TOTAL_SLOTS && 0 <= j < TOTAL_SLOTS && i != j ==>
+            #[trigger] serials_distinct_at(c, i, j)
+}
+
+/// The bootstrap root is always placed, at its fixed slot, with the manifest's
+/// root rights. Its `fenced` bit is the only part a cut may change.
+spec fn root_placed(c: &Core) -> bool {
+    match grant_at(c, c.manifest.root.id, 0) {
+        Some(g) => match g.parent {
+            None => {
+                &&& same_domain(g.holder, c.manifest.root)
+                &&& g.local == 0
+                &&& g.serial == FIRST_ROOT_SERIAL
+                &&& g.rights.same(c.manifest.root_rights)
+                &&& g.scope.same(c.manifest.root_scope)
+            },
+            Some(_) => false,
+        },
+        None => false,
+    }
+}
+
+/// Bounded traversal of the exact parent chain. `fuel` is the table size, which
+/// bounds every chain because serials strictly decrease along it.
+spec fn reaches(c: &Core, anc: GrantKey, k: GrantKey, fuel: nat) -> bool
+    decreases fuel
+{
+    if fuel == 0 {
+        false
+    } else if same_key(k, anc) {
+        true
+    } else {
+        match key_resolve(c, k) {
+            Some(g) => match g.parent {
+                Some(p) => reaches(c, anc, p, (fuel - 1) as nat),
+                None => false,
+            },
+            None => false,
+        }
+    }
+}
+
+spec fn descendant_or_self(c: &Core, anc: GrantKey, k: GrantKey) -> bool {
+    reaches(c, anc, k, TOTAL_SLOTS as nat)
+}
+
+spec fn affected_has(r: RetirementRecord, i: int, k: GrantKey) -> bool {
+    match r.affected[i] {
+        Some(x) => same_key(x, k),
+        None => false,
+    }
+}
+
+spec fn in_affected(r: RetirementRecord, k: GrantKey) -> bool {
+    exists|i: int| 0 <= i < TOTAL_SLOTS && #[trigger] affected_has(r, i, k)
+}
+
+spec fn unfenced_at(c: &Core, i: int) -> bool {
+    match slot_grant(c, i) {
+        None => true,
+        Some(g) => !g.fenced,
+    }
+}
+
+/// The fenced set is exactly the record's affected set.
+spec fn fenced_matches(c: &Core, r: RetirementRecord, i: int) -> bool {
+    match slot_grant(c, i) {
+        None => true,
+        Some(g) => g.fenced == in_affected(r, grant_key(c, g)),
+    }
+}
+
+/// Every affected key resolves to a fenced grant and lies in the target's
+/// lineage; no sibling is absorbed.
+spec fn affected_wf(c: &Core, r: RetirementRecord, i: int) -> bool {
+    match r.affected[i] {
+        None => true,
+        Some(k) => {
+            &&& match key_resolve(c, k) {
+                Some(g) => g.fenced,
+                None => false,
+            }
+            &&& descendant_or_self(c, r.target, k)
+        },
+    }
+}
+
+/// A retained activity always names an exact grant that still exists and whose
+/// scope admitted the effect.
+spec fn retained_key_wf(c: &Core, k: EffectKey) -> bool {
+    &&& same_instance(k.instance, c.instance)
+    &&& same_object(k.object, c.manifest.object)
+    &&& k.number != 0
+    &&& k.number <= c.admissions
+    &&& match key_resolve(c, k.grant) {
+        Some(g) => g.scope.allows(k.kind),
+        None => false,
+    }
+}
+
+/// The record and the retained slot agree about the one retired activity.
+spec fn dependency_wf(c: &Core, r: RetirementRecord) -> bool {
+    match r.dependency {
+        None => match c.retained {
+            None => true,
+            Some(k) => retained_key_wf(c, k) && !in_affected(r, k.grant),
+        },
+        Some(d) => {
+            &&& same_instance(d.key.instance, c.instance)
+            &&& same_object(d.key.object, c.manifest.object)
+            &&& d.key.number != 0
+            &&& d.key.number <= c.admissions
+            &&& match key_resolve(c, d.key.grant) {
+                Some(g) => g.scope.allows(d.key.kind),
+                None => false,
+            }
+            &&& if !d.satisfied {
+                match c.retained {
+                    Some(k) => same_effect_key(k, d.key),
+                    None => false,
+                }
+            } else {
+                match c.retained {
+                    Some(k) => !same_effect_key(k, d.key),
+                    None => true,
+                }
+            }
+            &&& in_affected(r, d.key.grant)
+            &&& match c.retained {
+                Some(k) => !in_affected(r, k.grant) || same_effect_key(k, d.key),
+                None => true,
+            }
+        },
+    }
+}
+
+/// Ledger well-formedness: with no record nothing is fenced; with a record the
+/// fenced set is exactly its affected set and the record's dependency is the
+/// one retained activity that holds it open.
+spec fn ledger_wf(c: &Core) -> bool {
+    match c.record {
+        None => {
+            &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] unfenced_at(c, i))
+            &&& match c.retained {
+                None => true,
+                Some(k) => retained_key_wf(c, k),
+            }
+        },
+        Some(r) => {
+            &&& same_instance(r.instance, c.instance)
+            &&& same_object(r.object, c.manifest.object)
+            &&& r.revision != 0
+            &&& r.revision <= c.cut_revision
+            &&& (same_domain(r.observer, c.manifest.root)
+                || same_domain(r.observer, c.manifest.service))
+            &&& in_affected(r, r.target)
+            &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] fenced_matches(c, r, i))
+            &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] affected_wf(c, r, i))
+            &&& dependency_wf(c, r)
+        },
+    }
+}
+
+/// A child install: exactly one empty slot becomes this grant, the serial is
+/// the old frontier, and every other piece of state is untouched.
+spec fn installs_child(old: &Core, new: &Core, idx: int, g: Grant) -> bool {
+    &&& same_instance(new.instance, old.instance)
+    &&& new.manifest == old.manifest
+    &&& new.boot_id == old.boot_id
+    &&& old.slots@.len() == new.slots@.len()
+    &&& old.slots[idx] == SlotEntry::Empty
+    &&& new.slots[idx] == SlotEntry::Grant(g)
+    &&& only_slot_changed(old.slots@, new.slots@, idx)
+    &&& new.next_serial == old.next_serial + 1
+    &&& old.next_serial < u64::MAX
+    &&& g.serial == old.next_serial
+    &&& new.admissions == old.admissions
+    &&& new.delegation_used == old.delegation_used
+    &&& new.cut_revision == old.cut_revision
+    &&& same_record_option(new.record, old.record)
+    &&& same_effect_key_option(new.retained, old.retained)
+}
+
+/// The parent link an installed child must have: an older, live, same-object
+/// grant with no narrower rights or scope.
+spec fn child_link_ok(c: &Core, g: Grant) -> bool {
+    match g.parent {
+        Some(p) => {
+            &&& p.serial < g.serial
+            &&& match key_resolve(c, p) {
+                Some(pg) => {
+                    &&& !pg.fenced
+                    &&& same_object(pg.object, g.object)
+                    &&& g.rights.subset_of(pg.rights)
+                    &&& g.scope.subset_of(pg.scope)
+                },
+                None => false,
+            }
+        },
+        None => false,
+    }
+}
+
+/// The inductive invariant preserved by every enabled transition from the
+/// checked initial state.
+spec fn inv(c: &Core) -> bool {
+    &&& c.boot_id == BOOT_ID
+    &&& base(c.manifest.root.id) == 0
+    &&& base(c.manifest.service.id) == ROOT_CAPACITY as int
+    &&& domain_capacity(c.manifest.root.id) == ROOT_CAPACITY as int
+    &&& domain_capacity(c.manifest.service.id) == SERVICE_CAPACITY as int
+    &&& c.next_serial != 0
+    &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] placed_wf(c, i))
+    &&& (forall|i: int| 0 <= i < TOTAL_SLOTS ==> #[trigger] reserved_wf(c, i))
+    &&& link_wf(c)
+    &&& live_wf(c)
+    &&& serials_distinct(c)
+    &&& root_placed(c)
+    &&& ledger_wf(c)
 }
 
 spec fn ctx_ok(c: &Core, ctx: &AuthCtx) -> bool {
@@ -698,12 +1266,13 @@ spec fn use_admissible(c: &Core, ctx: &AuthCtx, h: Handle, effect: Effect) -> bo
     &&& ctx_ok(c, ctx)
     &&& same_instance(h.instance, c.instance)
     &&& same_domain(h.domain, ctx.domain)
-    &&& h.local < DOMAIN_CAPACITY
+    &&& h.local < domain_capacity(h.domain.id)
     &&& match grant_at(c, h.domain.id, h.local) {
         Some(g) => {
             &&& h.serial == g.serial
             &&& same_object(h.object, g.object)
             &&& same_domain(g.holder, ctx.domain)
+            &&& !g.fenced
             &&& g.rights.may_use
             &&& g.scope.allows(effect)
             &&& c.admissions != u64::MAX
@@ -716,12 +1285,13 @@ spec fn attenuate_admissible(c: &Core, ctx: &AuthCtx, parent: Handle, rights: Ri
     &&& ctx_ok(c, ctx)
     &&& same_instance(parent.instance, c.instance)
     &&& same_domain(parent.domain, ctx.domain)
-    &&& parent.local < DOMAIN_CAPACITY
+    &&& parent.local < domain_capacity(parent.domain.id)
     &&& match grant_at(c, parent.domain.id, parent.local) {
         Some(pg) => {
             &&& parent.serial == pg.serial
             &&& same_object(parent.object, pg.object)
             &&& same_domain(pg.holder, ctx.domain)
+            &&& !pg.fenced
             &&& pg.rights.may_use
             &&& pg.rights.may_derive
             &&& rights.subset_of(pg.rights)
@@ -745,19 +1315,20 @@ spec fn delegate_admissible(
     &&& ctx_ok(c, ctx)
     &&& same_instance(parent.instance, c.instance)
     &&& same_domain(parent.domain, ctx.domain)
-    &&& parent.local < DOMAIN_CAPACITY
+    &&& parent.local < domain_capacity(parent.domain.id)
     &&& match grant_at(c, parent.domain.id, parent.local) {
         Some(pg) => {
             &&& parent.serial == pg.serial
             &&& same_object(parent.object, pg.object)
             &&& same_domain(pg.holder, ctx.domain)
+            &&& !pg.fenced
             &&& pg.rights.may_use
             &&& pg.rights.may_derive
             &&& rights.subset_of(pg.rights)
             &&& scope.subset_of(pg.scope)
             &&& same_domain(c.manifest.permit.source, ctx.domain)
             &&& target.bits == c.manifest.permit.target.id.bits
-            &&& destination < DOMAIN_CAPACITY
+            &&& destination < domain_capacity(c.manifest.permit.target.id)
             &&& destination == c.manifest.permit.destination
             &&& rights.subset_of(c.manifest.permit.rights)
             &&& scope.subset_of(c.manifest.permit.scope)
@@ -783,6 +1354,7 @@ spec fn use_admitted(
             &&& h.serial == g.serial
             &&& same_object(h.object, g.object)
             &&& same_domain(g.holder, ctx)
+            &&& !g.fenced
             &&& g.rights.may_use
             &&& g.scope.allows(effect)
             &&& same_instance(receipt.grant.instance, h.instance)
@@ -797,12 +1369,48 @@ spec fn use_admitted(
             &&& new.next_serial == old.next_serial
             &&& new.admissions == old.admissions + 1
             &&& new.delegation_used == old.delegation_used
+            &&& new.cut_revision == old.cut_revision
+            &&& same_record_option(new.record, old.record)
+            &&& same_effect_key_option(new.retained, old.retained)
         },
         None => false,
     }
 }
 
 impl Core {
+    /// The lowest empty local of `d`, in the baseline's first-free order. The
+    /// three explicit steps are exactly `first_free`; the table capacities are
+    /// fixed at three and two, so there is no unbounded scan.
+    fn first_free_local(&self, d: DomainId) -> (r: Option<usize>)
+        ensures r == first_free(self, d)
+    {
+        let b = base_exec(d);
+        let cap = domain_capacity_exec(d);
+        assert(b as int == base(d));
+        assert(cap as int == domain_capacity(d));
+        if b < TOTAL_SLOTS && self.slot_empty_at(b) {
+            return Some(0);
+        }
+        if cap > 1 && b + 1 < TOTAL_SLOTS && self.slot_empty_at(b + 1) {
+            return Some(1);
+        }
+        if cap > 2 && b + 2 < TOTAL_SLOTS && self.slot_empty_at(b + 2) {
+            return Some(2);
+        }
+        None
+    }
+
+    /// Executable form of `slot_empty`. The index is a table index, not a local.
+    fn slot_empty_at(&self, idx: usize) -> (r: bool)
+        requires (idx as int) < TOTAL_SLOTS
+        ensures r == slot_empty(self, idx as int)
+    {
+        match self.slots[idx] {
+            SlotEntry::Empty => true,
+            _ => false,
+        }
+    }
+
     fn valid_domain(&self, d: DomainKey) -> (r: bool)
         ensures r == (same_domain(d, self.manifest.root) || same_domain(d, self.manifest.service))
     {
@@ -840,7 +1448,7 @@ impl Core {
         if h.domain.id.bits != ctx.domain.id.bits || h.domain.inc != ctx.domain.inc {
             return Err(Error::Denied);
         }
-        if h.local >= DOMAIN_CAPACITY {
+        if h.local >= domain_capacity_exec(h.domain.id) {
             return Err(Error::Invalid);
         }
         let g = match self.slots[base_exec(h.domain.id) + h.local] {
@@ -853,6 +1461,12 @@ impl Core {
         }
         if g.holder.id.bits != ctx.domain.id.bits || g.holder.inc != ctx.domain.inc {
             return Err(Error::Denied);
+        }
+        // Liveness: an exact but fenced incarnation is stale as a selector. The
+        // inductive invariant bounds this to the node itself: no live grant can
+        // hang below a fenced one.
+        if g.fenced {
+            return Err(Error::Stale);
         }
         if !g.rights.may_use {
             return Err(Error::Denied);
@@ -926,7 +1540,7 @@ impl Core {
         if parent.domain.id.bits != ctx.domain.id.bits || parent.domain.inc != ctx.domain.inc {
             return Err(Error::Denied);
         }
-        if parent.local >= DOMAIN_CAPACITY {
+        if parent.local >= domain_capacity_exec(parent.domain.id) {
             return Err(Error::Invalid);
         }
         let pg = match self.slots[base_exec(parent.domain.id) + parent.local] {
@@ -939,6 +1553,9 @@ impl Core {
         }
         if pg.holder.id.bits != ctx.domain.id.bits || pg.holder.inc != ctx.domain.inc {
             return Err(Error::Denied);
+        }
+        if pg.fenced {
+            return Err(Error::Stale);
         }
         // C3 admits derive/delegate only from a parent that may both use and
         // derive. The conjunctive rule is what keeps a derive-only grant from
@@ -954,19 +1571,18 @@ impl Core {
         }
         let base = base_exec(ctx.domain.id);
         assert(base < TOTAL_SLOTS);
-        assert(base + 1 < TOTAL_SLOTS);
-        let local = match self.slots[base] {
-            SlotEntry::Empty => 0,
-            _ => match self.slots[base + 1] {
-                SlotEntry::Empty => 1,
-                _ => { return Err(Error::NoSpace); }
-            },
+        let local = match self.first_free_local(ctx.domain.id) {
+            Some(l) => l,
+            None => { return Err(Error::NoSpace); }
         };
+        assert((local as int) < domain_capacity(ctx.domain.id));
+        assert(slot_empty(self, (base as int) + (local as int)));
         let idx = base + local;
         assert(idx < TOTAL_SLOTS);
         let serial = self.next_serial;
         let child = Grant {
             holder: ctx.domain,
+            local,
             object: pg.object,
             parent: Some(GrantKey {
                 instance: ctx.instance,
@@ -977,6 +1593,7 @@ impl Core {
             rights,
             scope,
             serial,
+            fenced: false,
         };
         self.slots[idx] = SlotEntry::Grant(child);
         self.next_serial = serial + 1;
@@ -1038,7 +1655,7 @@ impl Core {
         if parent.domain.id.bits != ctx.domain.id.bits || parent.domain.inc != ctx.domain.inc {
             return Err(Error::Denied);
         }
-        if parent.local >= DOMAIN_CAPACITY {
+        if parent.local >= domain_capacity_exec(parent.domain.id) {
             return Err(Error::Invalid);
         }
         let pg = match self.slots[base_exec(parent.domain.id) + parent.local] {
@@ -1052,6 +1669,9 @@ impl Core {
         if pg.holder.id.bits != ctx.domain.id.bits || pg.holder.inc != ctx.domain.inc {
             return Err(Error::Denied);
         }
+        if pg.fenced {
+            return Err(Error::Stale);
+        }
         if !pg.rights.may_use || !pg.rights.may_derive {
             return Err(Error::Denied);
         }
@@ -1064,7 +1684,7 @@ impl Core {
         if target.bits != self.manifest.permit.target.id.bits {
             return Err(Error::Denied);
         }
-        if destination >= DOMAIN_CAPACITY {
+        if destination >= domain_capacity_exec(self.manifest.permit.target.id) {
             return Err(Error::Invalid);
         }
         if destination != self.manifest.permit.destination {
@@ -1090,6 +1710,7 @@ impl Core {
         let serial = self.next_serial;
         let child = Grant {
             holder: self.manifest.permit.target,
+            local: destination,
             object: pg.object,
             parent: Some(GrantKey {
                 instance: ctx.instance,
@@ -1100,6 +1721,7 @@ impl Core {
             rights,
             scope,
             serial,
+            fenced: false,
         };
         self.slots[idx] = SlotEntry::Grant(child);
         self.next_serial = serial + 1;
@@ -1229,6 +1851,726 @@ fn boot_with_instance(bits: u64) -> (r: Result<Dispatcher, BootError>)
     match boot_core(instance) {
         Ok(core) => Ok(Dispatcher { core }),
         Err(e) => Err(e),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Invariant proofs: boot establishes it, enabled transitions preserve it
+// ---------------------------------------------------------------------------
+
+/// The checked initial state satisfies the invariant.
+proof fn inv_at_boot(c: &Core, m: &Manifest, instance: InstanceId)
+    requires is_booted(c, m, instance)
+    ensures inv(c)
+{
+    assert(c.boot_id == BOOT_ID);
+    assert(base(m.root.id) == 0);
+    assert(base(m.service.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(m.root.id) == ROOT_CAPACITY as int);
+    assert(domain_capacity(m.service.id) == SERVICE_CAPACITY as int);
+    assert(c.next_serial == FIRST_FREE_SERIAL);
+    assert(FIRST_FREE_SERIAL != 0);
+    assert(c.slots[0] == SlotEntry::Grant(root_grant(m)));
+    assert(c.slots[1] == SlotEntry::Empty);
+    assert(c.slots[2] == SlotEntry::Empty);
+    assert(c.slots[3] == SlotEntry::Empty);
+    assert(c.slots[4] == SlotEntry::Reserved);
+
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] placed_wf(c, i) by {
+        if i == 0 {
+        } else if i == 1 {
+        } else if i == 2 {
+        } else if i == 3 {
+        } else {
+        }
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(c, i) by {
+        if i == 0 {
+            assert(!slot_is_reserved(c, i));
+        } else if i == 1 {
+            assert(!slot_is_reserved(c, i));
+        } else if i == 2 {
+            assert(!slot_is_reserved(c, i));
+        } else if i == 3 {
+            assert(!slot_is_reserved(c, i));
+        } else {
+        }
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(c, i) by {
+        if i == 0 {
+        } else if i == 1 {
+        } else if i == 2 {
+        } else if i == 3 {
+        } else {
+        }
+    }
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] live_at(c, i) by {
+        if i == 0 {
+        } else if i == 1 {
+        } else if i == 2 {
+        } else if i == 3 {
+        } else {
+        }
+    }
+    assert forall|i: int, j: int|
+        0 <= i < TOTAL_SLOTS && 0 <= j < TOTAL_SLOTS && i != j implies
+            #[trigger] serials_distinct_at(c, i, j) by {
+        if i == 0 {
+        }
+    }
+    assert(root_placed(c));
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] unfenced_at(c, i) by {
+        if i == 0 {
+        }
+    }
+}
+
+/// `grant_at` returned a grant.
+spec fn grant_at_is_some(c: &Core, d: DomainId, local: usize) -> bool {
+    match grant_at(c, d, local) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The key resolves, and to a fenced grant.
+spec fn resolves_fenced(c: &Core, k: GrantKey) -> bool {
+    match key_resolve(c, k) {
+        Some(g) => g.fenced,
+        None => false,
+    }
+}
+
+/// A slot an install did not touch keeps its exact value.
+proof fn slot_grant_untouched(old: &Core, new: &Core, idx: int, i: int)
+    requires
+        only_slot_changed(old.slots@, new.slots@, idx),
+        0 <= i < TOTAL_SLOTS,
+        i != idx,
+    ensures slot_grant(new, i) == slot_grant(old, i)
+{
+    assert(new.slots@[i] == old.slots@[i]);
+}
+
+/// Two `same_key` keys resolve identically: the instance guard, the slot and the
+/// serial/domain checks all agree.
+proof fn resolve_same_key(c: &Core, k1: GrantKey, k2: GrantKey)
+    requires same_key(k1, k2)
+    ensures key_resolve(c, k1) == key_resolve(c, k2)
+{
+    assert(grant_at(c, k1.domain.id, k1.local) == grant_at(c, k2.domain.id, k2.local));
+}
+
+/// A key that occupied a grant slot before the install resolves to the same
+/// grant after it: the installed slot was empty, so no existing key named it.
+proof fn resolve_unchanged(old: &Core, new: &Core, idx: int, k: GrantKey)
+    requires
+        only_slot_changed(old.slots@, new.slots@, idx),
+        same_instance(new.instance, old.instance),
+        same_instance(k.instance, old.instance),
+        old.slots[idx] == SlotEntry::Empty,
+        grant_at_is_some(old, k.domain.id, k.local),
+    ensures key_resolve(new, k) == key_resolve(old, k)
+{
+    let li = base(k.domain.id) + (k.local as int);
+    assert((k.local as int) < domain_capacity(k.domain.id));
+    assert(0 <= li && li < TOTAL_SLOTS) by {
+        if k.domain.id.bits == DomainId::ROOT.bits {
+            assert(base(k.domain.id) == 0);
+            assert(domain_capacity(k.domain.id) == ROOT_CAPACITY as int);
+        } else {
+            assert(base(k.domain.id) == ROOT_CAPACITY as int);
+            assert(domain_capacity(k.domain.id) == SERVICE_CAPACITY as int);
+        }
+        assert(ROOT_CAPACITY as int + SERVICE_CAPACITY as int == TOTAL_SLOTS);
+    }
+    match grant_at(old, k.domain.id, k.local) {
+        Some(g) => {
+            assert(old.slots[li] == SlotEntry::Grant(g));
+            assert(li != idx) by {
+                assert(old.slots[idx] == SlotEntry::Empty);
+            }
+            assert(new.slots@[li] == old.slots@[li]);
+            assert(new.slots[li] == old.slots[li]);
+            assert(grant_at(new, k.domain.id, k.local) == Some(g));
+        },
+        None => {},
+    }
+}
+
+/// The retained slot's key is unaffected by an install.
+proof fn retained_preserved(old: &Core, new: &Core, idx: int, k: EffectKey)
+    requires
+        only_slot_changed(old.slots@, new.slots@, idx),
+        same_instance(new.instance, old.instance),
+        new.manifest == old.manifest,
+        new.admissions == old.admissions,
+        old.slots[idx] == SlotEntry::Empty,
+        retained_key_wf(old, k),
+    ensures retained_key_wf(new, k)
+{
+    assert(same_instance(k.instance, new.instance));
+    assert(same_object(k.object, new.manifest.object));
+    assert(k.number != 0);
+    assert(k.number <= new.admissions);
+    assert(same_instance(k.grant.instance, old.instance));
+    assert(grant_at_is_some(old, k.grant.domain.id, k.grant.local));
+    resolve_unchanged(old, new, idx, k.grant);
+    match key_resolve(old, k.grant) {
+        Some(g) => {
+            assert(g.scope.allows(k.kind));
+            assert(key_resolve(new, k.grant) == Some(g));
+        },
+        None => {},
+    }
+}
+
+/// Affected-set membership depends only on the record's stored keys.
+proof fn in_affected_cong(r: RetirementRecord, s: RetirementRecord, k: GrantKey)
+    requires r.affected@ == s.affected@
+    ensures in_affected(r, k) == in_affected(s, k)
+{
+    if in_affected(r, k) {
+        let j = choose|j: int| 0 <= j < TOTAL_SLOTS && affected_has(r, j, k);
+        assert(affected_has(s, j, k));
+    }
+    if in_affected(s, k) {
+        let j = choose|j: int| 0 <= j < TOTAL_SLOTS && affected_has(s, j, k);
+        assert(affected_has(r, j, k));
+    }
+}
+
+/// Membership is insensitive to the instance field it compares by `same_key`.
+proof fn in_affected_same_key(r: RetirementRecord, k1: GrantKey, k2: GrantKey)
+    requires same_key(k1, k2)
+    ensures in_affected(r, k1) == in_affected(r, k2)
+{
+    if in_affected(r, k1) {
+        let j = choose|j: int| 0 <= j < TOTAL_SLOTS && affected_has(r, j, k1);
+        assert(affected_has(r, j, k2));
+    }
+    if in_affected(r, k2) {
+        let j = choose|j: int| 0 <= j < TOTAL_SLOTS && affected_has(r, j, k2);
+        assert(affected_has(r, j, k1));
+    }
+}
+
+/// Every key a record calls affected resolves, and to a fenced grant. So a key
+/// that does not resolve at all cannot be in the set.
+proof fn affected_resolves(c: &Core, r: RetirementRecord, k: GrantKey)
+    requires
+        forall|j: int| 0 <= j < TOTAL_SLOTS ==> #[trigger] affected_wf(c, r, j),
+        in_affected(r, k),
+    ensures resolves_fenced(c, k)
+{
+    let j = choose|j: int| 0 <= j < TOTAL_SLOTS && affected_has(r, j, k);
+    assert(affected_wf(c, r, j));
+    match r.affected[j] {
+        Some(k2) => {
+            assert(same_key(k2, k));
+            assert(resolves_fenced(c, k2));
+            assert(key_resolve(c, k2) == key_resolve(c, k));
+            assert(resolves_fenced(c, k));
+        },
+        None => {},
+    }
+}
+
+/// Lineage traversal is unaffected by an install: every key on a chain that
+/// existed before still resolves to the same grant.
+proof fn reaches_unchanged(old: &Core, new: &Core, idx: int, anc: GrantKey, k: GrantKey, fuel: nat)
+    requires
+        only_slot_changed(old.slots@, new.slots@, idx),
+        same_instance(new.instance, old.instance),
+        old.slots[idx] == SlotEntry::Empty,
+        reaches(old, anc, k, fuel),
+    ensures reaches(new, anc, k, fuel)
+    decreases fuel
+{
+    if fuel == 0 {
+    } else if same_key(k, anc) {
+    } else {
+        match key_resolve(old, k) {
+            Some(g) => {
+                assert(same_instance(k.instance, old.instance));
+                assert(grant_at_is_some(old, k.domain.id, k.local));
+                resolve_unchanged(old, new, idx, k);
+                assert(key_resolve(new, k) == Some(g));
+                match g.parent {
+                    Some(p) => {
+                        reaches_unchanged(old, new, idx, anc, p, (fuel - 1) as nat);
+                    },
+                    None => {},
+                }
+            },
+            None => {},
+        }
+    }
+}
+
+/// Traversal only compares the ancestor key by `same_key`, so equal ancestors
+/// give equal traversal.
+proof fn reaches_anc_same_key(c: &Core, a1: GrantKey, a2: GrantKey, k: GrantKey, fuel: nat)
+    requires same_key(a1, a2)
+    ensures reaches(c, a1, k, fuel) == reaches(c, a2, k, fuel)
+    decreases fuel
+{
+    if fuel == 0 {
+    } else if same_key(k, a1) {
+        assert(same_key(k, a2));
+    } else {
+        assert(!same_key(k, a2));
+        match key_resolve(c, k) {
+            Some(g) => match g.parent {
+                Some(p) => {
+                    reaches_anc_same_key(c, a1, a2, p, (fuel - 1) as nat);
+                },
+                None => {},
+            },
+            None => {},
+        }
+    }
+}
+
+/// The freshly installed grant's key is never in the current record's affected
+/// set: affected keys resolve to fenced grants, and this slot was empty.
+proof fn installed_key_not_affected(old: &Core, r: RetirementRecord, g: Grant, idx: int)
+    requires
+        forall|j: int| 0 <= j < TOTAL_SLOTS ==> #[trigger] affected_wf(old, r, j),
+        old.slots[idx] == SlotEntry::Empty,
+        base(g.holder.id) + (g.local as int) == idx,
+        (g.local as int) < domain_capacity(g.holder.id),
+    ensures
+        !in_affected(r, GrantKey {
+            instance: old.instance,
+            domain: g.holder,
+            local: g.local,
+            serial: g.serial,
+        })
+{
+    let k = GrantKey { instance: old.instance, domain: g.holder, local: g.local, serial: g.serial };
+    if in_affected(r, k) {
+        affected_resolves(old, r, k);
+        assert(resolves_fenced(old, k));
+        assert(!grant_at_is_some(old, g.holder.id, g.local));
+        assert(key_resolve(old, k) == None);
+        assert(false);
+    }
+}
+
+/// With no retirement record nothing is fenced, so one unfenced install keeps
+/// the ledger invariant.
+proof fn install_ledger_empty(old: &Core, new: &Core, idx: int, g: Grant)
+    requires
+        inv(old),
+        installs_child(old, new, idx, g),
+        !g.fenced,
+        record_is_none(old.record),
+    ensures ledger_wf(new)
+{
+    match new.record {
+        None => {
+            assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] unfenced_at(new, i) by {
+                if i == idx {
+                    assert(!g.fenced);
+                } else {
+                    slot_grant_untouched(old, new, idx, i);
+                    assert(unfenced_at(old, i));
+                }
+            }
+            match new.retained {
+                None => {},
+                Some(k) => {
+                    assert(retained_key_wf(old, k));
+                    retained_preserved(old, new, idx, k);
+                },
+            }
+        },
+        Some(_) => {},
+    }
+}
+
+/// With a record installed the install adds one live, unfenced grant whose key
+/// the record cannot own, so the fenced set and the dependency are unchanged.
+proof fn install_ledger_record(old: &Core, new: &Core, idx: int, g: Grant)
+    requires
+        inv(old),
+        installs_child(old, new, idx, g),
+        !g.fenced,
+        base(g.holder.id) + (g.local as int) == idx,
+        (g.local as int) < domain_capacity(g.holder.id),
+        record_is_some(old.record),
+    ensures ledger_wf(new)
+{
+    assert(same_record_option(new.record, old.record));
+    match new.record {
+        None => {},
+        Some(r_new) => match old.record {
+            None => {
+                assert(false);
+            },
+            Some(r_old) => {
+                assert(same_instance(r_new.instance, new.instance));
+                assert(same_object(r_new.object, new.manifest.object));
+                assert(r_new.revision != 0);
+                assert(r_new.revision <= new.cut_revision);
+                assert(same_domain(r_new.observer, new.manifest.root)
+                    || same_domain(r_new.observer, new.manifest.service));
+                assert(same_key(r_new.target, r_old.target));
+                assert(r_new.affected@ == r_old.affected@);
+
+                // The target stays a member of the affected set.
+                assert(in_affected(r_old, r_old.target));
+                in_affected_cong(r_old, r_new, r_old.target);
+                in_affected_same_key(r_new, r_new.target, r_old.target);
+                assert(in_affected(r_new, r_new.target));
+
+                // The fenced set is exactly the affected set.
+                assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] fenced_matches(new, r_new, i) by {
+                    if i == idx {
+                        let k_new = grant_key(new, g);
+                        if in_affected(r_new, k_new) {
+                            in_affected_cong(r_new, r_old, k_new);
+                            assert(in_affected(r_old, k_new));
+                            assert(same_instance(k_new.instance, old.instance));
+                            installed_key_not_affected(old, r_old, g, idx);
+                            assert(!in_affected(r_old, k_new)) by {
+                                assert(same_key(k_new, GrantKey {
+                                    instance: old.instance,
+                                    domain: g.holder,
+                                    local: g.local,
+                                    serial: g.serial,
+                                }));
+                            }
+                            assert(false);
+                        }
+                        assert(slot_grant(new, i) == Some(g));
+                        assert(!g.fenced);
+                    } else {
+                        slot_grant_untouched(old, new, idx, i);
+                        match slot_grant(old, i) {
+                            Some(gi) => {
+                                assert(slot_grant(new, i) == Some(gi));
+                                assert(fenced_matches(old, r_old, i));
+                                let k_new = grant_key(new, gi);
+                                let k_old = grant_key(old, gi);
+                                assert(same_key(k_new, k_old));
+                                assert(r_old.affected@ == r_new.affected@);
+                                in_affected_cong(r_old, r_new, k_old);
+                                in_affected_same_key(r_new, k_new, k_old);
+                            },
+                            None => {},
+                        }
+                    }
+                }
+
+                // Every affected key still resolves to the same fenced grant,
+                // still inside the record's lineage.
+                assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] affected_wf(new, r_new, i) by {
+                    match r_new.affected[i] {
+                        None => {},
+                        Some(k) => {
+                            assert(r_old.affected[i] == r_new.affected[i]);
+                            assert(affected_wf(old, r_old, i));
+                            assert(resolves_fenced(old, k));
+                            assert(same_instance(k.instance, old.instance));
+                            assert(grant_at_is_some(old, k.domain.id, k.local));
+                            resolve_unchanged(old, new, idx, k);
+                            assert(resolves_fenced(new, k));
+                            assert(descendant_or_self(old, r_old.target, k));
+                            reaches_anc_same_key(old, r_old.target, r_new.target, k, TOTAL_SLOTS as nat);
+                            assert(descendant_or_self(old, r_new.target, k));
+                            reaches_unchanged(old, new, idx, r_new.target, k, TOTAL_SLOTS as nat);
+                            assert(descendant_or_self(new, r_new.target, k));
+                        },
+                    }
+                }
+
+                // The one dependency is untouched.
+                assert(same_dependency_option(r_new.dependency, r_old.dependency));
+                match r_new.dependency {
+                    None => {
+                        match new.retained {
+                            None => {},
+                            Some(k) => {
+                                assert(retained_key_wf(old, k));
+                                retained_preserved(old, new, idx, k);
+                                assert(!in_affected(r_old, k.grant));
+                                in_affected_cong(r_old, r_new, k.grant);
+                                assert(!in_affected(r_new, k.grant));
+                            },
+                        }
+                    },
+                    Some(d) => {
+                        match r_old.dependency {
+                            None => {},
+                            Some(d_old) => {
+                                assert(same_effect_key(d.key, d_old.key));
+                                assert(same_instance(d.key.instance, new.instance));
+                                assert(same_object(d.key.object, new.manifest.object));
+                                assert(d.key.number != 0);
+                                assert(d.key.number <= new.admissions);
+                                assert(d.satisfied == d_old.satisfied);
+                                resolve_same_key(old, d.key.grant, d_old.key.grant);
+                                assert(grant_at_is_some(old, d.key.grant.domain.id, d.key.grant.local));
+                                assert(same_instance(d.key.grant.instance, old.instance));
+                                resolve_unchanged(old, new, idx, d.key.grant);
+                                match key_resolve(old, d_old.key.grant) {
+                                    Some(g) => {
+                                        assert(g.scope.allows(d_old.key.kind));
+                                        assert(d.key.kind == d_old.key.kind);
+                                        assert(key_resolve(new, d.key.grant) == Some(g));
+                                    },
+                                    None => {},
+                                }
+                                assert(in_affected(r_old, d_old.key.grant));
+                                in_affected_same_key(r_old, d_old.key.grant, d.key.grant);
+                                in_affected_cong(r_old, r_new, d.key.grant);
+                                assert(in_affected(r_new, d.key.grant));
+                                match new.retained {
+                                    None => {
+                                        // `Awaiting` keeps the effect in the
+                                        // retained slot, so an occupied record
+                                        // with no retained effect is satisfied.
+                                        assert(d.satisfied);
+                                    },
+                                    Some(k) => {
+                                        assert(same_effect_key_option(new.retained, old.retained));
+                                        match old.retained {
+                                            None => {},
+                                            Some(k_old) => {
+                                                assert(same_effect_key(k, k_old));
+                                                if d.satisfied {
+                                                    assert(!same_effect_key(k_old, d_old.key));
+                                                    assert(!same_effect_key(k, d.key));
+                                                } else {
+                                                    assert(same_effect_key(k_old, d_old.key));
+                                                    assert(same_effect_key(k, d.key));
+                                                }
+                                                assert(!in_affected(r_old, k_old.grant)
+                                                    || same_effect_key(k_old, d_old.key));
+                                                in_affected_same_key(r_old, k.grant, k_old.grant);
+                                                in_affected_cong(r_old, r_new, k.grant);
+                                                assert(!in_affected(r_new, k.grant)
+                                                    || same_effect_key(k, d.key));
+                                            },
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+                assert(dependency_wf(new, r_new)) by {
+                }
+                assert(ledger_wf(new));
+            },
+        },
+    }
+}
+
+/// Installing one live, well-formed child through a live parent preserves the
+/// whole invariant.
+proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+    requires
+        inv(old),
+        installs_child(old, new, idx, g),
+        child_link_ok(old, g),
+        !g.fenced,
+        same_domain(g.holder, old.manifest.root) || same_domain(g.holder, old.manifest.service),
+        base(g.holder.id) + (g.local as int) == idx,
+        (g.local as int) < domain_capacity(g.holder.id),
+        same_object(g.object, old.manifest.object),
+    ensures inv(new)
+{
+    assert(same_instance(new.instance, old.instance));
+    assert(new.manifest == old.manifest);
+    assert(new.boot_id == old.boot_id);
+    assert(old.slots[idx] == SlotEntry::Empty);
+    assert(new.slots[idx] == SlotEntry::Grant(g));
+    assert(g.serial == old.next_serial);
+    assert(new.next_serial == old.next_serial + 1);
+    assert(old.next_serial < u64::MAX);
+    assert(0 <= idx && idx < TOTAL_SLOTS) by {
+        assert(base(old.manifest.root.id) == 0);
+        assert(base(old.manifest.service.id) == ROOT_CAPACITY as int);
+        assert(ROOT_CAPACITY as int + SERVICE_CAPACITY as int == TOTAL_SLOTS);
+        if g.holder.id.bits == DomainId::ROOT.bits {
+            assert(base(g.holder.id) == 0);
+            assert(domain_capacity(g.holder.id) == ROOT_CAPACITY as int);
+            assert(idx < ROOT_CAPACITY as int);
+        } else {
+            assert(base(g.holder.id) == ROOT_CAPACITY as int);
+            assert(domain_capacity(g.holder.id) == SERVICE_CAPACITY as int);
+            assert(idx < ROOT_CAPACITY as int + SERVICE_CAPACITY as int);
+        }
+    }
+
+    // Every placed grant keeps its own key and the frontier stays above it.
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] placed_wf(new, i) by {
+        if i == idx {
+            assert(slot_grant(new, i) == Some(g));
+            assert(g.serial != 0);
+            assert(g.serial < new.next_serial);
+        } else {
+            slot_grant_untouched(old, new, idx, i);
+            assert(placed_wf(old, i));
+        }
+    }
+
+    // The one bootstrap reservation keeps its exact place.
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] reserved_wf(new, i) by {
+        if i == idx {
+            assert(!slot_is_reserved(new, i));
+        } else {
+            assert(new.slots[i] == old.slots[i]);
+            assert(slot_is_reserved(new, i) == slot_is_reserved(old, i));
+            assert(reserved_wf(old, i));
+        }
+    }
+
+    // Parent links: untouched grants keep theirs, the new child's is checked.
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] link_at(new, i) by {
+        if i == idx {
+            assert(slot_grant(new, i) == Some(g));
+            assert(child_link_ok(old, g));
+            match g.parent {
+                Some(p) => {
+                    assert(p.serial < g.serial);
+                    match key_resolve(old, p) {
+                        Some(pg) => {
+                            assert(!pg.fenced);
+                            assert(same_object(pg.object, g.object));
+                            assert(g.rights.subset_of(pg.rights));
+                            assert(g.scope.subset_of(pg.scope));
+                            assert(same_instance(p.instance, old.instance));
+                            assert(grant_at_is_some(old, p.domain.id, p.local));
+                            resolve_unchanged(old, new, idx, p);
+                            assert(key_resolve(new, p) == Some(pg));
+                        },
+                        None => {},
+                    }
+                },
+                None => {},
+            }
+        } else {
+            slot_grant_untouched(old, new, idx, i);
+            assert(link_at(old, i));
+            match slot_grant(old, i) {
+                Some(gi) => match gi.parent {
+                    Some(p) => {
+                        match key_resolve(old, p) {
+                            Some(pg) => {
+                                assert(same_instance(p.instance, old.instance));
+                                assert(grant_at_is_some(old, p.domain.id, p.local));
+                                resolve_unchanged(old, new, idx, p);
+                                assert(key_resolve(new, p) == Some(pg));
+                            },
+                            None => {},
+                        }
+                    },
+                    None => {},
+                },
+                None => {},
+            }
+        }
+    }
+
+    // No live grant hangs below a fenced one.
+    assert forall|i: int| 0 <= i < TOTAL_SLOTS implies #[trigger] live_at(new, i) by {
+        if i == idx {
+            assert(slot_grant(new, i) == Some(g));
+            assert(!g.fenced);
+            match g.parent {
+                Some(p) => match key_resolve(old, p) {
+                    Some(pg) => {
+                        assert(!pg.fenced);
+                        assert(same_instance(p.instance, old.instance));
+                        assert(grant_at_is_some(old, p.domain.id, p.local));
+                        resolve_unchanged(old, new, idx, p);
+                        assert(key_resolve(new, p) == Some(pg));
+                    },
+                    None => {},
+                },
+                None => {},
+            }
+        } else {
+            slot_grant_untouched(old, new, idx, i);
+            assert(live_at(old, i));
+            match slot_grant(old, i) {
+                Some(gi) => match gi.parent {
+                    Some(p) => match key_resolve(old, p) {
+                        Some(pg) => {
+                            assert(same_instance(p.instance, old.instance));
+                            assert(grant_at_is_some(old, p.domain.id, p.local));
+                            resolve_unchanged(old, new, idx, p);
+                            assert(key_resolve(new, p) == Some(pg));
+                        },
+                        None => {},
+                    },
+                    None => {},
+                },
+                None => {},
+            }
+        }
+    }
+
+    // Serials stay pairwise distinct: the new serial is the old frontier and
+    // every other grant sits strictly below it.
+    assert forall|i: int, j: int|
+        0 <= i < TOTAL_SLOTS && 0 <= j < TOTAL_SLOTS && i != j implies
+            #[trigger] serials_distinct_at(new, i, j) by {
+        if i == idx {
+            slot_grant_untouched(old, new, idx, j);
+            match slot_grant(old, j) {
+                Some(b) => {
+                    assert(placed_wf(old, j));
+                    assert(b.serial < old.next_serial);
+                    assert(slot_grant(new, i) == Some(g));
+                },
+                None => {},
+            }
+        } else if j == idx {
+            slot_grant_untouched(old, new, idx, i);
+            match slot_grant(old, i) {
+                Some(a) => {
+                    assert(placed_wf(old, i));
+                    assert(a.serial < old.next_serial);
+                    assert(slot_grant(new, j) == Some(g));
+                },
+                None => {},
+            }
+        } else {
+            slot_grant_untouched(old, new, idx, i);
+            slot_grant_untouched(old, new, idx, j);
+            assert(serials_distinct_at(old, i, j));
+        }
+    }
+
+    // The bootstrap root keeps its fixed slot: the install was elsewhere.
+    assert(root_placed(new)) by {
+        assert(base(old.manifest.root.id) == 0);
+        assert(grant_at(old, old.manifest.root.id, 0) == grant_at(new, old.manifest.root.id, 0)) by {
+            slot_grant_untouched(old, new, idx, 0);
+        }
+        assert(idx != 0) by {
+            if idx == 0 {
+                assert(old.slots[0] == SlotEntry::Empty);
+                match grant_at(old, old.manifest.root.id, 0) {
+                    Some(_) => {},
+                    None => {},
+                }
+                assert(false);
+            }
+        }
+    }
+
+    // The retirement ledger.
+    if record_is_none(old.record) {
+        install_ledger_empty(old, new, idx, g);
+    } else {
+        assert(record_is_some(old.record));
+        install_ledger_record(old, new, idx, g);
     }
 }
 
@@ -1484,6 +2826,97 @@ mod tests {
     }
 
     #[test]
+    fn per_domain_geometry_and_revoke_rights() {
+        // Root's namespace is exactly locals 0..3: the first two attenuations
+        // take locals 1 and 2, and a selector naming local 3 is out of range.
+        let mut d = boot();
+        let root = d.root_handle();
+        let local_one = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        let local_two = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
+        assert_eq!(local_one.local, 1);
+        assert_eq!(local_two.local, 2);
+        let mut beyond_root = root;
+        beyond_root.local = ROOT_CAPACITY;
+        assert!(matches!(
+            d.root(Request::Use { handle: beyond_root, effect: Effect::Read }),
+            Err(Error::Invalid)
+        ));
+
+        // Service's namespace is 0..2. Local 1 is the permanent reservation and
+        // local 2 is out of range, rejected before the permit's destination
+        // check can say `Denied`.
+        let mut d2 = boot();
+        let root2 = d2.root_handle();
+        assert!(matches!(
+            d2.root(Request::Delegate {
+                parent: root2,
+                target: DomainId::SERVICE,
+                destination: SERVICE_CAPACITY,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::Invalid)
+        ));
+        assert!(matches!(
+            d2.root(Request::Delegate {
+                parent: root2,
+                target: DomainId::SERVICE,
+                destination: SERVICE_RESERVED_LOCAL,
+                rights: Rights::USE_ONLY,
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::Denied)
+        ));
+
+        // Only the bootstrap root carries `Revoke`. Attenuation can keep a right
+        // the parent holds and can never add one the parent lacks.
+        let mut d3 = boot();
+        let root3 = d3.root_handle();
+        let keeper = expect_attenuated(d3.root(Request::Attenuate {
+            parent: root3,
+            rights: Rights::USE_DERIVE_AND_REVOKE,
+            scope: Scope::READ_WRITE,
+        }));
+        assert!(matches!(
+            d3.root(Request::Use { handle: keeper, effect: Effect::Write }),
+            Ok(Response::Used(_))
+        ));
+        let no_revoke = expect_attenuated(d3.root(Request::Attenuate {
+            parent: root3,
+            rights: Rights::USE_AND_DERIVE,
+            scope: Scope::READ_WRITE,
+        }));
+        assert!(matches!(
+            d3.root(Request::Attenuate {
+                parent: no_revoke,
+                rights: Rights::USE_DERIVE_AND_REVOKE,
+                scope: Scope::READ_WRITE,
+            }),
+            Err(Error::Denied)
+        ));
+        // The Service permit never carries `Revoke`, even if every other right
+        // would be admissible.
+        assert!(matches!(
+            d3.root(Request::Delegate {
+                parent: root3,
+                target: DomainId::SERVICE,
+                destination: DELEGATION_DESTINATION,
+                rights: Rights { may_use: true, may_derive: false, may_revoke: true },
+                scope: Scope::READ_ONLY,
+            }),
+            Err(Error::Denied)
+        ));
+    }
+
+    #[test]
     fn amplification_is_denied() {
         let mut d = boot();
         let root = d.root_handle();
@@ -1507,6 +2940,13 @@ mod tests {
             Err(Error::Denied)
         ));
         // The root is full after that child.
+        // One child remains admissible in the third Root local; the next one
+        // finds the namespace full.
+        let _second = expect_attenuated(d.root(Request::Attenuate {
+            parent: root,
+            rights: Rights::USE_ONLY,
+            scope: Scope::READ_ONLY,
+        }));
         assert!(matches!(
             d.root(Request::Attenuate {
                 parent: root,
@@ -1538,7 +2978,7 @@ mod tests {
         let unusable_root = unusable.root_handle();
         let no_use = expect_attenuated(unusable.root(Request::Attenuate {
             parent: unusable_root,
-            rights: Rights { may_use: false, may_derive: true },
+            rights: Rights { may_use: false, may_derive: true, may_revoke: false },
             scope: Scope::READ_WRITE,
         }));
         assert!(matches!(
@@ -1581,7 +3021,7 @@ mod tests {
         // one-shot delegation permit: admission needs both Use and Derive.
         let derive_only = expect_attenuated(d.root(Request::Attenuate {
             parent: root,
-            rights: Rights { may_use: false, may_derive: true },
+            rights: Rights { may_use: false, may_derive: true, may_revoke: false },
             scope: Scope::READ_WRITE,
         }));
         let serial_before = d.core.next_serial;
@@ -1603,7 +3043,7 @@ mod tests {
                 parent: derive_only,
                 target: DomainId::SERVICE,
                 destination: DELEGATION_DESTINATION,
-                rights: Rights { may_use: false, may_derive: false },
+                rights: Rights { may_use: false, may_derive: false, may_revoke: false },
                 scope: Scope::READ_ONLY,
             }),
             Err(Error::Denied)
@@ -1611,7 +3051,7 @@ mod tests {
         assert!(!d.core.delegation_used);
         assert_eq!(d.core.next_serial, serial_before);
         assert_eq!(d.core.admissions, admissions_before);
-        assert!(matches!(d.core.slots[2 + DELEGATION_DESTINATION], SlotEntry::Empty));
+        assert!(matches!(d.core.slots[ROOT_CAPACITY + DELEGATION_DESTINATION], SlotEntry::Empty));
         // The authorized root can still spend the permit afterwards.
         let delegated = expect_delegated(d.root(Request::Delegate {
             parent: root,
@@ -1749,7 +3189,7 @@ mod tests {
         // Test-only capacity setup: mark the authorized destination as
         // reserved. This is not a verified transition and creates no authority;
         // it exists so the executable NoSpace path is exercised.
-        d.core.slots[2 + DELEGATION_DESTINATION] = SlotEntry::Reserved;
+        d.core.slots[ROOT_CAPACITY + DELEGATION_DESTINATION] = SlotEntry::Reserved;
         assert!(matches!(
             d.root(Request::Delegate {
                 parent: root,
