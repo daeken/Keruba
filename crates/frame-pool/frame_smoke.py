@@ -3,7 +3,8 @@
 
 Builds the opt-in `m2b-frame-probe` image, checks its static layout, boots it on
 the pinned machine and requires the exact serial lines of `docs/m2b-platform.md`
-section 4 in order, then a clean PSCI power-off.
+section 4 and `docs/m2b-frame-pool.md` section 6 in order, then a clean PSCI
+power-off.
 
 What this demonstrates and what it does not
 --------------------------------------------
@@ -16,9 +17,19 @@ read-only mapping of B loads B's marker again (not A's, not zero, no fault),
 then A is scrubbed over all 4096 bytes and reallocated with a fresh incarnation
 and lease, and a fresh read sees zeroes.
 
+After that, the negative phase withdraws the final read-only mapping through the
+same reviewed sequence, clears the pinned record, reads the withdrawn window VA
+through the pinned one-instruction loader, and requires the recoverable
+current-EL synchronous vector to record exactly ESR 0x9600_0007 and FAR
+0x5000_0000 and to resume at ELR_EL1 + 4. The two lines it prints are section
+6's; the fifteen A/B lines keep their historical position as an exact prefix.
+
 It does not prove anything about scheduling, multiple windows or spaces, DMA,
 concurrency, cache maintenance beyond the pinned sequences, silicon, or
-verification. The host `frame-pool` crate is tested separately; this script is
+verification. The recoverable vector is not a general exception handler, a task
+return, or evidence that any other fault is recoverable: it admits exactly one
+syndrome from one pinned instruction, and every other synchronous exception is
+a fail-stop. The host `frame-pool` crate is tested separately; this script is
 not its proof. `docs/m2b-frame-pool.md` is the normative text. The image's own
 checks are guest self-report; the static checks below are what independent of
 it.
@@ -31,6 +42,18 @@ Static checks
 * The image carries this probe's marker and no other milestone's marker.
 * `_start`/`__image_start`/`__stack_*`/`__m2bf_tables*` and all sixteen vector
   slot labels have their contractual addresses.
+* `.m2bf_record` is one `SHT_NOBITS` 0x120-byte object at 0x4009_3000, below the
+  stack, and `__m2bf_exception_record`/`__m2bf_record` name its base.
+* `__m2bf_probe_read` is exactly `ldr x0, [x0]; ret`; fifteen vector slots are
+  the two-instruction `mov x0, #kind; b m2bf_unexpected` fail-stop, and the
+  current-EL SP_ELx synchronous slot is one branch to
+  `__m2bf_spx_sync_handler`.
+* The linked handler is the exact 75-instruction capture/gate/resume sequence:
+  the 0x120-byte frame stores, the five special-register records, the three gate
+  comparisons (ESR 0x9600_0007, FAR 0x5000_0000, ELR `__m2bf_probe_read`), the
+  ELR_EL1 + 4 fixup, the full GPR restore, one `eret`, and the two-instruction
+  fail-stop block. `crates/frame-pool/handler_check.py` audits the same source
+  as a standalone `ET_REL` object and rejects twelve mutated sources.
 * The disassembly of `__m2bf_publish_leaf` and `__m2bf_withdraw_leaf` is exactly
   the reviewed instructions, matched on mnemonic, operands and encoding, and the
   whole image contains no atomic RMW from the three enumerated families: the
@@ -109,6 +132,13 @@ TABLES_LO = 0x4020_0000
 TABLES_SIZE = 0x5000
 TABLES_ARENA_HI = 0x4021_0000
 
+# The pinned exception record, placed by `linker.ld` below the stack. It holds
+# the five captured special registers in the capture.S layout; the scenario
+# reads them back after the recovered fault.
+RECORD_ADDR = 0x4009_3000
+RECORD_BYTES = 0x120
+RECORD_END = RECORD_ADDR + RECORD_BYTES
+
 VECTOR_SLOTS = (
     (0x000, "sp0_sync"), (0x080, "sp0_irq"),
     (0x100, "sp0_fiq"), (0x180, "sp0_serror"),
@@ -160,6 +190,8 @@ EXPECTED_LINES = (
     PREFIX + "step3 A zero read pa=0x44000000 va=0x50000000 rev=4 perms=ro "
              "words=512 zero=yes",
     PREFIX + "probe complete, outcome=ab",
+    PREFIX + "fault access withdrawn va=0x50000000 spsel=1",
+    PREFIX + "fault recovered esr=0x96000007 far=0x50000000",
 )
 A_FILL_LINE = EXPECTED_LINES[6]
 B_REMAP_LINE = EXPECTED_LINES[9]
@@ -183,6 +215,13 @@ WITHDRAW_INSTRUCTIONS = [
     ("d508871f", "tlbi vmalle1"),
     ("d5033b9f", "dsb ish"),
     ("d5033fdf", "isb"),
+    ("d65f03c0", "ret"),
+]
+
+# The one pinned faulting instruction. ELR_EL1 is this label on the deliberate
+# fault, so the handler's ELR gate and its ELR_EL1 + 4 resume both name it.
+PROBE_READ_INSTRUCTIONS = [
+    ("f9400000", "ldr x0, [x0]"),
     ("d65f03c0", "ret"),
 ]
 
@@ -311,14 +350,217 @@ def instruction_blocks(elf):
 
 
 def instruction_sequence(instructions):
-    """(encoding, "mnemonic operands") with `nop` padding removed."""
+    """(encoding, "mnemonic operands") with `nop` padding removed.
+
+    `llvm-objdump` appends a `// =value` comment to some `mov`/`movk` lines; it
+    is a rendering, not an operand, so it is dropped before comparison.
+    """
     found = []
     for _addr, encoding, mnemonic, operands in instructions:
         if mnemonic == "nop":
             continue
-        text = " ".join(operands.split())
+        text = " ".join(operands.split("//")[0].split())
         found.append((encoding, f"{mnemonic} {text}" if text else mnemonic))
     return found
+
+
+# The stored/restored GPR encodings of the handler's 0x120-byte frame. They are
+# constant because the frame layout is, independent of where the image links.
+STP_SAVE = ("a90007e0", "a9010fe2", "a90217e4", "a9031fe6", "a90427e8",
+            "a9052fea", "a90637ec", "a9073fee", "a90847f0", "a9094ff2",
+            "a90a57f4", "a90b5ff6", "a90c67f8", "a90d6ffa", "a90e77fc")
+LDP_RESTORE = ("a94007e0", "a9410fe2", "a94217e4", "a9431fe6", "a94427e8",
+               "a9452fea", "a94637ec", "a9473fee", "a94847f0", "a9494ff2",
+               "a94a57f4", "a94b5ff6", "a94c67f8", "a94d6ffa", "a94e77fc")
+SPECIAL_SAVE = (("d5384100", "mrs x0, SP_EL0", "f9007fe0", "str x0, [sp, #0xf8]"),
+                ("d5384020", "mrs x0, ELR_EL1", "f90083e0", "str x0, [sp, #0x100]"),
+                ("d5384000", "mrs x0, SPSR_EL1", "f90087e0", "str x0, [sp, #0x108]"),
+                ("d5385200", "mrs x0, ESR_EL1", "f9008be0", "str x0, [sp, #0x110]"),
+                ("d5386000", "mrs x0, FAR_EL1", "f9008fe0", "str x0, [sp, #0x118]"))
+RECORD_SAVE = (("f9407fe0", "ldr x0, [sp, #0xf8]", "f9007c20", "str x0, [x1, #0xf8]"),
+               ("f94083e0", "ldr x0, [sp, #0x100]", "f9008020", "str x0, [x1, #0x100]"),
+               ("f94087e0", "ldr x0, [sp, #0x108]", "f9008420", "str x0, [x1, #0x108]"),
+               ("f9408be0", "ldr x0, [sp, #0x110]", "f9008820", "str x0, [x1, #0x110]"),
+               ("f9408fe0", "ldr x0, [sp, #0x118]", "f9008c20", "str x0, [x1, #0x118]"))
+
+# The exception kind each terminal slot hands to `m2bf_unexpected`; the
+# current-EL SP_ELx synchronous slot is the one recoverable route.
+VECTOR_KINDS = {slot: kind for _offset, slot, kind in (
+    (0x000, "sp0_sync", 0), (0x080, "sp0_irq", 1),
+    (0x100, "sp0_fiq", 2), (0x180, "sp0_serror", 3),
+    (0x280, "spx_irq", 5), (0x300, "spx_fiq", 6), (0x380, "spx_serror", 7),
+    (0x400, "lower_a64_sync", 8), (0x480, "lower_a64_irq", 9),
+    (0x500, "lower_a64_fiq", 10), (0x580, "lower_a64_serror", 11),
+    (0x600, "lower_a32_sync", 12), (0x680, "lower_a32_irq", 13),
+    (0x700, "lower_a32_fiq", 14), (0x780, "lower_a32_serror", 15))}
+
+
+def expected_linked_handler():
+    """The recoverable handler as the linked image must contain it.
+
+    Entries are `(encoding, "mnemonic operands")`; `None` marks a value the
+    linker decides (the `adr`/branch displacements depend on the final layout),
+    and the indices of those instructions are returned so the caller can check
+    their targets by address. The gate constants and the frame offsets are
+    pinned here, not read from the image.
+    """
+    sequence = [("d10483ff", "sub sp, sp, #0x120")]
+    for pair, encoding in enumerate(STP_SAVE):
+        low = 2 * pair
+        text = "stp x%d, x%d, [sp%s]" % (
+            low, low + 1, "" if low == 0 else ", #0x%x" % (8 * low))
+        sequence.append((encoding, text))
+    sequence.append(("f9007bfe", "str x30, [sp, #0xf0]"))
+    for mrs_encoding, mrs_text, str_encoding, str_text in SPECIAL_SAVE:
+        sequence.append((mrs_encoding, mrs_text))
+        sequence.append((str_encoding, str_text))
+    adr_record = len(sequence)
+    sequence.append((None, None))
+    for ldr_encoding, ldr_text, str_encoding, str_text in RECORD_SAVE:
+        sequence.append((ldr_encoding, ldr_text))
+        sequence.append((str_encoding, str_text))
+    sequence += [("d28000e0", "mov x0, #0x7"),
+                 ("f2b2c000", "movk x0, #0x9600, lsl #16"),
+                 ("d5385202", "mrs x2, ESR_EL1"),
+                 ("eb00005f", "cmp x2, x0"),
+                 ("54000401", None)]
+    sequence += [("d2800000", "mov x0, #0x0"),
+                 ("f2aa0000", "movk x0, #0x5000, lsl #16"),
+                 ("d5386002", "mrs x2, FAR_EL1"),
+                 ("eb00005f", "cmp x2, x0"),
+                 ("54000361", None)]
+    adr_probe = len(sequence)
+    sequence.append((None, None))
+    sequence += [("d5384020", "mrs x0, ELR_EL1"),
+                 ("eb02001f", "cmp x0, x2"),
+                 ("540002c1", None)]
+    sequence += [("d5384020", "mrs x0, ELR_EL1"),
+                 ("91001000", "add x0, x0, #0x4"),
+                 ("d5184020", "msr ELR_EL1, x0")]
+    for pair, encoding in enumerate(LDP_RESTORE):
+        low = 2 * pair
+        text = "ldp x%d, x%d, [sp%s]" % (
+            low, low + 1, "" if low == 0 else ", #0x%x" % (8 * low))
+        sequence.append((encoding, text))
+    sequence += [("f9407bfe", "ldr x30, [sp, #0xf0]"),
+                 ("910483ff", "add sp, sp, #0x120"),
+                 ("d69f03e0", "eret"),
+                 ("d2800200", "mov x0, #0x10"),
+                 (None, None)]
+    return sequence, {"adr_record": adr_record, "adr_probe": adr_probe}
+
+
+TARGET_AT = re.compile(r"(0x[0-9a-f]+) <(\S+)>$")
+
+
+def vector_slot_errors(blocks, found):
+    """Every slot is the fail-stop, except one branch at 0x200."""
+    errors = []
+    fail_stop = found.get("m2bf_unexpected")
+    handler = found.get("__m2bf_spx_sync_handler")
+    for offset, slot in VECTOR_SLOTS:
+        block = blocks.get(f"__m2bf_vector_{slot}")
+        if not block:
+            errors.append(f"no disassembly block for vector slot {slot}")
+            continue
+        sequence = instruction_sequence(block)
+        if offset == 0x200:
+            if len(sequence) != 1 or not sequence[0][1].startswith("b "):
+                errors.append(f"vector slot {slot} is {sequence!r}, not one branch")
+                continue
+            if handler is None:
+                errors.append("the handler symbol is missing")
+                continue
+            match = TARGET_AT.search(sequence[0][1])
+            if (not match or int(match.group(1), 16) != handler
+                    or match.group(2) != "__m2bf_spx_sync_handler"):
+                errors.append(f"vector slot {slot} is {sequence[0][1]!r}, not a branch "
+                              f"to the handler at {handler:#x}")
+            continue
+        kind = VECTOR_KINDS[slot]
+        expected = (f"{(0xd2800000 | kind << 5):08x}", f"mov x0, #{kind:#x}")
+        if len(sequence) != 2 or not sequence[1][1].startswith("b "):
+            errors.append(f"vector slot {slot} is {sequence!r}, not 'mov; b'")
+            continue
+        if sequence[0] != expected:
+            errors.append(f"vector slot {slot} starts with {sequence[0]!r}, not {expected!r}")
+        match = TARGET_AT.search(sequence[1][1])
+        if (fail_stop is None or not match or int(match.group(1), 16) != fail_stop
+                or match.group(2) != "m2bf_unexpected"):
+            errors.append(f"vector slot {slot} does not branch to the fail-stop")
+    return errors
+
+
+def handler_errors(blocks, found):
+    """The linked recoverable handler is exactly the capture/gate/resume sequence."""
+    errors = []
+    block = blocks.get("__m2bf_spx_sync_handler")
+    if not block:
+        return ["no disassembly block for __m2bf_spx_sync_handler"]
+    actual = instruction_sequence(block)
+    expected, special = expected_linked_handler()
+    if len(actual) != 75 or len(expected) != 75:
+        errors.append(f"the handler is {len(actual)} instructions, not the 75 of the "
+                      f"capture/gate/resume sequence ({len(expected)} pinned)")
+    for index, (encoding, text) in enumerate(expected):
+        if index >= len(actual):
+            break
+        if encoding is not None and actual[index][0] != encoding:
+            errors.append(f"handler instruction {index} encodes {actual[index][0]}, not "
+                          f"{encoding}")
+        if text is not None and actual[index][1] != text:
+            errors.append(f"handler instruction {index} is {actual[index][1]!r}, not {text!r}")
+    addresses = [addr for addr, _encoding, mnemonic, _operands in block if mnemonic != "nop"]
+    if len(addresses) != len(actual):
+        addresses = None
+
+    # The linker-decided instructions: the record base, the pinned fault site,
+    # and the three gate branches plus the fail-stop that all leave for the
+    # final two-instruction block.
+    record = found.get("__m2bf_exception_record")
+    probe = found.get("__m2bf_probe_read")
+    if record is not None and special["adr_record"] < len(actual):
+        match = TARGET_AT.search(actual[special["adr_record"]][1])
+        if (not match or int(match.group(1), 16) != RECORD_ADDR
+                or match.group(2) not in ("__m2bf_record", "__m2bf_exception_record")):
+            errors.append(f"the handler's record base is {actual[special['adr_record']]!r}, "
+                          f"not the pinned {RECORD_ADDR:#x}")
+    if probe is not None and special["adr_probe"] < len(actual):
+        match = TARGET_AT.search(actual[special["adr_probe"]][1])
+        if (not match or int(match.group(1), 16) != probe
+                or match.group(2) != "__m2bf_probe_read"):
+            errors.append(f"the handler's ELR gate compares against "
+                          f"{actual[special['adr_probe']]!r}, not {probe!r}")
+    if addresses is not None:
+        fail_stop = addresses[-2]
+        for index, (_encoding, text) in enumerate(actual):
+            if text.startswith("b.ne"):
+                match = TARGET_AT.search(text)
+                if not match or int(match.group(1), 16) != fail_stop:
+                    errors.append(f"handler instruction {index} ({text!r}) does not "
+                                  f"branch to the fail-stop at {fail_stop:#x}")
+        match = TARGET_AT.search(actual[-1][1])
+        unexpected = found.get("m2bf_unexpected")
+        if (unexpected is None or not match or int(match.group(1), 16) != unexpected
+                or match.group(2) != "m2bf_unexpected"):
+            errors.append("the handler does not end at the fail-stop branch")
+
+    # Nothing else may be a return, a call, a software exception, an unknown
+    # system-register write or SIMD/FP state.
+    forbidden = {"ret", "bl", "blr", "br", "svc", "hvc", "smc", "brk", "sys", "sysl"}
+    for index, (_encoding, text) in enumerate(actual):
+        mnemonic = text.split(" ", 1)[0]
+        if mnemonic in forbidden:
+            errors.append(f"handler instruction {index} is {text!r}, which it must not contain")
+        if mnemonic == "msr" and not text.startswith("msr ELR_EL1, x0"):
+            errors.append(f"handler instruction {index} is {text!r}, not the one ELR fixup")
+        if re.search(r"(?:^|[\s,])([qvds][0-9]+)\b", text):
+            errors.append(f"handler instruction {index} touches a SIMD/FP register: {text!r}")
+    erets = [index for index, (_encoding, text) in enumerate(actual) if text.startswith("eret")]
+    if len(erets) != 1 or erets[0] != len(actual) - 3:
+        errors.append(f"the handler's 'eret' positions are {erets}, not exactly one "
+                      "before the fail-stop block")
+    return errors
 
 
 def check_image(path):
@@ -392,6 +634,17 @@ def check_image(path):
     if TABLES_LO + TABLES_SIZE > TABLES_ARENA_HI:
         errors.append(f"{path}: the tables leave the arena below {TABLES_ARENA_HI:#x}")
 
+    # --- The exception record is one pinned NOBITS object below the stack. --
+    record_section = sections(image).get(".m2bf_record")
+    if record_section is None:
+        errors.append(f"{path}: no .m2bf_record section")
+    elif record_section != (SHT_NOBITS, RECORD_ADDR, RECORD_BYTES):
+        errors.append(f"{path}: .m2bf_record is {record_section!r}, expected "
+                      f"(SHT_NOBITS, {RECORD_ADDR:#x}, {RECORD_BYTES:#x})")
+    if RECORD_END > STACK_LO:
+        errors.append(f"{path}: the exception record ends at {RECORD_END:#x}, "
+                      f"past the stack at {STACK_LO:#x}")
+
     # --- Symbols at their contractual addresses. ---------------------------
     try:
         found, duplicates = symbols(path)
@@ -417,9 +670,13 @@ def check_image(path):
         want(f"__m2bf_vector_{slot}", VECTORS_ADDR + offset)
     want("__m2bf_tables", TABLES_LO)
     want("__m2bf_tables_end", TABLES_LO + TABLES_SIZE)
+    want("__m2bf_record", RECORD_ADDR)
+    want("__m2bf_record_end", RECORD_END)
+    want("__m2bf_exception_record", RECORD_ADDR)
     for name in ("__m2bf_publish_leaf", "__m2bf_withdraw_leaf",
                  "__m2bf_enable_mmu", "keruba_kernel_main", "m2bf_unexpected",
-                 "m2bf_mmu_already_on"):
+                 "m2bf_mmu_already_on", "__m2bf_spx_sync_handler",
+                 "__m2bf_probe_read"):
         if name not in found:
             errors.append(f"{path}: symbol {name!r} is missing")
 
@@ -436,15 +693,22 @@ def check_image(path):
         errors.append(f"{path}: contains atomic RMW/exclusive instructions: "
                       f"{exclusive[:3]!r}")
 
-    for name, expected in (("__m2bf_publish_leaf", PUBLISH_INSTRUCTIONS),
-                           ("__m2bf_withdraw_leaf", WITHDRAW_INSTRUCTIONS)):
+    for name, wanted in (("__m2bf_publish_leaf", PUBLISH_INSTRUCTIONS),
+                         ("__m2bf_withdraw_leaf", WITHDRAW_INSTRUCTIONS),
+                         ("__m2bf_probe_read", PROBE_READ_INSTRUCTIONS)):
         instructions = blocks.get(name)
         if not instructions:
             errors.append(f"{path}: no disassembly block for {name}")
             continue
-        found = instruction_sequence(instructions)
-        if found != expected:
-            errors.append(f"{path}: {name} is {found!r}, expected {expected!r}")
+        sequence = instruction_sequence(instructions)
+        if sequence != wanted:
+            errors.append(f"{path}: {name} is {sequence!r}, expected {wanted!r}")
+
+    # --- The vector table and the one recoverable handler. -----------------
+    errors.extend(f"{path}: {problem}"
+                  for problem in vector_slot_errors(blocks, found))
+    errors.extend(f"{path}: {problem}"
+                  for problem in handler_errors(blocks, found))
     return errors
 
 

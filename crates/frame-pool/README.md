@@ -12,7 +12,8 @@ no store and claims no hardware behaviour.
 | --- | --- |
 | Two-frame lifecycle, closed refusal set, witness | host tests, 25 passing |
 | A/B discriminator model walk (`the_ab_discriminator_produces_b_and_refuses_a`) | host test witness |
-| Composed probe image (`kernel/m2b-frame-probe`) | one pinned QEMU boot, exact serial lines |
+| Composed probe image (`kernel/m2b-frame-probe`) | one pinned QEMU boot, 17 exact serial lines (15 A/B, then the recoverable-fault phase); image sha256 `43803f4f27698fae8cc2b3975b0ca1a4d7103bca366870331152f0adfc6a0a55` |
+| Recoverable vector audit (`handler_check.py --mutations`) | `vectors.s` as a scratch `ET_REL` object, 12 planted mutations, all rejected |
 | Proof, kernel linkage, hardware claim | none; inventory `specified_unverified` |
 
 `bash crates/frame-pool/check.sh` is the only runner. It pins Rust from
@@ -22,8 +23,11 @@ only cargo's `rust-version` rejection (exit 101) stops a compiler outside the pi
 - runs the host tests with the witness line required, runs clippy
 and rustfmt, structurally confirms the source has no `unsafe`, no `std`/`alloc`, no includes and no
 dependencies, builds the library `no_std` for `aarch64-unknown-none-softfloat`, checks that only
-`image.rs` of the probe contains unsafe code, and boots the probe through
-[`frame_smoke.py`](frame_smoke.py).
+`image.rs` of the probe contains unsafe code, audits `kernel/m2b-frame-probe/src/vectors.s` as a
+scratch `ET_REL` object with [`handler_check.py --mutations`](handler_check.py) (sixteen slots,
+the exact handler sequence, 12 rejected source mutations), and boots the probe through
+[`frame_smoke.py`](frame_smoke.py), which checks the linked slots and handler as well as the
+serial oracle.
 
 ## What it models
 
@@ -47,5 +51,7 @@ stores under the same decisions.
 
 No proof, no refinement of the image against this model, no architecture/ledger handoff, no C6 cut,
 no lease library, no launcher, no DMA or IOMMU policy, no concurrency, and nothing about silicon.
+The probe's one recoverable exception covers exactly one pinned translation fault and resumes one
+instruction; it is not a dispatcher, a task-return path, or exception handling in general.
 `docs/m2b-frame-pool.md` is the normative text; the verification inventory records this as
 `M2B-FRAME-POOL` (`specified_unverified`).

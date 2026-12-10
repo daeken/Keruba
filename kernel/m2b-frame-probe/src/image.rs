@@ -22,16 +22,27 @@
 //!    runner is the real one through the live mapping. Each install reads the
 //!    published descriptor back and requires its output PA and permission bits
 //!    to be exactly the intended ones.
-//! 6. Prints the exact observations and powers the machine off with PSCI.
+//! 6. After the A/B observations, withdraws the final window mapping, performs
+//!    one deliberate read of the now-withdrawn VA through the pinned
+//!    `__m2bf_probe_read`, and requires the recoverable current-EL synchronous
+//!    vector to record exactly the expected ESR/FAR and resume at ELR_EL1 + 4.
+//! 7. Prints the exact observations and powers the machine off with PSCI.
 //!
 //! # Failure containment
 //!
-//! Every exception vector is terminal. An unexpected fault (including a scratch
-//! access with no valid leaf), a refused ledger request, a descriptor readback
-//! mismatch, a value other than the expected marker, or a non-zero word after
-//! the scrub all reach the panic banner and PSCI off. No vector writes
-//! ELR_EL1/SPSR_EL1 and there is no resume path: the image never returns from an
-//! exception.
+//! Fifteen of the sixteen exception vectors are terminal, and so is every
+//! synchronous exception the one recoverable vector refuses. An unexpected
+//! fault (including a scratch access with no valid leaf), a refused ledger
+//! request, a descriptor readback mismatch, a value other than the expected
+//! marker, or a non-zero word after the scrub all reach the panic banner and
+//! PSCI off. The one exception is the current-EL SP_ELx synchronous slot at
+//! `VBAR_EL1 + 0x200`: it captures the interrupted context and records the five
+//! special registers in the pinned `__m2bf_exception_record`, then resumes at
+//! ELR_EL1 + 4 only when ESR_EL1, FAR_EL1 and ELR_EL1 are exactly the one
+//! deliberate fault of the negative phase (a translation-fault read of the
+//! withdrawn window VA at `__m2bf_probe_read`). Any other synchronous exception
+//! is a fail-stop through `m2bf_unexpected`. No vector is a general dispatcher
+//! and nothing here restores a task context.
 //!
 //! # Trust
 //!
@@ -87,9 +98,11 @@ unsafe extern "C" {
     static __stack_top: u8;
     static __m2bf_tables: u8;
     static __m2bf_tables_end: u8;
+    static mut __m2bf_exception_record: u8;
     fn __m2bf_enable_mmu(l1: u64, mair: u64, tcr: u64);
     fn __m2bf_publish_leaf(leaf: u64, descriptor: u64);
     fn __m2bf_withdraw_leaf(leaf: u64);
+    fn __m2bf_probe_read(va: u64) -> u64;
 }
 
 // --- Fixed addresses and contract values (link-time asserted) ---------------
@@ -121,6 +134,24 @@ const _: () = assert!(STACK_LO + 0x10000 == IMAGE_END);
 /// The reserved tables arena (`docs/m2b-platform.md` section 2).
 const TABLES_LO: u64 = 0x0000_0000_4020_0000;
 const TABLES_HI: u64 = 0x0000_0000_4021_0000;
+
+/// The pinned exception record placed by `linker.ld` below the stack. It holds
+/// the five captured special registers at the same offsets as the capture
+/// frame in `crates/el0-sync-capture/src/capture.S`. Only the specials are
+/// copied; the interrupted GPRs stay on the handler's stack frame.
+const RECORD_ADDR: u64 = 0x0000_0000_4009_3000;
+const RECORD_BYTES: u64 = 0x120;
+const RECORD_ELR: usize = 0x100;
+const RECORD_SPSR: usize = 0x108;
+const RECORD_ESR: usize = 0x110;
+const RECORD_FAR: usize = 0x118;
+
+/// The exact syndrome the negative phase requires: a current-EL data abort
+/// (EC=0x25), IL=1 for the 32-bit instruction, translation fault level 3
+/// (DFSC=0b000111), on a read (WnR=0). The handler hard-codes the same value in
+/// assembly; the two are the same contract and print the same line.
+const EXPECTED_FAULT_ESR: u64 = 0x9600_0007;
+const EL1H_MODE: u64 = 0b0101;
 
 const RAM_BASE: u64 = 0x0000_0000_4000_0000;
 const RAM_BLOCKS: usize = 64;
@@ -271,8 +302,13 @@ pub extern "C" fn keruba_kernel_main(mut uart: Uart) -> ! {
     let mut pool = Pool::new(Space(SPACE_ID), Pe(PE_ID));
     probe(&mut uart, &mut pool);
 
+    // The A/B sequence is complete. The negative phase below still runs: the
+    // completion line keeps its historical position so the first fifteen lines
+    // stay an exact prefix of every later output.
     let _ = writeln!(uart, "M2B FRAME: probe complete, outcome=ab");
     uart.sync();
+
+    negative_phase(&mut uart, &mut pool);
     psci::system_off()
 }
 
@@ -340,6 +376,13 @@ fn prepare() -> Setup {
         panic!("M2b frame: vector table is at {vbar:#x}, not the 2 KiB aligned contract address");
     }
     check_vector_layout(vbar);
+    let record = addr_of!(__m2bf_exception_record) as u64;
+    if record != RECORD_ADDR || record & 0xf != 0 {
+        panic!("M2b frame: exception record is at {record:#x}, not the pinned, aligned {RECORD_ADDR:#x}");
+    }
+    if record + RECORD_BYTES > STACK_LO {
+        panic!("M2b frame: exception record {record:#x}+{RECORD_BYTES:#x} overlaps the stack at {STACK_LO:#x}");
+    }
     write_vbar(vbar);
     isb();
     if read_vbar() != vbar {
@@ -728,6 +771,88 @@ fn probe(uart: &mut Uart, pool: &mut Pool) {
         PAGE_WORDS,
     );
     uart.sync();
+}
+
+/// The one deliberate fault, after the A/B sequence.
+///
+/// Withdraw the final read-only mapping through the model and the reviewed
+/// leaf sequence, clear the pinned record, read the withdrawn VA through the
+/// pinned one-instruction loader, and require the recoverable vector to have
+/// recorded exactly the expected syndrome and an EL1h SPSR. The read does not
+/// complete: the vector fixes ELR_EL1 to the instruction after the load and
+/// erets, so the call returns with its argument still in x0 and the value is
+/// ignored. Nothing here is a proof about faults in general.
+fn negative_phase(uart: &mut Uart, pool: &mut Pool) {
+    if cpu::current_el() != 1 || cpu::sp_sel() != 1 {
+        panic!("M2b frame: the negative phase must run at EL1h (current-EL SP_ELx)");
+    }
+
+    // The ledger stays consistent: the last read-only mapping is withdrawn and
+    // acknowledged through the same model rule the earlier steps use, and the
+    // reviewed leaf sequence invalidates the translation before the access.
+    let _ = withdraw_ack(pool);
+
+    let record = record_base();
+    record_write(record, RECORD_ELR, 0);
+    record_write(record, RECORD_SPSR, 0);
+    record_write(record, RECORD_ESR, 0);
+    record_write(record, RECORD_FAR, 0);
+
+    let _ = writeln!(
+        uart,
+        "M2B FRAME: fault access withdrawn va={:#x} spsel=1",
+        WINDOW_VA,
+    );
+    uart.sync();
+
+    // SAFETY: the VA's leaf has just been invalidated with the reviewed
+    // withdrawal sequence; the deliberate translation fault is recovered by the
+    // vector, which resumes at the `ret` after the load.
+    unsafe { __m2bf_probe_read(WINDOW_VA) };
+
+    let elr = record_read(record, RECORD_ELR);
+    let spsr = record_read(record, RECORD_SPSR);
+    let esr = record_read(record, RECORD_ESR);
+    let far = record_read(record, RECORD_FAR);
+
+    if esr == 0 && far == 0 && elr == 0 {
+        panic!("M2b frame: the withdrawn access did not fault; the record is empty");
+    }
+    if esr != EXPECTED_FAULT_ESR {
+        panic!("M2b frame: captured ESR is {esr:#x}, expected {EXPECTED_FAULT_ESR:#x}");
+    }
+    if far != WINDOW_VA {
+        panic!("M2b frame: captured FAR is {far:#x}, expected {WINDOW_VA:#x}");
+    }
+    let probe = __m2bf_probe_read as *const () as usize as u64;
+    if elr != probe {
+        panic!("M2b frame: captured ELR is {elr:#x}, not the pinned instruction {probe:#x}");
+    }
+    if spsr & 0xf != EL1H_MODE {
+        panic!("M2b frame: captured SPSR mode is {:#x}, not EL1h", spsr & 0xf);
+    }
+
+    let _ = writeln!(
+        uart,
+        "M2B FRAME: fault recovered esr={esr:#x} far={far:#x}",
+    );
+    uart.sync();
+}
+
+/// Base of the pinned exception record as a raw `u64` pointer.
+fn record_base() -> *mut u64 {
+    addr_of!(__m2bf_exception_record) as *mut u64
+}
+
+fn record_read(base: *mut u64, offset: usize) -> u64 {
+    // SAFETY: the record is one mapped 0x120-byte object at 0x4009_3000 and the
+    // offsets are the pinned slot addresses.
+    unsafe { base.add(offset / 8).read_volatile() }
+}
+
+fn record_write(base: *mut u64, offset: usize, value: u64) {
+    // SAFETY: as `record_read`; the record is writable and the offsets are in it.
+    unsafe { base.add(offset / 8).write_volatile(value) }
 }
 
 /// Initialize one never-scrubbed extent through the private scrub path.
