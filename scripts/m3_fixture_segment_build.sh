@@ -350,8 +350,15 @@ if [ ! -f "$fixture" ]; then
     exit 3
 fi
 
+# The pre-test above only says the path names a regular file. Opening it can
+# still be refused (mode, ACL, sandbox), and that refusal is unusable input, not
+# a failed check: the open is guarded so that it reports 3 instead of letting the
+# shell's own redirection error end the script with 1.
 bin="$scratch/keruba-m3-fixture.bin"
-exec 3<"$fixture"
+if ! { exec 3<"$fixture"; } 2>/dev/null; then
+    echo "m3-fixture-segment-build: cannot read the fixture $fixture" >&2
+    exit 3
+fi
 head -c $((frozen_size + 1)) <&3 > "$bin" || fail "cannot read the fixture $fixture"
 exec 3<&-
 read_bytes=$(wc -c < "$bin" | tr -d ' ')
@@ -432,23 +439,26 @@ expect_refusal() {
 
 content_reason='do not have the frozen fixture digest'
 
-# (a) A fixture byte outside the loaded prefix [0, 0xbb) changes, so the section
-#     prefix is still byte-identical while the full digest no longer matches.
-#     Section-prefix equality must not be enough to pass.
+# (a) One fixture byte changes at 0x18f. That byte is past the fixture's own
+#     program region [0, 0xbb) - the file extent of the PT_LOAD the fixture
+#     declares for itself - but inside the 400 bytes this carrier loads. So bytes
+#     [0, 0xbb) stay byte-identical while the full 400-byte digest no longer
+#     matches: a check that compared only the fixture's program region, which is
+#     the region the fixture itself carries, would pass here.
 neg_digest="$scratch/negative-digest"
 mkdir -p "$neg_digest"
 cp "$bin" "$neg_digest/keruba-m3-fixture.bin"
 python3 "$scratch/patch.py" flip-byte "$neg_digest/keruba-m3-fixture.bin" 0x18f ||
-    fail "could not flip the out-of-prefix fixture byte"
+    fail "could not flip the fixture byte at 0x18f"
 if cmp -s "$bin" "$neg_digest/keruba-m3-fixture.bin"; then
     fail "the mutated fixture is identical to the frozen one; the negative proves nothing"
 fi
 head -c $((0xbb)) "$bin" > "$scratch/prefix.bin"
 head -c $((0xbb)) "$neg_digest/keruba-m3-fixture.bin" > "$scratch/prefix-mutated.bin"
 cmp -s "$scratch/prefix.bin" "$scratch/prefix-mutated.bin" ||
-    fail "the negative changed a byte inside the loaded prefix [0, 0xbb)"
+    fail "the negative changed a byte inside the fixture's own program region [0, 0xbb)"
 neg_digest_sha256=$(sha256_of "$neg_digest/keruba-m3-fixture.bin")
-echo "m3-fixture-segment-build: negative digest fixture keeps bytes [0,0xbb) but is sha256 $neg_digest_sha256"
+echo "m3-fixture-segment-build: negative digest keeps the fixture's own [0,0xbb) program region but is sha256 $neg_digest_sha256"
 build_image "$neg_digest" "$neg_digest/image.elf"
 expect_refusal digest 'the input is not the frozen fixture' '' \
     --fixture "$neg_digest/keruba-m3-fixture.bin" --elf "$neg_digest/image.elf"
@@ -527,8 +537,35 @@ python3 "$scratch/patch.py" set-section-addr "$image" "$scratch/neg-dest-section
 binding_negative section-destination "overlaps the fixture's destination" \
     "$scratch/neg-dest-section.elf"
 
+# (b12) The section keeps its bytes and its file offset, but its destination moves
+#       by one byte, so the file offset and the destination no longer agree. The
+#       projection rule, not the content rule, has to be what refuses this.
+python3 "$scratch/patch.py" set-section-addr "$image" "$scratch/neg-project.elf" \
+    .m3_fixture 0x410001
+binding_negative projection "does not project into the load" "$scratch/neg-project.elf"
+
+# (c) The content rule from its other side: the image's own section copy no
+#     longer has the frozen digest, while the fixture named on the command line is
+#     the untouched frozen one. The input pin cannot fire here, so the refusal has
+#     to come from the rule on the artifact, which is otherwise only reached by
+#     accident.
+neg_content="$scratch/negative-content"
+mkdir -p "$neg_content"
+cp "$bin" "$neg_content/keruba-m3-fixture.bin"
+python3 "$scratch/patch.py" flip-byte "$neg_content/keruba-m3-fixture.bin" 0x18f ||
+    fail "could not flip the fixture byte for the image-content negative"
+build_image "$neg_content" "$neg_content/image.elf"
+content_digest=$(python3 "$scratch/patch.py" section-digest "$neg_content/image.elf") ||
+    fail "cannot read the section digest of the 'image-content' negative"
+[ "${content_digest##* }" != "$frozen_sha256" ] ||
+    fail "the image-content negative still carries the frozen bytes: $content_digest"
+echo "m3-fixture-segment-build: negative image-content section bytes differ: $content_digest"
+expect_refusal image-content \
+    "the .m3_fixture section's bytes do not have the frozen fixture digest" '' \
+    --fixture "$fixture" --elf "$neg_content/image.elf"
+
 # --- evidence ---------------------------------------------------------------
 echo "m3-fixture-segment-build: the artifact is a scratch-only carrier and is removed"
 echo "m3-fixture-segment-build: offline binding complete: one 400-byte read-only load at"
-echo "m3-fixture-segment-build: 0x410000 from one section, twelve negative controls refused."
+echo "m3-fixture-segment-build: 0x410000 from one section, fourteen negative controls refused."
 echo "m3-fixture-segment-build: no boot, no VM, no mapping, no ownership claim and no proof."
