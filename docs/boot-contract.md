@@ -253,4 +253,7 @@ copied.
   `console.rs`.
 * QEMU documentation for the `virt` machine (memory map, `-kernel` loading, PSCI
   conduit) and the PSCI specification (SMC/HVC function ids).
-* The Rust arch64-unknown-none* target documentation, ust-lld, and\n  core::arch::{asm, global_asm} documentation.\n* QEMU's versioned machine-type documentation (irt-10.0 keeps 10.0 semantics).
+* The Rust `aarch64-unknown-none*` target documentation, `rust-lld`, and
+  `core::arch::{asm, global_asm}` documentation.
+* QEMU's versioned machine-type documentation (`virt-10.0` keeps 10.0
+  semantics).
