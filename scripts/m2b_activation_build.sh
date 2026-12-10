@@ -18,7 +18,7 @@
 #   0  the image built and every static check passed
 #   1  the build, the view regression or a static check failed
 #   3  the environment is unusable (toolchain, target or disassembler missing,
-#      or a tool version differs from the pinned one)
+#      a tool version differs from the pinned one, or a compiler override is set)
 #   4  this script was called wrongly (it takes no arguments)
 
 set -euo pipefail
@@ -29,6 +29,24 @@ if [ "$#" -ne 0 ]; then
 fi
 
 cd "$(dirname "$0")/.."
+
+# This pipeline pins the compiler `PATH` resolves and cannot vouch for an image
+# another compiler built: cargo honours the five variables below, and the version
+# checked here and the `llvm-objdump` the static check runs would then belong to
+# a compiler that did not produce this ELF. Refusing before the build also keeps
+# such an artifact out of the private target directory entirely.
+for variable in RUSTC CARGO_BUILD_RUSTC RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER \
+        CARGO_BUILD_RUSTC_WRAPPER; do
+    value="${!variable-}"
+    case "$value" in
+        *[![:space:]]*) ;;
+        # No non-space character: a blank value counts as unset, as in
+        # `scripts/rust_tools.py` and `scripts/m2b_activation_static.py`.
+        *) continue ;;
+    esac
+    echo "m2b-activation-build: $variable is set to '$value': this pipeline pins the compiler PATH resolves and cannot vouch for an image another one built - unset it" >&2
+    exit 3
+done
 
 pinned_rustc='rustc 1.100.1 '
 if ! version=$(rustc --version 2>/dev/null); then

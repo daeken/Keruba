@@ -401,12 +401,19 @@ become provider contracts:
   `llvm-objdump`, and `scripts/smoke.py` derives no LLVM tool at all. Those
   scripts do **not** check that compiler against `rust-toolchain.toml`: the pin
   guard described in this section is `scripts/x86_smoke.py`'s alone, and no
-  other smoke's evidence names a compiler version. They do share the refusal of an unidentified compiler: a
-  set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER`
-  is `wrapper_problem` in that module, the three `scripts/` smokes exit `3` with
-  the variable and its value when it is set, and the target-libdir lookup
-  refuses before it will locate a tool, so none of them can fall back to a
-  compiler that cannot be attributed.
+  other smoke's evidence names a compiler version. They do share the refusal of
+  an unidentified compiler: a set `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or
+  `CARGO_BUILD_RUSTC_WRAPPER` is `wrapper_problem` in that module, the three
+  `scripts/` smokes exit `3` with the variable and its value when it is set, and
+  the target-libdir lookup refuses before it will locate a tool, so none of them
+  can fall back to a compiler that cannot be attributed. That shared rule has
+  its own host tests, `python3 scripts/rust_tools_test.py`: the probe order, the
+  stdout-only version rule, the wrapper refusal before any lookup, and the
+  compiler attribution carried by a failed tool run. The M2b activation audit is
+  the deliberate exception - `scripts/m2b_activation_static.py` and its build
+  script pin the `rustc` on `PATH` and refuse `RUSTC` and the wrappers with exit
+  `3`, because the image they audit is the one that build script compiled; see
+  `kernel/m2b-activation/README.md`.
 * Only a line that actually looks like a version counts. The script reads the
   version from the `<tool> <version> ...` line of the command's **stdout** and
   keeps stderr separate, because rustup announces its own work (`info: syncing

@@ -13,10 +13,18 @@ no disassembler -- and pin what `bind_sections` must accept and reject:
 * a NOBITS section inside the memory range and outside the file bytes is
   accepted, while the same view with a file-backed section there is not.
 
+It also pins the compiler-override refusal: each of the five variables cargo
+honours is refused with its name and value, a blank value counts as unset, and
+`main` reports the refusal as an environment problem before it looks at the
+image path, so a caller-chosen compiler cannot reach the version check or the
+disassembler this audit pins.
+
 Run with `python3 scripts/m2b_activation_static_test.py`; exit 0 means every
 case behaved as reviewed. The build script runs it before the image check.
 """
 
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -92,6 +100,51 @@ class SectionBinding(unittest.TestCase):
         loads = [(5, 0x1000, BASE, 0x1000, 0x1000)]
         sections = [section(".symtab", check.SHT_SYMTAB, 0, 0x2000, 0x18, 0)]
         self.assertEqual(check.bind_sections(loads, sections, 0x3000), {})
+
+
+class CompilerOverride(unittest.TestCase):
+    """The audit pins the compiler `PATH` resolves and refuses an override."""
+
+    VARIABLES = (*check.COMPILER_SELECTOR_VARIABLES,
+                 *check.COMPILER_WRAPPER_VARIABLES)
+
+    def test_nothing_set_is_no_problem(self):
+        self.assertIsNone(check.compiler_override_problem({}))
+
+    def test_each_variable_is_refused(self):
+        for name in self.VARIABLES:
+            with self.subTest(variable=name):
+                problem = check.compiler_override_problem({name: "/opt/other/rustc"})
+                self.assertIn(name, problem)
+                self.assertIn("/opt/other/rustc", problem)
+                self.assertIn("unset", problem)
+                self.assertIn("PATH", problem)
+
+    def test_blank_value_counts_as_unset(self):
+        self.assertIsNone(check.compiler_override_problem(
+            {name: "  \t " for name in self.VARIABLES}))
+
+    def test_main_refuses_before_it_reads_the_image(self):
+        saved = {name: os.environ.get(name) for name in self.VARIABLES}
+        for name in self.VARIABLES:
+            os.environ.pop(name, None)
+        os.environ["RUSTC"] = "/opt/other/rustc"
+        complaint = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(complaint):
+                status = check.main(["m2b_activation_static.py",
+                                     "/nonexistent/image"])
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+        self.assertEqual(status, check.EXIT_ENV)
+        message = complaint.getvalue()
+        self.assertIn("environment problem", message)
+        self.assertIn("`RUSTC` is set to '/opt/other/rustc'", message)
+        self.assertNotIn("no such file", message)
 
 
 if __name__ == "__main__":

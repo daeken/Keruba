@@ -162,7 +162,21 @@ Builds `aarch64-unknown-none-softfloat` with the pinned Rust 1.100.1 into
 `target/m2b-activation-static/` and runs `scripts/m2b_activation_static.py`
 on the linked ELF. It never starts QEMU. Exit codes: `0` every static check
 passed, `1` a build or check failure, `3` unusable environment (wrong toolchain,
-missing target core, missing pinned disassembler), `4` called with arguments.
+missing target core, missing pinned disassembler, or a compiler override set),
+`4` called with arguments.
+
+This pipeline pins the compiler `PATH` resolves and deliberately does not
+follow `RUSTC`. Cargo does honour `RUSTC` and `CARGO_BUILD_RUSTC`, and a
+`RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` can
+pick or wrap the compiler itself, so the audit and the build it examines are
+self-consistent only while all of them are unset: an image built under one of
+them is one whose compiler the version check and the `llvm-objdump` of this
+audit would not name. Both the build script and the static check therefore
+refuse a set variable with exit `3`, before a build and before the audit reads
+any tool, rather than accept a compiler the evidence cannot speak for. The smoke scripts
+share a different rule - `scripts/rust_tools.py`, which does follow `RUSTC` and
+says so - and that rule has its own host tests in
+`scripts/rust_tools_test.py`.
 
 Pinned artifact of the reviewed source: 27,888 bytes,
 sha256 `206b136bb99eed10d1f4132c4f6af19760ab298c29daf267d9c750482cc5b074`.

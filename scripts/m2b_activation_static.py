@@ -34,11 +34,23 @@ post-switch observations, or the effective cache and translation state.
 `docs/m2b-platform.md` is normative; the linker script and the pinned toolchain
 are trusted inputs and this script audits their output.
 
+The compiler is pinned by `PATH`, not chosen. `scripts/m2b_activation_build.sh`
+builds with the `rustc` that `PATH` resolves and this check reports the version
+that compiler gives and runs the `llvm-objdump` installed beside its own target
+libdir; the two are the same compiler by construction only while no override is
+in play. So a set `RUSTC` or `CARGO_BUILD_RUSTC`, or one of the three compiler
+wrapper variables cargo honours, is an environment problem (exit `3`) naming the
+variable and its value - not a pass. The version this check would confirm and
+the disassembler it would run could otherwise belong to a compiler that did not
+build the image. `scripts/rust_tools.py` is the shared choice the smoke scripts
+use, and they do follow `RUSTC` and say so; this audit deliberately does not.
+
 Exit codes
 ----------
   0  every static check passed
   1  a static check failed (wrong bytes, layout, symbol or instruction)
-  3  the environment is unusable (pinned toolchain or disassembler missing)
+  3  the environment is unusable (pinned toolchain or disassembler missing, or
+     a compiler override is set)
   4  usage error (expected one linked ELF path)
 """
 
@@ -195,6 +207,35 @@ class EnvironmentProblem(Exception):
 def require(condition, message):
     if not condition:
         raise CheckFailure(message)
+
+
+# What cargo honours instead of the `rustc` on `PATH`. The first two name an
+# executable; the three wrappers choose or wrap the compiler itself.
+COMPILER_SELECTOR_VARIABLES = ("RUSTC", "CARGO_BUILD_RUSTC")
+COMPILER_WRAPPER_VARIABLES = ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+                              "CARGO_BUILD_RUSTC_WRAPPER")
+
+
+def compiler_override_problem(environ=None):
+    """Why a caller-chosen compiler leaves this audit unusable, or None.
+
+    This check pins the compiler `PATH` resolves: it reads that one's version,
+    asks it for a target libdir, and disassembles with the `llvm-objdump`
+    installed beside that libdir. Cargo instead honours `RUSTC` and
+    `CARGO_BUILD_RUSTC`, and a wrapper can pick or wrap the compiler on its own,
+    so an image built under any of them is an image whose compiler this check
+    cannot name. A non-empty value (after stripping, as in
+    `scripts/rust_tools.py`) is what counts as set, and the sentence names the
+    variable and its value so a caller can say what to unset.
+    """
+    environ = os.environ if environ is None else environ
+    for name in (*COMPILER_SELECTOR_VARIABLES, *COMPILER_WRAPPER_VARIABLES):
+        value = (environ.get(name) or "").strip()
+        if value:
+            return (f"`{name}` is set to {value!r}: this check pins the compiler "
+                    "`PATH` resolves and cannot audit an image another compiler "
+                    "built - unset it and run scripts/m2b_activation_build.sh")
+    return None
 
 
 # --- Minimal ELF64 little-endian reader -------------------------------------
@@ -533,6 +574,9 @@ def main(argv):
         return EXIT_USAGE
     path = argv[1]
     try:
+        override = compiler_override_problem()
+        if override is not None:
+            raise EnvironmentProblem(override)
         if not os.path.isfile(path):
             raise EnvironmentProblem(f"no such file: {path}")
         with open(path, "rb") as handle:
