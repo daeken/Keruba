@@ -51,6 +51,26 @@ const EXTENTS_MAGIC: u16 = 0xF30A;
 const EXTENT_MAX_INIT_LEN: u16 = 32_768;
 
 const EXTENTS_FL: u32 = 0x0008_0000;
+/// `EXT4_INDEX_FL`: the inode carries a hash-tree index. Directory blocks here
+/// are read only as linear `rec_len` chains, so an inode that sets it is
+/// refused rather than scanned as if it were linear.
+const INDEX_FL: u32 = 0x0000_1000;
+/// Inode flags this profile tolerates on the inodes it interprets: `EXTENTS` is
+/// required, and the rest are advisory (`SYNC`, `IMMUTABLE`, `APPEND`, `NODUMP`,
+/// `NOATIME`, `DIRSYNC`, `TOPDIR`). Every other bit can change how the inode's
+/// data is represented (`INDEX`, `INLINE_DATA`, `ENCRYPT`, `HUGE_FILE`,
+/// `VERITY`, `CASEFOLD`, ...) even when the matching superblock feature is
+/// already outside the profile, so it is refused.
+const INODE_FLAGS_ALLOWED: u32 = EXTENTS_FL
+    | 0x0000_0008 // SYNC
+    | 0x0000_0010 // IMMUTABLE
+    | 0x0000_0020 // APPEND
+    | 0x0000_0040 // NODUMP
+    | 0x0000_0080 // NOATIME
+    | 0x0001_0000 // DIRSYNC
+    | 0x0002_0000; // TOPDIR
+// `INDEX` must never be tolerated: the profile scans linear records only.
+const _: () = assert!(INDEX_FL & INODE_FLAGS_ALLOWED == 0);
 const S_IFMT: u16 = 0xF000;
 const S_IFDIR: u16 = 0x4000;
 const S_IFREG: u16 = 0x8000;
@@ -82,6 +102,11 @@ pub enum Error {
     UnsupportedBlockSize,
     /// `s_inode_size` is below 128, not a multiple of 4, or larger than a block.
     UnsupportedInodeSize,
+    /// An interpreted inode sets an inode flag outside the small tolerated set:
+    /// a representation-changing bit such as `INLINE_DATA`, `ENCRYPT`,
+    /// `HUGE_FILE` or `VERITY`, or the `INDEX` bit that would make a directory
+    /// a hash tree this profile does not read.
+    UnsupportedInodeFlags,
     /// Superblock geometry is self-contradictory or names metadata that cannot
     /// be laid out inside `s_blocks_count`.
     BadGeometry,
@@ -131,6 +156,7 @@ impl core::fmt::Display for Error {
             Error::UnsupportedFeature => "feature bit outside the closed profile",
             Error::UnsupportedBlockSize => "unsupported block or cluster size",
             Error::UnsupportedInodeSize => "unsupported inode size",
+            Error::UnsupportedInodeFlags => "inode flag outside the closed profile",
             Error::BadGeometry => "inconsistent superblock or group descriptor geometry",
             Error::NotClean => "filesystem not marked cleanly unmounted",
             Error::BadRoot => "root inode is not an extent-mapped directory",
@@ -390,6 +416,9 @@ impl<'a> Fs<'a> {
         if root.mode & S_IFMT != S_IFDIR || root.flags & EXTENTS_FL == 0 || root.size_high != 0 {
             return Err(Error::BadRoot);
         }
+        if root.flags & !INODE_FLAGS_ALLOWED != 0 {
+            return Err(Error::UnsupportedInodeFlags);
+        }
         let block_size = self.block_size as u64;
         let dir_size = root.size_lo as u64;
         if dir_size == 0 || !dir_size.is_multiple_of(block_size) || dir_size > MAX_DIR_BYTES {
@@ -446,6 +475,9 @@ impl<'a> Fs<'a> {
         let inode = self.read_inode(inode_no)?;
         if inode.mode & S_IFMT != S_IFREG {
             return Err(Error::NotRegular);
+        }
+        if inode.flags & !INODE_FLAGS_ALLOWED != 0 {
+            return Err(Error::UnsupportedInodeFlags);
         }
         if inode.links_count == 0 || inode.size_high != 0 {
             return Err(Error::BadInode);

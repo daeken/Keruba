@@ -50,7 +50,8 @@ else is refused with a specific error rather than interpreted.
 | Inode size | at least 128, multiple of 4, at most one block |
 | Root inode | inode 2, directory mode, `EXTENTS_FL`, `i_size_high = 0` |
 | Root directory | size > 0, whole blocks, at most 1 MiB |
-| Directory form | every block is a linear `rec_len` chain; `EXT4_INDEX_FL` is not interpreted, so an indexed directory is accepted only if its blocks parse as chains |
+| Directory form | every block is a linear `rec_len` chain; an inode that sets `EXT4_INDEX_FL` is refused instead of being scanned linearly |
+| Interpreted inode flags | `EXTENTS` required; only advisory bits tolerated (`SYNC`, `IMMUTABLE`, `APPEND`, `NODUMP`, `NOATIME`, `DIRSYNC`, `TOPDIR`); any other flag is `UnsupportedInodeFlags` |
 | Root extent tree | depth 0 or 1, at most 4 inline index entries, one leaf level; every index key equals the first logical block of its leaf |
 | File extent tree | same shape, at most 16 leaf extents in total |
 | Extent map | initialized extents only, ordered, gap-free, `[0, blocks)` exactly |
@@ -65,15 +66,19 @@ Why these flags, and not others:
   treats an out-of-range type as damage.
 - `EXTENTS` is required for the root directory and the target; the legacy
   indirect-block map is not implemented and is refused by name.
-- `DIR_INDEX` is tolerated only because mkfs enables it by default; the reader
-  never interprets a hash tree. If a directory is indexed, its root block and
-  every leaf block are still a linear `rec_len` chain in `debugfs`-produced
-  images (a hash-tree root's hash area lives in the slack of `..`, and an
-  index-node block is one inode-0 entry covering the block), so the scan is
-  unchanged. That is a reasoned expectation about the on-disk form, not
-  something a real indexed image exercises in this slice: both pinned images
-  have the flag clear. A directory whose blocks are not a linear chain is
-  refused as `BadDirectory`; this crate never follows a hash.
+- `DIR_INDEX` is tolerated as a filesystem capability only because mkfs enables
+  it by default; the reader never interprets a hash tree. An inode that
+  actually sets `EXT4_INDEX_FL` is refused as `UnsupportedInodeFlags`, so only
+  initial, purely linear directories are read. Both pinned images are linear
+  with the inode flag clear; the multi-block witness image is a linear
+  directory with a depth-1 extent tree, not a hash tree. A block that is not a
+  linear `rec_len` chain is refused as `BadDirectory`.
+- The interpreted inodes (root and target) are held to a small inode-flag
+  allowlist: `EXTENTS` plus the advisory bits. Every representation-changing
+  bit is refused even though the matching superblock feature is already
+  outside the profile, so `INLINE_DATA`, `ENCRYPT`, `HUGE_FILE`, `VERITY`,
+  `CASEFOLD`, `EA_INODE`, `INDEX` and anything unknown cannot slip in through
+  a stray inode flag.
 - `EXT_ATTR`, the read-only flags and `EXTRA_ISIZE` change no byte this reader
   interprets. `LARGE_FILE` only matters if `i_size_high` is nonzero, which is
   refused; `DIR_NLINK` only lifts the subdirectory link count. `SPARSE_SUPER`
@@ -124,6 +129,7 @@ Twenty closed variants, all before any output byte is written:
 | `UnsupportedFeature` | feature bit outside the closed profile | any feature bit outside the table above, missing `FILETYPE`/`EXTENTS`, or nonzero `s_desc_size` |
 | `UnsupportedBlockSize` | unsupported block or cluster size | `s_log_block_size > 2` or cluster size != block size |
 | `UnsupportedInodeSize` | unsupported inode size | inode size below 128, not multiple of 4, or above a block |
+| `UnsupportedInodeFlags` | inode flag outside the closed profile | an interpreted inode sets any bit besides `EXTENTS` and the advisory set: `INDEX`, `INLINE_DATA`, `ENCRYPT`, `HUGE_FILE`, `VERITY`, `CASEFOLD`, unknown |
 | `BadGeometry` | inconsistent superblock or group descriptor geometry | zero/contradictory counts, wrong `s_first_data_block`, block group too large, group index past the declared group count, inode table outside the block count |
 | `NotClean` | filesystem not marked cleanly unmounted | `VALID_FS` clear or `ERROR_FS` set |
 | `BadRoot` | root inode is not an extent-mapped directory | inode 2 wrong mode, no `EXTENTS_FL`, or nonzero `i_size_high` |
@@ -229,7 +235,7 @@ witness: htree ok: hello + item-00/40/79 read from a 5120 byte, depth 1 extent t
 
 ## Grounded versus synthetic
 
-The host suite (`tests/ext4_read.rs`, 69 tests) builds every image in memory,
+The host suite (`tests/ext4_read.rs`, 72 tests) builds every image in memory,
 byte by byte, from the public on-disk layout. Its synthetic geometry (160
 blocks, 32 inodes, inode table at block 3, different inode numbers) is unlike the
 witness images, so a pass cannot be an accident of one layout. It needs no
@@ -290,7 +296,7 @@ was copied from e2fsprogs, the Linux kernel or any other GPL implementation; the
 witness uses those tools as external generators and checkers only. This crate is
 MIT like the rest of Keruba.
 
-What is claimed: a closed, specified read operation over a narrow profile, 69
+What is claimed: a closed, specified read operation over a narrow profile, 72
 host tests, two pinned real images admitted by length and digest with literal
 content checks, and refusal self-tests around custody.
 

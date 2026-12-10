@@ -25,6 +25,7 @@ const TWO_BLOCK: u32 = 10;
 const SUB_DIR_BLOCK: u32 = 12;
 const EXTENTS_FL: u32 = 0x0008_0000;
 const HELLO_BYTES: &[u8] = b"hello keruba";
+const INDEX_FL: u32 = 0x0000_1000;
 
 fn two_byte(index: usize) -> u8 {
     (index.wrapping_mul(7).wrapping_add(3) & 0xff) as u8
@@ -400,6 +401,42 @@ fn name_matching_is_exact_bytes() {
 }
 
 // ------------------------------------------------------------------ file types
+
+#[test]
+fn indexed_directory_inode_is_refused() {
+    // The superblock may advertise DIR_INDEX (mkfs sets it by default), but an
+    // inode that actually carries a hash-tree index is outside this profile.
+    let mut img = Img::standard();
+    img.u32(img.inode_offset(2) + 0x20, EXTENTS_FL | INDEX_FL);
+    expect_error(img.image(), b"hello", Error::UnsupportedInodeFlags);
+}
+
+#[test]
+fn representation_changing_inode_flags_are_refused() {
+    // Each of these changes how the inode's data must be decoded, even though
+    // the corresponding superblock feature is already outside the profile.
+    for flag in [
+        0x0000_0800u32, // ENCRYPT
+        0x0010_0000,    // VERITY
+        0x0004_0000,    // HUGE_FILE (changes i_blocks units)
+        0x1000_0000,    // INLINE_DATA
+        0x4000_0000,    // CASEFOLD
+    ] {
+        let mut img = Img::standard();
+        img.u32(img.inode_offset(12) + 0x20, EXTENTS_FL | flag);
+        expect_error(img.image(), b"hello", Error::UnsupportedInodeFlags);
+    }
+}
+
+#[test]
+fn advisory_inode_flags_are_tolerated() {
+    let mut img = Img::standard();
+    img.u32(
+        img.inode_offset(12) + 0x20,
+        EXTENTS_FL | 0x08 | 0x10 | 0x20 | 0x40 | 0x80 | 0x1_0000 | 0x2_0000,
+    );
+    assert_eq!(read(img.image(), b"hello").unwrap(), HELLO_BYTES);
+}
 
 #[test]
 fn fast_symlink_is_refused() {
