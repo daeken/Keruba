@@ -2,7 +2,8 @@
 
 This document is the normative contract for the first Keruba slice that runs
 instructions at EL0: a separate opt-in image with fixed 4 KiB EL1 translation
-tables, one pinned EL0 program, and one authenticated trap back to EL1. It is
+tables, one pinned EL0 program (and a one-word off-site variant of it), and one
+authenticated trap back to EL1. It is
 the text `scripts/m3_el0_smoke.py` checks and the scope the verification
 inventory records as `M3-EL0-PROBE`.
 
@@ -16,10 +17,12 @@ The probe does exactly this, on the pinned QEMU machine only:
    is not a presence bit: `0b1111` means the granule is *not* supported, so the
    check requires it to be zero rather than non-zero.
 2. Builds five fixed page tables in `.bss` and verifies every store by reading
-   it back: an identity map of the image and the rest of guest RAM, one 2 MiB
-   Device block for the PL011 at `0x0900_0000`, and one 2 MiB user region whose
-   three pages are the EL0 code page, the EL0 read-only page and the EL0 stack
-   page.
+   it back: an identity map of the image's own pages plus 2 MiB blocks covering
+   `0x4020_0000..0x4800_0000`, one 2 MiB Device block for the PL011 at
+   `0x0900_0000`, and one 2 MiB user region whose three pages are the EL0 code
+   page, the EL0 read-only page and the EL0 stack page. The rest of the image's
+   own 2 MiB block (`0x4000_0000..0x4008_0000` and `0x400a_4000..0x4020_0000`)
+   is unmapped.
 3. Installs the vector table, checks all sixteen exported slot labels against
    their architectural offsets, writes `VBAR_EL1`, and reads it back.
 4. Enables the translation regime in hand-written assembly with the ordered
@@ -30,16 +33,19 @@ The probe does exactly this, on the pinned QEMU machine only:
    live and points at the linked bytes) and enters EL0 at the compiled entry with
    `SP_EL0 = 0x2000_3000` and `SPSR_EL1 = 0x3c0`. In the two admitted builds it
    resumes at EL1 only after the trap handler has authenticated the compiled
-   event exactly; in the rejection build it must not resume at all.
+   event exactly; the `reject` build (`svc #1`) and the `wrong-site` build
+   (`svc #0` one word before the compiled site, so the ESR matches and the ELR
+   does not) must not resume at all.
 6. Prints the exact observation and powers the machine off through PSCI.
 
-Three builds are accepted, each with its own pinned outcome:
+Four builds are accepted, each with its own pinned outcome:
 
 | Scenario | Features | EL0 entry | Event |
 | --- | --- | --- | --- |
 | `positive` | `image` | `0x2000_0000` | EL0 reads the read-only word and executes `svc #0` at `0x2000_0020` |
 | `refused-write` | `image,refused-write-probe` | `0x2000_0040` | EL0's control store to its own stack page succeeds, then its store to the read-only page gets a permission fault |
 | `reject` | `image,reject-probe` | `0x2000_0080` | EL0 executes `svc #1`, which the handler refuses; the route fail-stops at the banner |
+| `wrong-site` | `image,wrong-site-probe` | `0x2000_0000` | the same program with `svc #0` at `0x2000_001c`: the ESR matches but the ELR is one word off the compiled site, so the handler refuses it and the route fail-stops at the banner |
 
 It does **not** claim, and must not be read as claiming:
 
@@ -59,9 +65,10 @@ It does **not** claim, and must not be read as claiming:
   than the pinned one;
 - that the kernel half of the address space stays private from EL0 beyond the
   descriptor permissions written here (`PXN`/`UXN`, `AP`, `WXN`);
-- that any unadmitted exception other than the one near-miss `svc #1` is
-  contained: the `reject` build shows that this mismatch takes the fail-stop
-  path instead of resuming, and nothing more.
+- that any unadmitted exception other than the two covered mismatches is
+  contained: the `reject` build (`svc #1`) and the `wrong-site` build (`svc #0`
+  off its compiled site) show that those mismatches take the fail-stop path
+  instead of resuming, and nothing more.
 
 ## 2. Pinned profile
 
@@ -80,10 +87,14 @@ It does **not** claim, and must not be read as claiming:
 The image is a separate crate with its own linker script, in the style of
 `kernel/m2b-activation`: its ELF layout and private entry have nothing in common
 with the M1 kernel's. A default `cargo build --workspace` compiles nothing from
-this package; the smoke selects the features explicitly. The probe does not
-enable the M2 `entry-probe` feature: that feature's vector table deliberately
-has no resumable lower-EL route. It reuses only the reviewed M1 bootstrap layer
-(startup assembly, `Uart`, panic banner, PSCI power-off).
+this package; the smoke selects the features explicitly. The image is
+release-only: its fixed addresses and segment budgets are sized for release code,
+so the workspace check leaves the crate out of unoptimised builds through the
+crate's `[package.metadata.keruba] release-only` declaration, and a direct
+unoptimised build is refused by `build.rs` before the link with an explicit
+message. The probe does not enable the M2 `entry-probe` feature: that feature's
+vector table deliberately has no resumable lower-EL route. It reuses only the reviewed M1
+bootstrap layer (startup assembly, `Uart`, panic banner, PSCI power-off).
 
 ### ELF layout
 
@@ -125,7 +136,7 @@ salvage an unknown boot state.
 | Register | Value | Meaning |
 | --- | --- | --- |
 | `MAIR_EL1` | `0x00ff` | attr0 `0xff` Normal inner+outer WB RA/WA; attr1 `0x00` Device-nGnRnE |
-| `TCR_EL1` | `0xb590_3519` | T0SZ=25 (39-bit VA), TG0=4 KiB, IRGN0/ORGN0 `0b01` (write-back, read-allocate, no write-allocate), SH0 inner, T1SZ=16, EPD1=1 (TTBR1 disabled), IPS=32-bit |
+| `TCR_EL1` | `0xb590_3519` | T0SZ=25 (39-bit VA), TG0=4 KiB, IRGN0/ORGN0 `0b01` (write-back, read-allocate, write-allocate; `0b11` is the no-write-allocate encoding), SH0 inner, T1SZ=16, EPD1=1 (TTBR1 disabled), IPS=32-bit |
 | `TTBR0_EL1` | `L1` physical address | page aligned, checked |
 | `TTBR1_EL1` | `0` | unused because `EPD1=1` |
 | `SCTLR_EL1` | set `M|C|I|WXN`, clear `A|SA|SA0|EE|E0E` | little-endian, W^X at EL1/EL0 for writable pages |
@@ -142,7 +153,10 @@ single `MSR` of the ORR result, and the two `TLBI VMALLE1` barriers.
 Five `#[repr(C, align(4096))]` BSS statics: `L1`, `L2_LOW`, `L2_RAM`, `L3_USER`,
 `L3_IMAGE`, plus one 4 KiB `USER_STACK` page. The image checks that no two
 tables share a page, every entry reads back after each store, and every
-physical address is 4 KiB aligned and below 2^32 (the 32-bit IPS).
+physical address is 4 KiB aligned and below 2^32 (the 32-bit IPS). `USER_STACK`
+is a `repr(C, align(4096))` static of exactly one page, so no other static can
+share it: it is the same physical page EL1 maps at `0x2000_2000` and EL0 uses
+as its stack, initially from `SP_EL0 = 0x2000_3000` down.
 
 | Level | Index | Entry |
 | --- | --- | --- |
@@ -170,9 +184,11 @@ Descriptor encodings are pinned by compile-time assertions in `image.rs`:
     user RO       0x0060_0000_0000_0fc3   Normal, EL0 RO, PXN+UXN, nG
     user RW       0x0060_0000_0000_0f43   Normal, EL0 RW, PXN+UXN, nG
 
-Everything not listed is an invalid entry. Only the PL011 and RAM are mapped:
-the GIC, the RTC and the rest of the `virt` MMIO space have no translation, so
-touching them faults. The user mappings are at `0x2000_0000` (code),
+Everything not listed is an invalid entry. Only the PL011 and the listed RAM
+pages/blocks are mapped: the GIC, the RTC and the rest of the `virt` MMIO space
+have no translation, and neither does RAM below the image, the tail of the
+image's own 2 MiB block, or RAM at `0x4800_0000` and above, so touching any of
+them faults. The user mappings are at `0x2000_0000` (code),
 `0x2000_1000` (read-only data) and `0x2000_2000..0x2000_3000` (stack, initial
 `SP_EL0 = 0x2000_3000`); the code and read-only pages are marked not-global so a
 future regime change cannot keep a stale user translation.
@@ -194,9 +210,10 @@ probe claims.
 ## 5. EL0 program
 
 The bytes are written as exact `.word` instructions in
-`kernel/m3-el0-probe/src/el0_user.s`; the smoke compares the whole code page
-and read-only page against the same words, so the linked artifact and the
-reviewed listing cannot drift.
+`kernel/m3-el0-probe/src/el0_user.s` (positive, refused-write and reject) and
+`kernel/m3-el0-probe/src/el0_wrong_site.s`, whose only difference is the `0x1c`
+word; the smoke compares the whole code page and read-only page against the
+same words, so the linked artifact and the reviewed listing cannot drift.
 
 Positive entry at code offset `0x00`:
 
@@ -235,16 +252,27 @@ Rejection entry at code offset `0x80` (the `reject` build enters here):
     0x80  d4000021  svc  #1                   // __m3_el0_reject, refused by the handler
     0x84  14000000  b    .                   // never reached
 
+Wrong-site payload (the `wrong-site` build enters at `0x00`): the positive
+program with the `nop` at offset `0x1c` replaced by `svc #0`, so the code page
+carries the SVC word at both `0x1c` and `0x20`. The trap at `0x1c` reports the
+same `ESR_EL1 = 0x5600_0000`, `SPSR_EL1 = 0x3c0`, `SP_EL0 = 0x2000_3000`,
+`x0 = 0x4b45_5255` and `x1` as the positive event, but `ELR_EL1 = 0x2000_0020`
+instead of `0x2000_0024`. Only the admission's ELR comparison separates it from
+the admitted event, so this build must not resume.
+
 The code page (offsets `0x88..0x1000`) and the read-only page (after the one
 `0x4b45_5255` word) are zero. In the positive build EL0 only loads and traps;
-in the refused-write build it writes once by design to its own stack page and
-once to the read-only page; the rejection program's `svc #1` is the near-miss
-the handler must refuse. The pinned labels are `__m3_el0_code` (`0x4008_8000` /
-VA `0x2000_0000`), `__m3_el0_svc_site` (+`0x20`), `__m3_el0_refused` (+`0x40`),
+in the wrong-site build it loads and traps at `0x1c` before reaching the
+compiled site; in the refused-write build it writes once by design to its own
+stack page and once to the read-only page; the rejection program's `svc #1` is
+the near-miss the handler must refuse. The pinned labels are `__m3_el0_code`
+(`0x4008_8000` / VA `0x2000_0000`), `__m3_el0_svc_site` (+`0x20`),
+`__m3_el0_refused` (+`0x40`),
 `__m3_el0_store_site` (+`0x58`), `__m3_el0_reject` (+`0x80`) and
 `__m3_el0_rodata` (`0x4008_9000` / VA `0x2000_1000`). Every build reads the SVC,
 store and rejection site words through the user mapping before entry and
-requires the compiled encodings.
+requires the compiled encodings; the wrong-site build additionally requires the
+SVC word at `+0x1c` and the unmodified site at `+0x20`.
 
 ## 6. Transition, trap admission and return
 
@@ -316,8 +344,22 @@ route takes its rejected branch: `x0 = 0x400` (the rejection sentinel) into
 `ESR_EL1 = 0x5600_0001` and `ELR_EL1 = 0x2000_0084` and powers off. A handler
 that admitted the near-miss, or a route that resumed anyway, would print a
 `returned to el1` or `probe complete` line, which the runner rejects. This is
-the only evidence that the rejection path is taken, and it covers exactly one
-mismatch.
+the evidence that the rejection path is taken for an ESR mismatch.
+
+In the `wrong-site` scenario nothing returns either, but the mismatch is the
+ELR rather than the ESR. The build compiles the positive expectation and enters
+at `0x2000_0000`; the `svc #0` at `0x2000_001c` reports `ESR_EL1 = 0x5600_0000`,
+which matches, and `ELR_EL1 = 0x2000_0020`, one word before the compiled
+`0x2000_0024`. Every other admission field matches, so the ESR comparison
+passes and the ELR comparison fails (the source compares the ESR first and the
+ELR second; the release comparison chain happens to end on the ESR). The
+handler returns 0, and the route takes the rejected branch: the banner prints
+`kind=1024 esr=0x56000000 elr=0x20000020 spsr=0x3c0`. A handler that
+authenticated the ESR without the ELR would resume and print a `returned to
+el1` line instead, which the runner rejects. Together with `reject`, this
+covers two of the ways the compiled event can be near-missed (the ESR and the
+ELR). `SPSR_EL1`, `SP_EL0`, `FAR_EL1` where it is not masked out, and the saved
+`x0`/`x1` are admission fields too; no build exercises a mismatch in those.
 
 Note the architectural detail this probe pins: an SVC's `ELR_EL1` is already
 the following instruction (no `+4` fixup), while an abort's is the faulting
@@ -334,18 +376,24 @@ in the image (the smoke disassembles it and rejects any exclusive-monitor
 instruction). A wrong `refused-write` expectation therefore ends in a
 non-expected panic, never a hang: in the `positive` and `refused-write`
 scenarios the runner treats the banner as a forbidden line, so both a hang and
-a wrong event fail. The `reject` scenario inverts that: it requires exactly one
-banner line with the pinned syndrome, and any `returned to el1` or
-`probe complete` line is forbidden, so an admitted near-miss fails too.
+a wrong event fail. The `reject` and `wrong-site` scenarios invert that: each
+requires its pinned banner line with that syndrome and forbids any `returned to
+el1` or `probe complete` line, so an admitted near-miss fails too. The runner
+checks the expected lines for presence and order; it does not count how many
+times an expected line appears, so a repeated banner would not by itself fail
+the run. The banner reports the exception kind, `ESR_EL1`, `ELR_EL1` and `SPSR_EL1`;
+`FAR_EL1` is not restated on this path (the handler records it only as part of
+an accepted trap).
 
 ## 8. Test contract
 
 `scripts/m3_el0_smoke.py` (Python standard library only) is the acceptance test
 for this image:
 
-    python3 scripts/m3_el0_smoke.py                 # build + boot all three scenarios
+    python3 scripts/m3_el0_smoke.py                 # build + boot all four scenarios
     python3 scripts/m3_el0_smoke.py --run           # interactive positive image
     python3 scripts/m3_el0_smoke.py --scenario reject --no-build
+    python3 scripts/m3_el0_smoke.py --scenario wrong-site --no-build
     python3 scripts/m3_el0_smoke.py --scenario refused-write --no-build
     python3 scripts/m3_el0_smoke.py --qemu /path/to/qemu-system-aarch64
 
@@ -372,7 +420,8 @@ Before boot, the image must pass all of these:
   size only has to fit; the other two have equal file and memory sizes;
 - the common marker `M3 EL0: probe complete` and its own mode marker
   (`M3 EL0 positive probe` / `M3 EL0 refused-write probe` / `M3 EL0 reject
-  probe`), and neither of the other modes' markers nor M1's
+  probe` / `M3 EL0 wrong-site probe`), and neither of the other modes' markers
+  nor M1's
   `M1 panic-path probe` nor M2's `M2 entry: probe complete`;
 - `llvm-nm`: `__m3_vectors = 0x4008_1000` and all sixteen slot labels at their
   offsets; `__m3_el0_code = 0x4008_8000`, `__m3_el0_svc_site = +0x20`,
@@ -382,9 +431,10 @@ Before boot, the image must pass all of these:
   `__image_end = __stack_top = 0x400a_4000`; exactly one
   `__m3_el0_resume` inside the text segment; and the handler/fail-stop symbols;
 - the EL0 code page and read-only page bytes through the PT_LOAD mapping equal
-  the reviewed words above (every other word zero);
-- `llvm-objdump`: no exclusive-monitor instruction anywhere; the exact
-  `__m3_enable_mmu` token sequence (two `MRS`/one `MSR` of `SCTLR_EL1` and
+  the reviewed words above (every other word zero), with the `wrong-site` build
+  replacing the `0x1c` word by `svc #0`;
+- `llvm-objdump`: no exclusive-monitor or LSE atomic instruction anywhere;
+  the exact `__m3_enable_mmu` token sequence (two `MRS`/one `MSR` of `SCTLR_EL1` and
   exactly two `TLBI VMALLE1`), followed by the exact `BIC`/`ORR` operands
   after the second `SCTLR_EL1` read — `mov x4, #0x1a`, `movk x4, #0x600,
   lsl #16`, `bic x3, x3, x4`, `mov x5, #0x1005`, `movk x5, #0x8, lsl #16`,
@@ -395,7 +445,7 @@ Before boot, the image must pass all of these:
 
 Runtime, the serial log must contain the scenario's expected lines in order.
 Every other `M3 EL0:` line is forbidden, and so is the panic banner unless it
-is one of the expected lines (only `reject` expects it):
+is one of the expected lines (only `reject` and `wrong-site` expect it):
 
 `positive`:
 
@@ -419,6 +469,11 @@ is one of the expected lines (only `reject` expects it):
 
     M3 EL0: entering el0, pc=0x20000080 sp=0x20003000 spsr=0x3c0
     ¡AY KERUBA! kernel panic: M3 EL0: unexpected exception kind=1024 esr=0x56000001 elr=0x20000084 spsr=0x3c0
+
+`wrong-site` (same first three lines, then):
+
+    M3 EL0: entering el0, pc=0x20000000 sp=0x20003000 spsr=0x3c0
+    ¡AY KERUBA! kernel panic: M3 EL0: unexpected exception kind=1024 esr=0x56000000 elr=0x20000020 spsr=0x3c0
 
 The banner's following `  at <file>:<line>:<col>` line is not matched (the
 source line moves with edits); the message and syndrome are.

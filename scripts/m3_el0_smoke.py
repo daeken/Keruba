@@ -12,10 +12,13 @@ virtual addresses), executes one pinned EL0 program that reads the read-only
 page and traps on `svc #0` from the compiled site, and (in the refused-write
 scenario) reports the EL0 store to the read-only page as a permission fault
 instead of hanging or resuming, after a control store to the program's own
-stack page succeeded and was read back. In the rejection scenario the same image enters
-an EL0 program that issues `svc #1`: the immediate is part of the admitted
-event, so the handler must refuse the near-miss and the route must fail-stop at
-the panic banner rather than resume. It does not prove anything about scheduling,
+stack page succeeded and was read back. In the rejection scenario the same
+image enters an EL0 program that issues `svc #1`: the immediate is part of the
+admitted event, so the handler must refuse the near-miss and the route must
+fail-stop at the panic banner rather than resume. In the wrong-site scenario
+the same program traps one word early, so its syndrome matches the admitted
+one and only the return address differs; the handler must reject it on that
+comparison alone. It does not prove anything about scheduling,
 multiple processes, memory ownership, Linux ABI compatibility, silicon, or
 verification; `docs/m3-el0-probe.md` is the normative text.
 
@@ -104,6 +107,7 @@ COMMON_MARKER = b"M3 EL0: probe complete"
 POSITIVE_MARKER = b"M3 EL0 positive probe"
 REFUSED_MARKER = b"M3 EL0 refused-write probe"
 REJECT_MARKER = b"M3 EL0 reject probe"
+WRONG_SITE_MARKER = b"M3 EL0 wrong-site probe"
 # Another milestone's image must never serve as evidence here.
 M1_PANIC_MARKER = b"M1 panic-path probe"
 M2_ENTRY_MARKER = b"M2 entry: probe complete"
@@ -130,6 +134,9 @@ EL0_CODE_WORDS = {
     0x80: 0xD400_0021,                     # svc #1 (the rejection entry)
     0x84: 0x1400_0000,                     # b . (must not run)
 }
+# The `wrong-site` payload is the same page with the `nop` at 0x1c replaced by a
+# second `svc #0`, so the trap is one word before the compiled site.
+WRONG_SITE_CODE_WORDS = {**EL0_CODE_WORDS, 0x1C: 0xD400_0001}
 EL0_RODATA_WORD = 0x4B45_5255            # "KERU"
 
 # Hand-written assembly sequences, checked in the disassembly. `nop` padding is
@@ -160,9 +167,20 @@ MMU_MASK_SEQUENCE = (
 
 # Atomic RMW lowers to an exclusive-monitor retry loop on AArch64; the handler
 # deliberately uses load/check/store publication instead.
+# Both forms count: the exclusive-monitor loads/stores and the LSE atomics
+# (which are single instructions that modify memory and so are also RMW).
+# Mnemonics are matched whole, so `ldr`/`str` are not caught by the prefixes.
+_LSE_BASE = ("cas", "swp", "ldadd", "ldclr", "ldeor", "ldset", "ldsmax",
+             "ldsmin", "ldumax", "ldumin", "stadd", "stclr", "steor",
+             "stset", "stsmax", "stsmin", "stumax", "stumin")
+# LSE mnemonics are base + optional P (CAS/CASP pairs) + optional ordering
+# (A/L/AL) + optional size (B/H), e.g. `caspal`, `ldaddalb`, `swpl`.
+_LSE_SUFFIX = r"p?(?:a|al|l)?[bh]?"
 EXCLUSIVE_RE = re.compile(
-    r"\b(?:ldaxr|ldaxrb|ldaxrh|stlxr|stlxrb|stlxrh|ldxr|ldxrb|ldxrh|"
-    r"stxr|stxrb|stxrh|ldxp|ldaxp|stxp|stlxp)\b")
+    r"\b(?:"
+    r"ldaxr[hb]?|stlxr[hb]?|ldxr[hb]?|stxr[hb]?|ldaxp|ldxp|stlxp|stxp"
+    r"|" + "|".join(f"{base}{_LSE_SUFFIX}" for base in _LSE_BASE) +
+    r")\b")
 INSN_RE = re.compile(r"^([0-9a-f]+):\s+[0-9a-f]{8}\s+(\S+)(.*)$")
 LABEL_RE = re.compile(r"^([0-9a-f]+) <(\S+)>:$")
 
@@ -201,6 +219,15 @@ REJECT_LINES = PRELUDE_POSITIVE[:3] + (
     "\u00a1AY KERUBA! kernel panic: M3 EL0: unexpected exception kind=1024 "
     "esr=0x56000001 elr=0x20000084 spsr=0x3c0",
 )
+# The wrong-site build enters the same payload at 0x00 and traps at 0x1c. Its
+# syndrome is the positive build's (EC 0x15, IL, imm 0), so only the return
+# address differs: ELR_EL1 is the compiled site 0x2000_0020, not site + 4. The
+# handler must reject on that comparison alone and the route must fail-stop.
+WRONG_SITE_LINES = PRELUDE_POSITIVE[:3] + (
+    "M3 EL0: entering el0, pc=0x20000000 sp=0x20003000 spsr=0x3c0",
+    "\u00a1AY KERUBA! kernel panic: M3 EL0: unexpected exception kind=1024 "
+    "esr=0x56000000 elr=0x20000020 spsr=0x3c0",
+)
 
 # Lines that must never appear: any M3 EL0 line the scenario does not expect,
 # and the panic banner unless the scenario requires that exact line (only the
@@ -225,11 +252,13 @@ class Parser(argparse.ArgumentParser):
 class Scenario:
     """One build configuration, its own target directory and exact lines."""
 
-    def __init__(self, name, features, expected, marker):
+    def __init__(self, name, features, expected, marker, code_words=None):
         self.name = name
         self.features = tuple(features)
         self.expected = tuple(expected)
         self.marker = marker
+        # Every build but `wrong-site` links the same code page.
+        self.code_words = EL0_CODE_WORDS if code_words is None else code_words
 
     def target_dir(self):
         # Per-scenario Cargo target directory. Never the M1 default `target/`.
@@ -244,6 +273,8 @@ SCENARIOS = (
     Scenario("refused-write", ("image", "refused-write-probe"),
              REFUSED_LINES, REFUSED_MARKER),
     Scenario("reject", ("image", "reject-probe"), REJECT_LINES, REJECT_MARKER),
+    Scenario("wrong-site", ("image", "wrong-site-probe"), WRONG_SITE_LINES,
+             WRONG_SITE_MARKER, code_words=WRONG_SITE_CODE_WORDS),
 )
 
 
@@ -435,6 +466,11 @@ def check_image(path, scenario):
         (EL0_CODE, RO_END - EL0_CODE, RO_END - EL0_CODE),
         (RO_END, None, IMAGE_END - RO_END),
     ]
+    # The per-vaddr checks below cannot see a second entry for a pinned vaddr,
+    # so the entry count is part of the contract too.
+    if len(loads) != len(expected_segments):
+        errors.append(f"{path}: has {len(loads)} PT_LOAD entries, expected "
+                      f"{len(expected_segments)}")
     by_vaddr = {vaddr: (filesz, memsz) for vaddr, filesz, memsz, _off in loads}
     for vaddr, filesz, memsz in expected_segments:
         found = by_vaddr.get(vaddr)
@@ -496,7 +532,7 @@ def check_image(path, scenario):
         errors.append(f"{path}: the EL0 code page is not file-backed")
     else:
         for offset in range(0, 0x1000, 4):
-            expected = EL0_CODE_WORDS.get(offset, 0)
+            expected = scenario.code_words.get(offset, 0)
             actual = struct.unpack_from("<I", code, offset)[0]
             if actual != expected:
                 errors.append(f"{path}: EL0 code word at +{offset:#x} is "

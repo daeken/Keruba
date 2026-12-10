@@ -72,8 +72,10 @@ These are QEMU tests, not a proof of the exception or IRQ code.
 Run `python3 scripts/m3_el0_smoke.py` for the first EL0 slice: an opt-in image
 with fixed 4 KiB EL1 tables runs one pinned user program that reads a read-only
 page and traps on `svc #0`, a build whose store to the read-only page is
-reported as a permission fault, and a build whose `svc #1` the trap handler
-refuses, ending at the panic banner instead of resuming. See the
+reported as a permission fault, a build whose `svc #1` the trap handler
+refuses, and a build whose `svc #0` sits one word before the compiled site so
+the syndrome matches but the return address does not; the last two end at the
+panic banner instead of resuming. See the
 [EL0 probe contract](docs/m3-el0-probe.md). It is one program and one
 address-space layout, not a userspace or Linux ABI.
 

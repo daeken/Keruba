@@ -35,6 +35,10 @@ refused-write-probe = ["image"]
 # program that executes `svc #1` instead: the trap handler must refuse the
 # near-miss and the route must fail-stop rather than resume.
 reject-probe = ["image"]
+# Assembles `el0_wrong_site.s` instead of `el0_user.s`: the same positive program
+# with the `nop` at 0x1c replaced by `svc #0`, so the trap carries the positive
+# syndrome but an off-site ELR_EL1 and the route must fail-stop without resuming.
+wrong-site-probe = ["image"]
 
 [[bin]]
 name = "m3-el0-probe"

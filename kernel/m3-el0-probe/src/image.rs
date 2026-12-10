@@ -8,7 +8,9 @@
 //!    the rest of RAM, one Device block for the PL011 console, and one 2 MiB
 //!    user region whose three pages are the EL0 code page, the EL0 read-only
 //!    page and the EL0 stack page. Every store is read back before the MMU is
-//!    enabled.
+//!    enabled. RAM below the image (the first 2 MiB block outside the mapped
+//!    image pages) and the space after the image in that block stay unmapped,
+//!    so this is not an identity map of all of RAM.
 //! 3. Installs the vector table, verifies all sixteen slot offsets, and reads
 //!    VBAR_EL1 back.
 //! 4. Enables the translation regime in the reviewed assembly (ordered
@@ -17,9 +19,11 @@
 //! 5. Reads the EL0 program through its user mapping (evidence that the map is
 //!    live and points at the linked bytes), enters EL0 at the compiled entry
 //!    with SP_EL0 = 0x2000_3000 and SPSR_EL1 = 0x3c0, and returns only after
-//!    the trap handler has authenticated the one expected event. The `reject`
-//!    build enters a program that issues `svc #1` instead, which the handler
-//!    refuses, so nothing returns and the failure path is the observed result.
+//!    the trap handler has authenticated the one expected event. Two builds
+//!    never return, and their fail-stop is the observed result: `reject`
+//!    enters a program that issues `svc #1`, and `wrong-site` enters the same
+//!    positive program with the `nop` at 0x1c replaced by `svc #0`, so the
+//!    trap carries the positive syndrome but an off-site return address.
 //! 6. Prints the exact observation, powers the machine off with PSCI.
 //!
 //! # Failure containment
@@ -53,6 +57,12 @@ use arch_aarch64::console::Uart;
 use arch_aarch64::{cpu, emergency, psci};
 
 global_asm!(include_str!("vectors.s"));
+// `el0_wrong_site.s` is the same payload with the `nop` at 0x1c replaced by
+// `svc #0`. It is assembled only for that build; every other word is identical
+// and the runner pins both code pages against the same word list.
+#[cfg(feature = "wrong-site-probe")]
+global_asm!(include_str!("el0_wrong_site.s"));
+#[cfg(not(feature = "wrong-site-probe"))]
 global_asm!(include_str!("el0_user.s"));
 
 // --- Symbols defined by the assembly and the linker script ------------------
@@ -127,6 +137,10 @@ const STORE_SITE_OFFSET: u64 = 0x58;
 const REFUSED_ENTRY_OFFSET: u64 = 0x40;
 /// Offset of the rejection entry point in the code page (`svc #1`).
 const REJECT_ENTRY_OFFSET: u64 = 0x80;
+/// Offset of the wrong-site `svc #0` of the `wrong-site-probe` payload, whose
+/// `ELR_EL1` is the compiled site itself rather than site + 4.
+#[cfg(feature = "wrong-site-probe")]
+const OFF_SITE_OFFSET: u64 = 0x1c;
 
 /// The little-endian word in the EL0 read-only page (`"KERU"`).
 const USER_DATA_WORD: u32 = 0x4b45_5255;
@@ -249,15 +263,31 @@ static TRAP_X1: AtomicU64 = AtomicU64::new(0);
 
 // --- Build markers ---------------------------------------------------------
 
-// The three builds are one image with one EL0 code page; only the feature
-// decides which pinned program is entered and which event is admitted. When
-// `--all-features` enables both probe features, the refused-write build wins so
-// the combined build is a well-defined one of the three.
+// The builds are one image and one EL0 program; only the feature decides which
+// pinned program is entered and which event is admitted. The four builds the
+// smoke selects are the one-feature configurations: `image`, plus
+// `refused-write-probe`, `reject-probe` or `wrong-site-probe`. Several probe
+// features may be enabled at once (`--all-features`); the precedence below is
+// refused-write, reject, wrong-site, positive, and the payload is the
+// wrong-site page whenever that feature is on. A build that combines
+// `wrong-site-probe` with another mode feature therefore has that mode's marker
+// and expectation over the wrong-site code page; the runner's code-word check
+// rejects it, and no script boots one. The `wrong-site` payload supplies the
+// code page whose extra word is never reached by the other programs.
 #[cfg(feature = "refused-write-probe")]
 const MODE_MARKER: &str = "M3 EL0 refused-write probe";
 #[cfg(all(feature = "reject-probe", not(feature = "refused-write-probe")))]
 const MODE_MARKER: &str = "M3 EL0 reject probe";
-#[cfg(not(any(feature = "refused-write-probe", feature = "reject-probe")))]
+#[cfg(all(
+    feature = "wrong-site-probe",
+    not(any(feature = "refused-write-probe", feature = "reject-probe"))
+))]
+const MODE_MARKER: &str = "M3 EL0 wrong-site probe";
+#[cfg(not(any(
+    feature = "refused-write-probe",
+    feature = "reject-probe",
+    feature = "wrong-site-probe"
+)))]
 const MODE_MARKER: &str = "M3 EL0 positive probe";
 
 // --- Composition entry point -----------------------------------------------
@@ -329,14 +359,23 @@ pub extern "C" fn keruba_kernel_main(mut uart: Uart) -> ! {
     psci::system_off()
 }
 
-// The rejection build never reaches a success line: the handler refuses the
-// near-miss trap and the route fails closed, so its `OUTCOME` is unreachable by
-// construction and exists only to keep the shared code well typed.
+// The rejection and wrong-site builds never reach a success line: the handler
+// refuses the trap and the route fails closed, so their `OUTCOME` is unreachable
+// by construction and exists only to keep the shared code well typed.
 #[cfg(feature = "refused-write-probe")]
 const OUTCOME: &str = "refused-write";
 #[cfg(all(feature = "reject-probe", not(feature = "refused-write-probe")))]
 const OUTCOME: &str = "rejected";
-#[cfg(not(any(feature = "refused-write-probe", feature = "reject-probe")))]
+#[cfg(all(
+    feature = "wrong-site-probe",
+    not(any(feature = "refused-write-probe", feature = "reject-probe"))
+))]
+const OUTCOME: &str = "rejected";
+#[cfg(not(any(
+    feature = "refused-write-probe",
+    feature = "reject-probe",
+    feature = "wrong-site-probe"
+)))]
 const OUTCOME: &str = "svc";
 
 // --- Boot contract ---------------------------------------------------------
@@ -421,6 +460,20 @@ fn prepare() -> Setup {
             "M3 EL0: the user code page does not hold the compiled program: \
              svc={svc_word:#x} store={store_word:#x} reject={reject_word:#x}"
         );
+    }
+
+    // The wrong-site payload must actually contain the extra `svc #0`, or the
+    // build would silently run the positive program and its banner would be
+    // indistinguishable from a resumed trap.
+    #[cfg(feature = "wrong-site-probe")]
+    {
+        let off_site_word = read_user_u32(USER_CODE_VA + OFF_SITE_OFFSET);
+        if off_site_word != SVC_WORD {
+            panic!(
+                "M3 EL0: the wrong-site payload does not hold `svc #0` at {OFF_SITE_OFFSET:#x}: \
+                 {off_site_word:#x}"
+            );
+        }
     }
 
     let sctlr = read_sctlr();
