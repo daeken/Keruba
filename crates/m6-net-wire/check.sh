@@ -9,12 +9,15 @@
 # literal-vector and foreign-target tests actually ran. No QEMU, no device, no
 # network, no packet is sent or captured.
 #
-# A checkout run refuses to proceed unless this crate is clean against HEAD,
-# including untracked non-ignored files: an untracked `build.rs`, test or source
-# file would silently join the build and void the exact-commit claim. A source
-# tree without git metadata (an exported archive) is accepted and identified by
-# the source-tree digest printed below, which a clean checkout run of the same
-# commit must reproduce.
+# A checkout run refuses to proceed when this crate has modified or untracked
+# non-ignored files: an untracked `build.rs`, test or source file would silently
+# join the build and the test count. That guard and the fingerprints below are
+# DIAGNOSTICS, not proof that the inputs are controlled. Git does not list
+# ignored files here; the digest covers regular-file contents in this crate only
+# (no symlinks, file modes, ignored files, parent rust-toolchain.toml or .cargo
+# configuration); and KERUBA_REVISION is an unauthenticated caller label. Exact
+# evidence requires an independently obtained archive of the exact commit under
+# a controlled toolchain and environment.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,26 +31,26 @@ if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
     if [ -n "$dirt" ]; then
         printf '%s\n' "$dirt" >&2
         echo 'error: this crate has modified or untracked (non-ignored) files' >&2
-        echo '       above. They would join the build and the tests, so this run' >&2
-        echo '       would not be exact-commit evidence. Commit them, or run the' >&2
-        echo '       check from a clean source archive of the commit.' >&2
+        echo '       above. They would join the build and the tests, so a run from' >&2
+        echo '       this tree is not trusted evidence. Commit them, or run the' >&2
+        echo '       check from an independently obtained archive of the commit.' >&2
         exit 1
     fi
-    echo 'crate subtree: clean against HEAD (tracked unmodified, no untracked files)'
+    echo 'diagnostic: no modified or untracked non-ignored files (ignored files, symlinks, modes, parent config and environment are not covered)'
     if [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
         echo 'warning: tracked files outside this crate are dirty; the crate evidence stands but the repository is not a clean commit' >&2
     fi
 elif [ -n "${KERUBA_REVISION:-}" ]; then
-    printf 'declared revision: %s\n' "$KERUBA_REVISION"
+    printf 'declared revision (unauthenticated caller label): %s\n' "$KERUBA_REVISION"
 else
-    echo 'no git metadata and KERUBA_REVISION unset: identity is the source-tree digest'
+    echo 'no git metadata and KERUBA_REVISION unset: only the diagnostic digest below identifies this tree'
 fi
 
-printf '== source tree (every file except target/, with digest)\n'
+printf '== source tree (regular-file contents except target/, diagnostic only)\n'
 find . -type f -not -path './target/*' | LC_ALL=C sort | while IFS= read -r f; do
     printf '%s\n' "${f#./}"
 done
-printf 'source-tree sha256: %s\n' "$(find . -type f -not -path './target/*' | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done | shasum -a 256 | awk '{print $1}')"
+printf 'source-tree regular-file sha256 (diagnostic): %s\n' "$(find . -type f -not -path './target/*' | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done | shasum -a 256 | awk '{print $1}')"
 
 rust_pin="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml")"
 if [ -z "$rust_pin" ]; then

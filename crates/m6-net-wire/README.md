@@ -41,14 +41,18 @@ dependencies. It also fails unless the literal-vector test and a
 foreign-target refusal test printed `ok`, so deleting either cannot leave a
 green run.
 
-A checkout run refuses to proceed unless this crate is clean against `HEAD`,
-counting untracked files: an untracked `build.rs`, test or source file would
-otherwise join the build and the test count while the run still looked exact.
-A source tree with no git metadata (an exported archive of a commit) is accepted
-instead, and is identified by a `source-tree sha256` over every crate file
-except `target/`, together with an optional `KERUBA_REVISION`; a clean checkout
-run of the same commit reproduces that digest. Evidence should be quoted with
-the revision and either the clean-crate line or that digest.
+A checkout run refuses to proceed when this crate has modified or untracked
+non-ignored files, so an untracked `build.rs`, test or source file cannot
+silently join the build and the test count. That guard is a **diagnostic**, not
+proof that the inputs are controlled: Git does not list ignored files, the
+printed `source-tree regular-file sha256` covers file contents in this crate
+only (no symlinks, file modes, ignored files, parent `rust-toolchain.toml` or
+`.cargo` configuration, and no environment), and `KERUBA_REVISION` is an
+unauthenticated caller label. A tree with no git metadata (an exported archive)
+is accepted and prints the same diagnostic digest. Exact evidence therefore
+requires an independently obtained archive of the exact commit under a
+controlled toolchain and environment; the clean-tree line and digest are for
+comparing such runs, not authority.
 
 ## Interface
 
@@ -345,7 +349,10 @@ independent Python oracle agrees, that the named refusal cases hold, and that
 the source has no `unsafe`, `std`/`alloc`, includes, links or dependencies. It
 does **not** establish a proof, kernel linkage, device behavior, packet
 transmission, capture, QEMU behavior, Linux ABI compatibility or any milestone.
-No packet was sent or captured while producing this crate.
+No packet was sent or captured while producing this crate. Its own clean-tree
+line and source digest are diagnostics about the tree it ran in; an evidence
+claim needs the exact commit obtained independently (for example an archive
+produced by the reviewer) and a controlled toolchain and environment.
 
 ## Public references
 
