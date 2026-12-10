@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host gate for the M6 ARP wire slice.
+# Host gate for the M6 wire codecs: RFC 826 ARP and IPv4 ICMPv4 echo.
 #
 #   bash crates/m6-net-wire/check.sh
 #
@@ -123,4 +123,4 @@ if grep -nE '^\s*\[(build-|dev-)?dependencies' Cargo.toml; then
     exit 1
 fi
 
-printf 'ok: M6 ARP wire slice host-tested; no proof, no device, no packet\n'
+printf 'ok: M6 wire codecs host-tested; no proof, no device, no packet\n'
