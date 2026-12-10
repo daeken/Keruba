@@ -243,9 +243,10 @@ this increment has no revocation.
 Instance identity is split at a named seam, and the split is honest about which
 side is proved:
 
-- **Proved, inside the `verus!` block:** the internal constructor records the
-  supplied id. The internal grant transitions cannot admit a handle or context
-  with a different id, and rejected requests leave the core unchanged. This
+- **Proved, inside the `verus!` block:** the private constructor succeeds with
+  the exact fixed boot state for the supplied id. The internal grant transitions
+  cannot admit a handle or context with a different id, and rejected requests
+  leave the core unchanged. This
   does not require the allocator to give distinct ids. Body inspection and
   tests establish that the checks run before slot lookup and return `Stale`
   for an instance mismatch when earlier checks have passed.
@@ -269,6 +270,8 @@ identity guarantee and correct public wrapper routing are both needed to apply
 that result to separately bootstrapped host dispatchers. Whether
 the allocator's update loop terminates under contention is an independent
 liveness question, not a premise of the safety checks.
+The external compile probes certify that safe callers cannot name the private
+issuer module or call `boot_with_instance` to choose an instance id.
 
 ### M2a proof gate ([contracts.md](contracts.md#evidence-and-minimum-test-matrix))
 

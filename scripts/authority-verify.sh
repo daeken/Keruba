@@ -115,6 +115,7 @@ expect_rejected "$probes/construct_authctx.rs" E0603
 expect_rejected "$probes/construct_receipt.rs" E0603
 expect_rejected "$probes/construct_instance.rs" E0451
 expect_rejected "$probes/host_issuer_private.rs" E0603
+expect_rejected "$probes/boot_with_instance_private.rs" E0603
 
 printf '== public API\n'
 rustc --edition 2021 -L "dependency=$verus_dir" \

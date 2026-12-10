@@ -15,7 +15,7 @@
       "id": "M2A-HOST-TRANSITIONS",
       "scope": "crates/authority/src/lib.rs: fixed internal bootstrap, verified instance constructor, use, attenuation, delegation, and executable positive witness; not linked into the kernel",
       "status": "verified",
-      "claim": "Internal admission succeeds exactly when its specified predicate holds, and errors leave state unchanged. The private constructor records its supplied instance id; differing ids prevent internal admission. Each successful use records the checked effect; each successful derivation installs one scoped child without widening authority. A real positive sequence establishes nonvacuity. No claim for exact errors, public dispatch refinement, revocation, or a general inductive forest invariant.",
+      "claim": "Internal admission succeeds exactly when its specified predicate holds, and errors leave state unchanged. The private constructor succeeds with the exact fixed boot state for its supplied instance id; differing ids prevent internal admission. Each successful use records the checked effect; each successful derivation installs one scoped child without widening authority. A real positive sequence establishes nonvacuity. No claim for exact errors, public dispatch refinement, revocation, or a general inductive forest invariant.",
       "check": "bash scripts/authority-verify.sh",
       "depends_on": ["TOOL-VERUS"]
     },

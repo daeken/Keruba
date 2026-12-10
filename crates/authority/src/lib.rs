@@ -1211,16 +1211,18 @@ impl Dispatcher {
 }
 
 /// Verified construction of one dispatcher from an instance id. The id is
-/// allocated by the host seam above; this function proves that the fixed
-/// manifest boots and that the booted core records exactly the id it was
-/// handed, so every handle and context derived from it carries that id. The
-/// only declared failure is issuer exhaustion (`boot_core` is proved to
-/// succeed for the fixed fixture, so the `Err` arm is unreachable).
+/// allocated by the host seam above; this function proves that construction
+/// succeeds in the booted state for the fixed manifest and exactly the id it was
+/// handed, so every handle and context derived from it carries that id. Its
+/// `Err` arm is unreachable: `boot_core` is proved to succeed for the fixed
+/// fixture. Issuer exhaustion is therefore handled by the host wrapper before
+/// the call, not here.
 fn boot_with_instance(bits: u64) -> (r: Result<Dispatcher, BootError>)
     ensures
+        r.is_ok(),
         match r {
-            Ok(d) => same_instance(d.core.instance, InstanceId { bits }),
-            Err(e) => e == BootError::Exhausted,
+            Ok(d) => is_booted(&d.core, &fixture_manifest_spec(), InstanceId { bits }),
+            Err(_) => true,
         },
 {
     let instance = InstanceId { bits };
