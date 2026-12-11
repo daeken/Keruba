@@ -615,17 +615,21 @@ Four fields of the banner are decoded rather than copied:
   taken) plus DAIF `0x3c0` (masked since `_start` and never unmasked) plus
   NZCV `0`, which the probe clears itself, so the value is a function of this
   image's own state and not of whatever the compiler left in the flags. The
-  pin is a full 32-bit equality, so it also requires the unconsumed bits of the
-  pinned model (`SSBS`, `DIT`, `TCO`, `BTYPE`, `PAN`, `UAO`) to read as zero -
-  true on cortex-a72, where they are RES0. On a model that implements them the
-  gate refuses rather than adapting, which is the behaviour the equality is
-  for: the expected line is the pinned model's, not any model's. `PAN` is
-  singled out because it is the one a later target is most likely to set
-  without anyone editing this image: entering EL1 with `SCTLR_EL1.SPAN` at its
-  reset value of zero sets `PSTATE.PAN`, so on an ARMv8.1-PAN model the banner
-  would print `spsr=0x4003c4` and the wrong value would be refused. That is an
-  expectation from the architecture, not an observation - cortex-a72 does not
-  implement the field, so nothing in this slice exercises it.
+  pin is a full 32-bit equality, so every other named `PSTATE` field (`SSBS`,
+  `DIT`, `TCO`, `BTYPE`, `PAN`, `UAO`) must read zero too - true on cortex-a72,
+  where all six are RES0. This image writes none of them and never writes
+  `SCTLR_EL1`, so a nonzero value there is the handover's or an entry effect's,
+  not the image's; a machine whose value differs prints a different `spsr` and
+  is refused, which is the point of pinning the pinned model's exact line. An
+  implementing model is not by itself such a machine - implementing a field
+  does not set it. `PAN` is the one an entry can set without anyone editing
+  this image: taking an exception to EL1 with `SCTLR_EL1.SPAN` zero sets
+  `PSTATE.PAN`, and such a machine would print `spsr=0x4003c4` and be refused.
+  Whether `SPAN` is zero belongs to the handover, not to the image, and the
+  image is also not guaranteed a handover that clears it. cortex-a72 implements
+  neither the field nor the choice, so nothing in this slice exercises either
+  branch: both sentences are expectations from the architecture, not
+  observations.
 
 **The envelope.** `linker-panic.ld` pins three PT_LOADs and asserts every
 address in it: R+X `[0x4008_0000, 0x4008_8000)` with `_start` first and the
