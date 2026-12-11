@@ -731,19 +731,19 @@ Four fields of the banner are decoded rather than copied:
   are copies of the interrupted `PSTATE` that are zero for this image, which
   neither single-steps nor runs in Illegal Execution state. The rest of the
   word is RES0 on this pin: `[27:26]`, `[19:16]`, `[15:14]` and `[5]`, and
-  `ALLINT` `[13]`, which FEAT_NMI would implement. `[4]` is the mode's clear
-  AArch64 bit. The upper half is the same kind of claim, not an architectural
-  reservation: `[36]` is `UINJ` (`FEAT_UINJ`), `[35]` `PACM`
-  (`FEAT_PAuth_LR`), `[34]` `EXLOCK` (`FEAT_GCS`), `[33]` `PPEND`
-  (`FEAT_SEBEP`) and `[32]` `PM` (`FEAT_EBEP`); `cortex-a72` implements none
-  of the five, so they read zero here and only `[63:37]` is reserved by the
-  architecture, while a model that implemented one of them would print a
-  nonzero upper half and the `u64` comparison would refuse it. `SPSR_EL1` is a
-  64-bit register, so the whole word is the pin. This image writes none of
-  these fields and never writes `SCTLR_EL1`, so a nonzero value there is the
-  handover's, a debugger's (an external debugger sets `MDSCR_EL1.SS`), or an
-  entry effect's, not the image's; a machine whose value differs prints a
-  different `spsr` and is refused, which is the point of pinning the pinned
+  `ALLINT` `[13]`, which FEAT_NMI would implement. `[4]` is the
+  mode's clear AArch64 bit. `SPSR_EL1` is 64 bits wide, and its upper half
+  `[63:32]` reads zero here: `[63:37]` is reserved, `UINJ` `[36]` is
+  architecturally set to 0 on taking an exception to EL1, and `PACM`,
+  `EXLOCK`, `PPEND` and `PM` (`[35:32]`, FEAT_PAuth_LR/GCS/SEBEP/EBEP) would
+  copy the interrupted `PSTATE` values, which this image never sets and
+  cortex-a72 does not implement - so the gate's `u64` compare pins the upper
+  half to zero on this pin, and a machine that implements one of those four
+  with the bit set prints a different `spsr` and is refused. This image writes
+  none of these fields and never writes `SCTLR_EL1`, so a nonzero value there
+  is the handover's, a debugger's (an external debugger sets `MDSCR_EL1.SS`),
+  or an entry effect's, not the image's; a machine whose value differs prints
+  a different `spsr` and is refused, which is the point of pinning the pinned
   model's exact line. An implementing model is not by itself such a machine -
   implementing a field does not set it. `PAN` is the one an entry can set
   without anyone editing this image: taking an exception to EL1 with
@@ -1089,10 +1089,10 @@ with nothing else on a settled log and a clean PSCI off:
   and the upper half `[63:32]` is RES0 on this pin too - `[36]` to `[32]` are
   `UINJ`, `PACM`, `EXLOCK`, `PPEND` and `PM`, which FEAT_UINJ, FEAT_PAuth_LR,
   FEAT_GCS, FEAT_SEBEP and FEAT_EBEP would implement, and `[63:37]` is RES0.
-  `SPSR_EL1` is a 64-bit register and the gate compares the whole `u64`, so a
-  machine that implemented one of those five would print a nonzero upper half
-  and be refused. A later row that writes any of these eight fields must
-  declare it, as `D` and `A` are declared here.
+  `SPSR_EL1` is 64 bits wide, so the gate's `u64` constant pins the upper half
+  too; it is zero here for the reserved, architecturally cleared and
+  copy-field reasons given in section 10. A later row that writes any of
+  these eight fields must declare it, as `D` and `A` are declared here.
 - `elr` is `__m2bv_site`. That is the point of the self-loop; the runner builds
   the expected string from the symbol in the same ELF. Every row pins a bias of
   zero; the `fail-elr` self-test is the only build whose bias is not zero, and
