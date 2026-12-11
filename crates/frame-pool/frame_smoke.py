@@ -369,12 +369,15 @@ def sections(image):
 
 # --- Every executable unit, decoded -----------------------------------------
 #
-# The atomic scan has to cover everything that can execute, and a linked image
-# can hold data inside its executable section: this one's literal pool is what
-# `llvm-objdump` renders as `.word` at 0x4008_0050..0x4008_1000. So the scan
-# enumerates every 4-byte unit of the image's one pinned executable section, which
-# the section table must agree with - the section table decides what is covered,
-# not the disassembler's choice of what to print as an instruction - and decodes each `.word` back to an
+# The atomic scan covers the image's pinned executable section. In the clean
+# image that section is exactly the executable extent (only PAGE_KERNEL_TEXT
+# clears PXN); the panic image runs with the MMU off, where the whole loaded
+# image is executable - a boundary docs/m2b-frame-pool.md section 6 states. A
+# linked image can hold data inside its executable section: this one's literal
+# pool is what `llvm-objdump` renders as `.word` at 0x4008_0050..0x4008_1000. So
+# the scan enumerates every 4-byte unit of the pinned section the section table
+# must agree with, not the disassembler's choice of what to print as an
+# instruction - and decodes each `.word` back to an
 # instruction before matching it. No unit is exempt, and nothing here claims one
 # unreachable: control flow in these images includes `br`/`blr` through addresses
 # held in `.data` and `.rodata`, which this tooling cannot resolve (see
@@ -589,8 +592,9 @@ def executable_word_errors(elf, image, vectors_addr=VECTORS_ADDR,
       an operand by an instruction of the same section - this image's `ldr`
       literals - so an undecodable word nothing in the image accounts for is
       refused instead of being passed as "data";
-    * `section` pins the executable extent and `executable_units`' coverage
-      problems stand as they are.
+    * `section` pins the extent this scan covers and `executable_units`' coverage
+      problems stand as they are; docs/m2b-frame-pool.md section 6 states where
+      that extent equals executable memory and where it does not.
 
     `<unknown>` is not a classification. The disassembler's ignorance says
     nothing about the bits, so such a word passes only when some instruction
@@ -1101,7 +1105,7 @@ WORD_MUTATIONS = [
      0xf821_0062, "decodes as atomic RMW"),
     ("the exclusive-monitor load `ldxr x2, [x3]` in the first zero word", 1,
      0xc85f_7c62, "decodes as atomic RMW"),
-    ("the FEAT_LS64 load `ld64b x2, [x3]` in the BSS-end word", 2,
+    ("the FEAT_LS64 load `ld64b x2, [x3]` in the BSS-start word", 2,
      0xf83f_d062, "decodes as atomic RMW"),
     ("the undecodable word `0xdeadbeef` in a word no instruction names", 3,
      0xdead_beef, "no instruction names it"),

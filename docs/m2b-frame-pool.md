@@ -399,6 +399,23 @@ reported. No gate mutation reaches that rule; section 9's table demonstrates it
 by flagging a non-`SHT_PROGBITS` section executable so the disassembler renders
 units the scan never chose.
 
+**What "every executable unit" means in each image.** In the clean image the
+pinned section is exactly the executable extent, and that equality is evidence
+from the mapping, not an assumption: the page loop in `image.rs` maps eight
+4 KiB pages at `0x4008_0000` with `PAGE_KERNEL_TEXT`, the only descriptor in
+that regime whose `PXN` is clear (a compile-time assertion pins its value), while
+`.m2bf_ro`, the tables and the stack carry `PXN` and `SCTLR_EL1.WXN` is set. So
+an atomic RMW planted in `.m2bf_ro` need not be refused there - the scan reports
+zero errors on one - and that rests on the page-table construction the inventory
+lists as trusted, not on a gate over the PXN bits. In the panic image the MMU is
+off - the entry check refuses a set `SCTLR_EL1.M` - so instruction fetch takes
+no permission from any descriptor and executable memory is the whole loaded
+image, not just `.m2bfp_rx`: an atomic encoding placed in `.m2bfp_ro` at
+`0x4008_8000` is executable there and this scan passes it (measured: zero
+errors). That is the scan's boundary, stated with the terminal image in section
+10; closing it would mean scanning every byte the image loads, which this check
+does not do.
+
 The 1004 words are the image's literal pool, `0x4008_0050`..`0x4008_1000` - from
 the `$d` mapping symbol to the vector page. Three are non-zero: the stack top
 `0x400a_4000` at `0x4008_0050` and the BSS bounds `0x4008_c000` at `0x4008_0058`
@@ -423,10 +440,12 @@ only when an instruction of the same section names its address as an operand -
 here the three `ldr xN, 0x4008_00..` literals that load them - and a word
 nothing in the image names is refused (`non-instruction word at 0x… decodes as
 <unknown>, and no instruction names it`). Even then, what was checked is the
-closed family list over the same disassembler's text, so an encoding newer than
-the pinned toolchain decodes to `<unknown>` and would pass: the same limit the
-enumerated list states for instructions, and the enforced digest is what bounds
-the bytes that were reviewed.
+closed family list over the same disassembler's text: an encoding newer than the
+pinned toolchain decodes to `<unknown>`, so in a word an instruction names -
+where the rule above passes it - the family list does not match it and it
+passes, exactly as an instruction the same toolchain does not know would. That
+is the same limit the enumerated list states for instructions, and the enforced
+digest is what bounds the bytes that were reviewed.
 
 The alternative to scanning a word is to show that no control transfer can
 reach it, and that argument is not available here. Thirty-two `br`/`blr`
@@ -766,6 +785,11 @@ already carry.
   clean image's pin, 8192 units of which 1004 are `.word` literal-pool words
   decoded back to instructions, 17 `br`/`blr` that make no reachability argument
   available, and the `<unknown>` naming rule with this image's own vector address;
+  that section is not this image's executable memory - with the MMU off
+  instruction fetch takes no permissions, so every loaded byte is executable -
+  and an atomic encoding planted in `.m2bfp_ro` at `0x4008_8000` passes this scan
+  (measured: zero errors); section 6 states that boundary with the clean image's
+  exact match;
 - the image's SHA-256 is the reviewed digest, compared before the boot, so a
   rebuilt or patched image fails the gate instead of redefining the lines.
 

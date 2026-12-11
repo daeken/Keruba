@@ -63,8 +63,11 @@ The atomic-RMW evidence is a text scan by the pinned LLVM disassembler over ever
 executable section, with the data words decoded back to instructions. A word that decodes as
 `<unknown>` is not thereby data: it passes only when an instruction in the section names it, and even
 then what was checked is the closed family list over that disassembler's text, so an encoding newer
-than the pinned toolchain decodes as `<unknown>` and passes - the same limit the list states for
-instructions, FEAT_LS64 being the newest entry.
+than the pinned toolchain, placed in a word an instruction names, decodes as `<unknown>` and passes -
+the same limit the list states for instructions, FEAT_LS64 being the newest entry. The panic image, which runs with the MMU off,
+is a second, larger boundary: the scan covers its executable section while every loaded byte is
+executable, so an atomic RMW encoding outside the section - from the enumerated families or a
+later one - would pass there (section 10 of the contract states it).
 
 No proof, no refinement of the image against this model, no architecture/ledger handoff, no C6 cut,
 no lease library, no launcher, no DMA or IOMMU policy, no concurrency, and nothing about silicon.
