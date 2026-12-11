@@ -18,7 +18,7 @@ no store and claims no hardware behaviour.
 | Executable-section rejections (`frame_smoke.py --mutations`, and the same rows inside `terminal_smoke.py --mutations`) | 5 planted per image (LSE `ldadd`, exclusive-monitor `ldxr`, FEAT_LS64 `ld64b`, an undecodable word nothing names, and a branch into the pool), each refused for the stated reason; the `ldadd` row was accepted before the scan decoded `.word` units |
 | Terminal-slot rejections (`terminal_smoke.py --mutations`) | 6 oracle and 10 artifact defects, each refused for the stated reason |
 | Current-EL vector-gate image (`--features vector-gate,<row>`, bin `m2b-vector-gate-probe`) | eight builds, each with its own enforced sha256, three PT_LOADs and no tables arena (MMU off); one pinned QEMU boot each, exactly 4 complete serial lines once each (boot, GIC readback, `ok` or self-test `FAIL` banner with `kind`/`spsr`/`elr`/`intid`, location line), clean PSCI off; executes the `+0x080`, `+0x100`, `+0x280` and `+0x300` current-EL IRQ/FIQ slots, one per build, with four builds keeping one deliberately wrong expectation each (kind, SPSR, ELR, INTID) to show the gate printing `FAIL` |
-| Vector-gate rejections (`vector_gate_smoke.py --mutations`) | 8 oracle, 5 artifact and 5 word defects per scenario, each refused for the stated reason |
+| Vector-gate rejections (`vector_gate_smoke.py --mutations`) | 8 oracle, 6 artifact and 5 word defects per scenario, each refused for the stated reason |
 | Recoverable vector audit (`handler_check.py --mutations`) | `vectors.s` as a scratch `ET_REL` object, 12 planted mutations, each rejected for the stated reason; a check no mutation reaches stays defensive |
 | Proof, kernel linkage, hardware claim | none; inventory `specified_unverified` |
 

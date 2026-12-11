@@ -583,7 +583,7 @@ sequence is the compiled sequence the disassembly check reads.
 | Terminal-slot image | the second bin (`--features panic-image`) built into its own target directory, with its own linker script and enforced SHA-256, checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the seven probe instructions, the same pinned-section atomic-RMW scan on its own linked copy (`.m2bfp_rx` at `0x4008_0000`, `0x8000` bytes, 8192 units, decoded words and the `<unknown>` naming rule included); boot evidence is exactly the four complete lines of section 10 once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x5600_0000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, the location line) and a clean PSCI off |
 | Terminal-slot rejections | `terminal_smoke.py --mutations` (run by `check.sh`): six oracle and ten image defects, each refused for the stated reason |
 | Vector-gate image | the third bin (`--features vector-gate,<row>`) built eight times, once per row and self-test, each into its own target directory, with its own linker script envelope and enforced SHA-256 checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the row's prologue instruction for instruction, the ten-instruction gate capture, the single `DAIFClr` and the entry `DAIFSet, #0xf`, the same pinned-section atomic-RMW scan on its own linked copy, and one exact four-line oracle per scenario (boot, GIC readback, `ok` or self-test `FAIL` banner with `kind`/`spsr`/`elr`/`intid`, location line) with a clean PSCI off |
-| Vector-gate rejections | `vector_gate_smoke.py --mutations` (run by `check.sh`): eight oracle, five artifact and five word defects per scenario, each refused for the stated reason; the four self-test builds show a wrong expectation printing `FAIL` instead of `ok`, one per compared field |
+| Vector-gate rejections | `vector_gate_smoke.py --mutations` (run by `check.sh`): eight oracle, six artifact and five word defects per scenario, each refused for the stated reason; the four self-test builds show a wrong expectation printing `FAIL` instead of `ok`, one per compared field |
 | Executable-section rejections | `frame_smoke.py --mutations` (run by `check.sh`): the three atomic encodings, one undecodable word and one direct branch below, each planted in the clean image's own non-instruction words and refused for the stated reason; the same five rows run against the panic image |
 | Trusted | the assembly text and its Rust ABI interaction (all three images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs` and the `unsafe` GIC/register access in `vector_image.rs`, the linker scripts and the per-bin build flags, the host model's rules, the pinned `llvm-objdump`'s rendering and `llvm-objcopy`'s decode of the `.word` units (what the scan reads is that disassembler's text of those bytes, including its printing of a literal load's target as the address the `<unknown>` naming rule matches), QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries, the GICv3 distributor, redistributor and CPU interface including its interrupt arbitration and acknowledge registers, and the PL011 |
 | Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated; the terminal-slot image proves one route to the banner, not a terminal-slot mechanism, five of the fifteen terminal slots are executed (sections 10 and 11) and the other ten are pinned but unexecuted, of which the four SError rows cannot be provoked on this pin (section 11); the interrupt rows pin what one boot each on QEMU's TCG showed, not an architectural guarantee of the take point, and are not a handler |
@@ -1115,25 +1115,22 @@ version of this probe had.
   site label: the five `SP_EL0` or three `SP_ELx` preamble instructions, the
   self-branch checked as a relation to `__m2bv_site`, and the zero-fill
   alignment words past it - at most the three a 16-byte function boundary can
-  need, and each word the rule sees must be `udf #0x0`; as built, the four
-  `SP_ELx`
-  rows have one and the four `SP_EL0` rows three (each build's digest pins the
-  bytes, so the count itself is not a separate rule), and the first is
+  need, every one of them `udf #0x0`; as built, the four `SP_ELx` rows have
+  one and the four `SP_EL0` rows three (each build's digest pins the bytes, so
+  the count itself is not a separate rule), and the first is
   `__m2bv_site + 4`. The site block is re-read with `-d -z`, because `-d`
   alone renders a zero run as `...` and a padding rule that never saw the
   individual words would pass vacuously. Until this change the rule read `-d`
   output only, so it asserted coverage of a padding it could not see; a check
-  that cannot fail is worse than no check, because it reads as coverage. It
-  still cannot see a `nop`, and that hole is named here rather than closed:
-  the rule compares the disassembled sequence, from which the shared
-  `frame_smoke.instruction_sequence` drops `nop`, so what it refuses is any
-  word that is neither `udf #0x0` nor a `nop`, and a `nop` anywhere among
-  those words passes the audit and, once re-pinned, the digest. Closing it
-  needs the site block's raw words compared rather than the filtered sequence,
-  which this commit does not do. The "at most three" cap is defensive, not
-  demonstrated: a fourth word past the site belongs to the next symbol's
-  block, so no alignment-word patch can plant one and no listed mutation
-  exercises it;
+  that cannot fail is worse than no check, because it reads as coverage. The
+  padding words are then compared as the site block's own disassembly
+  entries, not through `frame_smoke.instruction_sequence`, which drops `nop`:
+  a `nop` is not `udf #0x0` padding and the filtered sequence would lose it,
+  so a `nop` in any padding word is refused as a non-padding instruction (one
+  mutation row plants one at `__m2bv_site + 4`). The "at most three" cap is
+  defensive, not demonstrated: a fourth word past the site belongs to the next
+  symbol's block, so no alignment-word patch can plant one and no listed
+  mutation exercises it;
 - `__m2bv_gate_capture` as exactly ten pinned instructions, with its two
   internal branch displacements checked as offsets from the symbol. That pin
   is what shows the gate reads `SPSR_EL1` and `ELR_EL1`, acknowledges exactly
@@ -1157,7 +1154,7 @@ form of `DAIFClr`: the immediate is the only way the instruction can be
 written.
 
 **Mutation evidence.** `vector_gate_smoke.py --mutations`, which `check.sh`
-runs, shows the gate refusing eight oracle, five artifact and five word defects
+runs, shows the gate refusing eight oracle, six artifact and five word defects
 for their stated reasons. The oracle and artifact rows run once per scenario,
 so each of the eight builds contributes them:
 
@@ -1175,6 +1172,7 @@ so each of the eight builds contributes them:
 | the unused `+0x400` lower-A64 slot patched to forward kind 9 | `slot lower_a64_sync` |
 | the `+0x280` slot's branch retargeted at the recoverable handler | does not branch to the fail-stop |
 | the prologue's last preamble instruction becomes `DAIFClr #4` | prologue instruction |
+| a `nop` planted in the first padding word after the site | `non-padding instruction` |
 | the gate acknowledges with `IAR0` instead of `IAR1` | gate capture instruction 5 |
 | `ldadd`, `ldxr` or `ld64b` planted in one of this image's literal-pool words | `decodes as atomic RMW` |
 | `0xdeadbeef` planted in a literal-pool word no instruction names | `no instruction names it` |

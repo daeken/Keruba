@@ -45,16 +45,15 @@ Statically, before anything boots:
   three `SP_ELx` preamble instructions, the self-branch at the site label
   (checked as a relation to `__m2bv_site`, not an address), and the zero-fill
   alignment words past it, at most the three a 16-byte function boundary can
-  need, and every word the check sees must be `udf #0x0`. It sees the
-  disassembled sequence, from which `frame_smoke.instruction_sequence` drops
-  `nop`, so a padding word that is `nop` passes and this rule cannot refuse
-  it; section 11 names that limit, and closing it needs the site block's raw
-  words compared rather than the filtered sequence. As built the four `SP_ELx`
-  rows have one and the four `SP_EL0` rows three, with the first at
-  `__m2bv_site + 4`; the count is not a separate rule because each build's
-  digest pins its bytes. `-d` renders a zero run as `...`, so the site block
-  is re-read with `-z`, which renders each word; the rule would otherwise pass
-  vacuously on any run length;
+  need, every one of them `udf #0x0`. Those words are compared as the site
+  block's own disassembly entries, not through
+  `frame_smoke.instruction_sequence`, which drops `nop`: a `nop` is not padding
+  and the filtered sequence would lose it, so the raw comparison is what makes
+  the rule able to refuse one. As built the four `SP_ELx` rows have one and the
+  four `SP_EL0` rows three, with the first at `__m2bv_site + 4`; the count is
+  not a separate rule because each build's digest pins its bytes. `-d` renders
+  a zero run as `...`, so the site block is re-read with `-z`, which renders
+  each word; the rule would otherwise pass vacuously on any run length;
 * `__m2bv_gate_capture` as exactly the ten pinned instructions, with the two
   internal branch displacements checked as offsets from the symbol. That pin
   is what proves the gate reads SPSR_EL1 and ELR_EL1, acknowledges exactly one
@@ -357,10 +356,11 @@ def prologue_errors(path, blocks, found, scenario):
     as `...`, so the site block is re-read with `-z`; otherwise the padding rule
     would pass vacuously on a run of any length.
 
-    The comparison runs on `instruction_sequence`, which drops `nop`, so a
-    padding word that is `nop` is invisible here and cannot be refused; section
-    11 of `docs/m2b-frame-pool.md` names that limit. Closing it means comparing
-    the site block's raw words rather than the filtered sequence.
+    The padding is compared as the site block's own disassembly entries rather
+    than through `instruction_sequence`, which drops `nop`: a `nop` is not
+    `udf #0x0` padding, and the filtered sequence would lose it, so the rule
+    would pass on an image with a `nop` there. The mutation rows plant one at
+    `__m2bv_site + 4` to show the raw comparison refuses it.
     """
     errors = []
     name = "the prologue"
@@ -403,7 +403,10 @@ def prologue_errors(path, blocks, found, scenario):
             or match.group(2) != "__m2bv_site"):
         errors.append(f"the site instruction is {branch!r}, not a branch to "
                       f"__m2bv_site at {site:#x}")
-    padding = actual[len(pinned) + 1:]
+    padding = []
+    for _address, encoding, mnemonic, operands in site_block[1:]:
+        text = " ".join(operands.split("//")[0].split())
+        padding.append((encoding, f"{mnemonic} {text}" if text else mnemonic))
     if len(padding) > 3:
         errors.append(f"{len(padding)} instructions follow the site branch, more "
                       "than the three zero words a 16-byte function boundary "
@@ -912,8 +915,9 @@ def image_mutation_rows(scenario, found):
     recoverable = found.get("__m2bf_spx_sync_handler")
     probe = found.get("__m2bv_probe")
     capture = found.get("__m2bv_gate_capture")
+    site = found.get("__m2bv_site")
     if fail_stop is None or recoverable is None or probe is None \
-            or capture is None:
+            or capture is None or site is None:
         return None
     # Retarget the slot at the +0x200 handler: any other branch is a defect.
     branch = 0x1400_0000 | (((recoverable - (VECTORS_ADDR + 0x284)) >> 2)
@@ -934,6 +938,10 @@ def image_mutation_rows(scenario, found):
         ("the prologue's last preamble instruction becomes DAIFClr #4",
          probe + 4 * (len(scenario.prologue) - 1), 0xd503_44ff,
          "prologue instruction"),
+        # A `nop` is not `udf #0x0` padding, and the filtered sequence would
+        # lose it, so the audit must read the site block's own words.
+        ("a nop planted in the first padding word past the site", site + 4,
+         0xd503_201f, "non-padding instruction"),
         # The gate acknowledges the wrong group.
         ("the gate acknowledges with IAR0 instead of IAR1", capture + 0x14,
          0xd538_c800, "gate capture instruction 5"),
