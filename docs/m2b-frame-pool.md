@@ -602,7 +602,7 @@ sequence is the compiled sequence the disassembly check reads.
 | Terminal-slot image | the second bin (`--features panic-image`) built into its own target directory, with its own linker script and enforced SHA-256, checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the seven probe instructions, the same pinned-section atomic-RMW scan on its own linked copy (`.m2bfp_rx` at `0x4008_0000`, `0x8000` bytes, 8192 units, decoded words and the `<unknown>` naming rule included); boot evidence is exactly the four complete lines of section 10 once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x5600_0000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, the location line) and a clean PSCI off |
 | Terminal-slot rejections | `terminal_smoke.py --mutations` (run by `check.sh`): six oracle and ten image defects, each refused for the stated reason |
 | Vector-gate image | the third bin (`--features vector-gate,<row>`) built eleven times, once per row and self-test, each into its own target directory, with its own linker script envelope and enforced SHA-256 checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the row's prologue instruction for instruction (including the eight-instruction lower-EL preamble, its site's `svc` or branch, and the `SPSR_EL1`/`ELR_EL1` declaration derived from the row's own `mov` and `adr`), the ten-instruction gate capture, the single `DAIFClr` and the entry `DAIFSet, #0xf` (or no `DAIFClr` at all on a lower-EL row, whose `eret` carries the mask), the same pinned-section atomic-RMW scan on its own linked copy, and one exact four-line oracle per scenario (boot, GIC readback, `ok` or self-test `FAIL` banner with `kind`/`spsr`/`elr`/`intid`, location line) with a clean PSCI off |
-| Vector-gate rejections | `vector_gate_smoke.py --mutations` (run by `check.sh`): eight oracle, six artifact and five word defects per scenario, each refused for the stated reason; the four self-test builds show a wrong expectation printing `FAIL` instead of `ok`, one per compared field |
+| Vector-gate rejections | `vector_gate_smoke.py --mutations` (run by `check.sh`): eight oracle, six artifact and five word defects per scenario, each refused for the stated reason, plus one declaration defect on every build and a second on the three lower-EL builds; the four self-test builds show a wrong expectation printing `FAIL` instead of `ok`, one per compared field |
 | Executable-section rejections | `frame_smoke.py --mutations` (run by `check.sh`): the three atomic encodings, one undecodable word and one direct branch below, each planted in the clean image's own non-instruction words and refused for the stated reason; the same five rows run against the panic image |
 | Trusted | the assembly text and its Rust ABI interaction (all three images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs` and the `unsafe` GIC/register access in `vector_image.rs`, the linker scripts and the per-bin build flags, the host model's rules, the pinned `llvm-objdump`'s rendering and `llvm-objcopy`'s decode of the `.word` units (what the scan reads is that disassembler's text of those bytes, including its printing of a literal load's target as the address the `<unknown>` naming rule matches), QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries, the GICv3 distributor, redistributor and CPU interface including its interrupt arbitration and acknowledge registers, and the PL011 |
 | Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated; the terminal-slot image proves one route to the banner, not a terminal-slot mechanism, eight of the fifteen terminal slots are executed (sections 10 and 11) and the other seven are pinned but unexecuted - the three lower-EL AArch32 rows and the four SError rows, the latter unprovokable on this pin (section 11); the interrupt rows pin what one boot each on QEMU's TCG showed, not an architectural guarantee of the take point, and are not a handler |
@@ -1374,8 +1374,9 @@ written.
 
 **Mutation evidence.** `vector_gate_smoke.py --mutations`, which `check.sh`
 runs, shows the gate refusing eight oracle, six artifact and five word defects
-for their stated reasons. The oracle and artifact rows run once per scenario,
-so each of the eleven builds contributes them:
+for their stated reasons, plus one declaration defect on every build and a
+second on the three lower-EL builds. The oracle and artifact rows run once per
+scenario, so each of the eleven builds contributes them:
 
 | Planted defect | Refused as |
 | --- | --- |
@@ -1393,6 +1394,8 @@ so each of the eleven builds contributes them:
 | the prologue's last instruction becomes `msr DAIFClr, #0x4` | prologue instruction |
 | a `nop` in the site block - the first padding word where there is one, the site's own branch on the two lower-EL loop rows with none | `non-padding instruction`, or `the site instruction` on those two |
 | the gate acknowledges with `IAR0` instead of `IAR1` | gate capture instruction 5 |
+| the row's declared `SPSR_EL1` moved by one bit (`spsr ^ 4`), lower-EL rows only | the derivation names the moved literal, `mov x1, #…` |
+| a row declaring the other site shape than its own site has | `whose ELR_EL1 offset is …`, naming the offset that shape delivers |
 | `ldadd`, `ldxr` or `ld64b` planted in one of this image's literal-pool words | `decodes as atomic RMW` |
 | `0xdeadbeef` planted in a literal-pool word no instruction names | `no instruction names it` |
 | `b` planted in the image's own non-instruction words | `a non-instruction word` |
@@ -1403,6 +1406,17 @@ which were the same rows, counted again). The oracle rows perturb the expected
 lines in process, which is how an exact comparison is shown to be exact; the
 artifact and word rows patch a copy of the built image and re-run the static
 audit. None is booted, and none says what QEMU would do with a patched image.
+
+The two declaration rows are in process for a different reason: the checks they
+exercise compare the row's declaration with what its own prologue encodes, so
+no patch to the built image can reach them - a patched image still carries the
+declaration it was built from. Each row re-runs `check_image` on the pristine
+image with the declaration moved and requires the derivation's own message.
+That is what makes them load-bearing rather than asserted: reverting either
+derivation makes its row fail. With the `movz` derivation removed the moved
+word is accepted; with the offset derivation removed the row is still refused,
+but by the site-block rule that a `svc-loop` site begins with `svc #0`, not by
+the offset that shape delivers, and the harness reports the wrong reason.
 
 **Interpretation notes.**
 
@@ -1424,8 +1438,14 @@ audit. None is booted, and none says what QEMU would do with a patched image.
   exception entry preserves D and A from an arbitrary interrupted context. The
   convention this slice settles for the rows that follow is to pin the word and
   declare where each group of bits comes from, rather than mask D/A out -
-  masking would let a change in those bits pass unnoticed. The three lower-EL
-  rows are the first that had to meet it: each says what its own `eret` wrote,
+  masking would let a change in those bits pass unnoticed. That is the decision
+  rather than a preference: the portable alternative - the same three rows with
+  D and A clear (`0x0c0`, `0x040`, `0x080`), which would still pin `M`, the one
+  unmasked class and NZCV - was considered and rejected, because the bits whose
+  EL0 semantics are a model pin are exactly the bits it would stop checking,
+  and a model that changed one would pass silently. A stated fail-closed pin is
+  worth more than portability that hides a difference. The three lower-EL rows
+  are the first that had to meet it: each says what its own `eret` wrote,
   and the audit derives that declaration from the row's `mov` instead of
   trusting the table. Their D and A values are exactly what the written word
   carried, so their equality pins the write and the model's readback, not an
@@ -1433,7 +1453,14 @@ audit. None is booted, and none says what QEMU would do with a patched image.
 - Only one class is ever unmasked, by the one `DAIFClr` or by the `PSTATE` a
   lower-EL row's `eret` loads. The other class stays masked in the SPSR's bits,
   so a row cannot be entered by the wrong class without changing the SPSR, and
-  `kind` would change with it.
+  `kind` would change with it. The independent review measured that: patching
+  only the lower-EL IRQ row's `movz` literal to `0x344` - the current-EL
+  `SP_EL0` IRQ row's word, whose `M` field is EL1t rather than EL0t - and
+  booting a digest-bypassed copy moved the delivery from `+0x480` to `+0x080`,
+  and the banner was `FAIL kind=1 want=9 spsr=0x344 … intid=30 want=30`. The
+  mode field of that one word decides which vector group runs, and the `kind`
+  equality is what refuses the moved row. That is one boot outside the gate,
+  quoted from the review, not a mutation row and not a digest change.
 - The gate never deactivates the interrupt, and the machine powers off, so the
   row says nothing about returning from an interrupt, nesting, or a second
   interrupt arriving while one is active.

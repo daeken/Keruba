@@ -72,7 +72,9 @@ Statically, before anything boots:
   site's shape - zero for a loop site, four for the SVC preferred return
   address - while the `adr` must reach `__m2bv_site`. Neither value is typed a
   second time in the checker, so a row cannot write one word into `SPSR_EL1`
-  and gate another;
+  and gate another. Both derivations are exercised by in-process declaration
+  mutation rows (the declaration moves, the image does not), because no patch
+  to a built image can reach a declaration;
 * `__m2bv_gate_capture` as exactly the ten pinned instructions, with the two
   internal branch displacements checked as offsets from the symbol. That pin
   is what proves the gate reads SPSR_EL1 and ELR_EL1, acknowledges exactly one
@@ -108,6 +110,7 @@ Exit codes
 from __future__ import annotations
 
 import argparse
+import copy
 import math
 import os
 import re
@@ -1127,6 +1130,51 @@ def image_mutation_rows(elf, scenario, found):
     ]
 
 
+def declaration_mutation_rows(scenario):
+    """The two declaration checks, moved instead of an image word.
+
+    No patch to the built image can reach these: they compare the row's
+    declaration with what its own prologue encodes, so the defect is a
+    declaration that disagrees with the artifact, not a byte inside it. The
+    row's declaration is moved instead, which is the same refusal a row would
+    meet if the two had drifted apart before a build. `check_image` runs on the
+    pristine image for each moved declaration.
+    """
+    rows = []
+    # Only a lower-EL row's prologue writes `SPSR_EL1`; a current-EL row's word
+    # is the readback of the entry, so there is no `movz` to move.
+    if any(encoding == MOV_SPSR for encoding, _text in scenario.prologue):
+        spsr_row = copy.copy(scenario)
+        spsr_row.spsr = scenario.spsr ^ 4
+        spsr_row.spsr_expected = spsr_row.spsr ^ spsr_row.spsr_bias
+        # The derived `movz`: one bit of the declared word moves, the image
+        # does not, so the derived encoding and operand stop matching it.
+        rows.append((f"the row's declared SPSR moved to {spsr_row.spsr:#x}",
+                     spsr_row, f"mov x1, #{spsr_row.spsr:#x}"))
+    other = "loop" if scenario.site_kind != "loop" else "svc-loop"
+    kind_row = copy.copy(scenario)
+    kind_row.site_kind = other
+    # The derived offset: the row declares the other site shape.
+    rows.append((f"the row declares a {other!r} site instead",
+                 kind_row, f"whose ELR_EL1 offset is {SITE_KINDS[other]:#x}"))
+    return rows
+
+
+def declaration_mutation_errors(elf, scenario):
+    """Each moved declaration must be refused for its stated reason."""
+    errors = []
+    for name, mutated, phrase in declaration_mutation_rows(scenario):
+        problems = check_image(elf, mutated)[0]
+        if not problems:
+            errors.append(f"declaration mutation {name!r} was ACCEPTED - the "
+                          "image check does not refuse this defect")
+        elif not any(phrase in problem for problem in problems):
+            errors.append(f"declaration mutation {name!r} was refused, but not "
+                          f"for the stated reason ({phrase!r}); first problem: "
+                          f"{problems[0]}")
+    return errors
+
+
 def image_mutation_errors(elf, found, scenario, args):
     """Each patched artifact must be refused for its stated reason."""
     errors = []
@@ -1240,6 +1288,7 @@ def main(argv):
                 return EXIT_FAIL
             problems = (oracle_mutation_errors(scenario, site)
                         + image_mutation_errors(elf, found, scenario, args)
+                        + declaration_mutation_errors(elf, scenario)
                         + clean.word_mutation_errors(
                             elf, args, lambda path: check_image(path, scenario),
                             section=EXEC_SECTION))
@@ -1248,7 +1297,8 @@ def main(argv):
                     print(f"m2b-vector-gate: mutation: {problem}", file=sys.stderr)
                 return EXIT_FAIL
             print(f"  mutations: 8 oracle, "
-                  f"{len(image_mutation_rows(elf, scenario, found))} artifact and "
+                  f"{len(image_mutation_rows(elf, scenario, found))} artifact, "
+                  f"{len(declaration_mutation_rows(scenario))} declaration and "
                   f"{len(clean.WORD_MUTATIONS)} word defects refused for the "
                   "stated reason")
         result = run_once(qemu, scenario, args, elf)

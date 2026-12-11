@@ -9,11 +9,15 @@
  * lower-EL AArch32 (0x600-0x780). `image.rs::check_vector_layout` verifies every
  * exported slot label against its offset before VBAR_EL1 is written.
  *
- * Fifteen slots are terminal. This image never enters a lower EL, so every
- * lower-EL and current-EL-SP0 slot, and the IRQ, FIQ and SError slots, are a
- * fail-stop that prints the banner and powers off. That is deliberate --
- * `docs/m2b-platform.md` section 3 allows no IRQ into the managed core and no
- * recovery path for an unexpected fault.
+ * Fifteen slots are terminal. This block describes the `image` bin, which never
+ * enters a lower EL, so every lower-EL and current-EL-SP0 slot, and the IRQ,
+ * FIQ and SError slots, are a fail-stop that prints the banner and powers off.
+ * That is deliberate -- `docs/m2b-platform.md` section 3 allows no IRQ into the
+ * managed core and no recovery path for an unexpected fault. The `vector-gate`
+ * bin compiles this same source and enters the slot its row arms, one per
+ * build: `+0x080`, `+0x100`, `+0x280`, `+0x300`, `+0x400`, `+0x480` and `+0x500`
+ * today (`docs/m2b-frame-pool.md` section 11). Every other slot is the same
+ * terminal path in that image too, and the panic image adds `+0x000`.
  *
  * The one exception is the current-EL SP_ELx synchronous slot at +0x200. It
  * branches to `__m2bf_spx_sync_handler`, which captures the interrupted
@@ -56,7 +60,9 @@ __m2bf_vector_\name:
     b       m2bf_unexpected
 .endm
 
-/* Current EL with SP_EL0 (never used: the image runs EL1h). */
+/* Current EL with SP_EL0. Unused by the `image` bin, which runs EL1h: the panic
+ * image enters `sp0_sync` through it, and the vector-gate bin's `sp0_irq` and
+ * `sp0_fiq` rows select SP_EL0. */
     m2bf_ventry  0, sp0_sync
     m2bf_ventry  1, sp0_irq
     m2bf_ventry  2, sp0_fiq
@@ -74,13 +80,15 @@ __m2bf_vector_spx_sync:
     m2bf_ventry  6, spx_fiq
     m2bf_ventry  7, spx_serror
 
-/* Lower EL, AArch64: never entered by this image. */
+/* Lower EL, AArch64. Never entered by the `image` bin; the vector-gate bin's
+ * three lower-EL rows enter `lower_a64_sync`, `lower_a64_irq` and
+ * `lower_a64_fiq`. */
     m2bf_ventry  8, lower_a64_sync
     m2bf_ventry  9, lower_a64_irq
     m2bf_ventry 10, lower_a64_fiq
     m2bf_ventry 11, lower_a64_serror
 
-/* Lower EL, AArch32: never entered by this image. */
+/* Lower EL, AArch32: never entered by any bin today. */
     m2bf_ventry 12, lower_a32_sync
     m2bf_ventry 13, lower_a32_irq
     m2bf_ventry 14, lower_a32_fiq
