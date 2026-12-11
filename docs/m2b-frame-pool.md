@@ -428,6 +428,20 @@ errors). That is the scan's boundary, stated with the terminal image in section
 10; closing it would mean scanning every byte the image loads, which this check
 does not do.
 
+The eleven vector-gate images of section 11 run with the MMU off under the same
+entry check, so their boundary is the panic image's, not the clean image's:
+`.m2bfp_rx` is the one section this scan classifies, and `.m2bfp_ro`, the record
+and the stack are executable and unscanned there too. EL0 does not widen it:
+the only instruction an EL0 context executes is the row's site instruction, and
+the audit proves that instruction is in `.m2bfp_rx` - it disassembles the site
+block from the pinned section's own grid, requires it to begin at the word
+after the prologue, and pins its first entry as the row's `svc` or
+self-branch - so every byte EL0 fetches is scanned. The rest of the loaded
+image is executable in principle and outside this check, exactly as section 10
+states it for the panic image, and nothing in a vector row's control flow
+leaves the section. A translation regime with an EL0-executable page elsewhere
+would be a further gap of the same kind; this slice builds no regime.
+
 The 1004 words are the image's literal pool, `0x4008_0050`..`0x4008_1000` - from
 the `$d` mapping symbol to the vector page. Three are non-zero: the stack top
 `0x400a_4000` at `0x4008_0050` and the BSS bounds `0x4008_c000` at `0x4008_0058`
@@ -1097,10 +1111,17 @@ with their own digests rather than a feature bit on the IRQ rows.
    returns the PPI the masked `PSTATE` never let in; on the other six it
    returns the source that entered the slot. It never reads `ESR_EL1` or
    `FAR_EL1` - the architecture leaves `ESR_EL1` UNKNOWN for IRQ and FIQ, and
-   the sync row's defined syndrome is not read either, so no row's comparison
-   depends on one - and it never writes an EOI: the machine is powered off
-   instead, so no interrupt is deactivated and nothing about re-entry is
-   claimed.
+   the sync row's syndrome is defined (`EC` `0x15`, SVC from AArch64) but not
+   read either, so no row's comparison depends on a syndrome - and it never
+   writes an EOI: the machine is powered off instead, so no interrupt is
+   deactivated. That is deliberate. These rows take the exception at EL1 and
+   stay there: the fail-stop banner and the PSCI off are the whole terminal
+   path, so no row returns to EL0, no row has a second iteration, and nothing
+   spins at EL1. An image that ereted back would have to answer a question
+   these do not: with the interrupt acknowledged but never deactivated it would
+   run on in EL0 behind an interrupt that can never signal again and that
+   nothing in the image clears, while an image that returned with the source
+   still pending would re-enter the slot on the first EL0 instruction, forever.
 6. Compares `kind`, the whole 64-bit `SPSR_EL1` readback, `ELR_EL1` against
    `__m2bv_site`'s address plus the row's delivered bias (zero on the six loop
    rows and four on the sync row) and the acknowledged `INTID`, then prints one
@@ -1171,29 +1192,47 @@ with nothing else on a settled log and a clean PSCI off:
   too; it is zero here for the reserved, architecturally cleared and
   copy-field reasons given in section 10.
 
-  On the three lower-EL rows the same equality pins a different thing. The word
-  is not the entry's account of a context the image inherited but the `movz`
-  literal the row's own prologue wrote into `SPSR_EL1`, which its `eret` loaded
-  into `PSTATE` and which the exception that ended the row copied back:
-  `0x3c0`, `0x340` and `0x380` are those three literals, EL0t (`0b0000`) with
-  NZCV zero and D, A, I and F exactly as the row set them. The audit derives
-  the `movz` encoding and its operand from the row's declared value before the
-  build boots, so a row cannot write one word and gate another. What the
-  equality then adds is a pin on the model: QEMU's `eret` must load `PSTATE`
+  On the three lower-EL rows the same equality pins a different thing: not the
+  entry's account of a context the image inherited but the word the exception
+  copied out of EL0, and each row's own `eret` is its only writer. `0x3c0`,
+  `0x340` and `0x380` are the three `movz` literals: `M[3:0] = 0b0000` (EL0t,
+  the interrupted context's level), `M[4] = 0` (the AArch64 source), NZCV zero,
+  and D, A, I and F exactly as the row set them - all four masked on the sync
+  row, I clear with D, A and F masked on the IRQ row, F clear with D, A and I
+  masked on the FIQ row. The handover's DAIF mask and the prologue's
+  `msr NZCV, xzr` are EL1 state: the `eret` replaces `PSTATE` with the literal,
+  so neither is what EL0 runs under. The audit derives the `movz` encoding and
+  its operand from the row's declared value before the build boots, so a row
+  cannot write one word and gate another. What the equality then adds is a pin
+  on the model: QEMU's `eret` must load `PSTATE`
   from `SPSR_EL1`, its EL0 execution must hold D and A as written, and its
   entry to EL1 must save them unchanged. Whether an EL0 context is
   architecturally required to hold either bit as the `eret` wrote it was not
   probed separately, so a model that treated one as zero at EL0 would print a
   different `spsr` and be refused, fail-closed, and the failure would be this
   pin's.
+
+  The row's `eret` and the frame it leaves behind are separate claims. The
+  instruction installs `PSTATE` from `SPSR_EL1` and branches to `ELR_EL1`, so
+  the re-entered context is EL0t with `M` selecting `SP_EL0`; and it consumes
+  neither register, so both go on holding the literal and the site address the
+  row wrote until the exception overwrites them with the context it
+  interrupted. What the gate compares is that second thing, the captured frame,
+  not the writeback. The sync row shows they are different claims rather than
+  one: its `eret` wrote `ELR_EL1` as the site, and the frame holds `site + 4`,
+  the `svc`'s preferred return address.
 - `elr` is `__m2bv_site` on the six loop rows and `__m2bv_site + 4` on the
   sync row, whose `svc` has a preferred return address one instruction later.
-  The runner builds the expected string from the symbol in the same ELF, and
-  the offset is not free: each row declares its site's shape, and the audit
-  refuses a row whose declared delivered offset is not the one that shape
-  produces - zero for a self-loop, four for an `svc`. The `fail-elr` self-test
-  is the one build whose `want` is not the delivered value, and it exists to
-  show that this comparison is load-bearing.
+  For an asynchronous exception the architecture saves the address of the EL0
+  instruction that was about to execute - the `eret`'s own target, not the
+  `eret` - and on the two interrupt rows that target is `__m2bv_site`, the
+  label immediately after the `eret` whose address the row's `adr` writes into
+  `ELR_EL1`. The runner builds the expected string from the symbol in the same
+  ELF, and the offset is not free: each row declares its site's shape, and the
+  audit refuses a row whose declared delivered offset is not the one that
+  shape produces - zero for a self-loop, four for an `svc`. The `fail-elr`
+  self-test is the one build whose `want` is not the delivered value, and it
+  exists to show that this comparison is load-bearing.
 - `intid` is the raw `ICC_IAR{0,1}_EL1` word, compared with 30. It is what
   proves a real interrupt was pending and was acknowledged: the arbitration is
   the controller's, not the image's. Reading the raw word rather than its
@@ -1310,8 +1349,21 @@ version of this probe had.
   of its own pinned executable section, every decoded `.word` accounted for,
   every branch on an instruction - the same scan on this image's own copy
   (`.m2bfp_rx` at `0x4008_0000`, `0x8000` bytes);
+- that scan's coverage boundary here is the panic image's, not the clean
+  image's: the MMU is off, so instruction fetch takes no permission and every
+  loaded byte is executable in principle, while the scan classifies only the
+  pinned `.m2bfp_rx`. EL0 does not widen it - the only instruction an EL0
+  context executes is the site's, and that block is disassembled from the
+  section's own grid and pinned instruction for instruction - and the rest of
+  the image is executable and unscanned exactly as section 10 says of the
+  terminal image. Section 6 states the boundary for all three images;
 - the image's SHA-256 is the reviewed value for that row, compared before the
-  boot.
+  boot. The digest is identity, not classification: it refuses any rebuilt
+  image until a human re-pins it, so an incidental `Location` move and a
+  semantic edit arrive the same way. What separates them is the artifact diff
+  above - five bytes, all in `.rodata`, none in the executable section - plus
+  the mutation rows, which patch bypassed copies and are refused by the
+  structural checks before any digest is consulted.
 
 As in section 10, the list above is not the evidence that each check is
 load-bearing: the mutation table below is, and a check no listed mutation
