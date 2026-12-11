@@ -1086,9 +1086,10 @@ with nothing else on a settled log and a clean PSCI off:
   `[19:16]`, `[15:14]` and `[5]`, and `ALLINT` `[13]`, which FEAT_NMI would
   implement - a machine with it set prints `spsr=0x2344` and is refused.
   `[3:0]` is the `0b0100` quoted above with `[4]` clear as the AArch64 bit,
-  and the upper half `[63:32]` is RES0 on this pin too - `[36]` to `[32]` are
-  `UINJ`, `PACM`, `EXLOCK`, `PPEND` and `PM`, which FEAT_UINJ, FEAT_PAuth_LR,
-  FEAT_GCS, FEAT_SEBEP and FEAT_EBEP would implement, and `[63:37]` is RES0.
+  and in the upper half `[63:37]` is reserved by the architecture, while `[36]`
+  to `[32]` are `UINJ`, `PACM`, `EXLOCK`, `PPEND` and `PM`, which FEAT_UINJ,
+  FEAT_PAuth_LR, FEAT_GCS, FEAT_SEBEP and FEAT_EBEP would implement and which
+  read zero here because cortex-a72 implements none of the five.
   `SPSR_EL1` is 64 bits wide, so the gate's `u64` constant pins the upper half
   too; it is zero here for the reserved, architecturally cleared and
   copy-field reasons given in section 10. A later row that writes any of
