@@ -729,16 +729,17 @@ Four fields of the banner are decoded rather than copied:
   `DIT`, `TCO`, `BTYPE`, `PAN`, `UAO`, `SS`, `IL`) must read zero too: the
   first six are RES0 on cortex-a72, and `SS` and `IL` are copies of the
   interrupted `PSTATE` that are zero for this image, which neither single-steps
-  nor runs in Illegal Execution state. The rest of the word is accounted for
-  too: `[27:26]`, `[19:16]`, `[15:14]`, `[5]` and the upper half `[63:32]` are
-  RES0 on cortex-a72, `[4]` is the mode's clear AArch64 bit, and `[13]` is
-  `ALLINT`, which FEAT_NMI would implement. This image writes none of these
-  fields and never writes `SCTLR_EL1`, so a nonzero value there is the
-  handover's or an entry effect's, not the image's; a machine whose value
-  differs prints a different `spsr` and is refused, which is the point of
-  pinning the pinned model's exact line. An implementing model is not by
-  itself such a machine -
-  implementing a field does not set it. `PAN` is the one an entry can set
+  nor runs in Illegal Execution state. The rest of the word is RES0 on this
+  pin: `[27:26]`, `[19:16]`, `[15:14]` and `[5]`, and `ALLINT` `[13]`, which
+  FEAT_NMI would implement. `[4]` is the mode's clear AArch64 bit, and
+  `SPSR_EL1` is a 32-bit register, so there is nothing above bit 31 for the
+  pin to account for. This image writes none of these fields and never writes
+  `SCTLR_EL1`, so a nonzero value there is the handover's, a debugger's (an
+  external debugger sets `MDSCR_EL1.SS`), or an entry effect's, not the
+  image's; a machine whose value differs prints a different `spsr` and is
+  refused, which is the point of pinning the pinned model's exact line. An
+  implementing model is not by itself such a machine - implementing a field
+  does not set it. `PAN` is the one an entry can set
   without anyone editing this image: taking an exception to EL1 with
   `SCTLR_EL1.SPAN` zero sets `PSTATE.PAN`, and such a machine would print
   `spsr=0x4003c4` and be refused. Whether `SPAN` is zero belongs to the
@@ -1074,13 +1075,14 @@ with nothing else on a settled log and a clean PSCI off:
   context entered under Software Step prints `spsr=0x200344` and is refused),
   and `IL` `[20]` is that context's Illegal Execution state bit, zero here
   because it is ordinary AArch64 execution (a context that was in Illegal
-  Execution state prints `spsr=0x100344`). Nothing else in the word is left
-  unaccounted for: `[27:26]`, `[19:16]`, `[15:14]` and `[5]` are RES0 on this
-  pin, `[13]` is `ALLINT`, which FEAT_NMI would implement - a machine with it
-  set prints `spsr=0x2344` and is refused - `[3:0]` is the `0b0100` quoted
-  above with `[4]` clear as the AArch64 bit, and the upper half `[63:32]` is
-  RES0. A later row that writes any of these eight fields must declare it, as
-  `D` and `A` are declared here.
+  Execution state prints `spsr=0x100344`). The rest of the word is RES0 on
+  this pin: `[27:26]`, `[19:16]`, `[15:14]` and `[5]`, and `ALLINT` `[13]`,
+  which FEAT_NMI would implement - a machine with it set prints `spsr=0x2344`
+  and is refused. `[3:0]` is the `0b0100` quoted above with `[4]` clear as the
+  AArch64 bit, and `SPSR_EL1` is a 32-bit register, so there is nothing above
+  bit 31 to account for: the upper half of the gate's `u64` constant is zero
+  because the read is zero-extended. A later row that writes any of these
+  eight fields must declare it, as `D` and `A` are declared here.
 - `elr` is `__m2bv_site`. That is the point of the self-loop; the runner builds
   the expected string from the symbol in the same ELF. Every row pins a bias of
   zero; the `fail-elr` self-test is the only build whose bias is not zero, and
