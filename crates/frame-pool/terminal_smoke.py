@@ -43,7 +43,10 @@ Statically, before anything boots:
 * `__m2bf_sp0_sync_probe` is exactly `msr SP_EL0, x0; msr SPSel, #0; msr NZCV,
   xzr; isb; svc #0; mov x0, #0xff; b m2bf_unexpected`, `__m2bf_sp0_svc` names
   the `svc` itself, and the image contains no atomic RMW from the three
-  families the clean image's scan enumerates;
+  families the clean image's scan enumerates - over every 4-byte unit of its own
+  executable section, with its `.word` data words decoded back to instructions
+  (`clean.executable_word_errors`, the same scan and the same closed list), so
+  this image's literal pool is matched too;
 * the image's SHA-256 is the reviewed value, checked before boot. A rebuilt or
   patched image fails the gate instead of quietly redefining what "the exact
   lines" mean.
@@ -83,6 +86,7 @@ import math
 import os
 import re
 import shlex
+import struct
 import subprocess
 import sys
 import time
@@ -374,16 +378,20 @@ def check_image(path):
 
     # --- Disassembly: the shared fragment, then this image's own code. ------
     try:
-        disassembly, blocks = clean.instruction_blocks(path)
+        _, blocks = clean.instruction_blocks(path)
     except rust_tools.ToolProblem as problem:
         errors.append(f"{path}: cannot disassemble using the compiler's LLVM "
                       f"tools: {problem}")
         return errors, found
-    exclusive = [line.strip() for line in disassembly.splitlines()
-                 if clean.EXCLUSIVE_RE.search(line)]
-    if exclusive:
-        errors.append(f"{path}: contains atomic RMW/exclusive instructions: "
-                      f"{exclusive[:3]!r}")
+    try:
+        problems = clean.executable_word_errors(path, image)
+    except rust_tools.ToolProblem as problem:
+        errors.append(f"{path}: cannot disassemble using the compiler's LLVM "
+                      f"tools: {problem}")
+        return errors, found
+    except (ValueError, struct.error, IndexError) as error:
+        problems = [f"cannot enumerate the executable units: {error}"]
+    errors.extend(f"{path}: {problem}" for problem in problems)
     errors.extend(f"{path}: {problem}"
                   for problem in clean.vector_slot_errors(blocks, found))
     errors.extend(f"{path}: {problem}"
@@ -651,15 +659,6 @@ IMAGE_MUTATIONS = [
 ]
 
 
-def patched(image, loads, vaddr, word):
-    """`image` with the four bytes at `vaddr` replaced by `word`."""
-    for base, filesz, _memsz, offset in loads:
-        if base <= vaddr and vaddr + 4 <= base + filesz:
-            at = offset + (vaddr - base)
-            return image[:at] + word.to_bytes(4, "little") + image[at + 4:]
-    raise ValueError(f"{vaddr:#x} is not file-backed")
-
-
 def image_mutation_errors(elf, found, args):
     """Each patched artifact must be refused for its stated reason."""
     errors = []
@@ -681,7 +680,7 @@ def image_mutation_errors(elf, found, args):
             displacement = (handler - (vaddr + 0x4)) >> 2
             word = 0x1400_0000 | (displacement & 0x03ff_ffff)
         try:
-            mutated = patched(image, loads, vaddr, word)
+            mutated = clean.patch_word(image, loads, vaddr, word)
         except ValueError as error:
             errors.append(f"image mutation {name!r}: {error}")
             continue
@@ -772,13 +771,16 @@ def main(argv):
             print("m2b-terminal-smoke: image check: no __m2bf_sp0_svc symbol",
                   file=sys.stderr)
             return EXIT_FAIL
-        problems = oracle_mutation_errors(svc) + image_mutation_errors(elf, found, args)
+        problems = (oracle_mutation_errors(svc)
+                    + image_mutation_errors(elf, found, args)
+                    + clean.word_mutation_errors(elf, args, check_image))
         if problems:
             for problem in problems:
                 print(f"m2b-terminal-smoke: mutation: {problem}", file=sys.stderr)
             return EXIT_FAIL
         print(f"  mutations: {len(ORACLE_MUTATIONS) + 1} oracle and "
-              f"{len(IMAGE_MUTATIONS)} image defects refused for the stated reason")
+              f"{len(IMAGE_MUTATIONS) + len(clean.WORD_MUTATIONS)} image defects "
+              "refused for the stated reason")
 
     exit_code = run_once(qemu, args)
     if exit_code == EXIT_OK:

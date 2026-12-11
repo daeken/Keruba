@@ -13,12 +13,15 @@
 # unchecked memory access or escape hatch, a `no_std` build for the bare-metal
 # target, a static audit of the vector table and the one recoverable handler
 # (`handler_check.py`, which also rebuilds twelve broken sources), the composed
-# QEMU probe (`frame_smoke.py`), which builds the opt-in `m2b-frame-probe` image
-# and requires its exact serial lines, and the second, separately built
-# terminal-slot panic image (`terminal_smoke.py`), which executes one of the
-# fifteen terminal vector slots and must stop at the banner. Nothing here is a
-# proof: `docs/m2b-frame-pool.md` is the normative text and the inventory row
-# stays `specified_unverified`.
+# QEMU probe (`frame_smoke.py`), which builds the opt-in `m2b-frame-probe` image,
+# decodes every unit of its executable section including the `.word` literal
+# pool, refuses atomic RMW and branches into data, and requires its exact serial
+# lines, and the second, separately built terminal-slot panic image
+# (`terminal_smoke.py`), which executes one of the fifteen terminal vector slots
+# and must stop at the banner. Both runners also plant atomic encodings and a
+# branch in their own non-instruction words and show the audit refusing them.
+# Nothing here is a proof: `docs/m2b-frame-pool.md` is the normative text and the
+# inventory row stays `specified_unverified`.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -165,7 +168,10 @@ fi
 python3 "$here/handler_check.py" --mutations --readobj "$readobj" --objdump "$objdump"
 
 printf '== composed QEMU probe\n'
-python3 "$here/frame_smoke.py" "$@"
+# `--mutations` replays the executable-section evidence: three atomic encodings
+# (one per family) and one branch planted in the image's own non-instruction
+# words must each be refused for the stated reason before the image boots.
+python3 "$here/frame_smoke.py" --mutations "$@"
 
 # The terminal-slot panic image is a second build of the same package with its
 # own linker script, its own digest and its own exact oracle. `--mutations` also
