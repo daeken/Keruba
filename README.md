@@ -87,10 +87,10 @@ stores for those decisions and runs the A/B discriminator on one managed VA -
 B's seed, A's fill, A's revocation and withdrawal, a fresh read-only mapping of
 B that must load B's marker, then B unmapped with its lease live, A scrubbed
 over all 4096 bytes and reallocated with a fresh identity. It also boots a
-terminal-slot panic image and eleven builds of a vector-gate image that
-executes seven slots: four current-EL IRQ/FIQ ones against one armed GICv3
-group, and the three lower-EL AArch64 ones, entered by an `eret` whose
-`SPSR_EL1` and `ELR_EL1` the row writes itself. See the
+terminal-slot panic image and fourteen builds of a vector-gate image that
+executes ten slots: four current-EL IRQ/FIQ ones against one armed GICv3
+group, and the six lower-EL ones - three AArch64 and three AArch32 - entered by
+an `eret` whose `SPSR_EL1` and `ELR_EL1` the row writes itself. See the
 [frame-pool contract](docs/m2b-frame-pool.md). Specification only: no proof, no
 C6 cut and no admission path.
 

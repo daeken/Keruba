@@ -7,10 +7,10 @@ page-table stores for the same decisions and runs the exact A/B discriminator of
 [`m2b-platform.md`](m2b-platform.md#4-exact-ab-discriminator-and-claim-boundary)
 section 4. A second, separately built image of the same package executes one of
 the fifteen terminal vector slots and stops at the banner (section 10). A third
-executes seven slots - four of the current-EL IRQ/FIQ quadrant and the three
-lower-EL AArch64 ones - under a gate that arms one GICv3 group, enters the row
-with the row's own prologue or its own `eret`, and acknowledges one interrupt
-(section 11). All three are what `bash crates/frame-pool/check.sh` checks and
+executes ten slots - four of the current-EL IRQ/FIQ quadrant, the three
+lower-EL AArch64 ones and the three lower-EL AArch32 ones - under a gate that
+arms one GICv3 group, enters the row with the row's own prologue or its own
+`eret`, and acknowledges one interrupt (section 11). All three are what `bash crates/frame-pool/check.sh` checks and
 the scope the verification inventory records as `M2B-FRAME-POOL`, status
 `specified_unverified`.
 
@@ -58,9 +58,9 @@ and nothing else, and it is not part of the seventeen-line sequence described
 here. The third bin (section 11) is a separate image with its own gate
 (`vector_gate_smoke.py`): it arms one GICv3 group, unmasks one class or
 `eret`s to EL0 with that class already unmasked, and enters four of the
-current-EL IRQ/FIQ slots or the three lower-EL AArch64 slots. It is not part
-of that sequence either, and neither probe image licenses an interrupt in an
-image that manages the pool.
+current-EL IRQ/FIQ slots or three of the six lower-EL slots (AArch64 or
+AArch32). It is not part of that sequence either, and neither probe image
+licenses an interrupt in an image that manages the pool.
 
 It does **not** claim, and must not be read as claiming:
 
@@ -95,12 +95,12 @@ It does **not** claim, and must not be read as claiming:
   Neither is designed around. The record is one pinned static, not a stack or
   task context;
 - more than one terminal vector slot: section 10 executes `+0x000` only, of
-  the fifteen terminal slots. The vector gate of section 11 executes seven
+  the fifteen terminal slots. The vector gate of section 11 executes ten
   more - the four current-EL IRQ/FIQ slots `+0x080`, `+0x100`, `+0x280` and
-  `+0x300` under a GIC-pended interrupt, and the three lower-EL AArch64 slots
-  `+0x400`, `+0x480` and `+0x500` entered by a row's own `eret` - and says
-  nothing about the remaining seven or about entering any of them by another
-  route;
+  `+0x300` under a GIC-pended interrupt, and the six lower-EL slots `+0x400`,
+  `+0x480` and `+0x500` (AArch64) and `+0x600`, `+0x680` and `+0x700`
+  (AArch32) entered by a row's own `eret` - and says nothing about the
+  remaining four SError slots or about entering any of them by another route;
 - that removing a barrier would fail, that QEMU retained a stale TLB entry, or
   anything about silicon, caches, or another machine type;
 - any Linux ABI, userspace, or M3 behaviour.
@@ -428,15 +428,24 @@ errors). That is the scan's boundary, stated with the terminal image in section
 10; closing it would mean scanning every byte the image loads, which this check
 does not do.
 
-The eleven vector-gate images of section 11 run with the MMU off under the same
-entry check, so their boundary is the panic image's, not the clean image's:
-`.m2bfp_rx` is the one section this scan classifies, and `.m2bfp_ro`, the record
-and the stack are executable and unscanned there too. EL0 does not widen it:
-the only instruction an EL0 context executes is the row's site instruction, and
-the audit proves that instruction is in `.m2bfp_rx` - it disassembles the site
-block from the pinned section's own grid, requires it to begin at the word
-after the prologue, and pins its first entry as the row's `svc` or
-self-branch - so every byte EL0 executes is scanned. The rest of the loaded
+The fourteen vector-gate images of section 11 run with the MMU off under the
+same entry check, so their boundary is the panic image's, not the clean
+image's: `.m2bfp_rx` is the one section this scan classifies, and `.m2bfp_ro`,
+the record and the stack are executable and unscanned there too. EL0 does not
+widen it: the only instruction an EL0 context executes is the row's site
+instruction, and the audit proves that instruction is in `.m2bfp_rx` - it
+disassembles the site block from the pinned section's own grid, requires it to
+begin at the word after the prologue, and pins its first entry as the row's
+`svc` or self-branch - so every byte EL0 executes is scanned. On the three
+AArch32 rows the site words are raw A32 encodings, and the audit pins them by
+value rather than by mnemonic: the pinned disassembler decodes the section as
+AArch64, so it prints the A32 `svc #0` as `<unknown>` and the A32 `b .` as
+`bics x30, xzr, xzr, ror #63`, and neither text is a statement about the word.
+They are emitted with the assembler's `.inst` directive for a reason that
+matters to this very scan: a `.word` directive gives the assembler a data
+mapping symbol, the section's grid then renders those bytes as `.word` data
+rather than as a site instruction, and the site block this audit disassembles
+would be missing the word it pins. The rest of the loaded
 image is executable in principle and outside this check, exactly as section 10
 states it for the panic image, and nothing in a vector row's control flow
 leaves the section. A translation regime with an EL0-executable page elsewhere
@@ -601,11 +610,11 @@ sequence is the compiled sequence the disassembly check reads.
 | Boot evidence | one pinned boot, exactly the seventeen complete lines above once each (fifteen A/B, then two negative-phase carrying the observed `elr=`/`spsr=`), clean PSCI off |
 | Terminal-slot image | the second bin (`--features panic-image`) built into its own target directory, with its own linker script and enforced SHA-256, checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the seven probe instructions, the same pinned-section atomic-RMW scan on its own linked copy (`.m2bfp_rx` at `0x4008_0000`, `0x8000` bytes, 8192 units, decoded words and the `<unknown>` naming rule included); boot evidence is exactly the four complete lines of section 10 once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x5600_0000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, the location line) and a clean PSCI off |
 | Terminal-slot rejections | `terminal_smoke.py --mutations` (run by `check.sh`): six oracle and ten image defects, each refused for the stated reason |
-| Vector-gate image | the third bin (`--features vector-gate,<row>`) built eleven times, once per row and self-test, each into its own target directory, with its own linker script envelope and enforced SHA-256 checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the row's prologue instruction for instruction (including the eight-instruction lower-EL preamble, its site's `svc` or branch, and the `SPSR_EL1`/`ELR_EL1` declaration derived from the row's own `mov` and `adr`), the ten-instruction gate capture, the single `DAIFClr` and the entry `DAIFSet, #0xf` (or no `DAIFClr` at all on a lower-EL row, whose `eret` carries the mask), the same pinned-section atomic-RMW scan on its own linked copy, and one exact four-line oracle per scenario (boot, GIC readback, `ok` or self-test `FAIL` banner with `kind`/`spsr`/`elr`/`intid`, location line) with a clean PSCI off |
-| Vector-gate rejections | `vector_gate_smoke.py --mutations` (run by `check.sh`): eight oracle, six artifact and five word defects per scenario, each refused for the stated reason, plus one declaration defect on every build and a second on the three lower-EL builds; the four self-test builds show a wrong expectation printing `FAIL` instead of `ok`, one per compared field |
+| Vector-gate image | the third bin (`--features vector-gate,<row>`) built fourteen times, once per row and self-test, each into its own target directory, with its own linker script envelope and enforced SHA-256 checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the row's prologue instruction for instruction (including the eight-instruction lower-EL preamble, its site's `svc` or branch - the three AArch32 rows' site words compared by value, since the pinned disassembler decodes the section as AArch64 - and the `SPSR_EL1`/`ELR_EL1` declaration derived from the row's own `mov` and `adr`, with the word's mode field required to agree with the site's machine), the ten-instruction gate capture, the single `DAIFClr` and the entry `DAIFSet, #0xf` (or no `DAIFClr` at all on a lower-EL row, whose `eret` carries the mask), the same pinned-section atomic-RMW scan on its own linked copy, and one exact four-line oracle per scenario (boot, GIC readback, `ok` or self-test `FAIL` banner with `kind`/`spsr`/`elr`/`intid`, location line) with a clean PSCI off |
+| Vector-gate rejections | `vector_gate_smoke.py --mutations` (run by `check.sh`): eight oracle, six artifact and five word defects per scenario, each refused for the stated reason, plus one declaration defect on every build and three more on each of the six lower-EL builds; the four self-test builds show a wrong expectation printing `FAIL` instead of `ok`, one per compared field |
 | Executable-section rejections | `frame_smoke.py --mutations` (run by `check.sh`): the three atomic encodings, one undecodable word and one direct branch below, each planted in the clean image's own non-instruction words and refused for the stated reason; the same five rows run against the panic image |
 | Trusted | the assembly text and its Rust ABI interaction (all three images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs` and the `unsafe` GIC/register access in `vector_image.rs`, the linker scripts and the per-bin build flags, the host model's rules, the pinned `llvm-objdump`'s rendering and `llvm-objcopy`'s decode of the `.word` units (what the scan reads is that disassembler's text of those bytes, including its printing of a literal load's target as the address the `<unknown>` naming rule matches), QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries, the GICv3 distributor, redistributor and CPU interface including its interrupt arbitration and acknowledge registers, and the PL011 |
-| Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated; the terminal-slot image proves one route to the banner, not a terminal-slot mechanism, eight of the fifteen terminal slots are executed (sections 10 and 11) and the other seven are pinned but unexecuted - the three lower-EL AArch32 rows and the four SError rows, the latter unprovokable on this pin (section 11); the interrupt rows pin what one boot each on QEMU's TCG showed, not an architectural guarantee of the take point, and are not a handler |
+| Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated; the terminal-slot image proves one route to the banner, not a terminal-slot mechanism, eleven of the fifteen terminal slots are executed (sections 10 and 11) and the other four are pinned but unexecuted - the four SError rows, unprovokable on this pin (section 11); the interrupt rows pin what one boot each on QEMU's TCG showed, not an architectural guarantee of the take point, and are not a handler |
 
 Negative evidence, owner-produced and not part of `check.sh`; each row is a
 patched copy of this image or its source, run once against the same runner.
@@ -882,7 +891,7 @@ Bounded further:
 - one slot, not fifteen. The other fourteen terminal slots are pinned
   instructions this section never executes; nothing here says a `+0x080`,
   `+0x400` or `+0x600` entry would behave the same, even though each is the
-  same two instructions. Section 11 enters seven of them, but through its own
+  same two instructions. Section 11 enters ten of them, but through its own
   gate and its own argued entry, which is a different claim;
 - the exception is one `svc` with a known immediate from a known mode. There is
   no IRQ, FIQ or SError, no lower-EL entry, no nested exception, and no
@@ -892,22 +901,27 @@ Bounded further:
 - it is one boot on the pinned QEMU, not silicon, and nothing is proved. The
   row stays `M2B-FRAME-POOL`, `specified_unverified`.
 
-## 11. Seven slots under one gate: current-EL and lower-EL AArch64
+## 11. Ten slots under one gate: current-EL, lower-EL AArch64 and AArch32
 
 Section 10 moves one terminal slot from "pinned" to "executed" with an `svc`
-that needs no controller state. This probe moves seven more, in two groups that
+that needs no controller state. This probe moves ten more, in three groups that
 share one gate. The first four need the controller: `+0x080` and `+0x100`
 (current EL with `SP_EL0` selected) and `+0x280` and `+0x300` (current EL with
 `SP_ELx`), for IRQ and FIQ. They are the interrupt half of the current-EL
 quadrant, and the part of the table an `svc` from EL1 cannot reach. The other
-three are the lower-EL AArch64 rows: `+0x400` (synchronous, taken by an `svc`
-executing at EL0), `+0x480` (IRQ taken at EL0) and `+0x500` (FIQ taken at EL0).
+six are the lower-EL rows, three in AArch64 state - `+0x400` (synchronous,
+taken by an `svc` executing at EL0), `+0x480` (IRQ taken at EL0) and `+0x500`
+(FIQ taken at EL0) - and three in AArch32 state: `+0x600` (synchronous, an A32
+`svc` at EL0), `+0x680` (IRQ taken at EL0) and `+0x700` (FIQ taken at EL0).
 What separates them from the first group is not the slot but the entry. A
 lower-EL row writes `SPSR_EL1` and `ELR_EL1` from its own source and `eret`s to
 EL0, so the two values the gate compares are the two words that row's own
 `eret` put there - a declaration the audit derives from the row's `mov` and
 `adr` before the build boots - rather than a context the image merely
-inherited.
+inherited. The three AArch32 rows write the same eight-instruction prologue;
+their one distinguishing bit is `M[4]` (`nRW`), which makes the target context
+AArch32 User mode rather than AArch64 EL0 and sends the same `eret` to the
+other half of the lower-EL table.
 
 The four interrupt rows cannot be checked the way `+0x000` is. The
 architecture leaves `ESR_EL1` UNKNOWN for IRQ and FIQ, so no syndrome is
@@ -917,10 +931,10 @@ interrupt does leave is the slot body's own `mov x0, #kind` (which slot ran),
 `SPSR_EL1` (the `PSTATE` the exception entry interrupted) and `ELR_EL1` (where
 it was interrupted); the interrupt's identity has to be read from the
 controller, by acknowledging it. So every image arms one interrupt source and
-makes it pending. The six rows whose one unmasked class is the armed one take
-it. The sync row, whose `PSTATE` is fully masked at EL1 and at EL0, cannot, so
-its pending PPI stays pending across the `svc` and the gate acknowledges it
-afterwards - which is what that row's `intid` line means. Only to show a stray
+makes it pending. The eight rows whose one unmasked class is the armed one take
+it. The two sync rows, whose `PSTATE` is fully masked at EL1 and at EL0, cannot,
+so their pending PPI stays pending across the `svc` and the gate acknowledges it
+afterwards - which is what those rows' `intid` line means. Only to show a stray
 acknowledge is refused, `fail-intid` pends a second source at a higher
 priority: the acknowledge returns it and the comparison refuses the value. The
 image then unmasks one class, or `eret`s to EL0 with that class already clear
@@ -935,19 +949,22 @@ pre-admission: no descriptor, no pool, no scratch mapping, translation off, one
 PE, its own vectors, and no pool page in any address it can form: with
 translation off every address is physical, and the three PT_LOADs are the only
 memory the image maps or touches, so the linked handler's `0x5000_0000` is a
-comparison constant, not a translation and not a mapping. The three lower-EL
-rows add a real EL0 AArch64 context without widening that picture: with
-translation off, EL0 fetches this image's own linked text at its physical
-address and executes only the instruction the audit pins at `__m2bv_site` -
-the `svc`, or the self-branch - performs no data access, and the exception
-that ends it is its only exit, because nothing returns to it.
+comparison constant, not a translation and not a mapping. The six lower-EL
+rows add real EL0 contexts - three AArch64 and three AArch32 - without widening
+that picture: with translation off, EL0 fetches this image's own linked text at
+its physical address and executes only the instruction the audit pins at
+`__m2bv_site` - the `svc`, or the self-branch - performs no data access, and
+the exception that ends it is its only exit, because nothing returns to it. In
+an AArch32 context the stack pointer is R13, which is the banked `SP_EL0` on
+this PE; nothing in a row or its site uses it, for the same reason the AArch64
+rows do not use theirs.
 That changes what the image has entered, not what it can reach. Nothing here
 relaxes the masked entry, non-returning vectors or fail-stop requirements for an
 image that manages the pool, and this probe licenses no interrupt there.
 
 The image is `kernel/m2b-frame-probe`'s third bin (`--features
 vector-gate,<row>`, bin `m2b-vector-gate-probe`, sources `src/vector_main.rs`,
-`src/vector_image.rs`, `src/vector_gate.s` and seven prologue files), built once
+`src/vector_image.rs`, `src/vector_gate.s` and ten prologue files), built once
 per row into its own target directory. Like the panic image it compiles
 `vectors.s` itself; it does not share a linked artefact with the other two bins.
 `crates/frame-pool/vector_gate_smoke.py` is its gate; `check.sh` runs it after
@@ -955,7 +972,7 @@ per row into its own target directory. Like the panic image it compiles
 interactively with serial on stdio; it skips the static audit, the digest
 comparison and the oracle, so that boot is inspection, not evidence.
 
-**The rows.** Seven rows, and four builds that keep a deliberately wrong
+**The rows.** Ten rows, and four builds that keep a deliberately wrong
 expectation (below).
 
 | Row | Slot | `SPSel` | GIC group | kind | `SPSR_EL1` | INTID | Feature |
@@ -969,8 +986,9 @@ expectation (below).
 | `fail-spsr` | `+0x080` | `SP_EL0` | 1 | 1 | `0x345` expected, `0x344` run | 30 | `gate-fail-wrong-spsr` |
 | `fail-elr` | `+0x280` | `SP_ELx` | 1 | 5 | `0x345` | 30 | `gate-fail-wrong-elr` |
 
-The three lower-EL rows are a second group, and their `PSTATE` column names the
-word the row's own `eret` wrote rather than a context this image entered from:
+The lower-EL rows are a second and a third group, and their `PSTATE` column
+names the word the row's own `eret` wrote rather than a context this image
+entered from:
 
 | Row | Slot | Exception | `PSTATE` written | GIC group | kind | `SPSR_EL1` | INTID | Feature |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -978,44 +996,104 @@ word the row's own `eret` wrote rather than a context this image entered from:
 | `lower-a64-irq` | `+0x480` | IRQ at EL0 | EL0t, I clear | 1 | 9 | `0x340` | 30 | `row-lower-a64-irq` |
 | `lower-a64-fiq` | `+0x500` | FIQ at EL0 | EL0t, F clear | 0 | 10 | `0x380` | 30 | `row-lower-a64-fiq` |
 
-On the three lower-EL rows the gate's `SPSR_EL1` constant is the literal the
+The AArch32 group is the same entry with one bit changed:
+
+| Row | Slot | Exception | `PSTATE` written | GIC group | kind | `SPSR_EL1` | INTID | Feature |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `lower-a32-sync` | `+0x600` | A32 `svc` at EL0 | AArch32 User, F/I/A/E set | 1 | 12 | `0x3d0` | 30 armed, never taken | `row-lower-a32-sync` |
+| `lower-a32-irq` | `+0x680` | IRQ at EL0 | AArch32 User, I clear | 1 | 13 | `0x350` | 30 | `row-lower-a32-irq` |
+| `lower-a32-fiq` | `+0x700` | FIQ at EL0 | AArch32 User, F clear | 0 | 14 | `0x390` | 30 | `row-lower-a32-fiq` |
+
+**The AArch32 word.** `0x3d0`, `0x350` and `0x390` are the AArch64 rows'
+`0x3c0`, `0x340` and `0x380` with one bit set, and that bit changes what the
+rest of the word means. `M[4]` is `nRW`: set, the `eret` enters AArch32 state,
+and `M[3:0] = 0b0000` with it is AArch32 User mode (`M[4:0] = 0b10000`), not
+EL0t. In that state bit 9 is `CPSR.E`, the data endianness, where the AArch64
+word has `PSTATE.D`; the rows set it as the AArch64 rows set D, their sites
+perform no data access, so it changes nothing they execute, and the equality
+pins the model's readback of it. Bit 8 is `CPSR.A` in both accounts, and bit 5
+(`T`) is clear, which is what makes the context A32 rather than T32. The stack
+pointer of an AArch32 User context is R13, the banked `SP_EL0` on this PE; the
+rows install a mapped value there for the same reason the AArch64 rows do, and
+nothing reads it.
+
+The site's two words are raw A32 encodings: `svc #0` is `0xef000000` and `b .`
+is `0xeafffffe`. They are emitted with the assembler's `.inst` directive rather
+than `.word`, because a `.word` takes a data mapping symbol: the section then
+renders those bytes as `.word` data, the shared scan treats them as literal-pool
+words, and the site block this audit disassembles would not contain the word it
+pins. The audit compares them by value, because the pinned disassembler
+decodes the section as AArch64 and prints the `svc` as `<unknown>` and the
+branch as `bics x30, xzr, xzr, ror #63` - each a checkable text that is not a
+statement about the bits. The `ELR_EL1` offset follows the same rule as the
+AArch64 rows and for the same reason: an A32 instruction is four bytes, so the
+A32 `svc`'s preferred return address is the next instruction, `site + 4`, while
+the two interrupt rows save the address of the A32 instruction their EL0
+context was about to execute - the `b .` at the site - which is `site + 0`.
+
+**A T32 row is not built, and the narrow site is why.** With `T` set the same
+`eret` reaches the same `+0x600` slot, because the exception is still a
+synchronous one from AArch32 EL0, but the site's four bytes are then two
+16-bit T32 halfwords rather than one A32 word: `0x0000` is `movs r0, r0` and
+the word at `site + 2`, `0xef00fffe`, is a coprocessor encoding that is
+UNDEFINED when executed from EL0. One boot measured that, with only the literal
+moved to `0x3f0` and the digest bypassed: the same `+0x600` slot ran with
+`kind=12` (a synchronous exception from AArch32 EL0), the entry saved
+`spsr=0x3f0`, and `ELR_EL1` was `site + 2`, the address of the faulting word,
+because the preferred return address of an undefined instruction is its own
+address and not the next one. The gate would refuse that row on two fields at
+once: `spsr` is not its declared `0x3d0`, and the `elr` offset is not the four
+its declared `a32-svc-loop` site shape promises. A T32 row would need its own
+site rule - halfword units, and an exception whose preferred return address is
+the site plus two rather than four past it - and the gate has none: its site
+block is compared in 4-byte units. The measurement also shows what the row's
+declaration buys: a T32 row that declared an `a32-svc-loop` site would be told
+`site + 4` and would print `FAIL` on the machine's `site + 2`.
+
+On the six lower-EL rows the gate's `SPSR_EL1` constant is the literal the
 row's `mov` loads and the site is the row's own `adr` target, so both compared
 values are that row's declaration and the source is their only origin. The
 `fail-elr` build is the
 one whose gate is told a value the machine does not deliver - `__m2bv_site +
 4`, the first zero-fill `udf #0x0` word after the self-loop, the only one in an
-`SP_ELx` build and the first of three in an `SP_EL0` build - and the sync row
-is the one whose delivered offset is not zero, because an `svc`'s preferred
-return address is the instruction after it.
+`SP_ELx` build and the first of three in an `SP_EL0` build - and the two sync
+rows are the ones whose delivered offset is not zero, because an `svc`'s
+preferred return address is the instruction after it.
 
 Each build's reviewed SHA-256, which the runner checks before it boots
 anything:
 
 ```
-lower-a64-sync  66528  40dd27c90c797c5f4d3c125a5a372058b933c243467e6edf7f145ebadb36eb49
-lower-a64-irq   66528  abe7656b21f19a3776a3206703fbbada037ca86aa9a2b969139abd23511f09a0
-lower-a64-fiq   66528  684570b619a25992b0e3ed04c706e489d7bf0846a01951b7a98c56f434c7d413
-sp0-irq         66528  0761fa5bea3c3c41e6d0c4b1716e4f571ce8a6f994d674a0902741075e3c3906
-sp0-fiq         66528  8530230de0aaf118ee8dd7fd00b4a81f9c70f2aa069f608d5794ec4935344a2f
-spx-irq         66528  038d008c834bf65ff916786cd473731b270ce0b21179bef4647ef9a99de3ac24
-spx-fiq         66528  c095497b431531c7bd5baedc6b4b8cb2195e99151891048f422ce6dd7a6e7cfc
-fail-kind       66528  dbade9fb78296cad45f2833133aa077217a728857b19c58c6cef7680034c4d1f
-fail-intid      66384  1c83a79608ca84d7a02ae23b64cec8ac435a01ed4220100fc8cf11713cf3e8c5
-fail-spsr       66528  202a0cf9c3677124565b4cf62d1d9398a4eece900299a504e473aec6bc5f46d4
-fail-elr        66520  3ce0f2e8a7db0c0845892918855c12099cde1197c54d4081f631824789285f26
+lower-a32-sync  66528  99ac6c2fd387c48cc2f4fc187f70d0e0d6b441572a13d4b3d89e4419c50c56dd
+lower-a32-irq   66528  d8d03444a87d180f0c7dedcf6610e1fe807013abf815160461f35a4b5cafa6aa
+lower-a32-fiq   66528  a4a775bddd956e5f13d650908eea96ee27cad98468e33b498a1653a10302da00
+lower-a64-sync  66528  cedbe7badf531deebe458b14d857155ffdd16773274c5b0523dd170403a05cb1
+lower-a64-irq   66528  0c2b52f0d7970aaf21691f7af8f100a5e2d3985c4bdf6dabc12bc703ef02415f
+lower-a64-fiq   66528  19448fb45c865286bfe3a54521029fc749a899df0cd5dec431901b15ff5e4c2a
+sp0-irq         66528  eb026f09fdf54766847c91661b1de3a12a35edebdc0000783cc61e3f0dec5919
+sp0-fiq         66528  7b4da0aa6e96125eb08622f5ae652e2522dfc0bae3d99dd404ffdea828c0a668
+spx-irq         66528  e80bfe184245430057a8299dfca0a109541e888f61a1ff30b073aa6b2f20fdec
+spx-fiq         66528  306f3660c1da43c36f2aa7e3e0bf83598d86fc781387481540af9e6d131b5927
+fail-kind       66528  ad85b6dd3811077f5115a0a9037e47fc3fb1d0fa8bbb13937c4261f934b7aff2
+fail-intid      66384  0553eea1d80febc1f423c89debba332f0e70c5d9b85b42a3b3ade808bfc8a1fc
+fail-spsr       66528  801aba30bc47610e9ac934b39c4edac4eccff51479dd72f1abe453ec610597e5
+fail-elr        66520  0e518414653b3f877670b2f5b21edfe9bc403f58b67cc4a0be92ad55748b4e13
 ```
 
-The first eight of those are builds this document already published, and none
-of their bytes changed in the executable section or in the layout: each differs
-from its published copy in exactly five bytes, all of them in the read-only data
-segment and no size. The four `core::panic::Location` records a build carries
-hold the line field of the `panic!` they belong to, and this slice adds 117
-lines above them in `vector_image.rs` - 723, 799, 804 and 822 read 840, 916,
-921 and 939 here. The digests are therefore re-pinned rather than carried over.
-The runner matches the pinned location line by file only, so the same edited
-file is still the pinned source.
+The eleven builds this document already carried are re-pinned too (the enforced
+SHA-256 of a build changes whenever a source line does, and this slice's edits
+are above the `panic!` sites). Each of those eleven differs from its published
+copy in seven bytes, all of them in the read-only data segment, with no size
+change and nothing in the executable section: the four `core::panic::Location`
+records a build carries hold the `line` field of the `panic!` or `expect` they
+belong to, and this slice adds 124 lines above them in `vector_image.rs` - 840,
+916, 921 and 939 read 964, 1040, 1045 and 1063 here, each moving one or two
+bytes of its little-endian word. The three AArch32 builds are new. All fourteen
+digests are therefore re-pinned rather than carried over. The runner matches the
+pinned location line by file only, so the same edited file is still the pinned
+source.
 
-**Why these seven.** The four current-EL rows are the ones this pin can enter
+**Why these ten.** The four current-EL rows are the ones this pin can enter
 without adding a lower EL, an AArch32 context or a translation regime: the
 image stays at EL1 with the MMU off, the state section 10 already establishes.
 `SP_EL0` and `SP_ELx` select different slot groups by `SPSel` alone, and IRQ
@@ -1026,7 +1104,13 @@ one `eret` carrying an `SPSR_EL1` this image chose enters a real EL0 AArch64
 context without a translation regime, a second image or a page of user code.
 They cover the three exceptions that arrive from EL0 in AArch64 state -
 synchronous, IRQ and FIQ - and they are the rows whose two compared values come
-from an `eret` the row writes rather than from an entry the image inherited.
+from an `eret` the row writes rather than from an entry the image inherited. The
+three AArch32 rows cost one more bit and no new envelope: the same eight-
+instruction prologue, the same site discipline, an `eret` whose word only sets
+`nRW`, and raw A32 words where the AArch64 rows have A64 ones. They cover the
+same three exceptions from the other instruction set at EL0, and they are the
+last three terminal slots this pin can reach - the four SError slots need a
+source this machine does not have.
 
 **Group 0 is the new path, and its evidence is the narrowest here.** Every
 GIC-touching image in this repository before this one uses Group 1: the M2 entry
@@ -1037,18 +1121,19 @@ enable from `0x52` to `0x51` - `GICD_CTLR` bit 0 (`EnableGrp0`) instead of bit 1
 Step 3 reads back each of those writes, and the action line pins `ctlr=0x51
 grp=0`, so a row that enabled the wrong group fails before the exception
 context is entered. What the row then shows is that this sequence enters
-`+0x100`, `+0x300` or `+0x500` and that `IAR0` returns the armed INTID. It does not exercise `ICC_CTLR_EL1.CBPR` or any
+`+0x100`, `+0x300`, `+0x500` or `+0x700` and that `IAR0` returns the armed
+INTID. It does not exercise `ICC_CTLR_EL1.CBPR` or any
 priority-grouping configuration, does not disturb the security-state split
 (`GICD_CTLR.DS` is forced to single-security-state), and says nothing about how
 a group-0 interrupt would differ from a group-1 one beyond the register it is
 acknowledged from. The one thing that is not merely read back is the entry: a
 group error has no silent path here, because only `F` is unmasked - in the
-current-EL rows by the one `DAIFClr` and in the lower-EL FIQ row by the
-`PSTATE` its `eret` loads - so the interrupt is either taken as FIQ through
+current-EL rows by the one `DAIFClr` and in the lower-EL FIQ rows by the
+`PSTATE` their `eret` loads - so the interrupt is either taken as FIQ through
 the FIQ slot or not taken at all, in
 which case no banner appears and the runner times out. Those two observations
 (the readbacks and the entered slot) plus the acknowledged word are the whole
-of the group-0 argument, which is why the three FIQ rows are separate builds
+of the group-0 argument, which is why the four FIQ rows are separate builds
 with their own digests rather than a feature bit on the IRQ rows.
 
 **What it does.**
@@ -1090,8 +1175,11 @@ with their own digests rather than a feature bit on the IRQ rows.
    prologue is eight instructions: `msr SP_EL0, x0; msr NZCV, xzr; mov x1,
    #<spsr>; msr SPSR_EL1, x1; adr x2, __m2bv_site; msr ELR_EL1, x2; isb;
    eret`, with no `DAIFClr` at all, because its unmask is the `PSTATE` the
-   `eret` loads. Its site is `svc #0` and then the self-branch for the sync
-   row, and the self-branch alone for the two interrupt rows. Nothing from a
+   `eret` loads. Its site is `svc #0` and then the self-branch for the two sync
+   rows, and the self-branch alone for the four interrupt rows; on the AArch32
+   rows those words are raw A32 encodings, so the prologue's one differing
+   literal is the one whose `nRW` bit selects AArch32 User mode for the same
+   `eret`. Nothing from a
    current-EL row's unmask to its self-loop, and nothing in a lower-EL row from
    its first `msr` to the site instruction, reads or writes memory. The
    self-loop is why a loop row has no timing component: whether the pending
@@ -1107,9 +1195,9 @@ with their own digests rather than a feature bit on the IRQ rows.
    nothing in the row reads. `m2bf_unexpected` calls
    `__m2bv_gate_capture(group0, out)`, which reads `SPSR_EL1` and `ELR_EL1` and
    then acknowledges once, `ICC_IAR1_EL1` for a group-1 row or `ICC_IAR0_EL1`
-   for a group-0 row. It stores all three. On the sync row that acknowledge
-   returns the PPI the masked `PSTATE` never let in; on the other six it
-   returns the source that entered the slot. It never reads `ESR_EL1` or
+   for a group-0 row. It stores all three. On the two sync rows that
+   acknowledge returns the PPI the masked `PSTATE` never let in; on the other
+   eight it returns the source that entered the slot. It never reads `ESR_EL1` or
    `FAR_EL1` - the architecture leaves `ESR_EL1` UNKNOWN for IRQ and FIQ, and
    the sync row's syndrome is defined (`EC` `0x15`, SVC from AArch64) but not
    read either, so no row's comparison depends on a syndrome - and it never
@@ -1123,8 +1211,8 @@ with their own digests rather than a feature bit on the IRQ rows.
    nothing in the image clears, while an image that returned with the source
    still pending would re-enter the slot on the first EL0 instruction, forever.
 6. Compares `kind`, the whole 64-bit `SPSR_EL1` readback, `ELR_EL1` against
-   `__m2bv_site`'s address plus the row's delivered bias (zero on the six loop
-   rows and four on the sync row) and the acknowledged `INTID`, then prints one
+   `__m2bv_site`'s address plus the row's delivered bias (zero on the eight loop
+   rows and four on the two sync rows) and the acknowledged `INTID`, then prints one
    banner line and powers off through PSCI. A mismatch prints `FAIL` naming
    every field and its expectation.
 
@@ -1135,8 +1223,8 @@ with nothing else on a settled log and a clean PSCI off:
 | --- | --- |
 | `boot ok, el=1 spsel=1 daif_masked=yes aff0=0 mmu_off=yes` | the entry state the image checked; the image enters on `SP_EL1`, and an `SP_EL0` row selects `SP_EL0` only in its own prologue |
 | `row sp0-irq, gic arch=3 ctlr=0x52 grp=1 igrpen=1 enabled=1 pending=1` | the controller state it read back; `ctlr=0x51 grp=0` for the FIQ rows, and `sgi=5` on the stray row |
-| `¡AY KERUBA! kernel panic: M2b vector gate: ok kind=1 spsr=0x344 elr=0x40081970 intid=30` | the banner; `elr` is a relation to `__m2bv_site`, built from the symbol, not this address, and four bytes past it on the sync row |
-| `  at kernel/m2b-frame-probe/src/vector_image.rs:916:9` | the panic formatter's location, matched as a pattern: only the file is pinned; the `FAIL` builds print their own `panic!`'s `921:5`, and both line numbers moved with this slice's edits above them |
+| `¡AY KERUBA! kernel panic: M2b vector gate: ok kind=1 spsr=0x344 elr=0x40081970 intid=30` | the banner; `elr` is a relation to `__m2bv_site`, built from the symbol, not this address, and four bytes past it on a sync row |
+| `  at kernel/m2b-frame-probe/src/vector_image.rs:1040:9` | the panic formatter's location, matched as a pattern: only the file is pinned; the `FAIL` builds print their own `panic!`'s `1045:5`, and both line numbers moved with this slice's edits above them |
 
 **The fields, decoded.**
 
@@ -1192,7 +1280,7 @@ with nothing else on a settled log and a clean PSCI off:
   too; it is zero here for the reserved, architecturally cleared and
   copy-field reasons given in section 10.
 
-  On the three lower-EL rows the same equality pins a different thing: not the
+  On the six lower-EL rows the same equality pins a different thing: not the
   entry's account of a context the image inherited but the word the exception
   copied out of EL0, and each row's own `eret` is its only writer. `0x3c0`,
   `0x340` and `0x380` are the three `movz` literals: `M[3:0] = 0b0000` (EL0t,
@@ -1212,6 +1300,20 @@ with nothing else on a settled log and a clean PSCI off:
   different `spsr` and be refused, fail-closed, and the failure would be this
   pin's.
 
+  The three AArch32 rows pin the same kind of word with two fields that change
+  meaning: `M[4] = 1` (`nRW`) with `M[3:0] = 0b0000` names AArch32 User mode,
+  so the interrupted context is AArch32 and the slot group is the other half
+  of the lower-EL table; `M[5]` (`T`) is clear, so the context is A32 rather
+  than T32; and bit 9 is `CPSR.E`, the data endianness, in place of
+  `PSTATE.D`. `0x3d0`, `0x350` and `0x390` differ from their AArch64
+  counterparts - `0x3c0`, `0x340` and `0x380` - in that one bit and nothing
+  else, so the equality separates the two machines by exactly the bit that
+  selects them, and `A` `[8]`, `I` `[7]` and `F` `[6]` are read in the
+  AArch32 account with the same meanings. The model pin is the same one: the
+  `eret` must load this `PSTATE` into an AArch32 context and the entry must
+  save it back, and the `spsr` equality is what refuses a model that reads the
+  word as an AArch64 one.
+
   The row's `eret` and the frame it leaves behind are separate claims. The
   instruction installs `PSTATE` from `SPSR_EL1` and branches to `ELR_EL1`, so
   the re-entered context is EL0t with `M` selecting `SP_EL0`; and it consumes
@@ -1221,11 +1323,12 @@ with nothing else on a settled log and a clean PSCI off:
   not the writeback. The sync row shows they are different claims rather than
   one: its `eret` wrote `ELR_EL1` as the site, and the frame holds `site + 4`,
   the `svc`'s preferred return address.
-- `elr` is `__m2bv_site` on the six loop rows and `__m2bv_site + 4` on the
-  sync row, whose `svc` has a preferred return address one instruction later.
+- `elr` is `__m2bv_site` on the eight loop rows and `__m2bv_site + 4` on the
+  two sync rows, whose `svc` has a preferred return address one instruction
+  later - four bytes, since an A64 and an A32 instruction are both four bytes.
   For an asynchronous exception the architecture saves the address of the EL0
   instruction that was about to execute - the `eret`'s own target, not the
-  `eret` - and on the two interrupt rows that target is `__m2bv_site`, the
+  `eret` - and on the four interrupt rows that target is `__m2bv_site`, the
   label immediately after the `eret` whose address the row's `adr` writes into
   `ELR_EL1`. The runner builds the expected string from the symbol in the same
   ELF, and the offset is not free: each row declares its site's shape, and the
@@ -1238,7 +1341,7 @@ with nothing else on a settled log and a clean PSCI off:
   the controller's, not the image's. Reading the raw word rather than its
   `INTID` field also pins the `CPUID` bits to 0, which this one-PE machine
   fixes. A spurious acknowledge reads `1023` and fails the comparison; it is
-  not an interrupt and cannot satisfy a row. On the sync row this is the
+  not an interrupt and cannot satisfy a row. On a sync row this is the
   source that was armed and pending, not one that entered the slot: `kind`
   says which exception that row took, and the acknowledgement says what the
   controller held.
@@ -1294,18 +1397,21 @@ version of this probe had.
 - the row's prologue instruction for instruction, from `__m2bv_probe` to the
   site label: the five `SP_EL0`, three `SP_ELx` or eight lower-EL preamble
   instructions, then the site's own instructions - the self-branch alone on a
-  loop row, `svc #0` and then the self-branch on the sync row - with each
-  branch checked as a relation to `__m2bv_site` and its encoding derived from
-  its own address (the sync row's branch is `17ffffff`, a zero displacement
-  from the word after the `svc`), and the zero-fill alignment words past them
-  - at most the three a 16-byte function boundary can need, every one of them
-  `udf #0x0`; as built each `SP_ELx` row has one, each `SP_EL0` row three, the
-  sync row three and the two lower-EL interrupt rows none, because on those
-  two the next function begins at `__m2bv_site + 4`, where the site's own
-  instructions end (each build's digest pins the bytes, so the count itself is
-  not a separate rule); the first alignment word follows the site's
-  instructions, `__m2bv_site + 4` on a loop row and `__m2bv_site + 8` on the
-  sync row. The site block is re-read with `-d -z`, because `-d` alone renders
+  loop row, `svc #0` and then the self-branch on the two sync rows - with each
+  A64 branch checked as a relation to `__m2bv_site` and its encoding derived
+  from its own address (a sync row's branch is `17ffffff`, a zero displacement
+  from the word after the `svc`), while the three AArch32 rows' site words are
+  compared by value - `ef000000` then `eafffffe`, or `eafffffe` alone - because
+  the pinned disassembler decodes the section as AArch64 and its text for
+  those words is not a statement about them. Past them come the zero-fill
+  alignment words - at most the three a 16-byte function boundary can need,
+  every one of them `udf #0x0`; as built each `SP_ELx` row has one, each
+  `SP_EL0` row three, both sync rows three and the four lower-EL interrupt
+  rows none, because on those four the next function begins at
+  `__m2bv_site + 4`, where the site's own instructions end (each build's digest
+  pins the bytes, so the count itself is not a separate rule); the first
+  alignment word follows the site's instructions, `__m2bv_site + 4` on a loop
+  row and `__m2bv_site + 8` on a sync row. The site block is re-read with `-d -z`, because `-d` alone renders
   a zero run as `...` and a padding rule that never saw the individual words
   would pass vacuously. The rule once read `-d` output only,
   so it asserted coverage of a padding it could not see, and until this one it
@@ -1319,17 +1425,20 @@ version of this probe had.
   any padding word is refused as a non-padding instruction. The mutation rows
   plant the defect each shape can carry: a `nop` in the first padding word -
   `__m2bv_site + 4` on the eight current-EL and self-test rows,
-  `__m2bv_site + 8` on the sync row - and the site's own branch replaced by a
-  `nop` on the two lower-EL interrupt rows, which have no padding word. The
+  `__m2bv_site + 8` on the two sync rows - and the site's own branch replaced
+  by a `nop` on the four lower-EL interrupt rows, which have no padding word. The
   "at most three" cap is defensive, not demonstrated: a fourth word past the site belongs to the next
   symbol's block, so no alignment-word patch can plant one and no listed
   mutation exercises it;
-- the row's own declaration, on the three lower-EL rows, is derived rather than
+- the row's own declaration, on the six lower-EL rows, is derived rather than
   repeated: the `SPSR_EL1` the gate pins must be the immediate the prologue's
   `mov` loads - the checker builds that instruction's expected encoding and
   operand from the row's declared value - and the `adr` must reach
   `__m2bv_site`; the `ELR_EL1` offset must be the one the row's declared site
-  shape delivers, zero for a self-loop and four past an `svc`. The delivered
+  shape delivers, zero for a self-loop and four past an `svc`; and the word's
+  mode field must agree with the site's machine - `M[3:0] = 0b0000` always,
+  with `nRW` set exactly when the site is AArch32 - so a word and a site from
+  different machines cannot pass as one declaration. The delivered
   offset is checked on every build and the wanted offset on every build that
   expects `ok`, so a row cannot write one word and gate another, or declare an
   `svc` site and expect the loop's offset. The `fail-elr` self-test is the one
@@ -1361,7 +1470,7 @@ version of this probe had.
   boot. The digest is identity, not classification: it refuses any rebuilt
   image until a human re-pins it, so an incidental `Location` move and a
   semantic edit arrive the same way. What separates them is the artifact diff
-  above - five bytes, all in `.rodata`, none in the executable section - plus
+  above - seven bytes, all in `.rodata`, none in the executable section - plus
   the mutation rows, which patch bypassed copies and are refused by the
   structural checks before any digest is consulted.
 
@@ -1374,9 +1483,9 @@ written.
 
 **Mutation evidence.** `vector_gate_smoke.py --mutations`, which `check.sh`
 runs, shows the gate refusing eight oracle, six artifact and five word defects
-for their stated reasons, plus one declaration defect on every build and a
-second on the three lower-EL builds. The oracle and artifact rows run once per
-scenario, so each of the eleven builds contributes them:
+for their stated reasons, plus one declaration defect on every build and three
+more on each of the six lower-EL builds. The oracle and artifact rows run once
+per scenario, so each of the fourteen builds contributes them:
 
 | Planted defect | Refused as |
 | --- | --- |
@@ -1389,12 +1498,14 @@ scenario, so each of the eleven builds contributes them:
 | the banner's `intid` | settled serial line 3 |
 | one extra line with the boot line's text after the four | unexpected complete line |
 | this row's slot patched to forward the next kind | `slot ` |
-| the unused `+0x680` lower-AArch32 IRQ slot patched to forward the next kind | `slot lower_a32_irq` |
+| the unused `+0x780` lower-AArch32 SError slot patched to forward the next kind | `slot lower_a32_serror` |
 | the `+0x280` slot's branch retargeted at the recoverable handler | does not branch to the fail-stop |
 | the prologue's last instruction becomes `msr DAIFClr, #0x4` | prologue instruction |
-| a `nop` in the site block - the first padding word where there is one, the site's own branch on the two lower-EL loop rows with none | `non-padding instruction`, or `the site instruction` on those two |
+| a `nop` in the site block - the first padding word where there is one, the site's own branch on the four lower-EL interrupt rows with none | `non-padding instruction`, or `the site instruction` on those four |
 | the gate acknowledges with `IAR0` instead of `IAR1` | gate capture instruction 5 |
-| the row's declared `SPSR_EL1` moved by one bit (`spsr ^ 4`), lower-EL rows only | the derivation names the moved literal, `mov x1, #…` |
+| the row's declared `SPSR_EL1` moved by one bit (`spsr ^ 0x100`), lower-EL rows only | the derivation names the moved literal, `mov x1, #…` |
+| the row's declared `SPSR_EL1` naming a non-EL0 mode (`spsr ^ 4`), lower-EL rows only | `not EL0` |
+| the row's declared `SPSR_EL1` naming the other instruction set (`spsr ^ 0x10`), lower-EL rows only | `site is AArch64`, or `site is AArch32` |
 | a row declaring the other site shape than its own site has | `whose ELR_EL1 offset is …`, naming the offset that shape delivers |
 | `ldadd`, `ldxr` or `ld64b` planted in one of this image's literal-pool words | `decodes as atomic RMW` |
 | `0xdeadbeef` planted in a literal-pool word no instruction names | `no instruction names it` |
@@ -1407,7 +1518,7 @@ lines in process, which is how an exact comparison is shown to be exact; the
 artifact and word rows patch a copy of the built image and re-run the static
 audit. None is booted, and none says what QEMU would do with a patched image.
 
-The two declaration rows are in process for a different reason: the checks they
+The declaration rows are in process for a different reason: the checks they
 exercise compare the row's declaration with what its own prologue encodes, so
 no patch to the built image can reach them - a patched image still carries the
 declaration it was built from. Each row re-runs `check_image` on the pristine
@@ -1417,6 +1528,11 @@ derivation makes its row fail. With the `movz` derivation removed the moved
 word is accepted; with the offset derivation removed the row is still refused,
 but by the site-block rule that a `svc-loop` site begins with `svc #0`, not by
 the offset that shape delivers, and the harness reports the wrong reason.
+The two mode rows are load-bearing in the same sense: with the mode-field
+rule disabled both moved words are still refused, but by the `movz`
+derivation, and the harness reports the wrong reason - which is the wrong
+answer for a row that exists to exercise the mode rule. So each of the four
+declaration rows names a defect no other check refuses for that reason.
 
 **Interpretation notes.**
 
@@ -1444,23 +1560,42 @@ the offset that shape delivers, and the harness reports the wrong reason.
   unmasked class and NZCV - was considered and rejected, because the bits whose
   EL0 semantics are a model pin are exactly the bits it would stop checking,
   and a model that changed one would pass silently. A stated fail-closed pin is
-  worth more than portability that hides a difference. The three lower-EL rows
+  worth more than portability that hides a difference. The six lower-EL rows
   are the first that had to meet it: each says what its own `eret` wrote,
   and the audit derives that declaration from the row's `mov` instead of
-  trusting the table. Their D and A values are exactly what the written word
-  carried, so their equality pins the write and the model's readback, not an
-  architectural transfer.
+  trusting the table. The AArch64 rows' D and A and the AArch32 rows' E and A
+  are exactly what the written word carried, so their equality pins the write
+  and the model's readback, not an architectural transfer; on the AArch32 rows
+  it also pins that the entry reads a word with `nRW` set as an AArch32
+  context, which is the one place the two instruction sets' accounts of the
+  same bits differ.
 - Only one class is ever unmasked, by the one `DAIFClr` or by the `PSTATE` a
   lower-EL row's `eret` loads. The other class stays masked in the SPSR's bits,
   so a row cannot be entered by the wrong class without changing the SPSR, and
   `kind` would change with it. The independent review measured that: patching
-  only the lower-EL IRQ row's `movz` literal to `0x344` - the current-EL
+  only the lower-EL AArch64 IRQ row's `movz` literal to `0x344` - the current-EL
   `SP_EL0` IRQ row's word, whose `M` field is EL1t rather than EL0t - and
   booting a digest-bypassed copy moved the delivery from `+0x480` to `+0x080`,
   and the banner was `FAIL kind=1 want=9 spsr=0x344 … intid=30 want=30`. The
   mode field of that one word decides which vector group runs, and the `kind`
   equality is what refuses the moved row. That is one boot outside the gate,
   quoted from the review, not a mutation row and not a digest change.
+- Three more single-bit measurements, each on a digest-bypassed copy of an
+  AArch32 build with only its `movz` literal moved, one boot each and all
+  outside the gate:
+  - `0x1d0` (`E` clear): the same `+0x600` slot, `kind=12`, `spsr=0x1d0` and
+    `elr` four past the site - bit 9 is a copied field of the context the
+    `eret` installed, not a bit the entry computes.
+  - `0x3c0` (`nRW` clear): the `+0x400` slot, `kind=8`, `spsr=0x3c0`. One bit
+    of the word moves the exception into the AArch64 half of the table, where
+    the same bytes are an undefined A64 encoding (`<unknown>`) rather than an
+    `svc`. The audit's mode rule is what refuses such a word before a boot.
+  - `0x350` (`I` clear): the `+0x680` slot, `kind=13`, `spsr=0x350` - the
+    AArch32 IRQ row takes the pending PPI, so the `PSTATE` the `eret` wrote,
+    not the row's declared kind, is what decides which class arrives.
+  - `0x3f0` (`T` set) is the T32 case above. Each of the four is one boot
+    outside the gate, quoted here as measurement, not a mutation row and not a
+    digest change.
 - The gate never deactivates the interrupt, and the machine powers off, so the
   row says nothing about returning from an interrupt, nesting, or a second
   interrupt arriving while one is active.
@@ -1470,23 +1605,23 @@ the offset that shape delivers, and the harness reports the wrong reason.
 
 **Limits.**
 
-- Seven rows here, not sixteen. With section 10's `+0x000` and the clean
-  image's recoverable `+0x200`, nine slots have been entered; the seven that
-  have not are the three lower-EL AArch32 rows (`+0x600`, `+0x680`, `+0x700`),
-  which need an AArch32 context and a page of A32 code, and the four SError
-  rows (`+0x180`, `+0x380`, `+0x580`, `+0x780`), which are unprovokable on this
-  pin: `ID_AA64PFR1_EL1.RAS` reads 0, there is no EL2 or EL3 and no
+- Ten rows here, not sixteen. With section 10's `+0x000` and the clean
+  image's recoverable `+0x200`, twelve slots have been entered; the four that
+  have not are the SError rows (`+0x180`, `+0x380`, `+0x580`, `+0x780`), which
+  are unprovokable on this pin: `ID_AA64PFR1_EL1.RAS` reads 0, there is no EL2 or EL3 and no
   asynchronous-abort source, and QEMU refuses an NMI injection on this machine. An undecodable physical address load with the MMU off raises a
   synchronous external abort instead (`ESR_EL1` EC `0x25`), which reaches
   `+0x200` and is terminal.
 - The values are the pinned QEMU model's on one boot each, not silicon: the
   acknowledge readback, `SPSR_EL1`'s D and A bits, the EL0 `eret` loading
   `PSTATE` from `SPSR_EL1`, the entry's conservation of those bits, the
-  priority arbitration that picks SGI 5 over PPI 30, and the take point all
-  come from QEMU 11.1.4 TCG on cortex-a72. The gate pins what the model
-  showed.
-- Nothing is compiled as a general interrupt handler. Seven slots reach the
-  terminal path, three of them from EL0, and the image has no interrupt entry,
+  AArch32 `eret` loading an AArch32 `PSTATE` and the entry selecting the
+  AArch32 slot group from its `nRW` bit, both preferred return addresses (`svc`
+  plus four in A64 and A32 alike), the priority arbitration that picks SGI 5
+  over PPI 30, and the take point all come from QEMU 11.1.4 TCG on
+  cortex-a72. The gate pins what the model showed.
+- Nothing is compiled as a general interrupt handler. Ten slots reach the
+  terminal path, six of them from EL0, and the image has no interrupt entry,
   no dispatcher, no EL0 return path and no re-entry claim; the row stays
   `M2B-FRAME-POOL`,
   `specified_unverified`, and no interrupt is licensed in an image that manages

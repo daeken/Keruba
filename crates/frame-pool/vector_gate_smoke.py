@@ -11,14 +11,15 @@ with the other two images' oracles beyond the reviewed helper functions:
 
 What it gates
 -------------
-Eleven builds of `kernel/m2b-frame-probe`'s third bin (`--features
+Fourteen builds of `kernel/m2b-frame-probe`'s third bin (`--features
 vector-gate,<scenario>`, bin `m2b-vector-gate-probe`), each into its own target
-directory. Every build and every harness detail is in `SCENARIOS` below: seven
-rows - the four current-EL slots `+0x080`, `+0x100`, `+0x280` and `+0x300`, and
-the three lower-EL AArch64 slots `+0x400` (synchronous, taken by an `svc`),
-`+0x480` (IRQ) and `+0x500` (FIQ) - and four self-tests that give the gate one
-wrong expectation each - kind, SPSR, ELR and INTID - so every compared field
-must print its own FAIL line instead of `ok`.
+directory. Every build and every harness detail is in `SCENARIOS` below: ten
+rows - the four current-EL slots `+0x080`, `+0x100`, `+0x280` and `+0x300`; the
+three lower-EL AArch64 slots `+0x400` (synchronous, taken by an `svc`),
+`+0x480` (IRQ) and `+0x500` (FIQ); and the three lower-EL AArch32 slots
+`+0x600` (synchronous), `+0x680` (IRQ) and `+0x700` (FIQ) - and four self-tests
+that give the gate one wrong expectation each - kind, SPSR, ELR and INTID - so
+every compared field must print its own FAIL line instead of `ok`.
 
 Each image disables the MMU (the panic image's three-LOAD envelope), installs
 the same sixteen-slot vector table, arms exactly one GICv3 group and PPI 30,
@@ -26,8 +27,10 @@ makes it pending by software, and enters one scenario prologue. A current-EL
 row clears NZCV, unmasks one DAIF bit and self-loops at an exported site label.
 A lower-EL row clears NZCV, writes `SPSR_EL1` and `ELR_EL1` itself and `eret`s
 to EL0, so the PSTATE the exception entry saves is the word that row wrote and
-the site is the instruction EL0 then executes - the `svc` for the sync row, the
-interrupt loop for the IRQ and FIQ rows. The terminal body then calls the gate:
+the site is the instruction EL0 then executes - the `svc` for the sync rows, the
+interrupt loop for the IRQ and FIQ rows. The AArch32 rows write a word with
+`nRW` set, so the target context is AArch32 User mode and the site's words are
+raw A32 encodings rather than A64 instructions. The terminal body then calls the gate:
 one pinned assembly block reads `SPSR_EL1`, `ELR_EL1` and one
 `ICC_IAR{0,1}_EL1` acknowledge, and the banner line is `ok` only when the slot
 kind, SPSR, ELR and acknowledged INTID all match the row.
@@ -50,10 +53,12 @@ Statically, before anything boots:
 * the scenario prologue instruction for instruction: the preamble (five
   `SP_EL0`, three `SP_ELx` or the eight lower-EL instructions) and the site's
   own instructions - the self-branch alone for a loop site, or `svc #0` and
-  then the self-branch for the sync row - with every branch checked as a
-  relation to `__m2bv_site`, not an address, followed by the zero-fill
-  alignment words past them, at most the three a 16-byte function boundary can
-  need, every one of them `udf #0x0`. Those words are compared as the site
+  then the self-branch for a sync row - with every A64 branch checked as a
+  relation to `__m2bv_site`, not an address, and the AArch32 sites compared by
+  encoding only (the pinned disassembler decodes the section as AArch64, so
+  its text for an A32 word is not a statement about that word), followed by
+  the zero-fill alignment words past them, at most the three a 16-byte
+  function boundary can need, every one of them `udf #0x0`. Those words are compared as the site
   block's own disassembly entries, not through
   `frame_smoke.instruction_sequence`, which drops `nop`: a `nop` is not padding
   and the filtered sequence would lose it, so the raw comparison is what makes
@@ -70,11 +75,14 @@ Statically, before anything boots:
   (the checker derives that instruction's encoding and operand from
   `scenario.spsr`), and the `ELR_EL1` offset the gate pins must follow from the
   site's shape - zero for a loop site, four for the SVC preferred return
-  address - while the `adr` must reach `__m2bv_site`. Neither value is typed a
-  second time in the checker, so a row cannot write one word into `SPSR_EL1`
-  and gate another. Both derivations are exercised by in-process declaration
-  mutation rows (the declaration moves, the image does not), because no patch
-  to a built image can reach a declaration;
+  address, in A64 and A32 state alike - while the `adr` must reach
+  `__m2bv_site`. The word's mode field must agree with the site's machine:
+  `M[3:0] = 0` (EL0) always, with `nRW` (`M[4]`) set exactly on an A32 site.
+  Neither value is typed a second time in the checker, so a row cannot write
+  one word into `SPSR_EL1` and gate another. Each of those three rules is
+  exercised by in-process declaration mutation rows (the declaration moves,
+  the image does not), because no patch to a built image can reach a
+  declaration;
 * `__m2bv_gate_capture` as exactly the ten pinned instructions, with the two
   internal branch displacements checked as offsets from the symbol. That pin
   is what proves the gate reads SPSR_EL1 and ELR_EL1, acknowledges exactly one
@@ -141,7 +149,7 @@ FEATURE = "vector-gate"
 BIN = "m2b-vector-gate-probe"
 BUILD_TRIPLE_DIR = os.path.join(TARGET_TRIPLE, "release", BIN)
 # Each scenario builds into its own cargo target directory under this root, so
-# none of the eleven builds can stand in for another.
+# none of the fourteen builds can stand in for another.
 DEFAULT_BUILD_ROOT = os.path.join(REPO, "target", "m2b-vector-gate", "build")
 
 # The three-LOAD envelope `linker-panic.ld` asserts; the same numbers as the
@@ -162,7 +170,7 @@ VECTOR_SLOTS = clean.VECTOR_SLOTS
 
 # Build markers in .rodata. The common marker binds the booted file to this
 # probe; the single row marker binds it to one scenario, and requiring every
-# other row's marker to be absent is what keeps the eleven runs' evidence apart.
+# other row's marker to be absent is what keeps the fourteen runs' evidence apart.
 PROBE_MARKER = b"M2b frame-pool current-EL vector gate probe"
 TERMINAL_MARKER = b"M2b frame-pool terminal-slot panic probe"
 ROW_MARKERS = {
@@ -174,6 +182,9 @@ ROW_MARKERS = {
     "lower-a64-sync": b"M2b vector gate row lower-a64-sync",
     "lower-a64-irq": b"M2b vector gate row lower-a64-irq",
     "lower-a64-fiq": b"M2b vector gate row lower-a64-fiq",
+    "lower-a32-sync": b"M2b vector gate row lower-a32-sync",
+    "lower-a32-irq": b"M2b vector gate row lower-a32-irq",
+    "lower-a32-fiq": b"M2b vector gate row lower-a32-fiq",
     "fail-intid": b"M2b vector gate row fail-intid",
     "fail-spsr": b"M2b vector gate row fail-spsr",
     "fail-elr": b"M2b vector gate row fail-elr",
@@ -218,7 +229,7 @@ SPX_FIQ_PROLOGUE = (
     ("d50341ff", "msr DAIFClr, #0x1"),
 )
 
-# The three lower-EL rows share one preamble shape and differ only in the
+# The six lower-EL rows share one preamble shape and differ only in the
 # `SPSR_EL1` literal their `mov` loads: the row's own declaration of what its
 # `eret` will write. Two entries are therefore derived, not typed - `MOV_SPSR`
 # from `scenario.spsr` and `ADR_SITE` from the `__m2bv_site` symbol - so the
@@ -228,7 +239,7 @@ SPX_FIQ_PROLOGUE = (
 # is checked as a relation.
 MOV_SPSR = "mov x1, the row's spsr"
 ADR_SITE = "adr x2, __m2bv_site"
-LOWER_A64_PROLOGUE = (
+LOWER_EL_PROLOGUE = (
     ("d5184100", "msr SP_EL0, x0"),
     ("d51b421f", "msr NZCV, xzr"),
     (MOV_SPSR, None),
@@ -240,12 +251,28 @@ LOWER_A64_PROLOGUE = (
 )
 
 # The ELR_EL1 offset each site shape delivers. An `svc` is a synchronous
-# exception whose preferred return address is the following instruction; the
+# exception whose preferred return address is the following instruction, and an
+# A32 instruction is four bytes too, so both sync shapes deliver four; the
 # interrupt rows' site is the loop their EL0 context is executing, so the saved
-# ELR is that instruction itself.
+# ELR is that instruction itself. The `a32-*` kinds differ from the A64 ones
+# only in that their site words are raw A32 encodings, which the audit compares
+# as encodings rather than as A64 instructions.
 SITE_KINDS = {
     "loop": 0,
     "svc-loop": 4,
+    "a32-loop": 0,
+    "a32-svc-loop": 4,
+}
+
+# The AArch32 site words, by shape: the leading `svc #0` word (None where the
+# site has none) and the `b .` word. An A32 `svc #0` is 0xef000000 and an A32
+# `b .` is 0xeafffffe; both are pinned as values because the pinned
+# disassembler decodes the section as AArch64 and cannot name them.
+A32_SVC = "ef000000"
+A32_LOOP = "eafffffe"
+A32_SITE_SHAPES = {
+    "a32-svc-loop": (A32_SVC, A32_LOOP),
+    "a32-loop": (None, A32_LOOP),
 }
 
 # `__m2bv_gate_capture` as the linked image must contain it. Entries are
@@ -339,25 +366,25 @@ SCENARIOS = (
         name="sp0-irq", feature="row-sp0-irq", row="sp0-irq",
         slot_offset=0x080, group=1, spsel0=True, unmask=2,
         kind=1, spsr=0x344, intid=30, ctlr=0x52, prologue=SP0_IRQ_PROLOGUE,
-        digest="0761fa5bea3c3c41e6d0c4b1716e4f571ce8a6f994d674a0902741075e3c3906",
+        digest="eb026f09fdf54766847c91661b1de3a12a35edebdc0000783cc61e3f0dec5919",
     ),
     Scenario(
         name="sp0-fiq", feature="row-sp0-fiq", row="sp0-fiq",
         slot_offset=0x100, group=0, spsel0=True, unmask=1,
         kind=2, spsr=0x384, intid=30, ctlr=0x51, prologue=SP0_FIQ_PROLOGUE,
-        digest="8530230de0aaf118ee8dd7fd00b4a81f9c70f2aa069f608d5794ec4935344a2f",
+        digest="7b4da0aa6e96125eb08622f5ae652e2522dfc0bae3d99dd404ffdea828c0a668",
     ),
     Scenario(
         name="spx-irq", feature="row-spx-irq", row="spx-irq",
         slot_offset=0x280, group=1, spsel0=False, unmask=2,
         kind=5, spsr=0x345, intid=30, ctlr=0x52, prologue=SPX_IRQ_PROLOGUE,
-        digest="038d008c834bf65ff916786cd473731b270ce0b21179bef4647ef9a99de3ac24",
+        digest="e80bfe184245430057a8299dfca0a109541e888f61a1ff30b073aa6b2f20fdec",
     ),
     Scenario(
         name="spx-fiq", feature="row-spx-fiq", row="spx-fiq",
         slot_offset=0x300, group=0, spsel0=False, unmask=1,
         kind=6, spsr=0x385, intid=30, ctlr=0x51, prologue=SPX_FIQ_PROLOGUE,
-        digest="c095497b431531c7bd5baedc6b4b8cb2195e99151891048f422ce6dd7a6e7cfc",
+        digest="306f3660c1da43c36f2aa7e3e0bf83598d86fc781387481540af9e6d131b5927",
     ),
     # The lower-EL AArch64 rows. The prologue eret's to EL0 with the PSTATE the
     # `mov` literal names, so `spsr` is that literal and the gate compares the
@@ -369,28 +396,56 @@ SCENARIOS = (
     Scenario(
         name="lower-a64-sync", feature="row-lower-a64-sync", row="lower-a64-sync",
         slot_offset=0x400, group=1, unmask=None,
-        kind=8, spsr=0x3c0, intid=30, ctlr=0x52, prologue=LOWER_A64_PROLOGUE,
-        digest="40dd27c90c797c5f4d3c125a5a372058b933c243467e6edf7f145ebadb36eb49",
+        kind=8, spsr=0x3c0, intid=30, ctlr=0x52, prologue=LOWER_EL_PROLOGUE,
+        digest="cedbe7badf531deebe458b14d857155ffdd16773274c5b0523dd170403a05cb1",
         site_kind="svc-loop", elr_bias=4,
     ),
     Scenario(
         name="lower-a64-irq", feature="row-lower-a64-irq", row="lower-a64-irq",
         slot_offset=0x480, group=1, unmask=None,
-        kind=9, spsr=0x340, intid=30, ctlr=0x52, prologue=LOWER_A64_PROLOGUE,
-        digest="abe7656b21f19a3776a3206703fbbada037ca86aa9a2b969139abd23511f09a0",
+        kind=9, spsr=0x340, intid=30, ctlr=0x52, prologue=LOWER_EL_PROLOGUE,
+        digest="0c2b52f0d7970aaf21691f7af8f100a5e2d3985c4bdf6dabc12bc703ef02415f",
     ),
     Scenario(
         name="lower-a64-fiq", feature="row-lower-a64-fiq", row="lower-a64-fiq",
         slot_offset=0x500, group=0, unmask=None,
-        kind=10, spsr=0x380, intid=30, ctlr=0x51, prologue=LOWER_A64_PROLOGUE,
-        digest="684570b619a25992b0e3ed04c706e489d7bf0846a01951b7a98c56f434c7d413",
+        kind=10, spsr=0x380, intid=30, ctlr=0x51, prologue=LOWER_EL_PROLOGUE,
+        digest="19448fb45c865286bfe3a54521029fc749a899df0cd5dec431901b15ff5e4c2a",
+    ),
+    # The lower-EL AArch32 rows. The same eight-instruction preamble and the
+    # same declaration-derived `mov`/`adr`, but the word sets `M[4]` (`nRW`),
+    # so the `eret` targets AArch32 User mode and the site's words are raw A32
+    # encodings. `spsr` is still exactly the `mov` literal: 0x3d0/0x350/0x390
+    # are the A64 rows' 0x3c0/0x340/0x380 plus `nRW`. In an AArch32 word bit 9
+    # is CPSR.E (data endianness), not AArch64 `PSTATE.D`; the row sets it and
+    # the site performs no data access, so it changes nothing the row does.
+    Scenario(
+        name="lower-a32-sync", feature="row-lower-a32-sync", row="lower-a32-sync",
+        slot_offset=0x600, group=1, unmask=None,
+        kind=12, spsr=0x3d0, intid=30, ctlr=0x52, prologue=LOWER_EL_PROLOGUE,
+        digest="99ac6c2fd387c48cc2f4fc187f70d0e0d6b441572a13d4b3d89e4419c50c56dd",
+        site_kind="a32-svc-loop", elr_bias=4,
+    ),
+    Scenario(
+        name="lower-a32-irq", feature="row-lower-a32-irq", row="lower-a32-irq",
+        slot_offset=0x680, group=1, unmask=None,
+        kind=13, spsr=0x350, intid=30, ctlr=0x52, prologue=LOWER_EL_PROLOGUE,
+        digest="d8d03444a87d180f0c7dedcf6610e1fe807013abf815160461f35a4b5cafa6aa",
+        site_kind="a32-loop",
+    ),
+    Scenario(
+        name="lower-a32-fiq", feature="row-lower-a32-fiq", row="lower-a32-fiq",
+        slot_offset=0x700, group=0, unmask=None,
+        kind=14, spsr=0x390, intid=30, ctlr=0x51, prologue=LOWER_EL_PROLOGUE,
+        digest="a4a775bddd956e5f13d650908eea96ee27cad98468e33b498a1653a10302da00",
+        site_kind="a32-loop",
     ),
     # Self-test: the `+0x080` slot and context, but the gate expects kind 5.
     Scenario(
         name="fail-kind", feature="gate-fail-wrong-kind", row="fail-kind",
         slot_offset=0x080, group=1, spsel0=True, unmask=2,
         kind=5, spsr=0x344, intid=30, ctlr=0x52, prologue=SP0_IRQ_PROLOGUE,
-        digest="dbade9fb78296cad45f2833133aa077217a728857b19c58c6cef7680034c4d1f",
+        digest="ad85b6dd3811077f5115a0a9037e47fc3fb1d0fa8bbb13937c4261f934b7aff2",
         armed_kind=1,
     ),
     # Self-test: the `+0x280` slot and context, but SGI 5 is armed at a higher
@@ -399,7 +454,7 @@ SCENARIOS = (
         name="fail-intid", feature="gate-fail-stray-intid", row="fail-intid",
         slot_offset=0x280, group=1, spsel0=False, unmask=2,
         kind=5, spsr=0x345, intid=30, ctlr=0x52, prologue=SPX_IRQ_PROLOGUE,
-        digest="1c83a79608ca84d7a02ae23b64cec8ac435a01ed4220100fc8cf11713cf3e8c5",
+        digest="0553eea1d80febc1f423c89debba332f0e70c5d9b85b42a3b3ade808bfc8a1fc",
         sgi=5, armed_intid=5,
     ),
     # Self-test: the `+0x080` slot and context, but the gate is told this row's
@@ -411,7 +466,7 @@ SCENARIOS = (
         name="fail-spsr", feature="gate-fail-wrong-spsr", row="fail-spsr",
         slot_offset=0x080, group=1, spsel0=True, unmask=2,
         kind=1, spsr=0x344, intid=30, ctlr=0x52, prologue=SP0_IRQ_PROLOGUE,
-        digest="202a0cf9c3677124565b4cf62d1d9398a4eece900299a504e473aec6bc5f46d4",
+        digest="801aba30bc47610e9ac934b39c4edac4eccff51479dd72f1abe453ec610597e5",
         spsr_bias=1,
     ),
     # Self-test: the `+0x280` slot and context, but the gate expects ELR four
@@ -423,7 +478,7 @@ SCENARIOS = (
         name="fail-elr", feature="gate-fail-wrong-elr", row="fail-elr",
         slot_offset=0x280, group=1, spsel0=False, unmask=2,
         kind=5, spsr=0x345, intid=30, ctlr=0x52, prologue=SPX_IRQ_PROLOGUE,
-        digest="3ce0f2e8a7db0c0845892918855c12099cde1197c54d4081f631824789285f26",
+        digest="0e518414653b3f877670b2f5b21edfe9bc403f58b67cc4a0be92ad55748b4e13",
         elr_want_bias=4,
     ),
 )
@@ -519,7 +574,16 @@ def prologue_errors(path, blocks, found, scenario):
     for _address, encoding, mnemonic, operands in site_block:
         text = " ".join(operands.split("//")[0].split())
         site_sequence.append((encoding, f"{mnemonic} {text}" if text else mnemonic))
-    if scenario.site_kind == "svc-loop":
+    a32 = scenario.site_kind in A32_SITE_SHAPES
+    if a32:
+        svc, _loop = A32_SITE_SHAPES[scenario.site_kind]
+        branch_index = 1 if svc else 0
+        if svc and (not site_sequence or site_sequence[0][0] != svc):
+            errors.append(f"the site instruction is "
+                          f"{(site_sequence[0] if site_sequence else None)!r}, "
+                          f"not the A32 svc #0 word {svc} this synchronous "
+                          "row is taken on")
+    elif scenario.site_kind == "svc-loop":
         if not site_sequence or site_sequence[0] != ("d4000001", "svc #0"):
             errors.append(f"the site instruction is "
                           f"{(site_sequence[0] if site_sequence else None)!r}, "
@@ -531,17 +595,28 @@ def prologue_errors(path, blocks, found, scenario):
         errors.append("the site has no branch to __m2bv_site")
         return errors
     branch = site_sequence[branch_index]
-    # The branch sits at the site for a loop row and four bytes past it for the
-    # sync row, so its encoding is derived from its own address rather than
-    # typed: a `b` whose displacement reaches `__m2bv_site`.
-    branch_address = site_block[branch_index][0]
-    want_encoding = f"{0x14000000 | (((site - branch_address) >> 2) & 0x03ff_ffff):08x}"
-    match = clean.TARGET_AT.search(branch[1])
-    if (branch[0] != want_encoding or not branch[1].startswith("b ")
-            or match is None or int(match.group(1), 16) != site
-            or match.group(2) != "__m2bv_site"):
-        errors.append(f"the site instruction at +{branch_index * 4:#x} is "
-                      f"{branch!r}, not a branch to __m2bv_site at {site:#x}")
+    if a32:
+        # The pinned disassembler decodes this section as AArch64, so its text
+        # for an A32 word is not a statement about that word: the A32 `b .`
+        # prints as `bics x30, xzr, xzr, ror #63`, and the A32 `svc #0` prints
+        # as `<unknown>`. The site is pinned by its exact encoding instead.
+        if branch[0] != A32_LOOP:
+            errors.append(f"the site instruction at +{branch_index * 4:#x} is "
+                          f"{branch!r}, not the A32 `b .` word {A32_LOOP} this "
+                          "row self-loops on")
+    else:
+        # The branch sits at the site for a loop row and four bytes past it for
+        # the sync row, so its encoding is derived from its own address rather
+        # than typed: a `b` whose displacement reaches `__m2bv_site`.
+        branch_address = site_block[branch_index][0]
+        want_encoding = f"{0x14000000 | (((site - branch_address) >> 2) & 0x03ff_ffff):08x}"
+        match = clean.TARGET_AT.search(branch[1])
+        if (branch[0] != want_encoding or not branch[1].startswith("b ")
+                or match is None or int(match.group(1), 16) != site
+                or match.group(2) != "__m2bv_site"):
+            errors.append(f"the site instruction at +{branch_index * 4:#x} is "
+                          f"{branch!r}, not a branch to __m2bv_site at "
+                          f"{site:#x}")
     padding = site_sequence[branch_index + 1:]
     if len(padding) > 3:
         errors.append(f"{len(padding)} instructions follow the site branch, more "
@@ -679,6 +754,23 @@ def check_image(path, scenario):
         errors.append(f"{path}: this row must gate the {scenario.site_kind!r} "
                       f"site's ELR_EL1 offset {derived:#x}, not "
                       f"{scenario.elr_want_bias:#x}")
+    # The word's mode field must agree with the site's machine. Only a lower-EL
+    # row's `eret` installs the word, so only those rows have a mode to check:
+    # EL0 (`M[3:0] = 0`) in every case, with `nRW` (`M[4]`) set exactly on an
+    # AArch32 site. A word naming a mode other than EL0 would re-enter the
+    # gate's own level, and a word whose `nRW` disagrees with the site's
+    # encodings would run the other instruction set at the same address.
+    if scenario.unmask is None:
+        if scenario.spsr & 0xf:
+            errors.append(f"{path}: the row's SPSR_EL1 {scenario.spsr:#x} "
+                          f"names mode 0b{scenario.spsr & 0xf:04b}, not EL0")
+        a32 = scenario.site_kind in A32_SITE_SHAPES
+        if bool(scenario.spsr & 0x10) != a32:
+            machine = "AArch32" if scenario.spsr & 0x10 else "AArch64"
+            site_machine = "AArch32" if a32 else "AArch64"
+            errors.append(f"{path}: the row's SPSR_EL1 {scenario.spsr:#x} "
+                          f"makes it {machine} but its "
+                          f"{scenario.site_kind!r} site is {site_machine}")
 
     # --- Pinned segment layout: three LOADs, no arena. ---------------------
     loads = clean.load_segments(image)
@@ -923,7 +1015,7 @@ def build(args, scenario):
     argv = ["cargo", "build", "--release", "--locked", "--offline",
             "-p", PACKAGE, "--features", scenario.features]
     env = dict(os.environ)
-    # Isolated per scenario: none of the eleven builds can stand in for another.
+    # Isolated per scenario: none of the fourteen builds can stand in for another.
     env["CARGO_TARGET_DIR"] = scenario_dir(args, scenario)
     print(f"  $ {' '.join(shlex.quote(a) for a in argv)}")
     completed = subprocess.run(argv, cwd=REPO, env=env, stdout=subprocess.PIPE,
@@ -1084,7 +1176,8 @@ def image_mutation_rows(elf, scenario, found):
     except rust_tools.ToolProblem:
         return None
     site_block = zero_blocks.get("__m2bv_site") or []
-    site_instructions = 2 if scenario.site_kind == "svc-loop" else 1
+    site_instructions = (2 if scenario.site_kind in ("svc-loop", "a32-svc-loop")
+                         else 1)
     # A `nop` is not `udf #0x0` padding, and the filtered sequence would lose
     # it, so the audit must read the site block's own words. A row whose site
     # block has no padding word (the lower-EL loop rows, whose next function
@@ -1106,13 +1199,13 @@ def image_mutation_rows(elf, scenario, found):
          VECTORS_ADDR + scenario.slot_offset,
          0xd280_0000 | ((scenario.kind_expected + 1) << 5),
          "slot "),
-        # A slot no scenario of this build uses is still pinned. The +0x400
-        # slot is the sync row's own, so this names the lower-AArch32 IRQ slot
-        # instead, which no row of this image enters.
-        ("the +0x680 lower-AArch32 IRQ slot forwards the next kind",
-         VECTORS_ADDR + 0x680,
-         0xd280_0000 | ((clean.VECTOR_KINDS["lower_a32_irq"] + 1) << 5),
-         "slot lower_a32_irq"),
+        # A slot no scenario of this build uses is still pinned. The SError
+        # slot is the one no row enters - the three IRQ/FIQ rows now enter
+        # +0x680 and +0x700, and +0x780 is unprovokable on this machine.
+        ("the +0x780 lower-AArch32 SError slot forwards the next kind",
+         VECTORS_ADDR + 0x780,
+         0xd280_0000 | ((clean.VECTOR_KINDS["lower_a32_serror"] + 1) << 5),
+         "slot lower_a32_serror"),
         # The +0x280 slot must keep its branch to the fail-stop.
         ("the +0x280 slot branches to the recoverable handler", VECTORS_ADDR + 0x284,
          branch, "does not branch to the fail-stop"),
@@ -1131,27 +1224,46 @@ def image_mutation_rows(elf, scenario, found):
 
 
 def declaration_mutation_rows(scenario):
-    """The two declaration checks, moved instead of an image word.
+    """The declaration checks, moved instead of an image word.
 
     No patch to the built image can reach these: they compare the row's
     declaration with what its own prologue encodes, so the defect is a
     declaration that disagrees with the artifact, not a byte inside it. The
     row's declaration is moved instead, which is the same refusal a row would
-    meet if the two had drifted apart before a build. `check_image` runs on the
-    pristine image for each moved declaration.
+    meet if the declaration and the artifact had drifted apart before a build.
+    `check_image` runs on the pristine image for each moved declaration.
     """
     rows = []
     # Only a lower-EL row's prologue writes `SPSR_EL1`; a current-EL row's word
     # is the readback of the entry, so there is no `movz` to move.
     if any(encoding == MOV_SPSR for encoding, _text in scenario.prologue):
-        spsr_row = copy.copy(scenario)
-        spsr_row.spsr = scenario.spsr ^ 4
-        spsr_row.spsr_expected = spsr_row.spsr ^ spsr_row.spsr_bias
+        def moved(bit):
+            row = copy.copy(scenario)
+            row.spsr = scenario.spsr ^ bit
+            row.spsr_expected = row.spsr ^ row.spsr_bias
+            return row
         # The derived `movz`: one bit of the declared word moves, the image
-        # does not, so the derived encoding and operand stop matching it.
-        rows.append((f"the row's declared SPSR moved to {spsr_row.spsr:#x}",
-                     spsr_row, f"mov x1, #{spsr_row.spsr:#x}"))
-    other = "loop" if scenario.site_kind != "loop" else "svc-loop"
+        # does not, so the derived encoding and operand stop matching it. The
+        # bit is the A/abort mask, which leaves the mode and the machine alone,
+        # so this row is refused by that derivation and not by the two below.
+        abort_row = moved(0x100)
+        rows.append((f"the row's declared SPSR moved to {abort_row.spsr:#x}",
+                     abort_row, f"mov x1, #{abort_row.spsr:#x}"))
+        # One of `M[3:0]` moved: the word names a mode that is not EL0.
+        mode_row = moved(0x4)
+        rows.append((f"the row's declared SPSR {mode_row.spsr:#x} names a "
+                     "non-EL0 mode", mode_row, "not EL0"))
+        # `nRW` moved: the word names the other instruction set than the site
+        # at `__m2bv_site` is encoded in.
+        machine_row = moved(0x10)
+        site_machine = ("AArch32" if scenario.site_kind in A32_SITE_SHAPES
+                        else "AArch64")
+        rows.append((f"the row's declared SPSR {machine_row.spsr:#x} names the "
+                     "other machine", machine_row,
+                     f"site is {site_machine}"))
+    other = ("a32-loop" if scenario.site_kind == "a32-svc-loop"
+             else "a32-svc-loop" if scenario.site_kind == "a32-loop"
+             else "loop" if scenario.site_kind != "loop" else "svc-loop")
     kind_row = copy.copy(scenario)
     kind_row.site_kind = other
     # The derived offset: the row declares the other site shape.

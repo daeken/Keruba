@@ -38,7 +38,8 @@ global_asm!(include_str!("vector_gate.s"));
 ///
 /// Precedence, when several features are selected: `row-sp0-irq`,
 /// `row-sp0-fiq`, `row-spx-irq`, `row-spx-fiq`, `row-lower-a64-sync`,
-/// `row-lower-a64-irq`, `row-lower-a64-fiq`, `gate-fail-wrong-kind`,
+/// `row-lower-a64-irq`, `row-lower-a64-fiq`, `row-lower-a32-sync`,
+/// `row-lower-a32-irq`, `row-lower-a32-fiq`, `gate-fail-wrong-kind`,
 /// `gate-fail-stray-intid`, `gate-fail-wrong-spsr`, `gate-fail-wrong-elr`. The
 /// runner selects exactly one; the order exists only so the checked
 /// `--workspace --all-features --release` build links.
@@ -56,10 +57,11 @@ pub(crate) struct Scenario {
     /// INTID the CPU interface must acknowledge.
     intid_expected: u64,
     /// Offset from `__m2bv_site` the gate expects `ELR_EL1` to hold. Zero for
-    /// the loop-site rows, which is every row but the SVC one; the sync row
-    /// expects the SVC preferred return address, four bytes past the `svc`,
-    /// and the wrong-ELR self-test is the one build that names a value the
-    /// machine does not deliver.
+    /// the loop-site rows; the two sync rows expect the SVC preferred return
+    /// address, four bytes past the `svc` - the next instruction, because an
+    /// A64 and an A32 instruction are both four bytes - and the wrong-ELR
+    /// self-test is the one build that names a value the machine does not
+    /// deliver.
     elr_bias: u64,
     /// Self-test only: a second pending INTID (higher priority than the PPI).
     sgi: Option<u32>,
@@ -79,6 +81,13 @@ pub(crate) struct Scenario {
 // that literal read back; the gate compares the whole 64-bit readback, so the
 // pin is on this model's eret preserving D and A at EL0 rather than on an
 // architectural rule for them.
+//
+// The three lower-EL AArch32 rows write the same kind of word, one bit wider
+// in meaning: `M[4] = 1` (`nRW`) and `M[3:0] = 0b0000` target AArch32 User
+// mode, and bit 9 is CPSR.E (data endianness), not AArch64 `PSTATE.D`. The
+// rows set it, as the A64 rows set D; the site performs no data access, so it
+// changes nothing they execute, and the equality pins the model's readback of
+// it. `T` (bit 5) is clear, so the context is A32, not T32.
 
 #[cfg(feature = "row-sp0-irq")]
 mod selected {
@@ -243,6 +252,102 @@ mod selected {
     };
 }
 
+// Lower-EL AArch32 rows: the same eight-instruction preamble, the same
+// declaration, but the `eret` targets AArch32 User mode and the site's words
+// are raw A32 encodings. The sync row's `svc` is four bytes and its preferred
+// return address is the next instruction, so the bias is four; the interrupt
+// rows' site is the loop the interrupted context was executing, so theirs is
+// zero. The site words are emitted with the assembler's `.inst` directive,
+// which is why the disassembler renders them as units of the executable
+// section (as `<unknown>` and as an unrelated AArch64 mnemonic) instead of as
+// `.word` data.
+#[cfg(all(
+    feature = "row-lower-a32-sync",
+    not(any(
+        feature = "row-sp0-irq",
+        feature = "row-sp0-fiq",
+        feature = "row-spx-irq",
+        feature = "row-spx-fiq",
+        feature = "row-lower-a64-sync",
+        feature = "row-lower-a64-irq",
+        feature = "row-lower-a64-fiq"
+    ))
+))]
+mod selected {
+    use super::Scenario;
+    use core::arch::global_asm;
+    global_asm!(include_str!("probe_lower_a32_sync.s"));
+    pub(crate) const SCENARIO: Scenario = Scenario {
+        row: "lower-a32-sync",
+        marker: "M2b vector gate row lower-a32-sync",
+        group0: false,
+        kind_expected: 12,
+        spsr_expected: 0x3d0,
+        intid_expected: 30,
+        elr_bias: 4,
+        sgi: None,
+    };
+}
+
+#[cfg(all(
+    feature = "row-lower-a32-irq",
+    not(any(
+        feature = "row-sp0-irq",
+        feature = "row-sp0-fiq",
+        feature = "row-spx-irq",
+        feature = "row-spx-fiq",
+        feature = "row-lower-a64-sync",
+        feature = "row-lower-a64-irq",
+        feature = "row-lower-a64-fiq",
+        feature = "row-lower-a32-sync"
+    ))
+))]
+mod selected {
+    use super::Scenario;
+    use core::arch::global_asm;
+    global_asm!(include_str!("probe_lower_a32_irq.s"));
+    pub(crate) const SCENARIO: Scenario = Scenario {
+        row: "lower-a32-irq",
+        marker: "M2b vector gate row lower-a32-irq",
+        group0: false,
+        kind_expected: 13,
+        spsr_expected: 0x350,
+        intid_expected: 30,
+        elr_bias: 0,
+        sgi: None,
+    };
+}
+
+#[cfg(all(
+    feature = "row-lower-a32-fiq",
+    not(any(
+        feature = "row-sp0-irq",
+        feature = "row-sp0-fiq",
+        feature = "row-spx-irq",
+        feature = "row-spx-fiq",
+        feature = "row-lower-a64-sync",
+        feature = "row-lower-a64-irq",
+        feature = "row-lower-a64-fiq",
+        feature = "row-lower-a32-sync",
+        feature = "row-lower-a32-irq"
+    ))
+))]
+mod selected {
+    use super::Scenario;
+    use core::arch::global_asm;
+    global_asm!(include_str!("probe_lower_a32_fiq.s"));
+    pub(crate) const SCENARIO: Scenario = Scenario {
+        row: "lower-a32-fiq",
+        marker: "M2b vector gate row lower-a32-fiq",
+        group0: true,
+        kind_expected: 14,
+        spsr_expected: 0x390,
+        intid_expected: 30,
+        elr_bias: 0,
+        sgi: None,
+    };
+}
+
 // Self-test: the `sp0-irq` prologue and context, but the gate expects the
 // `+0x280` slot's kind. The terminal path must print FAIL naming `kind`.
 #[cfg(all(
@@ -254,7 +359,10 @@ mod selected {
         feature = "row-spx-fiq",
         feature = "row-lower-a64-sync",
         feature = "row-lower-a64-irq",
-        feature = "row-lower-a64-fiq"
+        feature = "row-lower-a64-fiq",
+        feature = "row-lower-a32-sync",
+        feature = "row-lower-a32-irq",
+        feature = "row-lower-a32-fiq"
     ))
 ))]
 mod selected {
@@ -286,6 +394,9 @@ mod selected {
         feature = "row-lower-a64-sync",
         feature = "row-lower-a64-irq",
         feature = "row-lower-a64-fiq",
+        feature = "row-lower-a32-sync",
+        feature = "row-lower-a32-irq",
+        feature = "row-lower-a32-fiq",
         feature = "gate-fail-wrong-kind"
     ))
 ))]
@@ -319,6 +430,9 @@ mod selected {
         feature = "row-lower-a64-sync",
         feature = "row-lower-a64-irq",
         feature = "row-lower-a64-fiq",
+        feature = "row-lower-a32-sync",
+        feature = "row-lower-a32-irq",
+        feature = "row-lower-a32-fiq",
         feature = "gate-fail-wrong-kind",
         feature = "gate-fail-stray-intid"
     ))
@@ -353,6 +467,9 @@ mod selected {
         feature = "row-lower-a64-sync",
         feature = "row-lower-a64-irq",
         feature = "row-lower-a64-fiq",
+        feature = "row-lower-a32-sync",
+        feature = "row-lower-a32-irq",
+        feature = "row-lower-a32-fiq",
         feature = "gate-fail-wrong-kind",
         feature = "gate-fail-stray-intid",
         feature = "gate-fail-wrong-spsr"
@@ -382,6 +499,9 @@ mod selected {
     feature = "row-lower-a64-sync",
     feature = "row-lower-a64-irq",
     feature = "row-lower-a64-fiq",
+    feature = "row-lower-a32-sync",
+    feature = "row-lower-a32-irq",
+    feature = "row-lower-a32-fiq",
     feature = "gate-fail-wrong-kind",
     feature = "gate-fail-stray-intid",
     feature = "gate-fail-wrong-spsr",
@@ -411,6 +531,9 @@ mod selected {
     feature = "row-lower-a64-sync",
     feature = "row-lower-a64-irq",
     feature = "row-lower-a64-fiq",
+    feature = "row-lower-a32-sync",
+    feature = "row-lower-a32-irq",
+    feature = "row-lower-a32-fiq",
     feature = "gate-fail-wrong-kind",
     feature = "gate-fail-stray-intid",
     feature = "gate-fail-wrong-spsr",
@@ -419,7 +542,8 @@ mod selected {
 compile_error!(
     "the vector gate image needs exactly one scenario feature: row-sp0-irq, \
      row-sp0-fiq, row-spx-irq, row-spx-fiq, row-lower-a64-sync, \
-     row-lower-a64-irq, row-lower-a64-fiq, gate-fail-wrong-kind, \
+     row-lower-a64-irq, row-lower-a64-fiq, row-lower-a32-sync, \
+     row-lower-a32-irq, row-lower-a32-fiq, gate-fail-wrong-kind, \
      gate-fail-stray-intid, gate-fail-wrong-spsr or gate-fail-wrong-elr"
 );
 

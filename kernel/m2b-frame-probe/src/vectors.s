@@ -15,9 +15,10 @@
  * That is deliberate -- `docs/m2b-platform.md` section 3 allows no IRQ into the
  * managed core and no recovery path for an unexpected fault. The `vector-gate`
  * bin compiles this same source and enters the slot its row arms, one per
- * build: `+0x080`, `+0x100`, `+0x280`, `+0x300`, `+0x400`, `+0x480` and `+0x500`
- * today (`docs/m2b-frame-pool.md` section 11). Every other slot is the same
- * terminal path in that image too, and the panic image adds `+0x000`.
+ * build: `+0x080`, `+0x100`, `+0x280`, `+0x300`, `+0x400`, `+0x480`, `+0x500`,
+ * `+0x600`, `+0x680` and `+0x700` today (`docs/m2b-frame-pool.md` section 11).
+ * Every other terminal slot is the same terminal path in that image too, and
+ * the panic image adds `+0x000`.
  *
  * The one exception is the current-EL SP_ELx synchronous slot at +0x200. It
  * branches to `__m2bf_spx_sync_handler`, which captures the interrupted
@@ -88,7 +89,9 @@ __m2bf_vector_spx_sync:
     m2bf_ventry 10, lower_a64_fiq
     m2bf_ventry 11, lower_a64_serror
 
-/* Lower EL, AArch32: never entered by any bin today. */
+/* Lower EL, AArch32. Never entered by the `image` bin; the vector-gate bin's
+ * three lower-EL AArch32 rows enter `lower_a32_sync`, `lower_a32_irq` and
+ * `lower_a32_fiq`. The SError slot is entered by no bin. */
     m2bf_ventry 12, lower_a32_sync
     m2bf_ventry 13, lower_a32_irq
     m2bf_ventry 14, lower_a32_fiq

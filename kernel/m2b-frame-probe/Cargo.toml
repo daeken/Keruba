@@ -48,14 +48,14 @@ image = []
 # default workspace build compiles nothing here.
 panic-image = []
 # The third image: the vector gate probe. It arms one GICv3 group, enters one
-# of seven terminal slots - four current-EL IRQ/FIQ ones through the reviewed
-# prologue, and the three lower-EL AArch64 ones through an `eret` whose
-# SPSR_EL1 and ELR_EL1 the row's source writes - and gates the captured
-# SPSR_EL1, ELR_EL1 and acknowledged INTID before the terminal path prints its
-# banner. The image is opt-in
+# of ten terminal slots - four current-EL IRQ/FIQ ones through the reviewed
+# prologue, and the three lower-EL AArch64 and three lower-EL AArch32 ones
+# through an `eret` whose SPSR_EL1 and ELR_EL1 the row's source writes - and
+# gates the captured SPSR_EL1, ELR_EL1 and acknowledged INTID before the
+# terminal path prints its banner. The image is opt-in
 # (`--features vector-gate`), release only, and has its own bin, module,
-# assembly and enforced digest. One of the eleven scenario features below must
-# be selected; each also selects `vector-gate`. A default workspace build
+# assembly and enforced digest. One of the fourteen scenario features below
+# must be selected; each also selects `vector-gate`. A default workspace build
 # compiles nothing here.
 vector-gate = []
 # One scenario per build (the `m3-el0` per-scenario idiom). The first selected
@@ -72,6 +72,12 @@ row-spx-fiq = ["vector-gate"]
 row-lower-a64-sync = ["vector-gate"]
 row-lower-a64-irq = ["vector-gate"]
 row-lower-a64-fiq = ["vector-gate"]
+# The lower-EL AArch32 group: the same `eret`, but with `nRW` set in the
+# SPSR_EL1 the row writes, so the target context is AArch32 User mode and the
+# site's words are raw A32 encodings (an `svc` and a `b .`).
+row-lower-a32-sync = ["vector-gate"]
+row-lower-a32-irq = ["vector-gate"]
+row-lower-a32-fiq = ["vector-gate"]
 # Self-tests of the gate itself: each arms one row but gives the gate one wrong
 # expectation, so the terminal path must print a FAIL line naming the mismatched
 # field rather than an `ok` line.
