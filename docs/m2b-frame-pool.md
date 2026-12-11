@@ -615,9 +615,17 @@ Four fields of the banner are decoded rather than copied:
   taken) plus DAIF `0x3c0` (masked since `_start` and never unmasked) plus
   NZCV `0`, which the probe clears itself, so the value is a function of this
   image's own state and not of whatever the compiler left in the flags. The
-  pin is a full 32-bit equality, so it also requires the RES0 bits of the
-  pinned model (`SSBS`, `DIT`, `TCO`, `BTYPE`) to read as zero - true on
-  cortex-a72, and fail-closed rather than silent on a model that sets them.
+  pin is a full 32-bit equality, so it also requires the unconsumed bits of the
+  pinned model (`SSBS`, `DIT`, `TCO`, `BTYPE`, `PAN`, `UAO`) to read as zero -
+  true on cortex-a72, where they are RES0. On a model that implements them the
+  gate refuses rather than adapting, which is the behaviour the equality is
+  for: the expected line is the pinned model's, not any model's. `PAN` is
+  singled out because it is the one a later target is most likely to set
+  without anyone editing this image: entering EL1 with `SCTLR_EL1.SPAN` at its
+  reset value of zero sets `PSTATE.PAN`, so on an ARMv8.1-PAN model the banner
+  would print `spsr=0x4003c4` and the wrong value would be refused. That is an
+  expectation from the architecture, not an observation - cortex-a72 does not
+  implement the field, so nothing in this slice exercises it.
 
 **The envelope.** `linker-panic.ld` pins three PT_LOADs and asserts every
 address in it: R+X `[0x4008_0000, 0x4008_8000)` with `_start` first and the
