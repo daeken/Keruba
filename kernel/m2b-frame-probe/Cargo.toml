@@ -47,6 +47,30 @@ image = []
 # enforced digest in `terminal_smoke.py`. `check.sh` selects it explicitly; a
 # default workspace build compiles nothing here.
 panic-image = []
+# The third image: the current-EL vector gate probe. It arms one GICv3 group,
+# enters one of the four current-EL IRQ/FIQ terminal slots with the reviewed
+# prologue, and gates the captured SPSR_EL1, ELR_EL1 and acknowledged INTID
+# before the terminal path prints its banner. The image is opt-in
+# (`--features vector-gate`), release only, and has its own bin, module,
+# assembly and enforced digest. One of the eight scenario features below must
+# be selected; each also selects `vector-gate`. A default workspace build
+# compiles nothing here.
+vector-gate = []
+# One scenario per build (the `m3-el0` per-scenario idiom). The first selected
+# feature in the documented precedence order wins, so `--all-features` links
+# exactly one prologue; the runner builds each scenario separately, so it never
+# relies on that overlap.
+row-sp0-irq = ["vector-gate"]
+row-sp0-fiq = ["vector-gate"]
+row-spx-irq = ["vector-gate"]
+row-spx-fiq = ["vector-gate"]
+# Self-tests of the gate itself: each arms one row but gives the gate one wrong
+# expectation, so the terminal path must print a FAIL line naming the mismatched
+# field rather than an `ok` line.
+gate-fail-wrong-kind = ["vector-gate"]
+gate-fail-stray-intid = ["vector-gate"]
+gate-fail-wrong-spsr = ["vector-gate"]
+gate-fail-wrong-elr = ["vector-gate"]
 
 [[bin]]
 name = "m2b-frame-probe"
@@ -63,3 +87,10 @@ required-features = ["image"]
 name = "m2b-frame-panic-probe"
 path = "src/panic_main.rs"
 required-features = ["panic-image"]
+# The third image keeps the same separation: its own entry point, module and
+# assembly, and the same `linker-panic.ld` envelope as the second image (three
+# LOADs, no tables arena, MMU off). `build.rs` gives it its own link argument.
+[[bin]]
+name = "m2b-vector-gate-probe"
+path = "src/vector_main.rs"
+required-features = ["vector-gate"]

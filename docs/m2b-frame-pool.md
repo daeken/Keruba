@@ -6,10 +6,11 @@ separate opt-in AArch64 image (`kernel/m2b-frame-probe`) that performs the real
 page-table stores for the same decisions and runs the exact A/B discriminator of
 [`m2b-platform.md`](m2b-platform.md#4-exact-ab-discriminator-and-claim-boundary)
 section 4. A second, separately built image of the same package executes one of
-the fifteen terminal vector slots and stops at the banner (section 10). Both
-images are what `bash crates/frame-pool/check.sh` checks and the scope the
-verification inventory records as `M2B-FRAME-POOL`, status
-`specified_unverified`.
+the fifteen terminal vector slots and stops at the banner (section 10). A third
+executes four of the current-EL IRQ/FIQ slots under a gate that arms one GICv3
+group and acknowledges one interrupt (section 11). All three are what
+`bash crates/frame-pool/check.sh` checks and the scope the verification
+inventory records as `M2B-FRAME-POOL`, status `specified_unverified`.
 
 ## 1. Scope and non-claims
 
@@ -52,7 +53,11 @@ The second bin of the same package (section 10) is a separate image with a
 separate gate (`terminal_smoke.py`): it executes one of the fifteen terminal
 vector slots and stops at the banner. It shares `vectors.s` with the image above
 and nothing else, and it is not part of the seventeen-line sequence described
-here.
+here. The third bin (section 11) is a separate image with its own gate
+(`vector_gate_smoke.py`): it arms one GICv3 group, unmasks one class and enters
+four of the current-EL IRQ/FIQ slots. It is not part of that sequence either,
+and neither probe image licenses an interrupt in an image that manages the
+pool.
 
 It does **not** claim, and must not be read as claiming:
 
@@ -87,8 +92,10 @@ It does **not** claim, and must not be read as claiming:
   Neither is designed around. The record is one pinned static, not a stack or
   task context;
 - more than one terminal vector slot: section 10 executes `+0x000` only, of
-  the fifteen terminal slots, and says nothing about the other fourteen even
-  though each is the same two-instruction shape;
+  the fifteen terminal slots. The interrupt gate of section 11 executes four
+  more (`+0x080`, `+0x100`, `+0x280`, `+0x300`) under a different entry - a
+  GIC-pended interrupt, not an `svc` - and says nothing about the remaining
+  ten or about entering any of them by another route;
 - that removing a barrier would fail, that QEMU retained a stale TLB entry, or
   anything about silicon, caches, or another machine type;
 - any Linux ABI, userspace, or M3 behaviour.
@@ -575,9 +582,11 @@ sequence is the compiled sequence the disassembly check reads.
 | Boot evidence | one pinned boot, exactly the seventeen complete lines above once each (fifteen A/B, then two negative-phase carrying the observed `elr=`/`spsr=`), clean PSCI off |
 | Terminal-slot image | the second bin (`--features panic-image`) built into its own target directory, with its own linker script and enforced SHA-256, checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the seven probe instructions, the same pinned-section atomic-RMW scan on its own linked copy (`.m2bfp_rx` at `0x4008_0000`, `0x8000` bytes, 8192 units, decoded words and the `<unknown>` naming rule included); boot evidence is exactly the four complete lines of section 10 once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x5600_0000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, the location line) and a clean PSCI off |
 | Terminal-slot rejections | `terminal_smoke.py --mutations` (run by `check.sh`): six oracle and ten image defects, each refused for the stated reason |
+| Vector-gate image | the third bin (`--features vector-gate,<row>`) built eight times, once per row and self-test, each into its own target directory, with its own linker script envelope and enforced SHA-256 checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the row's prologue instruction for instruction, the ten-instruction gate capture, the single `DAIFClr` and the entry `DAIFSet, #0xf`, the same pinned-section atomic-RMW scan on its own linked copy, and one exact four-line oracle per scenario (boot, GIC readback, `ok` or self-test `FAIL` banner with `kind`/`spsr`/`elr`/`intid`, location line) with a clean PSCI off |
+| Vector-gate rejections | `vector_gate_smoke.py --mutations` (run by `check.sh`): eight oracle, five artifact and five word defects per scenario, each refused for the stated reason; the four self-test builds show a wrong expectation printing `FAIL` instead of `ok`, one per compared field |
 | Executable-section rejections | `frame_smoke.py --mutations` (run by `check.sh`): the three atomic encodings, one undecodable word and one direct branch below, each planted in the clean image's own non-instruction words and refused for the stated reason; the same five rows run against the panic image |
-| Trusted | the assembly text and its Rust ABI interaction (both images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs`, both linker scripts and the per-bin build flags, the host model's rules, the pinned `llvm-objdump`'s rendering and `llvm-objcopy`'s decode of the `.word` units (what the scan reads is that disassembler's text of those bytes, including its printing of a literal load's target as the address the `<unknown>` naming rule matches), and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries and the PL011 |
-| Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated; the terminal-slot image proves one route to the banner, not a terminal-slot mechanism, and the other fourteen terminal slots are pinned but unexecuted (section 10) |
+| Trusted | the assembly text and its Rust ABI interaction (all three images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs` and the `unsafe` GIC/register access in `vector_image.rs`, the linker scripts and the per-bin build flags, the host model's rules, the pinned `llvm-objdump`'s rendering and `llvm-objcopy`'s decode of the `.word` units (what the scan reads is that disassembler's text of those bytes, including its printing of a literal load's target as the address the `<unknown>` naming rule matches), QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries, the GICv3 distributor, redistributor and CPU interface including its interrupt arbitration and acknowledge registers, and the PL011 |
+| Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated; the terminal-slot image proves one route to the banner, not a terminal-slot mechanism, five of the fifteen terminal slots are executed (sections 10 and 11) and the other ten are pinned but unexecuted, of which the four SError rows cannot be provoked on this pin (section 11); the interrupt rows pin what one boot each on QEMU's TCG showed, not an architectural guarantee of the take point, and are not a handler |
 
 Negative evidence, owner-produced and not part of `check.sh`; each row is a
 patched copy of this image or its source, run once against the same runner.
@@ -850,7 +859,369 @@ Bounded further:
 - it is one boot on the pinned QEMU, not silicon, and nothing is proved. The
   row stays `M2B-FRAME-POOL`, `specified_unverified`.
 
-## 11. References
+## 11. The current-EL interrupt gate
+
+Section 10 moves one terminal slot from "pinned" to "executed" with an `svc`
+that needs no controller state. This probe moves four more, and those need it:
+`+0x080` and `+0x100` (current EL with `SP_EL0` selected) and `+0x280` and
+`+0x300` (current EL with `SP_ELx`), for IRQ and FIQ. They are the interrupt
+half of the current-EL quadrant, and the part of the table an `svc` cannot
+reach.
+
+They also cannot be checked the way `+0x000` is. The architecture leaves
+`ESR_EL1` UNKNOWN for IRQ and FIQ, so no syndrome is defined for them, and this
+probe does not read `ESR_EL1` at all: the gate's instruction sequence is pinned
+and contains no `ESR` or `FAR` access. What an interrupt does leave is the slot
+body's own `mov x0, #kind` (which slot ran), `SPSR_EL1` (the mode and masks of
+the interrupted context) and `ELR_EL1` (where it was interrupted); the
+interrupt's identity has to be read from the controller, by acknowledging it.
+So each image makes one interrupt pending that it intends to take and, only to
+show a stray acknowledge is refused, one further source it expects to be
+rejected - `fail-intid` alone pends a second, higher-priority one, the
+acknowledge returns it, and the comparison refuses the value. The image then
+unmasks one class, and its terminal path calls one pinned assembly block that
+reads `SPSR_EL1`, `ELR_EL1` and exactly one `ICC_IAR{0,1}_EL1`. The four values
+are compared with the row's constants; the banner says `ok`, or names every
+field that disagrees.
+
+**Policy.** `docs/m2b-platform.md`'s interrupt-scope paragraph is what allows
+this image to write GIC state and unmask. It applies because the image is
+pre-admission: no descriptor, no pool, no scratch mapping, translation off, one
+PE, its own vectors, and no pool page in any address it can form: with
+translation off every address is physical, and the three PT_LOADs are the only
+memory the image maps or touches, so the linked handler's `0x5000_0000` is a
+comparison constant, not a translation and not a mapping. Nothing here
+relaxes the masked entry, non-returning vectors or fail-stop requirements for an
+image that manages the pool, and this probe licenses no interrupt there.
+
+The image is `kernel/m2b-frame-probe`'s third bin (`--features
+vector-gate,<row>`, bin `m2b-vector-gate-probe`, sources `src/vector_main.rs`,
+`src/vector_image.rs`, `src/vector_gate.s` and four prologue files), built once
+per row into its own target directory. Like the panic image it compiles
+`vectors.s` itself; it does not share a linked artefact with the other two bins.
+`crates/frame-pool/vector_gate_smoke.py` is its gate; `check.sh` runs it after
+`terminal_smoke.py`.
+
+**The rows.** Four rows, and four builds that keep a deliberately wrong
+expectation (below).
+
+| Row | Slot | `SPSel` | GIC group | kind | `SPSR_EL1` | INTID | Feature |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `sp0-irq` | `+0x080` | `SP_EL0` | 1 | 1 | `0x344` | 30 | `row-sp0-irq` |
+| `sp0-fiq` | `+0x100` | `SP_EL0` | 0 | 2 | `0x384` | 30 | `row-sp0-fiq` |
+| `spx-irq` | `+0x280` | `SP_ELx` | 1 | 5 | `0x345` | 30 | `row-spx-irq` |
+| `spx-fiq` | `+0x300` | `SP_ELx` | 0 | 6 | `0x385` | 30 | `row-spx-fiq` |
+| `fail-kind` | `+0x080` | `SP_EL0` | 1 | 5 expected, 1 run | `0x344` | 30 | `gate-fail-wrong-kind` |
+| `fail-intid` | `+0x280` | `SP_ELx` | 1 | 5 | `0x345` | 30 expected, 5 acknowledged | `gate-fail-stray-intid` |
+| `fail-spsr` | `+0x080` | `SP_EL0` | 1 | 1 | `0x345` expected, `0x344` run | 30 | `gate-fail-wrong-spsr` |
+| `fail-elr` | `+0x280` | `SP_ELx` | 1 | 5 | `0x345` | 30 | `gate-fail-wrong-elr` |
+
+The `fail-elr` row is the only one whose expectation is not the site label:
+its gate is told `__m2bv_site + 4`, the first zero-fill `udf #0x0` word after
+the self-loop - the only one in an `SP_ELx` build, the first of three in an
+`SP_EL0` build.
+
+Each build's reviewed SHA-256, which the runner checks before it boots
+anything:
+
+```
+sp0-irq     66528  bf7198dc409a4d17d12361086cdd1fb4bb02250c39f9a41591d0c22bac6211fa
+sp0-fiq     66528  33b31b34592912c194f0b9a271ef55515063162e19d0f281be3f0aaa965e6edb
+spx-irq     66528  8e229b5b99c1c1e46a21d05a7a206d0e75c674e08992ab7e7b3c4ac78d866ad8
+spx-fiq     66528  e6e4406adedcaf798e5b9f2ae4c1500b290703342e1d6b2b213e11e8adf02edf
+fail-kind   66528  49efb1f85e3d794f3d700cab18dff1d4a41c005fe24a2376b074594f0a7e926d
+fail-intid  66384  0e179418b8136f35c96a9efe6fc0a8caed6974313d3a81d1caff7bb5b496a8fd
+fail-spsr   66528  fa7eafa2b791b9df002cc75635099a2b4a6d33e2501ee84922da2968e074c826
+fail-elr    66520  10569271de6a3d063a4b6b1025b920441b5e6c82f1f751336aa1e49e2a392a3f
+```
+
+**Why these four.** They are the rows this pin can enter without adding a
+lower EL, an AArch32 context or a translation regime: the image stays at EL1
+with the MMU off, the state section 10 already establishes. `SP_EL0` and
+`SP_ELx` select different slot groups by `SPSel` alone, and IRQ and FIQ exercise
+both wired interrupt classes and both acknowledge registers.
+
+**Group 0 is the new path, and its evidence is the narrowest here.** Every
+GIC-touching image in this repository before this one uses Group 1: the M2 entry
+probe's timer and this probe's IRQ rows. A FIQ row changes the distributor's
+enable from `0x52` to `0x51` - `GICD_CTLR` bit 0 (`EnableGrp0`) instead of bit 1
+(`EnableGrp1NS`) - enables `ICC_IGRPEN0_EL1`, puts PPI 30 in group 0 through
+`GICR_IGROUPR0`, and acknowledges with `ICC_IAR0_EL1` rather than `ICC_IAR1_EL1`.
+Step 3 reads back each of those writes, and the action line pins `ctlr=0x51
+grp=0`, so a row that enabled the wrong group fails before DAIF is touched. What
+the row then shows is that this sequence enters `+0x100` or `+0x300` and that
+`IAR0` returns the armed INTID. It does not exercise `ICC_CTLR_EL1.CBPR` or any
+priority-grouping configuration, does not disturb the security-state split
+(`GICD_CTLR.DS` is forced to single-security-state), and says nothing about how
+a group-0 interrupt would differ from a group-1 one beyond the register it is
+acknowledged from. The one thing that is not merely read back is the entry: a
+group error has no silent path here, because only `F` is unmasked, so the
+interrupt is either taken as FIQ through the FIQ slot or not taken at all, in
+which case no banner appears and the runner times out. Those two observations
+(the readbacks and the entered slot) plus the acknowledged word are the whole
+of the group-0 argument, which is why the two FIQ rows are separate builds with
+their own digests rather than a feature bit on the IRQ rows.
+
+**What it does.**
+
+1. Checks the same handover as the terminal-slot image: EL1h with `SP_EL1`
+   selected, all of DAIF masked, affinity 0 and `SCTLR_EL1.M` clear.
+2. Installs the same sixteen-slot table, checks its address and 2 KiB
+   alignment, writes and reads back `VBAR_EL1`, and checks the pinned
+   `0x120`-byte record at `0x4009_3000`, below the stack. It also pins
+   `MODE_MARKER` and its own row marker so the runner can tell which build it
+   booted.
+3. Prints the boot line, then configures exactly one interrupt source in
+   `init_gic()`. Every step is read back and a deviation panics before DAIF is
+   touched:
+   - `GICD_PIDR2.ArchRev` must be 3, and `GICR_TYPER`'s affinity must be this
+     PE's `MPIDR_EL1` affinity;
+   - `GICD_CTLR` is taken to single-security-state with affinity routing, every
+     group disabled, and `RWP` polled clear with a bound;
+   - the redistributor is woken (`ProcessorSleep` cleared, `ChildrenAsleep`
+     polled clear with a bound); the CPU interface is switched to system
+     registers (`ICC_SRE_EL1.SRE`), `ICC_CTLR_EL1.EOImode` is 0, and
+     `ICC_PMR_EL1` is `0xff`, which is above the priority armed below;
+   - PPI 30 (the pinned `virt` map's non-secure EL1 physical timer PPI) is put
+     in this row's group, made level-sensitive, given priority `0xa0` and
+     enabled; for the stray-INTID row, SGI 5 joins it in group 1 with priority
+     `0x80`;
+   - exactly one distributor group and the matching CPU-interface group are
+     enabled (`GICD_CTLR` reads `0x51` for group 0 and `0x52` for group 1,
+     `ICC_IGRPEN{0,1}_EL1` reads 1);
+   - the source is made pending with one `GICR_ISPENDR0` write and the pending
+     bit is read back.
+4. Prints the action line with those readbacks (row, arch revision, `GICD_CTLR`,
+   group, group-enable, PPI enable and pending, and `sgi=5` on the stray row),
+   and enters the row's prologue. For `SP_EL0` rows:
+   `msr SP_EL0, x0; msr NZCV, xzr; isb; msr SPSel, #0`; for `SP_ELx` rows the
+   first and last are omitted; then `msr DAIFClr, #<2 for IRQ or 1 for FIQ>`
+   and `__m2bv_site: b __m2bv_site`. Nothing between the unmask and the
+   self-loop reads or writes memory. The self-branch is why the row has no
+   timing component: whether the pending interrupt is taken at the unmask or
+   one instruction later, `ELR_EL1` is the site label, because the branch
+   targets itself. The branch is the only instruction at the site either way.
+5. The slot body `mov x0, #<kind>; b m2bf_unexpected` runs, so the terminal
+   path is entered with the slot's own immediate in `x0`. `m2bf_unexpected`
+   calls `__m2bv_gate_capture(group0, out)`, which reads `SPSR_EL1` and
+   `ELR_EL1` and then acknowledges once, `ICC_IAR1_EL1` for a group-1 row or
+   `ICC_IAR0_EL1` for a group-0 row. It stores all three. It never reads
+   `ESR_EL1` or `FAR_EL1` - the architecture leaves `ESR_EL1` UNKNOWN for IRQ
+   and FIQ, so there is no syndrome to read - and it never writes an EOI: the
+   machine is powered off instead, so no interrupt is deactivated and nothing
+   about re-entry is claimed.
+6. Compares `kind`, the full 32-bit `SPSR_EL1`, `ELR_EL1` against
+   `__m2bv_site`'s address plus the row's bias (zero for every row but the
+   `fail-elr` self-test, which is four) and the acknowledged `INTID`, then
+   prints one banner line and powers off through PSCI. A mismatch prints
+   `FAIL` naming every field and its expectation.
+
+`vector_gate_smoke.py` requires exactly these four complete lines, once each,
+with nothing else on a settled log and a clean PSCI off:
+
+| Line | Notes |
+| --- | --- |
+| `boot ok, el=1 spsel=1 daif_masked=yes aff0=0 mmu_off=yes` | the handover the image checked |
+| `row sp0-irq, gic arch=3 ctlr=0x52 grp=1 igrpen=1 enabled=1 pending=1` | the controller state it read back; `ctlr=0x51 grp=0` for the FIQ rows, and `sgi=5` on the stray row |
+| `¡AY KERUBA! kernel panic: M2b vector gate: ok kind=1 spsr=0x344 elr=0x40081970 intid=30` | the banner; `elr` is a relation to `__m2bv_site`, built from the symbol, not this address |
+| `  at kernel/m2b-frame-probe/src/vector_image.rs:799:9` | the panic formatter's location, matched as a pattern: only the file is pinned; the `FAIL` builds print their own `panic!`'s `804:5` |
+
+**The fields, decoded.**
+
+- `kind` is the slot body's own immediate, and it is the field that says which
+  slot ran. The static audit pins the slot bodies separately, so the row's kind
+  is checked twice: as the body's pinned instruction and as the value the gate
+  compares.
+- `spsr` is the interrupted context's `PSTATE`. For these rows the mode bits
+  are `0b0100` (EL1t: `SP_EL0` was selected) or `0b0101` (EL1h), the D and A bits
+  are 1 because `_start` masks all four classes and this image never writes
+  `DAIF` again except for its one clear, the *unmasked* class's bit is 0
+  because the exception can only be taken after that write, and the other
+  three classes are still masked. NZCV is 0 because the prologue clears it.
+  So `0x344` reads: EL1t, D and A set, I set, F clear, NZCV 0 - an IRQ row; the
+  FIQ rows show the mirror image `0x384`, and `0x345`/`0x385` add `SPSel` 1.
+  The pin is a full 32-bit equality, so every other named `PSTATE` field must
+  read zero too, exactly as section 10's `spsr` pin discusses; the same caveat
+  applies (a machine implementing `PAN` and setting it at entry would be
+  refused, not silently accepted). The D and A bits are a pin on the pinned
+  model as well: an implementation that read them back as 0 would print another
+  value and be refused.
+- `elr` is `__m2bv_site`. That is the point of the self-loop; the runner builds
+  the expected string from the symbol in the same ELF. Every row pins a bias of
+  zero; the `fail-elr` self-test is the only build whose bias is not zero, and
+  it exists to show that this comparison is load-bearing.
+- `intid` is the raw `ICC_IAR{0,1}_EL1` word, compared with 30. It is what
+  proves a real interrupt was pending and was acknowledged: the arbitration is
+  the controller's, not the image's. Reading the raw word rather than its
+  `INTID` field also pins the `CPUID` bits to 0, which this one-PE machine
+  fixes. A spurious acknowledge reads `1023` and fails the comparison; it is
+  not an interrupt and cannot satisfy a row.
+
+**Four self-tests.** The gate compares four fields in one conjunction, so each
+field gets a build that keeps every other expectation right and moves that one
+field alone: a comparison that was missing, or that compared a constant, could
+not print the exact `FAIL` line for that field. That is what shows the banner
+is a comparison and not a constant it was built to print, and it is why
+`fail-spsr` and `fail-elr` exist alongside the two `fail-*` rows that the first
+version of this probe had.
+
+- `fail-kind` is the `+0x080` slot with everything else identical, but the
+  gate expects kind 5. It must print `FAIL kind=1 want=5` with SPSR, ELR and
+  INTID matching.
+- `fail-intid` is the `+0x280` slot with SGI 5 armed in group 1 at priority
+  `0x80`, a higher priority (the numerically lower value) than PPI 30's
+  `0xa0`, so the controller signals it first. It must print `FAIL` with `intid=5 want=30` and the other three
+  fields matching. The acknowledged source is a real interrupt that the image
+  did not mean to arm, and the row refuses it rather than handling it - the
+  distinction `docs/m2b-platform.md`'s interrupt-scope paragraph requires of a
+  probe.
+- `fail-spsr` is the `+0x080` context with the `+0x280` row's `SPSR_EL1`
+  expectation, so the gate is told `0x345` and runs on `0x344`: one `SPSel`
+  mode bit apart, not a reserved bit. The runner does not type the second
+  number: the want is derived from the row's own `0x344` exclusive-or a one-bit
+  bias, so the two cannot drift apart. It must print
+  `FAIL kind=1 want=1 spsr=0x344 want=0x345 elr=<site> want=<site> intid=30
+  want=30` - the line names every field, so the other three values are printed
+  and must match.
+- `fail-elr` is the `+0x280` context with the gate told one word past the site.
+  That want is a relation built from the same ELF's `__m2bv_site` symbol plus
+  four, not an address typed into the runner, so placement does not rebaseline
+  it; four is the first zero-fill `udf #0x0` word after the self-loop, the only
+  one in this `SP_ELx` build. The run's site label is printed as
+  `elr=<site> want=<site+4>` with the other three fields matching.
+
+**Static audit.** Before it boots anything, `vector_gate_smoke.py` checks:
+
+- exactly three PT_LOADs with no duplicate virtual address, at the addresses,
+  file sizes and memory sizes of the terminal image's envelope; the record
+  `SHT_NOBITS` at `0x4009_3000` of size `0x120`; the stack a 64 KiB NOBITS
+  window; and no `.m2bf_tables` section - this image builds and enables no
+  regime;
+- this image's common marker and exactly its own row marker; every other row's
+  marker, the clean image's, the terminal image's and another milestone's are
+  forbidden, so no build can stand in for another row or another image;
+- `_start`, `__image_start`, `__image_end`, the stack symbols, both record
+  symbols and all sixteen vector slot labels at their contractual addresses;
+- the sixteen slot bodies and the linked recoverable handler through the same
+  `frame_smoke.py` functions the other two runners use, and
+  `__m2bf_probe_read` through the same pinned instructions;
+- the row's prologue instruction for instruction, from `__m2bv_probe` to the
+  site label: the five `SP_EL0` or three `SP_ELx` preamble instructions, the
+  self-branch checked as a relation to `__m2bv_site`, and the zero-fill
+  alignment words past it - at most the three a 16-byte function boundary can
+  need, every one of them `udf #0x0`; as built, the four `SP_ELx` rows have
+  one and the four `SP_EL0` rows three (each build's digest pins the bytes, so
+  the count itself is not a separate rule), and the first is
+  `__m2bv_site + 4`. The site block is re-read with `-d -z`, because `-d`
+  alone renders a zero run as `...` and a padding rule that never saw the
+  individual words would pass vacuously. Until this change the rule read `-d`
+  output only, so it asserted coverage of a padding it could not see; a check
+  that cannot fail is worse than no check, because it reads as coverage;
+- `__m2bv_gate_capture` as exactly ten pinned instructions, with its two
+  internal branch displacements checked as offsets from the symbol. That pin
+  is what shows the gate reads `SPSR_EL1` and `ELR_EL1`, acknowledges exactly
+  one `IAR`, and never reads `ESR_EL1` or `FAR_EL1` - the architecture leaves
+  `ESR_EL1` UNKNOWN for IRQ and FIQ, so no syndrome exists to check;
+- exactly one `msr DAIFClr` in the whole executable section, carrying the row's
+  immediate, and the only `msr DAIFSet` is the `DAIFSet, #0xf` that `_start`
+  runs first: the image masks once on entry, then unmasks one class, once;
+- no atomic RMW from the three families section 6 enumerates in any 4-byte unit
+  of its own pinned executable section, every decoded `.word` accounted for,
+  every branch on an instruction - the same scan on this image's own copy
+  (`.m2bfp_rx` at `0x4008_0000`, `0x8000` bytes);
+- the image's SHA-256 is the reviewed value for that row, compared before the
+  boot.
+
+As in section 10, the list above is not the evidence that each check is
+load-bearing: the mutation table below is, and a check no listed mutation
+exercises is defensive, not demonstrated. The `DAIFClr` immediate rule has no
+blind spot from a register form, because the architecture defines no register
+form of `DAIFClr`: the immediate is the only way the instruction can be
+written.
+
+**Mutation evidence.** `vector_gate_smoke.py --mutations`, which `check.sh`
+runs, shows the gate refusing eight oracle, five artifact and five word defects
+for their stated reasons. The oracle and artifact rows run once per scenario,
+so each of the eight builds contributes them:
+
+| Planted defect | Refused as |
+| --- | --- |
+| `spsel=0` on the boot line | settled serial line 1 |
+| `ctlr=` changed to the other group's value on the action line | settled serial line 2 |
+| the action line's row name changed | settled serial line 2 |
+| the banner's `kind` | settled serial line 3 |
+| the banner's `spsr` (low bit flipped) | settled serial line 3 |
+| the banner's `elr` moved by 4 | settled serial line 3 |
+| the banner's `intid` | settled serial line 3 |
+| one extra line with the boot line's text after the four | unexpected complete line |
+| this row's slot patched to forward the next kind | `slot ` |
+| the unused `+0x400` lower-A64 slot patched to forward kind 9 | `slot lower_a64_sync` |
+| the `+0x280` slot's branch retargeted at the recoverable handler | does not branch to the fail-stop |
+| the prologue's last preamble instruction becomes `DAIFClr #4` | prologue instruction |
+| the gate acknowledges with `IAR0` instead of `IAR1` | gate capture instruction 5 |
+| `ldadd`, `ldxr` or `ld64b` planted in one of this image's literal-pool words | `decodes as atomic RMW` |
+| `0xdeadbeef` planted in a literal-pool word no instruction names | `no instruction names it` |
+| `b` planted in the image's own non-instruction words | `a non-instruction word` |
+
+The last five rows are the shared scan on this image's copy of the literal pool,
+which is why the count is five rather than the terminal image's ten (five of
+which were the same rows, counted again). The oracle rows perturb the expected
+lines in process, which is how an exact comparison is shown to be exact; the
+artifact and word rows patch a copy of the built image and re-run the static
+audit. None is booted, and none says what QEMU would do with a patched image.
+
+**Interpretation notes.**
+
+- The interrupt is made pending by software, not by the timer. A real `CNTP`
+  expiry is the same event at the same INTID, so the row does not depend on
+  programming a timer; it also has no timing component worth gating: the
+  self-loop makes the two possible take points agree on `ELR_EL1`. That the two
+  points agree is an argument from the prologue's shape, not from an
+  architectural guarantee that QEMU takes a pending interrupt at either one.
+- **The SPSR pin, and what a later row must do.** The equality pins the whole
+  32-bit word. The D and A bits are 1 because `_start` masks all four classes
+  and the row clears exactly the one it needs: they are a readback of this
+  image's own prologue, not evidence that exception entry preserves D and A
+  from an arbitrary interrupted context. The convention this slice settles for
+  the rows that follow is to pin the word and declare where each group of bits
+  comes from, rather than mask D/A out - masking would let a change in those
+  bits pass unnoticed. A later EL0 row must therefore say which bits its own
+  `eret` SPSR wrote; for the EL0 transitions measured in the scoping probe the D
+  and A values are exactly what that written SPSR carried, so such an equality
+  would pin the write and QEMU's readback, not an architectural transfer.
+- Only one class is ever unmasked. The other class stays masked in the SPSR's
+  bits, so a row cannot be entered by the wrong class without changing the
+  SPSR, and `kind` would change with it.
+- The gate never deactivates the interrupt, and the machine powers off, so the
+  row says nothing about returning from an interrupt, nesting, or a second
+  interrupt arriving while one is active.
+- `EOImode` is 0 and nothing writes `EOIR`, because the only path writes no
+  controller state after the acknowledge. That is a property of this image, not
+  a recommended interrupt path.
+
+**Limits.**
+
+- Four rows here, not sixteen. With section 10's `+0x000` and the clean image's
+  recoverable `+0x200`, six slots have been entered; the ten that have not are
+  the six lower-EL rows (`+0x400` to `+0x700`), which would need an EL0 (or
+  AArch32) context and, for the three AArch32 ones, a page of A32 code, and the
+  four SError rows (`+0x180`, `+0x380`, `+0x580`, `+0x780`), which are
+  unprovokable on this pin: `ID_AA64PFR1_EL1.RAS` reads 0, there is no EL2 or
+  EL3 and no asynchronous-abort source, and QEMU refuses an NMI injection on
+  this machine. An undecodable physical address load with the MMU off raises a
+  synchronous external abort instead (`ESR_EL1` EC `0x25`), which reaches
+  `+0x200` and is terminal.
+- The values are the pinned QEMU model's on one boot each, not silicon: the
+  acknowledge readback, `SPSR_EL1`'s D and A bits, the priority arbitration
+  that picks SGI 5 over PPI 30, and the take point all come from QEMU 11.1.4
+  TCG on cortex-a72. The gate pins what the model showed.
+- Nothing is compiled as a general interrupt handler. Four slots reach the
+  terminal path, and the image has no interrupt entry, no dispatcher, no
+  return path and no re-entry claim; the row stays `M2B-FRAME-POOL`,
+  `specified_unverified`, and no interrupt is licensed in an image that manages
+  the pool.
+
+## 12. References
 
 - [`m2b-platform.md`](m2b-platform.md) sections 3 and 4 — the contract this
   slice implements.

@@ -3,10 +3,13 @@
 #
 #   bash crates/frame-pool/check.sh [smoke options]
 #
-# Options are forwarded to both smoke runners, which accept the same surface
-# (`--qemu`, `--timeout`, `--settle`, `--no-build`, `--log-dir`, `--run`;
-# `terminal_smoke.py` adds `--target-dir`). Each runner has its own default
-# target and log directory, so neither image can stand in for the other.
+# Options are forwarded to all three smoke runners, which accept the same
+# surface (`--qemu`, `--timeout`, `--settle`, `--no-build`, `--log-dir`,
+# `--run`). Each runner has its own default target and log directory, so no
+# image can stand in for another. An option only one runner knows
+# (`terminal_smoke.py`'s `--target-dir`, `vector_gate_smoke.py`'s
+# `--build-root`) cannot be passed through this script: the earlier runners
+# refuse an option they do not define.
 #
 # Host evidence: the pinned Rust compiler, the host unit tests of the lifecycle
 # core, clippy and rustfmt, a structural probe that the core contains no
@@ -20,7 +23,10 @@
 # (`terminal_smoke.py`), which executes one of the fifteen terminal vector slots
 # and must stop at the banner. Both runners also plant atomic encodings, an
 # undecodable word nothing names, and a branch in their own non-instruction words
-# and show the audit refusing them.
+# and show the audit refusing them. The third runner (`vector_gate_smoke.py`)
+# builds eight images - the four current-EL IRQ/FIQ rows with their GIC setup and
+# four deliberately wrong expectations, one per compared field - and requires
+# each to reach the gate and compare slot kind, SPSR, ELR and acknowledged INTID.
 # Nothing here is a proof: `docs/m2b-frame-pool.md` is the normative text and the
 # inventory row stays `specified_unverified`.
 set -euo pipefail
@@ -128,17 +134,20 @@ test -f "$out/bare/aarch64-unknown-none-softfloat/release/libframe_pool.rlib"
 printf '== image hygiene\n'
 grep -q '#!\[deny(unsafe_code)\]' kernel/m2b-frame-probe/src/main.rs
 grep -q '#!\[deny(unsafe_code)\]' kernel/m2b-frame-probe/src/panic_main.rs
-# Only `image.rs` (the clean image) and `panic_image.rs` (the terminal-slot
-# panic image) may contain unchecked memory access. The inert non-AArch64 stub
+grep -q '#!\[deny(unsafe_code)\]' kernel/m2b-frame-probe/src/vector_main.rs
+# Only `image.rs` (the clean image), `panic_image.rs` (the terminal-slot panic
+# image) and `vector_image.rs` (the vector-gate image) may contain unchecked
+# memory access. The inert non-AArch64 stub
 # uses `#[unsafe(naked)]`/`#[unsafe(no_mangle)]` attributes, which the lint
 # requires of any naked function and which are not an unsafe block; the probe is
 # for unsafe blocks, unsafe fns/impls and unsafe extern declarations.
 if grep -nE '(^|[^\[])\bunsafe\s*(\{|fn\b|impl\b|extern\b)' \
         kernel/m2b-frame-probe/src/main.rs \
         kernel/m2b-frame-probe/src/panic_main.rs \
+        kernel/m2b-frame-probe/src/vector_main.rs \
         kernel/m2b-frame-probe/src/other_arch.rs; then
-    echo "only kernel/m2b-frame-probe/src/image.rs and src/panic_image.rs may" \
-        "contain unsafe code" >&2
+    echo "only kernel/m2b-frame-probe/src/image.rs, src/panic_image.rs and" \
+        "src/vector_image.rs may contain unsafe code" >&2
     exit 1
 fi
 
@@ -181,4 +190,10 @@ python3 "$here/frame_smoke.py" --mutations "$@"
 printf '== terminal-slot panic probe\n'
 python3 "$here/terminal_smoke.py" --mutations "$@"
 
-printf 'ok: M2b frame-pool core host-tested, both probes booted\n'
+# The vector-gate probe is a third build of the same package: eight images, each
+# with its own linker script, digest and exact oracle. `--mutations` also shows
+# the audit refusing each planted image, oracle and word defect.
+printf '== current-EL vector-gate probe\n'
+python3 "$here/vector_gate_smoke.py" --mutations "$@"
+
+printf 'ok: M2b frame-pool core host-tested, all three probe images booted\n'

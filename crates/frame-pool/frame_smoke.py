@@ -679,13 +679,19 @@ def symbols(elf):
     return found, duplicates
 
 
-def instruction_blocks(elf):
+def instruction_blocks(elf, zeroes=False):
     """Disassembly grouped by symbol label.
 
     Same tool selection and failure rule as `symbols`: the `llvm-objdump` of the
     compiler cargo would run, and `rust_tools.ToolProblem` when it cannot answer.
+
+    `zeroes` adds `-z`, which stops `llvm-objdump` collapsing a run of zero bytes
+    into `...`. The image's alignment words are zero bytes, so a check that needs
+    to see them (rather than merely not see any instruction there) must ask for
+    them; without `-z` they are invisible and a padding rule is vacuous.
     """
-    disassembly = rust_tools.llvm_tool_output("llvm-objdump", ["-d", elf])
+    disassembly = rust_tools.llvm_tool_output(
+        "llvm-objdump", ["-d", "-z", elf] if zeroes else ["-d", elf])
     blocks, current = {}, None
     for line in disassembly.splitlines():
         label = LABEL_RE.match(line)

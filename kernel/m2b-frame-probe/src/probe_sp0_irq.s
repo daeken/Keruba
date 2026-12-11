@@ -1,0 +1,32 @@
+/*
+ * Current-EL SP_EL0, IRQ row (+0x080). Group 1 is armed and PPI 30 pended
+ * before this is called; the only thing left is to select SP_EL0, clear the
+ * condition flags and unmask IRQ (DAIF.I, bit 1 of the `daifclr` immediate).
+ *
+ * Nothing that writes PSTATE.NZCV or reads/writes memory through a stack
+ * pointer sits between `msr nzcv, xzr` and the unmask: the `isb` completes the
+ * `nzcv` and `sp_el0` writes before the `spsel` and `daifclr` writes that
+ * follow it, and the captured SPSR_EL1 is then a function of this sequence.
+ * `SP_EL0` is installed only so that the unreachable fall-through
+ * past the site has mapped memory; taking the exception to EL1 sets
+ * PSTATE.SPSel to 1, so the terminal path runs on the valid SP_EL1.
+ *
+ * The site label is the one instruction the CPU can have reached when the
+ * interrupt is taken, so `ELR_EL1` is the site address whether the exception
+ * is taken at the unmask or one instruction later.
+ */
+
+    .section .text, "ax", %progbits
+    .balign 4
+    .global __m2bv_probe
+    .type   __m2bv_probe, %function
+__m2bv_probe:
+    msr     sp_el0, x0
+    msr     nzcv, xzr
+    isb
+    msr     spsel, #0
+    msr     daifclr, #2
+    .global __m2bv_site
+__m2bv_site:
+    b       __m2bv_site
+    .size   __m2bv_probe, . - __m2bv_probe

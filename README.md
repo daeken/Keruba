@@ -86,7 +86,9 @@ reallocation) and a separate opt-in image that performs the real page-table
 stores for those decisions and runs the A/B discriminator on one managed VA -
 B's seed, A's fill, A's revocation and withdrawal, a fresh read-only mapping of
 B that must load B's marker, then B unmapped with its lease live, A scrubbed
-over all 4096 bytes and reallocated with a fresh identity. See the
+over all 4096 bytes and reallocated with a fresh identity. It also boots a
+terminal-slot panic image and eight builds of a current-EL interrupt-gate image
+that executes four IRQ/FIQ vector slots against one armed GICv3 group. See the
 [frame-pool contract](docs/m2b-frame-pool.md). Specification only: no proof, no
 C6 cut and no admission path.
 

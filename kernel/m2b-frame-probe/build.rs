@@ -22,5 +22,11 @@ fn main() {
         println!(
             "cargo:rustc-link-arg-bin=m2b-frame-panic-probe=-T{manifest_dir}/linker-panic.ld"
         );
+        // The vector-gate image uses the same three-LOAD envelope as the panic
+        // image: same RX window and vector page, same record, MMU off. Only the
+        // scenario code linked into it differs, so it can share the script.
+        println!(
+            "cargo:rustc-link-arg-bin=m2b-vector-gate-probe=-T{manifest_dir}/linker-panic.ld"
+        );
     }
 }
