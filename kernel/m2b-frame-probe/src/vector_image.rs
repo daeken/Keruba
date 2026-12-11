@@ -456,10 +456,10 @@ pub extern "C" fn keruba_kernel_main(mut uart: Uart) -> ! {
     }
     uart.sync();
 
-    // `SP_EL0` is installed only for the SP_EL0 rows, so the unreachable
-    // fall-through past the site has mapped memory. The top of the boot stack
-    // is mapped (there is no MMU, PA = VA); taking an exception to EL1 sets
-    // `SPSel` to 1, so `SP_EL0` is never the stack the terminal path uses.
+    // `SP_EL0` holds a mapped address here (no MMU, PA = VA), but nothing on
+    // this path reads through it and an exception to EL1 selects `SP_EL1`, so a
+    // handler that self-faults builds its frame there: a review build put
+    // `0x5000_0000` in `sp_el0` and the slot still took and reached the banner.
     let sp_el0 = addr_of!(__stack_top) as u64;
 
     // SAFETY: `check_entry_state` established EL1h with a valid `SP_EL1` and DAIF

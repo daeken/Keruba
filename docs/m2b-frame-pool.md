@@ -726,8 +726,9 @@ Four fields of the banner are decoded rather than copied:
   NZCV `0`, which the probe clears itself, so the value is a function of this
   image's own state and not of whatever the compiler left in the flags. The
   pin is a full 32-bit equality, so every other named `PSTATE` field (`SSBS`,
-  `DIT`, `TCO`, `BTYPE`, `PAN`, `UAO`) must read zero too - true on cortex-a72,
-  where all six are RES0. This image writes none of them and never writes
+  `DIT`, `TCO`, `BTYPE`, `PAN`, `UAO`, `SS`, `IL`) must read zero too - true on
+  cortex-a72, where the first seven are RES0 and `IL` is zero for an exception
+  taken from AArch64. This image writes none of them and never writes
   `SCTLR_EL1`, so a nonzero value there is the handover's or an entry effect's,
   not the image's; a machine whose value differs prints a different `spsr` and
   is refused, which is the point of pinning the pinned model's exact line. An
@@ -1043,15 +1044,28 @@ with nothing else on a settled log and a clean PSCI off:
   So `0x344` reads: EL1t, D and A set, I set, F clear, NZCV 0 - an IRQ row; the
   FIQ rows show the mirror image `0x384`, and `0x345`/`0x385` add `SPSel` 1.
   The pin is a full 32-bit equality, so every other named `PSTATE` field must
-  read zero too, exactly as section 10's `spsr` pin discusses; the same caveat
-  applies (a machine implementing `PAN` and setting it at entry would be
-  refused, not silently accepted). The D and A bits are a pin on the pinned
-  model as well: an implementation that read them back as 0 would print another
-  value and be refused. The other six named fields (`PAN`, `UAO`, `SSBS`, `DIT`,
-  `TCO`, `BTYPE`) read zero because all six are RES0 on this pin - cortex-a72
-  implements none of them - and that, like D and A, is a handover fact about
-  the model, not a transfer the architecture defines for an interrupted
-  context.
+  read zero too, exactly as section 10's `spsr` pin discusses, and the same
+  caveat applies: a machine whose value differs is refused, not silently
+  accepted. The D and A bits are a pin on the pinned model as well: an
+  implementation that read them back as 0 would print another value and be
+  refused - but those two are this image's own writes, made by `_start` and by
+  the prologue, values the model returns rather than values the handover hands
+  in. The remaining eight bits read zero for two other reasons. Seven are
+  handover-supplied: `PAN` `[22]`, `UAO` `[23]`, `SSBS` `[12]`, `DIT` `[24]`,
+  `TCO` `[25]`, `BTYPE` `[11:10]` and `SS` `[21]`. All seven are RES0 on this
+  pin - `cortex-a72` implements none of them - so the handover and the model
+  supply zero for each, and this image cannot choose any of them. `SS` is zero
+  because nothing single-steps. A model that implemented one would refuse a
+  nonzero readback, fail-closed, including a correct run whose handover had set
+  the bit: a machine implementing FEAT_SSBS that arrived with `SS` set would
+  print `spsr=0x200344` for this row and be refused, and `PAN` is reachable the
+  same way only when `SCTLR_EL1.SPAN` is zero, a value this image also cannot
+  choose. The equality therefore refuses a correct run on a machine whose
+  handover differs: the word is a pin on this model's handover, not a claim
+  that the architecture forbids the bit. The eighth, `IL` `[20]`, is no
+  handover fact at all: the architecture makes it zero for an exception taken
+  from ordinary execution, not from a T32 instruction. A later row that writes
+  any of these bits must declare it, as `D` and `A` are declared here.
 - `elr` is `__m2bv_site`. That is the point of the self-loop; the runner builds
   the expected string from the symbol in the same ELF. Every row pins a bias of
   zero; the `fail-elr` self-test is the only build whose bias is not zero, and
@@ -1120,15 +1134,18 @@ version of this probe had.
   the count itself is not a separate rule), and the first is
   `__m2bv_site + 4`. The site block is re-read with `-d -z`, because `-d`
   alone renders a zero run as `...` and a padding rule that never saw the
-  individual words would pass vacuously. Until this change the rule read `-d`
-  output only, so it asserted coverage of a padding it could not see; a check
-  that cannot fail is worse than no check, because it reads as coverage. The
-  padding words are then compared as the site block's own disassembly
-  entries, not through `frame_smoke.instruction_sequence`, which drops `nop`:
-  a `nop` is not `udf #0x0` padding and the filtered sequence would lose it,
-  so a `nop` in any padding word is refused as a non-padding instruction (one
-  mutation row plants one at `__m2bv_site + 4`). The "at most three" cap is
-  defensive, not demonstrated: a fourth word past the site belongs to the next
+  individual words would pass vacuously. The rule once read `-d` output only,
+  so it asserted coverage of a padding it could not see, and until this one it
+  compared the `nop`-filtered sequence, so what it refused was any word that
+  was neither `udf #0x0` nor a `nop`, and a `nop` among those words passed the
+  audit and, once re-pinned, the digest. A check that cannot fail is worse than
+  no check, because it reads as coverage. The padding words are now compared
+  as the site block's own disassembly entries, not through
+  `frame_smoke.instruction_sequence`, which drops `nop`: a `nop` is not
+  `udf #0x0` padding and the filtered sequence would lose it, so a `nop` in
+  any padding word is refused as a non-padding instruction (one mutation row
+  plants one at `__m2bv_site + 4`). The "at most three" cap is defensive,
+  not demonstrated: a fourth word past the site belongs to the next
   symbol's block, so no alignment-word patch can plant one and no listed
   mutation exercises it;
 - `__m2bv_gate_capture` as exactly ten pinned instructions, with its two
