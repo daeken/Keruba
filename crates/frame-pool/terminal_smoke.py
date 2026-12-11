@@ -45,8 +45,13 @@ Statically, before anything boots:
   the `svc` itself, and the image contains no atomic RMW from the three
   families the clean image's scan enumerates - over every 4-byte unit of its own
   executable section, with its `.word` data words decoded back to instructions
-  (`clean.executable_word_errors`, the same scan and the same closed list), so
-  this image's literal pool is matched too;
+  (`clean.executable_word_errors`, the same scan and the same closed list). This
+  image's section is pinned by its own `EXEC_SECTION`, `.m2bfp_rx` at
+  `0x4008_0000` for `0x8000` bytes, and the vector-table rule uses this image's
+  `VECTORS_ADDR`; a `.word` the pinned disassembler cannot decode must be named
+  by an instruction of the same section, as in the clean image. So this image's
+  literal pool is matched too, and its extent is its own pin rather than the
+  clean image's;
 * the image's SHA-256 is the reviewed value, checked before boot. A rebuilt or
   patched image fails the gate instead of quietly redefining what "the exact
   lines" mean.
@@ -120,6 +125,10 @@ DEFAULT_TARGET_DIR = os.path.join(REPO, "target", "m2b-frame-terminal", "build")
 # is no tables arena and no fourth LOAD.
 IMAGE_BASE = 0x4008_0000
 TEXT_END = 0x4008_8000
+# This image's own executable section: `linker-panic.ld` gives it a different
+# name from the clean image's, so the atomic scan is pinned to `m2bfp_rx` here
+# rather than inheriting the clean image's pin.
+EXEC_SECTION = (".m2bfp_rx", IMAGE_BASE, TEXT_END - IMAGE_BASE)
 VECTORS_ADDR = 0x4008_1000
 RO_BASE = 0x4008_8000
 RW_LO = 0x4008_C000
@@ -384,7 +393,9 @@ def check_image(path):
                       f"tools: {problem}")
         return errors, found
     try:
-        problems = clean.executable_word_errors(path, image)
+        problems = clean.executable_word_errors(path, image,
+                                                vectors_addr=VECTORS_ADDR,
+                                                section=EXEC_SECTION)
     except rust_tools.ToolProblem as problem:
         errors.append(f"{path}: cannot disassemble using the compiler's LLVM "
                       f"tools: {problem}")
@@ -773,7 +784,8 @@ def main(argv):
             return EXIT_FAIL
         problems = (oracle_mutation_errors(svc)
                     + image_mutation_errors(elf, found, args)
-                    + clean.word_mutation_errors(elf, args, check_image))
+                    + clean.word_mutation_errors(elf, args, check_image,
+                                                section=EXEC_SECTION))
         if problems:
             for problem in problems:
                 print(f"m2b-terminal-smoke: mutation: {problem}", file=sys.stderr)

@@ -62,23 +62,27 @@ Static checks
   whole executable section contains no atomic RMW from the three enumerated
   families: the exclusive-monitor load/store, the ARMv8.1 LSE atomic memory
   instructions, and the ARMv8.7 FEAT_LS64 single-copy-atomic accesses (`ld64b`,
-  `st64b`, `st64bv`, `st64bv0`). The scan covers every 4-byte unit of every
-  file-backed executable section, not the instructions the disassembler chose to
-  print: each `.word` unit - this image's literal pool is 1004 of them at
-  0x4008_0050..0x4008_1000 - is decoded back to an instruction by the same
-  pinned `llvm-objdump` and matched the same way. No unit is exempt and no word
+  `st64b`, `st64bv`, `st64bv0`). The scan covers every 4-byte unit of the image's
+  one pinned executable section (`.m2bf_rx` at 0x4008_0000 for 0x8000 bytes; a
+  second one, or a different name, address or size, is an error), not the
+  instructions the disassembler chose to print: each `.word` unit - this image's
+  literal pool is 1004 of them at 0x4008_0050..0x4008_1000 - is decoded back to
+  an instruction by the same pinned `llvm-objdump` and matched the same way. No unit is exempt and no word
   is claimed unreachable: control flow here includes the 32 `br`/`blr` through
   addresses this tooling cannot resolve, so a word that decodes to an atomic
   encoding is refused rather than suppressed (docs/m2b-frame-pool.md section 6).
 * Every direct branch (`b`, `bl`, `b.<cond>`, `cbz`, `cbnz`, `tbz`, `tbnz`) lands
   on a rendered instruction, so a branch into a `.word` - data treated as code -
-  is refused; no `.word` may sit inside the 2 KiB vector table; and no relocation
-  section may exist, so no unit is rebound after the scan.
+  is refused; no `.word` may sit inside the 2 KiB vector table; a `.word` the
+  pinned disassembler cannot decode must be named by an instruction of the same
+  section (an unaccounted one is refused, and `<unknown>` is a stated limit, not a
+  classification as data); and no relocation section may exist, so no unit is
+  rebound after the scan.
 
 `--mutations` replays that evidence: on scratch copies of the built artifact it
-plants three atomic encodings, one from each family, and one direct branch into
-this image's own non-instruction words, and requires the image check to refuse
-each for the stated reason. `crates/frame-pool/check.sh` runs it, so the
+plants three atomic encodings, one from each family, one undecodable word no
+instruction names, and one direct branch into this image's own non-instruction
+words, and requires the image check to refuse each for the stated reason. `crates/frame-pool/check.sh` runs it, so the
 decoded-word scan is demonstrated rather than asserted. No row changes the built
 image: the digest below still pins the same artifact.
 
@@ -148,6 +152,11 @@ PACKAGE = "m2b-frame-probe"
 # Static layout the linker script asserts and this script re-derives.
 IMAGE_BASE = 0x4008_0000
 TEXT_END = 0x4008_8000
+# The one executable section `linker.ld` places, pinned as `(name, address,
+# size)`. The scan compares this against the section table, so code cannot leave
+# the scan by clearing `SHF_EXECINSTR`, by adding a second executable section, or
+# by moving or resizing this one: each of those is an image-check error.
+EXEC_SECTION = (".m2bf_rx", IMAGE_BASE, TEXT_END - IMAGE_BASE)
 VECTORS_ADDR = 0x4008_1000
 RO_BASE = 0x4008_8000
 RW_LO = 0x4008_C000
@@ -363,9 +372,9 @@ def sections(image):
 # The atomic scan has to cover everything that can execute, and a linked image
 # can hold data inside its executable section: this one's literal pool is what
 # `llvm-objdump` renders as `.word` at 0x4008_0050..0x4008_1000. So the scan
-# enumerates every 4-byte unit of every file-backed executable section - the
-# section table decides what must be covered, not the disassembler's choice of
-# what to print as an instruction - and decodes each `.word` back to an
+# enumerates every 4-byte unit of the image's one pinned executable section, which
+# the section table must agree with - the section table decides what is covered,
+# not the disassembler's choice of what to print as an instruction - and decodes each `.word` back to an
 # instruction before matching it. No unit is exempt, and nothing here claims one
 # unreachable: control flow in these images includes `br`/`blr` through addresses
 # held in `.data` and `.rodata`, which this tooling cannot resolve (see
@@ -401,37 +410,50 @@ def direct_branch(mnemonic):
     return mnemonic in DIRECT_BRANCHES or mnemonic.startswith("b.")
 
 
-def executable_units(elf, image):
-    """Every 4-byte unit of every file-backed executable section.
+def executable_units(elf, image, expected=EXEC_SECTION):
+    """Every 4-byte unit of the image's one pinned executable section.
 
     Returns `(instructions, words, problems)`: `instructions` maps an address to
     its `(mnemonic, operands)`, `words` is the address-ordered list of
     `(address, value)` for the units `llvm-objdump` renders as `.word` (data
     inside the executable section), and `problems` names every coverage failure.
 
-    Each `SHF_EXECINSTR` `SHT_PROGBITS` section's whole 4-byte grid has to be
-    rendered exactly once. A unit the disassembler elides as `...` (which the
-    `-z` this asks for disables), a missing or repeated unit, a section that is
-    not file-backed or not a whole number of units, a relocation section and any
-    directive other than `.word` are problems: a unit must not be able to leave
-    this scan by being rendered as something the matcher does not read.
+    `expected` is the `(name, address, size)` the linker script places, and the
+    executable sections in the table must be exactly that one. Otherwise the
+    scan would follow whatever claims `SHF_EXECINSTR`: clearing the flag would
+    shrink what "every unit" means, and a second section would widen it, with no
+    check noticing either.
+
+    That section's whole 4-byte grid has to be rendered exactly once. A unit the
+    disassembler elides as `...` (which the `-z` this asks for disables), a
+    missing or repeated unit, a unit rendered outside the section, a section that
+    is not file-backed or not a whole number of units, a relocation section and
+    any directive other than `.word` are problems: a unit must not be able to
+    leave this scan by being rendered as something the matcher does not read, and
+    a rendered unit the scan cannot place is refused rather than dropped.
     """
     try:
         records = section_records(image)
     except (struct.error, IndexError) as error:
         return {}, [], [f"cannot read section headers: {error}"]
-    executable = [(addr, size) for _name, kind, flags, addr, _offset, size
+    executable = [(name, addr, size) for name, kind, flags, addr, _offset, size
                   in records if kind == SHT_PROGBITS and flags & SHF_EXECINSTR]
     if not executable:
         return {}, [], ["no SHT_PROGBITS executable section to scan"]
     problems = []
+    if expected is not None and [expected] != executable:
+        name, addr, size = expected
+        found = ", ".join(f"({found_name!r}, {found_addr:#x}, {found_size:#x})"
+                          for found_name, found_addr, found_size in executable)
+        problems.append(f"the executable sections are [{found}], not the "
+                        f"pinned {name!r} at {addr:#x} of {size:#x} bytes")
     for name, kind, _flags, _addr, _offset, _size in records:
         if kind in (SHT_REL, SHT_RELA):
             problems.append(
                 f"section {name!r} holds relocations, so an executable unit "
                 "could be rebound after this scan")
     loads = load_segments(image)
-    for addr, size in executable:
+    for _name, addr, size in executable:
         if size % 4:
             problems.append(f"the executable section at {addr:#x} is {size:#x} "
                             "bytes, not a whole number of 4-byte units")
@@ -456,7 +478,7 @@ def executable_units(elf, image):
             continue
         rendered[address] = (unit.group(2), unit.group(3),
                              " ".join((unit.group(4) or "").split()))
-    for addr, size in executable:
+    for _name, addr, size in executable:
         missing = [addr + offset for offset in range(0, size, 4)
                    if addr + offset not in rendered]
         if missing:
@@ -464,14 +486,18 @@ def executable_units(elf, image):
             problems.append(f"executable section at {addr:#x}: {len(missing)} of "
                             f"{size // 4} units are not rendered ({shown})")
 
+    inside = [(addr, addr + size) for _name, addr, size in executable]
+    outside = {address for address in rendered
+               if not any(lo <= address < hi for lo, hi in inside)}
+    if outside:
+        shown = ", ".join(f"{address:#x}" for address in sorted(outside)[:3])
+        problems.append(f"{len(outside)} rendered units lie outside the "
+                        f"executable section ({shown}), so this scan cannot "
+                        "classify them")
+
     instructions, words = {}, []
     for address in sorted(rendered):
-        if not any(lo <= address < lo + size for lo, size in executable):
-            # A unit outside every executable section is covered by no rule
-            # here: this image renders only its one executable section, and a
-            # section without `SHF_EXECINSTR` is not mapped executable by the
-            # linker script. Dropping it keeps `words` exactly the executable
-            # section's data, which is what the mutation rows index.
+        if address in outside:
             continue
         encoding, mnemonic, operands = rendered[address]
         if mnemonic == ".word":
@@ -533,27 +559,48 @@ def decode_words(values):
     return decoded
 
 
-def executable_word_errors(elf, image, vectors_addr=VECTORS_ADDR):
-    """The whole executable section, decoded: no atomic RMW and no data entry.
+def named_by(instructions, address):
+    """Addresses of instructions that name `address` as an operand, not branches.
+
+    `llvm-objdump` prints a literal load's target in full - this image's
+    `ldr x1, 0x40080050 <_start+0x50>` - so the address appears as written. A
+    direct branch also names its destination and is excluded here, because
+    branching to a word is its own, separate error.
+    """
+    token = re.compile(rf"(?<![0-9a-f]){address:#x}(?![0-9a-f])")
+    return [source for source, (mnemonic, operands)
+            in sorted(instructions.items())
+            if not direct_branch(mnemonic) and token.search(operands)]
+
+
+def executable_word_errors(elf, image, vectors_addr=VECTORS_ADDR,
+                           section=EXEC_SECTION):
+    """The whole executable section, decoded: no atomic RMW, no stray data.
 
     Holds as one place for both images, which link the same literal pool:
 
     * every instruction unit and every decoded `.word` is matched against the
       three closed atomic families `EXCLUSIVE_RE` enumerates;
     * every direct branch (`b`, `bl`, `b.<cond>`, `cbz`, `cbnz`, `tbz`, `tbnz`)
-      must land on a rendered instruction, so a branch into a `.word` is refused
-      with the word named as data rather than code;
+      must land on a rendered instruction, so a branch into a `.word` is refused;
     * no `.word` may sit inside the 2 KiB vector table, whose units are slot code
       and nothing else;
-    * `executable_units`' coverage problems stand as they are.
+    * a word the pinned disassembler cannot decode (`<unknown>`) must be named as
+      an operand by an instruction of the same section - this image's `ldr`
+      literals - so an undecodable word nothing in the image accounts for is
+      refused instead of being passed as "data";
+    * `section` pins the executable extent and `executable_units`' coverage
+      problems stand as they are.
 
-    A word that decodes to something the disassembler does not know
-    (`<unknown>`) or to `udf` is data, not an atomic instruction, and passes: the
-    matcher reads what the same disassembler reads for the instructions around
-    it. What a data word's *encoding* means as data is not this check's
-    business; what matters is that it is not an atomic instruction if executed.
+    `<unknown>` is not a classification. The disassembler's ignorance says
+    nothing about the bits, so such a word passes only when some instruction
+    names it, and even then the closed family list is what was checked: an
+    encoding newer than the pinned toolchain decodes to `<unknown>` and would
+    pass, exactly as an instruction the same toolchain does not know would. A
+    word that decodes to `udf` is different - that is a valid encoding, so it is
+    an instruction that the family list says is not atomic.
     """
-    instructions, words, problems = executable_units(elf, image)
+    instructions, words, problems = executable_units(elf, image, expected=section)
     problems = list(problems)
     for address in sorted(instructions):
         mnemonic, operands = instructions[address]
@@ -577,6 +624,11 @@ def executable_word_errors(elf, image, vectors_addr=VECTORS_ADDR):
                 if EXCLUSIVE_RE.match(text):
                     problems.append(f"non-instruction word at {address:#x} "
                                     f"decodes as atomic RMW {text!r}")
+                elif mnemonic == "<unknown>" and not named_by(instructions, address):
+                    problems.append(
+                        f"non-instruction word at {address:#x} decodes as "
+                        "<unknown>, and no instruction names it, so nothing in "
+                        "the image accounts for it as a literal")
     word_addresses = {address for address, _value in words}
     for address in sorted(instructions):
         mnemonic, operands = instructions[address]
@@ -937,6 +989,12 @@ def check_image(path):
                           f"(type {sh_type}, {sh_addr:#x}, {sh_size:#x}), "
                           f"expected (SHT_NOBITS, {TABLES_LO:#x}, "
                           f"{TABLES_SIZE:#x})")
+    # --- The executable section is the one the scan enumerates. -------------
+    executable = sections(image).get(EXEC_SECTION[0])
+    expected_executable = (SHT_PROGBITS, EXEC_SECTION[1], EXEC_SECTION[2])
+    if executable != expected_executable:
+        errors.append(f"{path}: {EXEC_SECTION[0]} is {executable!r}, expected "
+                      f"{expected_executable!r} (PROGBITS, address, size)")
     for name in (".m2bf_bss", ".m2bf_stack"):
         section = sections(image).get(name)
         if section is None or section[0] != SHT_NOBITS:
@@ -1028,12 +1086,14 @@ def check_image(path):
 
 # --- Rejection evidence -----------------------------------------------------
 #
-# Four planted defects in the executable section's data words: the units the
+# Five planted defects in the executable section's data words: the units the
 # scan used to skip because the disassembler rendered them as `.word`. Each row
 # patches a scratch copy of the built artifact - no second build and no boot -
 # and requires the image check to refuse it for the stated reason. The addresses
 # are the image's own, read from the units it enumerates, so a row whose base
 # image or layout no longer provides its unit is an error rather than a no-op.
+# The last word row plants a value the pinned disassembler cannot decode in a
+# word no instruction names, which is the `<unknown>` rule's own failing case.
 
 WORD_MUTATIONS = [
     # (name, index into the word list, planted encoding, expected phrase)
@@ -1043,6 +1103,8 @@ WORD_MUTATIONS = [
      0xc85f_7c62, "decodes as atomic RMW"),
     ("the FEAT_LS64 load `ld64b x2, [x3]` in the BSS-end word", 2,
      0xf83f_d062, "decodes as atomic RMW"),
+    ("the undecodable word `0xdeadbeef` in a word no instruction names", 3,
+     0xdead_beef, "no instruction names it"),
     ("a direct branch into the stack-top word", None, None,
      "a non-instruction word"),
 ]
@@ -1057,14 +1119,15 @@ def patch_word(image, loads, vaddr, word):
     raise ValueError(f"{vaddr:#x} is not file-backed")
 
 
-def word_mutation_errors(elf, args, check=None):
+def word_mutation_errors(elf, args, check=None, section=EXEC_SECTION):
     """Plant each word defect and require `check` to refuse it as stated.
 
     `check` is the audit under test: this module's `check_image` for the clean
     image, `terminal_smoke.check_image` for the panic image, which links the same
-    literal pool but has its own contract. A base image whose units are not clean
-    has nothing to demonstrate; a row whose word or branch source is missing is a
-    failure, so the evidence cannot decay into a silent pass.
+    literal pool but has its own contract and its own pinned `section`. A base
+    image whose units are not clean has nothing to demonstrate; a row whose word
+    or branch source is missing is a failure, so the evidence cannot decay into a
+    silent pass.
     """
     errors = []
     check = check or check_image
@@ -1072,7 +1135,8 @@ def word_mutation_errors(elf, args, check=None):
         image = handle.read()
     loads = load_segments(image)
     try:
-        instructions, words, problems = executable_units(elf, image)
+        instructions, words, problems = executable_units(elf, image,
+                                                         expected=section)
     except rust_tools.ToolProblem as problem:
         return [f"cannot enumerate the base image's units: {problem}"]
     if problems:

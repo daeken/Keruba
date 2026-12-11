@@ -18,8 +18,9 @@
 # pool, refuses atomic RMW and branches into data, and requires its exact serial
 # lines, and the second, separately built terminal-slot panic image
 # (`terminal_smoke.py`), which executes one of the fifteen terminal vector slots
-# and must stop at the banner. Both runners also plant atomic encodings and a
-# branch in their own non-instruction words and show the audit refusing them.
+# and must stop at the banner. Both runners also plant atomic encodings, an
+# undecodable word nothing names, and a branch in their own non-instruction words
+# and show the audit refusing them.
 # Nothing here is a proof: `docs/m2b-frame-pool.md` is the normative text and the
 # inventory row stays `specified_unverified`.
 set -euo pipefail
@@ -169,8 +170,9 @@ python3 "$here/handler_check.py" --mutations --readobj "$readobj" --objdump "$ob
 
 printf '== composed QEMU probe\n'
 # `--mutations` replays the executable-section evidence: three atomic encodings
-# (one per family) and one branch planted in the image's own non-instruction
-# words must each be refused for the stated reason before the image boots.
+# (one per family), one undecodable word nothing names, and one branch planted in
+# the image's own non-instruction words must each be refused for the stated
+# reason before the image boots.
 python3 "$here/frame_smoke.py" --mutations "$@"
 
 # The terminal-slot panic image is a second build of the same package with its
