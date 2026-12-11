@@ -1,4 +1,4 @@
-//! The current-EL vector gate image: one armed GIC group, one slot, one gate.
+//! The vector gate image: one armed GIC group, one slot, one gate.
 //!
 //! `src/vector_main.rs` is the bin root and the narrative; this module is the
 //! AArch64 image body and the only place in this bin that owns `unsafe`.
@@ -37,7 +37,8 @@ global_asm!(include_str!("vector_gate.s"));
 /// prologue with another row's expectations.
 ///
 /// Precedence, when several features are selected: `row-sp0-irq`,
-/// `row-sp0-fiq`, `row-spx-irq`, `row-spx-fiq`, `gate-fail-wrong-kind`,
+/// `row-sp0-fiq`, `row-spx-irq`, `row-spx-fiq`, `row-lower-a64-sync`,
+/// `row-lower-a64-irq`, `row-lower-a64-fiq`, `gate-fail-wrong-kind`,
 /// `gate-fail-stray-intid`, `gate-fail-wrong-spsr`, `gate-fail-wrong-elr`. The
 /// runner selects exactly one; the order exists only so the checked
 /// `--workspace --all-features --release` build links.
@@ -55,7 +56,10 @@ pub(crate) struct Scenario {
     /// INTID the CPU interface must acknowledge.
     intid_expected: u64,
     /// Offset from `__m2bv_site` the gate expects `ELR_EL1` to hold. Zero for
-    /// every row; the wrong-ELR self-test is the only build where it is not.
+    /// the loop-site rows, which is every row but the SVC one; the sync row
+    /// expects the SVC preferred return address, four bytes past the `svc`,
+    /// and the wrong-ELR self-test is the one build that names a value the
+    /// machine does not deliver.
     elr_bias: u64,
     /// Self-test only: a second pending INTID (higher priority than the PPI).
     sgi: Option<u32>,
@@ -66,6 +70,15 @@ pub(crate) struct Scenario {
 // prologue selected (EL1t = 0b0100 for the SP_EL0 rows, EL1h = 0b0101 for the
 // SP_ELx rows), and the NZCV the prologue cleared. That is 0x344/0x384 for
 // SP_EL0 and 0x345/0x385 for SP_ELx. The runner pins the same numbers.
+//
+// The lower-EL rows are the other way round: their prologue writes SPSR_EL1
+// itself and `eret` loads PSTATE from it, so the word the exception entry saves
+// is the word the row wrote - EL0t (mode 0b0000) with NZCV zero and D/A/I/F as
+// the literal in that row's source. The row's own `eret` is the only writer, so
+// 0x3c0 (sync, all masked), 0x340 (IRQ, I clear) and 0x380 (FIQ, F clear) are
+// that literal read back; the gate compares the whole 64-bit readback, so the
+// pin is on this model's eret preserving D and A at EL0 rather than on an
+// architectural rule for them.
 
 #[cfg(feature = "row-sp0-irq")]
 mod selected {
@@ -145,6 +158,91 @@ mod selected {
     };
 }
 
+// Lower-EL AArch64 rows: the prologue eret's to EL0 and the slot taken is one
+// of the four lower-EL slots. Each row's SPSR and ELR expectations are the two
+// registers its own `eret` wrote - the `movz` literal and the `adr` target in
+// `probe_lower_a64_<row>.s` - so neither is a measurement taken separately; the
+// sync row's ELR bias is the SVC preferred return address, four bytes past the
+// `svc`, and the interrupt rows' bias is zero because their EL0 loop is the one
+// instruction that context can have reached.
+#[cfg(all(
+    feature = "row-lower-a64-sync",
+    not(any(
+        feature = "row-sp0-irq",
+        feature = "row-sp0-fiq",
+        feature = "row-spx-irq",
+        feature = "row-spx-fiq"
+    ))
+))]
+mod selected {
+    use super::Scenario;
+    use core::arch::global_asm;
+    global_asm!(include_str!("probe_lower_a64_sync.s"));
+    pub(crate) const SCENARIO: Scenario = Scenario {
+        row: "lower-a64-sync",
+        marker: "M2b vector gate row lower-a64-sync",
+        group0: false,
+        kind_expected: 8,
+        spsr_expected: 0x3c0,
+        intid_expected: 30,
+        elr_bias: 4,
+        sgi: None,
+    };
+}
+
+#[cfg(all(
+    feature = "row-lower-a64-irq",
+    not(any(
+        feature = "row-sp0-irq",
+        feature = "row-sp0-fiq",
+        feature = "row-spx-irq",
+        feature = "row-spx-fiq",
+        feature = "row-lower-a64-sync"
+    ))
+))]
+mod selected {
+    use super::Scenario;
+    use core::arch::global_asm;
+    global_asm!(include_str!("probe_lower_a64_irq.s"));
+    pub(crate) const SCENARIO: Scenario = Scenario {
+        row: "lower-a64-irq",
+        marker: "M2b vector gate row lower-a64-irq",
+        group0: false,
+        kind_expected: 9,
+        spsr_expected: 0x340,
+        intid_expected: 30,
+        elr_bias: 0,
+        sgi: None,
+    };
+}
+
+#[cfg(all(
+    feature = "row-lower-a64-fiq",
+    not(any(
+        feature = "row-sp0-irq",
+        feature = "row-sp0-fiq",
+        feature = "row-spx-irq",
+        feature = "row-spx-fiq",
+        feature = "row-lower-a64-sync",
+        feature = "row-lower-a64-irq"
+    ))
+))]
+mod selected {
+    use super::Scenario;
+    use core::arch::global_asm;
+    global_asm!(include_str!("probe_lower_a64_fiq.s"));
+    pub(crate) const SCENARIO: Scenario = Scenario {
+        row: "lower-a64-fiq",
+        marker: "M2b vector gate row lower-a64-fiq",
+        group0: true,
+        kind_expected: 10,
+        spsr_expected: 0x380,
+        intid_expected: 30,
+        elr_bias: 0,
+        sgi: None,
+    };
+}
+
 // Self-test: the `sp0-irq` prologue and context, but the gate expects the
 // `+0x280` slot's kind. The terminal path must print FAIL naming `kind`.
 #[cfg(all(
@@ -153,7 +251,10 @@ mod selected {
         feature = "row-sp0-irq",
         feature = "row-sp0-fiq",
         feature = "row-spx-irq",
-        feature = "row-spx-fiq"
+        feature = "row-spx-fiq",
+        feature = "row-lower-a64-sync",
+        feature = "row-lower-a64-irq",
+        feature = "row-lower-a64-fiq"
     ))
 ))]
 mod selected {
@@ -182,6 +283,9 @@ mod selected {
         feature = "row-sp0-fiq",
         feature = "row-spx-irq",
         feature = "row-spx-fiq",
+        feature = "row-lower-a64-sync",
+        feature = "row-lower-a64-irq",
+        feature = "row-lower-a64-fiq",
         feature = "gate-fail-wrong-kind"
     ))
 ))]
@@ -212,6 +316,9 @@ mod selected {
         feature = "row-sp0-fiq",
         feature = "row-spx-irq",
         feature = "row-spx-fiq",
+        feature = "row-lower-a64-sync",
+        feature = "row-lower-a64-irq",
+        feature = "row-lower-a64-fiq",
         feature = "gate-fail-wrong-kind",
         feature = "gate-fail-stray-intid"
     ))
@@ -243,6 +350,9 @@ mod selected {
         feature = "row-sp0-fiq",
         feature = "row-spx-irq",
         feature = "row-spx-fiq",
+        feature = "row-lower-a64-sync",
+        feature = "row-lower-a64-irq",
+        feature = "row-lower-a64-fiq",
         feature = "gate-fail-wrong-kind",
         feature = "gate-fail-stray-intid",
         feature = "gate-fail-wrong-spsr"
@@ -269,6 +379,9 @@ mod selected {
     feature = "row-sp0-fiq",
     feature = "row-spx-irq",
     feature = "row-spx-fiq",
+    feature = "row-lower-a64-sync",
+    feature = "row-lower-a64-irq",
+    feature = "row-lower-a64-fiq",
     feature = "gate-fail-wrong-kind",
     feature = "gate-fail-stray-intid",
     feature = "gate-fail-wrong-spsr",
@@ -295,6 +408,9 @@ mod selected {
     feature = "row-sp0-fiq",
     feature = "row-spx-irq",
     feature = "row-spx-fiq",
+    feature = "row-lower-a64-sync",
+    feature = "row-lower-a64-irq",
+    feature = "row-lower-a64-fiq",
     feature = "gate-fail-wrong-kind",
     feature = "gate-fail-stray-intid",
     feature = "gate-fail-wrong-spsr",
@@ -302,7 +418,8 @@ mod selected {
 )))]
 compile_error!(
     "the vector gate image needs exactly one scenario feature: row-sp0-irq, \
-     row-sp0-fiq, row-spx-irq, row-spx-fiq, gate-fail-wrong-kind, \
+     row-sp0-fiq, row-spx-irq, row-spx-fiq, row-lower-a64-sync, \
+     row-lower-a64-irq, row-lower-a64-fiq, gate-fail-wrong-kind, \
      gate-fail-stray-intid, gate-fail-wrong-spsr or gate-fail-wrong-elr"
 );
 

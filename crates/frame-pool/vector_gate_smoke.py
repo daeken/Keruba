@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit and boot each M2b current-EL vector-gate image once.
+"""Audit and boot each M2b vector-gate image once.
 
 `docs/m2b-frame-pool.md` section 11 is the normative text; this script is the
 gate. It is the third part of the M2b frame-pool evidence and it shares nothing
@@ -11,20 +11,26 @@ with the other two images' oracles beyond the reviewed helper functions:
 
 What it gates
 -------------
-Eight builds of `kernel/m2b-frame-probe`'s third bin (`--features
+Eleven builds of `kernel/m2b-frame-probe`'s third bin (`--features
 vector-gate,<scenario>`, bin `m2b-vector-gate-probe`), each into its own target
-directory. Every build and every harness detail is in `SCENARIOS` below; the
-four rows are `+0x080`, `+0x100`, `+0x280` and `+0x300`, and four self-tests give
-the gate one wrong expectation each - kind, SPSR, ELR and INTID - so every
-compared field must print its own FAIL line instead of `ok`.
+directory. Every build and every harness detail is in `SCENARIOS` below: seven
+rows - the four current-EL slots `+0x080`, `+0x100`, `+0x280` and `+0x300`, and
+the three lower-EL AArch64 slots `+0x400` (synchronous, taken by an `svc`),
+`+0x480` (IRQ) and `+0x500` (FIQ) - and four self-tests that give the gate one
+wrong expectation each - kind, SPSR, ELR and INTID - so every compared field
+must print its own FAIL line instead of `ok`.
 
 Each image disables the MMU (the panic image's three-LOAD envelope), installs
 the same sixteen-slot vector table, arms exactly one GICv3 group and PPI 30,
-makes it pending by software, and enters one scenario prologue that clears
-NZCV, unmasks one DAIF bit and self-loops at an exported site label. The
-terminal body then calls the gate: one pinned assembly block reads `SPSR_EL1`,
-`ELR_EL1` and one `ICC_IAR{0,1}_EL1` acknowledge, and the banner line is `ok`
-only when the slot kind, SPSR, ELR and acknowledged INTID all match the row.
+makes it pending by software, and enters one scenario prologue. A current-EL
+row clears NZCV, unmasks one DAIF bit and self-loops at an exported site label.
+A lower-EL row clears NZCV, writes `SPSR_EL1` and `ELR_EL1` itself and `eret`s
+to EL0, so the PSTATE the exception entry saves is the word that row wrote and
+the site is the instruction EL0 then executes - the `svc` for the sync row, the
+interrupt loop for the IRQ and FIQ rows. The terminal body then calls the gate:
+one pinned assembly block reads `SPSR_EL1`, `ELR_EL1` and one
+`ICC_IAR{0,1}_EL1` acknowledge, and the banner line is `ok` only when the slot
+kind, SPSR, ELR and acknowledged INTID all match the row.
 
 Statically, before anything boots:
 
@@ -41,19 +47,32 @@ Statically, before anything boots:
 * the linked recoverable handler and `__m2bf_probe_read` through the shared
   reviewed checks, so the fragments compiled here from the same sources stay
   pinned;
-* the scenario prologue instruction for instruction: the five `SP_EL0` or
-  three `SP_ELx` preamble instructions, the self-branch at the site label
-  (checked as a relation to `__m2bv_site`, not an address), and the zero-fill
-  alignment words past it, at most the three a 16-byte function boundary can
+* the scenario prologue instruction for instruction: the preamble (five
+  `SP_EL0`, three `SP_ELx` or the eight lower-EL instructions) and the site's
+  own instructions - the self-branch alone for a loop site, or `svc #0` and
+  then the self-branch for the sync row - with every branch checked as a
+  relation to `__m2bv_site`, not an address, followed by the zero-fill
+  alignment words past them, at most the three a 16-byte function boundary can
   need, every one of them `udf #0x0`. Those words are compared as the site
   block's own disassembly entries, not through
   `frame_smoke.instruction_sequence`, which drops `nop`: a `nop` is not padding
   and the filtered sequence would lose it, so the raw comparison is what makes
-  the rule able to refuse one. As built the four `SP_ELx` rows have one and the
-  four `SP_EL0` rows three, with the first at `__m2bv_site + 4`; the count is
-  not a separate rule because each build's digest pins its bytes. `-d` renders
-  a zero run as `...`, so the site block is re-read with `-z`, which renders
-  each word; the rule would otherwise pass vacuously on any run length;
+  the rule able to refuse one. As built each `SP_ELx` row has one padding word,
+  each `SP_EL0` row three and the sync row three, while the two lower-EL loop
+  rows have none because the next function starts at `__m2bv_site + 4`: their
+  site block is exactly the branch, and the mutation rows plant the defect each
+  shape can carry. The count is not a separate rule because each build's
+  digest pins its bytes. `-d` renders a zero run as `...`, so the site block is
+  re-read with `-z`, which renders each word; the rule would otherwise pass
+  vacuously on any run length;
+* the row's own declaration. A lower-EL row says what its `eret` wrote: the
+  `SPSR_EL1` the gate pins must be the immediate the prologue's `mov` loads
+  (the checker derives that instruction's encoding and operand from
+  `scenario.spsr`), and the `ELR_EL1` offset the gate pins must follow from the
+  site's shape - zero for a loop site, four for the SVC preferred return
+  address - while the `adr` must reach `__m2bv_site`. Neither value is typed a
+  second time in the checker, so a row cannot write one word into `SPSR_EL1`
+  and gate another;
 * `__m2bv_gate_capture` as exactly the ten pinned instructions, with the two
   internal branch displacements checked as offsets from the symbol. That pin
   is what proves the gate reads SPSR_EL1 and ELR_EL1, acknowledges exactly one
@@ -61,9 +80,10 @@ Statically, before anything boots:
   UNKNOWN for IRQ and FIQ, so no syndrome is defined for them, and the gate
   does not read it at all);
 * exactly one `msr DAIFClr` in the whole executable section, carrying this
-  scenario's immediate, and the only `msr DAIFSet` is the `DAIFSet, #0xf` at
-  `_start`: the image masks once on entry, then unmasks one exception class,
-  once;
+  scenario's immediate, or none at all for a lower-EL row, whose own `eret`
+  loads the PSTATE it wrote; and the only `msr DAIFSet` is the `DAIFSet, #0xf`
+  at `_start`: the image masks once on entry, then unmasks one exception
+  class, once;
 * no atomic RMW from the three closed families in any 4-byte unit of its own
   executable section, every decoded `.word` accounted for, every branch on an
   instruction (the shared scan, pinned to `.m2bfp_rx` at 0x4008_0000);
@@ -118,7 +138,7 @@ FEATURE = "vector-gate"
 BIN = "m2b-vector-gate-probe"
 BUILD_TRIPLE_DIR = os.path.join(TARGET_TRIPLE, "release", BIN)
 # Each scenario builds into its own cargo target directory under this root, so
-# none of the eight builds can stand in for another.
+# none of the eleven builds can stand in for another.
 DEFAULT_BUILD_ROOT = os.path.join(REPO, "target", "m2b-vector-gate", "build")
 
 # The three-LOAD envelope `linker-panic.ld` asserts; the same numbers as the
@@ -139,7 +159,7 @@ VECTOR_SLOTS = clean.VECTOR_SLOTS
 
 # Build markers in .rodata. The common marker binds the booted file to this
 # probe; the single row marker binds it to one scenario, and requiring every
-# other row's marker to be absent is what keeps the six runs' evidence apart.
+# other row's marker to be absent is what keeps the eleven runs' evidence apart.
 PROBE_MARKER = b"M2b frame-pool current-EL vector gate probe"
 TERMINAL_MARKER = b"M2b frame-pool terminal-slot panic probe"
 ROW_MARKERS = {
@@ -148,6 +168,9 @@ ROW_MARKERS = {
     "spx-irq": b"M2b vector gate row spx-irq",
     "spx-fiq": b"M2b vector gate row spx-fiq",
     "fail-kind": b"M2b vector gate row fail-kind",
+    "lower-a64-sync": b"M2b vector gate row lower-a64-sync",
+    "lower-a64-irq": b"M2b vector gate row lower-a64-irq",
+    "lower-a64-fiq": b"M2b vector gate row lower-a64-fiq",
     "fail-intid": b"M2b vector gate row fail-intid",
     "fail-spsr": b"M2b vector gate row fail-spsr",
     "fail-elr": b"M2b vector gate row fail-elr",
@@ -192,6 +215,36 @@ SPX_FIQ_PROLOGUE = (
     ("d50341ff", "msr DAIFClr, #0x1"),
 )
 
+# The three lower-EL rows share one preamble shape and differ only in the
+# `SPSR_EL1` literal their `mov` loads: the row's own declaration of what its
+# `eret` will write. Two entries are therefore derived, not typed - `MOV_SPSR`
+# from `scenario.spsr` and `ADR_SITE` from the `__m2bv_site` symbol - so the
+# checker cannot agree with a source that wrote one word and gated another.
+# The `mov` is how `llvm-objdump` renders the `movz` the assembler emits; the
+# `adr` encoding is the fixed displacement this shape produces and its target
+# is checked as a relation.
+MOV_SPSR = "mov x1, the row's spsr"
+ADR_SITE = "adr x2, __m2bv_site"
+LOWER_A64_PROLOGUE = (
+    ("d5184100", "msr SP_EL0, x0"),
+    ("d51b421f", "msr NZCV, xzr"),
+    (MOV_SPSR, None),
+    ("d5184001", "msr SPSR_EL1, x1"),
+    (ADR_SITE, None),
+    ("d5184022", "msr ELR_EL1, x2"),
+    ("d5033fdf", "isb"),
+    ("d69f03e0", "eret"),
+)
+
+# The ELR_EL1 offset each site shape delivers. An `svc` is a synchronous
+# exception whose preferred return address is the following instruction; the
+# interrupt rows' site is the loop their EL0 context is executing, so the saved
+# ELR is that instruction itself.
+SITE_KINDS = {
+    "loop": 0,
+    "svc-loop": 4,
+}
+
 # `__m2bv_gate_capture` as the linked image must contain it. Entries are
 # `(encoding, text)`; a text of `None` marks an internal branch whose operands
 # carry a linkage address, and the tuple then names the displacement from the
@@ -216,17 +269,25 @@ EXIT_USAGE = 4
 class Scenario:
     """One build's whole expectation set.
 
-    `armed_*`/`spsr`/`elr_bias` describe what the pinned machine actually
-    delivers (`elr_bias` is the offset from `__m2bv_site`); the `*_expected`
-    fields are what the gate is told to expect, derived from those by the two
-    biases rather than typed again. They differ only in the four self-tests,
-    which is the point of those builds.
+    `armed_*`/`spsr`/`elr_bias` describe what the pinned machine delivers
+    (`elr_bias` is the offset from `__m2bv_site` that the exception entry
+    saves, and `check_image` refuses one that is not the offset `site_kind`
+    says that shape delivers); the `*_expected` fields are what the gate is
+    told to expect, derived from those by the biases rather than typed again.
+    `elr_want_bias` is the one want that is not derived: the wrong-ELR
+    self-test names an offset the machine does not deliver. Everything else
+    differs only in the four self-tests, which is the point of those builds.
+
+    `unmask` is the immediate of the row's one `msr DAIFClr`, or None for a
+    lower-EL row, which carries its mask in the `SPSR_EL1` its own `eret`
+    loads. `spsel0` records which stack the current-EL prologue selects and is
+    None for a lower-EL row.
     """
 
-    def __init__(self, name, feature, row, slot_offset, group, spsel0, unmask,
-                 kind, spsr, intid, ctlr, prologue, digest, sgi=None,
-                 armed_kind=None, armed_intid=None, spsr_bias=0,
-                 elr_bias=0):
+    def __init__(self, name, feature, row, slot_offset, group, unmask,
+                 kind, spsr, intid, ctlr, prologue, digest, spsel0=None,
+                 sgi=None, armed_kind=None, armed_intid=None, spsr_bias=0,
+                 elr_bias=0, site_kind="loop", elr_want_bias=None):
         self.name = name
         self.feature = feature
         self.row = row
@@ -248,13 +309,17 @@ class Scenario:
         # from the first.
         self.spsr_bias = spsr_bias
         self.spsr_expected = spsr ^ spsr_bias
+        # What the machine delivers and what the gate is told to expect; they
+        # differ only in the wrong-ELR self-test.
         self.elr_bias = elr_bias
+        self.elr_want_bias = elr_bias if elr_want_bias is None else elr_want_bias
+        self.site_kind = site_kind
 
     @property
     def expect_ok(self):
         return (self.armed_kind == self.kind_expected
                 and self.spsr_bias == 0
-                and self.elr_bias == 0
+                and self.elr_want_bias == self.elr_bias
                 and self.armed_intid == self.intid_expected)
 
     @property
@@ -271,32 +336,58 @@ SCENARIOS = (
         name="sp0-irq", feature="row-sp0-irq", row="sp0-irq",
         slot_offset=0x080, group=1, spsel0=True, unmask=2,
         kind=1, spsr=0x344, intid=30, ctlr=0x52, prologue=SP0_IRQ_PROLOGUE,
-        digest="bf7198dc409a4d17d12361086cdd1fb4bb02250c39f9a41591d0c22bac6211fa",
+        digest="0761fa5bea3c3c41e6d0c4b1716e4f571ce8a6f994d674a0902741075e3c3906",
     ),
     Scenario(
         name="sp0-fiq", feature="row-sp0-fiq", row="sp0-fiq",
         slot_offset=0x100, group=0, spsel0=True, unmask=1,
         kind=2, spsr=0x384, intid=30, ctlr=0x51, prologue=SP0_FIQ_PROLOGUE,
-        digest="33b31b34592912c194f0b9a271ef55515063162e19d0f281be3f0aaa965e6edb",
+        digest="8530230de0aaf118ee8dd7fd00b4a81f9c70f2aa069f608d5794ec4935344a2f",
     ),
     Scenario(
         name="spx-irq", feature="row-spx-irq", row="spx-irq",
         slot_offset=0x280, group=1, spsel0=False, unmask=2,
         kind=5, spsr=0x345, intid=30, ctlr=0x52, prologue=SPX_IRQ_PROLOGUE,
-        digest="8e229b5b99c1c1e46a21d05a7a206d0e75c674e08992ab7e7b3c4ac78d866ad8",
+        digest="038d008c834bf65ff916786cd473731b270ce0b21179bef4647ef9a99de3ac24",
     ),
     Scenario(
         name="spx-fiq", feature="row-spx-fiq", row="spx-fiq",
         slot_offset=0x300, group=0, spsel0=False, unmask=1,
         kind=6, spsr=0x385, intid=30, ctlr=0x51, prologue=SPX_FIQ_PROLOGUE,
-        digest="e6e4406adedcaf798e5b9f2ae4c1500b290703342e1d6b2b213e11e8adf02edf",
+        digest="c095497b431531c7bd5baedc6b4b8cb2195e99151891048f422ce6dd7a6e7cfc",
+    ),
+    # The lower-EL AArch64 rows. The prologue eret's to EL0 with the PSTATE the
+    # `mov` literal names, so `spsr` is that literal and the gate compares the
+    # word the row's own `eret` wrote. No DAIFClr exists: the mask travels in
+    # the SPSR, which is why `unmask` is None. The sync row's `svc` is the only
+    # exception it can take - its PSTATE.I is set across all of EL1 and in EL0 -
+    # so PPI 30 stays pending until the gate's IAR1 acknowledges it: `intid=30`
+    # names that armed source, while `kind=8` names the exception the slot took.
+    Scenario(
+        name="lower-a64-sync", feature="row-lower-a64-sync", row="lower-a64-sync",
+        slot_offset=0x400, group=1, unmask=None,
+        kind=8, spsr=0x3c0, intid=30, ctlr=0x52, prologue=LOWER_A64_PROLOGUE,
+        digest="40dd27c90c797c5f4d3c125a5a372058b933c243467e6edf7f145ebadb36eb49",
+        site_kind="svc-loop", elr_bias=4,
+    ),
+    Scenario(
+        name="lower-a64-irq", feature="row-lower-a64-irq", row="lower-a64-irq",
+        slot_offset=0x480, group=1, unmask=None,
+        kind=9, spsr=0x340, intid=30, ctlr=0x52, prologue=LOWER_A64_PROLOGUE,
+        digest="abe7656b21f19a3776a3206703fbbada037ca86aa9a2b969139abd23511f09a0",
+    ),
+    Scenario(
+        name="lower-a64-fiq", feature="row-lower-a64-fiq", row="lower-a64-fiq",
+        slot_offset=0x500, group=0, unmask=None,
+        kind=10, spsr=0x380, intid=30, ctlr=0x51, prologue=LOWER_A64_PROLOGUE,
+        digest="684570b619a25992b0e3ed04c706e489d7bf0846a01951b7a98c56f434c7d413",
     ),
     # Self-test: the `+0x080` slot and context, but the gate expects kind 5.
     Scenario(
         name="fail-kind", feature="gate-fail-wrong-kind", row="fail-kind",
         slot_offset=0x080, group=1, spsel0=True, unmask=2,
         kind=5, spsr=0x344, intid=30, ctlr=0x52, prologue=SP0_IRQ_PROLOGUE,
-        digest="49efb1f85e3d794f3d700cab18dff1d4a41c005fe24a2376b074594f0a7e926d",
+        digest="dbade9fb78296cad45f2833133aa077217a728857b19c58c6cef7680034c4d1f",
         armed_kind=1,
     ),
     # Self-test: the `+0x280` slot and context, but SGI 5 is armed at a higher
@@ -305,7 +396,7 @@ SCENARIOS = (
         name="fail-intid", feature="gate-fail-stray-intid", row="fail-intid",
         slot_offset=0x280, group=1, spsel0=False, unmask=2,
         kind=5, spsr=0x345, intid=30, ctlr=0x52, prologue=SPX_IRQ_PROLOGUE,
-        digest="0e179418b8136f35c96a9efe6fc0a8caed6974313d3a81d1caff7bb5b496a8fd",
+        digest="1c83a79608ca84d7a02ae23b64cec8ac435a01ed4220100fc8cf11713cf3e8c5",
         sgi=5, armed_intid=5,
     ),
     # Self-test: the `+0x080` slot and context, but the gate is told this row's
@@ -317,18 +408,20 @@ SCENARIOS = (
         name="fail-spsr", feature="gate-fail-wrong-spsr", row="fail-spsr",
         slot_offset=0x080, group=1, spsel0=True, unmask=2,
         kind=1, spsr=0x344, intid=30, ctlr=0x52, prologue=SP0_IRQ_PROLOGUE,
-        digest="fa7eafa2b791b9df002cc75635099a2b4a6d33e2501ee84922da2968e074c826",
+        digest="202a0cf9c3677124565b4cf62d1d9398a4eece900299a504e473aec6bc5f46d4",
         spsr_bias=1,
     ),
     # Self-test: the `+0x280` slot and context, but the gate expects ELR four
     # bytes past the site - the first alignment `udf #0x0` word after the
-    # self-loop. The banner must print FAIL naming `elr`.
+    # self-loop. The machine delivers the loop itself, so `elr_bias` is the
+    # loop site's zero and the want is the one offset no row derives. The
+    # banner must print FAIL naming `elr`.
     Scenario(
         name="fail-elr", feature="gate-fail-wrong-elr", row="fail-elr",
         slot_offset=0x280, group=1, spsel0=False, unmask=2,
         kind=5, spsr=0x345, intid=30, ctlr=0x52, prologue=SPX_IRQ_PROLOGUE,
-        digest="10569271de6a3d063a4b6b1025b920441b5e6c82f1f751336aa1e49e2a392a3f",
-        elr_bias=4,
+        digest="3ce0f2e8a7db0c0845892918855c12099cde1197c54d4081f631824789285f26",
+        elr_want_bias=4,
     ),
 )
 
@@ -350,17 +443,22 @@ def env_problem(message):
 # --- Static audit -----------------------------------------------------------
 
 def prologue_errors(path, blocks, found, scenario):
-    """The scenario preamble, the self-branch and the padding after it.
+    """The scenario preamble, the site's own instructions and the padding after.
 
-    The padding words are zero bytes, and `llvm-objdump -d` renders a zero run
-    as `...`, so the site block is re-read with `-z`; otherwise the padding rule
-    would pass vacuously on a run of any length.
+    The site block is re-read with `-z`: the padding words are zero bytes and
+    `llvm-objdump -d` renders a zero run as `...`, so without `-z` the padding
+    rule would pass vacuously on a run of any length. The same block carries
+    the site's own instructions, compared raw rather than through
+    `frame_smoke.instruction_sequence`, which drops `nop`: a `nop` is neither
+    `udf #0x0` padding nor an `svc`, and the filtered sequence would lose it.
+    The mutation rows plant one in the site block to show it is refused.
 
-    The padding is compared as the site block's own disassembly entries rather
-    than through `instruction_sequence`, which drops `nop`: a `nop` is not
-    `udf #0x0` padding, and the filtered sequence would lose it, so the rule
-    would pass on an image with a `nop` there. The mutation rows plant one at
-    `__m2bv_site + 4` to show the raw comparison refuses it.
+    A lower-EL row's `mov` and `adr` are derived, not typed: the `mov` must be
+    the encoding and operand of the immediate in `scenario.spsr` - the word
+    the row's own `eret` loads into `PSTATE` - and the `adr` must reach
+    `__m2bv_site`. That, with the ELR offset `check_image` derives from
+    `site_kind`, is what makes the row's two compared values what its own
+    `eret` put there.
     """
     errors = []
     name = "the prologue"
@@ -382,31 +480,66 @@ def prologue_errors(path, blocks, found, scenario):
         errors.append(f"__m2bv_site starts at {site_block[0][0]:#x}, not at the "
                       f"instruction after __m2bv_probe ends "
                       f"{head_addresses[-1] + 4:#x}")
-    actual = clean.instruction_sequence(head) + clean.instruction_sequence(site_block)
+    actual = clean.instruction_sequence(head)
     pinned = scenario.prologue
-    if len(actual) < len(pinned) + 1:
-        errors.append(f"{name} is {len(actual)} instructions, too short for the "
-                      f"{len(pinned)} pinned ones and the site branch")
+    if len(actual) != len(pinned):
+        errors.append(f"{name} is {len(actual)} instructions, not the "
+                      f"{len(pinned)} pinned ones")
     for index, (encoding, text) in enumerate(pinned):
         if index >= len(actual):
             errors.append(f"{name} instruction {index} is missing")
-        elif actual[index] != (encoding, text):
-            errors.append(f"{name} instruction {index} is {actual[index]!r}, not "
-                          f"{(encoding, text)!r}")
-    if len(actual) <= len(pinned):
-        errors.append(f"{name} has no site branch after its pinned instructions")
+            continue
+        found_encoding, found_text = actual[index]
+        if encoding == MOV_SPSR:
+            if scenario.spsr > 0xffff:
+                errors.append(f"the row's SPSR {scenario.spsr:#x} does not fit "
+                              "the one MOVZ its prologue loads it with")
+                continue
+            want = (f"{0xd2800001 | (scenario.spsr << 5):08x}",
+                    f"mov x1, #{scenario.spsr:#x}")
+        elif encoding == ADR_SITE:
+            match = clean.TARGET_AT.search(found_text)
+            if (found_encoding != "10000082"
+                    or not found_text.startswith("adr x2, ")
+                    or match is None or int(match.group(1), 16) != site
+                    or match.group(2) != "__m2bv_site"):
+                errors.append(f"{name} instruction {index} is "
+                              f"{(found_encoding, found_text)!r}, not the adr "
+                              f"of __m2bv_site at {site:#x}")
+            continue
+        else:
+            want = (encoding, text)
+        if (found_encoding, found_text) != want:
+            errors.append(f"{name} instruction {index} is "
+                          f"{(found_encoding, found_text)!r}, not {want!r}")
+    site_sequence = []
+    for _address, encoding, mnemonic, operands in site_block:
+        text = " ".join(operands.split("//")[0].split())
+        site_sequence.append((encoding, f"{mnemonic} {text}" if text else mnemonic))
+    if scenario.site_kind == "svc-loop":
+        if not site_sequence or site_sequence[0] != ("d4000001", "svc #0"):
+            errors.append(f"the site instruction is "
+                          f"{(site_sequence[0] if site_sequence else None)!r}, "
+                          "not the svc #0 this synchronous row is taken on")
+        branch_index = 1
+    else:
+        branch_index = 0
+    if len(site_sequence) <= branch_index:
+        errors.append("the site has no branch to __m2bv_site")
         return errors
-    branch = actual[len(pinned)]
+    branch = site_sequence[branch_index]
+    # The branch sits at the site for a loop row and four bytes past it for the
+    # sync row, so its encoding is derived from its own address rather than
+    # typed: a `b` whose displacement reaches `__m2bv_site`.
+    branch_address = site_block[branch_index][0]
+    want_encoding = f"{0x14000000 | (((site - branch_address) >> 2) & 0x03ff_ffff):08x}"
     match = clean.TARGET_AT.search(branch[1])
-    if (branch[0] != "14000000" or not branch[1].startswith("b ")
+    if (branch[0] != want_encoding or not branch[1].startswith("b ")
             or match is None or int(match.group(1), 16) != site
             or match.group(2) != "__m2bv_site"):
-        errors.append(f"the site instruction is {branch!r}, not a branch to "
-                      f"__m2bv_site at {site:#x}")
-    padding = []
-    for _address, encoding, mnemonic, operands in site_block[1:]:
-        text = " ".join(operands.split("//")[0].split())
-        padding.append((encoding, f"{mnemonic} {text}" if text else mnemonic))
+        errors.append(f"the site instruction at +{branch_index * 4:#x} is "
+                      f"{branch!r}, not a branch to __m2bv_site at {site:#x}")
+    padding = site_sequence[branch_index + 1:]
     if len(padding) > 3:
         errors.append(f"{len(padding)} instructions follow the site branch, more "
                       "than the three zero words a 16-byte function boundary "
@@ -455,8 +588,9 @@ def gate_errors(blocks, found):
 
 
 def daif_errors(elf, image, scenario, found):
-    """Exactly one `msr DAIFClr` with this row's immediate; no other unmask,
-    and the only `msr DAIFSet` is the `DAIFSet, #0xf` that `_start` runs first."""
+    """Exactly one `msr DAIFClr` with this row's immediate - or none at all for
+    a lower-EL row, whose `eret` loads the PSTATE its prologue wrote; and the
+    only `msr DAIFSet` is the `DAIFSet, #0xf` that `_start` runs first."""
     errors = []
     try:
         instructions, _words, problems = clean.executable_units(
@@ -487,6 +621,12 @@ def daif_errors(elf, image, scenario, found):
                               "which is not the entry mask: it may mask once, "
                               "before it clears")
                 break
+    if scenario.unmask is None:
+        if clears:
+            errors.append(f"the image contains {len(clears)} msr DAIFClr "
+                          "instructions, but this row unmasks with its own eret "
+                          "and must contain none")
+        return errors
     if len(clears) != 1:
         errors.append(f"the image contains {len(clears)} msr DAIFClr instructions, "
                       "not exactly one")
@@ -510,7 +650,7 @@ def check_image(path, scenario):
 
     # --- Provenance. -------------------------------------------------------
     if PROBE_MARKER not in image:
-        errors.append(f"{path}: lacks {PROBE_MARKER!r}, so it is not the current-EL "
+        errors.append(f"{path}: lacks {PROBE_MARKER!r}, so it is not the "
                       "vector gate image")
     for name, marker in ROW_MARKERS.items():
         if name == scenario.name:
@@ -521,6 +661,21 @@ def check_image(path, scenario):
     for foreign in FOREIGN_MARKERS:
         if foreign in image:
             errors.append(f"{path}: contains {foreign!r}, so it is another image")
+
+    # --- The row declares what its own eret wrote. -------------------------
+    # The machine's offset and the gate's are separate fields, and the offset
+    # each site shape delivers is derived from the shape, not typed again: a
+    # row that eret's to an svc and expects the loop's zero, or the reverse,
+    # is a declaration defect this refuses before the build boots.
+    derived = SITE_KINDS[scenario.site_kind]
+    if scenario.elr_bias != derived:
+        errors.append(f"{path}: the row declares a {scenario.site_kind!r} site, "
+                      f"whose ELR_EL1 offset is {derived:#x}, but expects the "
+                      f"machine to deliver {scenario.elr_bias:#x}")
+    if scenario.expect_ok and scenario.elr_want_bias != derived:
+        errors.append(f"{path}: this row must gate the {scenario.site_kind!r} "
+                      f"site's ELR_EL1 offset {derived:#x}, not "
+                      f"{scenario.elr_want_bias:#x}")
 
     # --- Pinned segment layout: three LOADs, no arena. ---------------------
     loads = clean.load_segments(image)
@@ -663,11 +818,12 @@ def banner_line(scenario, site):
     if scenario.expect_ok:
         return (f"{BANNER}kernel panic: M2b vector gate: ok "
                 f"kind={scenario.armed_kind} spsr={scenario.spsr:#x} "
-                f"elr={site:#x} intid={scenario.armed_intid}")
+                f"elr={site + scenario.elr_bias:#x} intid={scenario.armed_intid}")
     return (f"{BANNER}kernel panic: M2b vector gate: FAIL "
             f"kind={scenario.armed_kind} want={scenario.kind_expected} "
             f"spsr={scenario.spsr:#x} want={scenario.spsr_expected:#x} "
-            f"elr={site:#x} want={site + scenario.elr_bias:#x} "
+            f"elr={site + scenario.elr_bias:#x} "
+            f"want={site + scenario.elr_want_bias:#x} "
             f"intid={scenario.armed_intid} want={scenario.intid_expected}")
 
 
@@ -764,7 +920,7 @@ def build(args, scenario):
     argv = ["cargo", "build", "--release", "--locked", "--offline",
             "-p", PACKAGE, "--features", scenario.features]
     env = dict(os.environ)
-    # Isolated per scenario: none of the eight builds can stand in for another.
+    # Isolated per scenario: none of the eleven builds can stand in for another.
     env["CARGO_TARGET_DIR"] = scenario_dir(args, scenario)
     print(f"  $ {' '.join(shlex.quote(a) for a in argv)}")
     completed = subprocess.run(argv, cwd=REPO, env=env, stdout=subprocess.PIPE,
@@ -881,7 +1037,8 @@ def oracle_mutation_errors(scenario, site):
         ("kind", str(scenario.armed_kind),
          str(scenario.armed_kind + 1)),
         ("spsr", f"{scenario.spsr:#x}", f"{scenario.spsr ^ 1:#x}"),
-        ("elr", f"{site:#x}", f"{site + 4:#x}"),
+        ("elr", f"{site + scenario.elr_bias:#x}",
+         f"{site + scenario.elr_bias + 4:#x}"),
         ("intid", str(scenario.armed_intid), str(scenario.armed_intid + 1)),
     ]
     for field, old, new in fields:
@@ -909,7 +1066,7 @@ def oracle_mutation_errors(scenario, site):
     return errors
 
 
-def image_mutation_rows(scenario, found):
+def image_mutation_rows(elf, scenario, found):
     """The artifact defects this build's audit must refuse."""
     fail_stop = found.get("m2bf_unexpected")
     recoverable = found.get("__m2bf_spx_sync_handler")
@@ -919,6 +1076,24 @@ def image_mutation_rows(scenario, found):
     if fail_stop is None or recoverable is None or probe is None \
             or capture is None or site is None:
         return None
+    try:
+        _, zero_blocks = clean.instruction_blocks(elf, zeroes=True)
+    except rust_tools.ToolProblem:
+        return None
+    site_block = zero_blocks.get("__m2bv_site") or []
+    site_instructions = 2 if scenario.site_kind == "svc-loop" else 1
+    # A `nop` is not `udf #0x0` padding, and the filtered sequence would lose
+    # it, so the audit must read the site block's own words. A row whose site
+    # block has no padding word (the lower-EL loop rows, whose next function
+    # starts at site+4) has nothing to plant it in, so the same defect is the
+    # one that shape can carry: the site's own branch replaced by the `nop`.
+    if len(site_block) > site_instructions:
+        nop_row = ("a nop planted in the first padding word past the site",
+                   site + 4 * site_instructions, 0xd503_201f,
+                   "non-padding instruction")
+    else:
+        nop_row = ("the site's branch replaced by a nop", site, 0xd503_201f,
+                   "the site instruction")
     # Retarget the slot at the +0x200 handler: any other branch is a defect.
     branch = 0x1400_0000 | (((recoverable - (VECTORS_ADDR + 0x284)) >> 2)
                             & 0x03ff_ffff)
@@ -928,20 +1103,24 @@ def image_mutation_rows(scenario, found):
          VECTORS_ADDR + scenario.slot_offset,
          0xd280_0000 | ((scenario.kind_expected + 1) << 5),
          "slot "),
-        # A slot no scenario of this build uses is still pinned.
-        ("the +0x400 lower-A64 slot forwards kind 9", VECTORS_ADDR + 0x400,
-         0xd280_0000 | (9 << 5), "slot lower_a64_sync"),
+        # A slot no scenario of this build uses is still pinned. The +0x400
+        # slot is the sync row's own, so this names the lower-AArch32 IRQ slot
+        # instead, which no row of this image enters.
+        ("the +0x680 lower-AArch32 IRQ slot forwards the next kind",
+         VECTORS_ADDR + 0x680,
+         0xd280_0000 | ((clean.VECTOR_KINDS["lower_a32_irq"] + 1) << 5),
+         "slot lower_a32_irq"),
         # The +0x280 slot must keep its branch to the fail-stop.
         ("the +0x280 slot branches to the recoverable handler", VECTORS_ADDR + 0x284,
          branch, "does not branch to the fail-stop"),
-        # The prologue's last preamble instruction becomes the wrong unmask.
-        ("the prologue's last preamble instruction becomes DAIFClr #4",
+        # The prologue's last instruction becomes a `msr DAIFClr, #0x4`: a
+        # wrong unmask for a current-EL row, and a wrong instruction for a
+        # lower-EL row, which contains no DAIFClr at all.
+        ("the prologue's last instruction becomes DAIFClr #4",
          probe + 4 * (len(scenario.prologue) - 1), 0xd503_44ff,
          "prologue instruction"),
-        # A `nop` is not `udf #0x0` padding, and the filtered sequence would
-        # lose it, so the audit must read the site block's own words.
-        ("a nop planted in the first padding word past the site", site + 4,
-         0xd503_201f, "non-padding instruction"),
+        # The site block's own words, not the nop-filtered sequence.
+        nop_row,
         # The gate acknowledges the wrong group.
         ("the gate acknowledges with IAR0 instead of IAR1", capture + 0x14,
          0xd538_c800, "gate capture instruction 5"),
@@ -954,7 +1133,7 @@ def image_mutation_errors(elf, found, scenario, args):
     with open(elf, "rb") as handle:
         image = handle.read()
     loads = clean.load_segments(image)
-    rows = image_mutation_rows(scenario, found)
+    rows = image_mutation_rows(elf, scenario, found)
     if rows is None:
         return ["the mutation base image lacks a symbol it needs"]
     directory = os.path.join(args.log_dir, "mutations")
@@ -1068,9 +1247,10 @@ def main(argv):
                 for problem in problems:
                     print(f"m2b-vector-gate: mutation: {problem}", file=sys.stderr)
                 return EXIT_FAIL
-            print(f"  mutations: 8 oracle, {len(image_mutation_rows(scenario, found))} "
-                  f"artifact and {len(clean.WORD_MUTATIONS)} word defects refused "
-                  "for the stated reason")
+            print(f"  mutations: 8 oracle, "
+                  f"{len(image_mutation_rows(elf, scenario, found))} artifact and "
+                  f"{len(clean.WORD_MUTATIONS)} word defects refused for the "
+                  "stated reason")
         result = run_once(qemu, scenario, args, elf)
         if result != EXIT_OK:
             exit_code = result

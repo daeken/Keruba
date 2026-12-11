@@ -17,7 +17,7 @@ no store and claims no hardware behaviour.
 | Executable-section scan | every 4-byte unit of each image's pinned executable section (`.m2bf_rx` / `.m2bfp_rx` at `0x4008_0000`, `0x8000` bytes: 8192 units, 7188 instructions and 1004 `.word` literal-pool words), each `.word` decoded back to an instruction; no atomic RMW from the three closed families in any unit, no `.word` in the vector table, every undecodable word named by an instruction of the section, and every direct branch landing on an instruction |
 | Executable-section rejections (`frame_smoke.py --mutations`, and the same rows inside `terminal_smoke.py --mutations`) | 5 planted per image (LSE `ldadd`, exclusive-monitor `ldxr`, FEAT_LS64 `ld64b`, an undecodable word nothing names, and a branch into the pool), each refused for the stated reason; the `ldadd` row was accepted before the scan decoded `.word` units |
 | Terminal-slot rejections (`terminal_smoke.py --mutations`) | 6 oracle and 10 artifact defects, each refused for the stated reason |
-| Current-EL vector-gate image (`--features vector-gate,<row>`, bin `m2b-vector-gate-probe`) | eight builds, each with its own enforced sha256, three PT_LOADs and no tables arena (MMU off); one pinned QEMU boot each, exactly 4 complete serial lines once each (boot, GIC readback, `ok` or self-test `FAIL` banner with `kind`/`spsr`/`elr`/`intid`, location line), clean PSCI off; executes the `+0x080`, `+0x100`, `+0x280` and `+0x300` current-EL IRQ/FIQ slots, one per build, with four builds keeping one deliberately wrong expectation each (kind, SPSR, ELR, INTID) to show the gate printing `FAIL` |
+| Vector-gate image (`--features vector-gate,<row>`, bin `m2b-vector-gate-probe`) | eleven builds, each with its own enforced sha256, three PT_LOADs and no tables arena (MMU off); one pinned QEMU boot each, exactly 4 complete serial lines once each (boot, GIC readback, `ok` or self-test `FAIL` banner with `kind`/`spsr`/`elr`/`intid`, location line), clean PSCI off; executes seven slots, one per build - the current-EL IRQ/FIQ slots `+0x080`, `+0x100`, `+0x280` and `+0x300`, and the lower-EL AArch64 slots `+0x400` (sync `svc`), `+0x480` (IRQ) and `+0x500` (FIQ), the last three entered by an `eret` whose `SPSR_EL1` and `ELR_EL1` the row writes itself - with four builds keeping one deliberately wrong expectation each (kind, SPSR, ELR, INTID) to show the gate printing `FAIL` |
 | Vector-gate rejections (`vector_gate_smoke.py --mutations`) | 8 oracle, 6 artifact and 5 word defects per scenario, each refused for the stated reason |
 | Recoverable vector audit (`handler_check.py --mutations`) | `vectors.s` as a scratch `ET_REL` object, 12 planted mutations, each rejected for the stated reason; a check no mutation reaches stays defensive |
 | Proof, kernel linkage, hardware claim | none; inventory `specified_unverified` |
@@ -40,10 +40,12 @@ serial log with exactly the seventeen expected lines once each, and then builds 
 second, separately linked terminal-slot panic image through [`terminal_smoke.py`](terminal_smoke.py),
 which pins its digest, its three-LOAD layout, its probe instructions, its four serial lines and its
 ten rejected artifact defects (plus six oracle defects), and finally builds and boots the third,
-separately linked current-EL vector-gate image eight times - one IRQ/FIQ row and one deliberately wrong
-expectation per build - through [`vector_gate_smoke.py`](vector_gate_smoke.py), which pins each
+separately linked vector-gate image eleven times - one row per build, seven of them entering a slot
+and four keeping one deliberately wrong expectation each - through [`vector_gate_smoke.py`](vector_gate_smoke.py), which pins each
 digest and layout, the row's prologue, the ten-instruction gate capture, the single `DAIFClr` and the
-entry `DAIFSet`, arms one GICv3 group and compares its four serial lines and an acknowledged INTID.
+entry `DAIFSet` (or their absence on a lower-EL row, whose `eret` loads the `PSTATE` it wrote), the
+row's own `SPSR_EL1`/`ELR_EL1` declaration derived from its `mov` and `adr`, arms one GICv3 group
+and compares its four serial lines and an acknowledged INTID.
 
 ## What it models
 
@@ -81,11 +83,13 @@ about silicon.
 The probe's one recoverable exception covers exactly one pinned translation fault and resumes one
 instruction; it is not a dispatcher, a task-return path, or exception handling in general, and a
 fault raised by its own capture has no bootstrap. The second image executes one of the fifteen
-terminal vector slots (`+0x000`, an `svc` from EL1t) and stops at the banner. The third executes four
-more (`+0x080`, `+0x100`, `+0x280`, `+0x300`) by arming one GICv3 group, making the interrupt it
-arms pending (plus a deliberately stray second one in one self-test) and unmasking one class; it has
-no handler, no return path and no re-entry claim, and the ten remaining terminal slots stay pinned
-instructions that nothing executes. The second and third images run with the MMU off, and neither
+terminal vector slots (`+0x000`, an `svc` from EL1t) and stops at the banner. The third executes
+seven more: the four current-EL IRQ/FIQ slots (`+0x080`, `+0x100`, `+0x280`, `+0x300`) by arming
+one GICv3 group, making the interrupt it arms pending (plus a deliberately stray second one in one
+self-test) and unmasking one class, and the three lower-EL AArch64 slots (`+0x400`, `+0x480`,
+`+0x500`) by an `eret` whose `SPSR_EL1` and `ELR_EL1` the row writes itself; it has no handler, no
+return path and no re-entry claim, and the seven remaining terminal slots stay pinned instructions
+that nothing executes. The second and third images run with the MMU off, and neither
 licenses an interrupt in an image that manages the pool.
 `docs/m2b-frame-pool.md` is the normative text; the verification inventory records this as
 `M2B-FRAME-POOL` (`specified_unverified`).

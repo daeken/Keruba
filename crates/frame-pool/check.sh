@@ -24,9 +24,11 @@
 # and must stop at the banner. Both runners also plant atomic encodings, an
 # undecodable word nothing names, and a branch in their own non-instruction words
 # and show the audit refusing them. The third runner (`vector_gate_smoke.py`)
-# builds eight images - the four current-EL IRQ/FIQ rows with their GIC setup and
-# four deliberately wrong expectations, one per compared field - and requires
-# each to reach the gate and compare slot kind, SPSR, ELR and acknowledged INTID.
+# builds eleven images - the four current-EL IRQ/FIQ rows and the three lower-EL
+# AArch64 slots (synchronous `svc`, IRQ and FIQ at EL0, each entered by its own
+# `eret`), with their GIC setup, and four deliberately wrong expectations, one
+# per compared field - and requires each to reach the gate and compare slot kind,
+# SPSR, ELR and acknowledged INTID.
 # Nothing here is a proof: `docs/m2b-frame-pool.md` is the normative text and the
 # inventory row stays `specified_unverified`.
 set -euo pipefail
@@ -190,10 +192,10 @@ python3 "$here/frame_smoke.py" --mutations "$@"
 printf '== terminal-slot panic probe\n'
 python3 "$here/terminal_smoke.py" --mutations "$@"
 
-# The vector-gate probe is a third build of the same package: eight images, each
-# with its own linker script, digest and exact oracle. `--mutations` also shows
-# the audit refusing each planted image, oracle and word defect.
-printf '== current-EL vector-gate probe\n'
+# The vector-gate probe is a third build of the same package: eleven images,
+# each with its own linker script, digest and exact oracle. `--mutations` also
+# shows the audit refusing each planted image, oracle and word defect.
+printf '== vector-gate probe (current-EL and lower-EL rows)\n'
 python3 "$here/vector_gate_smoke.py" --mutations "$@"
 
 printf 'ok: M2b frame-pool core host-tested, all three probe images booted\n'
