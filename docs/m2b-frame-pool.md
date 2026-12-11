@@ -725,21 +725,27 @@ Four fields of the banner are decoded rather than copied:
   taken) plus DAIF `0x3c0` (masked since `_start` and never unmasked) plus
   NZCV `0`, which the probe clears itself, so the value is a function of this
   image's own state and not of whatever the compiler left in the flags. The
-  pin is a full 32-bit equality, so every other named `PSTATE` field (`SSBS`,
-  `DIT`, `TCO`, `BTYPE`, `PAN`, `UAO`, `SS`, `IL`) must read zero too: the
-  first six are RES0 on cortex-a72, and `SS` and `IL` are copies of the
-  interrupted `PSTATE` that are zero for this image, which neither single-steps
-  nor runs in Illegal Execution state. The rest of the word is RES0 on this
-  pin: `[27:26]`, `[19:16]`, `[15:14]` and `[5]`, and `ALLINT` `[13]`, which
-  FEAT_NMI would implement. `[4]` is the mode's clear AArch64 bit, and
-  `SPSR_EL1` is a 32-bit register, so there is nothing above bit 31 for the
-  pin to account for. This image writes none of these fields and never writes
-  `SCTLR_EL1`, so a nonzero value there is the handover's, a debugger's (an
-  external debugger sets `MDSCR_EL1.SS`), or an entry effect's, not the
-  image's; a machine whose value differs prints a different `spsr` and is
-  refused, which is the point of pinning the pinned model's exact line. An
-  implementing model is not by itself such a machine - implementing a field
-  does not set it. `PAN` is the one an entry can set
+  pin is an equality over the whole 64-bit readback, so every other named
+  `PSTATE` field (`SSBS`, `DIT`, `TCO`, `BTYPE`, `PAN`, `UAO`, `SS`, `IL`)
+  must read zero too: the first six are RES0 on cortex-a72, and `SS` and `IL`
+  are copies of the interrupted `PSTATE` that are zero for this image, which
+  neither single-steps nor runs in Illegal Execution state. The rest of the
+  word is RES0 on this pin: `[27:26]`, `[19:16]`, `[15:14]` and `[5]`, and
+  `ALLINT` `[13]`, which FEAT_NMI would implement. `[4]` is the mode's clear
+  AArch64 bit. The upper half is the same kind of claim, not an architectural
+  reservation: `[36]` is `UINJ` (`FEAT_UINJ`), `[35]` `PACM`
+  (`FEAT_PAuth_LR`), `[34]` `EXLOCK` (`FEAT_GCS`), `[33]` `PPEND`
+  (`FEAT_SEBEP`) and `[32]` `PM` (`FEAT_EBEP`); `cortex-a72` implements none
+  of the five, so they read zero here and only `[63:37]` is reserved by the
+  architecture, while a model that implemented one of them would print a
+  nonzero upper half and the `u64` comparison would refuse it. `SPSR_EL1` is a
+  64-bit register, so the whole word is the pin. This image writes none of
+  these fields and never writes `SCTLR_EL1`, so a nonzero value there is the
+  handover's, a debugger's (an external debugger sets `MDSCR_EL1.SS`), or an
+  entry effect's, not the image's; a machine whose value differs prints a
+  different `spsr` and is refused, which is the point of pinning the pinned
+  model's exact line. An implementing model is not by itself such a machine -
+  implementing a field does not set it. `PAN` is the one an entry can set
   without anyone editing this image: taking an exception to EL1 with
   `SCTLR_EL1.SPAN` zero sets `PSTATE.PAN`, and such a machine would print
   `spsr=0x4003c4` and be refused. Whether `SPAN` is zero belongs to the
@@ -1019,7 +1025,7 @@ their own digests rather than a feature bit on the IRQ rows.
    and FIQ, so there is no syndrome to read - and it never writes an EOI: the
    machine is powered off instead, so no interrupt is deactivated and nothing
    about re-entry is claimed.
-6. Compares `kind`, the full 32-bit `SPSR_EL1`, `ELR_EL1` against
+6. Compares `kind`, the whole 64-bit `SPSR_EL1` readback, `ELR_EL1` against
    `__m2bv_site`'s address plus the row's bias (zero for every row but the
    `fail-elr` self-test, which is four) and the acknowledged `INTID`, then
    prints one banner line and powers off through PSCI. A mismatch prints
@@ -1049,40 +1055,44 @@ with nothing else on a settled log and a clean PSCI off:
   three classes are still masked. NZCV is 0 because the prologue clears it.
   So `0x344` reads: EL1t, D and A set, I set, F clear, NZCV 0 - an IRQ row; the
   FIQ rows show the mirror image `0x384`, and `0x345`/`0x385` add `SPSel` 1.
-  The pin is a full 32-bit equality, so every other named `PSTATE` field must
-  read zero too, exactly as section 10's `spsr` pin discusses, and the same
-  caveat applies: a machine whose value differs is refused, not silently
-  accepted. The D and A bits are a pin on the pinned model as well: an
-  implementation that read them back as 0 would print another value and be
-  refused - but those two are this image's own writes, made by `_start` and by
-  the prologue, values the model returns rather than values the handover hands
-  in. The other eight fields - nine bits of the word, since `BTYPE` is
-  `[11:10]` - read zero for two reasons, and neither is the D/A one. Six are
-  RES0 on this pin: `PAN` `[22]`, `UAO` `[23]`, `SSBS` `[12]`, `DIT` `[24]`,
-  `TCO` `[25]` and `BTYPE` `[11:10]`. `cortex-a72` implements none of the six,
-  so there is no `PSTATE` field to copy and no value the handover or the model
-  can put there; a model that implemented one would refuse a nonzero readback,
-  fail-closed, including a correct run whose handover had set it. A machine
-  with FEAT_SSBS that arrived with `SSBS` set prints `spsr=0x1344` for this row
-  and is refused, and `PAN` is reachable the same way only when
-  `SCTLR_EL1.SPAN` is zero, a value this image also cannot choose. That is the
-  argument: the equality refuses a correct run on a machine whose handover
-  differs, so each of the six is a pin on this model's handover and not a
-  claim that the architecture forbids the bit. The remaining two fields are
-  not RES0 - `cortex-a72` implements both - and `SPSR_EL1` holds copies of the
-  interrupted `PSTATE`, not zeros the architecture forces: `SS` `[21]` is that
-  context's Software Step bit, zero here because nothing single-steps (a
-  context entered under Software Step prints `spsr=0x200344` and is refused),
-  and `IL` `[20]` is that context's Illegal Execution state bit, zero here
-  because it is ordinary AArch64 execution (a context that was in Illegal
-  Execution state prints `spsr=0x100344`). The rest of the word is RES0 on
-  this pin: `[27:26]`, `[19:16]`, `[15:14]` and `[5]`, and `ALLINT` `[13]`,
-  which FEAT_NMI would implement - a machine with it set prints `spsr=0x2344`
-  and is refused. `[3:0]` is the `0b0100` quoted above with `[4]` clear as the
-  AArch64 bit, and `SPSR_EL1` is a 32-bit register, so there is nothing above
-  bit 31 to account for: the upper half of the gate's `u64` constant is zero
-  because the read is zero-extended. A later row that writes any of these
-  eight fields must declare it, as `D` and `A` are declared here.
+  The pin is an equality over the whole 64-bit readback, so every other named
+  `PSTATE` field must read zero too, exactly as section 10's `spsr` pin
+  discusses, and the same caveat applies: a machine whose value differs is
+  refused, not silently accepted. The D and A bits are a pin on the pinned
+  model as well: an implementation that read them back as 0 would print
+  another value and be refused - but those two are this image's own writes,
+  made by `_start` and by the prologue, values the model returns rather than
+  values the handover hands in. The other eight fields - nine bits of the
+  word, since `BTYPE` is `[11:10]` - read zero for two reasons, and neither is
+  the D/A one. Six are RES0 on this pin: `PAN` `[22]`, `UAO` `[23]`, `SSBS`
+  `[12]`, `DIT` `[24]`, `TCO` `[25]` and `BTYPE` `[11:10]`. `cortex-a72`
+  implements none of the six, so there is no `PSTATE` field to copy and no
+  value the handover or the model can put there; a model that implemented one
+  would refuse a nonzero readback, fail-closed, including a correct run whose
+  handover had set it. A machine with FEAT_SSBS that arrived with `SSBS` set
+  prints `spsr=0x1344` for this row and is refused, and `PAN` is reachable the
+  same way only when `SCTLR_EL1.SPAN` is zero, a value this image also cannot
+  choose. That is the argument: the equality refuses a correct run on a
+  machine whose handover differs, so each of the six is a pin on this model's
+  handover and not a claim that the architecture forbids the bit. The
+  remaining two fields are not RES0 - `cortex-a72` implements both - and
+  `SPSR_EL1` holds copies of the interrupted `PSTATE`, not zeros the
+  architecture forces: `SS` `[21]` is that context's Software Step bit, zero
+  here because nothing single-steps (a context entered under Software Step
+  prints `spsr=0x200344` and is refused), and `IL` `[20]` is that context's
+  Illegal Execution state bit, zero here because it is ordinary AArch64
+  execution (a context that was in Illegal Execution state prints
+  `spsr=0x100344`). The rest of the word is RES0 on this pin: `[27:26]`,
+  `[19:16]`, `[15:14]` and `[5]`, and `ALLINT` `[13]`, which FEAT_NMI would
+  implement - a machine with it set prints `spsr=0x2344` and is refused.
+  `[3:0]` is the `0b0100` quoted above with `[4]` clear as the AArch64 bit,
+  and the upper half `[63:32]` is RES0 on this pin too - `[36]` to `[32]` are
+  `UINJ`, `PACM`, `EXLOCK`, `PPEND` and `PM`, which FEAT_UINJ, FEAT_PAuth_LR,
+  FEAT_GCS, FEAT_SEBEP and FEAT_EBEP would implement, and `[63:37]` is RES0.
+  `SPSR_EL1` is a 64-bit register and the gate compares the whole `u64`, so a
+  machine that implemented one of those five would print a nonzero upper half
+  and be refused. A later row that writes any of these eight fields must
+  declare it, as `D` and `A` are declared here.
 - `elr` is `__m2bv_site`. That is the point of the self-loop; the runner builds
   the expected string from the symbol in the same ELF. Every row pins a bias of
   zero; the `fail-elr` self-test is the only build whose bias is not zero, and
@@ -1228,7 +1238,7 @@ audit. None is booted, and none says what QEMU would do with a patched image.
   points agree is an argument from the prologue's shape, not from an
   architectural guarantee that QEMU takes a pending interrupt at either one.
 - **The SPSR pin, and what a later row must do.** The equality pins the whole
-  32-bit word. The D and A bits are 1 because `_start` masks all four classes
+  64-bit word. The D and A bits are 1 because `_start` masks all four classes
   and the row clears exactly the one it needs: they are a readback of this
   image's own prologue, not evidence that exception entry preserves D and A
   from an arbitrary interrupted context. The convention this slice settles for
