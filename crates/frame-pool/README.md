@@ -14,7 +14,9 @@ no store and claims no hardware behaviour.
 | A/B discriminator model walk (`the_ab_discriminator_produces_b_and_refuses_a`) | host test witness |
 | Composed probe image (`kernel/m2b-frame-probe`) | one pinned QEMU boot, exactly 17 complete serial lines once each (15 A/B, then the recoverable-fault pair carrying the observed `elr=`/`spsr=`); image sha256 `70deffeeecd0c3fcb712d56151cbabac3c27058e9d48dd65e2873054cf652666`, checked before boot |
 | Terminal-slot panic image (`--features panic-image`, bin `m2b-frame-panic-probe`) | its own linker script (three PT_LOADs, no tables arena, MMU off) and its own enforced sha256; one pinned QEMU boot, exactly 4 complete serial lines once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x56000000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, location line), clean PSCI off; executes the `+0x000` terminal vector slot only, of fifteen |
-| Terminal-slot rejections (`terminal_smoke.py --mutations`) | 6 oracle and 5 artifact defects, each refused for the stated reason |
+| Executable-section scan | every 4-byte unit of each image's file-backed executable section (8192: 7188 instructions and 1004 `.word` literal-pool words), each `.word` decoded back to an instruction; no atomic RMW from the three closed families in any unit, no `.word` in the vector table, and every direct branch landing on an instruction |
+| Executable-section rejections (`frame_smoke.py --mutations`, and the same rows inside `terminal_smoke.py --mutations`) | 4 planted per image (LSE `ldadd`, exclusive-monitor `ldxr`, FEAT_LS64 `ld64b`, and a branch into the pool), each refused for the stated reason; the `ldadd` row was accepted before the scan decoded `.word` units |
+| Terminal-slot rejections (`terminal_smoke.py --mutations`) | 6 oracle and 9 artifact defects, each refused for the stated reason |
 | Recoverable vector audit (`handler_check.py --mutations`) | `vectors.s` as a scratch `ET_REL` object, 12 planted mutations, each rejected for the stated reason; a check no mutation reaches stays defensive |
 | Proof, kernel linkage, hardware claim | none; inventory `specified_unverified` |
 
@@ -29,11 +31,13 @@ dependencies, builds the library `no_std` for `aarch64-unknown-none-softfloat`, 
 `kernel/m2b-frame-probe/src/vectors.s` as a scratch `ET_REL` object with
 [`handler_check.py --mutations`](handler_check.py) (sixteen slots, the exact handler sequence, 12
 rejected source mutations), boots the probe through [`frame_smoke.py`](frame_smoke.py), which
-enforces the reviewed image SHA-256, checks the linked slots and handler, and compares the settled
+enforces the reviewed image SHA-256, checks the linked slots and handler, decodes every 4-byte unit of
+the executable section (including the 1004 `.word` literal-pool words), plants four atomic or
+branch defects in those words and shows them refused, and compares the settled
 serial log with exactly the seventeen expected lines once each, and then builds and boots the
 second, separately linked terminal-slot panic image through [`terminal_smoke.py`](terminal_smoke.py),
 which pins its digest, its three-LOAD layout, its probe instructions, its four serial lines and its
-five rejected artifact defects (plus six oracle defects).
+nine rejected artifact defects (plus six oracle defects).
 
 ## What it models
 
@@ -54,6 +58,11 @@ anything at all that would leave `Quarantined` (including an outstanding receipt
 stores under the same decisions.
 
 ## What it does not claim
+
+The atomic-RMW evidence is a text scan by the pinned LLVM disassembler over every unit of the
+executable section, with the data words decoded back to instructions; a word it renders as
+`<unknown>` is treated as data and not matched, and the family list is closed, FEAT_LS64 being the
+newest entry.
 
 No proof, no refinement of the image against this model, no architecture/ledger handoff, no C6 cut,
 no lease library, no launcher, no DMA or IOMMU policy, no concurrency, and nothing about silicon.

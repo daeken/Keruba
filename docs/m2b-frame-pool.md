@@ -298,14 +298,17 @@ What the runner also checks statically, independent of what the guest says:
   `str x1, [x0]; dsb ishst; isb; ret` and of `__m2bf_withdraw_leaf` exactly
   `dsb ish; str xzr, [x0]; dsb ishst; tlbi vmalle1; dsb ish; isb; ret`, each
   instruction matched on mnemonic, operands and encoding with `nop` padding
-  ignored (the one stated relaxation), and the whole image contains no atomic
-  RMW from the three families the scan enumerates: an exclusive-monitor
-  load/store (single or pair form, byte or halfword), an ARMv8.1 LSE atomic
-  memory instruction (including the byte and halfword forms of LD*, ST*, SWP
-  and CAS), and an ARMv8.7 FEAT_LS64 single-copy-atomic 64-byte access
-  (`ld64b`, `st64b`, `st64bv`, `st64bv0`). FEAT_LS64 is the newest family on
-  that list, and the list is closed: an atomic instruction from a later
-  extension would pass the scan until it is added here;
+  ignored (the one stated relaxation), and the whole executable section
+  contains no atomic RMW from the three families the scan enumerates: an
+  exclusive-monitor load/store (single or pair form, byte or halfword), an
+  ARMv8.1 LSE atomic memory instruction (including the byte and halfword forms
+  of LD*, ST*, SWP and CAS), and an ARMv8.7 FEAT_LS64 single-copy-atomic 64-byte
+  access (`ld64b`, `st64b`, `st64bv`, `st64bv0`). FEAT_LS64 is the newest family
+  on that list, and the list is closed: an atomic instruction from a later
+  extension would pass the scan until it is added here. The scan is over every
+  4-byte unit of every file-backed executable section, not over the instructions
+  the disassembler chose to print, and every `.word` unit is decoded back to an
+  instruction before it is matched (below);
 - the image's SHA-256 is exactly the reviewed artefact
   `70deffeeecd0c3fcb712d56151cbabac3c27058e9d48dd65e2873054cf652666`, and the
   digest is compared before the gate boots anything (the `--run` path
@@ -368,13 +371,51 @@ reports an image check that could not read the tools rather than trusting a
 compiler a wrapper chose. Run directly, the smoke does not check the compiler
 against `rust-toolchain.toml`.
 
-Known limit of the atomic scan, stated rather than closed: it matches the
-*disassembled text*. A word the objdump renders as `.word` is therefore
-not matched as an instruction, and the image has five such words at
-`0x4008_0050`..`0x4008_0060` (values `0x400a_4000`, `0`, `0x4008_c000`, `0`,
-`0x4008_c000` — the image's own linker constants, none of them an atomic
-encoding). A planted atomic word in that literal-pool slot would pass the scan.
-Closing it means decoding `.word` data too, which this slice does not do.
+**Every executable unit, and why no word is claimed unreachable.** The scan
+starts from the section table, not from the disassembler's choice of what to
+print as an instruction. `executable_units` takes every `SHF_EXECINSTR`
+`SHT_PROGBITS` section, requires it to be file-backed, and requires the pinned
+`llvm-objdump -d -z` to render every 4-byte unit of that section's whole grid
+exactly once. Each image has one such section, `[0x4008_0000, 0x4008_8000)`:
+8192 units, of which 7188 are instructions and 1004 are data that the
+disassembler renders as `.word`. A missing or repeated unit, an elided run
+(`...`, which `-z` disables), a directive other than `.word`, a section that is
+not file-backed, and any relocation section are image-check errors: a unit
+cannot leave the scan by not being rendered as something the matcher reads.
+
+The 1004 words are the image's literal pool, `0x4008_0050`..`0x4008_1000` - from
+the `$d` mapping symbol to the vector page. Three are non-zero: the stack top
+`0x400a_4000` at `0x4008_0050` and the BSS bounds `0x4008_c000` at `0x4008_0058`
+and `0x4008_0060`, which `_start` loads for its stack and BSS setup; the other
+1001 are zero, and the `udf #0x0` at `0x4008_004c` before them is alignment
+padding. No word can fall inside the 2 KiB vector table, because the pool ends
+where the table begins; the check states that anyway, because that page is slot
+code and nothing else.
+
+Each of the 1004 words is decoded rather than skipped. The pinned `llvm-objcopy`
+writes the words to a bare object whose `.text` is exactly those bytes, the
+pinned `llvm-objdump -d -z` decodes it, and the result must be one instruction
+per word by count and by address stride. The three non-zero words decode to
+`<unknown>` and the 1001 zero words to `udf #0x0`; the same `EXCLUSIVE_RE`
+matcher reads them as it reads the instructions around them, and a data word
+that decodes as an atomic encoding is refused rather than suppressed.
+
+The alternative to scanning a word is to show that no control transfer can
+reach it, and that argument is not available here. Thirty-two `br`/`blr`
+instructions in the clean image (seventeen in the panic image) dispatch through
+addresses held in `.rodata`, `.data` or a stack value - Rust trait-object and
+function-pointer calls - so the tooling sees the branch and not its destination;
+a reachability argument over direct branches alone would also have to show that
+the literal slot is only ever loaded as data, which means reading every consumer
+of a data address in the linked `core` code. With neither available, an
+"unreachable, therefore unscanned" list would be an assertion rather than a
+check, and one that would have to be re-argued for every rebuild. So this slice
+takes the stronger route: every unit is in the scanned regime, none is in an
+unscanned one, there is no suppression list, and the enforced digest pins what
+"every unit" means. The direct-branch check is the other half of the same
+statement: every `b`, `bl`, `b.<cond>`, `cbz`, `cbnz`, `tbz` and `tbnz` target
+in both images lands on a rendered instruction, so nothing in the executable
+section treats one of these words as code.
 
 ## 7. What each step actually demonstrates
 
@@ -479,12 +520,13 @@ sequence is the compiled sequence the disassembly check reads.
 | --- | --- |
 | Check | `bash crates/frame-pool/check.sh` |
 | Host tests | 25, including the A/B discriminator witness, the quarantined-frame refusals and the full-page scrub |
-| Image check | the enforced SHA-256 of the reviewed artefact, checked before boot; exactly four PT_LOADs (count, no duplicate address), symbols including the record and probe symbols, NOBITS tables and record, marker, leaf instruction texts and encodings, all sixteen vector slots and their bodies, the 75-instruction linked handler sequence, no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction |
+| Image check | the enforced SHA-256 of the reviewed artefact, checked before boot; exactly four PT_LOADs (count, no duplicate address), symbols including the record and probe symbols, NOBITS tables and record, marker, leaf instruction texts and encodings, all sixteen vector slots and their bodies, the 75-instruction linked handler sequence, and no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction over every 4-byte unit of the file-backed executable section (8192 units: 7188 instructions and 1004 `.word`s decoded back to instructions), with no `.word` in the vector table and every direct branch required to land on an instruction |
 | Object audit | `crates/frame-pool/handler_check.py --mutations`: the scratch `vectors.s` `ET_REL` object, its sections, symbols, relocations and exact 77-instruction handler sequence, plus 12 planted source mutations, each rejected for the stated reason. Twelve edits do not reach every branch: a check no listed mutation exercises is defensive, not demonstrated |
 | Boot evidence | one pinned boot, exactly the seventeen complete lines above once each (fifteen A/B, then two negative-phase carrying the observed `elr=`/`spsr=`), clean PSCI off |
-| Terminal-slot image | the second bin (`--features panic-image`) built into its own target directory, with its own linker script and enforced SHA-256, checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the seven probe instructions, no atomic RMW; boot evidence is exactly the four complete lines of section 10 once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x5600_0000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, the location line) and a clean PSCI off |
-| Terminal-slot rejections | `terminal_smoke.py --mutations` (run by `check.sh`): six oracle and five image defects, each refused for the stated reason |
-| Trusted | the assembly text and its Rust ABI interaction (both images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs`, both linker scripts and the per-bin build flags, the host model's rules, and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries and the PL011 |
+| Terminal-slot image | the second bin (`--features panic-image`) built into its own target directory, with its own linker script and enforced SHA-256, checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the seven probe instructions, the same whole-section atomic-RMW scan on its own linked copy (8192 units, decoded words included); boot evidence is exactly the four complete lines of section 10 once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x5600_0000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, the location line) and a clean PSCI off |
+| Terminal-slot rejections | `terminal_smoke.py --mutations` (run by `check.sh`): six oracle and nine image defects, each refused for the stated reason |
+| Executable-section rejections | `frame_smoke.py --mutations` (run by `check.sh`): the three atomic encodings below and one direct branch planted in the clean image's own non-instruction words, each refused for the stated reason; the same four rows run against the panic image |
+| Trusted | the assembly text and its Rust ABI interaction (both images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs`, both linker scripts and the per-bin build flags, the host model's rules, the pinned `llvm-objdump`'s rendering and `llvm-objcopy`'s decode of the `.word` units (what the scan reads is that disassembler's text of those bytes), and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries and the PL011 |
 | Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated; the terminal-slot image proves one route to the banner, not a terminal-slot mechanism, and the other fourteen terminal slots are pinned but unexecuted (section 10) |
 
 Negative evidence, owner-produced and not part of `check.sh`; each row is a
@@ -492,11 +534,13 @@ patched copy of this image or its source, run once against the same runner.
 
 **Provenance:** every row below predates the enforced image digest. Rows that
 fail inside `check_image` - the image-patched ones - still reproduce, because
-that check runs before the digest comparison. The three source-change rows and
-the accepted literal-pool row cannot be reproduced through `run_once` any
-more: they need a different image to boot, and the digest comparison now
-refuses one before QEMU starts. Read them as history of the pre-pin runner,
-not as rows any command today will produce.
+that check runs before the digest comparison. The three source-change rows
+cannot be reproduced through `run_once` any more: they need a different image to
+boot, and the digest comparison now refuses one before QEMU starts. Read them as
+history of the pre-pin runner, not as rows any command today will produce. The
+four rows marked *gate* are the exception in the other direction:
+`frame_smoke.py --mutations` plants them on scratch copies every time
+`check.sh` runs, so they are current evidence rather than history.
 
 | Mutation | Result |
 | --- | --- |
@@ -515,7 +559,10 @@ not as rows any command today will produce.
 | `ldxp` (`c87f0861`), `ldaxp` (`c87f8861`), `stxp` (`c8240861`), `stlxp` (`c8248861`), `ldaddb` (`38210062`), `ldaddalb` (`38e10062`), `staddb` (`3821007f`), `swpb` (`38218062`), `swph` (`78218062`), `casb` (`08a17c62`) or `casalb` (`08e1fc62`) planted in the RX padding | rejected: image check (atomic scan); all eleven were accepted before the scan was widened |
 | `ld64b` (`f83fd020`, `f83fd040`), `st64b` (`f83f9020`, `f83f9040`), `st64bv` (`f822b020`, `f824b040`) or `st64bv0` (`f822a020`, `f824a040`) planted in the RX padding | rejected: image check (atomic scan); all four FEAT_LS64 forms were accepted before the scan was widened, in both register variants |
 | `e_phnum` bumped to 5 with `phdr[0]` duplicated | rejected: image check (count, duplicate address) |
-| `ldadd x1, x2, [x3]` (`f8210062`) planted in the literal-pool word at `0x4008_0050` | **accepted**: the same word is rejected at `0x4008_219c`, so this row records the known limit of section 6, not a defence |
+| `ldadd x1, x2, [x3]` (`f8210062`) planted in the literal-pool word at `0x4008_0050` | rejected: image check (`non-instruction word at 0x40080050 decodes as atomic RMW 'ldadd x1, x2, [x3]'`); *gate* row, and the row this slice exists for: the same bytes were **accepted** before the scan decoded `.word` units, when only instruction text was matched |
+| `ldxr x2, [x3]` (`c85f7c62`) planted in the zero word at `0x4008_0054` | rejected: image check (the same decoded-word scan); *gate* row |
+| `ld64b x2, [x3]` (`f83fd062`) planted in the BSS-bound word at `0x4008_0058` | rejected: image check (the same decoded-word scan); *gate* row; the FEAT_LS64 family, not just LSE |
+| `b` (`14000001`) planted at `0x4008_004c`, branching into the first literal-pool word | rejected: image check (`instruction at 0x4008004c branches to 0x40080050, a non-instruction word`); *gate* row |
 
 `crates/frame-pool/handler_check.py --mutations` is run by `check.sh` and is a
 gate, not one of the rows above. It builds `vectors.s` as a scratch `no_std`
@@ -681,13 +728,15 @@ already carry.
   the `svc` and its last instruction is a branch to `m2bf_unexpected`, with the
   two disassembly blocks the label splits re-joined and required to be
   contiguous;
-- no atomic RMW from the three families section 6 enumerates, and the same
-  `.word` limit applies to this image's literal-pool words;
+- no atomic RMW from the three families section 6 enumerates, over every 4-byte
+  unit of this image's own executable section - the same helper on its own linked
+  copy, 8192 units of which 1004 are `.word` literal-pool words decoded back to
+  instructions, and 17 `br`/`blr` that make no reachability argument available;
 - the image's SHA-256 is the reviewed digest, compared before the boot, so a
   rebuilt or patched image fails the gate instead of redefining the lines.
 
 **Mutation evidence.** `terminal_smoke.py --mutations`, which `check.sh` runs,
-shows the gate refusing six oracle and five image defects for their stated
+shows the gate refusing six oracle and nine image defects for their stated
 reasons:
 
 | Planted defect | Refused as |
@@ -703,11 +752,16 @@ reasons:
 | the `svc` immediate patched from 0 to 1 | probe instruction 4 |
 | `msr SPSel, #0` patched to select `SP_EL1` | probe instruction 1 |
 | `msr NZCV, xzr` patched to `nop` | probe instruction 2 |
+| `ldadd`, `ldxr` or `ld64b` planted in one of this image's literal-pool words | `decodes as atomic RMW` |
+| `b` planted at `0x4008_004c`, branching into the first literal-pool word | `a non-instruction word` |
 
 The first six perturb the expected lines in process, which is how an exact
-comparison is shown to be exact rather than a prefix match; the last five patch
+comparison is shown to be exact rather than a prefix match; the last nine patch
 the built artifact and re-run the static audit, so they need no second build and
-no second boot. They show that the audit refuses the defect; they say nothing
+no second boot. Four of those nine are the clean image's executable-section word
+rows (`frame_smoke.py --mutations`) pointed at this image's own copy of the
+literal pool, which is why the count grew from five to nine with this slice.
+They show that the audit refuses the defect; they say nothing
 about what QEMU would do with a patched image, and none is booted.
 
 **The trust boundary.** Both images link `vectors.s`, and the gate re-verifies
