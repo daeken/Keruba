@@ -436,7 +436,7 @@ the only instruction an EL0 context executes is the row's site instruction, and
 the audit proves that instruction is in `.m2bfp_rx` - it disassembles the site
 block from the pinned section's own grid, requires it to begin at the word
 after the prologue, and pins its first entry as the row's `svc` or
-self-branch - so every byte EL0 fetches is scanned. The rest of the loaded
+self-branch - so every byte EL0 executes is scanned. The rest of the loaded
 image is executable in principle and outside this check, exactly as section 10
 states it for the panic image, and nothing in a vector row's control flow
 leaves the section. A translation regime with an EL0-executable page elsewhere
@@ -691,7 +691,7 @@ the path taken does not depend on any state the rest of the image maintains.
 
 **What it does.**
 
-1. Checks the state the M1 boot contract hands over: EL1h with `SP_EL1`
+1. Checks the entry conditions it requires: EL1h with `SP_EL1`
    selected, all of DAIF masked, affinity 0, and `SCTLR_EL1.M` clear (there is
    no regime, so every address is a physical address).
 2. Installs the same sixteen-slot table, checks its address and 2 KiB
@@ -1053,8 +1053,8 @@ with their own digests rather than a feature bit on the IRQ rows.
 
 **What it does.**
 
-1. Checks the same handover as the terminal-slot image: EL1h with `SP_EL1`
-   selected, all of DAIF masked, affinity 0 and `SCTLR_EL1.M` clear.
+1. Checks the same entry conditions as the terminal-slot image: EL1h with
+   `SP_EL1` selected, all of DAIF masked, affinity 0 and `SCTLR_EL1.M` clear.
 2. Installs the same sixteen-slot table, checks its address and 2 KiB
    alignment, writes and reads back `VBAR_EL1`, and checks the pinned
    `0x120`-byte record at `0x4009_3000`, below the stack. It also pins
@@ -1133,7 +1133,7 @@ with nothing else on a settled log and a clean PSCI off:
 
 | Line | Notes |
 | --- | --- |
-| `boot ok, el=1 spsel=1 daif_masked=yes aff0=0 mmu_off=yes` | the handover the image checked; the image enters on `SP_EL1`, and an `SP_EL0` row selects `SP_EL0` only in its own prologue |
+| `boot ok, el=1 spsel=1 daif_masked=yes aff0=0 mmu_off=yes` | the entry state the image checked; the image enters on `SP_EL1`, and an `SP_EL0` row selects `SP_EL0` only in its own prologue |
 | `row sp0-irq, gic arch=3 ctlr=0x52 grp=1 igrpen=1 enabled=1 pending=1` | the controller state it read back; `ctlr=0x51 grp=0` for the FIQ rows, and `sgi=5` on the stray row |
 | `¡AY KERUBA! kernel panic: M2b vector gate: ok kind=1 spsr=0x344 elr=0x40081970 intid=30` | the banner; `elr` is a relation to `__m2bv_site`, built from the symbol, not this address, and four bytes past it on the sync row |
 | `  at kernel/m2b-frame-probe/src/vector_image.rs:916:9` | the panic formatter's location, matched as a pattern: only the file is pinned; the `FAIL` builds print their own `panic!`'s `921:5`, and both line numbers moved with this slice's edits above them |
@@ -1199,12 +1199,12 @@ with nothing else on a settled log and a clean PSCI off:
   the interrupted context's level), `M[4] = 0` (the AArch64 source), NZCV zero,
   and D, A, I and F exactly as the row set them - all four masked on the sync
   row, I clear with D, A and F masked on the IRQ row, F clear with D, A and I
-  masked on the FIQ row. The handover's DAIF mask and the prologue's
-  `msr NZCV, xzr` are EL1 state: the `eret` replaces `PSTATE` with the literal,
-  so neither is what EL0 runs under. The audit derives the `movz` encoding and
-  its operand from the row's declared value before the build boots, so a row
-  cannot write one word and gate another. What the equality then adds is a pin
-  on the model: QEMU's `eret` must load `PSTATE`
+  masked on the FIQ row. The `DAIFSet, #0xf` that `_start` runs first and the
+  prologue's `msr NZCV, xzr` are EL1 state: the `eret` replaces `PSTATE` with
+  the literal, so neither is what EL0 runs under. The audit derives the
+  `movz` encoding and its operand from the row's declared value before the
+  build boots, so a row cannot write one word and gate another. What the
+  equality then adds is a pin on the model: QEMU's `eret` must load `PSTATE`
   from `SPSR_EL1`, its EL0 execution must hold D and A as written, and its
   entry to EL1 must save them unchanged. Whether an EL0 context is
   architecturally required to hold either bit as the `eret` wrote it was not
