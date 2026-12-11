@@ -193,11 +193,14 @@ demonstrated check, and removing it would not turn any probe red.
 Trusted: the assembler, the disassembler and `llvm-objcopy` (`rustc`'s LLVM
 tools at the pinned version, with the version asserted rather than printed), and
 the assumption that the pinned `llvm-objdump` renders every
-instruction in this object as text - a word it renders as data would not be
-matched by the instruction audit, exactly as the frame-probe scan documents for
-literal-pool words. The gate has no such word today; it pins the whole
-32-bit encoding sequence through the disassembly, so a data-rendered
-instruction would also break the sequence check.
+instruction in this object as text. The frame probe's scan used to share exactly
+that limit for its literal-pool words; it no longer does - it now decodes every
+`.word` unit of its pinned executable section, and an undecodable one must be
+named by an instruction of that section (`docs/m2b-frame-pool.md` section 6).
+This object audit still matches rendered instructions only, and it can afford to:
+the object has no data word today, and the audit pins the whole 32-bit encoding
+sequence through the disassembly, so an instruction rendered as data would break
+the sequence check rather than slip past it.
 
 The object probes trust the ELF parser in `capture_check.py` (a mis-parse would
 have to satisfy the patcher's own landing and no-stray-byte assertions as well

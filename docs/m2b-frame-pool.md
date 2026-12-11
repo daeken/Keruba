@@ -306,9 +306,12 @@ What the runner also checks statically, independent of what the guest says:
   access (`ld64b`, `st64b`, `st64bv`, `st64bv0`). FEAT_LS64 is the newest family
   on that list, and the list is closed: an atomic instruction from a later
   extension would pass the scan until it is added here. The scan is over every
-  4-byte unit of every file-backed executable section, not over the instructions
-  the disassembler chose to print, and every `.word` unit is decoded back to an
-  instruction before it is matched (below);
+  4-byte unit of the image's one pinned executable section (`.m2bf_rx` here,
+  `.m2bfp_rx` in section 10, each at `0x4008_0000` for `0x8000` bytes), not over
+  the instructions the disassembler chose to print: every `.word` unit is decoded
+  back to an instruction before it is matched, and a word the pinned
+  disassembler cannot decode must be named by an instruction of the same
+  section (below);
 - the image's SHA-256 is exactly the reviewed artefact
   `70deffeeecd0c3fcb712d56151cbabac3c27058e9d48dd65e2873054cf652666`, and the
   digest is compared before the gate boots anything (the `--run` path
@@ -373,15 +376,28 @@ against `rust-toolchain.toml`.
 
 **Every executable unit, and why no word is claimed unreachable.** The scan
 starts from the section table, not from the disassembler's choice of what to
-print as an instruction. `executable_units` takes every `SHF_EXECINSTR`
-`SHT_PROGBITS` section, requires it to be file-backed, and requires the pinned
-`llvm-objdump -d -z` to render every 4-byte unit of that section's whole grid
-exactly once. Each image has one such section, `[0x4008_0000, 0x4008_8000)`:
-8192 units, of which 7188 are instructions and 1004 are data that the
-disassembler renders as `.word`. A missing or repeated unit, an elided run
-(`...`, which `-z` disables), a directive other than `.word`, a section that is
-not file-backed, and any relocation section are image-check errors: a unit
-cannot leave the scan by not being rendered as something the matcher reads.
+print as an instruction. `executable_units` takes the image's executable
+sections and compares them against a pin: exactly one `SHT_PROGBITS` section with
+`SHF_EXECINSTR`, named `.m2bf_rx` in the clean image and `.m2bfp_rx` in the
+panic image, at `0x4008_0000` for `0x8000` bytes. A second such section, a moved
+or resized one, or one that no longer declares `SHF_EXECINSTR` is an error, so
+code cannot leave the scan by a linker-script or flag change (section 9's table
+clears the flag and renames the section by one byte, in both images), and the
+clean image's check asserts that `(PROGBITS, address, size)` tuple through the
+section table as the panic image already did. The section has to be file-backed,
+and the pinned `llvm-objdump -d -z` has to render every 4-byte unit of its whole
+grid exactly once: 8192 units, of which 7188 are instructions and 1004 are data
+that the disassembler renders as `.word`. A missing or repeated unit, an elided
+run (`...`, which `-z` disables), a directive other than `.word`, a section that
+is not file-backed, and any relocation section are image-check errors: a unit
+cannot leave the scan by not being rendered as something the matcher reads. A
+rendered unit that falls outside the section is an error too, not a silent drop:
+`llvm-objdump -d` renders executable sections only, the section is exactly the
+R+X segment's file range, and neither image renders anything else, so there is
+no benign case to tolerate - an outside unit is an inconsistency and is
+reported. No gate mutation reaches that rule; section 9's table demonstrates it
+by flagging a non-`SHT_PROGBITS` section executable so the disassembler renders
+units the scan never chose.
 
 The 1004 words are the image's literal pool, `0x4008_0050`..`0x4008_1000` - from
 the `$d` mapping symbol to the vector page. Three are non-zero: the stack top
@@ -395,10 +411,22 @@ code and nothing else.
 Each of the 1004 words is decoded rather than skipped. The pinned `llvm-objcopy`
 writes the words to a bare object whose `.text` is exactly those bytes, the
 pinned `llvm-objdump -d -z` decodes it, and the result must be one instruction
-per word by count and by address stride. The three non-zero words decode to
-`<unknown>` and the 1001 zero words to `udf #0x0`; the same `EXCLUSIVE_RE`
-matcher reads them as it reads the instructions around them, and a data word
-that decodes as an atomic encoding is refused rather than suppressed.
+per word by count and by address stride. The same `EXCLUSIVE_RE` matcher reads
+the result as it reads the instructions around them, so a word that decodes as
+an atomic encoding is refused rather than suppressed. The 1001 zero words
+decode to `udf #0x0`, a valid encoding that the family list says is not atomic.
+
+The three non-zero words decode to `<unknown>`, and that is a limit, not a
+classification: the pinned disassembler's ignorance says nothing about the bits,
+so `<unknown>` is not treated as "data". A word that decodes `<unknown>` passes
+only when an instruction of the same section names its address as an operand -
+here the three `ldr xN, 0x4008_00..` literals that load them - and a word
+nothing in the image names is refused (`non-instruction word at 0x… decodes as
+<unknown>, and no instruction names it`). Even then, what was checked is the
+closed family list over the same disassembler's text, so an encoding newer than
+the pinned toolchain decodes to `<unknown>` and would pass: the same limit the
+enumerated list states for instructions, and the enforced digest is what bounds
+the bytes that were reviewed.
 
 The alternative to scanning a word is to show that no control transfer can
 reach it, and that argument is not available here. Thirty-two `br`/`blr`
@@ -520,13 +548,13 @@ sequence is the compiled sequence the disassembly check reads.
 | --- | --- |
 | Check | `bash crates/frame-pool/check.sh` |
 | Host tests | 25, including the A/B discriminator witness, the quarantined-frame refusals and the full-page scrub |
-| Image check | the enforced SHA-256 of the reviewed artefact, checked before boot; exactly four PT_LOADs (count, no duplicate address), symbols including the record and probe symbols, NOBITS tables and record, marker, leaf instruction texts and encodings, all sixteen vector slots and their bodies, the 75-instruction linked handler sequence, and no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction over every 4-byte unit of the file-backed executable section (8192 units: 7188 instructions and 1004 `.word`s decoded back to instructions), with no `.word` in the vector table and every direct branch required to land on an instruction |
+| Image check | the enforced SHA-256 of the reviewed artefact, checked before boot; exactly four PT_LOADs (count, no duplicate address), symbols including the record and probe symbols, the `.m2bf_rx` `(PROGBITS, 0x4008_0000, 0x8000)` tuple through the section table, NOBITS tables and record, marker, leaf instruction texts and encodings, all sixteen vector slots and their bodies, the 75-instruction linked handler sequence, and no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction over every 4-byte unit of the pinned executable section (8192 units: 7188 instructions and 1004 `.word`s decoded back to instructions), with no `.word` in the vector table, every undecodable `.word` named by an instruction of the section, every direct branch required to land on an instruction, and a rendered unit outside the section refused rather than dropped |
 | Object audit | `crates/frame-pool/handler_check.py --mutations`: the scratch `vectors.s` `ET_REL` object, its sections, symbols, relocations and exact 77-instruction handler sequence, plus 12 planted source mutations, each rejected for the stated reason. Twelve edits do not reach every branch: a check no listed mutation exercises is defensive, not demonstrated |
 | Boot evidence | one pinned boot, exactly the seventeen complete lines above once each (fifteen A/B, then two negative-phase carrying the observed `elr=`/`spsr=`), clean PSCI off |
-| Terminal-slot image | the second bin (`--features panic-image`) built into its own target directory, with its own linker script and enforced SHA-256, checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the seven probe instructions, the same whole-section atomic-RMW scan on its own linked copy (8192 units, decoded words included); boot evidence is exactly the four complete lines of section 10 once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x5600_0000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, the location line) and a clean PSCI off |
-| Terminal-slot rejections | `terminal_smoke.py --mutations` (run by `check.sh`): six oracle and nine image defects, each refused for the stated reason |
-| Executable-section rejections | `frame_smoke.py --mutations` (run by `check.sh`): the three atomic encodings below and one direct branch planted in the clean image's own non-instruction words, each refused for the stated reason; the same four rows run against the panic image |
-| Trusted | the assembly text and its Rust ABI interaction (both images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs`, both linker scripts and the per-bin build flags, the host model's rules, the pinned `llvm-objdump`'s rendering and `llvm-objcopy`'s decode of the `.word` units (what the scan reads is that disassembler's text of those bytes), and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries and the PL011 |
+| Terminal-slot image | the second bin (`--features panic-image`) built into its own target directory, with its own linker script and enforced SHA-256, checked before boot: three PT_LOADs, no tables arena, the sixteen slot bodies and the linked recoverable handler re-checked on its own copy, the seven probe instructions, the same pinned-section atomic-RMW scan on its own linked copy (`.m2bfp_rx` at `0x4008_0000`, `0x8000` bytes, 8192 units, decoded words and the `<unknown>` naming rule included); boot evidence is exactly the four complete lines of section 10 once each (boot, `SP_EL0` switch, banner with `kind=0 esr=0x5600_0000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, the location line) and a clean PSCI off |
+| Terminal-slot rejections | `terminal_smoke.py --mutations` (run by `check.sh`): six oracle and ten image defects, each refused for the stated reason |
+| Executable-section rejections | `frame_smoke.py --mutations` (run by `check.sh`): the three atomic encodings, one undecodable word and one direct branch below, each planted in the clean image's own non-instruction words and refused for the stated reason; the same five rows run against the panic image |
+| Trusted | the assembly text and its Rust ABI interaction (both images' probes), the recoverable handler and its pinned record, the terminal path each bin supplies for `m2bf_unexpected`, the `unsafe` table/leaf/register accesses in `image.rs` and `panic_image.rs`, both linker scripts and the per-bin build flags, the host model's rules, the pinned `llvm-objdump`'s rendering and `llvm-objcopy`'s decode of the `.word` units (what the scan reads is that disassembler's text of those bytes, including its printing of a literal load's target as the address the `<unknown>` naming rule matches), and QEMU 11.1.4's TCG model of stage-1 translation, barriers, TLB invalidation, the vector entries and the PL011 |
 | Open | table construction as a whole, the live window's translation and ordering, and the model-to-image refinement are unproved (`PO-M2BF-*`); a fault raised by the handler's own frame subtraction or capture stores is observed only (section 8), never gated; the terminal-slot image proves one route to the banner, not a terminal-slot mechanism, and the other fourteen terminal slots are pinned but unexecuted (section 10) |
 
 Negative evidence, owner-produced and not part of `check.sh`; each row is a
@@ -538,7 +566,7 @@ that check runs before the digest comparison. The three source-change rows
 cannot be reproduced through `run_once` any more: they need a different image to
 boot, and the digest comparison now refuses one before QEMU starts. Read them as
 history of the pre-pin runner, not as rows any command today will produce. The
-four rows marked *gate* are the exception in the other direction:
+five rows marked *gate* are the exception in the other direction:
 `frame_smoke.py --mutations` plants them on scratch copies every time
 `check.sh` runs, so they are current evidence rather than history.
 
@@ -562,7 +590,11 @@ four rows marked *gate* are the exception in the other direction:
 | `ldadd x1, x2, [x3]` (`f8210062`) planted in the literal-pool word at `0x4008_0050` | rejected: image check (`non-instruction word at 0x40080050 decodes as atomic RMW 'ldadd x1, x2, [x3]'`); *gate* row, and the row this slice exists for: the same bytes were **accepted** before the scan decoded `.word` units, when only instruction text was matched |
 | `ldxr x2, [x3]` (`c85f7c62`) planted in the zero word at `0x4008_0054` | rejected: image check (the same decoded-word scan); *gate* row |
 | `ld64b x2, [x3]` (`f83fd062`) planted in the BSS-bound word at `0x4008_0058` | rejected: image check (the same decoded-word scan); *gate* row; the FEAT_LS64 family, not just LSE |
+| `0xdeadbeef` planted in the zero word at `0x4008_005c`, which no instruction names | rejected: image check (`non-instruction word at 0x4008005c decodes as <unknown>, and no instruction names it`); *gate* row; the undecodable-word rule's own failing case, not an atomic encoding |
 | `b` (`14000001`) planted at `0x4008_004c`, branching into the first literal-pool word | rejected: image check (`instruction at 0x4008004c branches to 0x40080050, a non-instruction word`); *gate* row |
+| `SHF_EXECINSTR` cleared in the section header of `.m2bf_rx` (and of `.m2bfp_rx` in the panic image) | rejected: image check (`no SHT_PROGBITS executable section to scan`, plus the disassembly checks the cleared flag removes from `llvm-objdump -d`: 21 errors in the clean image, 20 in the panic image); the pin's flag half |
+| `SHF_EXECINSTR` set on `.shstrtab` (a non-`SHT_PROGBITS` section at address 0), clean image | rejected: image check (`26 rendered units lie outside the executable section (0x0, 0x4, 0x8), so this scan cannot classify them`); the outside-section guard demonstrated - a section outside the pin is rendered by `llvm-objdump -d` but has no rule in this scan, so it is refused rather than dropped |
+| `.m2bf_rx` renamed to `.m2bf_rX` by one byte in `.shstrtab` (and `.m2bfp_rx` likewise) | rejected: image check, two errors in each image - the section-table assertion (`.m2bf_rx is None, expected (1, 1074266112, 32768)`) and the scan's pin (`the executable sections are [('.m2bf_rX', 0x40080000, 0x8000)], not the pinned '.m2bf_rx' at 0x40080000 of 0x8000 bytes`); the pin's name half |
 
 `crates/frame-pool/handler_check.py --mutations` is run by `check.sh` and is a
 gate, not one of the rows above. It builds `vectors.s` as a scratch `no_std`
@@ -729,14 +761,16 @@ already carry.
   two disassembly blocks the label splits re-joined and required to be
   contiguous;
 - no atomic RMW from the three families section 6 enumerates, over every 4-byte
-  unit of this image's own executable section - the same helper on its own linked
-  copy, 8192 units of which 1004 are `.word` literal-pool words decoded back to
-  instructions, and 17 `br`/`blr` that make no reachability argument available;
+  unit of this image's own pinned executable section - the same helper on its own
+  linked copy, `EXEC_SECTION = (".m2bfp_rx", 0x4008_0000, 0x8000)` rather than the
+  clean image's pin, 8192 units of which 1004 are `.word` literal-pool words
+  decoded back to instructions, 17 `br`/`blr` that make no reachability argument
+  available, and the `<unknown>` naming rule with this image's own vector address;
 - the image's SHA-256 is the reviewed digest, compared before the boot, so a
   rebuilt or patched image fails the gate instead of redefining the lines.
 
 **Mutation evidence.** `terminal_smoke.py --mutations`, which `check.sh` runs,
-shows the gate refusing six oracle and nine image defects for their stated
+shows the gate refusing six oracle and ten image defects for their stated
 reasons:
 
 | Planted defect | Refused as |
@@ -753,14 +787,15 @@ reasons:
 | `msr SPSel, #0` patched to select `SP_EL1` | probe instruction 1 |
 | `msr NZCV, xzr` patched to `nop` | probe instruction 2 |
 | `ldadd`, `ldxr` or `ld64b` planted in one of this image's literal-pool words | `decodes as atomic RMW` |
+| `0xdeadbeef` planted in a literal-pool word no instruction names | `no instruction names it` |
 | `b` planted at `0x4008_004c`, branching into the first literal-pool word | `a non-instruction word` |
 
 The first six perturb the expected lines in process, which is how an exact
-comparison is shown to be exact rather than a prefix match; the last nine patch
+comparison is shown to be exact rather than a prefix match; the last ten patch
 the built artifact and re-run the static audit, so they need no second build and
-no second boot. Four of those nine are the clean image's executable-section word
+no second boot. Five of those ten are the clean image's executable-section word
 rows (`frame_smoke.py --mutations`) pointed at this image's own copy of the
-literal pool, which is why the count grew from five to nine with this slice.
+literal pool, which is why the count grew from five to ten with this slice.
 They show that the audit refuses the defect; they say nothing
 about what QEMU would do with a patched image, and none is booted.
 
