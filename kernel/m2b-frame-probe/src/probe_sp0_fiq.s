@@ -7,9 +7,9 @@
  * pointer sits between `msr nzcv, xzr` and the unmask: the `isb` completes the
  * `nzcv` and `sp_el0` writes before the `spsel` and `daifclr` writes that
  * follow it, and the captured SPSR_EL1 is then a function of this sequence.
- * `SP_EL0` is installed only so that the unreachable fall-through
- * past the site has mapped memory; taking the exception to EL1 sets
- * PSTATE.SPSel to 1, so the terminal path runs on the valid SP_EL1.
+ * `SP_EL0` is installed so this row's context has a mapped stack pointer,
+ * not a leftover; nothing on the path reads through it, and the exception
+ * to EL1 selects `SP_EL1`, so the terminal path builds its frame there.
  *
  * The site label is the one instruction the CPU can have reached when the
  * interrupt is taken, so `ELR_EL1` is the site address whether the exception

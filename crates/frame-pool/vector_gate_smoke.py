@@ -45,7 +45,11 @@ Statically, before anything boots:
   three `SP_ELx` preamble instructions, the self-branch at the site label
   (checked as a relation to `__m2bv_site`, not an address), and the zero-fill
   alignment words past it, at most the three a 16-byte function boundary can
-  need, and every one of them must be `udf #0x0`. As built the four `SP_ELx`
+  need, and every word the check sees must be `udf #0x0`. It sees the
+  disassembled sequence, from which `frame_smoke.instruction_sequence` drops
+  `nop`, so a padding word that is `nop` passes and this rule cannot refuse
+  it; section 11 names that limit, and closing it needs the site block's raw
+  words compared rather than the filtered sequence. As built the four `SP_ELx`
   rows have one and the four `SP_EL0` rows three, with the first at
   `__m2bv_site + 4`; the count is not a separate rule because each build's
   digest pins its bytes. `-d` renders a zero run as `...`, so the site block
@@ -352,6 +356,11 @@ def prologue_errors(path, blocks, found, scenario):
     The padding words are zero bytes, and `llvm-objdump -d` renders a zero run
     as `...`, so the site block is re-read with `-z`; otherwise the padding rule
     would pass vacuously on a run of any length.
+
+    The comparison runs on `instruction_sequence`, which drops `nop`, so a
+    padding word that is `nop` is invisible here and cannot be refused; section
+    11 of `docs/m2b-frame-pool.md` names that limit. Closing it means comparing
+    the site block's raw words rather than the filtered sequence.
     """
     errors = []
     name = "the prologue"

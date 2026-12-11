@@ -900,7 +900,9 @@ vector-gate,<row>`, bin `m2b-vector-gate-probe`, sources `src/vector_main.rs`,
 per row into its own target directory. Like the panic image it compiles
 `vectors.s` itself; it does not share a linked artefact with the other two bins.
 `crates/frame-pool/vector_gate_smoke.py` is its gate; `check.sh` runs it after
-`terminal_smoke.py`.
+`terminal_smoke.py`. Its `--run` mode builds and boots the first row
+interactively with serial on stdio; it skips the static audit, the digest
+comparison and the oracle, so that boot is inspection, not evidence.
 
 **The rows.** Four rows, and four builds that keep a deliberately wrong
 expectation (below).
@@ -1021,7 +1023,7 @@ with nothing else on a settled log and a clean PSCI off:
 
 | Line | Notes |
 | --- | --- |
-| `boot ok, el=1 spsel=1 daif_masked=yes aff0=0 mmu_off=yes` | the handover the image checked |
+| `boot ok, el=1 spsel=1 daif_masked=yes aff0=0 mmu_off=yes` | the handover the image checked; the image enters on `SP_EL1`, and an `SP_EL0` row selects `SP_EL0` only in its own prologue |
 | `row sp0-irq, gic arch=3 ctlr=0x52 grp=1 igrpen=1 enabled=1 pending=1` | the controller state it read back; `ctlr=0x51 grp=0` for the FIQ rows, and `sgi=5` on the stray row |
 | `¡AY KERUBA! kernel panic: M2b vector gate: ok kind=1 spsr=0x344 elr=0x40081970 intid=30` | the banner; `elr` is a relation to `__m2bv_site`, built from the symbol, not this address |
 | `  at kernel/m2b-frame-probe/src/vector_image.rs:799:9` | the panic formatter's location, matched as a pattern: only the file is pinned; the `FAIL` builds print their own `panic!`'s `804:5` |
@@ -1045,7 +1047,11 @@ with nothing else on a settled log and a clean PSCI off:
   applies (a machine implementing `PAN` and setting it at entry would be
   refused, not silently accepted). The D and A bits are a pin on the pinned
   model as well: an implementation that read them back as 0 would print another
-  value and be refused.
+  value and be refused. The other six named fields (`PAN`, `UAO`, `SSBS`, `DIT`,
+  `TCO`, `BTYPE`) read zero because all six are RES0 on this pin - cortex-a72
+  implements none of them - and that, like D and A, is a handover fact about
+  the model, not a transfer the architecture defines for an interrupted
+  context.
 - `elr` is `__m2bv_site`. That is the point of the self-loop; the runner builds
   the expected string from the symbol in the same ELF. Every row pins a bias of
   zero; the `fail-elr` self-test is the only build whose bias is not zero, and
@@ -1109,14 +1115,25 @@ version of this probe had.
   site label: the five `SP_EL0` or three `SP_ELx` preamble instructions, the
   self-branch checked as a relation to `__m2bv_site`, and the zero-fill
   alignment words past it - at most the three a 16-byte function boundary can
-  need, every one of them `udf #0x0`; as built, the four `SP_ELx` rows have
-  one and the four `SP_EL0` rows three (each build's digest pins the bytes, so
-  the count itself is not a separate rule), and the first is
+  need, and each word the rule sees must be `udf #0x0`; as built, the four
+  `SP_ELx`
+  rows have one and the four `SP_EL0` rows three (each build's digest pins the
+  bytes, so the count itself is not a separate rule), and the first is
   `__m2bv_site + 4`. The site block is re-read with `-d -z`, because `-d`
   alone renders a zero run as `...` and a padding rule that never saw the
   individual words would pass vacuously. Until this change the rule read `-d`
   output only, so it asserted coverage of a padding it could not see; a check
-  that cannot fail is worse than no check, because it reads as coverage;
+  that cannot fail is worse than no check, because it reads as coverage. It
+  still cannot see a `nop`, and that hole is named here rather than closed:
+  the rule compares the disassembled sequence, from which the shared
+  `frame_smoke.instruction_sequence` drops `nop`, so what it refuses is any
+  word that is neither `udf #0x0` nor a `nop`, and a `nop` anywhere among
+  those words passes the audit and, once re-pinned, the digest. Closing it
+  needs the site block's raw words compared rather than the filtered sequence,
+  which this commit does not do. The "at most three" cap is defensive, not
+  demonstrated: a fourth word past the site belongs to the next symbol's
+  block, so no alignment-word patch can plant one and no listed mutation
+  exercises it;
 - `__m2bv_gate_capture` as exactly ten pinned instructions, with its two
   internal branch displacements checked as offsets from the symbol. That pin
   is what shows the gate reads `SPSR_EL1` and `ELR_EL1`, acknowledges exactly

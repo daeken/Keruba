@@ -3,7 +3,7 @@
 //! `src/vector_main.rs` is the bin root and the narrative; this module is the
 //! AArch64 image body and the only place in this bin that owns `unsafe`.
 //!
-//! The image compiles the same `vectors.s` source the clean image links - the same sixteen
+//! The image compiles the same `vectors.s` source the clean image compiles - the same sixteen
 //! slot bodies, the same recoverable handler, the same pinned record - plus two
 //! of this image's own sources: `src/vector_gate.s` (the gate's register read)
 //! and exactly one `src/probe_<row>.s` (the scenario prologue and its site
