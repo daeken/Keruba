@@ -457,12 +457,15 @@ the literal slot is only ever loaded as data, which means reading every consumer
 of a data address in the linked `core` code. With neither available, an
 "unreachable, therefore unscanned" list would be an assertion rather than a
 check, and one that would have to be re-argued for every rebuild. So this slice
-takes the stronger route: every unit is in the scanned regime, none is in an
-unscanned one, there is no suppression list, and the enforced digest pins what
-"every unit" means. The direct-branch check is the other half of the same
-statement: every `b`, `bl`, `b.<cond>`, `cbz`, `cbnz`, `tbz` and `tbnz` target
-in both images lands on a rendered instruction, so nothing in the executable
-section treats one of these words as code.
+takes the stronger route: within the pinned executable section every unit is in
+the scanned regime, none is in an unscanned one, there is no suppression list,
+and the enforced digest pins what "every unit" means. That scope is the section,
+not all memory that can execute: the paragraph above on what "every executable
+unit" means states where and why the two diverge, because the panic image's MMU
+is off. The direct-branch check is the other half of the same statement: every
+`b`, `bl`, `b.<cond>`, `cbz`, `cbnz`, `tbz` and `tbnz` target in both images
+lands on a rendered instruction, so nothing in the executable section treats one
+of these words as code.
 
 ## 7. What each step actually demonstrates
 
