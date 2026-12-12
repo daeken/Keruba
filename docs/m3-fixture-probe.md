@@ -603,20 +603,25 @@ the image is not run.
   an 8-byte field and leave the nine-offset list unchanged, a `ldr w9` at the
   same offset reads the low half, which is the whole value of every field here,
   and the contract pins the `ldr` itself rather than any eight-byte load, so a
-  `ldur` at a slot offset is refused though it reads the same eight bytes - no
-  `mrs`, no pair load, and no store outside its own stack frame in any of the
-  seven store forms, bounded by each form's own width - a `strb` at `0xff` ends
-  exactly at `0x100` and is accepted, a `strh` there is refused, and a
-  `w`-register `str` at `0xfc` is refused because the bound uses the x-register
-  width, so the mistake that width could make is to refuse, never to accept; the
-  leaf's exact sequence with each refusal branch outside the leaf and targeting
-  its own stub; the boot order of §6 with exactly one call of each and no other
-  caller of the leaf, the copy or the enable sequence; the boot SCTLR handover
-  by def-use, the
-  value stored at `0x4008_d000` written by the nearest preceding
+  `ldur` at a slot offset is refused though it reads the same eight bytes; the
+  same width rule holds at a gate address, where a `ldrh` or `ldur` beside the
+  counted nine would sit inside the gate range with no offset for the list to
+  disagree with, so the range itself accepts only `ldr` - no `mrs`, no pair
+  load, and no store outside its own stack frame in any of the seven store
+  forms, bounded by each form's own width - a `strb` at `0xff` ends exactly at
+  `0x100` and is accepted, a `strh` there is refused, and a `w`-register `str`
+  at `0xfc` is refused because the bound uses the x-register width, so the
+  mistake that width could make is to refuse, never to accept; the leaf's exact
+  sequence with each refusal branch outside the leaf and targeting its own stub;
+  the boot order of §6 with exactly one call of each and no other caller of the
+  leaf, the copy or the enable sequence; the boot SCTLR handover by def-use,
+  the value stored at `0x4008_d000` written by the nearest preceding
   instruction that writes that register, which must be the `mrs SCTLR_EL1`, so
-  a stored constant is refused; and the copy loop loading from both page
-  symbols, writing both frames and setting up exactly two one-page copies.
+  a stored constant is refused, and a store whose source is not an x-register,
+  so `str w8` after that `mrs` is refused as well - `0xc50838` fits in 32 bits,
+  so the truncated store would print the same banner value; and the copy loop
+  loading from both page symbols, writing both frames and setting up exactly
+  two one-page copies.
   Underlying all of these, every `ldr`/`ldp`/`ldur`/`str`/`stp`/`stur` (each
   width form) in those blocks and in the enable sequence must carry a single
   `[base]` or `[base, #imm]` operand: the address checks read that operand and
@@ -682,14 +687,21 @@ the captured frame at slot offset zero (refused as a write outside the
 handler's frame) and a `ldrb` from it at the same offset (refused as a load that
 is not the 8-byte `ldr`); the nine frame loads, the nine gate-word loads and the
 boot SCTLR load each narrowed in turn to a `w` destination (each refused as not
-an x-register, which is the only error in its block), a post-index `str` through
-`sp`, a literal-pool `ldr` and a `ldr` with a decimal `#08` operand (each refused
-as an addressing mode the check does not model), moves `M3FP_BOOT_SCTLR` off its
-pinned address (refused), and replaces the boot-SCTLR `mrs` handover with a
-`movz`/`movk` of the same `0xc50838` (refused), with the unplanted synthetic
-blocks as the controls. So the `sctlr` pin, the handover behind it, the
-addressing-mode rule, the store-width bound, the three load-width rules and the
-two image gates are falsifiable without a virtual machine.
+an x-register, which is the only error in its block); a `ldrh` planted beside
+those nine gate loads, which no offset list can see because it is a tenth access
+at a counted address (refused as a gate word read with something other than the
+8-byte `ldr`, again the only error in its block); the boot-SCTLR handover put
+through `check_boot` rather than the rule alone with `str w8` in place of
+`str x8` (refused as not an x-register, exactly one error, so the narrow store
+did not starve the ordered-boot-path rule into a second one); a post-index `str`
+through `sp`, a literal-pool `ldr` and a `ldr` with a decimal `#08` operand
+(each refused as an addressing mode the check does not model), moves
+`M3FP_BOOT_SCTLR` off its pinned address (refused), and replaces the boot-SCTLR
+`mrs` handover with a `movz`/`movk` of the same `0xc50838` (refused), with the
+unplanted synthetic blocks as the controls. So the `sctlr` pin, the handover
+behind it, the addressing-mode rule, the store-width bound, the three
+load-width rules - each on the access form as well as on the register width -
+and the two image gates are falsifiable without a virtual machine.
 
 The guest must power itself off within the settle window (`--settle`, default
 10 s); an exit before the terminal line is a failure.

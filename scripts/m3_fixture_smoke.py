@@ -571,8 +571,8 @@ def memory_operand(instruction):
     return bracket(operands[at:]) if at >= 0 else None
 
 
-def destination_register(instruction):
-    """The destination field of a load, as the disassembler renders it."""
+def first_register(instruction):
+    """The first operand of a load or store: a destination or a source."""
     return operand_text(instruction).split(",")[0].strip()
 
 
@@ -1028,11 +1028,11 @@ def check_stop(blocks, errors):
         errors.append(f"{STOP} reads gate words {[hex(x) for x in gate_reads]!r}, "
                       f"expected {[hex(8 * i) for i in range(GATE_WORDS)]!r}")
     for index, offset in gate:
-        destination = destination_register(block[index])
+        destination = first_register(block[index])
         if not X_REGISTER_RE.match(destination):
             errors.append(f"{STOP} reads gate word {offset:#x} into {destination}, "
                           "which is not an x-register: a gate word is 8 bytes")
-    sctlr = [(mnemonic, offset, destination_register(block[index]))
+    sctlr = [(mnemonic, offset, first_register(block[index]))
              for index, mnemonic, _base, offset, address in touched
              if address is not None and SCTLR_ADDR <= address < SCTLR_ADDR + 8]
     sctlr_shape = [(mnemonic, offset) for mnemonic, offset, _d in sctlr]
@@ -1062,7 +1062,7 @@ def check_stop(blocks, errors):
             # `loaded` list above unchanged and would pass an offset test alone.
             # A store through `x0` is refused below by the `outside` rule.
             if mnemonic not in STORE_WIDTHS:
-                destination = destination_register(block[index])
+                destination = first_register(block[index])
                 if mnemonic != "ldr":
                     errors.append(f"{STOP} reads the captured frame with "
                                   f"{mnemonic!r}, expected the 8-byte ldr")
@@ -1078,6 +1078,13 @@ def check_stop(blocks, errors):
                           f"register: {base} + {offset:#x}")
             continue
         if GATE_ADDR <= address < GATE_ADDR + GATE_BYTES:
+            # The gate rule above counts `ldr`s at gate words; without this, a
+            # `ldrh` or `ldur` at a gate word would sit at the same address and
+            # be accepted by this range check alone. Stores here are refused
+            # below by `outside`.
+            if mnemonic != "ldr" and mnemonic not in STORE_WIDTHS:
+                errors.append(f"{STOP} reads a gate word with {mnemonic!r}, "
+                              "expected the 8-byte ldr")
             continue
         if address == SCTLR_ADDR:
             continue
@@ -1184,6 +1191,12 @@ def check_boot_sctlr(main, store_index, errors):
     if not REGISTER_RE.match(source):
         errors.append(f"{MAIN} stores {source!r} to the boot SCTLR word, "
                       "expected a register")
+        return
+    # The stored value is eight bytes: `str w8` after `mrs x8, SCTLR_EL1` stores
+    # the low half, and 0xc50838 fits in 32 bits, so the banner would not change.
+    if not X_REGISTER_RE.match(source):
+        errors.append(f"{MAIN} stores the boot SCTLR word from {source}, "
+                      "which is not an x-register: the value is 8 bytes")
         return
     names = register_aliases(source)
     for index in range(store_index - 1, -1, -1):
@@ -1671,6 +1684,15 @@ def selftest():
     check_stop({STOP: synthetic_stop(narrow="gate")}, errors)
     check("a 32-bit load from a gate word", errors, False,
           "not an x-register")
+    # The gate range accepts only the counted `ldr`s: another width added beside
+    # them sits at the same address and no other rule sees it.
+    errors = []
+    check_stop({STOP: synthetic_stop(("ldrh", "w9, [x17, #0x0]"))}, errors)
+    check("a halfword load from a gate word", errors, False,
+          "reads a gate word with 'ldrh'")
+    if len(errors) != 1:
+        failures.append(f"a halfword load from a gate word: expected exactly "
+                        f"one problem, got {errors!r}")
     errors = []
     check_stop({STOP: synthetic_stop(narrow="sctlr")}, errors)
     check("a 32-bit load of the boot SCTLR word", errors, False,
@@ -1716,6 +1738,28 @@ def selftest():
     check_boot_sctlr(constant, 3, errors)
     check("a boot SCTLR store from a constant", errors, False,
           "must be the one")
+    # Through `check_boot`, not the rule alone: a narrow store must produce one
+    # width error and not a cascade from the ordered-boot-path rule, which needs
+    # the store to be found and the three calls in order. Operand text is written
+    # the way the disassembler prints it, without digit separators and with the
+    # symbol in angle brackets, because `target_of` and the `adrp` reader parse
+    # that form and nothing else.
+    narrow_boot = [(0x4008_1000, "mrs", "x8, SCTLR_EL1"),
+                   (0x4008_1004, "tbnz", "w8, #0x0, 0x40082000 <m3f_copy_pages>"),
+                   (0x4008_1008, "adrp", "x9, 0x4008d000 <__bss_start>"),
+                   (0x4008_100c, "str", "w8, [x9]"),
+                   (0x4008_1010, "bl", "0x40082000 <m3f_copy_pages>"),
+                   (0x4008_1014, "bl", "0x40083000 <m3f_enable_mmu>"),
+                   (0x4008_1018, "bl", "0x40084000 <m3f_entry_self_check>")]
+    errors = []
+    check_boot({MAIN: narrow_boot,
+                COPY_PAGES: [(0x4008_2000, "ret", "")],
+                ENABLE_MMU: [(0x4008_3000, "ret", "")],
+                LEAF: [(0x4008_4000, "eret", "")]}, errors)
+    check("a 32-bit boot SCTLR store", errors, False, "not an x-register")
+    if len(errors) != 1:
+        failures.append(f"a 32-bit boot SCTLR store: expected exactly one "
+                        f"problem, got {errors!r}")
 
     for failure in failures:
         print(f"m3-fixture-smoke: selftest: {failure}", file=sys.stderr)
