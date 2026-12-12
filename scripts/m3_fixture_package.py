@@ -665,6 +665,13 @@ class Service:
         self.first_esr = (EC_SVC64 << 26) | ESR_IL | ((word >> 5) & 0xFFFF)
 
     def vector(self, entry_sp=ENTRY_SP, installed_spsr=ENTRY_SPSR):
+        # Word 7 is the second trap's `ESR_EL1`, and it reuses the first site's
+        # immediate (`word_at(page, self.first)`): the second `svc`'s own word
+        # at `self.second` is never read. The service mutants move `movz` and
+        # `adr` words, never an `svc` word, so both sites carry the same
+        # immediate in every service build; a page whose sites differed would
+        # make this word wrong, and the one mutant that moves a `svc` immediate
+        # (`svc-imm`) is a stop scenario.
         gprs = self.gprs
         return (
             self.first_esr,

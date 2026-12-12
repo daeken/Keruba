@@ -12,7 +12,9 @@ inventory records as `M3-SYSCALL-SERVICE`.
 The fixture is the same exact 400-byte file the Linux oracle booted
 (`docs/linux-compatibility.md`, `memory/linux-oracle-boot.md`), committed
 byte-identically and admitted against its pinned digest by
-`scripts/m3_fixture_package.py`. The pinned machine, the two generated pages,
+`scripts/m3_fixture_package.py`. It is the same file, not the same
+observation: the bytes the Linux boot collected are not used here, and no
+comparison with them is made. The pinned machine, the two generated pages,
 the fixed EL1 page tables, the transition leaf and the capture body are the
 stop slice's, and [the fixture probe contract](m3-fixture-probe.md) describes
 them; this document covers what a service build adds and re-states the
@@ -87,7 +89,9 @@ The service build does **not** claim, and must not be read as claiming:
   provisioned sink;
 - ownership of user memory or the validity of the user pointer beyond the walk
   of §6: the admission rule asks whether the live table maps every 4 KiB page of
-  the range at EL0, not whether the caller owns it;
+  the range at EL0, not whether the caller owns it. This rule is weaker than
+  ownership and must be re-derived, not inherited, by any slice that introduces
+  owned user memory;
 - the interrupt story: the image arms no interrupt controller, and the claim
   that DAIF stays masked rests on the pinned exception entry and on the blocks
   the runner inspects (§9);
@@ -95,7 +99,13 @@ The service build does **not** claim, and must not be read as claiming:
   other than the pinned one - in particular the EL1 read of EL0 memory in §6 is
   permitted on this model and §9 says exactly what is not established;
 - that any unadmitted exception is contained: every other vector slot is a
-  terminal stop, which the runner sees as a non-expected line, and nothing more.
+  terminal stop, which the runner sees as a non-expected line, and nothing more;
+- the oracle pair and every case of the compatibility matrix: the eleven bytes
+  this image serves are the fixture's own constant; the Linux-side observation
+  (`memory/linux-oracle-boot.md`) is not read, not copied and not compared here,
+  and no case is paired, so nothing in this slice is evidence for or against
+  `ac-3` or any matrix row. What the two sides share is the fixture and the
+  payload constant - a shared input, not a measured agreement.
 
 ## 3. Pinned profile
 
@@ -140,6 +150,10 @@ not the shape they are. The fourteen words are:
 | 11 | `x1` at the second trap: the buffer (`0x4000_b0`) |
 | 12 | `x2` at the second trap: the count (`0xb`) |
 | 13 | `x8` at the second trap: the exit number (`0x5d`) |
+
+Word 7 reuses the first site's immediate rather than reading the second
+site's word: the second `svc`'s immediate is never checked, and every service
+mutant moves a `movz` or `adr` word rather than an `svc` word.
 
 The second `SPSR_EL1` is not scripted: word 9 is the installed word plus the
 `NZCV` a `cmp x0, #count` produces when `x0` equals the count, and the
@@ -214,6 +228,19 @@ the regime and nothing writes either afterwards.
 byte reads and writes, from the admitted user address into `M3FP_SINK.data`.
 The load of the user page is an ordinary EL1 data access through the TTBR0
 mapping; §9 states what that rests on and what it does not.
+
+**A refused or faulting write returns nothing to the fixture.** The three
+refusals are terminal: the fixture never resumes, no served line is printed
+and no status reaches any caller. A fault inside the copy is not a refusal at
+all: it takes the current-EL synchronous slot (`+0x200`) and stops as an
+unexpected exception. The review's mutant of this image, whose copy read
+`0x401000`, stopped as:
+
+    ¡AY KERUBA! kernel panic: M3 fixture probe: unexpected exception kind=4 esr=0x96000007 elr=0x40083680 spsr=0x200003c5
+
+with no served line and no return to EL0. The admission rule exists to make
+that path unreachable from the fixture's arguments; it does not make it
+unreachable in code.
 
 **Record and return.** The handler writes the captured count and buffer into
 the sink's two words, writes the count into the captured frame's `x0` slot, and
@@ -341,11 +368,10 @@ only.
 
 The served line is also the evidence that the fixture's own control flow
 depended on the value this slice returned: the fixture compares `x0` with
-`0xb` and
-branches to its alternate exit when they differ, so a write that returned
-anything but eleven would have ended at the third `svc` (next PC `0x4000_ac`)
-with exit code `0x28`, which the second gate refuses and the log refuses by
-next PC.
+`0xb` and branches to its alternate exit when they differ, so a write that
+returned anything but eleven would have ended at the third `svc`, whose next
+PC `0x4000_ac` a served build's log forbids and whose captured context the
+second gate does not accept - that run could not print the served line.
 
 ## 9. Honest limits
 
@@ -362,20 +388,40 @@ next PC.
    rule counts immediate comparisons and matches the immediate; a build that
    compared a different register with `0x40` would pass it. Nothing else here
    would see that, so the assurance is review, not a check.
-3. **Comparison widths are not checked.** `cmp w8, #0x40` would pass every
+3. **The gate's comparison chain is reviewed, not pinned.** The checks pin what
+   is loaded - nine 8-byte `ldr`s into x-registers at the gate's nine word
+   addresses - and the single immediate comparison ending `, #0x40`, but
+   nothing reads what a comparison computes: not its operands, not its width,
+   not how the conditions are joined. Two mutants of this image measure it.
+   Masking the first trap's `ELR` comparison to twelve bits,
+   `(elr & 0xfff) == (first_elr & 0xfff)`, passes every static rule and prints
+   the exact served line, so an `ELR` with the same low twelve bits - the same
+   offset in any 4 KiB page - would be accepted as the first `svc`. Deleting
+   that conjunct instead is refused, because the gate load is `read_volatile`
+   and survives as `ldr xzr` (`reads memory with ldr into xzr, expected the
+   8-byte ldr into an x-register`). The counterweight is partial: each gate's
+   nine expected values are distinct, so a gate comparing the wrong pair
+   refuses the legitimate run and fails the exact served line, but no scenario
+   isolates a single conjunct and a loosened one is invisible. The second
+   gate's nine conjuncts are the same shape. The assurance is review of
+   `m3f_lower_a64_stop`.
+4. **Comparison widths are not checked.** `cmp w8, #0x40` would pass every
    rule in this slice, and the same class of narrowing the stop contract §8
    bounds applies here: every captured value and every literal on this path is
    at most `0xffff_ffff` (the largest is the `ESR_EL1` word, `0x5600_0000`), so
    a `w` comparison changes no value the log can see. A captured GPR above
-   `2^32` would expose it; none occurs here, and none is checked.
-4. **The copy's store resolution is partial.** The unrolled four-byte step's
+   `2^32` would expose it; none occurs here, and none is checked. A mask is not
+   a width and is equally unchecked: `(elr & 0xfff)` keeps a 64-bit comparison
+   but changes the value the log would see - that is the shape limit 3
+   measures.
+5. **The copy's store resolution is partial.** The unrolled four-byte step's
    stores resolve to the sink's data bytes and are checked; the byte loop's own
    store has a runtime base and resolves to nothing. A misplaced store whose
    base is a runtime register is not visible to the static check. The
    counterweight is the positive run: the served line prints the record's bytes
    and the exact line compares them with the payload, and the boot self-check
    zeroes and reads the whole record back first.
-5. **The EL1 read of EL0 memory is permitted on this model, and nothing here
+6. **The EL1 read of EL0 memory is permitted on this model, and nothing here
    establishes the general case.** The code sets no `PAN`/`UAO` policy and does
    not read `ID_AA64MMFR1_EL1`. The recorded pre-MMU word (`0xc50838`, pinned by
    the stop slice's runner) has bit 23 set, which on an implementation with
@@ -385,33 +431,41 @@ next PC.
    why. On a core where `PAN` is implemented and armed differently the first
    load would take a permission fault instead of copying. That is a machine
    dependence, not a claim about other models.
-6. **The admission walk models the table shape, not the whole permission
+7. **The admission walk models the table shape, not the whole permission
    model.** It checks table and page kinds and `AP[1]`; it does not check `AF`,
    the memory attributes, `AP[2]`, `UXN` or `PXN`. A user-accessible device page,
    or a leaf whose access flag is clear, would be admitted by this check and
    could fault in hardware. The pinned tables set all of these for the two user
    pages literally, which is why the walk is written as "the walk reaches an EL0
    page" rather than as a permission model.
-7. **DAIF writes are pinned only where the blocks are.** The handler, the
+8. **DAIF writes are pinned only where the blocks are.** The handler, the
    capture body and the vector slots are checked for no `msr` of DAIF and no
    unmasking, and the return leaf is pinned instruction for instruction, but
    the four functions of limit 1 are not enumerated, so a DAIF write inside them
    would not be refused by any check.
-8. **The exit is observed, not implemented.** No exit status is returned to
-   anything, no process state, file descriptor or `errno` exists, and `x8`'s
-   `0x5d` is only compared as a captured word. The fixture's third `svc` is
-   unreachable because the second is terminal, and the log refuses a third
-   site's next PC rather than a state machine forbidding it.
-9. **One entry, one return.** The return happens once because the leaf never
-   returns to the handler and nothing loops; a second entry would have to come
-   from a second trap, which would produce a second banner or a forbidden next
-   PC in the log. There is no re-entry guard and no admission state.
-10. **The second trap overwrites the first trap's frame.** The capture body
+9. **The return leaf's block is pinned only through its fifty-five
+   instructions and the three two-instruction refusal stubs that follow
+   them.** The check compares a prefix of the block and never the block's
+   length, so a `ret`, `br x30` or `nop` appended after the last stub passes:
+   on the built block - sixty-one instructions, no error - a `ret` and a `nop`
+   appended gave no error either. What is appended is dead code, since the
+   leaf ends at `eret` and the stubs branch to the terminal, so the cost is
+   that a tail can be added unverified.
+10. **The exit is observed, not implemented.** No exit status is returned to
+    anything, no process state, file descriptor or `errno` exists, and `x8`'s
+    `0x5d` is only compared as a captured word. The fixture's third `svc` is
+    unreachable because the second is terminal, and the log refuses a third
+    site's next PC rather than a state machine forbidding it.
+11. **One entry, one return.** The return happens once because the leaf never
+    returns to the handler and nothing loops; a second entry would have to come
+    from a second trap, which would produce a second banner or a forbidden next
+    PC in the log. There is no re-entry guard and no admission state.
+12. **The second trap overwrites the first trap's frame.** The capture body
     allocates its frame at the same place each time, so the served line's
     evidence is the second trap's captured values plus the record; the first
     trap's frame is gone by then. That is why the record is copied out before
     the return, and why the served line prints `len` beside `count`.
-11. **Nothing here is an admission, lease or capability.** The pages are probe
+13. **Nothing here is an admission, lease or capability.** The pages are probe
     statics, the sink is a probe static, the copy is not a scoped copy, and the
     return is not a checked entry authority. No proof covers any part of this.
 
@@ -444,7 +498,7 @@ recorded, because nothing here is proved.
   `TCR_EL1`, `MAIR_EL1`.
 - PSCI specification: `SYSTEM_OFF` over the HVC conduit.
 - [M3 fixture probe](m3-fixture-probe.md) for the shared material, the stop
-  slice's contract and the class bound §9.3 reuses.
+  slice's contract and the class bound §9.4 reuses.
 - [M3 EL0 probe](m3-el0-probe.md) for the fixed-regime probe both slices are
   modelled on.
 - [Linux compatibility plan](linux-compatibility.md) for where the fixture and

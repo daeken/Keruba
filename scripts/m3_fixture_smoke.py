@@ -363,6 +363,10 @@ class Scenario:
         self.features = ("image",) if name == "fixture" else ("image", name)
         self.sp = installed_sp
         self.spsr = installed_spsr
+        # `accepted` selects the stop build's line shape, accepted or refused.
+        # It is inert for a service build: `expected_terminal` returns on the
+        # `scenario.service` branch before reading it, and `SERVICE_REASONS` is
+        # where a service scenario's served-or-refused outcome lives.
         self.accepted = accepted
 
     def target_dir(self):
@@ -398,7 +402,7 @@ SCENARIOS = (
     Scenario("service-guard", FROZEN_SP, FROZEN_SPSR, False),
     Scenario("service-bigcount", FROZEN_SP, FROZEN_SPSR, False),
     Scenario("service-zero", FROZEN_SP, FROZEN_SPSR, False),
-    Scenario("service-exitcode", FROZEN_SP, FROZEN_SPSR, False),
+    Scenario("service-exitcode", FROZEN_SP, FROZEN_SPSR, True),
 )
 
 # The refusal each service scenario must produce; `None` is the served line.
