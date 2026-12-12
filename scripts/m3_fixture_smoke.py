@@ -15,7 +15,7 @@ frozen fixture and must produce the accepted stop line; six scenarios are the
 discriminators the design names (a different `svc` immediate, an `svc` one word
 early, two single-register mutants, a different entry `SP_EL0`, a different
 entry `SPSR_EL1`) and must each be refused with exactly the captured vector
-that differs in exactly the declared fields.
+the runner derives for that scenario's own page, `SP_EL0` and `SPSR_EL1`.
 
 It does not prove anything about scheduling, user-memory ownership, the real
 C1/C4-C7 materialisation path, Linux ABI compatibility, silicon or
@@ -33,6 +33,10 @@ handler must read its nine scalars only from the captured frame and its nine
 expected operands only from the gate symbol; the image must hold exactly one
 `eret` and exactly one `hvc`; the boot function must write the saved `SCTLR_EL1`
 symbol once, before the copy, and take the sole EL0 edge through the leaf.
+`--selftest` runs the negative set for the runtime analysis on the host, with no
+build and no emulator: a synthetic log that is right in every field must pass,
+and each of a tampered field, a different `sctlr` value, a missing `sctlr`
+field, an extra field and an extra line must be refused.
 
 Toolchain
 ---------
@@ -48,7 +52,8 @@ Exit codes
      build failure)
   2  a scenario timed out waiting for its lines
   3  the environment is unusable (no QEMU, other QEMU version, pinned machine
-     unavailable, compiler wrapper, or the committed fixture is missing)
+     unavailable, an unidentifiable or unrunnable compiler, an LLVM tool that
+     cannot run, or the committed fixture is missing)
   4  this script was called wrongly
 """
 
@@ -194,15 +199,33 @@ EXCLUSIVE_RE = re.compile(
     r"|ldxr|ldxp|ldaxr|ldaxp|stxr|stxp|stlxr|stlxp|ld64b|st64b)")
 INSN_RE = re.compile(r"^([0-9a-f]+):\s+[0-9a-f]{8}\s+(\S+)(.*)$")
 LABEL_RE = re.compile(r"^([0-9a-f]+) <(\S+)>:")
+# `llvm-nm -S` columns: address, size, one-letter kind, then the name (a
+# demangled name may contain spaces, so the name is the rest of the line).
+SYMBOL_RE = re.compile(r"^([0-9a-f]+)\s+([0-9a-f]+)\s+(\S)\s+(.*\S)\s*$")
 TARGET_RE = re.compile(r"^(?:0x)?([0-9a-f]+)(?:\s|<)")
 BRACKET_RE = re.compile(r"^\[\s*(x\d+|sp)(?:\s*,\s*#(0x[0-9a-f]+|-?\d+))?\s*\]$")
+REGISTER_RE = re.compile(r"^(?:x\d+|w\d+|sp|wsp)$")
+# Mnemonics that write their first operand in the forms this image uses, used
+# by the boot-SCTLR def-use rule. A writing form outside this list is not
+# modelled, the same text-shaped limit as the rest of the disassembly checks.
+DEST_MNEMONICS = frozenset((
+    "mov", "movk", "movn", "mrs", "adr", "add", "adds", "sub", "subs",
+    "and", "ands", "orr", "eor", "eors", "bic", "bics", "lsl", "lsr",
+    "asr", "ror", "ubfx", "sbfx", "ubfiz", "sbfiz", "bfi", "bfxil",
+    "csel", "csinc", "csinv", "csneg", "cset", "csetm", "ldr", "ldrb",
+    "ldrh", "ldrsb", "ldrsh", "ldrsw", "ldur", "ldurb", "ldurh",
+    "ldursb", "ldursh", "ldursw", "ldp",
+))
 NAME_TOKENS = ("syscall", "dispatch", "pipe", "filedescriptor",
                "file_descriptor", "descriptor", "exitstatus", "exit_status",
                "errno")
+# The symbols the reviewed panic path may reach: `core`'s formatter machinery
+# and its trait implementations, the unwind entry, the report routine, and this
+# crate's own terminal handlers. Nothing else is on that path.
 ALLOWED_CALLEE_PREFIXES = (
     "core::", "<core::", "<u64 as ", "<usize as ", "<u32 as ", "<i32 as ",
     "<&str as ", "<&bool as ", "<bool as ",
-    "__rustc::rust_begin_unwind", REPORT, "arch_aarch64::cpu::",
+    "__rustc::rust_begin_unwind", REPORT,
     REFUSED, UNEXPECTED, STOP,
 )
 
@@ -247,6 +270,12 @@ class Scenario:
 
 FROZEN_SP = package.ENTRY_SP
 FROZEN_SPSR = package.ENTRY_SPSR
+
+# The refusal line reports the emulator's pre-MMU boot `SCTLR_EL1`, read back
+# through `M3FP_BOOT_SCTLR` rather than claimed. Its value is pinned to this
+# profile (QEMU 11.1.4, `cortex-a72`) in the same way `spsr=0x3c0` is: a model
+# whose reset state differs must refuse the line, not pass it silently.
+BOOT_SCTLR_TEXT = "0xc50838"
 SCENARIOS = (
     Scenario("fixture", FROZEN_SP, FROZEN_SPSR, True),
     Scenario("svc-imm", FROZEN_SP, FROZEN_SPSR, False),
@@ -261,6 +290,26 @@ SCENARIOS = (
 def env_problem(message):
     print(f"m3-fixture-smoke: environment problem: {message}", file=sys.stderr)
     return EXIT_ENV
+
+
+def toolchain_problem():
+    """Why this run's compiler cannot be identified or run, or None.
+
+    A set compiler wrapper, a compiler that cannot be executed and a compiler
+    that prints no version line are all environment problems: nothing has been
+    built or booted yet, so reporting them as a failed scenario would name the
+    wrong thing.
+    """
+    problem = rust_tools.wrapper_problem()
+    if problem is not None:
+        return problem
+    exe, source = rust_tools.rustc_program()
+    stdout, problem = rust_tools.tool_stdout(exe, ["--version"])
+    if problem is not None:
+        return f"the compiler {source} cannot be run: {problem}"
+    if rust_tools.version_line(stdout, "rustc") is None:
+        return f"the compiler {source} printed no `rustc <version>` line"
+    return None
 
 
 # --- Expected evidence -----------------------------------------------------
@@ -308,11 +357,11 @@ def vector_text(fields, names):
 
 
 def expected_terminal(scenario):
-    """The exact banner line this scenario must print, or its prefix."""
+    """The exact banner line this scenario must print."""
     prefix = EXPECTED_PREFIX if scenario.accepted else REFUSED_PREFIX
     text = PANIC_PREFIX + prefix + vector_text(vector_fields(captured(scenario)),
                                                GATE_ORDER)
-    return text if scenario.accepted else text + " sctlr="
+    return text if scenario.accepted else text + " sctlr=" + BOOT_SCTLR_TEXT
 
 
 # --- ELF reading -----------------------------------------------------------
@@ -369,33 +418,49 @@ def symbols(path):
     """Defined symbols as [(name, address, size, kind)] with duplicates named.
 
     `llvm-nm -S` is the tool `scripts/rust_tools.py` selects beside the compiler
-    cargo would run; a lookup that cannot answer raises `ToolProblem`.
+    cargo would run, and names stay mangled here because this is the identity
+    the address and duplicate checks need: two distinct crate instances can
+    demangle to the same text, so a demangled name is not unique. The name guard
+    reads demangled names separately (`demangled_names`). The line is parsed by
+    nm's columns so a name may contain spaces. A lookup that cannot answer raises
+    `ToolProblem`.
     """
     output = rust_tools.llvm_tool_output("llvm-nm", ["-S", "--defined-only", path])
     found = []
     seen = set()
     duplicates = set()
     for line in output.splitlines():
-        fields = line.split()
-        if len(fields) == 3:
-            address, kind, name = fields
-            size = 0
-        elif len(fields) == 4:
-            address, size, kind, name = fields
-        else:
+        match = SYMBOL_RE.match(line)
+        if not match:
             continue
+        address, size, kind, name = match.groups()
         if kind.lower() not in ("t", "d", "b", "r", "w", "v", "n", "o"):
             continue
-        try:
-            address = int(address, 16)
-            size = int(size, 16)
-        except ValueError:
-            continue
+        address = int(address, 16)
+        size = int(size, 16)
         if name in seen:
             duplicates.add(name)
         seen.add(name)
         found.append((name, address, size, kind))
     return found, duplicates
+
+
+def demangled_names(path):
+    """Defined symbol names as the demangler renders them.
+
+    The same `llvm-nm -S` output with `-C`, used only by the name guard: nm
+    prints mangled names by default, so the `::` guard would skip every Rust
+    symbol. A demangled name can contain spaces, which is why the line is parsed
+    by nm's columns rather than split.
+    """
+    output = rust_tools.llvm_tool_output("llvm-nm",
+                                         ["-S", "-C", "--defined-only", path])
+    names = []
+    for line in output.splitlines():
+        match = SYMBOL_RE.match(line)
+        if match:
+            names.append(match.group(4))
+    return names
 
 
 def disassemble(path):
@@ -456,6 +521,40 @@ def memory_operand(instruction):
     operands = operand_text(instruction)
     at = operands.find("[")
     return bracket(operands[at:]) if at >= 0 else None
+
+
+def register_aliases(register):
+    """A general register and its other-width view.
+
+    A write to `w8` writes the low half of `x8`, so the def-use rule treats the
+    two names as the same register; `sp` and `wsp` are paired the same way.
+    """
+    if register.startswith("x"):
+        return {register, "w" + register[1:]}
+    if register.startswith("w") and register != "wsp":
+        return {register, "x" + register[1:]}
+    if register == "sp":
+        return {"sp", "wsp"}
+    if register == "wsp":
+        return {"wsp", "sp"}
+    return {register}
+
+
+def written_registers(instruction):
+    """The registers this instruction writes, for the forms this image uses."""
+    written = set()
+    mnemonic = mnemonic_of(instruction)
+    operands = operand_text(instruction)
+    if mnemonic in DEST_MNEMONICS:
+        first = operands.split(",")[0].strip()
+        if REGISTER_RE.match(first):
+            written.add(first)
+    if mnemonic in ("ldr", "ldp", "str", "stp", "ldur") and "]" in operands:
+        tail = operands.split("]", 1)[1].strip()
+        pair = memory_operand(instruction)
+        if tail.startswith(",") and pair is not None:
+            written.add(pair[0])
+    return written
 
 
 def store_and_load_addresses(block):
@@ -563,7 +662,10 @@ def check_symbols(found, duplicates, errors):
     want("M3FP_GATE", GATE_ADDR, GATE_BYTES, ("r",))
     want("M3FP_CODE_PAGE", CODE_ADDR, PAGE, ("r",))
     want("M3FP_STACK_PAGE", STACK_ADDR, PAGE, ("r",))
-    want("M3FP_BOOT_SCTLR", None, 8, ("b",))
+    # The stop handler reads this word at a fixed address it resolves from the
+    # symbol, so the address is part of the contract: pinned here rather than
+    # left for `check_stop` to discover as an unresolvable load.
+    want("M3FP_BOOT_SCTLR", SCTLR_ADDR, 8, ("b",))
     frames = []
     for name in ("M3FP_CODE_FRAME", "M3FP_STACK_FRAME"):
         entry = table.get(name)
@@ -807,7 +909,7 @@ def check_mmu(blocks, errors):
         if not operands[index].startswith(register + ","):
             errors.append(f"{ENABLE_MMU} installs {operands[index]!r}, expected "
                           f"{register}")
-    masks = ("x4, #0x1a", "x4, #0x600, lsl #16", "x3, x3, x4",
+    masks = ("x4, #0x1a", "x4, #0x700, lsl #16", "x3, x3, x4",
              "x5, #0x1005", "x5, #0x8, lsl #16", "x3, x3, x5",
              "SCTLR_EL1, x3")
     for index, want in enumerate(masks, start=13):
@@ -853,6 +955,16 @@ def check_stop(blocks, errors):
                       "expected one load")
     for _index, mnemonic, base, offset, address in touched:
         if base == "sp":
+            # The handler's own 0x100-byte frame, used to marshal panic
+            # arguments: stores and pair stores only. A load through `sp` would
+            # read live stack rather than the captured frame, which is what the
+            # contract says the nine frame slots are for, so it is refused.
+            if mnemonic not in ("stp", "str"):
+                errors.append(f"{STOP} loads memory through sp: "
+                              f"{mnemonic} [sp, {offset:#x}]")
+            elif offset + (16 if mnemonic == "stp" else 8) > 0x100:
+                errors.append(f"{STOP} writes outside its own stack frame: "
+                              f"[sp, {offset:#x}]")
             continue
         if base == "x0":
             if offset not in FRAME_SLOTS.values():
@@ -944,13 +1056,46 @@ def check_plain(blocks, image, errors):
         errors.append(f"the image holds {text.count(' hvc')} hvc instructions, "
                       "expected exactly one")
     if text.count(" svc") != 0:
-        errors.append(f"the image holds {text.count(' svc')} svc instructions, "
-                      "expected none")
+        errors.append(f"the linked text holds {text.count(' svc')} svc "
+                      "instructions, expected none")
 
 
 def blocks_text(blocks):
     return "\n".join(" " + instruction[1] for block in blocks.values()
                      for instruction in block)
+
+
+def check_boot_sctlr(main, store_index, errors):
+    """The word stored at `SCTLR_ADDR` is the one the `mrs` read.
+
+    A pinned constant would satisfy a check that only looked at the store, so
+    the rule is def-use: scanning back from the store in the same block, the
+    nearest instruction that writes the stored register must be `mrs <that
+    register>, SCTLR_EL1`. That coupling is what makes the banner's `sctlr=` a
+    readback of the boot value rather than a literal.
+    """
+    instruction = main[store_index]
+    source = operand_text(instruction).split(",")[0].strip()
+    if not REGISTER_RE.match(source):
+        errors.append(f"{MAIN} stores {source!r} to the boot SCTLR word, "
+                      "expected a register")
+        return
+    names = register_aliases(source)
+    for index in range(store_index - 1, -1, -1):
+        if not (written_registers(main[index]) & names):
+            continue
+        writer = main[index]
+        operands = [part.strip() for part in operand_text(writer).split(",")]
+        if writer[1] == "mrs" and operands[-1] == "SCTLR_EL1":
+            return
+        errors.append(
+            f"{MAIN} stores the boot SCTLR word from {source}, which the "
+            f"{writer[1]} at {writer[0]:#x} writes: the stored value must be "
+            "the one `mrs ..., SCTLR_EL1` read")
+        return
+    errors.append(f"{MAIN} stores the boot SCTLR word from {source}, which no "
+                  "instruction in the block writes: the stored value must be "
+                  "the one `mrs ..., SCTLR_EL1` read")
 
 
 def check_boot(blocks, errors):
@@ -992,6 +1137,7 @@ def check_boot(blocks, errors):
                 order.setdefault(key, index)
     if len(stores) == 1:
         order["store"] = stores[0]
+        check_boot_sctlr(main, stores[0], errors)
     wanted = ["store", "copy", "mmu", "leaf"]
     missing = [key for key in wanted if key not in order]
     if missing:
@@ -1042,6 +1188,11 @@ def check_call_graph(blocks, found, errors):
             elif not callee.startswith(ALLOWED_CALLEE_PREFIXES):
                 errors.append(f"{name} calls {callee!r}, which is not part of "
                               "the panic-and-power-off path")
+    for name in sorted(seen):
+        for instruction in within_size(blocks, name, sizes):
+            if instruction[1] == "mrs":
+                errors.append(f"the stop path reads a live system register in "
+                              f"{name}: {operand_text(instruction)!r}")
     for name in ("core::panicking::panic_fmt", "__rustc::rust_begin_unwind", REPORT):
         if name not in seen:
             errors.append(f"the stop path does not reach {name}")
@@ -1099,8 +1250,8 @@ def check_copy(blocks, found, errors):
                       "copies")
 
 
-def check_names(found, errors):
-    for name, _address, _size, _kind in found:
+def check_names(names, errors):
+    for name in names:
         lowered = name.lower()
         if "::" not in lowered:
             continue
@@ -1138,23 +1289,24 @@ def check_image(path, scenario):
     sections = check_shape(path, image, errors)
     try:
         found, duplicates = symbols(path)
+        names = demangled_names(path)
     except rust_tools.ToolProblem as problem:
-        errors.append(f"{path}: cannot read symbols with the compiler's LLVM "
-                      f"tools: {problem}")
-        return errors
+        # An LLVM tool that cannot run is an environment problem, not a failed
+        # scenario: `run_scenario` turns it into the environment exit code.
+        raise rust_tools.ToolProblem(f"{path}: cannot read symbols with the "
+                                     f"compiler's LLVM tools: {problem}")
     table = check_symbols(found, duplicates, errors)
     check_aloneness(sections, found, errors)
     check_pages(image, sections, scenario, errors)
     check_duplicates(image, sections, found, scenario, errors)
-    check_names(found, errors)
+    check_names(names, errors)
     del table
 
     try:
         _text, blocks = disassemble(path)
     except rust_tools.ToolProblem as problem:
-        errors.append(f"{path}: cannot disassemble with the compiler's LLVM "
-                      f"tools: {problem}")
-        return errors
+        raise rust_tools.ToolProblem(f"{path}: cannot disassemble with the "
+                                     f"compiler's LLVM tools: {problem}")
     check_plain(blocks, image, errors)
     check_vectors(blocks, errors)
     check_capture(blocks, errors)
@@ -1231,7 +1383,6 @@ def machine_available(qemu):
 # --- Runtime analysis ------------------------------------------------------
 
 
-FIELD_RE = re.compile(r"([a-z0-9_]+)=(0x[0-9a-f]+)")
 LOCATION_RE = re.compile(r"^  at \S+:\d+:\d+$")
 
 
@@ -1250,29 +1401,13 @@ def analyse(lines, scenario):
         errors.append("the log holds no terminal line")
         return errors
     terminal = rest[0]
+    # One comparison for both kinds: the accepted build's line and the refused
+    # build's line (which ends in the pinned `sctlr=` word) are each expected
+    # character for character, so a tampered field, a different `sctlr` value,
+    # a missing `sctlr` field and an extra field are all the same failure.
     wanted = expected_terminal(scenario)
-    if scenario.accepted:
-        if terminal != wanted:
-            errors.append(f"terminal line is {terminal!r}, expected {wanted!r}")
-    else:
-        if not terminal.startswith(wanted):
-            errors.append(f"terminal line is {terminal!r}, expected it to start "
-                          f"with {wanted!r}")
-        else:
-            tail = terminal[len(wanted):].strip()
-            if not re.fullmatch(r"0x[0-9a-f]+", tail):
-                errors.append(f"the refused line reports sctlr={tail!r}, which is "
-                              "not a hexadecimal value")
-    fields = dict(FIELD_RE.findall(terminal))
-    want_fields = vector_fields(captured(scenario))
-    for name in GATE_ORDER:
-        if fields.get(name) != f"{want_fields[name]:#x}":
-            errors.append(f"the terminal line reports {name}="
-                          f"{fields.get(name)!r}, expected "
-                          f"{want_fields[name]:#x}")
-    extra = sorted(set(fields) - set(GATE_ORDER) - {"sctlr"})
-    if extra:
-        errors.append(f"the terminal line carries unexpected fields {extra!r}")
+    if terminal != wanted:
+        errors.append(f"terminal line is {terminal!r}, expected {wanted!r}")
     after = rest[1:]
     if after and not (len(after) == 1 and LOCATION_RE.match(after[0])):
         errors.append(f"lines follow the terminal line: {after!r}")
@@ -1297,6 +1432,119 @@ def analyse(lines, scenario):
     if body != wanted_body:
         errors.append(f"the log is {body!r}, expected exactly {wanted_body!r}")
     return errors
+
+
+def synthetic_stop(extra=None):
+    """A stop block `check_stop` accepts, plus at most one planted instruction."""
+    block = []
+    address = 0x4008_3000
+
+    def emit(mnemonic, operands):
+        nonlocal address
+        block.append((address, mnemonic, operands))
+        address += 4
+
+    for offset in FRAME_OFFSETS:
+        emit("ldr", f"x9, [x0, #{offset:#x}]")
+    # The trailing symbol text is how objdump renders an `adr`, and it is what
+    # `store_and_load_addresses` reads to resolve the base register.
+    emit("adr", f"x17, {GATE_ADDR:#x} <M3FP_GATE>")
+    for index in range(GATE_WORDS):
+        emit("ldr", f"x{index}, [x17, #{8 * index:#x}]")
+    emit("adr", f"x8, {SCTLR_ADDR:#x} <M3FP_BOOT_SCTLR>")
+    emit("ldr", "x3, [x8]")
+    if extra is not None:
+        emit(*extra)
+    return block
+
+
+def selftest():
+    """Host negative set for the runtime analysis and two image gates.
+
+    No build and no emulator: the accepted and refused logs are derived from the
+    committed fixture, mutated in one place each, and `analyse` must accept the
+    first and refuse every mutation for the named reason - so the `sctlr=` pin is
+    falsifiable without a virtual machine.
+    """
+    failures = []
+
+    def check(name, problems, want_clean, marker=None):
+        if want_clean:
+            if problems:
+                failures.append(f"{name}: expected no failure, got {problems!r}")
+        elif not problems:
+            failures.append(f"{name}: was accepted")
+        elif marker is not None and not any(marker in problem for problem in problems):
+            failures.append(f"{name}: refused without {marker!r}: {problems!r}")
+
+    def log(scenario, terminal):
+        return list(pre_entry_lines(scenario)) + [terminal, "  at image.rs:817:9"]
+
+    accepted_case, refused_case = SCENARIOS[0], SCENARIOS[1]
+    accepted = expected_terminal(accepted_case)
+    refused = expected_terminal(refused_case)
+    tampered = accepted.replace("x2=0xb", "x2=0xc")
+    cases = (
+        # (name, scenario, lines, must be clean, marker when refused)
+        ("accepted line", accepted_case, log(accepted_case, accepted), True, None),
+        ("accepted line with sctlr", accepted_case,
+         log(accepted_case, accepted + " sctlr=" + BOOT_SCTLR_TEXT), False,
+         "terminal line is"),
+        ("accepted line with a tampered field", accepted_case,
+         log(accepted_case, tampered), False, "terminal line is"),
+        ("accepted line without its location", accepted_case,
+         log(accepted_case, accepted)[:-1], True, None),
+        ("refused line", refused_case, log(refused_case, refused), True, None),
+        ("refused line, other sctlr", refused_case,
+         log(refused_case, refused[:-len(BOOT_SCTLR_TEXT)] + "0xc50837"), False,
+         "terminal line is"),
+        ("refused line without sctlr", refused_case,
+         log(refused_case, refused[:-len(" sctlr=" + BOOT_SCTLR_TEXT)]), False,
+         "terminal line is"),
+        ("refused line with an extra field", refused_case,
+         log(refused_case, refused + " extra=0x1"), False, "terminal line is"),
+        ("an extra line", accepted_case,
+         log(accepted_case, accepted) + ["trailing"], False,
+         "lines follow the terminal line"),
+        ("a repeated pre-entry line", accepted_case,
+         [pre_entry_lines(accepted_case)[0]] + log(accepted_case, accepted),
+         False, "pre-entry lines are"),
+    )
+    for name, scenario, lines, want_clean, marker in cases:
+        check(name, analyse(lines, scenario), want_clean, marker)
+
+    errors = []
+    check_stop({STOP: synthetic_stop()}, errors)
+    check("the stop block control", errors, True)
+    errors = []
+    check_stop({STOP: synthetic_stop(("ldr", "x9, [sp, #0x10]"))}, errors)
+    check("a stop block load through sp", errors, False,
+          "loads memory through sp")
+    errors = []
+    check_symbols([("M3FP_BOOT_SCTLR", SCTLR_ADDR + 8, 8, "b")], set(), errors)
+    check("the boot SCTLR word off its pinned address", errors, False,
+          "expected 0x4008d000")
+
+    handover = [(0x4008_1000, "mrs", "x8, SCTLR_EL1"),
+                (0x4008_1004, "tbnz", "w8, #0x0, 0x4008_2000"),
+                (0x4008_1008, "adrp", "x9, 0x4008_d000"),
+                (0x4008_100c, "str", "x8, [x9]")]
+    errors = []
+    check_boot_sctlr(handover, 3, errors)
+    check("the boot SCTLR handover", errors, True)
+    constant = [(0x4008_1000, "movz", "x8, #0x838"),
+                (0x4008_1004, "movk", "x8, #0xc5, lsl #16"),
+                (0x4008_1008, "adrp", "x9, 0x4008_d000"),
+                (0x4008_100c, "str", "x8, [x9]")]
+    errors = []
+    check_boot_sctlr(constant, 3, errors)
+    check("a boot SCTLR store from a constant", errors, False,
+          "must be the one")
+
+    for failure in failures:
+        print(f"m3-fixture-smoke: selftest: {failure}", file=sys.stderr)
+    print("m3-fixture-smoke: selftest " + ("PASS" if not failures else "FAIL"))
+    return EXIT_OK if not failures else EXIT_FAIL
 
 
 def wait_for_terminal(process, log_path, timeout_s):
@@ -1334,7 +1582,10 @@ def run_scenario(scenario, qemu, args):
     if not os.path.exists(elf):
         print(f"m3-fixture-smoke: missing image {elf}", file=sys.stderr)
         return EXIT_FAIL
-    errors = check_image(elf, scenario)
+    try:
+        errors = check_image(elf, scenario)
+    except rust_tools.ToolProblem as problem:
+        return env_problem(f"the image checks cannot run: {problem}")
     if errors:
         for error in errors:
             print(f"m3-fixture-smoke: image check: {error}", file=sys.stderr)
@@ -1412,6 +1663,9 @@ def main(argv):
     parser.add_argument("--interactive", action="store_true",
                         help="boot the frozen scenario with the serial console in "
                              "the terminal")
+    parser.add_argument("--selftest", action="store_true",
+                        help="run the host negative set for the log analysis "
+                             "without building or booting anything")
     args = parser.parse_args(argv)
 
     if args.scenario is not None:
@@ -1430,6 +1684,13 @@ def main(argv):
         return env_problem(f"the committed fixture is not readable: {problem}")
     except package.Refused as problem:
         return env_problem(f"the committed fixture is not the frozen one: {problem}")
+
+    if args.selftest:
+        return selftest()
+
+    problem = toolchain_problem()
+    if problem is not None:
+        return env_problem(problem)
 
     qemu = smoke.find_qemu(args.qemu)
     if qemu is None:

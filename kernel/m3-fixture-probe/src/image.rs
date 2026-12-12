@@ -139,7 +139,11 @@ const SCTLR_M: u64 = 1 << 0;
 const SCTLR_C: u64 = 1 << 2;
 const SCTLR_I: u64 = 1 << 12;
 const SCTLR_WXN: u64 = 1 << 19;
-const SCTLR_MUST_BE_CLEAR: u64 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 25) | (1 << 26);
+/// A | SA | SA0 | E0E | EE | UCI, bits 1, 3, 4, 24, 25 and 26. `E0E` shifts
+/// explicit data accesses at EL0 to big-endian when set, so it is part of the
+/// register contract rather than left to whatever the boot value happens to be.
+const SCTLR_MUST_BE_CLEAR: u64 =
+    (1 << 1) | (1 << 3) | (1 << 4) | (1 << 24) | (1 << 25) | (1 << 26);
 const SCTLR_MUST_BE_SET: u64 = SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_WXN;
 
 const ATTR_NORMAL: u64 = 0; // MAIR attr0: Normal WB non-transient RA/WA

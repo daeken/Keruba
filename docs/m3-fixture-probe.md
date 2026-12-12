@@ -260,14 +260,22 @@ and reviewed sequences of the code symbols, whose offsets move with any edit.
 | `TCR_EL1` | `0xb590_3519` | T0SZ=25 (39-bit VA), TG0=4 KiB, IRGN0/ORGN0 `0b01` (write-back, read-allocate, write-allocate), SH0 inner, T1SZ=16, EPD1=1, IPS=32-bit |
 | `TTBR0_EL1` | `L1` physical address | page aligned, checked |
 | `TTBR1_EL1` | `0` | unused because `EPD1=1` |
-| `SCTLR_EL1` | set `M|C|I|WXN`, clear `A|SA|SA0|EE|E0E` | little-endian, W^X at EL1/EL0 for writable pages |
+| `SCTLR_EL1` | set `M|C|I|WXN`, clear `A|SA|SA0|E0E|EE|UCI` | little-endian, W^X at EL1/EL0 for writable pages |
 
 `SCTLR_EL1` is read-modify-written from its boot value: the `BIC` mask is
-`0x0600_001a` (bits 1, 3, 4, 25, 26; bit 24 is RES0 and deliberately not part of
-the contract) and the `ORR` mask is `0x0008_1005`. The whole boot value is kept
-in `M3FP_BOOT_SCTLR` before the copy, and the refusal banner reports it: it is
-the emulator's pre-MMU value, read back rather than claimed, so the runner
-requires a hexadecimal value and does not pin it.
+`0x0700_001a` (bits 1, 3, 4, 24, 25, 26 — `A`, `SA`, `SA0`, `E0E`, `EE`, `UCI`)
+and the `ORR` mask is `0x0008_1005` (bits 0, 2, 12, 19 — `M`, `C`, `I`, `WXN`).
+`E0E` is bit 24 and not bit 26: when set it makes explicit data accesses at EL0
+big-endian, so it belongs in the register contract and is cleared like the rest
+rather than left to the boot value. This fixture issues no load or store before
+its `svc`, so no observable line here depends on it; the mask is what keeps a
+future page from inheriting the boot value's choice. The whole boot value is
+kept in `M3FP_BOOT_SCTLR` before the copy; that symbol is pinned at
+`0x4008_d000`, the start of the RW LOAD, and the handover is pinned too: the
+runner requires the value stored there to be the one `mrs SCTLR_EL1` read, by
+def-use (§9), so a constant in place of the readback is refused. The refusal
+banner reports it: it is the emulator's pre-MMU value, read back rather than
+claimed, and the runner compares it with the pinned `0xc50838` of §9.
 
 ### Tables
 
@@ -319,6 +327,12 @@ mappings are at `0x40_0000` (code frame), `0x41_0000` (invalid) and `0x42_0000`
 (stack frame, initial `SP_EL0 = 0x402f70`); both mapped pages are not-global so a
 future regime change cannot keep a stale user translation.
 
+The RW entries stop at `__image_end`: the builder and the readback loop both use
+the same 28-page count, `141..168`, exactly the RW `PT_LOAD`'s `memsz` of
+`0x1c000`, so nothing past `0x400a_9000` is mapped even though it is RAM. This
+was not true in the first revision: its two loops used different bounds and
+mapped seven pages past the image, and the shared count is the correction.
+
 ### Ordering
 
 Before the system-register writes and after `SCTLR_EL1.M` the assembly executes
@@ -339,7 +353,10 @@ one core running. The checked order inside it is: one store of the boot
 `SCTLR_EL1` value into `M3FP_BOOT_SCTLR`, then `m3f_copy_pages`, then
 `m3f_enable_mmu`, then the single call to `m3f_entry_self_check`. The runner
 pins that order and that each call happens exactly once from the boot function,
-and that the leaf is called from nowhere else.
+and that the leaf is called from nowhere else. It also checks the handover
+behind that store by def-use: scanning back in the same block, the nearest
+instruction that writes the stored register must be that `mrs SCTLR_EL1`, so a
+constant in place of the readback is refused rather than counted as a store.
 
 After the regime readback the probe prints, in order:
 
@@ -393,8 +410,9 @@ specials, then the frame address) and `x30` (the single `bl`). It never reads `x
 captured rather than cleared: the design prose permits clearing it, and clearing
 a register nothing reads would be a write the audited set does not need.
 
-`m3f_lower_a64_stop` performs no `mrs` at all (the runner refuses one), so every
-value it prints or compares is a captured scalar. It loads the nine frame slots
+`m3f_lower_a64_stop` performs no `mrs`, and the runner refuses one in this
+symbol and in every callee it finds reachable from it, so every value it prints
+or compares is a captured scalar or a gate word. It loads the nine frame slots
 and the nine gate words as individual volatile accesses and accepts only if all
 nine captured fields equal their gate words, and additionally the captured
 `SPSR_EL1` and `SP_EL0` equal the literals this build installed. The
@@ -407,10 +425,10 @@ acceptance is:
 
 On acceptance it prints one banner line `first svc from the fixture` with the
 nine fields; on refusal it prints `first svc refused` with the same nine fields
-plus `sctlr=` from `M3FP_BOOT_SCTLR`. Both are the M1 panic path: banner,
-message, `  at <file>:<line>:<col>`, PSCI `SYSTEM_OFF`. There is no service, no
-second entry and no `ERET` that returns to EL0; the image contains exactly one
-`ERET` instruction, inside the leaf.
+plus the pinned `sctlr=` word read back from `M3FP_BOOT_SCTLR`. Both are the M1
+panic path: banner, message, `  at <file>:<line>:<col>`, PSCI `SYSTEM_OFF`.
+There is no service, no second entry and no `ERET` that returns to EL0; the
+image contains exactly one `ERET` instruction, inside the leaf.
 
 The two transparency comparisons are what make the gate a check on the machine
 rather than on its own literals: the gate vector is built at build time from the
@@ -432,47 +450,51 @@ page is frozen.
 | `spsr-nzcv` | `image,spsr-nzcv` | frozen | `0x402f70` / `0x800003c0` | refused: `spsr=0x800003c0` |
 
 Every scenario prints the three pre-entry lines of §6, then exactly one terminal
-line, then (from the panic path) the `  at` location line. The exact terminal
-lines are:
+line, then (from the panic path) the `  at` location line. Each terminal line is
+required character for character, including the `sctlr=` tail on a refusal. The
+exact terminal lines are:
 
 `fixture`:
 
     ¡AY KERUBA! kernel panic: M3 fixture probe: first svc from the fixture esr=0x56000000 elr=0x40008c spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x40 x30=0x0
 
-`svc-imm` (refused; ends `sctlr=<hex>`, observed `sctlr=0xc50838`):
+`svc-imm` (refused; the line ends with the pinned `sctlr=0xc50838`):
 
-    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000001 elr=0x40008c spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x40 x30=0x0 sctlr=
+    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000001 elr=0x40008c spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x40 x30=0x0 sctlr=0xc50838
 
 `wrong-site`:
 
-    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x400088 spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x0 x30=0x0 sctlr=
+    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x400088 spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x0 x30=0x0 sctlr=0xc50838
 
 `movz-x2`:
 
-    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x40008c spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xa x8=0x40 x30=0x0 sctlr=
+    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x40008c spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xa x8=0x40 x30=0x0 sctlr=0xc50838
 
 `movz-x8`:
 
-    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x40008c spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x41 x30=0x0 sctlr=
+    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x40008c spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x41 x30=0x0 sctlr=0xc50838
 
 `sp-el0`:
 
-    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x40008c spsr=0x3c0 sp_el0=0x402f80 x0=0x1 x1=0x4000b0 x2=0xb x8=0x40 x30=0x0 sctlr=
+    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x40008c spsr=0x3c0 sp_el0=0x402f80 x0=0x1 x1=0x4000b0 x2=0xb x8=0x40 x30=0x0 sctlr=0xc50838
 
 `spsr-nzcv`:
 
-    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x40008c spsr=0x800003c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x40 x30=0x0 sctlr=
+    ¡AY KERUBA! kernel panic: M3 fixture probe: first svc refused esr=0x56000000 elr=0x40008c spsr=0x800003c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x40 x30=0x0 sctlr=0xc50838
 
 What each discriminator shows:
 
 - `svc-imm` changes only the syndrome's immediate: the refusal proves the gate
   compares `ESR_EL1` and not merely the fact of a trap.
-- `wrong-site` changes only the return address and leaves `x8` unset: the
-  refusal proves the gate compares `ELR_EL1` and `x8`, so a trap one word early
-  with an identical syndrome is not admitted.
+- `wrong-site` moves the `svc` one word early and changes **both** the return
+  address (`elr=0x400088` against the gate's `0x40008c`) and `x8` (`0x0`
+  against `0x40`), because the word it replaces is the fixture's `movz x8`.
+  It therefore isolates neither field: what it shows is that a trap one word
+  early with an identical syndrome is not admitted.
 - `movz-x2` and `movz-x8` change one captured general register each: the
   refusals prove the gate reads the captured `x2` and `x8` rather than only the
-  special registers.
+  special registers. `x8` is isolated by `movz-x8`, whose page keeps the `svc`
+  word unchanged.
 - `sp-el0` installs `SP_EL0 = 0x402f80`: the captured `SP_EL0` equals the
   installed literal (so the transparency comparison passes by construction) but
   not the gate's frozen `0x402f70`, so the comparison against the gate vector is
@@ -484,11 +506,19 @@ What each discriminator shows:
   `spsr == gate.spsr` is what refuses. That is deliberate: it shows the
   captured-equals-literal check is not the only `SPSR_EL1` gate.
 
+Five of the six discriminators change one field each (`esr`, `x2`, `x8`, the
+gate's `sp_el0`, the gate's `spsr`); `wrong-site` changes two, as its bullet
+says. `elr`, `x0`, `x1` and `x30` therefore rest on the accepted build's exact
+line plus review of the same comparison expression — no one-word page mutation
+isolates them, and this contract says so rather than implying a discriminator it
+does not have.
+
 The `sctlr=` value on a refusal line is QEMU's pre-MMU boot `SCTLR_EL1`, read
-back from `M3FP_BOOT_SCTLR` rather than claimed. The runner requires it to be a
-hexadecimal value and does not pin it; the observed value is recorded here as
-`0xc50838` so a change in the emulator's reset state is visible rather than
-silent.
+back from `M3FP_BOOT_SCTLR` rather than claimed, and the runner requires
+exactly `0xc50838`. That literal is a pin on this profile (QEMU 11.1.4,
+`cortex-a72`) in the same way `spsr=0x3c0` is: a model whose reset state differs
+must refuse the log rather than pass it silently, and a refusal is the
+reviewable outcome. The value is not a claim about other machines.
 
 ## 9. Test contract
 
@@ -500,6 +530,7 @@ test for this image:
     python3 scripts/m3_fixture_smoke.py --scenario spsr-nzcv
     python3 scripts/m3_fixture_smoke.py --interactive         # frozen image, console in the terminal
     python3 scripts/m3_fixture_smoke.py --qemu /path/to/qemu-system-aarch64
+    python3 scripts/m3_fixture_smoke.py --selftest            # host negatives, no build or boot
 
 Exit codes: `0` every selected scenario produced its exact evidence, `1` a
 scenario failed (a wrong, missing or forbidden line, a failed image check, or a
@@ -532,9 +563,10 @@ the image is not run.
   sizes, types and flags (`.m3fp_rx` has no `SHF_WRITE`, the data sections have
   no `SHF_EXECINSTR`, `SHF_ALLOC` is required), and no other allocated section
   anywhere in the image.
-- `llvm-nm`: `__m3fp_vectors = 0x4008_1000` (2 KiB aligned) and all sixteen slot
-  labels at their offsets; `M3FP_GATE = 0x40088000` with size `0x48`; the two
-  generated pages at their addresses with size 4096; `M3FP_BOOT_SCTLR` 8 bytes;
+- `llvm-nm -S`: `__m3fp_vectors = 0x4008_1000` (2 KiB aligned) and all
+  sixteen slot labels at their offsets; `M3FP_GATE = 0x40088000` with size
+  `0x48`; the two generated pages at their addresses with size 4096;
+  `M3FP_BOOT_SCTLR` at `0x4008_d000`, 8 bytes;
   the two frames 4 KiB aligned, 4096 bytes, in the RW LOAD, not equal to each
   other or to a generated page; and the presence of the nine code symbols. A
   symbol defined twice is refused.
@@ -550,7 +582,13 @@ the image is not run.
   symbols, except for the symbols that legitimately carry them. A planted second
   copy is refused.
 - No `::` symbol in the image names a syscall, dispatch, pipe, descriptor,
-  errno or exit-status concept: the image holds no syscall machinery.
+  errno or exit-status concept: the image holds no syscall machinery. This one
+  guard reads names from a second, demangled `llvm-nm -C` run, because nm prints
+  mangled names by default and a mangled name never contains `::`; the pins and
+  the duplicate check keep the mangled names, since demangling is not injective
+  (two crate instances here share the text `<&str as core::fmt::Display>::fmt`).
+  A demangled name may contain spaces, which is why that line is parsed by nm's
+  columns rather than split.
 - Disassembly, for all sixteen slots, the capture body, the park, the stop
   handler, the leaf, the boot function and the copy loop: the exact instruction
   sequences of §6 and §7 (the `+0x400` slot is one `b` to the capture symbol;
@@ -558,23 +596,33 @@ the image is not run.
   body's 31 stores at the exact offsets, five `mrs`/`str` pairs, `mov x0, sp`,
   one `bl` to the stop and a fall-through to the park, where the park is one
   self-branch; the stop handler's nine frame loads at the exact offsets, nine
-  gate-word loads by symbol, one load of the boot SCTLR word and no other load,
-  no `mrs`, no pair load, and no store outside its own frame; the leaf's
+  gate-word loads by symbol, one load of the boot SCTLR word at its pinned
+  address, no other load and no load through `sp`, no `mrs`, no pair load, and
+  no store outside its own stack frame; the leaf's
   exact sequence with each refusal branch outside the leaf and targeting its own
   stub; the boot order of §6 with exactly one call of each and no other caller
-  of the leaf, the copy or the enable sequence, and the copy loop
-  loading from both page symbols, writing both frames and setting up exactly two
-  one-page copies.
+  of the leaf, the copy or the enable sequence; the boot SCTLR handover by
+  def-use, the value stored at `0x4008_d000` written by the nearest preceding
+  instruction that writes that register, which must be the `mrs SCTLR_EL1`, so
+  a stored constant is refused; and the copy loop loading from both page
+  symbols, writing both frames and setting up exactly two one-page copies.
 - No `eret`, `svc`, `hvc`, `br`, `blr`, `ret`, `ldp` or atomic read-modify-write
   in any slot, the capture body, the park or the stop handler; no `msr` of
   `ELR_EL1`, `SP_EL0`, `SPSR_EL1` or `DAIF` there; exactly one `ERET` and exactly
-  one `HVC` in the whole image and no `SVC` at all; and the `HVC` is the PSCI
+  one `HVC` in the linked text and no `SVC` instruction in it (the fixture's
+  three `svc` words are data in the non-executable `.m3fp_code` section, not
+  instructions of this image); and the `HVC` is the PSCI
   `SYSTEM_OFF` call, prepared as `w0 = 0x84000008` and followed by `wfe` and a
   self-branch with no `ret`.
-- Every callee reachable from the stop handler is a named symbol on the panic,
-  CPU-readback or power-off path, and the reachable set includes
+- Every callee reachable from the stop handler is a named symbol on the panic
+  and power-off path, and the reachable set includes
   `core::panicking::panic_fmt`, `__rustc::rust_begin_unwind` and the report
-  routine.
+  routine. The allowance is an explicit list of `core`'s formatter machinery,
+  its trait implementations, the unwind entry, the report routine and this
+  crate's own terminal handlers; anything else fails the check. The `mrs`
+  prohibition above is enforced in the stop handler and in every callee the
+  runner finds reachable from it — in these builds `panic_fmt`,
+  `core::fmt::write`, `rust_begin_unwind` and the report routine.
 
 The runner prints the built image's SHA-256 and does not pin it: the digest moves
 with any code edit, and the things that must not move are pinned individually
@@ -590,14 +638,29 @@ control, and the four mutant word-set and byte-set assertions.
 
 The serial log must be exactly: the three pre-entry lines of §6, then one
 terminal line, then optionally one `  at <path>:<line>:<col>` line. The terminal
-line is compared to the exact expected text for the accepted build; for a
-refused build it must start with the expected text and end with ` sctlr=<hex>`.
-Every gate field on it is parsed and compared to the expected value. More than
-one banner line, more than one stop line, any extra line, a duplicated
-pre-entry line, a tampered field, a missing `sctlr` value, a later `svc`'s next
-PC (`0x4000a0` or `0x4000ac`), and the payload's raw bytes or its hexadecimal
-form are all refused. The guest must power itself off within the settle window
-(`--settle`, default 10 s); an exit before the terminal line is a failure.
+line is compared to the exact expected text in every build — the accepted line
+and, on a refusal, the line including its pinned ` sctlr=0xc50838` tail — as one
+string, so there is no second, looser path for either kind. More than one banner
+line, more than one stop line, any extra line, a duplicated pre-entry line, a
+tampered field, a `sctlr` value other than the pinned one, a missing `sctlr`
+value, a later `svc`'s next PC (`0x4000a0` or `0x4000ac`), and the payload's raw
+bytes or its hexadecimal form are all refused.
+
+`--selftest` is the host negative set for that analysis, run with no build and
+no emulator and driven by the committed fixture: the accepted line and the
+refused line each pass; the accepted line plus a stray ` sctlr=`, the accepted
+line with one tampered gate field, the refused line with `0xc50837`, the
+refused line without its `sctlr` field, the refused line with an extra field, an
+extra line and a repeated pre-entry line are each refused for the named reason.
+The same run plants one `ldr` through `sp` in a synthetic stop block (refused),
+moves `M3FP_BOOT_SCTLR` off its pinned address (refused), and replaces the
+boot-SCTLR `mrs` handover with a `movz`/`movk` of the same `0xc50838` (refused),
+with the unplanted synthetic blocks as the controls. So the `sctlr` pin, the
+handover behind it and the two image gates are falsifiable without a virtual
+machine.
+
+The guest must power itself off within the settle window (`--settle`, default
+10 s); an exit before the terminal line is a failure.
 
 An image built for one scenario is refused when it is presented in another
 scenario's slot: the marker check, the per-scenario gate vector and the mutant
@@ -609,23 +672,32 @@ presented as `movz-x8` fails five.
 The runner's disassembly checks are text-shaped and have three honest limits.
 They match mnemonics and operand text, so an encoding outside the modelled set
 fails the sequence check rather than being decoded semantically. Blocks are
-bounded by the symbol size `llvm-nm -S` reports, and for one symbol
-(`arch_aarch64::emergency::report`) that size disagrees with `llvm-readelf`
-(`0x64` against `0xd8`); the power-off call the runner checks sits inside the
-nm-bounded extent, so the check runs, but the runner does not establish that
-symbol's full extent. And the atomic-RMW scan matches mnemonic prefixes, so an
-encoding newer than the pinned disassembler renders as an unknown mnemonic and
-passes; the image digest bounds that, and nothing else does.
+bounded by the symbol size `llvm-nm -S` reports, with no second reader to
+cross-check that size against the section table. The bound can cut only one way
+that matters: a size smaller than the symbol quietly shortens the window a
+check reads, and the runner cannot see that — the built image's SHA-256 is
+printed on every run, so a changed size shows up as a changed digest for a
+reader to notice rather than being caught; a size larger than the symbol only
+adds instructions to a check that must match an exact sequence, which then
+fails rather than passes.
+And the atomic-RMW scan matches mnemonic prefixes, so an encoding newer than the
+pinned disassembler renders as an unknown mnemonic and passes; the image digest
+bounds that, and nothing else does. Last, the boot-SCTLR def-use rule counts a
+write as a mnemonic in an explicit list writing its first operand, so an
+intervening write in a form outside that list would not be seen; the constant
+the rule exists to refuse (`movz`/`movk`) is in the list, and the digest bounds
+the rest in the same way.
 
 The runner does not verify the compiler against `rust-toolchain.toml`:
 `scripts/x86_smoke.py` is the smoke with the pin guard, so no evidence here
 names a compiler version. `llvm-nm` and `llvm-objdump` are the ones installed
 beside the compiler cargo would run (`RUSTC`/`CARGO_BUILD_RUSTC` when set,
 otherwise `rustc` on `PATH`, selected by `scripts/rust_tools.py`), so a compiler
-override cannot build the image and leave another compiler's tools checking it;
-a tool that cannot answer fails the image check, and a set `RUSTC_WRAPPER`,
-`RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is refused as an
-environment problem.
+override cannot build the image and leave another compiler's tools checking it.
+A tool that cannot answer, a compiler that cannot be run, and a set
+`RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` are
+all environment problems: the run exits `3` before or instead of a scenario, so
+an unusable toolchain never reads as "a scenario failed".
 
 ## 10. Evidence and external trust
 

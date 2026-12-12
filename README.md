@@ -83,14 +83,16 @@ Run `python3 scripts/m3_fixture_smoke.py` for the M3 fixture-entry-stop probe: a
 opt-in image places the frozen 400-byte M3 decision-case fixture at its planned
 EL0 addresses, enters it once with a zeroed register file, and stops at its own
 first `svc #0`, which it never services. One build must be admitted; six
-discriminator builds must each be refused on exactly the field they change
-(the `svc` immediate, the return address, two individual registers, and the two
-installed entry literals). See the
+discriminator builds must each be refused with the captured vector the runner
+derives for them (the `svc` immediate, an `svc` one word early, two individual
+registers, and the two installed entry literals). Five of the six change one
+field each; the `wrong-site` build changes both the return address and `x8`, and
+the contract names which comparisons rest on the positive run instead. See the
 [fixture probe contract](docs/m3-fixture-probe.md). The pages are probe statics
 fed from an offline generator, not an admission or materialisation path, and
 there is no syscall service, no Linux ABI and no proof.
 
-Run `bash crates/frame-pool/check.sh` for the M2b scratch provider slice:Run `bash crates/frame-pool/check.sh` for the M2b scratch provider slice: a
+Run `bash crates/frame-pool/check.sh` for the M2b scratch provider slice: a
 host-tested two-frame lifecycle core (initial scrub, reserve/publish/report, the
 withdrawal sequence, receipt acknowledgement, the private scrub and the single
 reallocation) and a separate opt-in image that performs the real page-table

@@ -259,7 +259,7 @@ m3f_enable_mmu:
 
     mrs     x3, sctlr_el1
     movz    x4, #0x001a              /* A | SA | SA0: bits 1, 3, 4 */
-    movk    x4, #0x0600, lsl #16     /* EE | E0E: bits 25, 26 */
+    movk    x4, #0x0700, lsl #16     /* E0E | EE | UCI: bits 24, 25, 26 */
     bic     x3, x3, x4
     movz    x5, #0x1005              /* M | C | I */
     movk    x5, #0x0008, lsl #16     /* WXN */
