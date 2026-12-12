@@ -684,15 +684,22 @@ presented as `movz-x8` fails five.
 
 The runner's disassembly checks are text-shaped and have four honest limits.
 They match mnemonics and operand text, so an encoding outside the modelled set
-fails the sequence check rather than being decoded semantically. Blocks are
-bounded by the symbol size `llvm-nm -S` reports, with no second reader to
-cross-check that size against the section table. The bound can cut only one way
-that matters: a size smaller than the symbol quietly shortens the window a
-check reads, and the runner cannot see that — the built image's SHA-256 is
-printed on every run, so a changed size shows up as a changed digest for a
-reader to notice rather than being caught; a size larger than the symbol only
-adds instructions to a check that must match an exact sequence, which then
-fails rather than passes.
+fails the sequence check rather than being decoded semantically; and the set of
+mnemonics treated as a memory access is itself an enumerated list,
+`MEMORY_MNEMONICS`, so `ldar`, `stlr`, `ldnp`, `stnp`, `ldpsw` and their
+relatives are in neither it nor the atomic-RMW scan - such an instruction in a
+block matched by constraint rather than as an exact sequence (the stop handler,
+the copy loop) would reach no address check at all. The seven images contain 14
+distinct `ld*`/`st*` mnemonics, 74 distinct mnemonics in all, and every one of
+them is in the list; a future appearance would show up only as a changed digest
+for a reader to notice. Blocks are bounded by the symbol size `llvm-nm -S`
+reports, with no second reader to cross-check that size against the section
+table. The bound can cut only one way that matters: a size smaller than the
+symbol quietly shortens the window a check reads, and the runner cannot see
+that — the built image's SHA-256 is printed on every run, so a changed size
+shows up as a changed digest for a reader to notice rather than being caught; a
+size larger than the symbol only adds instructions to a check that must match
+an exact sequence, which then fails rather than passes.
 And the atomic-RMW scan matches mnemonic prefixes, so an encoding newer than the
 pinned disassembler renders as an unknown mnemonic and passes; the image digest
 bounds that, and nothing else does. Last, the boot-SCTLR def-use rule counts a

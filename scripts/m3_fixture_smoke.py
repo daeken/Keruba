@@ -244,6 +244,10 @@ MEMORY_MNEMONICS = frozenset((
     "str", "strb", "strh", "stur", "sturb", "sturh",
     "ldp", "stp",
 ))
+# The store forms a handler may use on its own frame, with the bytes each one
+# writes: `check_stop` needs the width to bound a write inside the 0x100 bytes.
+STORE_WIDTHS = {"stp": 16, "str": 8, "stur": 8, "strh": 2, "sturh": 2,
+                "strb": 1, "sturb": 1}
 NAME_TOKENS = ("syscall", "dispatch", "pipe", "filedescriptor",
                "file_descriptor", "descriptor", "exitstatus", "exit_status",
                "errno")
@@ -542,7 +546,15 @@ def bracket(operands):
         return None
     base = match.group(1)
     raw = match.group(2)
-    return base, (0 if raw is None else int(raw, 0))
+    if raw is None:
+        return base, 0
+    try:
+        return base, int(raw, 0)
+    except ValueError:
+        # `#08` and `#010` match the pattern but are not base-0 numbers. Such an
+        # operand is unmodelled like any other, so it is refused by the
+        # addressing-mode check instead of ending the run with a traceback.
+        return None
 
 
 def memory_operand(instruction):
@@ -1008,14 +1020,14 @@ def check_stop(blocks, errors):
     for _index, mnemonic, base, offset, address in touched:
         if base == "sp":
             # The handler's own 0x100-byte frame, used to marshal panic
-            # arguments: stores and pair stores only, in any store width. A load
-            # through `sp` would
-            # read live stack rather than the captured frame, which is what the
-            # contract says the nine frame slots are for, so it is refused.
-            if mnemonic not in ("stp", "str", "stur"):
+            # arguments: stores only, in every store width, inside
+            # `[sp, sp + 0x100)`. A load through `sp` would read live stack rather
+            # than the captured frame, which is what the contract says the nine
+            # frame slots are for, so it is refused.
+            if mnemonic not in STORE_WIDTHS:
                 errors.append(f"{STOP} reads memory through sp: "
                               f"{mnemonic} [sp, {offset:#x}]")
-            elif offset + (16 if mnemonic == "stp" else 8) > 0x100:
+            elif not 0 <= offset or offset + STORE_WIDTHS[mnemonic] > 0x100:
                 errors.append(f"{STOP} writes outside its own stack frame: "
                               f"[sp, {offset:#x}]")
             continue
@@ -1577,6 +1589,19 @@ def selftest():
     errors = []
     check_stop({STOP: synthetic_stop(("stur", "x9, [sp, #0x0]"))}, errors)
     check("a stop block store through sp", errors, True)
+    # The frame bound uses each store's own width: a byte at 0xff ends exactly at
+    # 0x100 and is accepted, a halfword there is refused.
+    errors = []
+    check_stop({STOP: synthetic_stop(("strb", "w11, [sp, #0xff]"))}, errors)
+    check("a byte store at the frame edge", errors, True)
+    errors = []
+    check_stop({STOP: synthetic_stop(("strh", "w11, [sp, #0xff]"))}, errors)
+    check("a halfword store past the frame edge", errors, False,
+          "writes outside its own stack frame")
+    errors = []
+    check_stop({STOP: synthetic_stop(("str", "x9, [sp, #-0x8]"))}, errors)
+    check("a store below the frame", errors, False,
+          "writes outside its own stack frame")
     errors = []
     check_addressing_modes({STOP: synthetic_stop()}, errors)
     check("the addressing-mode control", errors, True)
@@ -1592,6 +1617,11 @@ def selftest():
         {STOP: synthetic_stop(("ldr", f"x9, {SCTLR_ADDR:#x} <M3FP_GATE>"))},
         errors)
     check("a literal-pool load", errors, False,
+          "addressing mode this check does not model")
+    errors = []
+    check_addressing_modes({STOP: synthetic_stop(("ldr", "x9, [sp, #08]"))},
+                           errors)
+    check("a decimal operand that is not a base-0 number", errors, False,
           "addressing mode this check does not model")
     errors = []
     check_symbols([("M3FP_BOOT_SCTLR", SCTLR_ADDR + 8, 8, "b")], set(), errors)
