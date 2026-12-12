@@ -34,6 +34,12 @@ members = [
     # images are unaffected. Its `frame-pool` dependency is a standalone crate
     # reached by path, not a workspace member.
     "kernel/m2b-frame-probe",
+
+    # Opt-in M3 fixture-entry-stop probe. Same rule again: its only bin requires
+    # the `image` feature, and its page source is generated from the committed
+    # fixture, so a default workspace build compiles nothing from this package
+    # and every other image is unaffected.
+    "kernel/m3-fixture-probe",
 ]
 # `crates/frame-pool` is its own workspace root: it is host-tested against the
 # host triple and a `no_std` library for the bare-metal target, and it is a path

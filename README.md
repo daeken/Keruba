@@ -79,7 +79,18 @@ panic banner instead of resuming. See the
 [EL0 probe contract](docs/m3-el0-probe.md). It is one program and one
 address-space layout, not a userspace or Linux ABI.
 
-Run `bash crates/frame-pool/check.sh` for the M2b scratch provider slice: a
+Run `python3 scripts/m3_fixture_smoke.py` for the M3 fixture-entry-stop probe: an
+opt-in image places the frozen 400-byte M3 decision-case fixture at its planned
+EL0 addresses, enters it once with a zeroed register file, and stops at its own
+first `svc #0`, which it never services. One build must be admitted; six
+discriminator builds must each be refused on exactly the field they change
+(the `svc` immediate, the return address, two individual registers, and the two
+installed entry literals). See the
+[fixture probe contract](docs/m3-fixture-probe.md). The pages are probe statics
+fed from an offline generator, not an admission or materialisation path, and
+there is no syscall service, no Linux ABI and no proof.
+
+Run `bash crates/frame-pool/check.sh` for the M2b scratch provider slice:Run `bash crates/frame-pool/check.sh` for the M2b scratch provider slice: a
 host-tested two-frame lifecycle core (initial scrub, reserve/publish/report, the
 withdrawal sequence, receipt acknowledgement, the private scrub and the single
 reallocation) and a separate opt-in image that performs the real page-table

@@ -10,7 +10,10 @@ result.
 
 The artifact is a carrier, not a kernel. It has no code, no entry path, no
 callers, no stack and no state. Nothing in this tree links it, maps it, boots it
-or depends on it.
+or depends on it. The same 400 bytes are embedded by digest, as inert data, in
+the opt-in M3 fixture probe ([m3-fixture-probe.md](m3-fixture-probe.md)); that
+image carries pages generated from the fixture and never uses this carrier, so
+this artifact is still never linked, mapped or booted.
 
 ## 1. Scope and non-claims
 

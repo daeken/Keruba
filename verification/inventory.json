@@ -160,6 +160,27 @@
       ]
     },
     {
+      "id": "M3-FIXTURE-PROBE",
+      "scope": "kernel/m3-fixture-probe/ (separate opt-in image with its own linker script, committed fixture and build-time page generator) with the `image`/`svc-imm`/`wrong-site`/`movz-x2`/`movz-x8`/`sp-el0`/`spsr-nzcv` features; scripts/m3_fixture_smoke.py and scripts/m3_fixture_package.py; docs/m3-fixture-probe.md is the contract",
+      "status": "specified_unverified",
+      "claim": "On the pinned virt machine under TCG, an opt-in image carries the M3 decision-case fixture's loaded span at its planned EL0 virtual addresses and stops fail-closed at the fixture's own first `svc #0`, which it never services. scripts/m3_fixture_package.py admits the committed 400-byte fixture (exact length and digest, sole PT_LOAD at 0x400000 with filesz = memsz = 0xbb and flags 0x5, entry 0x400078), derives the two 4 KiB pages (the loaded span followed by zeros; zeros followed by the pinned 144-byte initial-stack suffix) and the nine-word gate vector (ESR from the svc word's imm16, ELR = its VA + 4, SP_EL0 = 0x402f70, SPSR_EL1 = 0x3c0, and x0/x1/x2/x8 decoded from the fixture's own prefix), and pins every page digest; build.rs re-hashes the emitted arrays against those digests and a per-mutant table, and refuses a debug build. The image builds five fixed 4 KiB EL1 tables in .bss, reads every store back, enables the regime with the exact MAIR/TCR/TTBR1/SCTLR values plus the boot SCTLR read back (bit 0 clear required first) and checks the regime the tables installed (two mapped user entries only, 0x401000 invalid, the code entry EL0 RO+X with AP[1] set and UXN clear, the stack entry EL0 RW+NX, every identity page EL1-only execute-never), copies the two generated pages into two static frames at Device-nGnRnE and compares all 4096 bytes of each user page with its source. It then installs ELR_EL1 = 0x400078, SP_EL0 = 0x402f70 and SPSR_EL1 = 0x3c0 through a stackless self-checking leaf that reads all three back, zeros all 31 general registers and ERETs once. The lower-EL AArch64 synchronous slot is one direct branch to a capture body that saves a 0x120-byte frame (x0..x30 at 8*i, SP_EL0 0xf8, ELR_EL1 0x100, SPSR_EL1 0x108, ESR_EL1 0x110, FAR_EL1 0x118) and calls a Rust stop that performs no MRS and accepts only if nine captured fields equal the generated gate words and the captured SPSR_EL1/SP_EL0 equal the installed literals; acceptance prints `first svc from the fixture esr=0x56000000 elr=0x40008c spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x40 x30=0x0`, and every other outcome prints `first svc refused` with the same fields plus the boot SCTLR, then powers off through PSCI; there is no service, no second entry and no return to EL0. Six discriminator builds must each be refused on exactly their declared difference: `svc #1` (ESR imm), an `svc` one word early (ELR 0x400088 and x8 = 0), two single-register mutants (x2 = 0xa, x8 = 0x41), a different installed SP_EL0 (0x402f80) and a different installed SPSR_EL1 (0x800003c0, refused by the gate word while the installed-literal comparison passes). The runner additionally pins the three PT_LOADs and eight allocated sections, the sixteen vector slots at their offsets, the aloneness of the gate and the two page symbols in their own one-page sections, the per-scenario marker and page bytes with their pinned digests, that no second copy of a page or the gate exists, the reviewed disassembly of the slots, capture body, park, stop, leaf, MMU-enable sequence, boot order and copy loop, the absence of any syscall machinery or atomic RMW in those blocks, exactly one ERET and one HVC (the PSCI SYSTEM_OFF call, followed by a park), and an exact serial log (three pre-entry lines, one terminal line, at most one location line). Negative evidence: the generator's --selftest covers fixture coverage, section/loader drift, four geometry vectors, two decoder vectors, a register-set control, a duplicate page and four mutant word/byte sets; images are refused when presented in another scenario's slot; and planted image mutations are refused. Nothing is proved. The frames are probe statics, not C1/C4-C7 admitted materialisation, not a live user-memory lease, not a scoped copy and not a sealed entry; there is no claim about the fixture's plan or structural admission, syscall decoding, any Linux ABI, silicon or caches, a general EL0 facility, isolation or user-memory ownership.",
+      "check": "python3 scripts/m3_fixture_smoke.py",
+      "depends_on": [
+        "TRUST-M3-FIXTURE-ASM",
+        "TRUST-M3-FIXTURE-UNSAFE",
+        "TRUST-M3-FIXTURE-LINK",
+        "BOOT-ENTRY-TCB",
+        "BOOT-MMIO-TCB",
+        "TRUST-PANIC-PATH",
+        "SPEC-ARM-EXCEPTIONS",
+        "SPEC-ARM-VMSA",
+        "SPEC-PSCI",
+        "HW-QEMU-VIRT-MMU",
+        "HW-QEMU-VIRT-EXCEPTION-TRANSFER",
+        "TOOL-RUST-LLVM-M3"
+      ]
+    },
+    {
       "id": "X86-BOOT-PROBE",
       "scope": "crates/arch-x86_64/, kernel/src/x86_boot/ and kernel/linker-x86_64.ld with the kernel `x86-boot` feature; docs/x86-boot-contract.md is the contract",
       "status": "specified_unverified",
@@ -413,6 +434,21 @@
       "id": "TRUST-M3-EL0-LINK",
       "scope": "kernel/m3-el0-probe/linker.ld and build.rs",
       "detail": "Section placement, the link-time address/size assertions, the ELF program headers and the -T flag are trusted; the smoke re-derives the segment sizes, symbol addresses and file-backed bytes from the built image."
+    },
+    {
+      "id": "TRUST-M3-FIXTURE-ASM",
+      "scope": "kernel/m3-fixture-probe/src/vectors.s and every asm! block in src/image.rs",
+      "detail": "The sixteen-slot vector table with its one direct lower-EL AArch64 synchronous branch, the 0x120-byte capture body, the stackless park, the transition leaf that installs ELR_EL1/SP_EL0/SPSR_EL1, reads them back, zeroes all 31 general registers and ERETs, the five special-register reads, the MMU-enable sequence and the system-register reads are trusted assembly text; their interaction with the Rust ABI and rustc/LLVM lowering is trusted. The smoke pins the observed disassembly (including the two SCTLR reads, the exact BIC/ORR masks and both TLBI VMALLE1 sequences) and the linked bytes, and proves nothing about their semantics."
+    },
+    {
+      "id": "TRUST-M3-FIXTURE-UNSAFE",
+      "scope": "unsafe table construction, the pre-MMU copy, system-register reads and the volatile frame/gate/boot-SCTLR reads in kernel/m3-fixture-probe/src/image.rs",
+      "detail": "Writes through the fixed 4 KiB-aligned BSS table and frame addresses, the byte copy from the two generated page symbols into those frames while the regime is still off, MRS reads of ID_AA64MMFR0/SCTLR/MAIR/TCR/TTBR/VBAR/ESR/ELR/SPSR/SP_EL0/DAIF, and the volatile frame, gate and boot-SCTLR reads in the stop handler are trusted to touch only those addresses. The crate is deny(unsafe_code); this module is the single documented exception."
+    },
+    {
+      "id": "TRUST-M3-FIXTURE-LINK",
+      "scope": "kernel/m3-fixture-probe/linker.ld, kernel/m3-fixture-probe/build.rs and scripts/m3_fixture_package.py",
+      "detail": "Section placement, the link-time address and size assertions, the three PT_LOAD flags, the -T flag and the separate one-page sections for the gate and the two generated pages are trusted; likewise the generator's parsing of the fixture's ELF header and sole PT_LOAD, its page and gate derivation and its pinned digests, and build.rs's re-hash of the emitted arrays. The smoke re-derives the segments, section addresses and sizes, the page digests and the gate vector from the built image and the committed fixture, so a generator or linker change that moves any of them fails rather than passing silently."
     },
     {
       "id": "TRUST-X86-BOOT-ASM",

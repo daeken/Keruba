@@ -1,0 +1,47 @@
+[package]
+name = "m3-fixture-probe"
+description = "M3 fixture probe: execute the frozen init bytes at EL0 and stop at the first svc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+# This image's `linker.ld` pins exact LOAD region addresses and sizes, so it links
+# only in the release profile. `scripts/x86_smoke.py` excludes every crate that
+# declares this from its unoptimized workspace build and still builds it in
+# release; see docs/x86-boot-contract.md section 10.
+[package.metadata.keruba]
+release-only = true
+
+# The image reuses only the reviewed M1 bootstrap layer (startup assembly,
+# console capability, panic banner, PSCI power-off). It does not use the M2
+# `entry-probe` feature: its vector table is its own and every slot is terminal.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+arch-aarch64 = { path = "../../crates/arch-aarch64" }
+
+[features]
+default = []
+# The image itself. A default workspace build compiles nothing here; the checked
+# `--workspace --all-features` build does, and `scripts/m3_fixture_smoke.py`
+# selects it explicitly.
+image = []
+# Runs the page whose `svc` word is `svc #1`: the syndrome changes and the word
+# at `0x400088` is the mutated one.
+svc-imm = ["image"]
+# Runs the page with `svc #0` one word early: the return address is off-site and
+# `x8` never gets its value.
+wrong-site = ["image"]
+# Runs the page whose `movz x2,#0xb` became `movz x2,#0xa`.
+movz-x2 = ["image"]
+# Runs the page whose `movz x8,#0x40` became `movz x8,#0x41`: `x8` alone.
+movz-x8 = ["image"]
+# Runs the frozen page with `SP_EL0 = 0x402f80` instead of the gate's literal.
+sp-el0 = ["image"]
+# Runs the frozen page with `SPSR_EL1 = 0x800003c0` (N set) instead of 0x3c0.
+spsr-nzcv = ["image"]
+
+[[bin]]
+name = "m3-fixture-probe"
+path = "src/main.rs"
+required-features = ["image"]
