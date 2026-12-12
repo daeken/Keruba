@@ -166,9 +166,9 @@ MMU_TOKENS = ["mrs", "tbnz", "dsb", "tlbi", "dsb", "isb",
               "mrs", "mov", "movk", "bic", "mov", "movk", "orr",
               "msr", "isb", "dsb", "tlbi", "dsb", "isb", "ret"]
 # The masks are contract, not just the mnemonics: `bic` clears A|SA|SA0 (bits 1,
-# 3, 4) and EE|E0E (bits 25, 26) -- never the RES0 bit 24 -- and `orr` sets
-# M|C|I (bits 0, 2, 12) and WXN (bit 19). These follow the second
-# `SCTLR_EL1` read.
+# 3, 4) and EE|UCI (bits 25, 26) -- bit 24 is E0E, which this mask leaves
+# alone -- and `orr` sets M|C|I (bits 0, 2, 12) and WXN (bit 19). These follow
+# the second `SCTLR_EL1` read.
 MMU_MASK_SEQUENCE = (
     ("mov", "x4, #0x1a"),
     ("movk", "x4, #0x600, lsl #16"),

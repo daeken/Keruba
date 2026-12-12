@@ -147,14 +147,17 @@ changed. The `BIC` mask is `0x0600_001a`, which is bits 1, 3, 4, 25 and 26 —
 accesses at EL1, which is what the "EL1 data accesses little-endian" column
 rests on. Bit 24 is `E0E`, the same setting for explicit data accesses at EL0:
 a writable field, not a reserved bit. This mask does not clear it, and the probe
-neither sets nor asserts it, so it stays at whatever boot left and deliberately
-outside the contract. The positive run still checks that boot value by
-consequence: EL0 loads the read-only word with `ldr w0`, and both the program
-and the handler compare it against `0x4b45_5255`, so a model booting with `E0E`
-set would take the fail path and the smoke would refuse. The smoke checks the
-disassembly of that sequence: the two `MRS`, the exact `BIC`/`ORR` operands
-(`mov`/`movk` pairs producing `0x0600_001a` and `0x0008_1005`), the single `MSR`
-of the ORR result, and the two `TLBI VMALLE1` barriers.
+neither sets nor asserts it, so it is inherited clear from the boot value: the
+pinned machine's pre-MMU word, the one `kernel/m3-fixture-probe` records in
+`M3FP_BOOT_SCTLR` and its runner pins at `0xc50838`, has bit 24 clear. It stays
+deliberately outside this contract. The positive run still checks that
+inherited value by consequence: EL0 loads the read-only word with `ldr w0`,
+and both the program and the handler compare it against `0x4b45_5255`, so a
+model booting with `E0E` set would take the fail path and the smoke would
+refuse. The smoke checks the disassembly of that sequence: the two `MRS`, the
+exact `BIC`/`ORR` operands (`mov`/`movk` pairs producing `0x0600_001a` and
+`0x0008_1005`), the single `MSR` of the ORR result, and the two `TLBI VMALLE1`
+barriers.
 
 ### Tables
 

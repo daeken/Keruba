@@ -179,7 +179,11 @@ pool instead of user pages:
 - `TCR_EL1 = 0xb590_3519`: T0SZ=25, 4 KiB TG0, Inner Shareable, WBWA, T1SZ=16
   with EPD1 set, 32-bit physical output size.
 - `TTBR0_EL1` = the arena base `0x4020_0000`, ASID 0; `TTBR1_EL1` = 0.
-- `SCTLR_EL1`: M, C, I and WXN set; A, SA, SA0, EE and E0E clear.
+- `SCTLR_EL1`: M, C, I and WXN set; A, SA, SA0, EE and UCI cleared. `E0E`
+  (24) is not in the mask and is inherited clear: the pinned machine's pre-MMU
+  word, the one `kernel/m3-fixture-probe` records in `M3FP_BOOT_SCTLR` and its
+  runner pins at `0xc50838`, has bit 24 clear. This image neither sets nor
+  asserts it.
 
 L1 entry 0 covers `[0, 1 GiB)` for the PL011 Device block at `0x0900_0000`;
 entry 1 covers `[1 GiB, 2 GiB)` with a leaf table for the image pages and 2 MiB
