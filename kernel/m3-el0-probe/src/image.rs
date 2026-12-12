@@ -178,8 +178,8 @@ const SCTLR_M: u64 = 1 << 0;
 const SCTLR_C: u64 = 1 << 2;
 const SCTLR_I: u64 = 1 << 12;
 const SCTLR_WXN: u64 = 1 << 19;
-/// `A` (1), `SA` (3), `SA0` (4), `EE` (25) and `E0E` (26). Bit 24 is RES0 and
-/// is deliberately not part of the contract.
+/// `A` (1), `SA` (3), `SA0` (4), `EE` (25) and `UCI` (26). Bit 24 is `E0E`,
+/// the EL0 data endianness: writable, not cleared here, deliberately unasserted.
 const SCTLR_MUST_BE_CLEAR: u64 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 25) | (1 << 26);
 const SCTLR_MUST_BE_SET: u64 = SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_WXN;
 

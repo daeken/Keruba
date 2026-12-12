@@ -139,14 +139,22 @@ salvage an unknown boot state.
 | `TCR_EL1` | `0xb590_3519` | T0SZ=25 (39-bit VA), TG0=4 KiB, IRGN0/ORGN0 `0b01` (write-back, read-allocate, write-allocate; `0b11` is the no-write-allocate encoding), SH0 inner, T1SZ=16, EPD1=1 (TTBR1 disabled), IPS=32-bit |
 | `TTBR0_EL1` | `L1` physical address | page aligned, checked |
 | `TTBR1_EL1` | `0` | unused because `EPD1=1` |
-| `SCTLR_EL1` | set `M|C|I|WXN`, clear `A|SA|SA0|EE|E0E` | little-endian, W^X at EL1/EL0 for writable pages |
+| `SCTLR_EL1` | set `M|C|I|WXN`, clear `A|SA|SA0|EE|UCI` | EL1 data accesses little-endian, W^X at EL1/EL0 for writable pages |
 
 `SCTLR_EL1` is read-modify-written from its boot value: only the bits above are
-changed. The `BIC` mask is `0x0600_001a` (bits 1, 3, 4 and 25, 26); bit 24 is
-RES0 in `SCTLR_EL1` and is deliberately not part of the contract. The smoke
-checks the disassembly of that sequence: the two `MRS`, the exact `BIC`/`ORR`
-operands (`mov`/`movk` pairs producing `0x0600_001a` and `0x0008_1005`), the
-single `MSR` of the ORR result, and the two `TLBI VMALLE1` barriers.
+changed. The `BIC` mask is `0x0600_001a`, which is bits 1, 3, 4, 25 and 26 —
+`A`, `SA`, `SA0`, `EE` and `UCI`. `EE` is the endianness of explicit data
+accesses at EL1, which is what the "EL1 data accesses little-endian" column
+rests on. Bit 24 is `E0E`, the same setting for explicit data accesses at EL0:
+a writable field, not a reserved bit. This mask does not clear it, and the probe
+neither sets nor asserts it, so it stays at whatever boot left and deliberately
+outside the contract. The positive run still checks that boot value by
+consequence: EL0 loads the read-only word with `ldr w0`, and both the program
+and the handler compare it against `0x4b45_5255`, so a model booting with `E0E`
+set would take the fail path and the smoke would refuse. The smoke checks the
+disassembly of that sequence: the two `MRS`, the exact `BIC`/`ORR` operands
+(`mov`/`movk` pairs producing `0x0600_001a` and `0x0008_1005`), the single `MSR`
+of the ORR result, and the two `TLBI VMALLE1` barriers.
 
 ### Tables
 
