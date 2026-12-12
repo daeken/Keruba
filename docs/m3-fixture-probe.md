@@ -598,17 +598,21 @@ the image is not run.
   one `bl` to the stop and a fall-through to the park, where the park is one
   self-branch; the stop handler's nine frame loads at the exact offsets, nine
   gate-word loads by symbol, one load of the boot SCTLR word at its pinned
-  address, no other load, no load through `sp` and no captured-frame load other
-  than the 8-byte `ldr` (a `ldrb` at a slot offset would read part of an 8-byte
-  field and leave the nine-offset list unchanged), no `mrs`, no pair
-  load, and no store outside its own stack frame in any of the seven store
-  forms, bounded by each form's own width - a `strb` at `0xff` ends exactly at
-  `0x100` and is accepted, a `strh` there is refused, and a `w`-register `str`
-  at `0xfc` is refused because the bound uses the x-register width, so the
-  mistake that width could make is to refuse, never to accept; the leaf's exact
-  sequence with each refusal branch outside the leaf and targeting its own stub;
-  the boot order of §6 with exactly one call of each and no other caller of the
-  leaf, the copy or the enable sequence; the boot SCTLR handover by def-use, the
+  address, no other load, no load through `sp`, every load it performs is the
+  8-byte `ldr` into an x-register - a `ldrb` at a slot offset would read part of
+  an 8-byte field and leave the nine-offset list unchanged, a `ldr w9` at the
+  same offset reads the low half, which is the whole value of every field here,
+  and the contract pins the `ldr` itself rather than any eight-byte load, so a
+  `ldur` at a slot offset is refused though it reads the same eight bytes - no
+  `mrs`, no pair load, and no store outside its own stack frame in any of the
+  seven store forms, bounded by each form's own width - a `strb` at `0xff` ends
+  exactly at `0x100` and is accepted, a `strh` there is refused, and a
+  `w`-register `str` at `0xfc` is refused because the bound uses the x-register
+  width, so the mistake that width could make is to refuse, never to accept; the
+  leaf's exact sequence with each refusal branch outside the leaf and targeting
+  its own stub; the boot order of §6 with exactly one call of each and no other
+  caller of the leaf, the copy or the enable sequence; the boot SCTLR handover
+  by def-use, the
   value stored at `0x4008_d000` written by the nearest preceding
   instruction that writes that register, which must be the `mrs SCTLR_EL1`, so
   a stored constant is refused; and the copy loop loading from both page
@@ -676,14 +680,16 @@ the write side of that branch), a `strb` at the frame's last byte `0xff`
 bound in both directions and its use of each store's width), a `strb` through
 the captured frame at slot offset zero (refused as a write outside the
 handler's frame) and a `ldrb` from it at the same offset (refused as a load that
-is not the 8-byte `ldr`), a post-index `str` through `sp`, a literal-pool `ldr`
-and a `ldr` with a decimal `#08` operand (each refused as an addressing mode the
-check does not model), moves `M3FP_BOOT_SCTLR` off its pinned address
-(refused), and replaces the boot-SCTLR `mrs` handover with a `movz`/`movk` of
-the same `0xc50838` (refused), with the unplanted synthetic blocks as the
-controls. So the `sctlr` pin, the handover behind it, the addressing-mode rule,
-the two store and load width rules and the two image gates are falsifiable
-without a virtual machine.
+is not the 8-byte `ldr`); the nine frame loads, the nine gate-word loads and the
+boot SCTLR load each narrowed in turn to a `w` destination (each refused as not
+an x-register, which is the only error in its block), a post-index `str` through
+`sp`, a literal-pool `ldr` and a `ldr` with a decimal `#08` operand (each refused
+as an addressing mode the check does not model), moves `M3FP_BOOT_SCTLR` off its
+pinned address (refused), and replaces the boot-SCTLR `mrs` handover with a
+`movz`/`movk` of the same `0xc50838` (refused), with the unplanted synthetic
+blocks as the controls. So the `sctlr` pin, the handover behind it, the
+addressing-mode rule, the store-width bound, the three load-width rules and the
+two image gates are falsifiable without a virtual machine.
 
 The guest must power itself off within the settle window (`--settle`, default
 10 s); an exit before the terminal line is a failure.

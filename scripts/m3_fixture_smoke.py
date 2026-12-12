@@ -222,6 +222,11 @@ TARGET_RE = re.compile(r"^(?:0x)?([0-9a-f]+)(?:\s|<)")
 BRACKET_RE = re.compile(
     r"^\[\s*(x\d+|sp)(?:\s*,\s*#([+-]?(?:0x[0-9a-f]+|\d+)))?\s*\]$")
 REGISTER_RE = re.compile(r"^(?:x\d+|w\d+|sp|wsp)$")
+# A load whose destination is not an x-register reads fewer than eight bytes.
+# Every field the stop handler loads - a frame slot, a gate word, the boot SCTLR
+# word - is eight bytes, so each load must name an x-register and not merely use
+# `ldr`: `ldr w9, [x0]` is the same mnemonic and the same offset as `ldr x9`.
+X_REGISTER_RE = re.compile(r"^x\d+$")
 # Mnemonics that write their first operand in the forms this image uses, used
 # by the boot-SCTLR def-use rule. A writing form outside this list is not
 # modelled, the same text-shaped limit as the rest of the disassembly checks.
@@ -564,6 +569,11 @@ def memory_operand(instruction):
     operands = operand_text(instruction)
     at = operands.find("[")
     return bracket(operands[at:]) if at >= 0 else None
+
+
+def destination_register(instruction):
+    """The destination field of a load, as the disassembler renders it."""
+    return operand_text(instruction).split(",")[0].strip()
 
 
 def register_aliases(register):
@@ -1006,18 +1016,33 @@ def check_stop(blocks, errors):
         errors.append(f"{STOP} loads frame offsets {[hex(x) for x in loaded]!r}, "
                       f"expected {[hex(x) for x in FRAME_OFFSETS]!r}")
     touched = store_and_load_addresses(block)
-    gate_reads = sorted(offset for _i, mnemonic, base, offset, address in touched
-                        if mnemonic == "ldr" and address is not None
-                        and GATE_ADDR <= address < GATE_ADDR + GATE_BYTES)
+    # Every load here reads an eight-byte field and must name an x-register: a
+    # `ldr w9, ...` is the same mnemonic and offset, and every value in these
+    # fields fits in 32 bits (the largest is the ESR, 0x56000000), so a 32-bit
+    # load prints the same number and only a width test can refuse it.
+    gate = [(index, offset) for index, mnemonic, _base, offset, address in touched
+            if mnemonic == "ldr" and address is not None
+            and GATE_ADDR <= address < GATE_ADDR + GATE_BYTES]
+    gate_reads = sorted(offset for _index, offset in gate)
     if gate_reads != [8 * index for index in range(GATE_WORDS)]:
         errors.append(f"{STOP} reads gate words {[hex(x) for x in gate_reads]!r}, "
                       f"expected {[hex(8 * i) for i in range(GATE_WORDS)]!r}")
-    sctlr = [(mnemonic, offset) for _i, mnemonic, base, offset, address in touched
+    for index, offset in gate:
+        destination = destination_register(block[index])
+        if not X_REGISTER_RE.match(destination):
+            errors.append(f"{STOP} reads gate word {offset:#x} into {destination}, "
+                          "which is not an x-register: a gate word is 8 bytes")
+    sctlr = [(mnemonic, offset, destination_register(block[index]))
+             for index, mnemonic, _base, offset, address in touched
              if address is not None and SCTLR_ADDR <= address < SCTLR_ADDR + 8]
-    if sctlr != [("ldr", 0)]:
-        errors.append(f"{STOP} touches the boot SCTLR word as {sctlr!r}, "
+    sctlr_shape = [(mnemonic, offset) for mnemonic, offset, _d in sctlr]
+    if sctlr_shape != [("ldr", 0)]:
+        errors.append(f"{STOP} touches the boot SCTLR word as {sctlr_shape!r}, "
                       "expected one load")
-    for _index, mnemonic, base, offset, address in touched:
+    elif not X_REGISTER_RE.match(sctlr[0][2]):
+        errors.append(f"{STOP} reads the boot SCTLR word into {sctlr[0][2]}, "
+                      "which is not an x-register: the word is 8 bytes")
+    for index, mnemonic, base, offset, address in touched:
         if base == "sp":
             # The handler's own 0x100-byte frame, used to marshal panic
             # arguments: stores only, in every store width, inside
@@ -1037,9 +1062,13 @@ def check_stop(blocks, errors):
             # `loaded` list above unchanged and would pass an offset test alone.
             # A store through `x0` is refused below by the `outside` rule.
             if mnemonic not in STORE_WIDTHS:
+                destination = destination_register(block[index])
                 if mnemonic != "ldr":
                     errors.append(f"{STOP} reads the captured frame with "
                                   f"{mnemonic!r}, expected the 8-byte ldr")
+                elif not X_REGISTER_RE.match(destination):
+                    errors.append(f"{STOP} reads a frame slot into {destination}, "
+                                  "which is not an x-register: a slot is 8 bytes")
                 elif offset not in FRAME_SLOTS.values():
                     errors.append(f"{STOP} reads frame offset {offset:#x}, which "
                                   "is not one of the nine slots")
@@ -1511,8 +1540,14 @@ def analyse(lines, scenario):
     return errors
 
 
-def synthetic_stop(extra=None):
-    """A stop block `check_stop` accepts, plus at most one planted instruction."""
+def synthetic_stop(extra=None, narrow=None):
+    """A stop block `check_stop` accepts, plus at most one planted instruction.
+
+    `narrow` gives every load of one rule a `w` destination instead of the `x`
+    one the handler uses, so a control can isolate that rule's width test:
+    "frame", "gate" or "sctlr". The block is otherwise the accepted one, so no
+    other check fires and the refusal has exactly one reason.
+    """
     block = []
     address = 0x4008_3000
 
@@ -1522,14 +1557,15 @@ def synthetic_stop(extra=None):
         address += 4
 
     for offset in FRAME_OFFSETS:
-        emit("ldr", f"x9, [x0, #{offset:#x}]")
+        emit("ldr", f"{'w9' if narrow == 'frame' else 'x9'}, [x0, #{offset:#x}]")
     # The trailing symbol text is how objdump renders an `adr`, and it is what
     # `store_and_load_addresses` reads to resolve the base register.
     emit("adr", f"x17, {GATE_ADDR:#x} <M3FP_GATE>")
     for index in range(GATE_WORDS):
-        emit("ldr", f"x{index}, [x17, #{8 * index:#x}]")
+        register = f"w{index}" if narrow == "gate" else f"x{index}"
+        emit("ldr", f"{register}, [x17, #{8 * index:#x}]")
     emit("adr", f"x8, {SCTLR_ADDR:#x} <M3FP_BOOT_SCTLR>")
-    emit("ldr", "x3, [x8]")
+    emit("ldr", "w3, [x8]" if narrow == "sctlr" else "x3, [x8]")
     if extra is not None:
         emit(*extra)
     return block
@@ -1624,6 +1660,21 @@ def selftest():
     check_stop({STOP: synthetic_stop(("ldrb", "w9, [x0, #0x0]"))}, errors)
     check("a byte load from the captured frame", errors, False,
           "expected the 8-byte ldr")
+    # One control per load rule: the same `ldr` with a `w` destination reads four
+    # bytes of an eight-byte field, and the low half is the whole value for all of
+    # them, so no terminal line can tell the difference.
+    errors = []
+    check_stop({STOP: synthetic_stop(narrow="frame")}, errors)
+    check("a 32-bit load from a frame slot", errors, False,
+          "not an x-register")
+    errors = []
+    check_stop({STOP: synthetic_stop(narrow="gate")}, errors)
+    check("a 32-bit load from a gate word", errors, False,
+          "not an x-register")
+    errors = []
+    check_stop({STOP: synthetic_stop(narrow="sctlr")}, errors)
+    check("a 32-bit load of the boot SCTLR word", errors, False,
+          "not an x-register")
     errors = []
     check_addressing_modes({STOP: synthetic_stop()}, errors)
     check("the addressing-mode control", errors, True)
