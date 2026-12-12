@@ -1032,9 +1032,17 @@ def check_stop(blocks, errors):
                               f"[sp, {offset:#x}]")
             continue
         if base == "x0":
-            if offset not in FRAME_SLOTS.values():
-                errors.append(f"{STOP} reads frame offset {offset:#x}, which is "
-                              "not one of the nine slots")
+            # The nine slots are 8-byte fields, so a load of one is the 8-byte
+            # `ldr` and nothing narrower: a `ldrb` at a slot offset leaves the
+            # `loaded` list above unchanged and would pass an offset test alone.
+            # A store through `x0` is refused below by the `outside` rule.
+            if mnemonic not in STORE_WIDTHS:
+                if mnemonic != "ldr":
+                    errors.append(f"{STOP} reads the captured frame with "
+                                  f"{mnemonic!r}, expected the 8-byte ldr")
+                elif offset not in FRAME_SLOTS.values():
+                    errors.append(f"{STOP} reads frame offset {offset:#x}, which "
+                                  "is not one of the nine slots")
             continue
         if address is None:
             errors.append(f"{STOP} addresses memory through an unresolved "
@@ -1046,8 +1054,11 @@ def check_stop(blocks, errors):
             continue
         errors.append(f"{STOP} reads memory at {address:#x}, which is neither "
                       "the frame, the gate, nor the boot SCTLR word")
+    # Every store form the handler may use must go through its own frame: the
+    # `sp` branch above bounds those by width, and this refuses the same forms on
+    # any other base, including the captured frame the handler only reads.
     outside = [operand_text(instruction) for instruction in block
-               if instruction[1] in ("str", "stp")
+               if instruction[1] in STORE_WIDTHS
                and memory_operand(instruction)
                and memory_operand(instruction)[0] != "sp"]
     if outside:
@@ -1602,6 +1613,17 @@ def selftest():
     check_stop({STOP: synthetic_stop(("str", "x9, [sp, #-0x8]"))}, errors)
     check("a store below the frame", errors, False,
           "writes outside its own stack frame")
+    # Both rules on the captured-frame side: a store there is outside the
+    # handler's own frame whatever its width, and a load of a slot is the
+    # 8-byte `ldr`.
+    errors = []
+    check_stop({STOP: synthetic_stop(("strb", "w11, [x0, #0x0]"))}, errors)
+    check("a byte store through the captured frame", errors, False,
+          "writes memory outside its own frame")
+    errors = []
+    check_stop({STOP: synthetic_stop(("ldrb", "w9, [x0, #0x0]"))}, errors)
+    check("a byte load from the captured frame", errors, False,
+          "expected the 8-byte ldr")
     errors = []
     check_addressing_modes({STOP: synthetic_stop()}, errors)
     check("the addressing-mode control", errors, True)

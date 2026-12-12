@@ -598,12 +598,18 @@ the image is not run.
   one `bl` to the stop and a fall-through to the park, where the park is one
   self-branch; the stop handler's nine frame loads at the exact offsets, nine
   gate-word loads by symbol, one load of the boot SCTLR word at its pinned
-  address, no other load and no load through `sp`, no `mrs`, no pair load, and
-  no store outside its own stack frame; the leaf's exact sequence with each
-  refusal branch outside the leaf and targeting its own stub; the boot order of
-  §6 with exactly one call of each and no other caller of the leaf, the copy or
-  the enable sequence; the boot SCTLR handover by
-  def-use, the value stored at `0x4008_d000` written by the nearest preceding
+  address, no other load, no load through `sp` and no captured-frame load other
+  than the 8-byte `ldr` (a `ldrb` at a slot offset would read part of an 8-byte
+  field and leave the nine-offset list unchanged), no `mrs`, no pair
+  load, and no store outside its own stack frame in any of the seven store
+  forms, bounded by each form's own width - a `strb` at `0xff` ends exactly at
+  `0x100` and is accepted, a `strh` there is refused, and a `w`-register `str`
+  at `0xfc` is refused because the bound uses the x-register width, so the
+  mistake that width could make is to refuse, never to accept; the leaf's exact
+  sequence with each refusal branch outside the leaf and targeting its own stub;
+  the boot order of §6 with exactly one call of each and no other caller of the
+  leaf, the copy or the enable sequence; the boot SCTLR handover by def-use, the
+  value stored at `0x4008_d000` written by the nearest preceding
   instruction that writes that register, which must be the `mrs SCTLR_EL1`, so
   a stored constant is refused; and the copy loop loading from both page
   symbols, writing both frames and setting up exactly two one-page copies.
@@ -662,15 +668,22 @@ refused line each pass; the accepted line plus a stray ` sctlr=`, the accepted
 line with one tampered gate field, the refused line with `0xc50837`, the
 refused line without its `sctlr` field, the refused line with an extra field, an
 extra line and a repeated pre-entry line are each refused for the named reason.
-The same run plants one `ldr` through `sp` in a synthetic stop block (refused as
+The same run plants in a synthetic stop block one `ldr` through `sp` (refused as
 a read through `sp`), a `stur` through `sp` at offset zero (accepted, which pins
-the write side of that branch), a post-index `str` through `sp` and a
-literal-pool `ldr` (each refused as an addressing mode the check does not
-model), moves `M3FP_BOOT_SCTLR` off its pinned address (refused), and replaces
-the boot-SCTLR `mrs` handover with a `movz`/`movk` of the same `0xc50838`
-(refused), with the unplanted synthetic blocks as the controls. So the `sctlr`
-pin, the handover behind it, the addressing-mode rule and the two image gates
-are falsifiable without a virtual machine.
+the write side of that branch), a `strb` at the frame's last byte `0xff`
+(accepted, since one byte ends exactly at `0x100`), a `strh` at `0xff` and a
+`str` at `-0x8` (each refused as a write outside the frame, which pins the
+bound in both directions and its use of each store's width), a `strb` through
+the captured frame at slot offset zero (refused as a write outside the
+handler's frame) and a `ldrb` from it at the same offset (refused as a load that
+is not the 8-byte `ldr`), a post-index `str` through `sp`, a literal-pool `ldr`
+and a `ldr` with a decimal `#08` operand (each refused as an addressing mode the
+check does not model), moves `M3FP_BOOT_SCTLR` off its pinned address
+(refused), and replaces the boot-SCTLR `mrs` handover with a `movz`/`movk` of
+the same `0xc50838` (refused), with the unplanted synthetic blocks as the
+controls. So the `sctlr` pin, the handover behind it, the addressing-mode rule,
+the two store and load width rules and the two image gates are falsifiable
+without a virtual machine.
 
 The guest must power itself off within the settle window (`--settle`, default
 10 s); an exit before the terminal line is a failure.
@@ -682,7 +695,7 @@ as `svc-imm` fails five checks (first: it lacks the `svc-imm` build marker);
 the `sp-el0` image presented as `spsr-nzcv` fails two; the `movz-x2` image
 presented as `movz-x8` fails five.
 
-The runner's disassembly checks are text-shaped and have four honest limits.
+The runner's disassembly checks are text-shaped and have six honest limits.
 They match mnemonics and operand text, so an encoding outside the modelled set
 fails the sequence check rather than being decoded semantically; and the set of
 mnemonics treated as a memory access is itself an enumerated list,
@@ -691,8 +704,8 @@ relatives are in neither it nor the atomic-RMW scan - such an instruction in a
 block matched by constraint rather than as an exact sequence (the stop handler,
 the copy loop) would reach no address check at all. The seven images contain 14
 distinct `ld*`/`st*` mnemonics, 74 distinct mnemonics in all, and every one of
-them is in the list; a future appearance would show up only as a changed digest
-for a reader to notice. Blocks are bounded by the symbol size `llvm-nm -S`
+the fourteen is in the list; a future appearance would show up only as a changed
+digest for a reader to notice. Blocks are bounded by the symbol size `llvm-nm -S`
 reports, with no second reader to cross-check that size against the section
 table. The bound can cut only one way that matters: a size smaller than the
 symbol quietly shortens the window a check reads, and the runner cannot see
@@ -706,7 +719,15 @@ bounds that, and nothing else does. Last, the boot-SCTLR def-use rule counts a
 write as a mnemonic in an explicit list writing its first operand, so an
 intervening write in a form outside that list would not be seen; the constant
 the rule exists to refuse (`movz`/`movk`) is in the list, and the digest bounds
-the rest in the same way.
+the rest in the same way. Two further shapes are recorded rather than checked.
+`m3f_unexpected`'s 25-instruction body is pinned only by its presence and by
+being the branch target of the fifteen terminal slots; unlike the blocks in
+`PINNED_BLOCKS` it is not matched as a sequence, so a changed body inside the
+same symbol would show up only as a changed image digest. And
+`check_addressing_modes` walks `PINNED_BLOCKS` with `blocks.get(name, [])`, so a
+pinned block missing from the disassembly contributes no instruction and raises
+no error from that check - it is the exact-sequence check for the same block
+that refuses a missing block, and every member of `PINNED_BLOCKS` has one.
 
 The runner does not verify the compiler against `rust-toolchain.toml`:
 `scripts/x86_smoke.py` is the smoke with the pin guard, so no evidence here
