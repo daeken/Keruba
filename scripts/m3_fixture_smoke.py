@@ -30,13 +30,17 @@ derived from the frozen fixture; no second object may embed either page or the
 gate; the sixteen vector slots, the capture body, the terminal stop handler and
 the transition leaf must match their reviewed instruction sequences; the stop
 handler must read its nine scalars only from the captured frame and its nine
-expected operands only from the gate symbol; the image must hold exactly one
+expected operands only from the gate symbol; every memory instruction in the
+blocks those checks cover must carry an addressing mode the checks read, so a
+post-index, pre-index, register-offset or literal-pool form is refused rather
+than passed over; the image must hold exactly one
 `eret` and exactly one `hvc`; the boot function must write the saved `SCTLR_EL1`
 symbol once, before the copy, and take the sole EL0 edge through the leaf.
 `--selftest` runs the negative set for the runtime analysis on the host, with no
 build and no emulator: a synthetic log that is right in every field must pass,
 and each of a tampered field, a different `sctlr` value, a missing `sctlr`
-field, an extra field and an extra line must be refused.
+field, an extra field, an extra line and a planted addressing mode must be
+refused.
 
 Toolchain
 ---------
@@ -189,6 +193,16 @@ NEXT_PCS = ("elr=0x4000a0", "elr=0x4000ac")
 # Symbols whose blocks must carry no return, no exception and no RMW.
 SCANNED = tuple("__m3fp_vector_" + slot for _o, slot in VECTOR_SLOTS)
 SCANNED = SCANNED + (CAPTURE, PARK, STOP)
+# The blocks whose memory instructions must all be readable by `memory_operand`:
+# the sixteen slots, the capture body, the park, the stop handler, the leaf, the
+# copy loop and the enable sequence - the blocks the runner pins instruction by
+# instruction, where an access the parser cannot see would be accepted instead
+# of refused. `keruba_kernel_main` is not here: it is compiler-generated boot
+# code containing register-offset forms (`[x21, x11, lsl #3]`), and no check
+# claims to enumerate the boot function's memory accesses - its claims are the
+# order of its three calls, the one modelled store of the SCTLR word and the
+# def-use handover behind it.
+PINNED_BLOCKS = SCANNED + (LEAF, COPY_PAGES, ENABLE_MMU)
 
 # Atomic read-modify-write families: the exclusive pair forms, the LSE
 # at/react/compare-and-swap forms in every width and ordering, and FEAT_LS64.
@@ -203,7 +217,10 @@ LABEL_RE = re.compile(r"^([0-9a-f]+) <(\S+)>:")
 # demangled name may contain spaces, so the name is the rest of the line).
 SYMBOL_RE = re.compile(r"^([0-9a-f]+)\s+([0-9a-f]+)\s+(\S)\s+(.*\S)\s*$")
 TARGET_RE = re.compile(r"^(?:0x)?([0-9a-f]+)(?:\s|<)")
-BRACKET_RE = re.compile(r"^\[\s*(x\d+|sp)(?:\s*,\s*#(0x[0-9a-f]+|-?\d+))?\s*\]$")
+# A single `[base]` or `[base, #imm]` operand, the only addressing mode these
+# checks read. The immediate may be signed and in either base (`#-0x10`).
+BRACKET_RE = re.compile(
+    r"^\[\s*(x\d+|sp)(?:\s*,\s*#([+-]?(?:0x[0-9a-f]+|\d+)))?\s*\]$")
 REGISTER_RE = re.compile(r"^(?:x\d+|w\d+|sp|wsp)$")
 # Mnemonics that write their first operand in the forms this image uses, used
 # by the boot-SCTLR def-use rule. A writing form outside this list is not
@@ -215,6 +232,17 @@ DEST_MNEMONICS = frozenset((
     "csel", "csinc", "csinv", "csneg", "cset", "csetm", "ldr", "ldrb",
     "ldrh", "ldrsb", "ldrsh", "ldrsw", "ldur", "ldurb", "ldurh",
     "ldursb", "ldursh", "ldursw", "ldp",
+))
+# Mnemonics that address memory through a bracketed operand. `memory_operand`
+# reads only `[base]` and `[base, #imm]`, so `check_addressing_modes` refuses
+# every other form of these mnemonics in the blocks it walks: a post-index,
+# pre-index, register-offset or literal-pool form would be invisible to the
+# address checks rather than refused by them.
+MEMORY_MNEMONICS = frozenset((
+    "ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw",
+    "ldur", "ldurb", "ldurh", "ldursb", "ldursh", "ldursw",
+    "str", "strb", "strh", "stur", "sturb", "sturh",
+    "ldp", "stp",
 ))
 NAME_TOKENS = ("syscall", "dispatch", "pipe", "filedescriptor",
                "file_descriptor", "descriptor", "exitstatus", "exit_status",
@@ -492,6 +520,13 @@ def target_of(instruction):
 
 
 def mnemonic_of(instruction):
+    """The mnemonic the sequence checks compare, with two aliases folded in.
+
+    The disassembler prints `movz` and `adrp` under their own names, so folding
+    them here is what lets the boot-SCTLR def-use rule see both: `DEST_MNEMONICS`
+    names `mov` and `adr`, not their aliases, and the rule would otherwise miss a
+    `movz`/`movk` constant or an `adrp` page address entirely.
+    """
     mnemonic = instruction[1]
     if mnemonic == "movz":
         return "mov"
@@ -512,11 +547,7 @@ def bracket(operands):
 
 def memory_operand(instruction):
     """(base, offset) when the instruction addresses memory, else None."""
-    mnemonic = mnemonic_of(instruction)
-    if mnemonic not in ("ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw",
-                        "ldur", "ldurb", "ldurh", "ldursb", "ldursh", "ldursw",
-                        "str", "strb", "strh", "stur", "sturb", "sturh",
-                        "ldp", "stp"):
+    if mnemonic_of(instruction) not in MEMORY_MNEMONICS:
         return None
     operands = operand_text(instruction)
     at = operands.find("[")
@@ -588,6 +619,27 @@ def store_and_load_addresses(block):
             address = None if base not in known else known[base] + offset
             touched.append((index, mnemonic, base, offset, address))
     return touched
+
+
+def check_addressing_modes(blocks, errors):
+    """Refuse a memory instruction whose addressing mode is not modelled.
+
+    Every address check in this runner walks `store_and_load_addresses`, which
+    reads one `[base]` or `[base, #imm]` operand and skips everything else. A
+    post-index, pre-index, register-offset or literal-pool form would therefore
+    be invisible to those checks and accepted rather than refused, so the blocks
+    those checks claim completeness over are walked here and every memory
+    instruction must parse. A form this check does not model is named, not
+    skipped.
+    """
+    for name in PINNED_BLOCKS:
+        for instruction in blocks.get(name, []):
+            if instruction[1] not in MEMORY_MNEMONICS:
+                continue
+            if memory_operand(instruction) is None:
+                errors.append(f"{name} uses an addressing mode this check does "
+                              f"not model: {instruction[1]} "
+                              f"{operand_text(instruction)!r}")
 
 
 # --- Static image checks ---------------------------------------------------
@@ -956,11 +1008,12 @@ def check_stop(blocks, errors):
     for _index, mnemonic, base, offset, address in touched:
         if base == "sp":
             # The handler's own 0x100-byte frame, used to marshal panic
-            # arguments: stores and pair stores only. A load through `sp` would
+            # arguments: stores and pair stores only, in any store width. A load
+            # through `sp` would
             # read live stack rather than the captured frame, which is what the
             # contract says the nine frame slots are for, so it is refused.
-            if mnemonic not in ("stp", "str"):
-                errors.append(f"{STOP} loads memory through sp: "
+            if mnemonic not in ("stp", "str", "stur"):
+                errors.append(f"{STOP} reads memory through sp: "
                               f"{mnemonic} [sp, {offset:#x}]")
             elif offset + (16 if mnemonic == "stp" else 8) > 0x100:
                 errors.append(f"{STOP} writes outside its own stack frame: "
@@ -1307,6 +1360,7 @@ def check_image(path, scenario):
     except rust_tools.ToolProblem as problem:
         raise rust_tools.ToolProblem(f"{path}: cannot disassemble with the "
                                      f"compiler's LLVM tools: {problem}")
+    check_addressing_modes(blocks, errors)
     check_plain(blocks, image, errors)
     check_vectors(blocks, errors)
     check_capture(blocks, errors)
@@ -1518,8 +1572,27 @@ def selftest():
     check("the stop block control", errors, True)
     errors = []
     check_stop({STOP: synthetic_stop(("ldr", "x9, [sp, #0x10]"))}, errors)
-    check("a stop block load through sp", errors, False,
-          "loads memory through sp")
+    check("a stop block read through sp", errors, False,
+          "reads memory through sp")
+    errors = []
+    check_stop({STOP: synthetic_stop(("stur", "x9, [sp, #0x0]"))}, errors)
+    check("a stop block store through sp", errors, True)
+    errors = []
+    check_addressing_modes({STOP: synthetic_stop()}, errors)
+    check("the addressing-mode control", errors, True)
+    # Each planted access is one `check_stop` does not see: the parser reads no
+    # operand, so without this rule the block would be accepted silently.
+    errors = []
+    check_addressing_modes(
+        {STOP: synthetic_stop(("str", "x9, [sp], #0x8"))}, errors)
+    check("a post-index store through sp", errors, False,
+          "addressing mode this check does not model")
+    errors = []
+    check_addressing_modes(
+        {STOP: synthetic_stop(("ldr", f"x9, {SCTLR_ADDR:#x} <M3FP_GATE>"))},
+        errors)
+    check("a literal-pool load", errors, False,
+          "addressing mode this check does not model")
     errors = []
     check_symbols([("M3FP_BOOT_SCTLR", SCTLR_ADDR + 8, 8, "b")], set(), errors)
     check("the boot SCTLR word off its pinned address", errors, False,

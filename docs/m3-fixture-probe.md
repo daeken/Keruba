@@ -329,9 +329,7 @@ future regime change cannot keep a stale user translation.
 
 The RW entries stop at `__image_end`: the builder and the readback loop both use
 the same 28-page count, `141..168`, exactly the RW `PT_LOAD`'s `memsz` of
-`0x1c000`, so nothing past `0x400a_9000` is mapped even though it is RAM. This
-was not true in the first revision: its two loops used different bounds and
-mapped seven pages past the image, and the shared count is the correction.
+`0x1c000`, so nothing past `0x400a_9000` is mapped even though it is RAM.
 
 ### Ordering
 
@@ -586,7 +584,10 @@ the image is not run.
   guard reads names from a second, demangled `llvm-nm -C` run, because nm prints
   mangled names by default and a mangled name never contains `::`; the pins and
   the duplicate check keep the mangled names, since demangling is not injective
-  (two crate instances here share the text `<&str as core::fmt::Display>::fmt`).
+  (of this image's 92 defined symbols, three demangle to `<&str as
+  core::fmt::Display>::fmt` - they differ only by crate disambiguator, `_4core`,
+  `_12arch_aarch64` and `_16m3_fixture_probe` - and `<arch_aarch64::console::Uart
+  as core::fmt::Write>::write_char` and `…::write_fmt` each demangle to two).
   A demangled name may contain spaces, which is why that line is parsed by nm's
   columns rather than split.
 - Disassembly, for all sixteen slots, the capture body, the park, the stop
@@ -598,14 +599,23 @@ the image is not run.
   self-branch; the stop handler's nine frame loads at the exact offsets, nine
   gate-word loads by symbol, one load of the boot SCTLR word at its pinned
   address, no other load and no load through `sp`, no `mrs`, no pair load, and
-  no store outside its own stack frame; the leaf's
-  exact sequence with each refusal branch outside the leaf and targeting its own
-  stub; the boot order of §6 with exactly one call of each and no other caller
-  of the leaf, the copy or the enable sequence; the boot SCTLR handover by
+  no store outside its own stack frame; the leaf's exact sequence with each
+  refusal branch outside the leaf and targeting its own stub; the boot order of
+  §6 with exactly one call of each and no other caller of the leaf, the copy or
+  the enable sequence; the boot SCTLR handover by
   def-use, the value stored at `0x4008_d000` written by the nearest preceding
   instruction that writes that register, which must be the `mrs SCTLR_EL1`, so
   a stored constant is refused; and the copy loop loading from both page
   symbols, writing both frames and setting up exactly two one-page copies.
+  Underlying all of these, every `ldr`/`ldp`/`ldur`/`str`/`stp`/`stur` (each
+  width form) in those blocks and in the enable sequence must carry a single
+  `[base]` or `[base, #imm]` operand: the address checks read that operand and
+  would otherwise pass over a post-index, pre-index, register-offset or
+  literal-pool access silently, so such a form is refused by name as "an
+  addressing mode this check does not model". The boot function
+  `keruba_kernel_main` is not covered: it is compiler-generated code with
+  register-offset forms (`[x21, x11, lsl #3]`), and no check claims to enumerate
+  its memory accesses.
 - No `eret`, `svc`, `hvc`, `br`, `blr`, `ret`, `ldp` or atomic read-modify-write
   in any slot, the capture body, the park or the stop handler; no `msr` of
   `ELR_EL1`, `SP_EL0`, `SPSR_EL1` or `DAIF` there; exactly one `ERET` and exactly
@@ -652,12 +662,15 @@ refused line each pass; the accepted line plus a stray ` sctlr=`, the accepted
 line with one tampered gate field, the refused line with `0xc50837`, the
 refused line without its `sctlr` field, the refused line with an extra field, an
 extra line and a repeated pre-entry line are each refused for the named reason.
-The same run plants one `ldr` through `sp` in a synthetic stop block (refused),
-moves `M3FP_BOOT_SCTLR` off its pinned address (refused), and replaces the
-boot-SCTLR `mrs` handover with a `movz`/`movk` of the same `0xc50838` (refused),
-with the unplanted synthetic blocks as the controls. So the `sctlr` pin, the
-handover behind it and the two image gates are falsifiable without a virtual
-machine.
+The same run plants one `ldr` through `sp` in a synthetic stop block (refused as
+a read through `sp`), a `stur` through `sp` at offset zero (accepted, which pins
+the write side of that branch), a post-index `str` through `sp` and a
+literal-pool `ldr` (each refused as an addressing mode the check does not
+model), moves `M3FP_BOOT_SCTLR` off its pinned address (refused), and replaces
+the boot-SCTLR `mrs` handover with a `movz`/`movk` of the same `0xc50838`
+(refused), with the unplanted synthetic blocks as the controls. So the `sctlr`
+pin, the handover behind it, the addressing-mode rule and the two image gates
+are falsifiable without a virtual machine.
 
 The guest must power itself off within the settle window (`--settle`, default
 10 s); an exit before the terminal line is a failure.
@@ -669,7 +682,7 @@ as `svc-imm` fails five checks (first: it lacks the `svc-imm` build marker);
 the `sp-el0` image presented as `spsr-nzcv` fails two; the `movz-x2` image
 presented as `movz-x8` fails five.
 
-The runner's disassembly checks are text-shaped and have three honest limits.
+The runner's disassembly checks are text-shaped and have four honest limits.
 They match mnemonics and operand text, so an encoding outside the modelled set
 fails the sequence check rather than being decoded semantically. Blocks are
 bounded by the symbol size `llvm-nm -S` reports, with no second reader to
@@ -694,10 +707,17 @@ names a compiler version. `llvm-nm` and `llvm-objdump` are the ones installed
 beside the compiler cargo would run (`RUSTC`/`CARGO_BUILD_RUSTC` when set,
 otherwise `rustc` on `PATH`, selected by `scripts/rust_tools.py`), so a compiler
 override cannot build the image and leave another compiler's tools checking it.
-A tool that cannot answer, a compiler that cannot be run, and a set
+An LLVM tool that cannot answer, a compiler that cannot be run, and a set
 `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` are
-all environment problems: the run exits `3` before or instead of a scenario, so
-an unusable toolchain never reads as "a scenario failed".
+all environment problems, and each exits `3` rather than reporting a failed
+scenario. A set wrapper and an unrunnable compiler are refused after the
+fixture load and before the QEMU probe, so they print a single environment
+problem line and neither a `scenario` heading nor a `FAIL` line. An LLVM tool that
+cannot answer is discovered later, inside the image checks: the output is that
+scenario's heading, the `environment problem` line naming the tool and the
+compiler that chose it, and then the run's own `m3-fixture-smoke: FAIL` line -
+so the exit status, not the word `FAIL`, is what separates an unusable toolchain
+from a scenario that ran and failed.
 
 ## 10. Evidence and external trust
 
