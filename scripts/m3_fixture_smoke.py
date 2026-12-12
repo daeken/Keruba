@@ -1205,6 +1205,15 @@ def check_boot_sctlr(main, store_index, errors):
         writer = main[index]
         operands = [part.strip() for part in operand_text(writer).split(",")]
         if writer[1] == "mrs" and operands[-1] == "SCTLR_EL1":
+            # The reading end of the same truncation: `mrs w8, SCTLR_EL1`
+            # zero-extends the low half, so the `str x8` after it stores a value
+            # the `mrs` never produced. 0xc50838 fits in 32 bits, so the banner
+            # would not move either.
+            read = first_register(writer)
+            if not X_REGISTER_RE.match(read):
+                errors.append(
+                    f"{MAIN} reads SCTLR_EL1 into {read} at {writer[0]:#x}, "
+                    "which is not an x-register: the value is 8 bytes")
             return
         errors.append(
             f"{MAIN} stores the boot SCTLR word from {source}, which the "
@@ -1738,28 +1747,42 @@ def selftest():
     check_boot_sctlr(constant, 3, errors)
     check("a boot SCTLR store from a constant", errors, False,
           "must be the one")
-    # Through `check_boot`, not the rule alone: a narrow store must produce one
-    # width error and not a cascade from the ordered-boot-path rule, which needs
-    # the store to be found and the three calls in order. Operand text is written
-    # the way the disassembler prints it, without digit separators and with the
-    # symbol in angle brackets, because `target_of` and the `adrp` reader parse
-    # that form and nothing else.
-    narrow_boot = [(0x4008_1000, "mrs", "x8, SCTLR_EL1"),
-                   (0x4008_1004, "tbnz", "w8, #0x0, 0x40082000 <m3f_copy_pages>"),
-                   (0x4008_1008, "adrp", "x9, 0x4008d000 <__bss_start>"),
-                   (0x4008_100c, "str", "w8, [x9]"),
-                   (0x4008_1010, "bl", "0x40082000 <m3f_copy_pages>"),
-                   (0x4008_1014, "bl", "0x40083000 <m3f_enable_mmu>"),
-                   (0x4008_1018, "bl", "0x40084000 <m3f_entry_self_check>")]
-    errors = []
-    check_boot({MAIN: narrow_boot,
+    # Through `check_boot`, not the rule alone: either narrow end must produce
+    # one width error and not a cascade from the ordered-boot-path rule, which
+    # needs the store to be found and the three calls in order. Operand text is
+    # written the way the disassembler prints it, without digit separators and
+    # with the symbol in angle brackets, because `target_of` and the `adrp`
+    # reader parse that form and nothing else.
+    def synthetic_boot(read="x8, SCTLR_EL1", store="x8, [x9]"):
+        return {MAIN: [
+                    (0x4008_1000, "mrs", read),
+                    (0x4008_1004, "tbnz", "w8, #0x0, 0x40082000 <m3f_copy_pages>"),
+                    (0x4008_1008, "adrp", "x9, 0x4008d000 <__bss_start>"),
+                    (0x4008_100c, "str", store),
+                    (0x4008_1010, "bl", "0x40082000 <m3f_copy_pages>"),
+                    (0x4008_1014, "bl", "0x40083000 <m3f_enable_mmu>"),
+                    (0x4008_1018, "bl", "0x40084000 <m3f_entry_self_check>")],
                 COPY_PAGES: [(0x4008_2000, "ret", "")],
                 ENABLE_MMU: [(0x4008_3000, "ret", "")],
-                LEAF: [(0x4008_4000, "eret", "")]}, errors)
+                LEAF: [(0x4008_4000, "eret", "")]}
+    errors = []
+    check_boot(synthetic_boot(store="w8, [x9]"), errors)
     check("a 32-bit boot SCTLR store", errors, False, "not an x-register")
     if len(errors) != 1:
         failures.append(f"a 32-bit boot SCTLR store: expected exactly one "
                         f"problem, got {errors!r}")
+    # The producer end of the same truncation, then the block both narrow
+    # controls are planted in: accepted as it stands, so each refusal comes from
+    # the width and not from the harness.
+    errors = []
+    check_boot(synthetic_boot(read="w8, SCTLR_EL1"), errors)
+    check("a 32-bit boot SCTLR read", errors, False, "not an x-register")
+    if len(errors) != 1:
+        failures.append(f"a 32-bit boot SCTLR read: expected exactly one "
+                        f"problem, got {errors!r}")
+    errors = []
+    check_boot(synthetic_boot(), errors)
+    check("the accepted synthetic boot block", errors, True)
 
     for failure in failures:
         print(f"m3-fixture-smoke: selftest: {failure}", file=sys.stderr)

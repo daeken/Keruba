@@ -619,9 +619,16 @@ the image is not run.
   instruction that writes that register, which must be the `mrs SCTLR_EL1`, so
   a stored constant is refused, and a store whose source is not an x-register,
   so `str w8` after that `mrs` is refused as well - `0xc50838` fits in 32 bits,
-  so the truncated store would print the same banner value; and the copy loop
-  loading from both page symbols, writing both frames and setting up exactly
-  two one-page copies.
+  so the truncated store would print the same banner value; that `mrs` reading
+  into an x-register, so `mrs w8, SCTLR_EL1` behind an accepted `str x8` is
+  refused from the other end of the same truncation; and the copy loop loading
+  from both page symbols, writing both frames and setting up exactly two
+  one-page copies. The width rules are one rule stated three times - a load
+  into a register, a store from a register, a system-register read into a
+  register - and it has no exceptions here: every register that carries a value
+  the handler prints is an x-register at the instruction that writes it and at
+  the instruction that reads it, so a `w` anywhere in such a chain is refused
+  rather than accepted when the low half happens to be the whole value.
   Underlying all of these, every `ldr`/`ldp`/`ldur`/`str`/`stp`/`stur` (each
   width form) in those blocks and in the enable sequence must carry a single
   `[base]` or `[base, #imm]` operand: the address checks read that operand and
@@ -693,15 +700,19 @@ at a counted address (refused as a gate word read with something other than the
 8-byte `ldr`, again the only error in its block); the boot-SCTLR handover put
 through `check_boot` rather than the rule alone with `str w8` in place of
 `str x8` (refused as not an x-register, exactly one error, so the narrow store
-did not starve the ordered-boot-path rule into a second one); a post-index `str`
-through `sp`, a literal-pool `ldr` and a `ldr` with a decimal `#08` operand
-(each refused as an addressing mode the check does not model), moves
+did not starve the ordered-boot-path rule into a second one) and again with
+`mrs w8, SCTLR_EL1` in place of `mrs x8, SCTLR_EL1` (refused the same way and
+with the same single error), the unplanted synthetic boot block passing as the
+control for both; a post-index `str` through `sp`, a literal-pool `ldr` and a
+`ldr` with a decimal `#08` operand (each refused as an addressing mode the
+check does not model), moves
 `M3FP_BOOT_SCTLR` off its pinned address (refused), and replaces the boot-SCTLR
 `mrs` handover with a `movz`/`movk` of the same `0xc50838` (refused), with the
 unplanted synthetic blocks as the controls. So the `sctlr` pin, the handover
 behind it, the addressing-mode rule, the store-width bound, the three
-load-width rules - each on the access form as well as on the register width -
-and the two image gates are falsifiable without a virtual machine.
+load-width rules - each on the access form and at both the writing and the
+reading end of the register - and the two image gates are falsifiable without a
+virtual machine.
 
 The guest must power itself off within the settle window (`--settle`, default
 10 s); an exit before the terminal line is a failure.
