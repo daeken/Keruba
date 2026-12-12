@@ -1070,21 +1070,21 @@ an undefined instruction. Even on a machine that allocated the pair to an
 SIMD instruction, this pin could not run it at EL0, since nothing in the
 image writes `CPACR_EL1` and that register's `FPEN` reset value is
 architecturally UNKNOWN, so the zero it holds here is the handover's
-(`CPACR_EL1` reads zero on the pinned invocation, before the first
-instruction). One boot measured the outcome, with only the literal moved to
-`0x1f0` and the digest bypassed: the same `+0x600` slot ran with `kind=12`
-(a synchronous exception from AArch32 EL0), the entry saved `spsr=0x1f0`,
-and `ELR_EL1` was `site + 2`: the preferred return address of an undefined
-instruction is its own address, not the next one. The gate would refuse that
-row on two fields at once: `spsr` is not its declared `0x1d0`, and the `elr`
-offset is not the four its declared `a32-svc-loop` site shape promises.
-Four properties would have to change for a T32 row, and they are why it is
-not this slice: its `ELR` lands mid-unit, `T` is a real field of the word
-rather than a bit to hold clear, instruction alignment is halfword rather
+(`CPACR_EL1` reads zero on the pinned invocation, read through the gdbstub
+before the first instruction). One boot measured the outcome, with only the
+literal moved to `0x1f0` and the digest bypassed: the same `+0x600` slot ran
+with `kind=12` (a synchronous exception from AArch32 EL0), the entry saved
+`spsr=0x1f0`, and `ELR_EL1` was `site + 2`: the preferred return address of an
+undefined instruction is its own address, not the next one. The gate would
+refuse that row on two fields at once: `spsr` is not its declared `0x1d0`, and
+the `elr` offset is not the four its declared `a32-svc-loop` site shape
+promises. Four properties would have to change for a T32 row, and they are why
+it is not this slice: its `ELR` lands mid-unit, `T` is a real field of the
+word rather than a bit to hold clear, instruction alignment is halfword rather
 than word, and the 4-byte scan unit would stop corresponding to one
-instruction. The measurement also shows what the row's declaration buys: a
-T32 row that declared an `a32-svc-loop` site would be told `site + 4` and
-would print `FAIL` on the machine's `site + 2`.
+instruction. The measurement also shows what the row's declaration buys: a T32
+row that declared an `a32-svc-loop` site would be told `site + 4` and would
+print `FAIL` on the machine's `site + 2`.
 
 On the six lower-EL rows the gate's `SPSR_EL1` constant is the literal the
 row's `mov` loads and the site is the row's own `adr` target, so both compared
