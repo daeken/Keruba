@@ -454,17 +454,22 @@ would be a further gap of the same kind; this slice builds no regime.
 
 Three boundaries of this scan belong with the AArch32 rows rather than only in
 section 11. Their site is not inside the `+0x600` slot's 0x80-byte vector
-entry: it is the row's own prologue function, reached by the `eret`, and `T`
-clear is both what makes its four bytes one A32 instruction - a single 4-byte
-scan unit - and what the `eret` writeback installs, so the state that fetches
-it is the state the word declares. The site words are pinned by encoding in
-the site-block rule (`ef000000`, then `eafffffe`), and the atomic scan does not
+entry: it is a label of its own in the image's `.text`, four-byte aligned
+after the row's prologue function, reached by the `eret`, and `T` clear is
+both what makes its four bytes one A32 instruction - a single 4-byte scan
+unit - and what the `eret` writeback installs, so the state that fetches it is
+the state the word declares. The site words are pinned by encoding in the
+site-block rule (`ef000000`, then `eafffffe`), and the atomic scan does not
 classify them: to that rule they are instructions, not literal-pool words, and
 the pinned disassembler's `<unknown>` for the `svc` matches nothing in the
-closed family list - the same limit stated above for any encoding newer than
-the pinned toolchain, bounded by the enforced digest. And the alignment words
-past the site must be exactly `("00000000", "udf #0x0")`, so a `nop` planted
-in one is refused whatever encoding a `nop` takes in A32 or T32 state.
+closed family list. That is the same limit stated above for any encoding newer
+than the pinned toolchain, and it covers any A32 or T32 instruction at this
+site, an atomic one included: the literal pin above and the enforced digest
+are the whole bound. The alignment words past the site, on the two sync rows
+whose site block carries them, must be exactly `("00000000", "udf #0x0")`, so
+a `nop` planted in one is refused whatever encoding a `nop` takes in A32 or
+T32 state; the four lower-EL loop rows' site block is the branch alone, so
+the alignment rule has nothing to read there and the digest is that bound.
 
 The 1004 words are the image's literal pool, `0x4008_0050`..`0x4008_1000` - from
 the `$d` mapping symbol to the vector page. Three are non-zero: the stack top
@@ -1054,17 +1059,21 @@ context was about to execute - the `b .` at the site - which is `site + 0`.
 **A T32 row is a later slice, and the narrow site is why.** With `T` set the
 same `eret` reaches the same `+0x600` slot, because the exception is still a
 synchronous one from AArch32 EL0, but the site's four bytes are then two
-16-bit T32 halfwords rather than one A32 word: `0x0000` is `movs r0, r0` and
-the word at `site + 2`, `0xef00fffe`, is a coprocessor encoding that is
-UNDEFINED when executed from EL0. One boot measured that, with only the literal
-moved to `0x1f0` and the digest bypassed: the same `+0x600` slot ran with
+16-bit T32 halfwords rather than one A32 word: `0x0000` is `movs r0, r0`, and
+the halfword pair at `site + 2`, `ef00 fffe`, is a 32-bit T32 encoding inside
+the Advanced SIMD data-processing space - `0xEF00` with `0x0000` as its second
+halfword decodes as `vhadd.s8 d0, d0, d0` - which the same pinned toolchain
+renders `<unknown>`: an undefined instruction, and one this image could not
+run at EL0 either way, since nothing in it writes `CPACR_EL1` and `FPEN`
+stays zero. One boot measured the outcome, with only the literal moved to
+`0x1f0` and the digest bypassed: the same `+0x600` slot ran with
 `kind=12` (a synchronous exception from AArch32 EL0), the entry saved
-`spsr=0x1f0`, and `ELR_EL1` was `site + 2`, the address of the faulting word,
-because the preferred return address of an undefined instruction is its own
-address and not the next one. The gate would refuse that row on two fields at
-once: `spsr` is not its declared `0x1d0`, and the `elr` offset is not the four
-its declared `a32-svc-loop` site shape promises. Four properties would have to
-change for a T32 row, and they are why it is not this slice: its `ELR` lands
+`spsr=0x1f0`, and `ELR_EL1` was `site + 2`: the preferred return address of
+an undefined instruction is its own address, not the next one. The gate would
+refuse that row on two fields at once: `spsr` is not its declared `0x1d0`,
+and the `elr` offset is not the four its declared `a32-svc-loop` site shape
+promises. Four properties would have to change for a T32 row, and they are
+why it is not this slice: its `ELR` lands
 mid-unit, `T` is a real field of the word rather than a bit to hold clear,
 instruction alignment is halfword rather than word, and the gate's 4-byte scan
 unit would stop corresponding to one instruction. The measurement also shows
@@ -1343,13 +1352,20 @@ with nothing else on a settled log and a clean PSCI off:
   class the row unmasks clear, and `E` clear. They are not their AArch64
   counterparts plus a bit - `0x3c0` carries `D` set at bit 9, while `0x1d0`
   carries `E` clear at the same position - so the equality pins the number and
-  the row's statement of which field its ninth bit is. The model pin is the
-  same one: the `eret` must load this `PSTATE` into an AArch32 context and the
-  entry must save it back. A model that ignored `nRW` would not enter AArch32
-  at all, so its saved word and its slot would differ; a model that read bit
-  9 as `D` would return the same number, and nothing in this row separates
-  the two readings, so the view is the declaration and the equality is a pin
-  on the value.
+  the row's statement of which field its ninth bit is. `E` clear is a
+  declaration about this row, not a measurement: `SPSR_EL1.E` is RES0 on an
+  implementation that does not support big-endian operation, so a word with
+  `E` set would make the equality depend on that support rather than on the
+  transfer this row performs - the pin stays where it tests the row's own
+  claim, and does not move to an unrelated model property. The AArch64 rows
+  keep `D` and `A` set for the opposite reason: there the equality on those
+  fields is part of what the row asserts about its own entry. The model pin is
+  the same one: the `eret` must load this `PSTATE` into an AArch32 context and
+  the entry must save it back. A model that ignored `nRW` would not enter
+  AArch32 at all, so its slot, and the kind that reaches it, would differ; a
+  model that read bit 9 as `D` would return the same number, and nothing in
+  this row separates the two readings, so the view is the declaration and the
+  equality is a pin on the value.
 
   The row's `eret` and the frame it leaves behind are separate claims. The
   instruction installs `PSTATE` from `SPSR_EL1` and branches to `ELR_EL1`. On
