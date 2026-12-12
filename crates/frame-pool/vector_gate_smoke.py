@@ -76,8 +76,10 @@ Statically, before anything boots:
   `scenario.spsr`), and the `ELR_EL1` offset the gate pins must follow from the
   site's shape - zero for a loop site, four for the SVC preferred return
   address, in A64 and A32 state alike - while the `adr` must reach
-  `__m2bv_site`. The word's mode field must agree with the site's machine:
-  `M[3:0] = 0` (EL0) always, with `nRW` (`M[4]`) set exactly on an A32 site.
+  `__m2bv_site`. On a lower-EL row - the only rows whose own `eret` installs
+  the word, so the only rows with a mode to check - the word's mode field must
+  agree with the site's machine: `M[3:0] = 0` (EL0), with `nRW` (`M[4]`) set
+  exactly on an A32 site.
   Neither value is typed a second time in the checker, so a row cannot write
   one word into `SPSR_EL1` and gate another. Each of those three rules is
   exercised by in-process declaration mutation rows (the declaration moves,
@@ -351,6 +353,18 @@ class Scenario:
                 and self.spsr_bias == 0
                 and self.elr_want_bias == self.elr_bias
                 and self.armed_intid == self.intid_expected)
+
+    @property
+    def lower_el(self):
+        """True when this row's own `eret` installs its declared `SPSR_EL1`.
+
+        That is what `unmask = None` records, and it is the one row class both
+        guards in `check_image` key on: a lower-EL row contains no `msr
+        DAIFClr` (its `eret` carries the mask) and has a word whose mode field
+        must agree with its site's machine. A current-EL row has neither - its
+        `SPSR_EL1` is the exception entry's save of its own EL1 context.
+        """
+        return self.unmask is None
 
     @property
     def features(self):
@@ -700,7 +714,7 @@ def daif_errors(elf, image, scenario, found):
                               "which is not the entry mask: it may mask once, "
                               "before it clears")
                 break
-    if scenario.unmask is None:
+    if scenario.lower_el:
         if clears:
             errors.append(f"the image contains {len(clears)} msr DAIFClr "
                           "instructions, but this row unmasks with its own eret "
@@ -761,7 +775,7 @@ def check_image(path, scenario):
     # AArch32 site. A word naming a mode other than EL0 would re-enter the
     # gate's own level, and a word whose `nRW` disagrees with the site's
     # encodings would run the other instruction set at the same address.
-    if scenario.unmask is None:
+    if scenario.lower_el:
         if scenario.spsr & 0xf:
             errors.append(f"{path}: the row's SPSR_EL1 {scenario.spsr:#x} "
                           f"names mode 0b{scenario.spsr & 0xf:04b}, not EL0")
