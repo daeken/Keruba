@@ -5,8 +5,12 @@ the M3 decision-case fixture's own bytes: a separate opt-in image that places
 the frozen 400-byte init fixture at its planned EL0 addresses, enters it once
 with the projected `PC`/`SP`/`SPSR` and a zeroed general-register file, and
 stops fail-closed at the fixture's own first `svc #0`, which it never services.
-It is the text `scripts/m3_fixture_smoke.py` checks and the scope the
-verification inventory records as `M3-FIXTURE-PROBE`.
+The same crate also has a second, opt-in family of builds that serve that
+`svc` and return to EL0 once; its contract is [the syscall-service
+slice](m3-syscall-service.md), and every claim in this document is about the
+seven stop builds. This is the text `scripts/m3_fixture_smoke.py` checks for
+those seven scenarios and the scope the verification inventory records as
+`M3-FIXTURE-PROBE`.
 
 The fixture is the exact 400-byte file the Linux oracle booted
 (`docs/linux-compatibility.md`, `memory/linux-oracle-boot.md`), committed
@@ -52,8 +56,9 @@ self-checking transition leaf: `ELR_EL1 = 0x400078`, the scenario's `SP_EL0` and
 The route saves a full protected frame on SP_EL1, and the Rust stop compares the
 nine captured fields plus the installed `SPSR_EL1`/`SP_EL0` against the gate
 vector built from the fixture, prints one banner line and powers the machine off
-through PSCI. There is no syscall decoding, no service, no second entry and no
-return to EL0.
+through PSCI. In these seven builds there is no syscall decoding, no service,
+no second entry and no return to EL0; the serving family is the separate
+contract linked above.
 
 Seven builds are exercised, each with its own pinned outcome: one frozen
 fixture that must be admitted, and six discriminators that must each be refused
@@ -425,8 +430,8 @@ On acceptance it prints one banner line `first svc from the fixture` with the
 nine fields; on refusal it prints `first svc refused` with the same nine fields
 plus the pinned `sctlr=` word read back from `M3FP_BOOT_SCTLR`. Both are the M1
 panic path: banner, message, `  at <file>:<line>:<col>`, PSCI `SYSTEM_OFF`.
-There is no service, no second entry and no `ERET` that returns to EL0; the
-image contains exactly one `ERET` instruction, inside the leaf.
+In a stop build there is no service, no second entry and no `ERET` that returns
+to EL0; the image contains exactly one `ERET` instruction, inside the leaf.
 
 The two transparency comparisons are what make the gate a check on the machine
 rather than on its own literals: the gate vector is built at build time from the
@@ -579,10 +584,11 @@ the image is not run.
   only once in the image's allocated file-backed sections and file-backed
   symbols, except for the symbols that legitimately carry them. A planted second
   copy is refused.
-- No `::` symbol in the image names a syscall, dispatch, pipe, descriptor,
-  errno or exit-status concept: the image holds no syscall machinery. This one
-  guard reads names from a second, demangled `llvm-nm -C` run, because nm prints
-  mangled names by default and a mangled name never contains `::`; the pins and
+- No `::` symbol in any of these images names a syscall, dispatch, pipe,
+  descriptor, errno or exit-status concept: these builds hold no syscall
+  machinery. This guard reads names from a second, demangled `llvm-nm -C` run,
+  because nm prints mangled names by default and a mangled name never contains
+  `::`; the pins and
   the duplicate check keep the mangled names, since demangling is not injective
   (of this image's 92 defined symbols, three demangle to `<&str as
   core::fmt::Display>::fmt` - they differ only by crate disambiguator, `_4core`,
@@ -657,12 +663,12 @@ the image is not run.
   its memory accesses.
 - No `eret`, `svc`, `hvc`, `br`, `blr`, `ret`, `ldp` or atomic read-modify-write
   in any slot, the capture body, the park or the stop handler; no `msr` of
-  `ELR_EL1`, `SP_EL0`, `SPSR_EL1` or `DAIF` there; exactly one `ERET` and exactly
-  one `HVC` in the linked text and no `SVC` instruction in it (the fixture's
-  three `svc` words are data in the non-executable `.m3fp_code` section, not
-  instructions of this image); and the `HVC` is the PSCI
-  `SYSTEM_OFF` call, prepared as `w0 = 0x84000008` and followed by `wfe` and a
-  self-branch with no `ret`.
+  `ELR_EL1`, `SP_EL0`, `SPSR_EL1` or `DAIF` there; in these seven builds exactly
+  one `ERET` and exactly one `HVC` in the linked text and no `SVC` instruction
+  in it (the fixture's three `svc` words are data in the non-executable
+  `.m3fp_code` section, not instructions of this image); and the `HVC` is the
+  PSCI `SYSTEM_OFF` call, prepared as `w0 = 0x84000008` and followed by `wfe`
+  and a self-branch with no `ret`.
 - Every callee reachable from the stop handler is a named symbol on the panic
   and power-off path, and the reachable set includes
   `core::panicking::panic_fmt`, `__rustc::rust_begin_unwind` and the report
@@ -804,6 +810,10 @@ The verification inventory records:
 | external specifications | `SPEC-ARM-EXCEPTIONS`, `SPEC-ARM-VMSA`, `SPEC-PSCI` |
 | hardware assumption | `HW-QEMU-VIRT-MMU`, `HW-QEMU-VIRT-EXCEPTION-TRANSFER` (the pinned invocation above) |
 | tool assumption | `TOOL-RUST-LLVM-M3` |
+
+The serving family of the same crate has its own claim, `M3-SYSCALL-SERVICE`,
+recorded in [the syscall-service contract](m3-syscall-service.md); it reuses
+the trusted-code, specification and hardware-assumption entries above.
 
 In words: the page contents are offline-derived from one pinned fixture with
 digests pinned at generation time and re-hashed at build time; the table

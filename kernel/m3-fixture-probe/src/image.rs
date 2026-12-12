@@ -1,4 +1,4 @@
-//! The M3 fixture probe: frozen pages at their VAs, one EL0 entry, one stop.
+//! The M3 fixture probe: frozen pages at their VAs, one EL0 entry, its traps.
 //!
 //! # What this module does, in order
 //!
@@ -20,23 +20,23 @@
 //!    regime the tables actually installed: the two user entries only, the code
 //!    entry with `UXN` clear and `AP[1]` set, the stack entry with `UXN` set,
 //!    `L3_USER[1]` invalid, and every identity page EL1-only and execute-never.
-//! 6. Reads both user pages back through their user VAs and compares all 4096
-//!    bytes to the same two source symbols, and requires the entry and the
-//!    first `svc` word explicitly.
-//! 7. Prints the three pre-entry evidence lines and enters EL0 once through the
+//! 6. Reads both user pages back through their user VAs and compares all 4096 bytes
+//!    to the same two source symbols, and requires the entry and first `svc` word.
+//! 7. Prints the three pre-entry evidence lines (four in a `service` build, the
+//!    extra one the admission self-check) and enters EL0 through the
 //!    self-checking transition leaf: `ELR_EL1=0x400078`, the scenario's
-//!    `SP_EL0`/`SPSR_EL1`, all three read back and compared, every general
-//!    register zeroed, `IC IALLU; DSB SY; ISB; ERET`.
+//!    `SP_EL0`/`SPSR_EL1` read back and compared, every register zeroed, `ERET`.
 //!
 //! # Failure containment
 //!
 //! Every other slot (current-EL and lower-EL IRQ/FIQ/SError, lower-EL AArch32)
 //! is a terminal stop carrying its kind. The lower-EL AArch64 synchronous slot
 //! is one direct branch to the capture body; the body saves the protected frame
-//! and calls the Rust stop, which compares exactly the nine gate fields plus the
-//! captured `SPSR_EL1`/`SP_EL0` against the installed literals, prints one
-//! banner line and powers the machine off. There is no service, no second entry
-//! and no return to EL0.
+//! and calls the Rust handler. In the stop builds that handler compares the nine
+//! gate fields plus the captured `SPSR_EL1`/`SP_EL0` against the installed
+//! literals; in the `service` builds it serves the fixture's `write` and returns
+//! to EL0 once, so the second `svc` is the terminal line. Only those builds
+//! enter EL0 twice or return to it.
 //!
 //! # Trust
 //!
@@ -288,7 +288,7 @@ const MODE_MARKER: &str = "M3 fixture probe: spsr-nzcv";
     feature = "movz-x2",
     feature = "movz-x8",
     feature = "sp-el0",
-    feature = "spsr-nzcv"
+    feature = "spsr-nzcv", feature = "service"
 )))]
 const MODE_MARKER: &str = "M3 fixture probe: fixture";
 
@@ -310,8 +310,7 @@ pub extern "C" fn keruba_kernel_main(mut uart: Uart) -> ! {
     }
     let _ = writeln!(
         uart,
-        "M3 fixture probe: tables active, mair_ok={} tcr_ok={} ttbr0_ok={} \
-         ttbr1_zero={}",
+        "M3 fixture probe: tables active, mair_ok={} tcr_ok={} ttbr0_ok={} ttbr1_zero={}",
         yes(setup.mair_ok),
         yes(setup.tcr_ok),
         yes(setup.ttbr0_ok),
@@ -322,6 +321,7 @@ pub extern "C" fn keruba_kernel_main(mut uart: Uart) -> ! {
         "M3 fixture probe: pages read back, code={:#x} stack={:#x} sp={:#x}",
         USER_CODE_VA, USER_STACK_VA, INSTALLED_SP,
     );
+    #[cfg(feature = "service")] m3f_service_boot(&mut uart);
     let _ = writeln!(
         uart,
         "M3 fixture probe: entering EL0 at {:#x} sp={:#x} spsr={:#x}",
@@ -331,8 +331,8 @@ pub extern "C" fn keruba_kernel_main(mut uart: Uart) -> ! {
 
     // SAFETY: the vectors are installed, the two frames are copied, mapped at
     // the user VAs with the compiled permissions, and the three literals are
-    // this build's. The leaf never returns: the fixture's first `svc` takes the
-    // terminal capture route, which prints the banner and powers off.
+    // this build's. In a stop build the first `svc` never returns; in a service
+    // build it is served and returns to EL0 once, through the service leaf.
     unsafe { m3f_entry_self_check(ENTRY_PC, INSTALLED_SP, INSTALLED_SPSR) }
 }
 
@@ -779,7 +779,7 @@ fn read_source_u32(source: *const u8, offset: usize) -> u32 {
 /// offset, and the nine expected operands are individual volatile loads from
 /// `M3FP_GATE`; the handler performs no `mrs`, so a handler that printed live
 /// values cannot pass the static check. It never returns.
-#[unsafe(no_mangle)]
+#[cfg(not(feature = "service"))] #[unsafe(no_mangle)]
 extern "C" fn m3f_lower_a64_stop(frame: *const u64) -> ! {
     let esr = load_frame(frame, 0x110);
     let elr = load_frame(frame, 0x100);
@@ -842,7 +842,7 @@ fn load_frame(frame: *const u64, offset: usize) -> u64 {
 }
 
 /// One gate word, addressed through the exported symbol.
-#[inline(always)]
+#[cfg(not(feature = "service"))] #[inline(always)]
 fn load_gate(gate: *const u64, word: usize) -> u64 {
     // SAFETY: `M3FP_GATE` is nine `u64` and `word` is 0..8.
     unsafe { core::ptr::read_volatile(gate.add(word)) }
@@ -1014,4 +1014,472 @@ fn yes(value: bool) -> &'static str {
 fn panic(info: &PanicInfo<'_>) -> ! {
     emergency::report(PANIC_BANNER, info)
 }
+
+// --- Service path (feature `service`) ---------------------------------------
+//
+// Every item below is compiled only into a `service` build, so the seven stop
+// scenarios keep exactly the code they shipped with. The handler keeps the stop
+// handler's shape: nine volatile loads from the captured frame and the expected
+// values loaded from a generated section (never the gate, which only exists as
+// the nine-word vector here) and no `mrs`.
+
+#[cfg(feature = "service")]
+global_asm!(include_str!("service.s"));
+
+#[cfg(feature = "service")]
+unsafe extern "C" {
+    fn m3f_service_return(frame: *mut u64) -> !;
+}
+
+/// The largest `write` this slice serves. The refusal set below is closed on it.
+#[cfg(feature = "service")]
+const SERVICE_CAPACITY: u64 = 0x40;
+/// The one syscall number this slice implements: `write` in the closed fixture
+/// numbering the frozen page uses.
+#[cfg(feature = "service")]
+const SERVICE_WRITE: u64 = 0x40;
+/// The output-address bits of a table or page descriptor.
+#[cfg(feature = "service")]
+const ADDR_MASK: u64 = 0x0000_FFFF_FFFF_F000;
+/// With `TCR_EL1.T0SZ = 25` the TTBR0 walk covers 0..2^39, so an address at or
+/// past it can name no page of the live table.
+#[cfg(feature = "service")]
+const USER_LIMIT: u64 = 1 << 39;
+/// The size of `Sink`, spelled once so the byte checks below and the record
+/// cannot drift apart.
+#[cfg(feature = "service")]
+const SINK_BYTES: usize = 0x50;
+
+/// The record a served `write` leaves behind: the two arguments it was given,
+/// the count it returns, and the copied bytes. The served line prints these,
+/// never the frame, so a wrong return value cannot fake the observation.
+#[cfg(feature = "service")]
+#[repr(C)]
+pub struct Sink {
+    len: u64,
+    buf: u64,
+    data: [u8; SERVICE_CAPACITY as usize],
+}
+
+#[cfg(feature = "service")]
+#[unsafe(no_mangle)]
+pub static mut M3FP_SINK: Sink = Sink {
+    len: 0,
+    buf: 0,
+    data: [0; SERVICE_CAPACITY as usize],
+};
+
+/// The nine admission cases the boot check runs, as `(buf, count, wanted)`.
+#[cfg(feature = "service")]
+const ADMISSION_CASES: [(u64, u64, u64); 9] = [
+    (0x0000_0000_0040_00b0, 0xb, 0),
+    (0x0000_0000_0040_1000, 1, 2),
+    (0x0000_0000_0040_0ff8, 0x10, 2),
+    (0x0000_0000_0040_00b0, 0, 1),
+    (0x0000_0000_0040_00b0, SERVICE_CAPACITY + 1, 1),
+    (INSTALLED_SP, 8, 0),
+    (RW_BASE, 8, 2),
+    (UART_PA, 1, 2),
+    (u64::MAX - 3, 8, 2),
+];
+
+/// The lower-EL AArch64 synchronous route's Rust half when the image is built
+/// to *serve* the fixture's `svc`s instead of stopping at the first one.
+///
+/// The two traps are told apart by their whole captured context, not by a mode
+/// variable: the first is the `write` the fixture issues, the second is the
+/// `exit` after the served return. Anything else is refused.
+#[cfg(feature = "service")]
+#[unsafe(no_mangle)]
+extern "C" fn m3f_lower_a64_stop(frame: *mut u64) -> ! {
+    let esr = load_frame(frame, 0x110);
+    let elr = load_frame(frame, 0x100);
+    let spsr = load_frame(frame, 0x108);
+    let sp_el0 = load_frame(frame, 0xf8);
+    let x0 = load_frame(frame, 0x00);
+    let x1 = load_frame(frame, 0x08);
+    let x2 = load_frame(frame, 0x10);
+    let x8 = load_frame(frame, 0x40);
+    let x30 = load_frame(frame, 0xf0);
+
+    let service = addr_of!(M3FP_SERVICE).cast::<u64>();
+    let first_esr = load_service(service, 0);
+    let first_elr = load_service(service, 1);
+    let installed_spsr = load_service(service, 2);
+    let entry_sp = load_service(service, 3);
+    let first_x0 = load_service(service, 4);
+    let first_x8 = load_service(service, 5);
+    let entry_x30 = load_service(service, 6);
+    let second_esr = load_service(service, 7);
+    let second_elr = load_service(service, 8);
+    let second_spsr = load_service(service, 9);
+    let exit_code = load_service(service, 10);
+    let second_x1 = load_service(service, 11);
+    let second_x2 = load_service(service, 12);
+    let exit_number = load_service(service, 13);
+
+    // The first trap: every captured field the fixture pins, plus the two the
+    // fixture itself chose. `x1`/`x2` are deliberately not compared: they are
+    // the inputs this slice exists to test.
+    let first = esr == first_esr
+        && elr == first_elr
+        && spsr == installed_spsr
+        && sp_el0 == entry_sp
+        && x0 == first_x0
+        && x8 == first_x8
+        && x30 == entry_x30;
+    if first && x8 == SERVICE_WRITE {
+        match m3f_service_admit(x1, x2) {
+            0 => {}
+            1 => m3f_service_count(x2, elr),
+            _ => m3f_service_pointer(x1, x2, elr),
+        }
+        // SAFETY: admission walked every 4 KiB page of [x1, x1+x2) in the live
+        // table; the sink is one static of `SINK_BYTES` bytes.
+        unsafe { m3f_copy_user(x1, x2) };
+        let sink = addr_of_mut!(M3FP_SINK);
+        // SAFETY: the sink is this crate's static and `frame` is the live
+        // protected frame of this exception. Slot 0 is x0: the value the served
+        // `write` returns. The leaf never returns.
+        unsafe {
+            (*sink).len = x2;
+            (*sink).buf = x1;
+            frame.write_volatile(x2);
+            m3f_service_return(frame)
+        }
+    }
+
+    // The second trap, after the served return: the fixture's exit, with the
+    // registers the served `write` left it in. There is deliberately no second,
+    // weaker way to serve the `write`: one gate, the whole captured context.
+    let second = esr == second_esr
+        && elr == second_elr
+        && spsr == second_spsr
+        && sp_el0 == entry_sp
+        && x0 == exit_code
+        && x1 == second_x1
+        && x2 == second_x2
+        && x8 == exit_number
+        && x30 == entry_x30;
+    if second {
+        m3f_service_served(elr, spsr, sp_el0, x0, x1, x2, x8, x30)
+    }
+    m3f_service_context(esr, elr, spsr, sp_el0, x0, x1, x2, x8, x30)
+}
+
+/// The terminal observation of a served `write`, in its own function so the
+/// handler's own block holds no formatting code. Eight arguments: the line
+/// prints these and the sink, never the captured `esr`.
+#[cfg(feature = "service")]
+fn m3f_service_served(
+    elr: u64,
+    spsr: u64,
+    sp_el0: u64,
+    x0: u64,
+    x1: u64,
+    x2: u64,
+    x8: u64,
+    x30: u64,
+) -> ! {
+    let sink = addr_of!(M3FP_SINK);
+    // SAFETY: this crate's static; `len`/`buf`/`data` were written by the
+    // admitted copy of the first trap.
+    let (len, buf) = unsafe { ((*sink).len, (*sink).buf) };
+    let data = Hex {
+        // SAFETY: naming a mutable static's field address writes nothing.
+        ptr: unsafe { addr_of!(M3FP_SINK.data) }.cast::<u8>(),
+        len: len as usize,
+    };
+    panic!(
+        "M3 fixture probe: served write buf={buf:#x} count={x2:#x} len={len:#x} \
+         sink={sink:#x} data={data} elr={elr:#x} x0={x0:#x} x1={x1:#x} \
+         x2={x2:#x} x8={x8:#x} x30={x30:#x} spsr={spsr:#x} sp_el0={sp_el0:#x}",
+        sink = addr_of!(M3FP_SINK) as usize,
+    )
+}
+
+// The handler loads exactly the fourteen words the generator emits, in order:
+// the seven of the served `write` and the seven of the exit after it.
+#[cfg(feature = "service")]
+const _: () = assert!(M3FP_SERVICE_WORDS == 14);
+
+/// One service word, addressed through the exported symbol.
+#[cfg(feature = "service")]
+#[inline(always)]
+fn load_service(service: *const u64, word: usize) -> u64 {
+    // SAFETY: `M3FP_SERVICE` holds `M3FP_SERVICE_WORDS` words and `word` is 0..13.
+    unsafe { core::ptr::read_volatile(service.add(word)) }
+}
+
+/// The admission decision for one `write`: 0 admit, 1 bad count, 2 bad pointer.
+///
+/// The length is checked first because it bounds the copy; then the range must
+/// not wrap and must stay inside the TTBR0 window; then every 4 KiB page of the
+/// range must be a mapped EL0-accessible page of the live table. `L1` is the
+/// live root: `prepare` proved `TTBR0_EL1` equals its address before enabling
+/// the regime, and nothing writes either afterwards.
+#[cfg(feature = "service")]
+#[inline(never)]
+#[unsafe(no_mangle)]
+extern "C" fn m3f_service_admit(buf: u64, count: u64) -> u64 {
+    if count == 0 || count > SERVICE_CAPACITY {
+        return 1;
+    }
+    let Some(end) = buf.checked_add(count) else {
+        return 2;
+    };
+    if buf >= USER_LIMIT || end > USER_LIMIT {
+        return 2;
+    }
+    let root = addr_of_mut!(L1) as u64;
+    let mut page = buf;
+    while page < end {
+        if !el0_page(root, page) {
+            return 2;
+        }
+        page = (page | 0xfff).wrapping_add(1);
+    }
+    0
+}
+
+/// One 9-bit index into one live table page.
+#[cfg(feature = "service")]
+#[inline(always)]
+fn table_entry(table: u64, index: u64) -> u64 {
+    // SAFETY: `table` is one 4 KiB page of the live tables and `index` is masked
+    // to 9 bits by the caller, so the read stays inside it.
+    unsafe { core::ptr::read_volatile((table as *const u64).add(index as usize)) }
+}
+
+/// Whether one VA names a mapped EL0-accessible leaf at every level.
+#[cfg(feature = "service")]
+#[inline(always)]
+fn el0_page(root: u64, va: u64) -> bool {
+    let l1 = table_entry(root, (va >> 30) & 0x1ff);
+    if l1 & 0b11 != DESC_TABLE {
+        return false;
+    }
+    let l2 = table_entry(l1 & ADDR_MASK, (va >> 21) & 0x1ff);
+    if l2 & 0b11 != DESC_TABLE {
+        return false;
+    }
+    let l3 = table_entry(l2 & ADDR_MASK, (va >> 12) & 0x1ff);
+    l3 != 0 && l3 & 0b11 == DESC_PAGE && l3 & AP_EL0_BIT != 0
+}
+
+/// Copy the admitted bytes into the sink. Volatile on both sides: the source is
+/// user memory this core did not write through this mapping, and the
+/// destination is a record a later reader depends on.
+#[cfg(feature = "service")]
+#[inline(never)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn m3f_copy_user(buf: u64, count: u64) {
+    let source = buf as *const u8;
+    // SAFETY: the sink is this crate's static; taking its field address writes
+    // nothing.
+    let destination = unsafe { addr_of_mut!(M3FP_SINK.data) }.cast::<u8>();
+    let mut index: usize = 0;
+    while (index as u64) < count {
+        // SAFETY: every page of [buf, buf+count) was admitted, and
+        // `index < count <= SERVICE_CAPACITY` keeps the write inside the sink.
+        let byte = unsafe { core::ptr::read_volatile(source.add(index)) };
+        unsafe { core::ptr::write_volatile(destination.add(index), byte) };
+        index += 1;
+    }
+}
+
+/// The sink's bytes as lowercase hex. The payload never appears as text on the
+/// serial line, and no `&str` is ever built from user bytes.
+#[cfg(feature = "service")]
+struct Hex {
+    ptr: *const u8,
+    len: usize,
+}
+
+#[cfg(feature = "service")]
+impl core::fmt::Display for Hex {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut index = 0;
+        while index < self.len {
+            // SAFETY: `ptr`/`len` describe the sink's copied bytes.
+            let byte = unsafe { core::ptr::read_volatile(self.ptr.add(index)) };
+            write!(formatter, "{byte:02x}")?;
+            index += 1;
+        }
+        Ok(())
+    }
+}
+
+/// Refusal: the captured context is neither a serviced `write` nor the exit
+/// that follows one.
+#[cfg(feature = "service")]
+fn m3f_service_context(
+    esr: u64,
+    elr: u64,
+    spsr: u64,
+    sp_el0: u64,
+    x0: u64,
+    x1: u64,
+    x2: u64,
+    x8: u64,
+    x30: u64,
+) -> ! {
+    panic!(
+        "M3 fixture probe: service refused reason=context esr={esr:#x} elr={elr:#x} \
+         spsr={spsr:#x} sp_el0={sp_el0:#x} x0={x0:#x} x1={x1:#x} x2={x2:#x} \
+         x8={x8:#x} x30={x30:#x}"
+    )
+}
+
+/// Refusal: the length is zero or past `SERVICE_CAPACITY`.
+#[cfg(feature = "service")]
+fn m3f_service_count(count: u64, elr: u64) -> ! {
+    panic!(
+        "M3 fixture probe: service refused reason=count count={count:#x} \
+         capacity={capacity:#x} elr={elr:#x}",
+        capacity = SERVICE_CAPACITY,
+    )
+}
+
+/// Refusal: the buffer's range is not wholly inside mapped EL0 pages.
+#[cfg(feature = "service")]
+fn m3f_service_pointer(buf: u64, count: u64, elr: u64) -> ! {
+    panic!(
+        "M3 fixture probe: service refused reason=pointer buf={buf:#x} \
+         count={count:#x} elr={elr:#x}"
+    )
+}
+
+/// Zero the sink and read every byte back, so a shared or unwritable record is
+/// refused before anything writes into it.
+#[cfg(feature = "service")]
+#[inline(never)]
+#[unsafe(no_mangle)]
+extern "C" fn m3f_check_sink() {
+    let sink = addr_of_mut!(M3FP_SINK).cast::<u8>();
+    let mut index = 0;
+    while index < SINK_BYTES {
+        // SAFETY: the sink is one static of `SINK_BYTES` bytes.
+        unsafe { core::ptr::write_volatile(sink.add(index), 0) };
+        if unsafe { core::ptr::read_volatile(sink.add(index)) } != 0 {
+            panic!("M3 fixture probe: sink byte {index} did not read back as zero")
+        }
+        index += 1;
+    }
+}
+
+/// Run the nine admission cases and refuse any other answer. This is the only
+/// place the table walk meets addresses the fixture did not choose, so a walk
+/// that admitted everything or nothing is caught before EL0 runs.
+#[cfg(feature = "service")]
+#[inline(never)]
+#[unsafe(no_mangle)]
+extern "C" fn m3f_check_admission() {
+    for (buf, count, wanted) in ADMISSION_CASES {
+        let got = m3f_service_admit(buf, count);
+        if got != wanted {
+            panic!(
+                "M3 fixture probe: admission self-check buf={buf:#x} count={count:#x} \
+                 is {got}, expected {wanted}"
+            )
+        }
+    }
+}
+
+/// The service build's boot checks and their one evidence line.
+#[cfg(feature = "service")]
+#[inline(never)]
+#[unsafe(no_mangle)]
+extern "C" fn m3f_service_boot(uart: &mut Uart) {
+    m3f_check_sink();
+    m3f_check_admission();
+    let _ = writeln!(
+        *uart,
+        "M3 fixture probe: admission self-check ok cases={}",
+        ADMISSION_CASES.len(),
+    );
+}
+
+/// Terminal path when the return leaf's readbacks disagree with the frame:
+/// 1 = ELR_EL1, 2 = SPSR_EL1, 3 = SP_EL0. Unreachable while the leaf reads the
+/// same slots it wrote; it refuses instead of returning into EL0.
+#[cfg(feature = "service")]
+#[unsafe(no_mangle)]
+extern "C" fn m3f_service_refused(field: u64) -> ! {
+    panic!("M3 fixture probe: service return refused field={field}")
+}
+
+// --- Build markers for the service scenarios --------------------------------
+//
+// One literal per service scenario, selected by that scenario's feature. The
+// chain makes two service features in one build a compile error rather than an
+// ambiguous image, and `service` alone (the code, no scenario) matches none of
+// them: exactly one marker exists per build, and it is the build's own name.
+
+#[cfg(all(
+    feature = "service-write",
+    not(any(
+        feature = "service-nr",
+        feature = "service-guard",
+        feature = "service-bigcount",
+        feature = "service-zero",
+        feature = "service-exitcode"
+    ))
+))]
+const MODE_MARKER: &str = "M3 fixture probe: service-write";
+#[cfg(all(
+    feature = "service-nr",
+    not(any(
+        feature = "service-write",
+        feature = "service-guard",
+        feature = "service-bigcount",
+        feature = "service-zero",
+        feature = "service-exitcode"
+    ))
+))]
+const MODE_MARKER: &str = "M3 fixture probe: service-nr";
+#[cfg(all(
+    feature = "service-guard",
+    not(any(
+        feature = "service-write",
+        feature = "service-nr",
+        feature = "service-bigcount",
+        feature = "service-zero",
+        feature = "service-exitcode"
+    ))
+))]
+const MODE_MARKER: &str = "M3 fixture probe: service-guard";
+#[cfg(all(
+    feature = "service-bigcount",
+    not(any(
+        feature = "service-write",
+        feature = "service-nr",
+        feature = "service-guard",
+        feature = "service-zero",
+        feature = "service-exitcode"
+    ))
+))]
+const MODE_MARKER: &str = "M3 fixture probe: service-bigcount";
+#[cfg(all(
+    feature = "service-zero",
+    not(any(
+        feature = "service-write",
+        feature = "service-nr",
+        feature = "service-guard",
+        feature = "service-bigcount",
+        feature = "service-exitcode"
+    ))
+))]
+const MODE_MARKER: &str = "M3 fixture probe: service-zero";
+#[cfg(all(
+    feature = "service-exitcode",
+    not(any(
+        feature = "service-write",
+        feature = "service-nr",
+        feature = "service-guard",
+        feature = "service-bigcount",
+        feature = "service-zero"
+    ))
+))]
+const MODE_MARKER: &str = "M3 fixture probe: service-exitcode";
 

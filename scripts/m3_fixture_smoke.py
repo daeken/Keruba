@@ -188,7 +188,23 @@ EXPECTED_PREFIX = MARKER + "first svc from the fixture "
 REFUSED_PREFIX = MARKER + "first svc refused "
 PAYLOAD = bytes.fromhex("4b4552554241204d33000a")
 PAYLOAD_HEX = "4b4552554241204d33000a"
-NEXT_PCS = ("elr=0x4000a0", "elr=0x4000ac")
+# The three `svc` sites' next PCs in the frozen fixture. A log must never name
+# another one: a stop build reports the first svc's, a refused service build the
+# first svc's too, and a served build the second's, so the forbidden set is this
+# one minus whichever the expected terminal line carries.
+SVC_NEXT_PCS = ("elr=0x40008c", "elr=0x4000a0", "elr=0x4000ac")
+# The service build's two terminal families. The served line carries the
+# payload's hexadecimal form exactly once (it is the only place user bytes are
+# ever rendered); the refusals never do.
+SERVED_PREFIX = MARKER + "served write "
+SERVICE_REFUSED_PREFIX = MARKER + "service refused "
+# From the image's `SERVICE_CAPACITY`: the count refusal prints it, so it is
+# pinned here the way `spsr=0x3c0` is rather than left to whatever is printed.
+SERVICE_CAPACITY_TEXT = "0x40"
+# The nine admission cases `m3f_check_admission` runs at boot, and the boot
+# evidence line it prints after them.
+ADMISSION_CASES = 9
+ADMISSION_LINE = MARKER + "admission self-check ok cases=9"
 
 # Symbols whose blocks must carry no return, no exception and no RMW.
 SCANNED = tuple("__m3fp_vector_" + slot for _o, slot in VECTOR_SLOTS)
@@ -274,6 +290,54 @@ EXIT_USAGE = 4
 
 PAGE_SYMBOLS = ("M3FP_CODE_PAGE", "M3FP_STACK_PAGE")
 
+# --- The service slice's fixed geometry and symbols --------------------------
+#
+# The fourteen-word service vector sits in the gate section, past the nine gate
+# words, at a fixed offset the linker script asserts.
+SERVICE_ADDR = GATE_ADDR + 0x80
+SERVICE_WORDS = package.SERVICE_WORDS
+SERVICE_BYTES = 8 * SERVICE_WORDS
+# `Sink`: two 8-byte fields and a 0x40-byte copy; the static is one `.bss` item
+# of this size and `m3f_check_sink` bounds its zero/readback loop by it.
+SINK_BYTES = 0x50
+ADMIT = "m3f_service_admit"
+COPY_USER = "m3f_copy_user"
+CHECK_SINK = "m3f_check_sink"
+CHECK_ADMISSION = "m3f_check_admission"
+SERVICE_BOOT = "m3f_service_boot"
+SERVICE_RETURN = "m3f_service_return"
+SERVICE_SERVED = "m3f_service_served"
+SERVICE_REFUSED = "m3f_service_refused"
+SERVICE_SYMBOLS = (ADMIT, COPY_USER, CHECK_SINK, CHECK_ADMISSION, SERVICE_BOOT,
+                   SERVICE_RETURN, SERVICE_SERVED, SERVICE_REFUSED)
+SERVICE_SINK = "M3FP_SINK"
+SERVICE_VECTOR = "M3FP_SERVICE"
+# The service handler's own callees. The four Rust functions demangle into this
+# crate's module path; the three `extern "C"` ones are their own names. Only a
+# service build adds these to the call graph's allowed set.
+SERVICE_CALLEES = (
+    "m3_fixture_probe::image::m3f_service_count",
+    "m3_fixture_probe::image::m3f_service_pointer",
+    "m3_fixture_probe::image::m3f_service_context",
+    "m3_fixture_probe::image::m3f_service_served",
+    ADMIT,
+    COPY_USER,
+    SERVICE_RETURN,
+)
+# The seven calls the service handler makes, each exactly once: the admission
+# decision, the bounded copy, the three refusals, the served line and the return
+# leaf. The suffix is matched against the defined symbol names, which end with
+# the function name however the crate and module are mangled ahead of it.
+SERVICE_CALLS = (
+    ("admit", "m3f_service_admit"),
+    ("copy user", "m3f_copy_user"),
+    ("count refusal", "m3f_service_count"),
+    ("pointer refusal", "m3f_service_pointer"),
+    ("served line", "m3f_service_served"),
+    ("context refusal", "m3f_service_context"),
+    ("return leaf", "m3f_service_return"),
+)
+
 
 class Parser(argparse.ArgumentParser):
     """A usage error must not be reported as the timeout exit code (2)."""
@@ -289,6 +353,10 @@ class Scenario:
 
     def __init__(self, name, installed_sp, installed_spsr, accepted):
         self.name = name
+        # A service build serves the fixture's `write` and stops at the exit that
+        # follows it; the stop builds stop at the first `svc`. The name prefix is
+        # the one place that distinction is made.
+        self.service = name.startswith("service-")
         # Only the four discriminator scenarios run a mutated page; `sp-el0` and
         # `spsr-nzcv` run the frozen page with one installed literal changed.
         self.mutant = name if name in package.MUTANTS else None
@@ -321,7 +389,28 @@ SCENARIOS = (
     Scenario("movz-x8", FROZEN_SP, FROZEN_SPSR, False),
     Scenario("sp-el0", 0x0040_2F80, FROZEN_SPSR, False),
     Scenario("spsr-nzcv", FROZEN_SP, 0x8000_03C0, False),
+    # The service slice: the first `svc` is served, the second one (the exit) is
+    # the terminal observation. `service-write` is the positive; the other five
+    # each move one word of the frozen page so exactly one gate or admission
+    # branch refuses it.
+    Scenario("service-write", FROZEN_SP, FROZEN_SPSR, True),
+    Scenario("service-nr", FROZEN_SP, FROZEN_SPSR, False),
+    Scenario("service-guard", FROZEN_SP, FROZEN_SPSR, False),
+    Scenario("service-bigcount", FROZEN_SP, FROZEN_SPSR, False),
+    Scenario("service-zero", FROZEN_SP, FROZEN_SPSR, False),
+    Scenario("service-exitcode", FROZEN_SP, FROZEN_SPSR, False),
 )
+
+# The refusal each service scenario must produce; `None` is the served line.
+# The set is closed on the five mutants in `scripts/m3_fixture_package.py`.
+SERVICE_REASONS = {
+    "service-write": None,
+    "service-exitcode": None,
+    "service-nr": "context",
+    "service-guard": "pointer",
+    "service-bigcount": "count",
+    "service-zero": "count",
+}
 
 
 def env_problem(message):
@@ -364,14 +453,18 @@ def captured(scenario):
 
 
 def pre_entry_lines(scenario):
-    return (
+    lines = [
         "M3 fixture probe: tables active, mair_ok=yes tcr_ok=yes ttbr0_ok=yes "
         "ttbr1_zero=yes",
         "M3 fixture probe: pages read back, code=0x400000 stack=0x402000 "
         f"sp={scenario.sp:#x}",
-        "M3 fixture probe: entering EL0 at 0x400078 "
-        f"sp={scenario.sp:#x} spsr={scenario.spsr:#x}",
-    )
+    ]
+    if scenario.service:
+        # The boot self-check runs between the page readback and the entry.
+        lines.append(ADMISSION_LINE)
+    lines.append("M3 fixture probe: entering EL0 at 0x400078 "
+                 f"sp={scenario.sp:#x} spsr={scenario.spsr:#x}")
+    return tuple(lines)
 
 
 def vector_fields(vector):
@@ -393,8 +486,50 @@ def vector_text(fields, names):
     return " ".join(f"{name}={fields[name]:#x}" for name in names)
 
 
-def expected_terminal(scenario):
+def service_model(scenario):
+    """The fourteen-word service vector this scenario's page implies."""
+    code, _stack = expected_page(scenario)
+    return package.Service(code, scenario.spsr)
+
+
+def service_line(scenario, sink):
+    """The served line's fields, in the order `image.rs` prints them.
+
+    `sink` is the `M3FP_SINK` address read from the built image: the line proves
+    the recorded buffer is that static, and a pinned constant here would only
+    prove the constant.
+    """
+    served = service_model(scenario).served(entry_sp=scenario.sp)
+    return (f"buf={served['buf']:#x} count={served['count']:#x} "
+            f"len={served['len']:#x} sink={sink:#x} data={PAYLOAD_HEX} "
+            f"elr={served['elr']:#x} x0={served['x0']:#x} "
+            f"x1={served['x1']:#x} x2={served['x2']:#x} x8={served['x8']:#x} "
+            f"x30={served['x30']:#x} spsr={served['spsr']:#x} "
+            f"sp_el0={served['sp_el0']:#x}")
+
+
+def service_refusal(scenario):
+    """The exact refusal fields this scenario's closed reason prints."""
+    reason = SERVICE_REASONS[scenario.name]
+    fields = vector_fields(captured(scenario))
+    elr = f"elr={fields['elr']:#x}"
+    if reason == "context":
+        return "reason=context " + vector_text(fields, GATE_ORDER)
+    if reason == "count":
+        return (f"reason=count count={fields['x2']:#x} "
+                f"capacity={SERVICE_CAPACITY_TEXT} {elr}")
+    return (f"reason=pointer buf={fields['x1']:#x} "
+            f"count={fields['x2']:#x} {elr}")
+
+
+def expected_terminal(scenario, sink=None):
     """The exact banner line this scenario must print."""
+    if scenario.service:
+        if SERVICE_REASONS[scenario.name] is None:
+            if sink is None:
+                raise AssertionError("a served line needs the sink's address")
+            return PANIC_PREFIX + SERVED_PREFIX + service_line(scenario, sink)
+        return PANIC_PREFIX + SERVICE_REFUSED_PREFIX + service_refusal(scenario)
     prefix = EXPECTED_PREFIX if scenario.accepted else REFUSED_PREFIX
     text = PANIC_PREFIX + prefix + vector_text(vector_fields(captured(scenario)),
                                                GATE_ORDER)
@@ -632,7 +767,9 @@ def store_and_load_addresses(block):
             parts = [part.strip() for part in operands.split(",")]
             if len(parts) == 3 and parts[0] == parts[1] and parts[1] in known:
                 try:
-                    known[parts[0]] = known[parts[1]] + int(parts[2], 0)
+                    # The disassembler prints the immediate as `#0x13`.
+                    known[parts[0]] = known[parts[1]] + int(
+                        parts[2].lstrip("#"), 0)
                 except ValueError:
                     pass
         pair = memory_operand(instruction)
@@ -643,7 +780,48 @@ def store_and_load_addresses(block):
     return touched
 
 
-def check_addressing_modes(blocks, errors):
+def frame_provenance(block):
+    """Per instruction, which registers hold the captured frame and its slots.
+
+    A *frame register* holds the captured frame's address: `x0` on entry, plus
+    any register a `mov Rd, frame` copies it into, until something else writes
+    it. The *slot map* records, for a register, the frame slot its value was
+    loaded from (`ldr Rd, [frame, #slot]`) or copied from (`mov Rd, Rs`), which
+    is how the served count and the buffer are tied to the captured x2/x1
+    without pinning which registers the compiler chose.
+
+    Returned as a list parallel to the block, each entry the state *before* that
+    instruction executes, because an instruction may both read a base and
+    overwrite it (`ldr x0, [x0, #0x110]` reads the frame and replaces x0).
+    """
+    bases = {"x0"}
+    slots = {}
+    out = []
+    for instruction in block:
+        before_bases = set(bases)
+        before_slots = dict(slots)
+        out.append((before_bases, before_slots))
+        for register in written_registers(instruction):
+            for alias in register_aliases(register):
+                bases.discard(alias)
+                slots.pop(alias, None)
+        mnemonic = mnemonic_of(instruction)
+        operands = [part.strip() for part in operand_text(instruction).split(",")]
+        if mnemonic == "mov" and len(operands) == 2:
+            destination, source = operands
+            if REGISTER_RE.match(destination):
+                if source in before_bases:
+                    bases.add(destination)
+                if source in before_slots:
+                    slots[destination] = before_slots[source]
+        pair = memory_operand(instruction)
+        if (mnemonic == "ldr" and pair is not None and pair[0] in before_bases
+                and pair[1] in FRAME_OFFSETS):
+            slots[first_register(instruction)] = pair[1]
+    return out
+
+
+def check_addressing_modes(blocks, errors, names=PINNED_BLOCKS):
     """Refuse a memory instruction whose addressing mode is not modelled.
 
     Every address check in this runner walks `store_and_load_addresses`, which
@@ -654,7 +832,7 @@ def check_addressing_modes(blocks, errors):
     instruction must parse. A form this check does not model is named, not
     skipped.
     """
-    for name in PINNED_BLOCKS:
+    for name in names:
         for instruction in blocks.get(name, []):
             if instruction[1] not in MEMORY_MNEMONICS:
                 continue
@@ -708,7 +886,7 @@ def check_shape(path, image, errors):
     return sections
 
 
-def check_symbols(found, duplicates, errors):
+def check_symbols(found, duplicates, errors, scenario):
     table = {name: (address, size, kind) for name, address, size, kind in found}
     for name in duplicates:
         errors.append(f"symbol {name!r} is defined more than once")
@@ -764,13 +942,46 @@ def check_symbols(found, duplicates, errors):
                  COPY_PAGES, MAIN):
         if name not in table:
             errors.append(f"symbol {name!r} is missing")
+    if scenario.service:
+        want(SERVICE_VECTOR, SERVICE_ADDR, SERVICE_BYTES, ("r",))
+        sink = want(SERVICE_SINK, None, SINK_BYTES, ("b",))
+        if sink is not None:
+            address = sink[0]
+            if address % 8:
+                errors.append(f"{SERVICE_SINK} is not 8-byte aligned: "
+                              f"{address:#x}")
+            if not RW_BASE <= address < RW_BASE + RW_MEMSZ:
+                errors.append(f"{SERVICE_SINK} at {address:#x} is outside the "
+                              "RW LOAD")
+            if address in frames or address == SCTLR_ADDR:
+                errors.append(f"{SERVICE_SINK} at {address:#x} shares an address "
+                              "with another .bss item")
+        # The four Rust functions are mangled, so presence is decided by the
+        # same suffix `SERVICE_CALLS` matches: a demangled name is not unique, so
+        # an exact lookup would miss `m3_fixture_probe::image::m3f_service_served`.
+        for name in SERVICE_SYMBOLS:
+            if not any(entry[0].endswith(name) for entry in found):
+                errors.append(f"symbol {name!r} is missing")
+    else:
+        # The seven stop scenarios keep exactly the code they shipped with: the
+        # service slice is compiled out, symbol and all.
+        for name in (SERVICE_VECTOR, SERVICE_SINK) + SERVICE_SYMBOLS:
+            if any(entry[0].endswith(name) for entry in found):
+                errors.append(f"the stop build defines {name!r}")
     return table
 
 
-def check_aloneness(sections, found, errors):
+def check_aloneness(sections, found, errors, scenario):
     """Each generated symbol alone in its own one-page section."""
+    gate = [("M3FP_GATE", GATE_ADDR)]
+    gate_run = GATE_BYTES
+    if scenario.service:
+        # The service vector is the gate section's second occupant, at the fixed
+        # offset the linker script asserts.
+        gate.append((SERVICE_VECTOR, SERVICE_ADDR))
+        gate_run = SERVICE_ADDR + SERVICE_BYTES - GATE_ADDR
     for name, section_name, address, allow in (
-            ("M3FP_GATE", ".m3fp_gate", GATE_ADDR, GATE_BYTES),
+            ("M3FP_GATE", ".m3fp_gate", GATE_ADDR, gate_run),
             ("M3FP_CODE_PAGE", ".m3fp_code", CODE_ADDR, PAGE),
             ("M3FP_STACK_PAGE", ".m3fp_stack", STACK_ADDR, PAGE)):
         section = sections.get(section_name)
@@ -783,13 +994,15 @@ def check_aloneness(sections, found, errors):
                   in found
                   if section["addr"] <= found_address
                   < section["addr"] + section["size"]]
-        if inside != [(name, address)]:
-            errors.append(f"section {section_name} does not hold {name} alone: "
-                          f"{inside!r}")
-        entry = [entry for entry in found if entry[0] == name]
-        if entry and entry[0][2] > allow:
-            errors.append(f"{name} is {entry[0][2]:#x} bytes, so it leaves its "
-                          f"own section")
+        wanted = gate if section_name == ".m3fp_gate" else [(name, address)]
+        if sorted(inside) != sorted(wanted):
+            errors.append(f"section {section_name} does not hold {wanted!r} "
+                          f"alone: {inside!r}")
+        for symbol, _wanted in wanted:
+            entry = [entry for entry in found if entry[0] == symbol]
+            if entry and entry[0][2] > allow:
+                errors.append(f"{symbol} is {entry[0][2]:#x} bytes, so it "
+                              f"leaves its own section")
 
 
 def check_pages(image, sections, scenario, errors):
@@ -837,7 +1050,24 @@ def check_pages(image, sections, scenario, errors):
             errors.append(f"M3FP_GATE is {tuple(hex(w) for w in words)!r}, "
                           f"expected the frozen gate vector "
                           f"{tuple(hex(w) for w in wanted)!r}")
-        if any(blob[GATE_BYTES:]):
+        if scenario.service:
+            if any(blob[GATE_BYTES:SERVICE_ADDR - GATE_ADDR]):
+                errors.append("the bytes between the gate vector and the "
+                              "service vector are not zero")
+            service_words = struct.unpack_from(
+                "<%dQ" % SERVICE_WORDS, blob, SERVICE_ADDR - GATE_ADDR)
+            service_wanted = package.Service(
+                expected_page(scenario)[0], scenario.spsr).vector()
+            if service_words != service_wanted:
+                errors.append(
+                    f"M3FP_SERVICE is "
+                    f"{tuple(hex(w) for w in service_words)!r}, expected the "
+                    f"frozen service vector "
+                    f"{tuple(hex(w) for w in service_wanted)!r}")
+            rest = SERVICE_ADDR + SERVICE_BYTES - GATE_ADDR
+            if any(blob[rest:]):
+                errors.append("the rest of the gate section is not zero")
+        elif any(blob[GATE_BYTES:]):
             errors.append("the rest of the gate section is not zero")
 
 
@@ -867,19 +1097,25 @@ def check_duplicates(image, sections, found, scenario, errors):
             package.check_no_duplicate(blobs, file_backed, page)
         except package.Refused as refusal:
             errors.append(f"the expected {what} is embedded twice: {refusal}")
-    gate = struct.pack("<%dQ" % GATE_WORDS, *package.Expected(FIXTURE).gate())
-    for name, blob in blobs:
-        if name == ".m3fp_gate":
-            continue
-        if blob.find(gate) >= 0:
-            errors.append(f"the gate vector appears a second time in {name}")
-            break
-    for name, blob in file_backed:
-        if name == "M3FP_GATE":
-            continue
-        if blob.find(gate) >= 0:
-            errors.append(f"the gate vector appears a second time in {name}")
-            break
+    vectors = [("gate", struct.pack("<%dQ" % GATE_WORDS,
+                                    *package.Expected(FIXTURE).gate()))]
+    if scenario.service:
+        service = package.Service(expected_page(scenario)[0], scenario.spsr)
+        vectors.append(("service",
+                        struct.pack("<%dQ" % SERVICE_WORDS, *service.vector())))
+    for what, packed in vectors:
+        for name, blob in blobs:
+            if name == ".m3fp_gate":
+                continue
+            if blob.find(packed) >= 0:
+                errors.append(f"the {what} vector appears a second time in {name}")
+                break
+        for name, blob in file_backed:
+            if name in ("M3FP_GATE", SERVICE_VECTOR):
+                continue
+            if blob.find(packed) >= 0:
+                errors.append(f"the {what} vector appears a second time in {name}")
+                break
 
 
 def check_vectors(blocks, errors):
@@ -1146,7 +1382,432 @@ def check_leaf(blocks, errors):
                           f"not its own refusal load {tail[0][0]:#x}")
 
 
-def check_plain(blocks, image, errors):
+def check_service(blocks, found, errors):
+    """The service handler: one gate on the whole context, one bounded serve.
+
+    Every rule here is read off the instruction stream, and the block is walked
+    because the handler is short: nine frame loads at the capture body's slots,
+    fourteen expected words loaded from `M3FP_SERVICE`, one comparison against
+    the `write` number, exactly the seven service calls, one record written into
+    `M3FP_SINK`'s first two fields, the returned count written into frame slot 0,
+    and one `mov x0, <frame>` immediately before the single return-leaf call.
+    """
+    block = blocks.get(STOP, [])
+    if not block:
+        errors.append(f"no disassembly block for {STOP}")
+        return
+    table = {name: address for name, address, _size, _kind in found}
+    sink = table.get(SERVICE_SINK)
+
+    # The seven calls, each exactly once and none other.
+    addresses = {}
+    for short, suffix in SERVICE_CALLS:
+        matches = [address for name, address, _size, _kind in found
+                   if name.endswith(suffix)]
+        if len(matches) != 1:
+            errors.append(f"the service slice defines {len(matches)} {suffix} "
+                          "symbols, expected one")
+            continue
+        addresses[short] = matches[0]
+    calls = [(index, target_of(instruction))
+             for index, instruction in enumerate(block)
+             if mnemonic_of(instruction) == "bl"]
+    for short, _suffix in SERVICE_CALLS:
+        count = sum(1 for _index, target in calls if target == addresses.get(short))
+        if count != 1:
+            errors.append(f"{STOP} calls the {short} {count} times, expected "
+                          "exactly once")
+    for index, target in calls:
+        if target not in set(addresses.values()):
+            errors.append(f"{STOP} calls {operand_text(block[index])!r}, which is "
+                          "not one of the seven service functions")
+
+    # No live system register and no pair load: the handler reads only the
+    # captured frame and the expected words.
+    for instruction in block:
+        if instruction[1] == "mrs":
+            errors.append(f"{STOP} reads a live system register: "
+                          f"{operand_text(instruction)!r}")
+        if instruction[1] == "ldp":
+            errors.append(f"{STOP} uses a pair load: {operand_text(instruction)!r}")
+
+    # Its own frame: the first instruction allocates it and every store through
+    # `sp` stays inside the bytes it allocated.
+    allocation = None
+    first = block[0]
+    if mnemonic_of(first) == "sub":
+        parts = [part.strip() for part in operand_text(first).split(",")]
+        if len(parts) == 3 and parts[0] == "sp" and parts[1] == "sp":
+            try:
+                allocation = int(parts[2].lstrip("#"), 0)
+            except ValueError:
+                allocation = None
+    if allocation is None or allocation <= 0:
+        errors.append(f"{STOP} does not allocate its own frame first: "
+                      f"{operand_text(first)!r}")
+        allocation = 0x40
+
+    provenance = frame_provenance(block)
+    touched = store_and_load_addresses(block)
+
+    # Every load in the handler is the 8-byte `ldr` into an x-register: one rule
+    # for the whole block rather than one per address kind, because a narrower or
+    # wider form at the same address leaves the offset lists below unchanged and
+    # no other rule here would see it.
+    for index, _mnemonic, _base, _offset, _address in touched:
+        if _mnemonic in STORE_WIDTHS:
+            continue
+        destination = first_register(block[index])
+        if _mnemonic != "ldr" or not X_REGISTER_RE.match(destination):
+            errors.append(f"{STOP} reads memory with {_mnemonic} into "
+                          f"{destination}, expected the 8-byte ldr into an "
+                          "x-register")
+
+    # The nine captured fields, through a register that holds the frame.
+    frame_offsets = []
+    for index, mnemonic, _base, _offset, _address in touched:
+        if mnemonic != "ldr":
+            continue
+        bases, _slots = provenance[index]
+        if _base not in bases:
+            continue
+        frame_offsets.append(_offset)
+    if sorted(frame_offsets) != FRAME_OFFSETS:
+        errors.append(f"{STOP} loads frame offsets "
+                      f"{[hex(x) for x in sorted(frame_offsets)]!r}, expected "
+                      f"{[hex(x) for x in FRAME_OFFSETS]!r}")
+
+    # The fourteen expected words, resolved from the service vector's symbol.
+    service_offsets = []
+    for index, mnemonic, _base, offset, address in touched:
+        if (mnemonic != "ldr" or address is None
+                or not SERVICE_ADDR <= address < SERVICE_ADDR + SERVICE_BYTES):
+            continue
+        service_offsets.append(offset)
+    if sorted(service_offsets) != [8 * index for index in range(SERVICE_WORDS)]:
+        errors.append(f"{STOP} loads service words "
+                      f"{[hex(x) for x in sorted(service_offsets)]!r}, expected "
+                      f"{[hex(8 * i) for i in range(SERVICE_WORDS)]!r}")
+
+    # Every other load reads something neither the frame nor the vector names.
+    for index, mnemonic, base, offset, address in touched:
+        if mnemonic != "ldr":
+            continue
+        bases, _slots = provenance[index]
+        if base in bases:
+            continue
+        if address is not None and SERVICE_ADDR <= address < SERVICE_ADDR + SERVICE_BYTES:
+            continue
+        errors.append(f"{STOP} loads from {base} + {offset:#x}, which is neither "
+                      "a captured frame slot nor a service word")
+
+    # One comparison against the write number, and it is the only one.
+    capacity = [instruction for instruction in block
+                if mnemonic_of(instruction) == "cmp"
+                and operand_text(instruction).endswith(", #0x40")]
+    if len(capacity) != 1:
+        errors.append(f"{STOP} has {len(capacity)} immediate comparisons with "
+                      "#0x40, expected exactly one")
+
+    # Stores: the handler's own frame, the sink's first two fields, and the
+    # captured frame's slot 0. Nothing else, in no other width.
+    sink_stores = []
+    frame_stores = []
+    for index, mnemonic, base, offset, address in touched:
+        if mnemonic not in STORE_WIDTHS:
+            continue
+        if base == "sp":
+            if not 0 <= offset or offset + STORE_WIDTHS[mnemonic] > allocation:
+                errors.append(f"{STOP} writes outside its own stack frame: "
+                              f"[{base}, {offset:#x}]")
+            continue
+        if address is not None and sink is not None and sink <= address < sink + SINK_BYTES:
+            sink_stores.append((index, mnemonic, offset))
+            continue
+        bases, _slots = provenance[index]
+        if base in bases:
+            frame_stores.append((index, mnemonic, offset))
+            continue
+        errors.append(f"{STOP} writes {mnemonic} at {base} + {offset:#x}, which "
+                      "is neither its own frame, the sink, nor the captured "
+                      "frame")
+    if len(sink_stores) != 1 or sink_stores[0][1] != "stp" or sink_stores[0][2] != 0:
+        errors.append(f"{STOP} writes the sink as {sink_stores!r}, expected one "
+                      "pair store at its first two fields")
+    else:
+        index = sink_stores[0][0]
+        registers = [part.strip() for part in operand_text(block[index]).split(",")[:2]]
+        _bases, slots = provenance[index]
+        if (slots.get(registers[0]) != FRAME_SLOTS["x2"]
+                or slots.get(registers[1]) != FRAME_SLOTS["x1"]):
+            errors.append(f"{STOP} stores {registers!r} into the sink, expected "
+                          "the captured count (x2) then the buffer (x1)")
+        for register in registers:
+            if not X_REGISTER_RE.match(register):
+                errors.append(f"{STOP} stores {register} into the sink, which is "
+                              "not an x-register: both fields are 8 bytes")
+    if len(frame_stores) != 1 or frame_stores[0][1] != "str" or frame_stores[0][2] != 0:
+        errors.append(f"{STOP} writes the captured frame as {frame_stores!r}, "
+                      "expected one store at slot 0")
+    else:
+        index = frame_stores[0][0]
+        source = first_register(block[index])
+        _bases, slots = provenance[index]
+        if slots.get(source) != FRAME_SLOTS["x2"]:
+            errors.append(f"{STOP} stores {source} into frame slot 0, expected "
+                          "the captured count")
+        if not X_REGISTER_RE.match(source):
+            errors.append(f"{STOP} stores {source} into frame slot 0, which is "
+                          "not an x-register: the slot is 8 bytes")
+
+    # The two calls that act on the captured buffer receive the captured x1 and
+    # x2: the copy therefore copies exactly the range admission walked.
+    for index, target in calls:
+        if target not in (addresses.get("admit"), addresses.get("copy user")):
+            continue
+        _bases, slots = provenance[index]
+        if (slots.get("x0") != FRAME_SLOTS["x1"]
+                or slots.get("x1") != FRAME_SLOTS["x2"]):
+            errors.append(f"{STOP} passes x0={slots.get('x0')!r} and "
+                          f"x1={slots.get('x1')!r} at one of its two buffer "
+                          "calls, expected the captured x1 and x2")
+
+    # The served path's order: copy, record, return, with the frame address in
+    # x0 and nothing between it and the call.
+    copy_calls = [index for index, target in calls
+                  if target == addresses.get("copy user")]
+    returns = [index for index, target in calls
+               if target == addresses.get("return leaf")]
+    if len(returns) == 1:
+        index = returns[0]
+        previous = block[index - 1] if index else None
+        moved = ([part.strip() for part in operand_text(previous).split(",")]
+                 if previous is not None else [])
+        passes_frame = (previous is not None and mnemonic_of(previous) == "mov"
+                        and len(moved) == 2 and moved[0] == "x0"
+                        and moved[1] in provenance[index][0])
+        if not passes_frame:
+            errors.append(f"{STOP} does not pass the captured frame in x0 "
+                          f"immediately before {SERVICE_RETURN}: the previous "
+                          f"instruction is "
+                          f"{operand_text(previous) if previous else None!r}")
+    if (len(copy_calls) == 1 and len(sink_stores) == 1
+            and len(frame_stores) == 1 and len(returns) == 1):
+        if not copy_calls[0] < sink_stores[0][0] < frame_stores[0][0] < returns[0]:
+            errors.append(f"{STOP} does not copy, then record the sink, then "
+                          "write slot 0, then return, in that order")
+
+
+def check_return_leaf(blocks, errors):
+    """The service return leaf: install, read back, restore, then `eret`."""
+    block = blocks.get(SERVICE_RETURN, [])
+    if not block:
+        errors.append(f"no disassembly block for {SERVICE_RETURN}")
+        return
+    wanted = (["mov", "add", "mov"] + ["ldr", "msr"] * 3 + ["isb"]
+              + ["mrs", "ldr", "cmp", "b.ne"] * 3 + ["ldr"] * 30
+              + ["ldur", "isb", "eret"])
+    text = [mnemonic_of(instruction) for instruction in block]
+    if text[:len(wanted)] != wanted:
+        errors.append(f"{SERVICE_RETURN} is {text[:len(wanted)]!r}, expected "
+                      f"{wanted!r}")
+        return
+    operands = [operand_text(instruction) for instruction in block]
+    if operands[0] != "x9, x0" or operands[1] != "x12, x9, #0x120" \
+            or operands[2] != "sp, x12":
+        errors.append(f"{SERVICE_RETURN} starts {operands[:3]!r}, expected the "
+                      "frame base in x9 and SP_EL1 restored from x9 + 0x120")
+    for index, register, offset in ((3, "ELR_EL1", 0x100),
+                                    (5, "SPSR_EL1", 0x108),
+                                    (7, "SP_EL0", 0xf8)):
+        if operands[index] != f"x10, [x9, #{offset:#x}]":
+            errors.append(f"{SERVICE_RETURN} loads {operands[index]!r}, expected "
+                          f"the frame's {register} slot {offset:#x}")
+        if operands[index + 1] != f"{register}, x10":
+            errors.append(f"{SERVICE_RETURN} installs {operands[index + 1]!r}, "
+                          f"expected {register} from the frame")
+    for index, register, offset in ((10, "ELR_EL1", 0x100),
+                                    (14, "SPSR_EL1", 0x108),
+                                    (18, "SP_EL0", 0xf8)):
+        if operands[index] != f"x11, {register}":
+            errors.append(f"{SERVICE_RETURN} reads back {operands[index]!r}, "
+                          f"expected {register}")
+        elif operands[index + 1] != f"x12, [x9, #{offset:#x}]":
+            errors.append(f"{SERVICE_RETURN} compares {operands[index + 1]!r}, "
+                          f"expected the frame's slot {offset:#x}")
+        elif operands[index + 2] != "x11, x12":
+            errors.append(f"{SERVICE_RETURN} compares {operands[index + 2]!r}, "
+                          "expected the register with its frame slot")
+    registers = list(range(0, 9)) + list(range(10, 31))
+    for instruction, register, want in zip(block[22:52], registers,
+                                           [f"x{n}, [x9{'' if n == 0 else ', #%#x' % (8 * n)}]"
+                                            for n in registers]):
+        if operand_text(instruction) != want:
+            errors.append(f"{SERVICE_RETURN} restores {operand_text(instruction)!r}, "
+                          f"expected {want!r}")
+    if operands[52] != "x9, [sp, #-0xd8]":
+        errors.append(f"{SERVICE_RETURN} restores x9 from {operands[52]!r}, "
+                      "expected the frame through the restored SP_EL1")
+    refused = blocks.get(SERVICE_REFUSED, [])
+    refused_entry = refused[0][0] if refused else None
+    start, end = block[0][0], block[0][0] + 4 * len(wanted)
+    for index in range(3):
+        branch = block[13 + 4 * index]
+        target = target_of(branch)
+        tail = block[len(wanted) + 2 * index:len(wanted) + 2 * index + 2]
+        if target is None or start <= target < end:
+            errors.append(f"{SERVICE_RETURN} refusal branch {index + 1} targets "
+                          f"{target!r}, which is inside the leaf")
+            continue
+        if (len(tail) != 2 or mnemonic_of(tail[0]) != "mov"
+                or operand_text(tail[0]) != f"x0, #{index + 1:#x}"
+                or mnemonic_of(tail[1]) != "b"
+                or target_of(tail[1]) != refused_entry):
+            errors.append(f"{SERVICE_RETURN} refusal path {index + 1} is "
+                          f"{tail!r}, expected one field number and one branch "
+                          f"to {SERVICE_REFUSED}")
+            continue
+        if target != tail[0][0]:
+            errors.append(f"{SERVICE_RETURN} refusal branch {index + 1} targets "
+                          f"{target:#x}, not its own field load {tail[0][0]:#x}")
+
+
+def check_service_support(blocks, found, errors):
+    """The boot self-checks, the copy helper and the return-refusal terminal."""
+    table = {name: address for name, address, _size, _kind in found}
+    sink = table.get(SERVICE_SINK)
+    fmt_write = blocks.get("core::fmt::write", [])
+    fmt_entry = fmt_write[0][0] if fmt_write else None
+    panic = blocks.get("core::panicking::panic_fmt", [])
+    panic_entry = panic[0][0] if panic else None
+
+    boot = blocks.get(SERVICE_BOOT, [])
+    if not boot:
+        errors.append(f"no disassembly block for {SERVICE_BOOT}")
+    else:
+        targets = [target_of(instruction) for instruction in boot
+                   if mnemonic_of(instruction) == "bl"]
+        checks = [targets.index(table.get(CHECK_SINK)) if table.get(CHECK_SINK) in targets else None,
+                  targets.index(table.get(CHECK_ADMISSION)) if table.get(CHECK_ADMISSION) in targets else None]
+        if targets.count(table.get(CHECK_SINK)) != 1 \
+                or targets.count(table.get(CHECK_ADMISSION)) != 1:
+            errors.append(f"{SERVICE_BOOT} runs the sink check "
+                          f"{targets.count(table.get(CHECK_SINK))} times and the "
+                          f"admission check "
+                          f"{targets.count(table.get(CHECK_ADMISSION))} times, "
+                          "expected one each")
+        elif not checks[0] < checks[1]:
+            errors.append(f"{SERVICE_BOOT} runs the admission check before the "
+                          "sink check")
+        writes = [index for index, target in enumerate(targets)
+                  if target == fmt_entry]
+        if not writes or (checks[0] is not None and checks[1] is not None
+                          and writes[0] < checks[1]):
+            errors.append(f"{SERVICE_BOOT} does not print its evidence line "
+                          "after the two checks")
+
+    admission = blocks.get(CHECK_ADMISSION, [])
+    if not admission:
+        errors.append(f"no disassembly block for {CHECK_ADMISSION}")
+    else:
+        targets = [target_of(instruction) for instruction in admission
+                   if mnemonic_of(instruction) == "bl"]
+        admit = table.get(ADMIT)
+        if targets.count(admit) != ADMISSION_CASES:
+            errors.append(f"{CHECK_ADMISSION} runs {targets.count(admit)} "
+                          f"admission cases, expected {ADMISSION_CASES}")
+        for target in targets:
+            if target not in (admit, panic_entry):
+                errors.append(f"{CHECK_ADMISSION} calls {target!r}, expected "
+                              "only the admission decision and the panic")
+
+    sink_check = blocks.get(CHECK_SINK, [])
+    if not sink_check:
+        errors.append(f"no disassembly block for {CHECK_SINK}")
+    else:
+        bounds = [instruction for instruction in sink_check
+                  if mnemonic_of(instruction) == "cmp"
+                  and operand_text(instruction).endswith(", #0x50")]
+        if len(bounds) != 1:
+            errors.append(f"{CHECK_SINK} bounds its readback by 0x50 "
+                          f"{len(bounds)} times, expected once")
+        if not any(instruction[1] == "strb" and first_register(instruction) == "wzr"
+                   for instruction in sink_check):
+            errors.append(f"{CHECK_SINK} has no byte store of zero")
+        if not any(instruction[1] == "ldrb" for instruction in sink_check):
+            errors.append(f"{CHECK_SINK} reads no byte back")
+        reached = []
+        for instruction in sink_check:
+            if mnemonic_of(instruction) != "adr":
+                continue
+            parts = [part.strip() for part in operand_text(instruction).split(",")]
+            match = TARGET_RE.match(parts[1]) if len(parts) == 2 else None
+            if match:
+                reached.append(int(match.group(1), 16))
+        if sink not in reached:
+            errors.append(f"{CHECK_SINK} does not address {SERVICE_SINK}")
+
+    copy = blocks.get(COPY_USER, [])
+    if not copy:
+        errors.append(f"no disassembly block for {COPY_USER}")
+    else:
+        resolved = [(mnemonic, address) for _index, mnemonic, _base, _offset, address
+                    in store_and_load_addresses(copy)
+                    if mnemonic in STORE_WIDTHS and address is not None]
+        if not resolved:
+            errors.append(f"{COPY_USER} has no store this check can resolve")
+        for mnemonic, address in resolved:
+            if sink is None or not sink + 0x10 <= address < sink + SINK_BYTES:
+                errors.append(f"{COPY_USER} writes {mnemonic} at {address:#x}, "
+                              "which is not one of the sink's data bytes")
+        if not any(instruction[1] in ("ldrb", "ldurb") for instruction in copy):
+            errors.append(f"{COPY_USER} reads no user byte")
+        if any(mnemonic_of(instruction) == "bl" for instruction in copy):
+            errors.append(f"{COPY_USER} calls something")
+
+    refused = blocks.get(SERVICE_REFUSED, [])
+    if not refused:
+        errors.append(f"no disassembly block for {SERVICE_REFUSED}")
+    else:
+        targets = [target_of(instruction) for instruction in refused
+                   if mnemonic_of(instruction) == "bl"]
+        if targets.count(panic_entry) != 1:
+            errors.append(f"{SERVICE_REFUSED} does not end at the panic")
+
+    for name, address in ((CHECK_SINK, table.get(CHECK_SINK)),
+                          (CHECK_ADMISSION, table.get(CHECK_ADMISSION))):
+        callers = sorted({caller for caller, block in blocks.items()
+                          if caller != name
+                          for instruction in block
+                          if mnemonic_of(instruction) == "bl"
+                          and target_of(instruction) == address})
+        if callers != [SERVICE_BOOT]:
+            errors.append(f"{name} is called from {callers!r}, expected only "
+                          f"{SERVICE_BOOT}")
+
+
+def check_system_registers(blocks, scenario, errors):
+    """ELR_EL1, SPSR_EL1 and SP_EL0 are written only by the two leaves.
+
+    The service leaf writes them from the captured frame and reads them back, so
+    after a served write the return values come from the frame and from nothing
+    else; a third writer anywhere in the image would break that. The entry leaf
+    is the image's own transition, which is checked the same way.
+    """
+    allowed = (LEAF, SERVICE_RETURN) if scenario.service else (LEAF,)
+    for name, block in blocks.items():
+        for instruction in block:
+            if mnemonic_of(instruction) != "msr":
+                continue
+            operands = operand_text(instruction)
+            if any(register in operands
+                   for register in ("ELR_EL1", "SPSR_EL1", "SP_EL0")):
+                if name not in allowed:
+                    errors.append(f"{name} writes a live return register: "
+                                  f"{operands!r}")
+
+
+def check_plain(blocks, image, errors, scenario):
     """No return, no exception and no RMW in the scanned blocks; one each."""
     for name in SCANNED:
         for instruction in blocks.get(name, []):
@@ -1161,9 +1822,13 @@ def check_plain(blocks, image, errors):
                 errors.append(f"{name} holds an atomic read-modify-write: "
                               f"{mnemonic} {operands}".rstrip())
     text = blocks_text(blocks)
-    if text.count(" eret") != 1:
+    # One `eret` leaves the image's own transition leaf. A service build has a
+    # second one in `m3f_service_return`, the return to EL0 after a served write;
+    # `check_return_leaf` pins it and `check_system_registers` refuses a third.
+    wanted_eret = 2 if scenario.service else 1
+    if text.count(" eret") != wanted_eret:
         errors.append(f"the image holds {text.count(' eret')} eret instructions, "
-                      "expected exactly one")
+                      f"expected exactly {wanted_eret}")
     if text.count(" hvc") != 1:
         errors.append(f"the image holds {text.count(' hvc')} hvc instructions, "
                       "expected exactly one")
@@ -1225,21 +1890,26 @@ def check_boot_sctlr(main, store_index, errors):
                   "the one `mrs ..., SCTLR_EL1` read")
 
 
-def check_boot(blocks, errors):
+def check_boot(blocks, errors, scenario):
     main = blocks.get(MAIN, [])
     if not main:
         errors.append(f"no disassembly block for {MAIN}")
         return
+    # A service build runs its sink and admission self-checks from the boot
+    # function, between the page copy and the EL0 edge, and prints their one
+    # evidence line before entering the fixture.
+    called = (LEAF, COPY_PAGES, ENABLE_MMU) + ((SERVICE_BOOT,)
+                                               if scenario.service else ())
     entry = {name: (blocks[name][0][0] if blocks.get(name) else None)
-             for name in (COPY_PAGES, ENABLE_MMU, LEAF)}
+             for name in called}
     calls = [(instruction[0], target_of(instruction)) for instruction in main
              if mnemonic_of(instruction) == "bl"]
-    for name in (LEAF, COPY_PAGES, ENABLE_MMU):
+    for name in called:
         count = sum(1 for _a, target in calls if target == entry[name])
         if count != 1:
             errors.append(f"{MAIN} calls {name} {count} times, expected exactly "
                           "once")
-    for name in (LEAF, COPY_PAGES, ENABLE_MMU):
+    for name in called:
         elsewhere = sorted({caller for caller, block in blocks.items()
                             if caller != MAIN for instruction in block
                             if mnemonic_of(instruction) == "bl"
@@ -1259,13 +1929,14 @@ def check_boot(blocks, errors):
             continue
         target = target_of(instruction)
         for name, key in ((COPY_PAGES, "copy"), (ENABLE_MMU, "mmu"),
-                          (LEAF, "leaf")):
-            if target == entry[name]:
+                          (SERVICE_BOOT, "boot"), (LEAF, "leaf")):
+            if target == entry.get(name):
                 order.setdefault(key, index)
     if len(stores) == 1:
         order["store"] = stores[0]
         check_boot_sctlr(main, stores[0], errors)
-    wanted = ["store", "copy", "mmu", "leaf"]
+    wanted = ["store", "copy", "mmu", "boot", "leaf"] if scenario.service \
+        else ["store", "copy", "mmu", "leaf"]
     missing = [key for key in wanted if key not in order]
     if missing:
         errors.append(f"{MAIN} is missing {missing!r} in its ordered boot path")
@@ -1284,8 +1955,16 @@ def within_size(blocks, name, sizes):
     return [instruction for instruction in block if instruction[0] < limit]
 
 
-def check_call_graph(blocks, found, errors):
-    """Every callee reachable from the stop handler is named and known."""
+def check_call_graph(blocks, found, errors, scenario):
+    """Every callee reachable from the stop handler is named and known.
+
+    A service build's handler reaches its own service functions as well as the
+    panic path, so that build's allowed set carries them; the seven stop
+    scenarios keep exactly the reviewed set they shipped with.
+    """
+    allowed = ALLOWED_CALLEE_PREFIXES
+    if scenario.service:
+        allowed = allowed + SERVICE_CALLEES
     sizes = {address: size for _name, address, size, _kind in found if size}
     by_address = {block[0][0]: name for name, block in blocks.items() if block}
     if not blocks.get(STOP):
@@ -1299,7 +1978,7 @@ def check_call_graph(blocks, found, errors):
             if mnemonic_of(instruction) != "bl":
                 continue
             callee = by_address.get(target_of(instruction))
-            if callee is None or not callee.startswith(ALLOWED_CALLEE_PREFIXES):
+            if callee is None or not callee.startswith(allowed):
                 continue
             if callee not in seen:
                 seen.add(callee)
@@ -1312,12 +1991,17 @@ def check_call_graph(blocks, found, errors):
             if callee is None:
                 errors.append(f"{name} calls {operand_text(instruction)!r}, which "
                               "is not a named symbol")
-            elif not callee.startswith(ALLOWED_CALLEE_PREFIXES):
+            elif not callee.startswith(allowed):
                 errors.append(f"{name} calls {callee!r}, which is not part of "
                               "the panic-and-power-off path")
     for name in sorted(seen):
         for instruction in within_size(blocks, name, sizes):
             if instruction[1] == "mrs":
+                # The return leaf reads the three registers it just wrote back,
+                # as its own self-check; `check_return_leaf` pins those reads.
+                # Every other read on this path is refused.
+                if name == SERVICE_RETURN:
+                    continue
                 errors.append(f"the stop path reads a live system register in "
                               f"{name}: {operand_text(instruction)!r}")
     for name in ("core::panicking::panic_fmt", "__rustc::rust_begin_unwind", REPORT):
@@ -1401,7 +2085,7 @@ def check_image(path, scenario):
             errors.append(f"{path}: {name} is {image[index]}, expected "
                           f"{expected} ({meaning})")
     if errors:
-        return errors
+        return errors, {}
 
     if (MARKER + scenario.name).encode() not in image:
         errors.append(f"{path}: lacks the {scenario.name!r} build marker")
@@ -1422,11 +2106,16 @@ def check_image(path, scenario):
         # scenario: `run_scenario` turns it into the environment exit code.
         raise rust_tools.ToolProblem(f"{path}: cannot read symbols with the "
                                      f"compiler's LLVM tools: {problem}")
-    table = check_symbols(found, duplicates, errors)
-    check_aloneness(sections, found, errors)
+    table = check_symbols(found, duplicates, errors, scenario)
+    check_aloneness(sections, found, errors, scenario)
     check_pages(image, sections, scenario, errors)
     check_duplicates(image, sections, found, scenario, errors)
     check_names(names, errors)
+    # The one fact the runtime analysis needs from the static image: the sink's
+    # address, which the served line must name. A pinned constant here would
+    # only prove the constant.
+    sink_entry = table.get(SERVICE_SINK) if scenario.service else None
+    facts = {"sink": sink_entry[0] if sink_entry else None}
     del table
 
     try:
@@ -1434,17 +2123,27 @@ def check_image(path, scenario):
     except rust_tools.ToolProblem as problem:
         raise rust_tools.ToolProblem(f"{path}: cannot disassemble with the "
                                      f"compiler's LLVM tools: {problem}")
-    check_addressing_modes(blocks, errors)
-    check_plain(blocks, image, errors)
+    if scenario.service:
+        check_addressing_modes(blocks, errors,
+                               PINNED_BLOCKS + (SERVICE_RETURN,))
+    else:
+        check_addressing_modes(blocks, errors)
+    check_plain(blocks, image, errors, scenario)
     check_vectors(blocks, errors)
     check_capture(blocks, errors)
     check_mmu(blocks, errors)
-    check_stop(blocks, errors)
+    if scenario.service:
+        check_service(blocks, found, errors)
+        check_return_leaf(blocks, errors)
+        check_service_support(blocks, found, errors)
+    else:
+        check_stop(blocks, errors)
     check_leaf(blocks, errors)
-    check_boot(blocks, errors)
+    check_boot(blocks, errors, scenario)
     check_copy(blocks, found, errors)
-    check_call_graph(blocks, found, errors)
-    return errors
+    check_system_registers(blocks, scenario, errors)
+    check_call_graph(blocks, found, errors, scenario)
+    return errors, facts
 
 
 # --- Build and run ---------------------------------------------------------
@@ -1514,8 +2213,19 @@ def machine_available(qemu):
 LOCATION_RE = re.compile(r"^  at \S+:\d+:\d+$")
 
 
-def analyse(lines, scenario):
-    """Apply the whole serial contract for one scenario; return the failures."""
+def terminal_prefixes(scenario):
+    """The two banner-text prefixes this kind of build's terminal line may use."""
+    if scenario.service:
+        return (SERVED_PREFIX, SERVICE_REFUSED_PREFIX)
+    return (EXPECTED_PREFIX, REFUSED_PREFIX)
+
+
+def analyse(lines, scenario, sink=None):
+    """Apply the whole serial contract for one scenario; return the failures.
+
+    `sink` is `M3FP_SINK`'s address read from the built image, which a served
+    line must name; every other expectation is derived from the scenario.
+    """
     errors = []
     body = list(lines)
     while body and body[-1] == "":
@@ -1533,7 +2243,7 @@ def analyse(lines, scenario):
     # build's line (which ends in the pinned `sctlr=` word) are each expected
     # character for character, so a tampered field, a different `sctlr` value,
     # a missing `sctlr` field and an extra field are all the same failure.
-    wanted = expected_terminal(scenario)
+    wanted = expected_terminal(scenario, sink)
     if terminal != wanted:
         errors.append(f"terminal line is {terminal!r}, expected {wanted!r}")
     after = rest[1:]
@@ -1542,16 +2252,26 @@ def analyse(lines, scenario):
     banners = [line for line in body if line.startswith(PANIC_BANNER)]
     if len(banners) != 1:
         errors.append(f"the log holds {len(banners)} banner lines, expected one")
+    prefixes = terminal_prefixes(scenario)
     terminals = [line for line in body if line.startswith(PANIC_PREFIX)
-                 and (EXPECTED_PREFIX in line or REFUSED_PREFIX in line)]
+                 and any(prefix in line for prefix in prefixes)]
     if len(terminals) != 1:
         errors.append(f"the log holds {len(terminals)} stop lines, expected one")
     joined = "\n".join(body)
-    for next_pc in NEXT_PCS:
-        if next_pc in joined:
-            errors.append(f"the log reports {next_pc}, a later svc's next PC")
-    if PAYLOAD_HEX in joined:
-        errors.append("the log contains the payload's hexadecimal form")
+    # A stop or refused build never reaches the later svcs, so its log must not
+    # name their next PCs; a served build stops at the second and must not name
+    # the third. The one the expected line itself carries is the exception.
+    for next_pc in SVC_NEXT_PCS:
+        if next_pc not in wanted and next_pc in joined:
+            errors.append(f"the log reports {next_pc}, another svc's next PC")
+    # The payload's hexadecimal form is rendered exactly once, by the served
+    # line, and nowhere else; the refusals never render it.
+    wanted_hex = (int(SERVICE_REASONS.get(scenario.name) is None)
+                  if scenario.service else 0)
+    seen_hex = joined.count(PAYLOAD_HEX)
+    if seen_hex != wanted_hex:
+        errors.append(f"the log holds the payload's hexadecimal form {seen_hex} "
+                      f"times, expected {wanted_hex}")
     if PAYLOAD in joined.encode("latin-1", "replace"):
         errors.append("the log contains the payload's raw bytes")
     wanted_body = list(pre) + [terminal]
@@ -1593,8 +2313,108 @@ def synthetic_stop(extra=None, narrow=None):
     return block
 
 
+# A stand-in for `M3FP_SINK` in the host block below. Its value is irrelevant:
+# the expected line is derived from the same constant, so no check reads it as
+# a claim about the linked image.
+SYNTHETIC_SINK = 0x4008_F000
+SYNTHETIC_SERVICE_SYMBOLS = (
+    (ADMIT, 0x4008_3890),
+    (COPY_USER, 0x4008_3640),
+    (SERVICE_RETURN, 0x4008_1A00),
+    ("m3f_service_count", 0x4008_1B20),
+    ("m3f_service_served", 0x4008_1B70),
+    ("m3f_service_context", 0x4008_1C40),
+    ("m3f_service_pointer", 0x4008_1CC0),
+    (SERVICE_SINK, SYNTHETIC_SINK),
+)
+
+
+def synthetic_service(extra=None, drop=None, swap=None, before=None):
+    """A service handler block `check_service` accepts, plus at most one change.
+
+    `extra` appends one `(mnemonic, operands)` instruction, `drop` removes the
+    first instruction whose operand text is the given string, `swap` is
+    `(operand text, mnemonic, new operand text)` for one replacement, and
+    `before` inserts one `(operand text, mnemonic, operands)` instruction ahead
+    of the first match. Operands
+    are written the way the disassembler prints them: no `_` digit separators,
+    the symbol in angle brackets, and no `#0x0` offset for the zero slot. The
+    block is otherwise the accepted one, so a plant's refusal names exactly one
+    rule.
+    """
+    block = []
+    address = 0x4008_3710
+
+    def emit(mnemonic, operands):
+        nonlocal address
+        block.append((address, mnemonic, operands))
+        address += 4
+
+    emit("sub", "sp, sp, #0x40")
+    emit("str", "x30, [sp, #0x10]")
+    emit("stp", "x22, x21, [sp, #0x20]")
+    emit("mov", "x22, x0")
+    for register, offset in (("x9", "#0x110"), ("x10", "#0x100"),
+                             ("x11", "#0x108"), ("x12", "#0xf8"),
+                             ("x0", "#0x8"), ("x1", "#0x10"),
+                             ("x13", "#0x40"), ("x14", "#0xf0")):
+        emit("ldr", f"{register}, [x22, {offset}]")
+    emit("ldr", "x15, [x22]")
+    emit("adr", f"x17, {SERVICE_ADDR:#x} <M3FP_SERVICE>")
+    # Fourteen words, into registers that carry no captured field and not into
+    # x0, x1 (the captured buffer and count) or x22 (the frame).
+    for index, destination in enumerate(
+            ("x2", "x3", "x4", "x5", "x6", "x7", "x15", "x16", "x18",
+             "x19", "x20", "x21", "x23", "x24")):
+        if index == 0:
+            emit("ldr", f"{destination}, [x17]")
+        else:
+            emit("ldr", f"{destination}, [x17, #{8 * index:#x}]")
+    emit("cmp", "x8, #0x40")
+    addresses = dict(SYNTHETIC_SERVICE_SYMBOLS)
+
+    def call(suffix):
+        emit("bl", f"{addresses[suffix]:#x} <{suffix}>")
+
+    # The record's two fields are copied out of their captured slots before the
+    # calls, so a call's arguments cannot also be what the record stores: x19
+    # holds the count (x2's slot) and x20 the buffer (x1's slot).
+    emit("mov", "x19, x1")
+    emit("mov", "x20, x0")
+    # The seven calls in the linked order: admission, copy, the three refusals
+    # and the served line, then the record and the return leaf.
+    for suffix in (ADMIT, COPY_USER, "m3f_service_count", "m3f_service_pointer",
+                   "m3f_service_served", "m3f_service_context"):
+        call(suffix)
+    emit("adr", f"x8, {SYNTHETIC_SINK:#x} <{SERVICE_SINK}>")
+    # Count then buffer, the order the record prints. `str x19, [x22]` is frame
+    # slot 0.
+    emit("stp", "x19, x20, [x8]")
+    emit("str", "x19, [x22]")
+    emit("mov", "x0, x22")
+    call(SERVICE_RETURN)
+    if drop is not None:
+        block = [instruction for instruction in block
+                 if operand_text(instruction) != drop]
+    if swap is not None:
+        old, mnemonic, new = swap
+        for index, instruction in enumerate(block):
+            if operand_text(instruction) == old:
+                block[index] = (instruction[0], mnemonic, new)
+                break
+    if before is not None:
+        anchor, mnemonic, operands = before
+        for index, instruction in enumerate(block):
+            if operand_text(instruction) == anchor:
+                block.insert(index, (instruction[0], mnemonic, operands))
+                break
+    if extra is not None:
+        emit(*extra)
+    return block
+
+
 def selftest():
-    """Host negative set for the runtime analysis and two image gates.
+    """Host negative set for the runtime analysis and the image-level rules.
 
     No build and no emulator: the accepted and refused logs are derived from the
     committed fixture, mutated in one place each, and `analyse` must accept the
@@ -1728,7 +2548,8 @@ def selftest():
     check("a decimal operand that is not a base-0 number", errors, False,
           "addressing mode this check does not model")
     errors = []
-    check_symbols([("M3FP_BOOT_SCTLR", SCTLR_ADDR + 8, 8, "b")], set(), errors)
+    check_symbols([("M3FP_BOOT_SCTLR", SCTLR_ADDR + 8, 8, "b")], set(), errors,
+                  SCENARIOS[0])
     check("the boot SCTLR word off its pinned address", errors, False,
           "expected 0x4008d000")
 
@@ -1766,7 +2587,7 @@ def selftest():
                 ENABLE_MMU: [(0x4008_3000, "ret", "")],
                 LEAF: [(0x4008_4000, "eret", "")]}
     errors = []
-    check_boot(synthetic_boot(store="w8, [x9]"), errors)
+    check_boot(synthetic_boot(store="w8, [x9]"), errors, SCENARIOS[0])
     check("a 32-bit boot SCTLR store", errors, False, "not an x-register")
     if len(errors) != 1:
         failures.append(f"a 32-bit boot SCTLR store: expected exactly one "
@@ -1775,14 +2596,119 @@ def selftest():
     # controls are planted in: accepted as it stands, so each refusal comes from
     # the width and not from the harness.
     errors = []
-    check_boot(synthetic_boot(read="w8, SCTLR_EL1"), errors)
+    check_boot(synthetic_boot(read="w8, SCTLR_EL1"), errors, SCENARIOS[0])
     check("a 32-bit boot SCTLR read", errors, False, "not an x-register")
     if len(errors) != 1:
         failures.append(f"a 32-bit boot SCTLR read: expected exactly one "
                         f"problem, got {errors!r}")
     errors = []
-    check_boot(synthetic_boot(), errors)
+    check_boot(synthetic_boot(), errors, SCENARIOS[0])
     check("the accepted synthetic boot block", errors, True)
+
+    # --- The service slice ---------------------------------------------------
+    # The runtime side first. The served line names the sink the image reports,
+    # so the expected line is built from the stand-in and any other address in
+    # the log is refused.
+    sink = SYNTHETIC_SINK
+    served_case = next(s for s in SCENARIOS if s.name == "service-write")
+    refused_case = next(s for s in SCENARIOS if s.name == "service-nr")
+    served = expected_terminal(served_case, sink)
+    service_refused = expected_terminal(refused_case)
+
+    def service_log(name, scenario, terminal, want_clean, marker=None,
+                    exactly=None):
+        problems = analyse(log(scenario, terminal), scenario, sink)
+        check(name, problems, want_clean, marker)
+        if exactly is not None and len(problems) != exactly:
+            failures.append(f"{name}: expected exactly {exactly} problem(s), "
+                            f"got {problems!r}")
+
+    service_log("the served line", served_case, served, True)
+    service_log("the served line with another sink", served_case,
+                served.replace(f"sink={sink:#x}", f"sink={sink + 4:#x}"),
+                False, "terminal line is", exactly=1)
+    # A location line is the one tolerated trailing line, so a payload hex form
+    # hidden in one is refused by the hex rule and by nothing else.
+    lines = log(served_case, served)
+    lines[-1] = f"  at {PAYLOAD_HEX}.rs:1:1"
+    problems = analyse(lines, served_case, sink)
+    check("the payload's hex form in the location line", problems, False,
+          "hexadecimal form")
+    if len(problems) != 1:
+        failures.append("the payload's hex form in the location line: expected "
+                        f"exactly one problem, got {problems!r}")
+    problems = analyse([line for line in log(served_case, served)
+                        if line != ADMISSION_LINE], served_case, sink)
+    check("a service log without its admission line", problems, False,
+          "pre-entry lines are")
+    service_log("the service refusal", refused_case, service_refused, True)
+    service_log("a service refusal with another field", refused_case,
+                service_refused.replace("x8=0x41", "x8=0x40"), False,
+                "terminal line is", exactly=1)
+
+    # The handler's own rules, one plant each: every rule is shown to fire, and
+    # the `exactly` count shows it fires alone rather than beside a neighbour.
+    addresses = dict(SYNTHETIC_SERVICE_SYMBOLS)
+    service_found = [(symbol, address, 4, "t") for symbol, address
+                     in SYNTHETIC_SERVICE_SYMBOLS]
+
+    def service(name, want_clean, marker=None, exactly=None, **plants):
+        problems = []
+        check_service({STOP: synthetic_service(**plants)}, service_found,
+                      problems)
+        check(name, problems, want_clean, marker)
+        if exactly is not None and len(problems) != exactly:
+            failures.append(f"{name}: expected exactly {exactly} problem(s), "
+                            f"got {problems!r}")
+
+    width = "expected the 8-byte ldr into an x-register"
+    service("the service handler control", True)
+    service("a captured field loaded into a w-register", False, width, exactly=1,
+            swap=("x9, [x22, #0x110]", "ldr", "w9, [x22, #0x110]"))
+    service("a service word loaded into a w-register", False, width, exactly=1,
+            swap=("x2, [x17]", "ldr", "w2, [x17]"))
+    service("a halfword load of a service word", False,
+            "reads memory with ldrh into w9", exactly=1,
+            extra=("ldrh", "w9, [x17, #0x0]"))
+    service("a store at a service word", False,
+            "which is neither its own frame", exactly=1,
+            extra=("str", "x9, [x17, #0x0]"))
+    service("a load from an address the handler does not name", False,
+            "neither a captured frame slot nor a service word", exactly=1,
+            extra=("ldr", "x9, [x5, #0x0]"))
+    service("a store past the handler's own frame", False,
+            "writes outside its own stack frame", exactly=1,
+            extra=("str", "x9, [sp, #0x40]"))
+    service("a missing captured field", False, "loads frame offsets",
+            exactly=1, drop="x9, [x22, #0x110]")
+    service("a missing service word", False, "loads service words",
+            exactly=1, drop="x2, [x17]")
+    service("a second capacity comparison", False,
+            "immediate comparisons with", exactly=1,
+            extra=("cmp", "x9, #0x40"))
+    service("a live system register read", False,
+            "reads a live system register", exactly=1,
+            extra=("mrs", "x9, ELR_EL1"))
+    service("the service vector read from another address", False,
+            "neither a captured frame slot nor a service word",
+            swap=(f"x17, {SERVICE_ADDR:#x} <M3FP_SERVICE>", "adr",
+                  f"x17, {GATE_ADDR:#x} <M3FP_GATE>"))
+    service("a store into the sink's data", False, "writes the sink as",
+            exactly=1, extra=("str", "x9, [x8, #0x10]"))
+    service("the sink's fields in the wrong order", False,
+            "expected the captured count (x2) then the buffer (x1)", exactly=1,
+            swap=("x19, x20, [x8]", "stp", "x20, x19, [x8]"))
+    service("a return call without the frame in x0", False,
+            "does not pass the captured frame in x0", exactly=1,
+            swap=("x0, x22", "mov", "x0, x9"))
+    service("a buffer call without the captured buffer", False,
+            "at one of its two buffer calls", exactly=1,
+            before=(f"{addresses[COPY_USER]:#x} <{COPY_USER}>", "mov",
+                    "x0, x1"))
+    service("a call made twice", False, "calls the count refusal 2 times",
+            exactly=1,
+            extra=("bl", f"{addresses['m3f_service_count']:#x} "
+                         "<m3f_service_count>"))
 
     for failure in failures:
         print(f"m3-fixture-smoke: selftest: {failure}", file=sys.stderr)
@@ -1826,15 +2752,25 @@ def run_scenario(scenario, qemu, args):
         print(f"m3-fixture-smoke: missing image {elf}", file=sys.stderr)
         return EXIT_FAIL
     try:
-        errors = check_image(elf, scenario)
+        errors, facts = check_image(elf, scenario)
     except rust_tools.ToolProblem as problem:
         return env_problem(f"the image checks cannot run: {problem}")
     if errors:
         for error in errors:
             print(f"m3-fixture-smoke: image check: {error}", file=sys.stderr)
         return EXIT_FAIL
-    print("  image: shape, page symbols, gate vector, vectors, capture body, "
-          "stop handler, leaf, boot path OK")
+    sink = facts.get("sink")
+    if scenario.service and sink is None:
+        print(f"m3-fixture-smoke: the image checks reported no {SERVICE_SINK} "
+              "address", file=sys.stderr)
+        return EXIT_FAIL
+    if scenario.service:
+        print("  image: shape, page symbols, gate vector, service vector, "
+              "vectors, capture body, service handler, return leaf, support, "
+              "boot path OK")
+    else:
+        print("  image: shape, page symbols, gate vector, vectors, capture body, "
+              "stop handler, leaf, boot path OK")
 
     os.makedirs(args.log_dir, exist_ok=True)
     log_path = os.path.join(args.log_dir, f"{scenario.name}.serial.log")
@@ -1859,7 +2795,7 @@ def run_scenario(scenario, qemu, args):
 
     print(f"  serial log: {log_path}")
     print(f"  image sha256: {smoke.sha256(elf)}")
-    print(f"  expected terminal: {expected_terminal(scenario)!r}")
+    print(f"  expected terminal: {expected_terminal(scenario, sink)!r}")
     print(f"  serial lines: {[line for line in lines if line]!r}")
     if status == "timeout":
         print(f"m3-fixture-smoke: scenario {scenario.name} timed out",
@@ -1869,7 +2805,7 @@ def run_scenario(scenario, qemu, args):
         print(f"m3-fixture-smoke: scenario {scenario.name}: {status}",
               file=sys.stderr)
         return EXIT_FAIL
-    failures = analyse(lines, scenario)
+    failures = analyse(lines, scenario, sink)
     if failures:
         for failure in failures:
             print(f"m3-fixture-smoke: {scenario.name}: {failure}", file=sys.stderr)

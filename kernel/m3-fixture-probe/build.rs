@@ -29,7 +29,7 @@ const STACK_PAGE_SHA256: &str = "e3277935d1c3b2dd0dedc430f2f78a6f43a722122268c60
 // own digest: the same four digests `scripts/m3_fixture_smoke.py` and the design
 // carry. A combined build keeps the first feature's page, matching the mutant
 // precedence below.
-const MUTANT_CODE_PAGE_SHA256: [(&str, &str, &str); 4] = [
+const MUTANT_CODE_PAGE_SHA256: [(&str, &str, &str); 9] = [
     (
         "CARGO_FEATURE_SVC_IMM",
         "svc-imm",
@@ -48,6 +48,36 @@ const MUTANT_CODE_PAGE_SHA256: [(&str, &str, &str); 4] = [
     (
         "CARGO_FEATURE_MOVZ_X8",
         "movz-x8",
+        "56a77bbbd189a2ad63a4ee6b1384a0cdb96f2df6f295c9b2907d83e69ae49f74",
+    ),
+    // The four service page mutations are selected by their scenario feature,
+    // which is also what the runner passes, so a service build's page and its
+    // marker are the same switch. Precedence is this list's order.
+    (
+        "CARGO_FEATURE_SERVICE_GUARD",
+        "service-guard",
+        "d1a81c59d3873661b8f35494096c6d82f6e95fd8ed3427566faf76ffacff3e0e",
+    ),
+    (
+        "CARGO_FEATURE_SERVICE_BIGCOUNT",
+        "service-bigcount",
+        "5fc6380fa736598cabb5e66424e1b49f1dce3f09d24ccb43034516ee965e53ff",
+    ),
+    (
+        "CARGO_FEATURE_SERVICE_ZERO",
+        "service-zero",
+        "3e2f1675bc6ef5477892ad8daf561c934720ee3556e98ccee29da8378ec46b9c",
+    ),
+    (
+        "CARGO_FEATURE_SERVICE_EXITCODE",
+        "service-exitcode",
+        "5bc8415c755114dcd61fb62387b1818e77197afdc82978c33e23dd6ad15e2e7d",
+    ),
+    // The same page bytes as `movz-x8`, under the name this slice's build
+    // selects: a service build must not enable a stop-scenario feature.
+    (
+        "CARGO_FEATURE_SERVICE_NR",
+        "service-nr",
         "56a77bbbd189a2ad63a4ee6b1384a0cdb96f2df6f295c9b2907d83e69ae49f74",
     ),
 ];
@@ -89,6 +119,12 @@ fn main() {
             .arg(&fixture)
             .arg("--emit")
             .arg(&source);
+        // The service vector is emitted from the same page, so it is always
+        // asked for when the code feature is on; a build without it emits no
+        // `.m3fp_service` section at all and keeps the published page bytes.
+        if std::env::var_os("CARGO_FEATURE_SERVICE").is_some() {
+            command.arg("--service");
+        }
         // Fixed precedence, so two discriminator features in one build are
         // deterministic instead of ambiguous. The runner builds one at a time;
         // this order only decides what a combined build would mean.

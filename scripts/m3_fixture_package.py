@@ -122,12 +122,30 @@ MUTANTS = {
     # is the scenario that isolates the captured x8. `wrong-site` changes both
     # `elr` and `x8`, and cannot discriminate them one at a time.
     "movz-x8": {0x84: 0xD280_0828},
+    # Service scenarios: the first `svc` is served, so these retarget the two
+    # inputs the write path uses instead of the identity of the trap.
+    # `adr x1,#0x401000`: the buffer points at the unmapped gap page.
+    "service-guard": {0x7C: 0x1000_7C21},
+    # `movz x2,#0x41`: one byte past the serve capacity.
+    "service-bigcount": {0x80: 0xD280_0822},
+    # `movz x2,#0`: the zero-length write.
+    "service-zero": {0x80: 0xD280_0002},
+    # `movz x0,#0x2b`: the exit code the second `svc` carries.
+    "service-exitcode": {0x94: 0xD280_0560},
+    # `movz x8,#0x41`: the same page bytes as `movz-x8`, under the name the
+    # service build selects, so a service build enables no stop scenario.
+    "service-nr": {0x84: 0xD280_0828},
 }
 MUTANT_CODE_PAGE_SHA256 = {
     "svc-imm": "aca97eb8c46c0b102dc853a1a5650f307005a1f3b5e7d3c5f77c58b794ac2aa5",
     "wrong-site": "300c5f5460252deaba8f817b50da5b2383a5a5c63612eb52973adb1506db82ba",
     "movz-x2": "e329a8e33053f57576e92b62c12616ea4e73e74bb08ea18eaa064a4b132f8597",
     "movz-x8": "56a77bbbd189a2ad63a4ee6b1384a0cdb96f2df6f295c9b2907d83e69ae49f74",
+    "service-guard": "d1a81c59d3873661b8f35494096c6d82f6e95fd8ed3427566faf76ffacff3e0e",
+    "service-bigcount": "5fc6380fa736598cabb5e66424e1b49f1dce3f09d24ccb43034516ee965e53ff",
+    "service-zero": "3e2f1675bc6ef5477892ad8daf561c934720ee3556e98ccee29da8378ec46b9c",
+    "service-exitcode": "5bc8415c755114dcd61fb62387b1818e77197afdc82978c33e23dd6ad15e2e7d",
+    "service-nr": "56a77bbbd189a2ad63a4ee6b1384a0cdb96f2df6f295c9b2907d83e69ae49f74",
 }
 
 # --- The duplicate-page rule -----------------------------------------------
@@ -435,13 +453,21 @@ def is_svc(word):
     return (word & SVC_WORD_MASK) == SVC_WORD
 
 
-def decode_prefix(page, entry_offset):
+def decode_prefix(page, entry_offset, window=True):
     """Register state after executing `[entry, first svc)` from all-zero GPRs.
 
     The initial state is the entry scrub: the transition leaf zeroes every
     general register before `ERET`, so the fixture's first instruction sees
     zeros. Only the encodings the frozen prefix uses are understood; anything
     else is refused rather than approximated.
+
+    `window` is the rule for an `adr` target: with it, the target must lie
+    inside the loaded span, which is true of the frozen prefix and is what the
+    image maps at EL0. A scenario page passes `window=False` because its whole
+    point can be a buffer outside that span (`service-guard`); the target is
+    then a captured input the runtime walk refuses, not a decoding fact. The
+    `adr` word itself is still pinned, by the page's declared word set and its
+    digest.
     """
     registers = [0] * 31
     offset = entry_offset
@@ -461,7 +487,7 @@ def decode_prefix(page, entry_offset):
             if immediate & (1 << 20):
                 immediate -= 1 << 21
             target = (pc + immediate) & 0xFFFF_FFFF_FFFF_FFFF
-            if not LOAD_VADDR <= target < LOAD_VADDR + LOAD_FILESZ:
+            if window and not LOAD_VADDR <= target < LOAD_VADDR + LOAD_FILESZ:
                 raise Refused(
                     "the execution prefix computes a target outside the loaded "
                     "span at 0x%x (0x%08x): 0x%x" % (pc, word, target))
@@ -530,7 +556,150 @@ class Expected:
             "elr": LOAD_VADDR + first + 4,
             "spsr": installed_spsr,
             "sp_el0": entry_sp,
-            "gprs": decode_prefix(scenario_page, ENTRY_VADDR - LOAD_VADDR),
+            "gprs": decode_prefix(
+                scenario_page, ENTRY_VADDR - LOAD_VADDR, window=False),
+        }
+
+
+# --- The service vector -----------------------------------------------------
+#
+# A service build serves the fixture's first `svc` and treats the second as its
+# terminal observation. Both sites come from the page, and the four words
+# between them are checked in shape rather than assumed: compare the write's
+# return value against the count, branch away when they differ, load the exit
+# code, load the exit number, then the `svc`. Anything else is refused, so the
+# vector below is derived from this page and not from a remembered layout.
+
+# `SUBS xzr, x0, #imm12` (the assembler's `cmp x0, #imm12`).
+SUBS_MASK = 0xFFC0_0000
+SUBS_WORD = 0xF100_0000
+# `B.cond`; the condition field is read separately and must be NE.
+BCOND_MASK = 0xFF00_0010
+BCOND_WORD = 0x5400_0000
+BCOND_NE = 0x1
+BCOND_IMM_SHIFT = 5
+BCOND_IMM_BITS = 19
+
+SERVICE_WORDS = 14
+SERVICE_BYTES = 8 * SERVICE_WORDS
+
+
+def bcond_target(word, pc):
+    """The branch target of a `B.cond` at `pc`, sign-extended from imm19."""
+    immediate = (word >> BCOND_IMM_SHIFT) & ((1 << BCOND_IMM_BITS) - 1)
+    if immediate & (1 << (BCOND_IMM_BITS - 1)):
+        immediate -= 1 << BCOND_IMM_BITS
+    return (pc + 4 * immediate) & 0xFFFF_FFFF_FFFF_FFFF
+
+
+class Service:
+    """The fourteen-word service vector one code page implies.
+
+    Word 0..6 describe the first `svc` (the served write) and word 7..13 the
+    second (the exit). `sp_el0` and `x30` are shared because the fixture reads
+    neither, so the same captured value must appear in both.
+    """
+
+    def __init__(self, page, installed_spsr):
+        sites = svc_sites(page)
+        if len(sites) < 3:
+            raise Refused(
+                "the service page has %d `svc` sites; at least three are "
+                "required" % len(sites))
+        self.first, self.second = sites[0], sites[1]
+        if self.second != self.first + 0x14:
+            raise Refused(
+                "the service page's second `svc` is at 0x%x, expected 0x%x"
+                % (self.second, self.first + 0x14))
+        if sites[2] != self.second + 0xC:
+            raise Refused(
+                "the service page's third `svc` is at 0x%x, expected 0x%x"
+                % (sites[2], self.second + 0xC))
+        subs = word_at(page, self.first + 4)
+        if ((subs & SUBS_MASK) != SUBS_WORD
+                or ((subs >> 5) & 0x1F) != 0 or (subs & 0x1F) != 31):
+            raise Refused(
+                "the word after the first `svc` is 0x%08x, not `cmp x0, #imm12`"
+                % subs)
+        self.compare = (subs >> 10) & 0xFFF
+        branch = word_at(page, self.first + 8)
+        if (branch & BCOND_MASK) != BCOND_WORD or (branch & 0xF) != BCOND_NE:
+            raise Refused(
+                "the word at 0x%x is 0x%08x, not `b.ne`"
+                % (LOAD_VADDR + self.first + 8, branch))
+        branch_pc = LOAD_VADDR + self.first + 8
+        alternate = LOAD_VADDR + self.second + 4
+        if bcond_target(branch, branch_pc) != alternate:
+            raise Refused(
+                "the `b.ne` at 0x%x targets 0x%x, expected 0x%x, the alternate "
+                "exit past the second `svc`"
+                % (branch_pc, bcond_target(branch, branch_pc), alternate))
+        load_code = word_at(page, self.first + 0xC)
+        load_nr = word_at(page, self.first + 0x10)
+        # The alternate exit after the branch is unreachable while the write
+        # returns the count, and it is still pinned in shape so it cannot be
+        # repurposed without this vector moving.
+        loads = (
+            (self.first + 0xC, load_code, 0),
+            (self.first + 0x10, load_nr, 8),
+            (self.second + 4, word_at(page, self.second + 4), 0),
+            (self.second + 8, word_at(page, self.second + 8), 8),
+        )
+        for offset, word, register in loads:
+            if ((word & MOVZ_MASK) != MOVZ_WORD or (word >> 21) & 0x3
+                    or word & 0x1F != register):
+                raise Refused(
+                    "the word at 0x%x is 0x%08x, not `movz x%d, #imm16`"
+                    % (LOAD_VADDR + offset, word, register))
+        self.code = (load_code >> 5) & 0xFFFF
+        self.number = (load_nr >> 5) & 0xFFFF
+
+        self.gprs = decode_prefix(page, ENTRY_VADDR - LOAD_VADDR, window=False)
+        # The write returns the count, so the `cmp` sees the count: Z when they
+        # are equal, C when the return value is not smaller. N and V stay clear.
+        count = self.gprs[2]
+        flags = ((1 << 30) if count == self.compare else 0)
+        flags |= ((1 << 29) if count >= self.compare else 0)
+        self.second_spsr = installed_spsr | flags
+        word = word_at(page, self.first)
+        self.first_esr = (EC_SVC64 << 26) | ESR_IL | ((word >> 5) & 0xFFFF)
+
+    def vector(self, entry_sp=ENTRY_SP, installed_spsr=ENTRY_SPSR):
+        gprs = self.gprs
+        return (
+            self.first_esr,
+            LOAD_VADDR + self.first + 4,
+            installed_spsr,
+            entry_sp,
+            gprs[0],
+            gprs[8],
+            gprs[30],
+            self.first_esr,
+            LOAD_VADDR + self.second + 4,
+            self.second_spsr,
+            self.code,
+            gprs[1],
+            gprs[2],
+            self.number,
+        )
+
+    def served(self, entry_sp=ENTRY_SP, installed_spsr=ENTRY_SPSR):
+        """The fields the served terminal line reports."""
+        gprs = self.gprs
+        return {
+            "buf": gprs[1],
+            "count": gprs[2],
+            "len": gprs[2],
+            "code": self.code,
+            "elr": LOAD_VADDR + self.second + 4,
+            "x0": self.code,
+            "x1": gprs[1],
+            "x2": gprs[2],
+            "x8": self.number,
+            "x30": gprs[30],
+            "spsr": self.second_spsr,
+            "sp_el0": entry_sp,
+            "sink": None,
         }
 
 
@@ -545,7 +714,7 @@ def rust_bytes(page, indent):
     return lines
 
 
-def generated_source(fixture, mutant):
+def generated_source(fixture, mutant, service=False):
     code, stack = pages(fixture, mutant)
     expected = Expected(fixture)
     mutant_name = mutant if mutant is not None else "none"
@@ -606,11 +775,30 @@ def generated_source(fixture, mutant):
         "pub const M3FP_PAGE_BYTES: usize = %d;" % PAGE_SIZE,
         "",
     ]
+    if service:
+        words = Service(code, ENTRY_SPSR).vector()
+        tail += [
+            "/// The service vector, one word per gate field of the two `svc`s",
+            "/// this image serves: first esr/elr/spsr/sp_el0/x0/x8/x30, then",
+            "/// second esr/elr/spsr/x0/x1/x2/x8. Derived from the page by",
+            "/// `Service`: the exit code and number are the two `movz` words",
+            "/// before the second `svc`, and the second `spsr` is the installed",
+            "/// word with the compare's flags after a write of `count` bytes.",
+            "#[unsafe(no_mangle)]",
+            "#[used]",
+            '#[unsafe(link_section = ".m3fp_service")]',
+            "pub static M3FP_SERVICE: [u64; %d] = [" % SERVICE_WORDS,
+        ] + ["    0x%x," % word for word in words] + [
+            "];",
+            "/// The number of words `M3FP_SERVICE` holds.",
+            "pub const M3FP_SERVICE_WORDS: usize = %d;" % SERVICE_WORDS,
+            "",
+        ]
     return "\n".join(header + code_body + middle + stack_body + tail)
 
 
-def emit(fixture, mutant, path):
-    source = generated_source(fixture, mutant)
+def emit(fixture, mutant, path, service=False):
+    source = generated_source(fixture, mutant, service)
     temporary = path + ".tmp"
     with open(temporary, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(source)
@@ -824,6 +1012,68 @@ def selftest(fixture_path):
                     "0x%08x" % (mutant, offset, word))
         checks.append("mutant:%s" % mutant)
 
+    # The service vector: one literal witness for the frozen page, then the
+    # derivation's own rules, each refused at a page that differs in exactly the
+    # word the rule reads.
+    service = Service(code, ENTRY_SPSR)
+    witness = (0x5600_0000, 0x4000_8C, 0x3C0, 0x402F70, 1, 0x40, 0, 0x5600_0000,
+               0x4000_A0, 0x6000_03C0, 0x2A, 0x4000_B0, 0xB, 0x5D)
+    if service.vector() != witness:
+        raise SystemExit(
+            "m3-fixture-package: selftest: the service vector is %r, expected the "
+            "literal witness %r" % (service.vector(), witness))
+    if len(service.vector()) != SERVICE_WORDS:
+        raise SystemExit("m3-fixture-package: selftest: service vector length")
+
+    def planted(words):
+        page = bytearray(code)
+        for offset, word in words.items():
+            struct.pack_into("<I", page, offset, word)
+        return Service(bytes(page), ENTRY_SPSR)
+
+    expect_refusal(lambda: planted({0x8C: 0xD503_201F}),
+                   "the word after the first `svc` is 0xd503201f, not "
+                   "`cmp x0, #imm12`", checks)
+    # cond = EQ instead of NE: the same branch shape, the opposite condition.
+    expect_refusal(lambda: planted({0x90: 0x5400_0080}),
+                   "the word at 0x400090 is 0x54000080, not `b.ne`", checks)
+    # The same condition one word further on: the branch no longer skips the
+    # exit code's load.
+    expect_refusal(lambda: planted({0x90: 0x5400_00A1}),
+                   "the `b.ne` at 0x400090 targets 0x4000a4, expected 0x4000a0, "
+                   "the alternate exit past the second `svc`", checks)
+    # The alternate exit's two loads are pinned in shape even though the pinned
+    # write length makes that path unreachable.
+    expect_refusal(lambda: planted({0xA0: 0xD280_0542}),
+                   "the word at 0x4000a0 is 0xd2800542, not `movz x0, #imm16`",
+                   checks)
+    expect_refusal(lambda: planted({0xA4: 0xD280_0BA9}),
+                   "the word at 0x4000a4 is 0xd2800ba9, not `movz x8, #imm16`",
+                   checks)
+    # One `svc` only: `nop` over both later sites, so there is no second site
+    # to describe.
+    expect_refusal(lambda: planted({0x9C: 0xD503_201F, 0xA8: 0xD503_201F}),
+                   "the service page has 1 `svc` sites; at least three are "
+                   "required", checks)
+    # Controls: the second trap's flags are derived from the count the `cmp`
+    # sees, not scripted. Below eleven clears both Z and C; above eleven sets
+    # C and leaves Z clear; only equal to eleven sets Z.
+    ten = planted({0x80: 0xD280_0142})
+    if ten.vector()[12] != 0xA or ten.vector()[9] != 0x3C0:
+        raise SystemExit("m3-fixture-package: selftest: the ten-byte vector is "
+                         "%r, expected flags 0x3c0" % (ten.vector(),))
+    more = planted({0x80: 0xD280_0182})
+    if more.vector()[12] != 0xC or more.vector()[9] != 0x2000_03C0:
+        raise SystemExit("m3-fixture-package: selftest: the twelve-byte vector "
+                         "is %r, expected flags 0x200003c0" % (more.vector(),))
+    if ten.served()["len"] != 0xA or ten.served()["code"] != 0x2A:
+        raise SystemExit("m3-fixture-package: selftest: the count-differs served "
+                         "fields are %r" % (ten.served(),))
+    if service.served()["sink"] is not None:
+        raise SystemExit("m3-fixture-package: selftest: the served fields carry a "
+                         "sink address; that is the runner's to supply")
+    checks.append("service")
+
     print("m3-fixture-package: selftest PASS (%s)" % ", ".join(checks))
     return EXIT_OK
 
@@ -840,6 +1090,8 @@ def main(argv):
                         help="write the generated Rust page source here")
     parser.add_argument("--mutant", choices=sorted(MUTANTS),
                         help="emit a discriminator page instead of the frozen one")
+    parser.add_argument("--service", action="store_true",
+                        help="emit the fourteen-word service vector as well")
     parser.add_argument("--selftest", action="store_true",
                         help="run the host negative set")
     parser.add_argument("--check", action="store_true",
@@ -863,8 +1115,12 @@ def main(argv):
             print("stack-page: %s" % sha256(stack))
             print("first-svc: 0x%x esr=0x%x elr=0x%x"
                   % (expected.first, expected.esr, expected.elr))
+            if args.service:
+                service = Service(code, ENTRY_SPSR)
+                print("service: " + " ".join("0x%x" % word
+                                             for word in service.vector()))
         if args.emit:
-            emit(fixture, args.mutant, args.emit)
+            emit(fixture, args.mutant, args.emit, args.service)
         return EXIT_OK
     except Refused as refused:
         print("m3-fixture-package: refused: %s" % refused, file=sys.stderr)

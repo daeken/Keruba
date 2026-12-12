@@ -10,11 +10,13 @@
  * lower-EL AArch32 (0x600-0x780). `image.rs::check_vector_layout` verifies
  * every exported slot label against its offset before VBAR_EL1 is written.
  *
- * Every slot is terminal. Fifteen of them repurpose x0 as the semantic kind and
- * tail-branch to the Rust stop, which prints the panic banner and powers off.
- * The lower-EL AArch64 synchronous slot at +0x400 is one direct branch, with no
- * veneer and no prior clobber, to the capture body below; nothing in this file
- * returns to EL0, and there is no ERET that resumes the fixture.
+ * Every slot is terminal in a stop build. Fifteen of them repurpose x0 as the
+ * semantic kind and tail-branch to the Rust stop, which prints the panic banner
+ * and powers off. The lower-EL AArch64 synchronous slot at +0x400 is one direct
+ * branch, with no veneer and no prior clobber, to the capture body below;
+ * nothing in this file returns to EL0. A service build reaches the same capture
+ * body and its Rust handler returns through the leaf in `service.s`, which
+ * ERETs back into the fixture exactly once.
  *
  * The capture body
  * ----------------
@@ -30,9 +32,10 @@
  * audited write set does not include it.
  *
  * After the frame is complete the body makes exactly one `bl` to the Rust stop.
- * The instruction after the call is a local, stackless self-park: the Rust stop
- * diverges, and if it ever returned this core parks at this depth instead of
- * falling into other entry code.
+ * The instruction after the call is a local, stackless self-park. A stop
+ * build's handler diverges and never returns; a service build returns through
+ * `service.s`, which puts SP_EL1 back to `frame + 0x120` before its `eret`, so
+ * the park is not reached there either and the frame is not left allocated.
  *
  * The transition leaf
  * -------------------
@@ -87,9 +90,10 @@ __m3fp_vector_lower_a64_sync:
     m3fp_ventry 15, lower_a32_serror
 
 /*
- * Terminal lower-EL capture. Reached only by the `+0x400` direct branch, from
- * the fixture's first `svc`; every store below lands in the 0x120-byte frame
- * the boot stack reserves.
+ * Lower-EL capture, shared by every build. Reached only by the `+0x400` direct
+ * branch, from each of the fixture's `svc`s; every store below lands in the
+ * 0x120-byte frame the boot stack reserves. Terminal in a stop build, served
+ * and returned from once in a service build - the body itself is identical.
  */
     .section .text, "ax", %progbits
     .balign 0x80

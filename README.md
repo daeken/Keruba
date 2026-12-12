@@ -79,18 +79,23 @@ panic banner instead of resuming. See the
 [EL0 probe contract](docs/m3-el0-probe.md). It is one program and one
 address-space layout, not a userspace or Linux ABI.
 
-Run `python3 scripts/m3_fixture_smoke.py` for the M3 fixture-entry-stop probe: an
-opt-in image places the frozen 400-byte M3 decision-case fixture at its planned
-EL0 addresses, enters it once with a zeroed register file, and stops at its own
-first `svc #0`, which it never services. One build must be admitted; six
-discriminator builds must each be refused with the captured vector the runner
-derives for them (the `svc` immediate, an `svc` one word early, two individual
-registers, and the two installed entry literals). Five of the six change one
-field each; the `wrong-site` build changes both the return address and `x8`, and
-the contract names which comparisons rest on the positive run instead. See the
-[fixture probe contract](docs/m3-fixture-probe.md). The pages are probe statics
-fed from an offline generator, not an admission or materialisation path, and
-there is no syscall service, no Linux ABI and no proof.
+Run `python3 scripts/m3_fixture_smoke.py` for the M3 fixture probe: an opt-in
+image places the frozen 400-byte M3 decision-case fixture at its planned EL0
+addresses, enters it once with a zeroed register file, and stops at its own
+first `svc #0`. One stop build must be admitted; six discriminator builds must
+each be refused with the captured vector the runner derives for them (the `svc`
+immediate, an `svc` one word early, two individual registers, and the two
+installed entry literals). Five of the six change one field each; the
+`wrong-site` build changes both the return address and `x8`, and the contract
+names which comparisons rest on the positive run instead. Six further builds
+serve that first `svc` as a bounded `write` from a fourteen-word service vector
+in the gate page, copy its bytes into a private sink and return to EL0 once, so
+the fixture's second `svc` is the stop; four of them refuse an unknown vector
+number, a pointer outside the EL0 leaves, an oversized count or a zero count.
+See the [fixture probe contract](docs/m3-fixture-probe.md) and the
+[syscall service contract](docs/m3-syscall-service.md). The pages are probe
+statics fed from an offline generator, not an admission or materialisation
+path, and there is no Linux ABI and no proof.
 
 Run `bash crates/frame-pool/check.sh` for the M2b scratch provider slice: a
 host-tested two-frame lifecycle core (initial scrub, reserve/publish/report, the

@@ -67,6 +67,15 @@ SECTIONS
         /* The gate vector starts exactly at the RO LOAD start. */
         . = ALIGN(0x1000);
         KEEP(*(.m3fp_gate))
+        /* A service build adds its fourteen-word vector in the same page, at a
+         * fixed offset no gate word reaches: the first 0x48 bytes hold the gate
+         * vector and the next 0x38 are the service words, so neither the page
+         * nor any address after it moves. A build without the section emits no
+         * bytes here and keeps the page exactly as published. `M3FP_SERVICE`
+         * does not exist in those builds, so the address is pinned by
+         * `scripts/m3_fixture_smoke.py` rather than asserted here. */
+        . = 0x0000000040088080;
+        KEEP(*(.m3fp_service))
         . = ALIGN(0x1000);
     } :m3fp_ro
 

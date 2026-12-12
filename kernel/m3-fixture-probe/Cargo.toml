@@ -40,6 +40,23 @@ movz-x8 = ["image"]
 sp-el0 = ["image"]
 # Runs the frozen page with `SPSR_EL1 = 0x800003c0` (N set) instead of 0x3c0.
 spsr-nzcv = ["image"]
+# Serves the fixture's own two `svc`s (write then exit) instead of stopping at
+# the first one: the eleven bytes land in a pinned record and the exit code is
+# observed. `service` is the code; each scenario below is one build of it.
+service = ["image"]
+# The accepted run: write(1, buf, 11) served, then exit(42) observed.
+service-write = ["service"]
+# The page's `movz x8,#0x40` becomes `#0x41`: the serviced number is a literal,
+# so the handler's dispatch check refuses a served number it does not implement.
+service-nr = ["service"]
+# The page's buffer points at the unmapped gap page.
+service-guard = ["service"]
+# The page's count is one past the serve capacity.
+service-bigcount = ["service"]
+# The page's count is zero.
+service-zero = ["service"]
+# The page's exit code is 0x2b instead of 0x2a.
+service-exitcode = ["service"]
 
 [[bin]]
 name = "m3-fixture-probe"

@@ -13,7 +13,10 @@ callers, no stack and no state. Nothing in this tree links it, maps it, boots it
 or depends on it. The same 400 bytes are embedded by digest, as inert data, in
 the opt-in M3 fixture probe ([m3-fixture-probe.md](m3-fixture-probe.md)); that
 image carries pages generated from the fixture and never uses this carrier, so
-this artifact is still never linked, mapped or booted.
+this artifact is still never linked, mapped or booted. A second family of the
+same probe now serves the fixture's own two `svc`s
+([m3-syscall-service.md](m3-syscall-service.md)); it likewise generates its
+pages from the fixture and does not link, map or boot this carrier.
 
 ## 1. Scope and non-claims
 
