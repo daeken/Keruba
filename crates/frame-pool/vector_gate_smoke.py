@@ -359,10 +359,11 @@ class Scenario:
         """True when this row's own `eret` installs its declared `SPSR_EL1`.
 
         That is what `unmask = None` records, and it is the one row class both
-        guards in `check_image` key on: a lower-EL row contains no `msr
-        DAIFClr` (its `eret` carries the mask) and has a word whose mode field
-        must agree with its site's machine. A current-EL row has neither - its
-        `SPSR_EL1` is the exception entry's save of its own EL1 context.
+        guards key on: `daif_errors` requires a lower-EL row to contain no
+        `msr DAIFClr` (its `eret` carries the mask), and `check_image`
+        requires its word's mode field to agree with its site's machine. A
+        current-EL row has neither - its `SPSR_EL1` is the exception entry's
+        save of its own EL1 context.
         """
         return self.unmask is None
 
