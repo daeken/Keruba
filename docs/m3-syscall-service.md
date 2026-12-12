@@ -238,8 +238,13 @@ unexpected exception. The review's mutant of this image, whose copy read
 
     ¡AY KERUBA! kernel panic: M3 fixture probe: unexpected exception kind=4 esr=0x96000007 elr=0x40083680 spsr=0x200003c5
 
-with no served line and no return to EL0. The admission rule exists to make
-that path unreachable from the fixture's arguments; it does not make it
+with no served line and no return to EL0. The runner has no scenario for that
+build: both shapes of the mutant - a literal buffer at the copy call, and a
+copy body that reads a fixed address - are refused statically before boot,
+because the copy call's argument provenance is part of the checked handler, so
+the line comes from booting the built mutant directly, which the review did and
+which reproduces this line from the committed tree. The admission rule exists
+to make that path unreachable from the fixture's arguments; it does not make it
 unreachable in code.
 
 **Record and return.** The handler writes the captured count and buffer into
@@ -389,19 +394,20 @@ second gate does not accept - that run could not print the served line.
    compared a different register with `0x40` would pass it. Nothing else here
    would see that, so the assurance is review, not a check.
 3. **The gate's comparison chain is reviewed, not pinned.** The checks pin what
-   is loaded - nine 8-byte `ldr`s into x-registers at the gate's nine word
-   addresses - and the single immediate comparison ending `, #0x40`, but
-   nothing reads what a comparison computes: not its operands, not its width,
-   not how the conditions are joined. Two mutants of this image measure it.
+   is loaded - the nine frame slots at the capture body's offsets and the
+   fourteen expected words from `M3FP_SERVICE` - and the single immediate
+   comparison ending `, #0x40`, but nothing reads what a comparison computes:
+   not its operands, not its width, not how the conditions are joined. Two
+   mutants of this image measure it.
    Masking the first trap's `ELR` comparison to twelve bits,
    `(elr & 0xfff) == (first_elr & 0xfff)`, passes every static rule and prints
    the exact served line, so an `ELR` with the same low twelve bits - the same
    offset in any 4 KiB page - would be accepted as the first `svc`. Deleting
-   that conjunct instead is refused, because the gate load is `read_volatile`
-   and survives as `ldr xzr` (`reads memory with ldr into xzr, expected the
+   that conjunct instead is refused, because its load is `read_volatile` and
+   survives as `ldr xzr` (`reads memory with ldr into xzr, expected the
    8-byte ldr into an x-register`). The counterweight is partial: each gate's
-   nine expected values are distinct, so a gate comparing the wrong pair
-   refuses the legitimate run and fails the exact served line, but no scenario
+   expected values are distinct, so a gate comparing the wrong pair refuses
+   the legitimate run and fails the exact served line, but no scenario
    isolates a single conjunct and a loosened one is invisible. The second
    gate's nine conjuncts are the same shape. The assurance is review of
    `m3f_lower_a64_stop`.
