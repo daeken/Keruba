@@ -3,12 +3,13 @@
  * before this is called; the row's own `eret` writes an AArch32 `PSTATE` with
  * F clear, so the pending interrupt is taken at EL0.
  *
- * The row declares its own ERET. `SPSR_EL1` is the one `movz` immediate here:
- * `M[4] = 1` (`nRW`), `M[3:0] = 0b0000` (User), `T = 0` (A32), `A` and `I` set,
- * F clear, NZCV zero. Bit 9 is CPSR.E (data endianness), not AArch64
- * `PSTATE.D`; the site performs no data access, so it changes nothing here.
- * `ELR_EL1` comes from this file's `adr` of `__m2bv_site`; the `isb` completes
- * both `msr` writes before the `eret`.
+ * The row declares its own ERET. `SPSR_EL1` is the one `movz` immediate here,
+ * read in the AArch32 view: `M[4] = 1` (`nRW`) with `M[3:0] = 0b0000` is
+ * AArch32 User mode, `T` `[5]` is clear (A32), `A` `[8]` and `I` `[7]` are set,
+ * `F` `[6]` and `E` `[9]` are clear - bit 9 is `CPSR.E` in this view and there
+ * is no `D` bit - and NZCV is zero. The word is `0x190`. `ELR_EL1` comes from
+ * this file's `adr` of `__m2bv_site`; the `isb` completes both `msr` writes
+ * before the `eret`.
  *
  * At AArch32 EL0 the stack pointer is R13, which is `SP_EL0`: the prologue
  * installs the mapped stack top and nothing reads it. EL0 fetches from this
@@ -34,7 +35,7 @@
 __m2bv_probe:
     msr     sp_el0, x0
     msr     nzcv, xzr
-    movz    x1, #0x390
+    movz    x1, #0x190
     msr     spsr_el1, x1
     adr     x2, __m2bv_site
     msr     elr_el1, x2

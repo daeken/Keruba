@@ -5,15 +5,14 @@
  * the pending PPI stays pending across the whole row and the terminal path
  * acknowledges it afterwards, which is what the `intid` pin says.
  *
- * The row declares its own ERET. `SPSR_EL1` is the one `movz` immediate here:
- * `M[4] = 1` (`nRW`, the target is AArch32), `M[3:0] = 0b0000` (User, the only
- * AArch32 mode EL0 can run in), `T = 0` (A32, not T32), `A`, `I` and `F` set
- * and NZCV zero. Bit 9 of an AArch32 SPSR word is CPSR.E (data endianness),
- * not AArch64 `PSTATE.D`; this literal sets it, and it changes nothing the row
- * does, because the site performs no data access and instruction fetch is
- * little-endian in A32 state. `ELR_EL1` comes from this file's `adr` of
- * `__m2bv_site`. The `isb` completes both `msr` writes before the `eret` that
- * consumes them.
+ * The row declares its own ERET. `SPSR_EL1` is the one `movz` immediate here,
+ * and it is read in the AArch32 view, not the AArch64 one: `M[4] = 1` (`nRW`)
+ * with `M[3:0] = 0b0000` is AArch32 User mode, `T` `[5]` is clear (A32, not
+ * T32), `A` `[8]`, `I` `[7]` and `F` `[6]` are set, and `E` `[9]` is clear -
+ * in this view bit 9 is `CPSR.E`, the endianness of data accesses, and there
+ * is no `D` bit. The word is `0x1d0`, with NZCV zero. `ELR_EL1` comes from
+ * this file's `adr` of `__m2bv_site`. The `isb` completes both `msr` writes
+ * before the `eret` that consumes them.
  *
  * At AArch32 EL0 the stack pointer is R13, which is `SP_EL0`; the prologue
  * installs the same mapped stack top the AArch64 rows install and nothing in
@@ -39,7 +38,7 @@
 __m2bv_probe:
     msr     sp_el0, x0
     msr     nzcv, xzr
-    movz    x1, #0x3d0
+    movz    x1, #0x1d0
     msr     spsr_el1, x1
     adr     x2, __m2bv_site
     msr     elr_el1, x2

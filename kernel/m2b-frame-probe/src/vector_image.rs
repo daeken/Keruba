@@ -82,12 +82,12 @@ pub(crate) struct Scenario {
 // pin is on this model's eret preserving D and A at EL0 rather than on an
 // architectural rule for them.
 //
-// The three lower-EL AArch32 rows write the same kind of word, one bit wider
-// in meaning: `M[4] = 1` (`nRW`) and `M[3:0] = 0b0000` target AArch32 User
-// mode, and bit 9 is CPSR.E (data endianness), not AArch64 `PSTATE.D`. The
-// rows set it, as the A64 rows set D; the site performs no data access, so it
-// changes nothing they execute, and the equality pins the model's readback of
-// it. `T` (bit 5) is clear, so the context is A32, not T32.
+// The three lower-EL AArch32 rows write a word read in the AArch32 view, not
+// the AArch64 one: `M[4] = 1` (`nRW`) with `M[3:0] = 0b0000` is AArch32 User
+// mode, `[5]` is `T` (clear, so A32 rather than T32), `[9]` is `CPSR.E` (clear)
+// and there is no `D` bit. The literals are the masked ARM-state User words
+// 0x1d0, 0x150 and 0x190; the equality pins the model's readback of the whole
+// 64-bit word, including the fields this view names differently.
 
 #[cfg(feature = "row-sp0-irq")]
 mod selected {
@@ -282,7 +282,7 @@ mod selected {
         marker: "M2b vector gate row lower-a32-sync",
         group0: false,
         kind_expected: 12,
-        spsr_expected: 0x3d0,
+        spsr_expected: 0x1d0,
         intid_expected: 30,
         elr_bias: 4,
         sgi: None,
@@ -311,7 +311,7 @@ mod selected {
         marker: "M2b vector gate row lower-a32-irq",
         group0: false,
         kind_expected: 13,
-        spsr_expected: 0x350,
+        spsr_expected: 0x150,
         intid_expected: 30,
         elr_bias: 0,
         sgi: None,
@@ -341,7 +341,7 @@ mod selected {
         marker: "M2b vector gate row lower-a32-fiq",
         group0: true,
         kind_expected: 14,
-        spsr_expected: 0x390,
+        spsr_expected: 0x190,
         intid_expected: 30,
         elr_bias: 0,
         sgi: None,

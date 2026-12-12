@@ -451,6 +451,20 @@ states it for the panic image, and nothing in a vector row's control flow
 leaves the section. A translation regime with an EL0-executable page elsewhere
 would be a further gap of the same kind; this slice builds no regime.
 
+Three boundaries of this scan belong with the AArch32 rows rather than only in
+section 11. Their site is not inside the `+0x600` slot's 0x80-byte vector
+entry: it is the row's own prologue function, reached by the `eret`, and `T`
+clear is both what makes its four bytes one A32 instruction - a single 4-byte
+scan unit - and what the `eret` writeback installs, so the state that fetches
+it is the state the word declares. The site words are pinned by encoding in
+the site-block rule (`ef000000`, then `eafffffe`), and the atomic scan does not
+classify them: to that rule they are instructions, not literal-pool words, and
+the pinned disassembler's `<unknown>` for the `svc` matches nothing in the
+closed family list - the same limit stated above for any encoding newer than
+the pinned toolchain, bounded by the enforced digest. And the alignment words
+past the site must be exactly `("00000000", "udf #0x0")`, so a `nop` planted
+in one is refused whatever encoding a `nop` takes in A32 or T32 state.
+
 The 1004 words are the image's literal pool, `0x4008_0050`..`0x4008_1000` - from
 the `$d` mapping symbol to the vector page. Three are non-zero: the stack top
 `0x400a_4000` at `0x4008_0050` and the BSS bounds `0x4008_c000` at `0x4008_0058`
@@ -921,7 +935,9 @@ EL0, so the two values the gate compares are the two words that row's own
 inherited. The three AArch32 rows write the same eight-instruction prologue;
 their one distinguishing bit is `M[4]` (`nRW`), which makes the target context
 AArch32 User mode rather than AArch64 EL0 and sends the same `eret` to the
-other half of the lower-EL table.
+other half of the lower-EL table. In that context bit 9 is `CPSR.E`, not
+`PSTATE.D`, and the rows clear it: their words are read in the AArch32 view,
+not the AArch64 one.
 
 The four interrupt rows cannot be checked the way `+0x000` is. The
 architecture leaves `ESR_EL1` UNKNOWN for IRQ and FIQ, so no syndrome is
@@ -954,10 +970,10 @@ rows add real EL0 contexts - three AArch64 and three AArch32 - without widening
 that picture: with translation off, EL0 fetches this image's own linked text at
 its physical address and executes only the instruction the audit pins at
 `__m2bv_site` - the `svc`, or the self-branch - performs no data access, and
-the exception that ends it is its only exit, because nothing returns to it. In
-an AArch32 context the stack pointer is R13, which is the banked `SP_EL0` on
-this PE; nothing in a row or its site uses it, for the same reason the AArch64
-rows do not use theirs.
+the exception that ends it is its only exit, because nothing returns to it.
+AArch32 has no `SP_EL1`: a User-mode context's stack pointer is R13, which is
+`SP_EL0` unconditionally, and nothing in a row or its site uses it, for the
+same reason the AArch64 rows do not use theirs.
 That changes what the image has entered, not what it can reach. Nothing here
 relaxes the masked entry, non-returning vectors or fail-stop requirements for an
 image that manages the pool, and this probe licenses no interrupt there.
@@ -996,26 +1012,29 @@ entered from:
 | `lower-a64-irq` | `+0x480` | IRQ at EL0 | EL0t, I clear | 1 | 9 | `0x340` | 30 | `row-lower-a64-irq` |
 | `lower-a64-fiq` | `+0x500` | FIQ at EL0 | EL0t, F clear | 0 | 10 | `0x380` | 30 | `row-lower-a64-fiq` |
 
-The AArch32 group is the same entry with one bit changed:
+The AArch32 group is the same entry with `nRW` set:
 
 | Row | Slot | Exception | `PSTATE` written | GIC group | kind | `SPSR_EL1` | INTID | Feature |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `lower-a32-sync` | `+0x600` | A32 `svc` at EL0 | AArch32 User, F/I/A/E set | 1 | 12 | `0x3d0` | 30 armed, never taken | `row-lower-a32-sync` |
-| `lower-a32-irq` | `+0x680` | IRQ at EL0 | AArch32 User, I clear | 1 | 13 | `0x350` | 30 | `row-lower-a32-irq` |
-| `lower-a32-fiq` | `+0x700` | FIQ at EL0 | AArch32 User, F clear | 0 | 14 | `0x390` | 30 | `row-lower-a32-fiq` |
+| `lower-a32-sync` | `+0x600` | A32 `svc` at EL0 | AArch32 User, F/I/A set (`E`, `T` clear) | 1 | 12 | `0x1d0` | 30 armed, never taken | `row-lower-a32-sync` |
+| `lower-a32-irq` | `+0x680` | IRQ at EL0 | AArch32 User, I clear | 1 | 13 | `0x150` | 30 | `row-lower-a32-irq` |
+| `lower-a32-fiq` | `+0x700` | FIQ at EL0 | AArch32 User, F clear | 0 | 14 | `0x190` | 30 | `row-lower-a32-fiq` |
 
-**The AArch32 word.** `0x3d0`, `0x350` and `0x390` are the AArch64 rows'
-`0x3c0`, `0x340` and `0x380` with one bit set, and that bit changes what the
-rest of the word means. `M[4]` is `nRW`: set, the `eret` enters AArch32 state,
-and `M[3:0] = 0b0000` with it is AArch32 User mode (`M[4:0] = 0b10000`), not
-EL0t. In that state bit 9 is `CPSR.E`, the data endianness, where the AArch64
-word has `PSTATE.D`; the rows set it as the AArch64 rows set D, their sites
-perform no data access, so it changes nothing they execute, and the equality
-pins the model's readback of it. Bit 8 is `CPSR.A` in both accounts, and bit 5
-(`T`) is clear, which is what makes the context A32 rather than T32. The stack
-pointer of an AArch32 User context is R13, the banked `SP_EL0` on this PE; the
-rows install a mapped value there for the same reason the AArch64 rows do, and
-nothing reads it.
+**The AArch32 word.** These are not the AArch64 rows' words with one bit set;
+they are read in the AArch32 view of the same register, where the field names
+differ. `M[4] = 1` (`nRW`) with `M[3:0] = 0b0000` is AArch32 User mode
+(`M[4:0] = 0b10000`), not EL0t, so the `eret` enters A32 state at EL0. In this
+view `E` `[9]` is `CPSR.E`, the endianness of data accesses, and there is no
+`D` bit: the AArch64 rows' bit 9 and these rows' bit 9 are different fields
+that share a position. `A` `[8]`, `I` `[7]` and `F` `[6]` mean the same in both
+views, and `T` `[5]` is clear, which is what makes the context A32 rather than
+T32. With `A`, `I` and `F` all set the masked ARM-state User word is `0x1d0`;
+clearing the one class a row unmasks gives `0x150` (IRQ) and `0x190` (FIQ), and
+setting `T` on `0x1d0` gives `0x1f0`, the T32 word measured below. Each row
+declares which view its word means, and the equality pins the model's readback
+of that number. An AArch32 User context has no `SP_EL1`; its stack pointer is
+R13, which is `SP_EL0` unconditionally. The rows install a mapped value there
+for the same reason the AArch64 rows do, and nothing reads it.
 
 The site's two words are raw A32 encodings: `svc #0` is `0xef000000` and `b .`
 is `0xeafffffe`. They are emitted with the assembler's `.inst` directive rather
@@ -1031,24 +1050,26 @@ A32 `svc`'s preferred return address is the next instruction, `site + 4`, while
 the two interrupt rows save the address of the A32 instruction their EL0
 context was about to execute - the `b .` at the site - which is `site + 0`.
 
-**A T32 row is not built, and the narrow site is why.** With `T` set the same
-`eret` reaches the same `+0x600` slot, because the exception is still a
+**A T32 row is a later slice, and the narrow site is why.** With `T` set the
+same `eret` reaches the same `+0x600` slot, because the exception is still a
 synchronous one from AArch32 EL0, but the site's four bytes are then two
 16-bit T32 halfwords rather than one A32 word: `0x0000` is `movs r0, r0` and
 the word at `site + 2`, `0xef00fffe`, is a coprocessor encoding that is
 UNDEFINED when executed from EL0. One boot measured that, with only the literal
-moved to `0x3f0` and the digest bypassed: the same `+0x600` slot ran with
+moved to `0x1f0` and the digest bypassed: the same `+0x600` slot ran with
 `kind=12` (a synchronous exception from AArch32 EL0), the entry saved
-`spsr=0x3f0`, and `ELR_EL1` was `site + 2`, the address of the faulting word,
+`spsr=0x1f0`, and `ELR_EL1` was `site + 2`, the address of the faulting word,
 because the preferred return address of an undefined instruction is its own
 address and not the next one. The gate would refuse that row on two fields at
-once: `spsr` is not its declared `0x3d0`, and the `elr` offset is not the four
-its declared `a32-svc-loop` site shape promises. A T32 row would need its own
-site rule - halfword units, and an exception whose preferred return address is
-the site plus two rather than four past it - and the gate has none: its site
-block is compared in 4-byte units. The measurement also shows what the row's
-declaration buys: a T32 row that declared an `a32-svc-loop` site would be told
-`site + 4` and would print `FAIL` on the machine's `site + 2`.
+once: `spsr` is not its declared `0x1d0`, and the `elr` offset is not the four
+its declared `a32-svc-loop` site shape promises. Four properties would have to
+change for a T32 row, and they are why it is not this slice: its `ELR` lands
+mid-unit, `T` is a real field of the word rather than a bit to hold clear,
+instruction alignment is halfword rather than word, and the gate's 4-byte scan
+unit would stop corresponding to one instruction. The measurement also shows
+what the row's declaration buys: a T32 row that declared an `a32-svc-loop`
+site would be told `site + 4` and would print `FAIL` on the machine's
+`site + 2`.
 
 On the six lower-EL rows the gate's `SPSR_EL1` constant is the literal the
 row's `mov` loads and the site is the row's own `adr` target, so both compared
@@ -1064,9 +1085,9 @@ Each build's reviewed SHA-256, which the runner checks before it boots
 anything:
 
 ```
-lower-a32-sync  66528  99ac6c2fd387c48cc2f4fc187f70d0e0d6b441572a13d4b3d89e4419c50c56dd
-lower-a32-irq   66528  d8d03444a87d180f0c7dedcf6610e1fe807013abf815160461f35a4b5cafa6aa
-lower-a32-fiq   66528  a4a775bddd956e5f13d650908eea96ee27cad98468e33b498a1653a10302da00
+lower-a32-sync  66528  f832e43d8f18a20ff9c201a531abfc777ffc717537904b5dc6228a194611d43d
+lower-a32-irq   66528  0eae1ef1e9af3561dd577ef93015074840e8b2332c460a2acb7e552b50a660fe
+lower-a32-fiq   66528  7a2579a37b9184b7526e129fcc9a6d1c025a516abcfa4c47a6b750d3c427900d
 lower-a64-sync  66528  cedbe7badf531deebe458b14d857155ffdd16773274c5b0523dd170403a05cb1
 lower-a64-irq   66528  0c2b52f0d7970aaf21691f7af8f100a5e2d3985c4bdf6dabc12bc703ef02415f
 lower-a64-fiq   66528  19448fb45c865286bfe3a54521029fc749a899df0cd5dec431901b15ff5e4c2a
@@ -1088,10 +1109,13 @@ change and nothing in the executable section: the four `core::panic::Location`
 records a build carries hold the `line` field of the `panic!` or `expect` they
 belong to, and this slice adds 124 lines above them in `vector_image.rs` - 840,
 916, 921 and 939 read 964, 1040, 1045 and 1063 here, each moving one or two
-bytes of its little-endian word. The three AArch32 builds are new. All fourteen
-digests are therefore re-pinned rather than carried over. The runner matches the
-pinned location line by file only, so the same edited file is still the pinned
-source.
+bytes of its little-endian word. The three AArch32 builds are new, and their
+literals were corrected after review, from the AArch64-plus-`nRW` words to the
+AArch32-view ones above, so their three digests are re-pinned a second time;
+the eleven other builds are byte-identical to the copies this slice first
+pinned. All fourteen digests are therefore re-pinned rather than carried over.
+The runner matches the pinned location line by file only, so the same edited
+file is still the pinned source.
 
 **Why these ten.** The four current-EL rows are the ones this pin can enter
 without adding a lower EL, an AArch32 context or a translation regime: the
@@ -1178,8 +1202,8 @@ with their own digests rather than a feature bit on the IRQ rows.
    `eret` loads. Its site is `svc #0` and then the self-branch for the two sync
    rows, and the self-branch alone for the four interrupt rows; on the AArch32
    rows those words are raw A32 encodings, so the prologue's one differing
-   literal is the one whose `nRW` bit selects AArch32 User mode for the same
-   `eret`. Nothing from a
+   literal is the one whose `nRW` bit selects AArch32 User mode, and whose
+   bit 9 that view reads as `CPSR.E`, for the same `eret`. Nothing from a
    current-EL row's unmask to its self-loop, and nothing in a lower-EL row from
    its first `msr` to the site instruction, reads or writes memory. The
    self-loop is why a loop row has no timing component: whether the pending
@@ -1199,7 +1223,8 @@ with their own digests rather than a feature bit on the IRQ rows.
    acknowledge returns the PPI the masked `PSTATE` never let in; on the other
    eight it returns the source that entered the slot. It never reads `ESR_EL1` or
    `FAR_EL1` - the architecture leaves `ESR_EL1` UNKNOWN for IRQ and FIQ, and
-   the sync row's syndrome is defined (`EC` `0x15`, SVC from AArch64) but not
+   the sync rows' syndromes are defined (`EC` `0x15` for SVC from AArch64 and
+   `EC` `0x11` for SVC from AArch32, with different `ISS` meanings) but not
    read either, so no row's comparison depends on a syndrome - and it never
    writes an EOI: the machine is powered off instead, so no interrupt is
    deactivated. That is deliberate. These rows take the exception at EL1 and
@@ -1271,19 +1296,21 @@ with nothing else on a settled log and a clean PSCI off:
   `spsr=0x100344`). The rest of the word is RES0 on this pin: `[27:26]`,
   `[19:16]`, `[15:14]` and `[5]`, and `ALLINT` `[13]`, which FEAT_NMI would
   implement - a machine with it set prints `spsr=0x2344` and is refused.
-  `[3:0]` is the `0b0100` quoted above with `[4]` clear as the AArch64 bit,
-  and in the upper half `[63:37]` is reserved by the architecture, while `[36]`
-  to `[32]` are `UINJ`, `PACM`, `EXLOCK`, `PPEND` and `PM`, which FEAT_UINJ,
-  FEAT_PAuth_LR, FEAT_GCS, FEAT_SEBEP and FEAT_EBEP would implement and which
-  read zero here because cortex-a72 implements none of the five.
-  `SPSR_EL1` is 64 bits wide, so the gate's `u64` constant pins the upper half
-  too; it is zero here for the reserved, architecturally cleared and
-  copy-field reasons given in section 10.
+  Those are the AArch64 view's field names: `[5]` is `T` in the AArch32 view,
+  which the rows below read, not a reserved bit. `[3:0]` is the `0b0100`
+  quoted above with `[4]` clear as the AArch64 bit, and the upper half
+  `[63:32]` reads zero on this pin too - `[63:37]` is the only part of it the
+  architecture reserves, and `[36]` to `[32]` are `UINJ`, `PACM`, `EXLOCK`,
+  `PPEND` and `PM`, which FEAT_UINJ, FEAT_PAuth_LR, FEAT_GCS, FEAT_SEBEP and
+  FEAT_EBEP would implement. `SPSR_EL1` is 64 bits wide, so the gate's `u64`
+  constant pins the upper half too; it is zero here for the reserved,
+  architecturally cleared and copy-field reasons given in section 10.
 
   On the six lower-EL rows the same equality pins a different thing: not the
   entry's account of a context the image inherited but the word the exception
-  copied out of EL0, and each row's own `eret` is its only writer. `0x3c0`,
-  `0x340` and `0x380` are the three `movz` literals: `M[3:0] = 0b0000` (EL0t,
+  copied out of EL0, and each row's own `eret` is its only writer. The three
+  AArch64 rows' `0x3c0`, `0x340` and `0x380` are their `movz` literals:
+  `M[3:0] = 0b0000` (EL0t,
   the interrupted context's level), `M[4] = 0` (the AArch64 source), NZCV zero,
   and D, A, I and F exactly as the row set them - all four masked on the sync
   row, I clear with D, A and F masked on the IRQ row, F clear with D, A and I
@@ -1293,26 +1320,33 @@ with nothing else on a settled log and a clean PSCI off:
   `movz` encoding and its operand from the row's declared value before the
   build boots, so a row cannot write one word and gate another. What the
   equality then adds is a pin on the model: QEMU's `eret` must load `PSTATE`
-  from `SPSR_EL1`, its EL0 execution must hold D and A as written, and its
-  entry to EL1 must save them unchanged. Whether an EL0 context is
+  from `SPSR_EL1`, its EL0 execution must hold D and A as written here, and
+  its entry to EL1 must save them unchanged. Whether an EL0 context is
   architecturally required to hold either bit as the `eret` wrote it was not
   probed separately, so a model that treated one as zero at EL0 would print a
   different `spsr` and be refused, fail-closed, and the failure would be this
   pin's.
 
-  The three AArch32 rows pin the same kind of word with two fields that change
-  meaning: `M[4] = 1` (`nRW`) with `M[3:0] = 0b0000` names AArch32 User mode,
-  so the interrupted context is AArch32 and the slot group is the other half
-  of the lower-EL table; `M[5]` (`T`) is clear, so the context is A32 rather
-  than T32; and bit 9 is `CPSR.E`, the data endianness, in place of
-  `PSTATE.D`. `0x3d0`, `0x350` and `0x390` differ from their AArch64
-  counterparts - `0x3c0`, `0x340` and `0x380` - in that one bit and nothing
-  else, so the equality separates the two machines by exactly the bit that
-  selects them, and `A` `[8]`, `I` `[7]` and `F` `[6]` are read in the
-  AArch32 account with the same meanings. The model pin is the same one: the
-  `eret` must load this `PSTATE` into an AArch32 context and the entry must
-  save it back, and the `spsr` equality is what refuses a model that reads the
-  word as an AArch64 one.
+  The three AArch32 rows pin a word read in the AArch32 view, and the view is
+  part of the declaration. `M[4] = 1` (`nRW`) with `M[3:0] = 0b0000` names
+  AArch32 User mode, so the interrupted context is AArch32 and the exception
+  enters the other half of the lower-EL table; `T` `[5]` is clear, so the
+  context is A32 rather than T32; `E` `[9]` is `CPSR.E`, the endianness of
+  data accesses, and this view has no `D` bit at all - the AArch64 rows' bit 9
+  and this view's bit 9 are different fields that share a position, and only
+  the view says which the word carries. `A` `[8]`, `I` `[7]` and `F` `[6]` are
+  read in the AArch32 account with the same meanings. The literals are
+  `0x1d0`, `0x150` and `0x190`: the masked ARM-state User word with the one
+  class the row unmasks clear, and `E` clear. They are not their AArch64
+  counterparts plus a bit - `0x3c0` carries `D` set at bit 9, while `0x1d0`
+  carries `E` clear at the same position - so the equality pins the number and
+  the row's statement of which field its ninth bit is. The model pin is the
+  same one: the `eret` must load this `PSTATE` into an AArch32 context and the
+  entry must save it back. A model that ignored `nRW` would not enter AArch32
+  at all, so its saved word and its slot would differ; a model that read bit
+  9 as `D` would return the same number, and nothing in this row separates
+  the two readings, so the view is the declaration and the equality is a pin
+  on the value.
 
   The row's `eret` and the frame it leaves behind are separate claims. The
   instruction installs `PSTATE` from `SPSR_EL1` and branches to `ELR_EL1`, so
@@ -1326,7 +1360,12 @@ with nothing else on a settled log and a clean PSCI off:
 - `elr` is `__m2bv_site` on the eight loop rows and `__m2bv_site + 4` on the
   two sync rows, whose `svc` has a preferred return address one instruction
   later - four bytes, since an A64 and an A32 instruction are both four bytes.
-  For an asynchronous exception the architecture saves the address of the EL0
+  A T32 `svc` would deliver `site + 2`, mid-unit, and no row builds one: the
+  T32 case above measured that offset. The synchronous and asynchronous rows
+  are separate claims - an `svc`'s preferred return address is the next
+  instruction, an interrupt's is the one that was about to execute - and
+  neither reading is inferred from the other. For an asynchronous exception
+  the architecture saves the address of the EL0
   instruction that was about to execute - the `eret`'s own target, not the
   `eret` - and on the four interrupt rows that target is `__m2bv_site`, the
   label immediately after the `eret` whose address the row's `adr` writes into
@@ -1580,22 +1619,27 @@ declaration rows names a defect no other check refuses for that reason.
   mode field of that one word decides which vector group runs, and the `kind`
   equality is what refuses the moved row. That is one boot outside the gate,
   quoted from the review, not a mutation row and not a digest change.
-- Three more single-bit measurements, each on a digest-bypassed copy of an
-  AArch32 build with only its `movz` literal moved, one boot each and all
-  outside the gate:
-  - `0x1d0` (`E` clear): the same `+0x600` slot, `kind=12`, `spsr=0x1d0` and
-    `elr` four past the site - bit 9 is a copied field of the context the
-    `eret` installed, not a bit the entry computes.
-  - `0x3c0` (`nRW` clear): the `+0x400` slot, `kind=8`, `spsr=0x3c0`. One bit
-    of the word moves the exception into the AArch64 half of the table, where
-    the same bytes are an undefined A64 encoding (`<unknown>`) rather than an
-    `svc`. The audit's mode rule is what refuses such a word before a boot.
-  - `0x350` (`I` clear): the `+0x680` slot, `kind=13`, `spsr=0x350` - the
-    AArch32 IRQ row takes the pending PPI, so the `PSTATE` the `eret` wrote,
-    not the row's declared kind, is what decides which class arrives.
-  - `0x3f0` (`T` set) is the T32 case above. Each of the four is one boot
-    outside the gate, quoted here as measurement, not a mutation row and not a
-    digest change.
+- Three more measurements, each on a digest-bypassed AArch32 build, one boot
+  each and all outside the gate:
+  - `0x3d0` (`E` set) is the word these rows carried before this correction,
+    run as built: the same `+0x600` slot, `kind=12`, `spsr=0x3d0` and `elr`
+    four past the site. It reads back as written, so bit 9 is a copied field of
+    the context the `eret` installed, not a bit the entry computes, and either
+    value of it is what the model was handed.
+  - `0x3c0` (the mode field clear, `E` set) is a copy whose literal was moved:
+    the `+0x400` slot, `kind=8`, `spsr=0x3c0`. The mode field alone moves the
+    exception into the AArch64 half of the table, where the same bytes are an
+    undefined A64 encoding (`<unknown>`) rather than an `svc`. The audit's
+    mode rule is what refuses such a word before a boot.
+  - `0x1f0` (`T` set, literal moved) is the T32 case above: the same `+0x600`
+    slot, `kind=12`, `spsr=0x1f0`, `elr` two past the site. Each of the three
+    is one boot outside the gate, quoted here as measurement, not a mutation
+    row and not a digest change.
+- The in-gate rows show the mode field from the other side. `0x150` and
+  `0x190` differ only in which of `I` and `F` is clear, and the pending PPI is
+  taken at `+0x680` as `kind=13` or at `+0x700` as `kind=14`: the `PSTATE` the
+  row's `eret` wrote decides which class arrives, and `kind` is what says it
+  did.
 - The gate never deactivates the interrupt, and the machine powers off, so the
   row says nothing about returning from an interrupt, nesting, or a second
   interrupt arriving while one is active.
@@ -1613,8 +1657,9 @@ declaration rows names a defect no other check refuses for that reason.
   synchronous external abort instead (`ESR_EL1` EC `0x25`), which reaches
   `+0x200` and is terminal.
 - The values are the pinned QEMU model's on one boot each, not silicon: the
-  acknowledge readback, `SPSR_EL1`'s D and A bits, the EL0 `eret` loading
-  `PSTATE` from `SPSR_EL1`, the entry's conservation of those bits, the
+  acknowledge readback, `SPSR_EL1`'s D and A bits (the AArch32 rows' `E` and
+  `A`), the EL0 `eret` loading `PSTATE` from `SPSR_EL1`, the entry's
+  conservation of those bits, the
   AArch32 `eret` loading an AArch32 `PSTATE` and the entry selecting the
   AArch32 slot group from its `nRW` bit, both preferred return addresses (`svc`
   plus four in A64 and A32 alike), the priority arbitration that picks SGI 5

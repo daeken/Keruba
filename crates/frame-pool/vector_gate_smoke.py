@@ -415,29 +415,30 @@ SCENARIOS = (
     # The lower-EL AArch32 rows. The same eight-instruction preamble and the
     # same declaration-derived `mov`/`adr`, but the word sets `M[4]` (`nRW`),
     # so the `eret` targets AArch32 User mode and the site's words are raw A32
-    # encodings. `spsr` is still exactly the `mov` literal: 0x3d0/0x350/0x390
-    # are the A64 rows' 0x3c0/0x340/0x380 plus `nRW`. In an AArch32 word bit 9
-    # is CPSR.E (data endianness), not AArch64 `PSTATE.D`; the row sets it and
-    # the site performs no data access, so it changes nothing the row does.
+    # encodings. `spsr` is still exactly the `mov` literal, and it is read in
+    # the AArch32 view: `[5]` is `T` (clear), `[9]` is `CPSR.E` (clear) and
+    # there is no `D` bit, so the masked ARM-state User words are 0x1d0,
+    # 0x150 and 0x190 - the A64 rows' D bit has no counterpart that these rows
+    # set.
     Scenario(
         name="lower-a32-sync", feature="row-lower-a32-sync", row="lower-a32-sync",
         slot_offset=0x600, group=1, unmask=None,
-        kind=12, spsr=0x3d0, intid=30, ctlr=0x52, prologue=LOWER_EL_PROLOGUE,
-        digest="99ac6c2fd387c48cc2f4fc187f70d0e0d6b441572a13d4b3d89e4419c50c56dd",
+        kind=12, spsr=0x1d0, intid=30, ctlr=0x52, prologue=LOWER_EL_PROLOGUE,
+        digest="f832e43d8f18a20ff9c201a531abfc777ffc717537904b5dc6228a194611d43d",
         site_kind="a32-svc-loop", elr_bias=4,
     ),
     Scenario(
         name="lower-a32-irq", feature="row-lower-a32-irq", row="lower-a32-irq",
         slot_offset=0x680, group=1, unmask=None,
-        kind=13, spsr=0x350, intid=30, ctlr=0x52, prologue=LOWER_EL_PROLOGUE,
-        digest="d8d03444a87d180f0c7dedcf6610e1fe807013abf815160461f35a4b5cafa6aa",
+        kind=13, spsr=0x150, intid=30, ctlr=0x52, prologue=LOWER_EL_PROLOGUE,
+        digest="0eae1ef1e9af3561dd577ef93015074840e8b2332c460a2acb7e552b50a660fe",
         site_kind="a32-loop",
     ),
     Scenario(
         name="lower-a32-fiq", feature="row-lower-a32-fiq", row="lower-a32-fiq",
         slot_offset=0x700, group=0, unmask=None,
-        kind=14, spsr=0x390, intid=30, ctlr=0x51, prologue=LOWER_EL_PROLOGUE,
-        digest="a4a775bddd956e5f13d650908eea96ee27cad98468e33b498a1653a10302da00",
+        kind=14, spsr=0x190, intid=30, ctlr=0x51, prologue=LOWER_EL_PROLOGUE,
+        digest="7a2579a37b9184b7526e129fcc9a6d1c025a516abcfa4c47a6b750d3c427900d",
         site_kind="a32-loop",
     ),
     # Self-test: the `+0x080` slot and context, but the gate expects kind 5.
