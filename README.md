@@ -64,21 +64,22 @@ shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
 shell-script initrd packed by system `cpio`. The third includes both sets
 and a four-boot SSH comparison.
 
-The [recorded run](compat/results/arm64-2026-12-30.json) passed 31 checks,
+The [recorded run](compat/results/arm64-2026-12-30.json) passed 28 checks,
 including **20 matching batch cases and an exact interactive transcript**,
 25 guest probes on each build and the SSH comparison. A separate `getcpu`
 probe records Keruba's deliberate `-ENOSYS`. Add `--stress` for 500
 immediate interrupts per kernel and, with networking, 25 consecutive
-logins. This stricter timing test sometimes sees repeated output on
-Linux and reports a failure. The frozen interactive case waits 100 ms
-after the ready marker. See the [measured scope](docs/linux-compatibility.md)
+logins. Linux has sometimes repeated output in that test and once
+reordered the Ctrl-C echo in the frozen case with its 100 ms pause.
+Both differences fail the comparison. See the [measured scope](docs/linux-compatibility.md)
 and [image contract](docs/linux-initramfs.md).
 
-Verus checks the shared scratch-window decisions, boot geometry, user
-page walks, address-space authority, per-frame retirement, frame index
-accounting and the VirtIO ring cursor. Hardware behavior, composition of
-the linked memory service and the Linux personality remain
-outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
+Verus checks the [user-buffer permission loop](verification/space/README.md)
+for every page of a request given a stable view of the mappings. Other
+checks cover the shared scratch window, boot geometry, address-space
+authority, per-frame retirement, frame index accounting and VirtIO ring
+cursor. Hardware behavior, the full memory service and the Linux personality
+remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
 still has static evidence only. The x86-64 profile exercises boot and serial.
 Dynamic linking, SMP and persistent filesystems remain future work.
 

@@ -75,7 +75,13 @@ input loss. Canonical lines cross the software flow-control boundary
 and the 4096-byte record limit. The exact stop and start bytes are
 checked with `IXOFF` enabled and their absence is checked with it disabled.
 The metadata comparison records exact directory sizes, links, holes,
-truncation, block counts and `du` on both kernels.
+truncation, block counts and `du` on both kernels. During a paste the
+terminal can echo a suffix of the input while ash changes modes. In
+`check-20261230-09` the echoed suffix began at `META_END` and produced
+an extra delimiter before the real results. The comparison failed.
+The commands now construct the delimiters with `printf` so the pasted
+bytes cannot contain them. The expected output is unchanged and duplicate
+delimiters still fail.
 
 ## Immediate-interrupt stress
 

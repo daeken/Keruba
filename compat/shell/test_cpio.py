@@ -13,6 +13,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+check_poweroff = runpy.run_path(str(HERE / "serial_check.py"))["check_poweroff"]
 SMOKE = runpy.run_path(str(ROOT / "scripts/linux_smoke.py"))
 M4 = SMOKE["reference"]
 INIT = HERE / "simple-init.sh"
@@ -60,14 +61,7 @@ def check_init(guest, raw):
     observed = prompt + INIT_COMMAND[:-1] + INIT_EXPECTED
     if raw.count(prompt) != 1 or raw.count(observed) != 1:
         raise ValueError(f"{guest} BusyBox init identity, login shell or serial output differs")
-    tail = raw.split(observed, 1)[1]
-    if guest == "keruba":
-        if tail != b"Keruba power down\n":
-            raise ValueError("unexpected output before Keruba poweroff")
-    elif not re.fullmatch(rb"(?:\[ *[0-9]+\.[0-9]+\] [^\r\n]*\r\n)*\[ *[0-9]+\.[0-9]+\] reboot: Power down\r\n", tail):
-        raise ValueError("unexpected output before Linux poweroff")
-    if re.search(rb"Kernel panic|Oops:|BUG:|Call trace:|Keruba fault|Keruba boot refused", raw, re.I):
-        raise ValueError(f"{guest} boot error")
+    check_poweroff(guest, raw, raw.split(observed, 1)[1])
 
 
 def compare(args, out, record):

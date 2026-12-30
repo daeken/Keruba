@@ -7,6 +7,7 @@ import runpy
 import unittest
 
 RUNNER = runpy.run_path(str(Path(__file__).with_name("run-busybox-reference.py")))
+METADATA = runpy.run_path(str(Path(__file__).parent / "shell/test_metadata.py"))
 ENTRY = RUNNER["Entry"]
 PACK = RUNNER["pack_newc"]
 PARSE = RUNNER["parse_serial"]
@@ -41,6 +42,26 @@ def frames_for_observation(observation):
     result.extend(frame("wait " + " ".join(map(str, observation["interactive"]["status"]))))
     result.extend(frame("end"))
     return bytes(result)
+
+
+class MetadataTests(unittest.TestCase):
+    def test_pasted_commands_cannot_echo_an_output_marker(self):
+        for marker in (b"META_BEGIN", b"META_END", b"META_EXIT="):
+            self.assertNotIn(marker, METADATA["COMMANDS"])
+
+    def test_metadata_still_requires_unique_markers_and_final_status(self):
+        transcript = METADATA["EXPECTED"]
+        status = METADATA["FINISH"]
+        poweroff = b"Keruba power down\n"
+        check = METADATA["check"]
+        check(b"\r\n" + transcript + status + poweroff, "keruba")
+        # check-20261230-09 echoed a suffix beginning exactly at META_END.
+        for invalid in (b"META_END\r\n" + transcript + status, status + transcript,
+                        transcript + b"keruba$ META_EXIT=1\r\n" + status, transcript + status + status,
+                        transcript + b"unexpected\r\n" + status, transcript + status + b"unexpected\r\n",
+                        transcript + status.replace(b"META_EXIT=0", b"META_EXIT=1")):
+            with self.assertRaises(ValueError):
+                check(b"\r\n" + invalid + poweroff, "keruba")
 
 
 class ObservationTests(unittest.TestCase):
@@ -126,6 +147,18 @@ class ObservationTests(unittest.TestCase):
             mutated = raw.replace(b"^C\r\n", b"^C\r\n" + duplicate, 1)
             with self.assertRaises(RUN_ERROR):
                 COMPARE(EXPECTED, PARSE(mutated))
+
+    def test_reordered_interrupt_echo_is_a_mismatch(self):
+        # The second Linux boot of check-20261230-08 printed the newline
+        # before the echo even with the full delay and the right exit code.
+        expected = b"READY\r\n^C\r\nkeruba$ "
+        reordered = b"READY\r\n\r\n^Ckeruba$ "
+        raw = frames_for_observation(EXPECTED)
+        self.assertEqual(raw.count(expected), 1)
+        observed = PARSE(raw.replace(expected, reordered))
+        self.assertEqual(observed["interactive"]["status"], ["exit", 7])
+        with self.assertRaisesRegex(RUN_ERROR, "interactive: transcript_hex"):
+            COMPARE(EXPECTED, observed)
 
     def test_interactive_line_endings_are_not_normalized(self):
         raw = frames_for_observation(EXPECTED).replace(b"HELLO\r\n", b"HELLO\n", 1)

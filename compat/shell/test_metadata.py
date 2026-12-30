@@ -5,16 +5,20 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "scripts/linux_shell.py"
+check_poweroff = runpy.run_path(str(Path(__file__).with_name("serial_check.py")))["check_poweroff"]
+# During a pasted script ash can briefly restore terminal echo between
+# reads. Keep the output delimiters out of every possible input suffix.
 COMMANDS = b"""(
 set -e
 mkdir /tmp/work
 cd /tmp/work
-echo META_BEGIN
+printf 'META_%s\\n' BEGIN
 stat -c '%a %s %b %B %h' .
 printf x >x
 ln x hard
@@ -39,9 +43,9 @@ for i in 127 128; do
   stat -c '%s %b' link
   rm link
 done
-echo META_END
+printf 'META_%s\\n' END
 )
-echo META_EXIT=$?
+printf 'META_%s=%s\\n' EXIT "$?"
 exit
 """
 EXPECTED = b"""META_BEGIN
@@ -62,6 +66,8 @@ EXPECTED = b"""META_BEGIN
 128 8
 META_END
 """.replace(b"\n", b"\r\n")
+FINISH = (b"keruba$ printf 'META_%s=%s\\n' EXIT \"$?\"\r\n"
+          b"META_EXIT=0\r\nkeruba$ exit\r\n")
 
 
 def sha(path):
@@ -69,15 +75,16 @@ def sha(path):
 
 
 def check(raw, guest):
-    poweroff = b"reboot: Power down\r\n" if guest == "linux" else b"Keruba power down\n"
     marker = b"\r\nMETA_BEGIN\r\n"
-    if raw.count(marker) != 1 or raw.count(b"\r\nMETA_END\r\n") != 1:
+    if marker not in raw or any(raw.count(m) != 1 for m in (b"META_BEGIN", b"META_END", b"META_EXIT=")):
         raise ValueError("missing or duplicated transcript boundary")
     start = raw.index(marker) + 2
     if raw[start:start + len(EXPECTED)] != EXPECTED:
         raise ValueError(f"metadata transcript differs: {raw[start:start + len(EXPECTED)]!r}")
-    if raw.count(b"\r\nMETA_EXIT=0\r\n") != 1 or not raw.endswith(poweroff):
-        raise ValueError("missing successful child status or shell shutdown")
+    tail = raw[start + len(EXPECTED):]
+    if not tail.startswith(FINISH):
+        raise ValueError("unexpected shell output or child status after metadata")
+    check_poweroff(guest, raw, tail[len(FINISH):])
 
 
 def main():

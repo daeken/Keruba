@@ -1,28 +1,25 @@
 {
   "schema": "keruba-arm64-observations/1",
-  "local_run": "check-20261230-07",
+  "local_run": "check-20261230-11",
   "manifests_sha256": {
-    "manifest.json": "71b035ae2fc9b9207013024bb7cb624ad391268be4f11c32fdbd037554f280c2",
-    "archive/archive.json": "81dca4cbc9398a1d653fafcf53ab40a98a18f135a0c002f36f043b2d74831ca0",
-    "linux/manifest.json": "658d5934fcf4af50978a087bbb76cfcdf417dbe5c48ee70c66d6f18d2710dd66",
-    "paired/manifest.json": "261997207ce09dd4f8730987adf3b9a24b0b42f23ae57bf69c35c6c1a9364d9a",
-    "guest/results.json": "807172d2527bacd2598df82d4e0aac2d730eb9912d04051ef195dcc1894db873",
-    "network-guest/results.json": "0e83d027f568cffd4c4bfd705361ac4056010324b12060f4d41a236b5009c1c8",
-    "system-cpio/manifest.json": "2cf6cf494d2a7eee0b51890529260f3d494169652f7c059dc0af76b080c0b0da",
-    "busybox-init/manifest.json": "be50ce417f6ffcc92bfcb4efaa248599c0a38978aa92199d3098f32eca11e1f2",
-    "concurrent-linux/manifest.json": "b96800a2a97a3406b3eb248d8135d9d4856ca4b81ae07fee75427bed99f2044d",
-    "concurrent-keruba/manifest.json": "09ea5f930c0f32c9a5fc5d12b5f793fa6e3ee5d47aa17306317813e6fd5ffe54",
-    "shell-metadata/manifest.json": "9fb0862ee5614dc84a60a75427bd00b7c82727bfd1576af9637835c28e108594",
-    "ssh/manifest.json": "b2fd118c17955af0c09ace8a2a1351a65fcb687a994f53da93ab358edbb8cfe3",
-    "immediate-linux/events.json": "3a2c5823b7553b6f6cff814b4adcafc7f55f088ebadb186580f0178e232638ce",
-    "immediate-keruba/events.json": "5409556260c4011f97d78f82425e59f0f92e62caf38a81853b628c2aa09152d5",
-    "ssh-series/manifest.json": "10cabebb4132fc05fe42c03288fceb573ce77aaa47fb81c198e1188821b7c543"
+    "manifest.json": "af4b2599c1c94109b13da2ab2970dd78d88f97ac077484662861c13a373dfa7f",
+    "archive/archive.json": "f467a01dbc8a526afecd9b1b79a7909795965bc8cca61ff93e5c503d36c3cdb0",
+    "linux/manifest.json": "aade2b3c906ef9b719802ee4bdf4342727488f780ddddb6244eb28c963232626",
+    "paired/manifest.json": "35e0f80f8ec3e287042feab9930689e8e81cf47f6af3bf65820cd59ec2110ee9",
+    "guest/results.json": "c13de80b5014abf028bfad06d8563da164e4da676b3597309a90ba870daf3222",
+    "network-guest/results.json": "f9795d4db26ecace5eacc13a963a59f16eba11e4b69ead042dd807d417353da1",
+    "system-cpio/manifest.json": "e32c830ea139ce4057bef5d3d9750cffd1d056640191e2966bcfb2d431c35613",
+    "busybox-init/manifest.json": "4778203bbfd75461462b5cc7014e13825366eb90943e8709c2bc191a410bbb13",
+    "concurrent-linux/manifest.json": "291386b648eb305909613e541435ac1ece69d8d983fb48eccbb5aa5b704e34b2",
+    "concurrent-keruba/manifest.json": "9eaae7e2dfdfb7a1bab03c85a067dc6a01c673223d738fa8ccbd2891ea037f90",
+    "shell-metadata/manifest.json": "7133668242ec16da7e165707284a5598e29624d6b88a9a35c5d56e5a1220a7b3",
+    "ssh/manifest.json": "165010df1ce6522aa279cc37440d6c3b2f60bffa495ed71f4a39479bc3c3551c"
   },
   "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-  "inputs_sha256": "e1308c8e6ad06f0af1cefdc5ba63b3cb390257d33ca43453b6894d5c1f805d9a",
+  "inputs_sha256": "1a1837ca4598acfd09623517bef4f176c7553993b68fc60c91e4d46e92ba1825",
   "kernels": {
-    "image.Image": "a14bd95ebece78b15e43d0429ab07f3d4e3ed68b28d02a010df92c906b4dcd07",
-    "network.Image": "d7c34c34fc3aa111966e9e6c5cc0ed37af87b2eb53020b523bcb8ad6d7c29daf"
+    "image.Image": "e01ffd6e9be40866556ad62233b7a4253e1de906eb320056c4f27dc9b0e9112a",
+    "network.Image": "42c32d1bd4da1ffb37e3a3eed6eece2b494228fb0a9844480ee9be32cb2866f4"
   },
   "corpus": {
     "linux": {
@@ -344,7 +341,7 @@
   },
   "system_cpio": {
     "boots_per_kernel": 2,
-    "archive_sha256": "909bce0895dadfd403e7d3b6741f99970c8377c03c0b645afebf286b3b5fb160",
+    "archive_sha256": "7696700adb6c1fd97af070a1e2f917e0bc00ea9ccfd34ed9916266d7119b9fb2",
     "init_sha256": "1b03abab79455a1855f1902e747371e05580d477fcfad7dd019a92ba48887e59",
     "packer": "bsdcpio 3.5.3 - libarchive 3.7.4 zlib/1.2.12 liblzma/5.4.3 bz2lib/1.0.8 ",
     "script_output_hex": "53544152545f4153480d0a31303030300d0a4c4153545f4153480d0a"
@@ -360,7 +357,7 @@
   "ssh": {
     "boots_per_kernel": 2,
     "archive": {
-      "sha256": "9fd912f1af4d2825b551873fdd473f295ee43a8e36c78e1524c4d39bb75e8d7a",
+      "sha256": "a97f3bdb9ede85c57c36b0e0bf5bdb574ae7e343273378488a26dc7e50068820",
       "bytes": 1713664
     },
     "binaries": {
@@ -409,7 +406,7 @@
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       }
     },
-    "consecutive_logins": 25,
+    "consecutive_logins": null,
     "concurrent_sessions": {
       "command_exit": 37,
       "pty_exit": 23
@@ -445,6 +442,6 @@
     ],
     "shell_archive_sha256": "4b1ece747ec3663118a07f42c3ba93e14ce8f186cfa318adeb4f3f92d21a03e9",
     "metadata_transcript_sha256": "7750951adc178d5c946646a0f52bc789a6650b688cd1e737bdf64517b91fbdd0",
-    "immediate_interrupts_per_kernel": 500
+    "immediate_interrupts_per_kernel": null
   }
 }

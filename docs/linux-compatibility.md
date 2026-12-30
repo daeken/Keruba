@@ -31,7 +31,9 @@ Run `python3 -B scripts/linux_check.py --network` with the
 [local prerequisites](linux-initramfs.md) to regenerate both experiments
 and the additional direct-shell and guest checks. Add `--stress` for
 repeated logins and immediate Ctrl-C. The latter can catch intermittent
-duplicate output even on Linux. The [reviewer](../compat/results/README.md)
+duplicate output even on Linux. In a separate run the Linux reference
+also reordered the Ctrl-C echo after the standard pause. The raw-byte
+comparison rejected that run before the Keruba pair. The [reviewer](../compat/results/README.md)
 requires the full requested set of checks to pass. The run manifest
 records the kernel source digests and copied images, including uncommitted
 sources. Changes to either kernel or oracle inputs require new comparisons.

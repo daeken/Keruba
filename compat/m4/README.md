@@ -153,9 +153,12 @@ deadline is 30 seconds and the complete serial log limit is 1 MiB.
 On both kernels the host waits at least 100 ms after observing the complete
 `READY` line before sending Ctrl-C. Each boot records the observed marker and
 send times using the host monotonic clock. This delay gives the foreground loop
-time to start; it does not prove that the earlier duplicate `READY` was caused
-by timing, nor that the race is impossible. The full byte transcript remains
-strictly checked; extra markers, prompts, or line-ending changes fail.
+time to start. In `check-20261230-08`, Linux boot 2 printed
+`READY\r\n\r\n^Ckeruba$ ` after a 101 ms pause. The expected order was
+`READY\r\n^C\r\nkeruba$ `. The comparison failed even though the next command
+ran and the shell exited 7. The [regression test](../test_run_busybox_reference.py)
+requires rejection of that reordering. Extra markers, prompts and differences
+in line endings also fail.
 
 Linux succeeds on the M3 deferred `getcpu` call. For the current Keruba policy,
 the probe returns 77 only if it receives `-ENOSYS` and observes unchanged
