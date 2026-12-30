@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 import fixture
-import probe as guest
+import probe as guest_probe
 import test_root
 
 
@@ -99,7 +99,7 @@ DIRECT_ROOT = [
 
 def archive(path, driver, probe, steps):
     script = '#!/bin/sh\nset -ex\n' + '\n'.join(steps) + '\n'
-    guest.archive(path, driver, probe, 'remount-call', script, 'remount-test')
+    guest_probe.archive(path, driver, probe, 'remount-call', script, 'remount-test')
 
 
 def run(args):
@@ -108,7 +108,7 @@ def run(args):
     driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
     source = out / 'remount-call.c'
     source.write_text(GUEST_SOURCE)
-    probe = guest.build(out, args.clang, driver['REF'], source)
+    probe = guest_probe.build(out, args.clang, driver['REF'], source)
     mounted = out / 'remount-base.img'
     direct = out / 'remount-root.img'
     print('creating disposable ext4 fixtures', flush=True)
