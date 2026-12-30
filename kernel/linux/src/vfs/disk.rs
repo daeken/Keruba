@@ -16,6 +16,7 @@ pub use space::FsStats;
 #[cfg(test)]
 mod tests;
 mod writeback;
+mod xattr;
 pub use batch::STAGE_BLOCKS;
 
 const EIO: i32 = 5;
@@ -27,6 +28,7 @@ pub(super) struct Backing {
     on_disk: bool,
     pub(super) dirty: bool,
     pub(super) contents: bool,
+    attrs_changed: bool,
     pub(super) sectors: u32,
     layout: capacity::Layout,
 }
@@ -36,6 +38,7 @@ impl Backing {
         on_disk: false,
         dirty: true,
         contents: true,
+        attrs_changed: false,
         sectors: 0,
         layout: capacity::Layout::EMPTY,
     };
@@ -45,6 +48,7 @@ impl Backing {
             on_disk: true,
             dirty: false,
             contents: false,
+            attrs_changed: false,
             sectors,
             layout,
         }

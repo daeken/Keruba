@@ -48,6 +48,7 @@ impl Vfs<'_> {
                 if x.kind() == S_IFREG {
                     self.pages.resize(i, 0)
                 }
+                self.disk_attrs[i] = None;
                 *x = Inode {
                     generation: x.generation,
                     ..Inode::EMPTY
@@ -170,8 +171,7 @@ impl Vfs<'_> {
         node: Node,
         parent: Node,
     ) -> Result<()> {
-        let meta = vol.stat(dev, ino)?;
-        let sectors = vol.allocated_sectors(dev, ino)?;
+        let (meta, sectors, attrs) = vol.cached_inode(dev, ino)?;
         let time = |ts: ext4::Time| Timespec {
             sec: ts.sec,
             nsec: ts.nsec,
@@ -208,6 +208,7 @@ impl Vfs<'_> {
                 capacity: len,
             }
         };
+        self.disk_attrs[i] = attrs;
         self.inodes[i] = Inode {
             generation: node.generation.get(),
             parent,

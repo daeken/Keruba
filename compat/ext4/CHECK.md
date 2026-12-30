@@ -23,7 +23,8 @@ python3 -B scripts/linux_disk_check.py --all --cpus 1 --out target/integration/d
 The runner exercises the fixture and [host tests](HOST.md) once. For
 each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
 [mount lifecycle](MOUNT.md) and [remounts](REMOUNT.md). The modern and
-journal profiles also exercise [indexed directories](INDEXED.md). The
+journal profiles also exercise [indexed directories](INDEXED.md) and
+[inline user attributes](XATTR.md). The
 journal profile adds [recovery](RECOVERY.md). The manifest marks
 inapplicable checks as skipped. These tests need no network or login.
 

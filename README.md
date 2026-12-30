@@ -147,7 +147,9 @@ exercise checksum updates, resize reservations and sparse extent trees.
 Keruba reads [Linux directory indexes](compat/ext4/INDEXED.md) with
 one root pointing directly at leaf blocks. Metadata changes keep the
 index. Adding, removing or renaming entries writes a linear directory.
-Deeper indexes and extended attributes are outside this profile.
+Both modern formats also store small [`user.*` attributes](compat/ext4/XATTR.md)
+inside file and directory inodes. Deeper indexes, ACLs and external
+attribute blocks remain unsupported.
 There can be up to 32,768 inode slots on disk. The RAM root and mounted
 volume share a 16 MiB file cache, 256 live inode slots and 384 directory
 entries. Use `sync` to flush changes and `exit` to power down cleanly.

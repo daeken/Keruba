@@ -597,6 +597,10 @@ fn mke2fs_fixture_survives_vfs_writeback() {
     assert_eq!(vfs.regular(hello), Ok(b"KERUBA-EXT4-RW\n".as_slice()));
     let suite = vfs.mkdir(root, b"host-vfs-test", 0o700, 0).unwrap();
     let file = create(&mut vfs, suite, b"file").unwrap();
+    // Store attributes before the first writeback and keep them attached
+    // to the same inode through data, mode, name and hard-link changes.
+    vfs.setxattr(suite, b"user.dir", b"", 1).unwrap();
+    vfs.setxattr(file, b"user.key", b"\0old", 1).unwrap();
     let payload = b"VFS writes ext4\n";
     let pages = [2, 4, 6, 8, 10, 12];
     for page in pages {
@@ -615,6 +619,38 @@ fn mke2fs_fixture_survives_vfs_writeback() {
     vfs.release(file).unwrap();
     vfs.rename(suite, b"file", suite, b"renamed").unwrap();
     vfs.symlink(b"renamed", suite, b"symlink").unwrap();
+    let link = vfs.lookup(suite, b"symlink", false).unwrap();
+    assert_eq!(vfs.setxattr(link, b"user.key", b"x", 0), Err(EPERM));
+    assert_eq!(vfs.getxattr(link, b"user.key", &mut []), Err(61));
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    let alias = vfs.lookup(suite, b"hardlink", true).unwrap();
+    let before = vfs.stat(file).unwrap();
+    let later = Timespec {
+        sec: NOW.sec + 1,
+        nsec: 12,
+    };
+    vfs.set_now(later);
+    assert_eq!(
+        vfs.setxattr(alias, b"user.key", &[0xff; 69], 2),
+        Err(ENOSPC)
+    );
+    assert_eq!(vfs.stat(file).unwrap().ctime, before.ctime);
+    assert_eq!(vfs.getxattr(file, b"user.key", &mut []), Ok(4));
+    vfs.setxattr(alias, b"user.key", b"\0new\xff", 2).unwrap();
+    assert_eq!(vfs.stat(file).unwrap().mtime, before.mtime);
+    assert_eq!(vfs.stat(file).unwrap().ctime, later);
+    assert_eq!(vfs.sync_ext4(&mut disk, &mut []), Err(ENOSPC));
+    assert_eq!(vfs.getxattr(file, b"user.key", &mut []), Ok(5));
+    // A deleted attribute must not leak through immediate inode reuse.
+    let transient = create(&mut vfs, suite, b"temp").unwrap();
+    vfs.setxattr(transient, b"user.temp", b"old", 0).unwrap();
+    vfs.unlink(suite, b"temp", false).unwrap();
+    assert_eq!(vfs.getxattr(transient, b"user.temp", &mut []), Ok(3));
+    vfs.release(transient).unwrap();
+    let reused = create(&mut vfs, suite, b"temp").unwrap();
+    assert_eq!(vfs.listxattr(reused, &mut []), Ok(0));
+    vfs.release(reused).unwrap();
+    vfs.unlink(suite, b"temp", false).unwrap();
     assert_eq!(vfs.stat(suite).unwrap().size, (2 * BLOCK_SIZE) as u64);
     vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
     vfs.mount_ext4(root, &mut disk, true).unwrap();
@@ -622,6 +658,12 @@ fn mke2fs_fixture_survives_vfs_writeback() {
     let file = vfs.lookup(suite, b"renamed", true).unwrap();
     assert_eq!(vfs.lookup(suite, b"hardlink", true), Ok(file));
     assert_eq!(vfs.lookup(suite, b"symlink", true), Ok(file));
+    assert_eq!(vfs.getxattr(suite, b"user.dir", &mut []), Ok(0));
+    assert_eq!(vfs.getxattr(file, b"user.key", &mut [0; 4]), Err(ERANGE));
+    let mut readback = [0; 5];
+    assert_eq!(vfs.getxattr(file, b"user.key", &mut readback), Ok(5));
+    assert_eq!(&readback, b"\0new\xff");
+    assert_eq!(vfs.removexattr(file, b"user.key"), Err(EROFS));
     assert_eq!(vfs.stat(suite).unwrap().size, (2 * BLOCK_SIZE) as u64);
     for suffix in 0..long_links {
         assert_eq!(vfs.lookup(suite, &long_name(suffix), true), Ok(file));

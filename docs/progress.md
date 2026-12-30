@@ -54,6 +54,13 @@ and [open work](#boundaries-and-next-work).
   leaves and 64 files on Linux. Keruba read every file from a read-only
   copy, then edited a writable copy on four CPUs. Linux checked the
   resulting three-block linear directory. All four disk checks passed.
+- `d810264` checks wraparound of the journal ring and sequence counter,
+  committed revokes, later writes and uncommitted revokes. The two
+  host replay tests passed.
+- The [attribute test](../compat/ext4/XATTR.md) alternated Linux and
+  Keruba on a journaled disk for four boots. File and directory values,
+  hard links, removals and mode changes survived. All four offline checks
+  passed and the last read-only boot kept the same digest.
 
 ## Proof status
 

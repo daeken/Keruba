@@ -392,7 +392,12 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
     // The disk profile doubles the inode, name and detached quotas. It
     // includes an allocation map, pending deletes and per-inode dirty bits.
     if cfg!(feature = "disk") {
-        assert!(core::mem::size_of::<Vfs<'static>>() <= 272 * 1024);
+        #[cfg(feature = "disk")]
+        {
+            let attributes = core::mem::size_of_val(&fs.disk_attrs);
+            assert!(attributes <= 97 * MAX_INODES);
+            assert!(core::mem::size_of::<Vfs<'static>>() - attributes <= 272 * 1024);
+        }
         return;
     }
     // Keep the original 72 KiB RAM namespace budget. Reserve an additional

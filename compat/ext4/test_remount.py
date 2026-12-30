@@ -5,11 +5,11 @@ from pathlib import Path
 import runpy
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 
 import fixture
+import probe as guest
 import test_root
 
 
@@ -97,40 +97,18 @@ DIRECT_ROOT = [
 ]
 
 
-def build_probe(out, clang, reference):
-    rustc = shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc')
-    linker = runpy.run_path(str(ROOT / 'scripts/linux_smoke.py'))['linker_for'](rustc)
-    source = out / 'remount-call.c'
-    source.write_text(GUEST_SOURCE)
-    start = out / 'remount-start.o'
-    obj = out / 'remount-call.o'
-    elf = out / 'remount-call.elf'
-    startup = ROOT / 'compat/smoke/guest-start.S'
-    subprocess.run([clang, *reference.COMPILE, '-c', startup, '-o', start], check=True)
-    subprocess.run([clang, *reference.COMPILE, '-I', startup.parent, '-c', source, '-o', obj], check=True)
-    subprocess.run([linker, *reference.LINK, start, obj, '-o', elf], check=True)
-    reference.elf_inventory(elf)
-    return elf.read_bytes()
-
-
 def archive(path, driver, probe, steps):
-    ref = driver['REF']
-    entries = driver['SHELL']['archive_entries'](fixture.BUSYBOX.read_bytes())
-    entries.extend([ref.Entry('mnt', stat.S_IFDIR | 0o755),
-                    ref.Entry('dev/vda', stat.S_IFBLK | 0o600, major=254, minor=0),
-                    ref.Entry('remount-call', stat.S_IFREG | 0o755, probe)])
-    entries.extend(ref.Entry('bin/' + name, stat.S_IFLNK | 0o777, b'busybox')
-                   for name in ('mount', 'umount'))
     script = '#!/bin/sh\nset -ex\n' + '\n'.join(steps) + '\n'
-    entries.append(ref.Entry('remount-test', stat.S_IFREG | 0o755, script.encode()))
-    path.write_bytes(ref.pack_newc(entries))
+    guest.archive(path, driver, probe, 'remount-call', script, 'remount-test')
 
 
 def run(args):
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
-    probe = build_probe(out, args.clang, driver['REF'])
+    source = out / 'remount-call.c'
+    source.write_text(GUEST_SOURCE)
+    probe = guest.build(out, args.clang, driver['REF'], source)
     mounted = out / 'remount-base.img'
     direct = out / 'remount-root.img'
     print('creating disposable ext4 fixtures', flush=True)

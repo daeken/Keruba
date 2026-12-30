@@ -79,6 +79,26 @@ impl Inode {
         get32(&self.0, 0x20) & INDEX != 0
     }
 
+    pub(super) fn attributes(&self) -> Result<Option<super::Attributes>, i32> {
+        let extra = usize::from(get16(&self.0, EXTRA_ISIZE));
+        if EXTRA_ISIZE + extra == super::xattr::TAIL_OFFSET {
+            return super::Attributes::decode(&self.0[EXTRA_ISIZE + extra..]).map(Some);
+        }
+        // Other supported extra-inode geometries must have an empty tail.
+        let tail = self.0.get(EXTRA_ISIZE + extra.max(4)..).ok_or(EIO)?;
+        if tail.iter().any(|&byte| byte != 0) {
+            return Err(EOPNOTSUPP);
+        }
+        Ok(None)
+    }
+
+    pub(super) fn set_attributes(&mut self, attrs: &super::Attributes) -> Result<(), i32> {
+        if get16(&self.0, EXTRA_ISIZE) != 32 {
+            return Err(EOPNOTSUPP);
+        }
+        attrs.encode(&mut self.0[super::xattr::TAIL_OFFSET..])
+    }
+
     pub(super) fn metadata(&self) -> Result<Metadata, i32> {
         let raw = &self.0;
         let flags = get32(raw, 0x20);
@@ -92,10 +112,8 @@ impl Inode {
         {
             return Err(EOPNOTSUPP);
         }
-        let inode_tail = EXTRA_ISIZE + extra.max(4);
-        if raw[inode_tail..].iter().any(|&byte| byte != 0) {
-            return Err(EOPNOTSUPP);
-        }
+        // Import validates the optional inline attributes separately. Normal
+        // file reads and metadata edits preserve the inode tail verbatim.
         let meta = Metadata {
             mode: get16(raw, 0),
             uid: u32::from(get16(raw, 0x2)) | u32::from(get16(raw, 0x78)) << 16,

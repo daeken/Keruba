@@ -3,6 +3,9 @@
 use crate::Kernel;
 use keruba_linux::{fd, vfs};
 
+#[cfg(feature = "disk")]
+mod xattr;
+
 const EPERM: i32 = 1;
 const ENOENT: i32 = 2;
 const ENXIO: i32 = 6;

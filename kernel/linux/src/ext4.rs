@@ -12,6 +12,9 @@ mod index;
 mod inode;
 mod journal;
 mod resize;
+mod xattr;
+
+pub(crate) use xattr::Attributes;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -326,6 +329,7 @@ impl Volume {
                     continue;
                 }
                 let meta = inode.metadata()?;
+                self.checked_attributes(&inode, meta.mode)?;
                 let kind = meta.mode & S_IFMT;
                 if ino == ROOT_INO && kind != S_IFDIR {
                     return Err(EIO);
@@ -482,6 +486,37 @@ impl Volume {
 
     pub fn stat(&self, dev: &mut dyn Device, ino: u32) -> Result<Metadata, i32> {
         self.inode(dev, ino)?.metadata()
+    }
+
+    pub(crate) fn new_attributes(&self) -> Option<Attributes> {
+        (self.format.checksums.is_some() && self.extra_isize == 32).then_some(Attributes::EMPTY)
+    }
+
+    fn checked_attributes(&self, inode: &Inode, mode: u16) -> Result<Option<Attributes>, i32> {
+        let attributes = inode.attributes()?;
+        // The classic profile lacks EXT_ATTR. Linux stores user attributes
+        // on regular files and directories only.
+        if self.format.checksums.is_none() || mode & S_IFMT == S_IFLNK {
+            if attributes.is_some_and(|a| !a.is_empty()) {
+                return Err(EOPNOTSUPP);
+            }
+            return Ok(None);
+        }
+        Ok(attributes)
+    }
+
+    pub(crate) fn cached_inode(
+        &self,
+        dev: &mut dyn Device,
+        ino: u32,
+    ) -> Result<(Metadata, u32, Option<Attributes>), i32> {
+        let inode = self.inode(dev, ino)?;
+        let meta = inode.metadata()?;
+        Ok((
+            meta,
+            inode.sectors(),
+            self.checked_attributes(&inode, meta.mode)?,
+        ))
     }
 
     pub fn allocated_sectors(&self, dev: &mut dyn Device, ino: u32) -> Result<u32, i32> {
@@ -761,6 +796,26 @@ impl Volume {
             &map,
             is_initialized,
         )
+    }
+
+    /// Apply after creating or updating this inode in the same staged
+    /// batch. The final checksum covers the inode and its attributes.
+    pub(crate) fn set_attributes(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        attributes: &Attributes,
+    ) -> Result<(), i32> {
+        self.writable()?;
+        let mut inode = self.inode(dev, ino)?;
+        let meta = inode.metadata()?;
+        self.checked_attributes(&inode, meta.mode)?
+            .ok_or(EOPNOTSUPP)?;
+        inode.set_attributes(attributes)?;
+        self.state = State::Failed;
+        self.write_inode(dev, ino, &inode)?;
+        self.state = State::Dirty;
+        Ok(())
     }
 
     pub fn set_metadata(

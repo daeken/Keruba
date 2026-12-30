@@ -91,6 +91,10 @@ impl Vfs<'_> {
                 }
                 let size = self.write_inode(i, b, mount.root, &mut volume, &mut batch)?;
                 let ino = inode.metadata.ino as u32;
+                if b.attrs_changed {
+                    let attrs = self.disk_attrs[i].as_ref().ok_or(EIO)?;
+                    volume.set_attributes(&mut batch, ino, attrs)?;
+                }
                 let sectors = volume.allocated_sectors(&mut batch, ino)?;
                 let mut layout = b.layout;
                 if b.contents {

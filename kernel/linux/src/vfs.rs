@@ -257,6 +257,10 @@ pub struct Vfs<'a> {
     proc_alias: Name,
     #[cfg(feature = "disk")]
     disk: Option<disk::Mount>,
+    // One slot per live inode, shared by all hard links. Proc entries
+    // never need slots, and no attributes occupy the file-data cache.
+    #[cfg(feature = "disk")]
+    disk_attrs: [Option<crate::ext4::Attributes>; MAX_INODES],
 }
 
 impl<'a> Vfs<'a> {
@@ -274,6 +278,8 @@ impl<'a> Vfs<'a> {
             proc_alias: Name::EMPTY,
             #[cfg(feature = "disk")]
             disk: None,
+            #[cfg(feature = "disk")]
+            disk_attrs: [None; MAX_INODES],
         };
         fs.inodes[0].generation = ROOT.generation.get();
         fs.inodes[0].metadata.ino = 1;
@@ -702,6 +708,7 @@ impl<'a> Vfs<'a> {
         metadata.ino = u64::from(generation - 1) * MAX_INODES as u64 + index as u64 + 1;
         #[cfg(feature = "disk")]
         if let Some(ino) = disk_ino {
+            self.disk_attrs[index] = self.new_disk_attrs(metadata.mode & S_IFMT);
             metadata.ino = ino.into();
         }
         metadata.nlink = if dir { 2 } else { 1 };

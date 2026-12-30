@@ -383,6 +383,8 @@ impl Kernel<'_> {
     fn dispatch(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
         match num {
             #[cfg(feature = "disk")]
+            5..=16 => self.fs_xattr(num, a),
+            #[cfg(feature = "disk")]
             39 => self.umount(a),
             40 => self.mount(a),
             #[cfg(feature = "disk")]

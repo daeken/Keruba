@@ -19,7 +19,8 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 ORACLE = Path.home() / 'keruba-oracle'
 PROFILES = ('classic', 'modern', 'journal')
-BOOT_TESTS = ('root', 'interop', 'mount', 'remount', 'indexed')
+BOOT_TESTS = ('root', 'interop', 'mount', 'remount', 'indexed', 'xattr')
+MODERN_FEATURES = {'indexed': 'directory indexes', 'xattr': 'extended attributes'}
 
 
 def sha(path):
@@ -80,13 +81,14 @@ def plan(profiles, cpus, timeout=None, build=False):
     for profile in profiles:
         mode = [] if profile == 'classic' else [f'--{profile}', '--inodes', '4096']
         for name in BOOT_TESTS:
-            if name == 'indexed' and profile == 'classic':
-                checks.append(step('classic-indexed', skip='classic disks have no directory index feature'))
+            if profile == 'classic' and name in MODERN_FEATURES:
+                reason = f'classic disks have no {MODERN_FEATURES[name]}'
+                checks.append(step(f'{profile}-{name}', skip=reason))
                 continue
             argv = ['$PYTHON', '-B', f'compat/ext4/test_{name}.py', '--kernel', '$KERNEL',
                     '--linux-image', '$LINUX_IMAGE', '--qemu', '$QEMU', '--cpus', str(cpus),
                     '--out', f'$OUT/{profile}-{name}', *mode]
-            if name == 'remount':
+            if name in ('remount', 'xattr'):
                 argv += ['--clang', '$CLANG']
             if timeout is not None:
                 argv += ['--timeout', str(timeout)]
@@ -129,7 +131,7 @@ def selftest():
         assert {x['name'] for x in checks} == {'preflight', 'fixture-tests', 'host',
             *(f'{profile}-{name}' for name in (*BOOT_TESTS, 'recovery'))}
         for entry in checks:
-            if entry['name'] == 'classic-indexed':
+            if entry['name'] in ('classic-indexed', 'classic-xattr'):
                 assert entry['status'] == 'skipped'
             elif entry['name'] in {f'{profile}-{name}' for name in BOOT_TESTS}:
                 assert entry['status'] == 'planned'
@@ -139,6 +141,7 @@ def selftest():
                 assert ('--journal' in command) == (profile == 'journal')
                 assert ('--modern' in command) == (profile == 'modern')
                 assert ('4096' in command) == (profile != 'classic')
+                assert ('--clang' in command) == entry['name'].endswith(('-remount', '-xattr'))
         assert checks[-1]['status'] == ('planned' if profile == 'journal' else 'skipped')
         assert all(not arg.startswith('/') for item in checks for arg in item.get('command', []))
     all_checks = plan(PROFILES, 4, build=True)
