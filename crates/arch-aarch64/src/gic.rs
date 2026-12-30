@@ -1,15 +1,12 @@
 //! GICv3 distributor, redistributor and system-register CPU interface.
 //!
-//! This is not a driver or an IRQ-routing service. It is the fixed controller
-//! setup for one source on the pinned QEMU `virt-10.0` profile, private to the
-//! crate and reachable only through `entry::Entry::claim_timer` and the fixed
-//! entry handler. Exactly one PPI is enabled, in Group 1, on the boot CPU's
-//! redistributor. No SPI, SGI, LPI, ITS or other source is configured.
+//! Fixed controller setup for the EL1 physical timer on QEMU `virt-10.0`.
+//! The entry probe uses only the boot CPU. The userspace runtime can enable
+//! the same PPI in Group 1 on each participating CPU's redistributor.
 //!
-//! Addresses are the QEMU `virt` GICv3 map, not discovered authority:
-//! distributor `0x0800_0000` (64 KiB), redistributor region `0x080A_0000`
-//! (CPU 0 at the first 128 KiB pair). The reset state of a GICv2 machine is
-//! rejected before any distributor write by checking `GICD_PIDR2.ArchRev`.
+//! The fixed QEMU `virt` GICv3 map places the distributor at `0x0800_0000`
+//! and the redistributor region at `0x080A_0000`, with one 128 KiB pair per
+//! CPU. The boot CPU checks `GICD_PIDR2.ArchRev` before writing the distributor.
 
 use core::arch::asm;
 use core::hint::spin_loop;
@@ -22,7 +19,9 @@ pub(crate) const TIMER_INTID: u32 = 30;
 
 const GICD_BASE: usize = 0x0800_0000;
 const GICR_BASE: usize = 0x080A_0000;
-const GICR_SGI_BASE: usize = GICR_BASE + 0x1_0000;
+const GICR_STRIDE: usize = 0x2_0000;
+const GICR_SGI_OFFSET: usize = 0x1_0000;
+const GICR_SGI_BASE: usize = GICR_BASE + GICR_SGI_OFFSET;
 
 const GICD_CTLR: usize = 0x0000;
 const GICD_PIDR2: usize = 0xFFE8;
@@ -71,15 +70,13 @@ pub(crate) struct Teardown {
     pub(crate) redistributor_asleep: bool,
 }
 
-/// Validate the pinned GICv3 shape, configure the timer PPI and enable Group 1.
-///
-/// `DAIF.I` remains masked throughout; `entry::TimerIrq::arm_and_wait` is the
-/// only caller that unmasks it, after this function returns.
+/// Validate the pinned GICv3 shape and set up Group 1 on the boot CPU.
+/// `DAIF.I` remains masked throughout initialization.
 pub(crate) fn init_timer_irq() -> Result<(), EntryError> {
     if gicd_arch_revision() != 3 {
         return Err(EntryError::UnsupportedGicVersion);
     }
-    check_redistributor_affinity()?;
+    check_redistributor_affinity(GICR_BASE)?;
 
     // Start from a known disabled distributor state, in single-security-state
     // mode with affinity routing. A non-single-security GIC is not this
@@ -96,10 +93,23 @@ pub(crate) fn init_timer_irq() -> Result<(), EntryError> {
         return Err(EntryError::UnsupportedGicSecurityModel);
     }
 
-    wake_redistributor()?;
+    wake_redistributor(GICR_BASE)?;
     init_cpu_interface()?;
-    configure_timer_ppi()?;
+    configure_timer_ppi(GICR_BASE)?;
     enable_distributor_group1()?;
+    enable_cpu_group1()?;
+    barrier();
+    Ok(())
+}
+
+/// Set up the local timer IRQ after the boot CPU has enabled Group 1 on the
+/// distributor. `runtime::claim_secondary` validates the CPU index and affinity.
+pub(crate) fn init_secondary_timer_irq(cpu: usize) -> Result<(), EntryError> {
+    let gicr_base = GICR_BASE + cpu * GICR_STRIDE;
+    check_redistributor_affinity(gicr_base)?;
+    wake_redistributor(gicr_base)?;
+    init_cpu_interface()?;
+    configure_timer_ppi(gicr_base)?;
     enable_cpu_group1()?;
     barrier();
     Ok(())
@@ -140,7 +150,7 @@ pub(crate) fn teardown() -> Result<Teardown, EntryError> {
     let timer_bit = 1u32 << TIMER_INTID;
 
     write32(GICR_SGI_BASE + GICR_ICENABLER0, timer_bit);
-    wait_gicr_rwp()?;
+    wait_gicr_rwp(GICR_BASE)?;
     let ppi_disabled = read32(GICR_SGI_BASE + GICR_ISENABLER0) & timer_bit == 0;
     if !ppi_disabled {
         return Err(EntryError::TeardownIncomplete);
@@ -200,30 +210,30 @@ fn gicd_arch_revision() -> u32 {
     (read32(GICD_BASE + GICD_PIDR2) >> 4) & 0xf
 }
 
-fn check_redistributor_affinity() -> Result<(), EntryError> {
-    let typer = read64(GICR_BASE + GICR_TYPER);
-    let affinity = (typer >> 32) & 0xffff_ffff;
-    if affinity != gic_affinity(cpu::mpidr()) {
+fn check_redistributor_affinity(gicr_base: usize) -> Result<(), EntryError> {
+    let affinity = read64(gicr_base + GICR_TYPER) >> 32;
+    if affinity != current_affinity() {
         return Err(EntryError::RedistributorAffinity);
     }
     Ok(())
 }
 
-/// Pack MPIDR_EL1 Aff3..Aff0 into the GICR_TYPER affinity layout.
-fn gic_affinity(mpidr: u64) -> u64 {
+/// Pack MPIDR_EL1 Aff3..Aff0 into a 32-bit value matching GICR_TYPER[63:32].
+pub(crate) fn current_affinity() -> u64 {
+    let mpidr = cpu::mpidr();
     let aff0 = mpidr & 0xff;
     let aff1 = (mpidr >> 8) & 0xff;
     let aff2 = (mpidr >> 16) & 0xff;
     let aff3 = (mpidr >> 32) & 0xff;
-    (aff3 << 56) | (aff2 << 48) | (aff1 << 40) | (aff0 << 32)
+    (aff3 << 24) | (aff2 << 16) | (aff1 << 8) | aff0
 }
 
-fn wake_redistributor() -> Result<(), EntryError> {
-    let waker = read32(GICR_BASE + GICR_WAKER);
-    write32(GICR_BASE + GICR_WAKER, waker & !GICR_WAKER_PROCESSOR_SLEEP);
+fn wake_redistributor(gicr_base: usize) -> Result<(), EntryError> {
+    let waker = read32(gicr_base + GICR_WAKER);
+    write32(gicr_base + GICR_WAKER, waker & !GICR_WAKER_PROCESSOR_SLEEP);
     barrier();
     for _ in 0..POLL_LIMIT {
-        if read32(GICR_BASE + GICR_WAKER) & GICR_WAKER_CHILDREN_ASLEEP == 0 {
+        if read32(gicr_base + GICR_WAKER) & GICR_WAKER_CHILDREN_ASLEEP == 0 {
             return Ok(());
         }
         spin_loop();
@@ -255,33 +265,31 @@ fn init_cpu_interface() -> Result<(), EntryError> {
     Ok(())
 }
 
-fn configure_timer_ppi() -> Result<(), EntryError> {
+fn configure_timer_ppi(gicr_base: usize) -> Result<(), EntryError> {
+    let sgi_base = gicr_base + GICR_SGI_OFFSET;
     let timer_bit = 1u32 << TIMER_INTID;
 
     // Group 1 (non-secure Group 1 in the single-security-state profile).
-    let group = read32(GICR_SGI_BASE + GICR_IGROUPR0);
-    write32(GICR_SGI_BASE + GICR_IGROUPR0, group | timer_bit);
+    let group = read32(sgi_base + GICR_IGROUPR0);
+    write32(sgi_base + GICR_IGROUPR0, group | timer_bit);
 
     // Level-sensitive: clear both configuration bits for this PPI.
     let config_shift = (TIMER_INTID - 16) * 2;
-    let config = read32(GICR_SGI_BASE + GICR_ICFGR1);
-    write32(
-        GICR_SGI_BASE + GICR_ICFGR1,
-        config & !(0b11 << config_shift),
-    );
+    let config = read32(sgi_base + GICR_ICFGR1);
+    write32(sgi_base + GICR_ICFGR1, config & !(0b11 << config_shift));
 
     // Byte-wide priority field for this INTID, written as a 32-bit RMW.
     let priority_offset = GICR_IPRIORITYR + (TIMER_INTID as usize & !3);
     let priority_shift = (TIMER_INTID & 3) * 8;
-    let priority = read32(GICR_SGI_BASE + priority_offset);
+    let priority = read32(sgi_base + priority_offset);
     write32(
-        GICR_SGI_BASE + priority_offset,
+        sgi_base + priority_offset,
         (priority & !(0xff << priority_shift)) | (TIMER_PRIORITY << priority_shift),
     );
 
-    write32(GICR_SGI_BASE + GICR_ISENABLER0, timer_bit);
-    wait_gicr_rwp()?;
-    if read32(GICR_SGI_BASE + GICR_ISENABLER0) & timer_bit == 0 {
+    write32(sgi_base + GICR_ISENABLER0, timer_bit);
+    wait_gicr_rwp(gicr_base)?;
+    if read32(sgi_base + GICR_ISENABLER0) & timer_bit == 0 {
         return Err(EntryError::PpiConfigTimeout);
     }
     Ok(())
@@ -316,9 +324,9 @@ fn wait_gicd_rwp() -> Result<(), EntryError> {
     Err(EntryError::GicdConfigTimeout)
 }
 
-fn wait_gicr_rwp() -> Result<(), EntryError> {
+fn wait_gicr_rwp(gicr_base: usize) -> Result<(), EntryError> {
     for _ in 0..POLL_LIMIT {
-        if read32(GICR_BASE + GICR_CTLR) & GICR_CTLR_RWP == 0 {
+        if read32(gicr_base + GICR_CTLR) & GICR_CTLR_RWP == 0 {
             return Ok(());
         }
         spin_loop();
@@ -406,7 +414,7 @@ fn write_icc_igrpen1(value: u64) {
 fn read32(address: usize) -> u32 {
     // SAFETY: every caller passes an address in the fixed QEMU virt GICv3
     // frames named at the top of this module, 4-byte aligned, accessed as
-    // device memory with the MMU off. No Rust reference is created.
+    // Device memory before or after translation. No Rust reference is created.
     unsafe { core::ptr::read_volatile(address as *const u32) }
 }
 
@@ -418,7 +426,7 @@ fn write32(address: usize, value: u32) {
 
 fn read64(address: usize) -> u64 {
     // SAFETY: `GICR_TYPER` is a 64-bit register in the fixed redistributor
-    // frame, 8-byte aligned, with the MMU off. No Rust reference is created.
+    // frame, 8-byte aligned, mapped as Device. No Rust reference is created.
     unsafe { core::ptr::read_volatile(address as *const u64) }
 }
 

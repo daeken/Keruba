@@ -1,5 +1,9 @@
 //! Checked subset of flattened device tree used by the single-bank boot profile.
 
+mod platform;
+
+use platform::Platform;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Truncated,
@@ -25,6 +29,12 @@ fn u32be(data: &[u8], off: usize) -> Result<u32, Error> {
         .get(off..off.checked_add(4).ok_or(Error::Truncated)?)
         .ok_or(Error::Truncated)?;
     Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+}
+fn cell(value: &[u8]) -> Result<u32, Error> {
+    if value.len() != 4 {
+        return Err(Error::Structure);
+    }
+    u32be(value, 0)
 }
 fn span(data: &[u8], off: usize, len: usize) -> Result<&[u8], Error> {
     data.get(off..off.checked_add(len).ok_or(Error::Truncated)?)
@@ -60,9 +70,33 @@ fn set<T>(slot: &mut Option<T>, v: T) -> Result<(), Error> {
     Ok(())
 }
 
+fn require_available(status: Option<&[u8]>) -> Result<(), Error> {
+    if let Some(raw) = status
+        && !matches!(one_string(raw)?, b"okay" | b"ok")
+    {
+        return Err(Error::Unsupported);
+    }
+    Ok(())
+}
+
 /// Accepts one available root memory bank, one chosen node, empty reserve map, and no
 /// reserved-memory children. The caller separately validates physical layout.
 pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
+    parse_boot(blob, None)
+}
+
+/// Also checks the QEMU virt-10.0 Cortex-A72 CPU topology and PSCI HVC conduit.
+/// The returned count covers contiguous affinities starting at zero.
+pub fn parse_platform(blob: &[u8]) -> Result<(Boot<'_>, usize), Error> {
+    let mut platform = Platform::default();
+    let boot = parse_boot(blob, Some(&mut platform))?;
+    Ok((boot, platform.cpu_count()?))
+}
+
+fn parse_boot<'a>(
+    blob: &'a [u8],
+    mut platform: Option<&mut Platform<'a>>,
+) -> Result<Boot<'a>, Error> {
     if u32be(blob, 0)? != 0xd00dfeed {
         return Err(Error::Header);
     }
@@ -83,6 +117,9 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
         || !ro.is_multiple_of(8)
     {
         return Err(Error::Header);
+    }
+    if platform.is_some() && u32be(blob, 28)? != 0 {
+        return Err(Error::Unsupported);
     }
     let strings_len = u32be(blob, 32)? as usize;
     let struct_len = u32be(blob, 36)? as usize;
@@ -161,6 +198,9 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
                 } else if depth == 2 && reserved {
                     return Err(Error::Unsupported);
                 }
+                if let Some(p) = platform.as_deref_mut() {
+                    p.begin(depth, name)?;
+                }
                 depth = depth.checked_add(1).ok_or(Error::Structure)?;
             }
             2 => {
@@ -174,11 +214,7 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
                     if candidate || type_memory == Some(true) {
                         // A bank may also be identified by a late device_type.
                         // Only absent or explicitly available status is usable.
-                        if let Some(raw) = status
-                            && !matches!(one_string(raw)?, b"okay" | b"ok")
-                        {
-                            return Err(Error::Unsupported);
-                        }
+                        require_available(status)?;
                         let r = reg.ok_or(Error::Missing)?;
                         set(&mut memory, r)?;
                     }
@@ -187,6 +223,9 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
                     candidate = false;
                     type_memory = None;
                     reg = None;
+                }
+                if let Some(p) = platform.as_deref_mut() {
+                    p.end(depth)?;
                 }
                 depth -= 1;
             }
@@ -205,18 +244,8 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
                 let name = cstr(strings.get(off..).ok_or(Error::Structure)?)?;
                 if depth == 1 {
                     match name {
-                        b"#address-cells" => {
-                            if value.len() != 4 {
-                                return Err(Error::Structure);
-                            }
-                            set(&mut addr_cells, number(value)?)?
-                        }
-                        b"#size-cells" => {
-                            if value.len() != 4 {
-                                return Err(Error::Structure);
-                            }
-                            set(&mut size_cells, number(value)?)?
-                        }
+                        b"#address-cells" => set(&mut addr_cells, cell(value)? as usize)?,
+                        b"#size-cells" => set(&mut size_cells, cell(value)? as usize)?,
                         _ => {}
                     }
                 } else if depth == 2 && chosen {
@@ -236,6 +265,9 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
                         _ => {}
                     }
                 }
+                if let Some(p) = platform.as_deref_mut() {
+                    p.property(depth, name, value)?;
+                }
             }
             4 => {} // NOP
             9 => {
@@ -254,6 +286,9 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
     let ac = addr_cells.ok_or(Error::Missing)?;
     let sc = size_cells.ok_or(Error::Missing)?;
     if !(1..=2).contains(&ac) || !(1..=2).contains(&sc) {
+        return Err(Error::Unsupported);
+    }
+    if platform.is_some() && (ac, sc) != (2, 2) {
         return Err(Error::Unsupported);
     }
     let reg = memory.ok_or(Error::Missing)?;
@@ -279,6 +314,9 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NAMES: &[u8] = b"#address-cells\0#size-cells\0reg\0linux,initrd-start\0linux,initrd-end\0bootargs\0status\0compatible\0device_type\0enable-method\0method\0cpu_on\0cpu\0";
+
     fn word(v: u32, out: &mut Vec<u8>) {
         out.extend(v.to_be_bytes());
     }
@@ -290,10 +328,20 @@ mod tests {
             out.push(0);
         }
     }
-    fn prop(name_off: u32, value: &[u8], out: &mut Vec<u8>) {
+    fn prop(name: &[u8], value: &[u8], out: &mut Vec<u8>) {
+        let name_off = NAMES
+            .windows(name.len() + 1)
+            .enumerate()
+            .find(|(offset, entry)| {
+                (*offset == 0 || NAMES[offset - 1] == 0)
+                    && &entry[..name.len()] == name
+                    && entry[name.len()] == 0
+            })
+            .unwrap()
+            .0;
         word(3, out);
         word(value.len() as u32, out);
-        word(name_off, out);
+        word(name_off as u32, out);
         out.extend(value);
         while !out.len().is_multiple_of(4) {
             out.push(0);
@@ -303,26 +351,33 @@ mod tests {
         tree_with_status(extra_reserved, &[])
     }
     fn tree_with_status(extra_reserved: bool, statuses: &[&[u8]]) -> Vec<u8> {
-        let names =
-            b"#address-cells\0#size-cells\0reg\0linux,initrd-start\0linux,initrd-end\0bootargs\0status\0";
+        tree_with_extra(extra_reserved, statuses, &[], &[])
+    }
+    fn tree_with_extra(
+        extra_reserved: bool,
+        statuses: &[&[u8]],
+        root_props: &[u8],
+        root_children: &[u8],
+    ) -> Vec<u8> {
         let mut s = Vec::new();
         node(b"", &mut s);
-        prop(0, &2u32.to_be_bytes(), &mut s);
-        prop(15, &2u32.to_be_bytes(), &mut s);
+        prop(b"#address-cells", &2u32.to_be_bytes(), &mut s);
+        prop(b"#size-cells", &2u32.to_be_bytes(), &mut s);
+        s.extend(root_props);
         node(b"memory@40000000", &mut s);
         let mut reg = Vec::new();
         for x in [0, 0x40000000, 0, 0x20000000] {
             word(x, &mut reg);
         }
-        prop(27, &reg, &mut s);
+        prop(b"reg", &reg, &mut s);
         for status in statuses {
-            prop(76, status, &mut s);
+            prop(b"status", status, &mut s);
         }
         word(2, &mut s);
         node(b"chosen", &mut s);
-        prop(31, &0x48000000u32.to_be_bytes(), &mut s);
-        prop(50, &0x48100000u32.to_be_bytes(), &mut s);
-        prop(67, b"test=1\0", &mut s);
+        prop(b"linux,initrd-start", &0x48000000u32.to_be_bytes(), &mut s);
+        prop(b"linux,initrd-end", &0x48100000u32.to_be_bytes(), &mut s);
+        prop(b"bootargs", b"test=1\0", &mut s);
         word(2, &mut s);
         if extra_reserved {
             node(b"reserved-memory", &mut s);
@@ -330,26 +385,27 @@ mod tests {
             word(2, &mut s);
             word(2, &mut s);
         }
+        s.extend(root_children);
         word(2, &mut s);
         word(9, &mut s);
         let mut b = Vec::new();
         for x in [
             0xd00dfeed,
-            (56 + s.len() + names.len()) as u32,
+            (56 + s.len() + NAMES.len()) as u32,
             56,
             (56 + s.len()) as u32,
             40,
             17,
             16,
             0,
-            names.len() as u32,
+            NAMES.len() as u32,
             s.len() as u32,
         ] {
             word(x, &mut b);
         }
         b.extend([0; 16]);
         b.extend(s);
-        b.extend(names);
+        b.extend(NAMES);
         b
     }
     #[test]
@@ -409,5 +465,193 @@ mod tests {
         let mut b = tree(false);
         b[56..60].copy_from_slice(&2u32.to_be_bytes());
         assert_eq!(parse(&b), Err(Error::Structure));
+    }
+
+    type Properties = Vec<(&'static [u8], &'static [u8])>;
+
+    fn platform_tree(
+        affinities: &[usize],
+        mut edit: impl FnMut(&[u8], &mut Properties),
+    ) -> Vec<u8> {
+        const CPU_NAMES: [&[u8]; 5] = [b"cpu@0", b"cpu@1", b"cpu@2", b"cpu@3", b"cpu@4"];
+        const AFFINITIES: [[u8; 4]; 5] = [
+            0u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            2u32.to_be_bytes(),
+            3u32.to_be_bytes(),
+            4u32.to_be_bytes(),
+        ];
+        let mut props = |name, mut values: Properties, out: &mut Vec<u8>| {
+            edit(name, &mut values);
+            for (property, value) in values {
+                prop(property, value, out);
+            }
+        };
+        let mut root = Vec::new();
+        props(b"", vec![(b"compatible", b"linux,dummy-virt\0")], &mut root);
+        let mut nodes = Vec::new();
+        node(b"cpus", &mut nodes);
+        props(
+            b"cpus",
+            vec![
+                (b"#address-cells", &AFFINITIES[1]),
+                (b"#size-cells", &AFFINITIES[0]),
+            ],
+            &mut nodes,
+        );
+        node(b"cpu-map", &mut nodes);
+        node(b"socket0", &mut nodes);
+        node(b"cluster0", &mut nodes);
+        node(b"core0", &mut nodes);
+        prop(b"cpu", &0x8001u32.to_be_bytes(), &mut nodes);
+        for _ in 0..4 {
+            word(2, &mut nodes);
+        }
+        for &affinity in affinities {
+            let name = CPU_NAMES[affinity];
+            node(name, &mut nodes);
+            let mut values: Properties = vec![
+                (b"device_type", b"cpu\0"),
+                (b"compatible", b"arm,cortex-a72\0"),
+                (b"reg", &AFFINITIES[affinity]),
+            ];
+            if affinities.len() > 1 {
+                values.push((b"enable-method", b"psci\0"));
+            }
+            props(name, values, &mut nodes);
+            word(2, &mut nodes);
+        }
+        word(2, &mut nodes);
+        node(b"psci", &mut nodes);
+        props(
+            b"psci",
+            vec![
+                (b"compatible", b"arm,psci-1.0\0arm,psci-0.2\0arm,psci\0"),
+                (b"method", b"hvc\0"),
+                (b"cpu_on", &const { 0xc4000003u32.to_be_bytes() }),
+            ],
+            &mut nodes,
+        );
+        word(2, &mut nodes);
+        tree_with_extra(false, &[], &root, &nodes)
+    }
+
+    #[test]
+    fn accepts_pinned_cpu_counts_in_any_order() {
+        for (count, affinities) in [&[0][..], &[1, 0], &[2, 1, 0], &[2, 3, 1, 0]]
+            .into_iter()
+            .enumerate()
+        {
+            let blob = platform_tree(affinities, |name, props| {
+                if name == b"cpu@0" {
+                    props.push((b"status", b"okay\0"));
+                }
+            });
+            let boot = parse(&blob).unwrap();
+            assert_eq!(parse_platform(&blob), Ok((boot, count + 1)));
+        }
+        assert_eq!(parse_platform(&tree(false)), Err(Error::Missing));
+    }
+
+    #[test]
+    fn rejects_duplicate_holey_or_out_of_range_affinities() {
+        for (affinities, error) in [
+            (&[][..], Error::Missing),
+            (&[0, 0][..], Error::Conflict),
+            (&[0, 2][..], Error::Conflict),
+            (&[1][..], Error::Conflict),
+            (&[0, 1, 2, 3, 4][..], Error::Unsupported),
+        ] {
+            assert_eq!(
+                parse_platform(&platform_tree(affinities, |_, _| {})),
+                Err(error)
+            );
+        }
+        let mut blob = platform_tree(&[0, 1], |_, _| {});
+        blob[31] = 1;
+        assert_eq!(parse_platform(&blob), Err(Error::Unsupported));
+    }
+
+    #[test]
+    fn rejects_unusable_topology_properties() {
+        type Mutation = (&'static [u8], &'static [u8], Option<&'static [u8]>, Error);
+        const MUTATIONS: &[Mutation] = &[
+            (b"", b"compatible", Some(b"other\0"), Error::Unsupported),
+            (
+                b"cpus",
+                b"#address-cells",
+                Some(&2u32.to_be_bytes()),
+                Error::Unsupported,
+            ),
+            (
+                b"cpus",
+                b"#size-cells",
+                Some(&1u32.to_be_bytes()),
+                Error::Unsupported,
+            ),
+            (b"cpus", b"status", Some(b"disabled\0"), Error::Unsupported),
+            (b"cpu@1", b"reg", Some(&2u32.to_be_bytes()), Error::Conflict),
+            (
+                b"cpu@1",
+                b"reg",
+                Some(&1u64.to_be_bytes()),
+                Error::Structure,
+            ),
+            (b"cpu@1", b"device_type", None, Error::Missing),
+            (
+                b"cpu@1",
+                b"compatible",
+                Some(b"arm,cortex-a57\0"),
+                Error::Unsupported,
+            ),
+            (b"cpu@1", b"status", Some(b"disabled\0"), Error::Unsupported),
+            (b"cpu@1", b"status", Some(b"okay"), Error::Structure),
+            (b"cpu@1", b"enable-method", None, Error::Missing),
+            (
+                b"cpu@1",
+                b"enable-method",
+                Some(b"spin-table\0"),
+                Error::Unsupported,
+            ),
+            (
+                b"psci",
+                b"compatible",
+                Some(b"arm,psci\0"),
+                Error::Unsupported,
+            ),
+            (b"psci", b"method", Some(b"smc\0"), Error::Unsupported),
+            (
+                b"psci",
+                b"cpu_on",
+                Some(&0x84000003u32.to_be_bytes()),
+                Error::Unsupported,
+            ),
+            (b"psci", b"status", Some(b"disabled\0"), Error::Unsupported),
+        ];
+        for (node, property, replacement, error) in MUTATIONS {
+            let blob = platform_tree(&[0, 1], |name, props| {
+                if name == *node {
+                    props.retain(|(key, _)| key != property);
+                    if let Some(value) = replacement {
+                        props.push((property, value));
+                    }
+                }
+            });
+            assert_eq!(
+                parse_platform(&blob).as_ref().unwrap_err(),
+                error,
+                "{node:?} {property:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_topology_property() {
+        let blob = platform_tree(&[0, 1], |name, props| {
+            if name == b"psci" {
+                props.push((b"method", b"hvc\0"));
+            }
+        });
+        assert_eq!(parse_platform(&blob), Err(Error::Conflict));
     }
 }
