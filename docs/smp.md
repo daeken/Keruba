@@ -37,23 +37,29 @@ One archive boots on Linux and Keruba with two, three and four CPUs.
 Add `--network-kernel target/linux/network/Image` after building the
 network image to repeat all six boots with VirtIO. The runner enables
 the memory audit and retains the raw serial and QEMU error streams.
-The archive runs four programs.
+The archive runs five programs.
 
 1. The [affinity probe](../compat/smoke/smp.c) forks two processes per
    CPU, checks inherited and narrowed masks, rejects an empty mask, spins
    on each assigned CPU and migrates. All children write to the same
    virtual address and must retain distinct values. The parent checks
    every exit and its own unchanged value.
-2. The [lifetime probe](../compat/smoke/smp-lifetime.c) creates and reaps
+2. The [register probe](../compat/smoke/smp-context.c) starts a child
+   on each CPU. Each child moves through every CPU twice and checks
+   `getcpu` at each destination. A small [assembly routine](../compat/smoke/smp-registers.S)
+   keeps x19–x29, all 32 SIMD registers, TLS, FPCR and FPSR live across
+   the affinity change, yield, CPU query and a bounded spin. The child
+   compares all 624 bytes against a distinct pattern for that move.
+3. The [lifetime probe](../compat/smoke/smp-lifetime.c) creates and reaps
    16 children in succession. The parent changes each child's affinity.
    Pipes order the observations. Each child protects and unmaps a private
    page, maps a new page at the same address and checks every word for zero.
-3. The [CPU time probe](../compat/smoke/smp-times.c) checks the aggregate
+4. The [CPU time probe](../compat/smoke/smp-times.c) checks the aggregate
    and per-CPU records in `/proc/stat` before and after a sleep. It checks
    that at least two CPUs accrue idle time, that user and idle times never
    regress and that total idle time advances faster than wall time in an
    otherwise quiet guest.
-4. The [poweroff probe](../compat/smoke/smp-stop.c) pins one child to each
+5. The [poweroff probe](../compat/smoke/smp-stop.c) pins one child to each
    secondary. Every child reports its actual CPU before continuously
    updating its stack. The parent on CPU 0 requests shutdown with all
    children live. Keruba records outstanding work, collects the contexts,

@@ -27,11 +27,13 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 smoke = SimpleNamespace(**runpy.run_path(str(ROOT / "scripts/linux_smoke.py")))
 ref = smoke.reference
-PROBES = ("smp", "smp-lifetime", "smp-times", "smp-stop")
+PROBES = ("smp", "smp-context", "smp-lifetime", "smp-times", "smp-stop")
 COUNTS = (2, 3, 4)
 INIT = b"""#!/bin/sh
 /smp
 echo smp-status=$?
+/smp-context
+echo smp-context-status=$?
 /smp-lifetime
 echo smp-lifetime-status=$?
 /smp-times
@@ -41,7 +43,7 @@ echo smp-poweroff-failed
 /bin/busybox poweroff -f
 exit 1
 """
-MARKERS = (b"smp-ok", b"smp-status=0", b"smp-lifetime-ok",
+MARKERS = (b"smp-ok", b"smp-status=0", b"smp-context-ok", b"smp-context-status=0", b"smp-lifetime-ok",
            b"smp-lifetime-status=0", b"smp-times-ok", b"smp-times-status=0", b"smp-stop-ready")
 
 
@@ -111,6 +113,7 @@ def selftest():
         (b"overlap_ns=2", b"overlap_ns=0"), (b"at_stop=1", b"at_stop=2"),
         (b"new=3", b"new=2"), (b"reissued=0", b"reissued=1"),
         (b"smp-status=0", b"smp-status=1"), (b"smp-lifetime-ok\r\n", b""),
+        (b"smp-context-status=0", b"smp-context-status=17"), (b"smp-context-ok\r\n", b""),
         (b"smp-times-status=0", b"smp-times-status=1"), (b"smp-times-ok\r\n", b""),
         (b"smp-stop-ready", b"smp-stop-ready\r\nsmp-stop-ready"),
         (b"Keruba power down", b"smp-poweroff-failed"),
@@ -124,13 +127,15 @@ def selftest():
 
 
 def build_probes(out: Path, clang: str, linker: str):
-    for source in ["guest-start.S"] + [name + ".c" for name in PROBES]:
+    for source in ["guest-start.S", "smp-registers.S"] + [name + ".c" for name in PROBES]:
         subprocess.run([clang, *ref.COMPILE, "-c", str(ROOT / "compat/smoke" / source),
                         "-o", str(out / (source + ".o"))], check=True)
     for name in PROBES:
         binary = out / (name + ".elf")
-        subprocess.run([linker, *ref.LINK, str(out / "guest-start.S.o"), str(out / (name + ".c.o")),
-                        "-o", str(binary)], check=True)
+        objects = [out / "guest-start.S.o", out / (name + ".c.o")]
+        if name == "smp-context":
+            objects.append(out / "smp-registers.S.o")
+        subprocess.run([linker, *ref.LINK, *map(str, objects), "-o", str(binary)], check=True)
         ref.elf_inventory(binary)
 
 
