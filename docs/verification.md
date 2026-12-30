@@ -26,6 +26,11 @@ put that directory on `PATH` or set `VERUS` to its `verus` executable:
 VERUS=/absolute/path/to/verus python3 verification/verify.py
 ```
 
+For kernel development, add `--linked` to run only the ten suites for
+code linked into images, including their native tests and negative
+controls. The full command runs these first, then the standalone proofs
+and the compiler attribution tests.
+
 This checks `checked_byte_end`, an executable helper for checked half-open byte
 range arithmetic. Its contract characterizes success **and** rejection for all
 inputs, and guarantees the exact end on success. It also runs the

@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
-"""Run Keruba's current proof targets with the pinned Verus release.
+"""Run Keruba's linked and standalone proof suites with the pinned Verus release."""
 
-Run the byte-end, authority, interval planner, scratch window, per-frame
-retirement, frame allocation, space authority, boot geometry, user page walks
-and VirtIO cursors, plus SMP execution reservations. Also exercise compiler attribution for the smoke tests
-(scripts/rust_tools_test.py).
-"""
-
+import argparse
 import json
 import os
 from pathlib import Path
@@ -15,9 +10,15 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parent.parent
+LINKED = ("frame-window", "retirement", "frame-ids", "space", "geometry",
+          "range", "virtqueue", "handoff", "exchange", "selection")
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--linked", action="store_true",
+                        help="run only contracts and tests for code linked into kernel images")
+    args = parser.parse_args()
     lock = json.loads((ROOT / "verification/toolchain.lock.json").read_text())
     verus = os.environ.get("VERUS", "verus")
     env = os.environ.copy()
@@ -32,6 +33,19 @@ def main():
             lock["verus"]["release"], lock["verus"]["commit"],
         ):
             sys.exit(f"wrong Verus version: need {lock['verus']['tag']}")
+        # Report failures in the active kernel before the longer standalone
+        # authority checks. Each suite also runs its own integration tests.
+        for suite in LINKED:
+            print(f"== linked: {suite}", flush=True)
+            status = subprocess.run(
+                [sys.executable, "-B", f"verification/{suite}/verify.py"],
+                cwd=ROOT, env=env, check=False,
+            ).returncode
+            if status:
+                return status
+        if args.linked:
+            return 0
+        print("== standalone proofs and tool checks", flush=True)
         status = subprocess.run(
             [verus, "--no-cheating", "--crate-type=lib", "verification/checked_byte_end.rs"],
             cwd=ROOT, env=env, check=False,
@@ -47,14 +61,6 @@ def main():
         for script in ("scripts/authority-verify.sh", "crates/memory-plan/check.sh"):
             status = subprocess.run(
                 ["bash", script], cwd=ROOT, env=env, check=False,
-            ).returncode
-            if status:
-                return status
-        for suite in ("frame-window", "retirement", "frame-ids", "space", "geometry",
-                      "range", "virtqueue", "handoff", "exchange", "selection"):
-            status = subprocess.run(
-                [sys.executable, "-B", f"verification/{suite}/verify.py"],
-                cwd=ROOT, env=env, check=False,
             ).returncode
             if status:
                 return status

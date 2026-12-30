@@ -140,6 +140,9 @@ that prevents duplicate assignments and stale returns. The
 and initialization of the cell given the atomic and cell contracts. The
 [scheduler proof](verification/selection/README.md) checks CPU placement
 and selection of each continuously eligible slot within 16 decisions.
+With the [pinned verifier](docs/verification.md), run
+`python3 -B verification/verify.py --linked` for the ten kernel suites.
+Omit `--linked` to include the standalone proofs and tool checks.
 Hardware behavior, the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
 still has static evidence only. The x86-64 profile exercises boot and serial.
