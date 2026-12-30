@@ -55,10 +55,26 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   suites passed in a clean checkout. The earlier full pass used identical
   inputs for the standalone authority, planner and byte-range checks.
 
+## Multi-CPU execution
+
+- `9b1be88` validates the topology and starts per-CPU timers. All three
+  M2 entry scenarios and the unchanged pinned frame probe passed.
+- `3818e34` runs separate EL0 processes on up to four CPUs. The same
+  BusyBox [SMP test](smp.md) passed on Linux and Keruba with two, three
+  and four CPUs. The first four-CPU Keruba boot reported 25 migrations
+  and timer returns on all four CPUs. A four-CPU Dropbear session passed
+  the command, bulk transfer, terminal and graceful poweroff checks.
+- `ed6d21f` exposes `--cpus` on both launchers. In `check-20261230-19`,
+  Linux reordered the Ctrl-C echo. The next two runs exposed the two new
+  symlinks in the expected inode counts and an unintended change to the
+  1,287-byte burst. The affinity command now runs separately. Run `-22`
+  passed all 29 checks and the evidence reviewer. The existing six M3
+  and fifteen BusyBox batch cases all matched, including `getcpu`.
+
 ## Integration evidence
 
 `~/keruba-oracle/check-20261230-18` passed the 29 checks in `--network`.
-The [observations](../compat/results/arm64-2026-12-30.json) identify the
+The earlier observations in `eac25cf` identify the
 inputs, kernels, tools and manifests. Corpus `bf9c49191d2fae52…` ran twice
 per kernel. Twenty batch results and the raw serial session matched. Linux
 accepted `getcpu`. Keruba preserved the sentinel and returned ENOSYS, so
@@ -112,7 +128,7 @@ in `bulk-20261230-02`. Seven altered transcripts failed the host test.
 
 ## Boundaries and next work
 
-One QEMU CPU, trusted root programs, RAM storage and coherent DMA only.
+One to four QEMU CPUs, trusted root programs, RAM storage and coherent DMA only.
 The memory owner can relate the MMU adapter to `PO-M4-COPY-VIEW`.
 The filesystem owner can model the parent references held by removed
 directories. Shutdown checks that all such references have drained.

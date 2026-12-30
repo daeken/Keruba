@@ -110,10 +110,10 @@ executable tests also reopen and execute a deleted binary through
 `/proc/self/exe` and a retained descriptor.
 
 The [recorded run](compat/results/arm64-2026-12-30.json) passed 29 checks,
-including **20 matching batch cases and an exact interactive transcript**,
-26 guest probes on each build and the SSH comparison. A separate `getcpu`
-probe recorded the earlier `-ENOSYS` policy. The current image implements
-`getcpu` and the paired runner now requires it to match Linux.
+including **21 matching batch cases and an exact interactive transcript**,
+26 guest probes on each build and the SSH comparison. The existing
+`getcpu` case now matches Linux. The [SMP probe](docs/smp.md#run-and-measure)
+also checks the CPU and node values after migration.
 
 Add `--stress` for 500 immediate interrupts per kernel and, with networking,
 25 consecutive logins. In a [separate clean checkout](docs/progress.md#integration-evidence),

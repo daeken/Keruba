@@ -23,9 +23,9 @@
     "M3": {"linux_cases": [], "criterion": "Delivery is governed by the architecture/C8 contract: the curated static AArch64 init enters EL0, writes through the checked Linux personality and exits. The separate paired-observation claim does not redefine delivery."},
     "M3-paired-observations": {
       "profile": "aarch64-lp64",
-      "linux_cases": ["m3-static-entry", "m3-write-exit", "m3-bad-fd", "m3-bad-range", "m3-unknown-number"],
-      "policy_cases": ["m3-deferred-call"],
-      "criterion": "To claim the full paired-observation set, report the listed paired matches and the demonstrated policy rejection without the unsupported effect. Report the intentional difference. No x86-64 dependency."
+      "linux_cases": ["m3-static-entry", "m3-write-exit", "m3-bad-fd", "m3-bad-range", "m3-unknown-number", "m3-deferred-call"],
+      "policy_cases": [],
+      "criterion": "The AArch64 paired-observation set requires all six cases to match Linux, including getcpu. No x86-64 dependency."
     },
     "M4-busybox": {
       "profile": "aarch64-lp64",
@@ -51,7 +51,7 @@
     {"id": "m3-bad-fd", "surface": "Descriptor error and raw errno", "behavior": "Raw write to a known closed fd returns EBADF and emits no user bytes.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-bad-fd"}},
     {"id": "m3-bad-range", "surface": "User-buffer error", "behavior": "Raw write to valid fd 1 from an unmapped address for one byte returns EFAULT without output or a privileged fault.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-bad-range"}},
     {"id": "m3-unknown-number", "surface": "Unassigned native syscall number", "behavior": "An out-of-range native number returns ENOSYS through the Linux ABI with no effect or guest failure.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-unknown-number"}},
-    {"id": "m3-deferred-call", "surface": "Assigned but intentionally deferred syscall", "behavior": "With a writable output sentinel, Linux getcpu succeeds. Keruba returns raw ENOSYS and preserves the sentinel. The probe records exit 0 on Linux and 77 on Keruba.", "status": {"aarch64-lp64": "unsupported", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/policy/m3-deferred-call"}},
+    {"id": "m3-deferred-call", "surface": "Native getcpu", "behavior": "The frozen probe calls getcpu with a writable destination. Both kernels return success and the probe exits 0 with empty streams.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-deferred-call"}},
     {"id": "m4-busybox-corpus", "surface": "BusyBox 1.37.0 static musl", "behavior": "The 15 named non-M3 cases in the full frozen archive agree on separate raw output and error streams, EOF, wait result and declared filesystem effects.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases"}},
     {"id": "m4-serial", "surface": "BusyBox interactive ash", "behavior": "Exact raw serial prompts, echoed commands, interrupt after the recorded 100 ms pause, subsequent successful command, false status and shell exit 7.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/interactive"}},
     {"id": "m4-script-init", "surface": "Shell script as PID 1", "behavior": "A separate system-packed newc archive starts ash via a shebang, pipes seq through wc to a file, prints 10000 through cat and powers off on both kernels.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/system_cpio"}},

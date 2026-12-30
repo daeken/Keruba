@@ -170,8 +170,11 @@ def run_pipe(args):
     with tempfile.TemporaryDirectory(prefix="keruba-shell-test-") as directory:
         saved = Path(directory) / "saved.cpio"
         command = [sys.executable, "-B", str(LAUNCHER), *args, "--archive-out", str(saved)]
-        result = run_bounded_pipe(command, b"mkdir /tmp/demo\necho PIPE_OK >/tmp/demo/file\ncat /tmp/demo/file\nls /tmp/demo\n", 30)
-        if result.returncode or b"\r\nPIPE_OK\r\n" not in result.stdout or b"\r\nfile\r\n" not in result.stdout:
+        data = (b"mkdir /tmp/demo\necho PIPE_OK >/tmp/demo/file\ncat /tmp/demo/file\nls /tmp/demo\n"
+                b'test "$(taskset 1 nproc)" = 1 && echo AFFINITY_OK\n')
+        result = run_bounded_pipe(command, data, 30)
+        if result.returncode or any(b"\r\n" + s + b"\r\n" not in result.stdout
+                                    for s in (b"PIPE_OK", b"file", b"AFFINITY_OK")):
             raise AssertionError(f"piped shell failed: {result.returncode} {result.stdout!r} {result.stderr!r}")
         entries = unpack_newc(saved.read_bytes())
         if len(entries) + 1 != 85:
@@ -194,7 +197,6 @@ def run_pipe(args):
 def tool_steps():
     return [
         (b"cd /tmp", None),
-        (b'if test "$(taskset 1 nproc)" = 1; then echo AFFINITY_OK; else echo AFFINITY_FAIL; fi', b"AFFINITY_OK"),
         (b"mkdir -p demo/extract", None),
         (br"printf 'alpha\nbeta\n' > demo/source", None),
         (b"cp demo/source demo/copy", None),

@@ -122,7 +122,7 @@ for literal expectations including file modes, file bytes and symlink targets.
 | Cases | Exercises |
 | --- | --- |
 | BusyBox true, false, echo | Unmodified binary startup, exit 0, exit 1, byte-exact output |
-| Six M3 cases | Static entry, frozen write/exit, EBADF, EFAULT, unknown number, deferred getcpu |
+| Six M3 cases | Static entry, frozen write/exit, EBADF, EFAULT, unknown number, getcpu |
 | Files and missing path | Directory creation, binary data, redirection, chmod, symlink traversal and negative lookup. PID 1 checks directory modes, file contents, symlink target and absent path after the writer exits. |
 | Pipeline | External `seq 1 50000` and `wc -l` transfer 288,894 bytes, then wait through EOF |
 | Descriptors | FD 3 inherited by a separate shell, file and stderr writes, close and readback |
@@ -160,10 +160,12 @@ ran and the shell exited 7. The [regression test](../test_run_busybox_reference.
 requires rejection of that reordering. Extra markers, prompts and differences
 in line endings also fail.
 
-Linux succeeds on the M3 deferred `getcpu` call. For the current Keruba policy,
-the probe returns 77 only if it receives `-ENOSYS` and observes unchanged
-output storage. The paired runner reports this separate policy rejection and
-requires all other cases to match, including the interactive session.
+The frozen ABI probe calls `getcpu` under its historical name
+`m3-deferred-call`. Both guests must succeed and exit 0. The current
+runner requires all 21 batch cases and the exact interactive transcript
+to match. Its standalone diff mode can still read the previous exit-77
+policy for historical captures. The [SMP tests](../../docs/smp.md)
+check the CPU and node values themselves.
 
 ## Integrated run
 
@@ -194,9 +196,8 @@ The corresponding paired manifest is
 Two fresh boots of frozen Keruba image
 `c3dfa61a2e306bea0c7cbc81d460de8f1c8a8ebe56662483755ac0e71148d882`
 matched 20 cases and the exact interactive transcript. The remaining
-`m3-deferred-call` is the required, separately reported policy difference:
-Linux succeeds and Keruba rejects it with the probe's exit 77. This is not
-full Linux parity for that call.
+`m3-deferred-call` recorded the former policy difference. Linux succeeded
+and the older Keruba image rejected it with the probe's exit 77.
 
 Before the full-corpus run, fifteen paired development runs under
 `~/keruba-oracle/m4-busybox/initial/paired-stress-100ms-v2-01` through `-15`
