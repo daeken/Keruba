@@ -100,6 +100,13 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   has 14 verified claims, two conditional and 18 specified without proof.
   The 31 open obligations include the connection between the running
   scheduler, the assembly boundary and the memory service.
+- Run `check-smp-03` at `a3509d6` passed the 32 integration checks and
+  seven review tests in a clean clone. A separate full proof run at
+  `5df3522` failed to build the geometry host tests after their Verus
+  check passed. Including `fdt.rs` by path selected the MMU backend as
+  the parser's submodule. With an explicit path to `fdt/platform.rs`,
+  26 geometry checks and 14 host tests passed. A new native rotation
+  test also reaches the 16-decision bound at every starting position.
 
 ## Integration evidence
 

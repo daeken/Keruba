@@ -29,4 +29,4 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "scheduler::selection::tests::", 3)
+    verify(SOURCE, PROOF, MUTATIONS, "scheduler::selection::tests::", 4)

@@ -30,6 +30,8 @@ regardless of user affinity.
   this result across 16 arbitrary decisions with connected cursors.
   A slot eligible throughout must win at least once. Other slots, masks,
   pending calls and blocked sets may change between decisions.
+  The bound needs only the decrease in distance proved for each scan.
+  The exact first-winner rule is proved separately.
 - The peer scan finds exactly whether a different live process with a
   local context, no pending service and affinity for CPU 0 exists.
   Placement prefers CPU 0 for a lone process. With a peer it takes the
@@ -44,6 +46,8 @@ failures. [Host tests](../../kernel/linux/src/selection_tests.rs) use
 the full task and context types. They compare all 65,536 ready sets at
 all 16 cursors against a rotated bit mask, check every pair of four-CPU
 masks with and without a peer, and distinguish retry from EL0 entry.
+A changing set of competitors exercises the tight bound with each of
+the 16 slots winning on the last possible turn.
 
 ## Boundary
 

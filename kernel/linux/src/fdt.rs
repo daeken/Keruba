@@ -1,5 +1,8 @@
 //! Checked subset of flattened device tree used by the single-bank boot profile.
 
+// The standalone geometry tests include this file by path. Keep the FDT
+// decoder distinct from the bare-metal MMU backend in src/platform.rs.
+#[path = "fdt/platform.rs"]
 mod platform;
 
 use platform::Platform;

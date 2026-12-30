@@ -43,6 +43,31 @@ fn every_readiness_set_and_cursor_select_the_first_in_rotation() {
 }
 
 #[test]
+fn one_continuously_eligible_slot_can_win_on_the_sixteenth_decision() {
+    with_tasks(|tasks| {
+        for target in 0..TASKS {
+            let mut cursor = (target + 1) % TASKS;
+            for turn in 1..=TASKS {
+                // All other slots can change. Keep exactly one competitor
+                // ahead of the target until the cursor reaches the target.
+                let competitor = (target + turn) % TASKS;
+                let mut blocked = [true; TASKS];
+                blocked[competitor] = false;
+                blocked[target] = false;
+                let free = 1 | (1 << (turn % MAX_CPUS));
+                tasks[target].affinity = 1 << (turn % MAX_CPUS);
+                let (next, winner) = select(tasks, &blocked, cursor, free);
+                assert_eq!(winner, Some(competitor));
+                assert_eq!(winner == Some(target), turn == TASKS);
+                cursor = next;
+            }
+            assert_eq!(cursor, (target + 1) % TASKS);
+            tasks[target].affinity = 1;
+        }
+    });
+}
+
+#[test]
 fn a_retry_may_use_the_dispatcher_but_user_entry_must_respect_affinity() {
     with_tasks(|tasks| {
         let mut blocked = [false; TASKS];
