@@ -95,7 +95,7 @@ def run(args, input_fd):
     results = {}
     with DRIVER["private_directory"](prefix="keruba-ssh-console-") as out:
         try:
-            with DRIVER["launch_guest"](args, out, results) as guest:
+            with DRIVER["launch_guest"](args, out, results, cpus=args.cpus) as guest:
                 wait_until_ready(guest, out)
                 argv = guest.command(SHELL, pty=True)
                 argv[1:1] = ["-e", "none"]
@@ -114,6 +114,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", type=Path, help="use an existing AArch64 Image instead of building Keruba")
     DRIVER["add_tool_args"](parser)
+    DRIVER["add_cpu_arg"](parser)
     parser.set_defaults(extended=False, pty=True)
     args = parser.parse_args(argv)
     for attribute in ("busybox", "dropbear", "dropbearkey"):

@@ -2,8 +2,8 @@
 
 This is the contract for [keruba-linux](../kernel/linux/src/main.rs) and its
 opt-in [network build](../kernel/linux-net/Cargo.toml). Both run one trusted
-root workload at a time on a single QEMU CPU. The same dispatcher can run
-multiple guest processes. The original M1, M2b and M3 probes retain their
+root workload at a time on one to four QEMU CPUs. Independent processes
+can run in parallel under [one dispatcher](smp.md). The original M1, M2b and M3 probes retain their
 own profiles and acceptance criteria.
 
 ## Reproduce a boot
@@ -84,7 +84,7 @@ and places the uncompressed archive using `-initrd`. See the checked-in
 [entry and vectors](../kernel/linux/src/entry.S) and the
 [linker script](../kernel/linux/linker.ld).
 
-The launcher is part of the trust boundary. It supplies a single Cortex-A72
+The launcher is part of the trust boundary. It supplies one to four Cortex-A72 CPUs
 with EL1h entry, translation and caches initially disabled, DAIF masked,
 GICv3, PL011, PL031, physical timer and PSCI through HVC. Use the pinned
 `virt-10.0` board with 512 MiB, TCG, no firmware or drives. The baseline
@@ -94,7 +94,7 @@ launcher, memory topology or peripherals.
 | Half-open physical interval | Use and exclusion |
 | --- | --- |
 | `0x40000000..0x40080000` | Loader prefix, permanently withheld |
-| `0x40080000..0x44000000` | Kernel reservation. Only the linked image is mapped, with RX text, read-only XN data, writable XN storage, a guard and an 8 MiB privileged stack |
+| `0x40080000..0x44000000` | Kernel reservation. The linked image has RX text, read-only XN data, writable XN storage and guarded stacks. CPU 0 has 8 MiB, secondaries 128 KiB each and every CPU has a 32 KiB emergency stack |
 | `0x44000000..0x48000000` | 16,384 separately leased 4 KiB user frames. No identity map |
 | `0x48000000..0x60000000` | Privileged read-only XN input reservation, including the FDT and initrd, withheld for the entire boot |
 
@@ -103,6 +103,8 @@ checks the FDT header and declared size before reading through them.
 [The parser](../kernel/linux/src/fdt.rs) requires one available memory bank,
 an empty reserve map, no reserved-memory children and chosen initrd bounds.
 Memory status must be absent, `ok` or `okay`.
+[Platform admission](../kernel/linux/src/fdt/platform.rs) checks the
+CPU nodes for contiguous physical affinities from zero and PSCI over HVC.
 The runner supplies `rdinit=/init`. The FDT is at most 2 MiB, the initrd
 at most 16 MiB. [Layout admission](../kernel/linux/src/layout.rs) checks
 the linked end and exact RAM bank, containment and page-rounded separation
@@ -154,8 +156,10 @@ checks the loop that selects the slot and frame records and accepts or
 rejects the whole request. It relies on the memory service to supply the
 current tables and a stable view of the active root and page mappings.
 Physical access and the adapter from the MMU to that view remain unproved.
-Copies take place with EL0 stopped and the ledger borrowed. No borrow
-survives a scheduling point.
+Copies take place with the affected process stopped and the ledger borrowed.
+A remote process has no local context until it restores its idle root,
+completes a local invalidation and returns the matching execution receipt.
+No borrow survives a scheduling point.
 
 A space cut blocks new translations and selects the idle root if necessary.
 For each effect the software cut precedes the invalid store. The
@@ -223,14 +227,22 @@ or general Linux thread implementation is included.
 
 One thread runs per process, with 16 task slots. Fork eagerly copies pages.
 Vfork parks the parent and transfers the exclusive context until exec or
-exit. The serialized dispatcher saves general registers, TLS, FP and SIMD,
-rotates on traps and preempts EL0 using a physical timer of about 20 ms.
+exit. Each CPU saves general registers, TLS, FP and SIMD on a trap.
+The dispatcher rotates eligible tasks and respects their affinity masks.
+The physical timer uses about 20 ms on a single CPU. With multiple CPUs
+each user entry starts a fresh quantum of about 2 ms.
 Every blocked call retains only its number and scalar arguments plus any
 timeout or mask state. The next attempt resolves the descriptors and
 checks its user buffers again. After a full pass with all live calls
 blocked, the scheduler waits for a short timer tick, polling serial and
-optional devices again about 2 ms later. There is no concurrent kernel
-execution or multicore fairness claim.
+optional devices again about 2 ms later. The services are serialized.
+The scheduler makes no multicore fairness guarantee.
+
+The raw AArch64 affinity calls use a one-word mask. Fork inherits it and
+exec preserves it. Changing a peer's mask waits for an excluded processor
+to give up that peer before returning success. `getcpu` reports the CPU
+that took the caller's trap and node zero. `sched_yield` ends the current
+turn through the regular syscall path.
 
 The personality supports child wait and reaping, process groups and
 sessions, a bounded Linux signal subset, clock and interval timers,
@@ -296,11 +308,13 @@ Each single-threaded task has a 16-byte name, including the terminator.
 copies the entire zero-padded field. Changing the name leaves argv alone.
 Fork copies the name and exec replaces it on success.
 
-A proc mount publishes read-only per-task entries in 98 dedicated metadata
+A proc mount publishes read-only entries in 99 dedicated metadata
 slots. The PID is also the generation. Reaping drops those entries, so an
 old descriptor cannot read a new task in the same slot. The view includes
-`self`, `uptime`, `comm`, `status`, the first 24 fields of `stat` and up
-to 4096 bytes of the original argv region in `cmdline`. The loader saves
+`self`, `uptime`, processor numbers in `cpuinfo`, `comm`, affinity in
+`status`, the first 24 fields of `stat` and the processor in field 39
+(zeros in fields 25–38). It shows up to 4096 bytes of the original argv
+region in `cmdline`. The loader saves
 its bounds. On each return from EL0 the dispatcher samples the bytes
 through that task's checked mappings. This observes in-place rewrites by
 `init` without following guest-supplied pointers or extending the read

@@ -26,7 +26,7 @@ spec.loader.exec_module(reference)
 
 # These applets are enabled in the pinned BusyBox 1.37.0 config. `sh` is the
 # configured ash alias. Do not silently use this list with a different binary.
-APPLETS = tuple("ash awk basename cat chmod chown clear cmp cp cut date dd diff dirname du echo env false find grep gunzip gzip head hexdump id kill ln ls mkdir mkfifo mknod mv printf ps pwd readlink realpath rm rmdir sed seq sh sleep sort stat stty sync tail tar tee test touch tr true truncate tty uname uniq uptime vi wc which whoami xargs".split())
+APPLETS = tuple("ash awk basename cat chmod chown clear cmp cp cut date dd diff dirname du echo env false find grep gunzip gzip head hexdump id kill ln ls mkdir mkfifo mknod mv nproc printf ps pwd readlink realpath rm rmdir sed seq sh sleep sort stat stty sync tail tar taskset tee test touch tr true truncate tty uname uniq uptime vi wc which whoami xargs".split())
 DEFAULT_BUSYBOX = Path.home() / "keruba-oracle/m4-busybox/build/busybox"
 
 class LauncherError(Exception):
@@ -59,6 +59,14 @@ def archive(busybox):
     if len(set(item.name for item in entries)) != len(entries) or len(entries) + 1 > 85:
         raise LauncherError("archive entries exceed the small filesystem profile")
     return reference.pack_newc(entries)
+
+
+def qemu_command(qemu, kernel, image, *, cpus=1):
+    command = reference.qemu_command(qemu, kernel, image)
+    if cpus > 1:
+        command[command.index("-smp", 1) + 1] = str(cpus)
+        command[command.index("-accel", 1) + 1] = "tcg,thread=multi"
+    return command
 
 
 def bridge(command):
@@ -201,7 +209,7 @@ def run(args):
         work = Path(name)
         image = work / "initramfs.cpio"
         image.write_bytes(data)
-        command = reference.qemu_command(qemu, kernel, image)
+        command = qemu_command(qemu, kernel, image, cpus=args.cpus)
         print("Serial shell: type 'exit' or Ctrl-D to shut down; Ctrl-C interrupts the guest command.", file=sys.stderr, flush=True)
         if not os.isatty(sys.stdin.fileno()):
             print("Input EOF sends 'exit' to the guest shell.", file=sys.stderr, flush=True)
@@ -218,6 +226,7 @@ def main():
     parser.add_argument("--busybox", type=Path, default=DEFAULT_BUSYBOX, help="pinned BusyBox binary")
     parser.add_argument("--archive-out", type=Path, help="save the generated initramfs to a new file")
     parser.add_argument("--qemu", default="qemu-system-aarch64")
+    parser.add_argument("--cpus", type=int, choices=range(1, 5), default=1, help="guest CPUs (default: 1)")
     args = parser.parse_args()
     if args.pack_only and not args.archive_out:
         parser.error("--pack-only requires --archive-out FILE")

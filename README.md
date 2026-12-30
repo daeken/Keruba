@@ -65,8 +65,27 @@ local Docker for offline key generation,
 network dependency cache. Populate that cache once with
 `cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml`.
 Both launchers build offline and expect local inputs under
-`~/keruba-oracle/`. The guest uses a single virtual CPU and trusted root
-programs. Use this private test environment only with trusted inputs.
+`~/keruba-oracle/`. The guest runs trusted root programs. Use this private
+test environment only with trusted inputs.
+
+## Run on multiple CPUs
+
+Both launchers default to one CPU. Add `--cpus 2`, `--cpus 3` or
+`--cpus 4` for [parallel process execution](docs/smp.md) under QEMU
+multithreaded TCG. Try this on the development Mac.
+
+```sh
+python3 -B scripts/linux_shell.py --cpus 4
+```
+
+Inside ash, `nproc` prints `4`. Run `taskset 8 nproc` to restrict that
+command to CPU 3 and see `1`. Use `taskset -p $$` to check that the
+shell still has mask `f`. The SSH launcher takes the same option.
+
+Each CPU can execute a different process at EL0. CPU 0 also handles
+syscalls, scheduling, memory changes and devices. Processes have private
+address spaces. Shared-address-space threads and CPU hotplug are outside
+this profile.
 
 ## Check the userspace image
 
@@ -93,7 +112,8 @@ executable tests also reopen and execute a deleted binary through
 The [recorded run](compat/results/arm64-2026-12-30.json) passed 29 checks,
 including **20 matching batch cases and an exact interactive transcript**,
 26 guest probes on each build and the SSH comparison. A separate `getcpu`
-probe records Keruba's deliberate `-ENOSYS`.
+probe recorded the earlier `-ENOSYS` policy. The current image implements
+`getcpu` and the paired runner now requires it to match Linux.
 
 Add `--stress` for 500 immediate interrupts per kernel and, with networking,
 25 consecutive logins. In a [separate clean checkout](docs/progress.md#integration-evidence),
@@ -111,7 +131,7 @@ frame index accounting and the VirtIO ring cursor. Hardware behavior,
 the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
 still has static evidence only. The x86-64 profile exercises boot and serial.
-Dynamic linking, SMP and persistent filesystems remain future work.
+Dynamic linking, shared-memory threads and persistent filesystems remain future work.
 
 ## Independent boot and architecture probes
 

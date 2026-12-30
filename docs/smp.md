@@ -1,0 +1,84 @@
+# AArch64 process scheduling on multiple CPUs
+
+This extends the external initramfs profile on QEMU `virt-10.0`. The
+historical M1, M2b, M3 and x86-64 probes keep their single-CPU contracts.
+The working limit is four Cortex-A72 CPUs with contiguous Aff0 values
+starting at zero. CPU 0 owns the distributor, UART, network devices and
+all kernel service state. Secondary CPUs execute independent user
+contexts and handle the corresponding exception return and local timer.
+The topology is fixed for the boot. There is no hotplug.
+
+## Run and measure
+
+Both `python3 -B scripts/linux_shell.py --cpus 4` and
+`python3 -B scripts/linux_ssh.py --cpus 4` use the normal BusyBox fixtures.
+Try `nproc`, `taskset -p $$`, `taskset 8 nproc` and `cat /proc/cpuinfo`.
+Each launcher defaults to the original one-CPU command. For two to four
+CPUs the launcher selects [multithreaded TCG](https://www.qemu.org/docs/master/devel/multi-thread-tcg.html).
+
+The [paired check](../scripts/linux_smp.py) requires QEMU 11.1.4, the
+pinned Linux and BusyBox binaries, Clang and Rust's linker. Use an empty
+output path. On the development Mac, run
+
+```sh
+bash scripts/linux_build.sh
+python3 -B scripts/linux_smp.py --kernel target/linux/image/Image \
+  --image ~/keruba-oracle/6.12.121/out/Image \
+  --busybox ~/keruba-oracle/m4-busybox/build/busybox \
+  --clang /opt/homebrew/opt/llvm/bin/clang --out target/smp-run
+```
+
+One archive boots on both kernels with two, three and four CPUs. Its
+[probe](../compat/smoke/smp.c) forks two processes per CPU, checks
+inherited and narrowed masks, rejects an empty mask, spins on each
+assigned CPU and migrates. All children write to the same virtual address
+and must retain distinct values. The parent checks every exit and its own
+unchanged value. The runner also checks the active CPU count and poweroff.
+
+Keruba reports the number of user entries and timer returns on each CPU,
+changes of CPU between successive entries of the same process, and
+`overlap_ns`. This last counter records the largest observed intersection
+of two distinct processes' entry-to-trap intervals on different CPUs.
+It samples the physical counter around the assembly boundary and includes
+emulator scheduling delays. It is evidence of overlapping dispatches,
+not a throughput measurement. Every CPU must see a timer interrupt in
+the probe. Ordinary shell sessions need not use every CPU.
+
+## Ownership and ordering
+
+CPU 0 serializes the checks and commits of every syscall, signal delivery,
+identifier issue, mapping change and revocation. Only it can borrow the
+kernel, scheduler, memory service or VFS. IRQs stay masked in EL1. The
+only shared software channels are one single-producer/single-consumer
+exchange per secondary and terminal error reporting. No service lock or
+reference to guest bytes passes between CPUs.
+
+Each live process has one execution context. Fork eagerly copies pages,
+and vfork transfers the context while its parent is suspended. CPU 0
+may run a context directly, or move it out of its task and reserve a
+secondary. The reservation identifies the CPU, task, principal, exact
+space generation and dispatch sequence. No other CPU can receive that
+task or space until return. Release publication of the request precedes
+the secondary's acquire and access to registers. It can enter EL0 once.
+The timer bounds CPU-bound work. Trap delivery transfers no capability
+from user registers.
+
+Each secondary has an exclusive root. Its upper mapping contains the
+kernel and omits the scratch window. Its lower entry normally selects
+the idle table. The secondary clears the lower entry, completes local
+invalidation, selects the assigned table and synchronizes before entry.
+After the trap it drains accesses, breaks the entry, invalidates and
+restores idle before releasing a completion. CPU 0 requires an acquire
+and the exact matching ticket before restoring the context. A stale,
+duplicate or missing completion cannot permit reuse. The sole dispatcher
+cannot edit an outstanding space. Consequently at withdrawal only CPU 0
+can still have that translation, and must retire it locally. New work
+cannot be issued during final drain. Shutdown requires every outstanding
+context back and every secondary parked before releasing live tasks.
+Protocol or timer failure is terminal, never an acknowledgement.
+
+These rules rely on coherent QEMU RAM, the pinned PSCI and GICv3 model,
+local translation maintenance and the assembly boundary. They exclude
+shared mutable user mappings, multiple threads in one address space,
+and concurrent execution of kernel services. Extending any of those
+requires revisiting the [ownership and retirement contracts](contracts.md).

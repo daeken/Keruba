@@ -343,14 +343,15 @@ def write_private(path, data):
         handle.write(data)
 
 
-def qemu_command(qemu, kernel, archive, serial, port):
+def qemu_command(qemu, kernel, archive, serial, port, *, cpus=1):
     network = "user,id=net0,restrict=on,ipv6=off"
     if port is not None:
         network += f",hostfwd=tcp:127.0.0.1:{port}-10.0.2.15:22"
+    tcg_thread = "single" if cpus == 1 else "multi"
     return [
         qemu, "-machine", MACHINE, "-global", "fw_cfg_mem.dma_enabled=off",
         "-global", "virtio-mmio.force-legacy=false", "-no-user-config", "-nodefaults",
-        "-cpu", "cortex-a72", "-accel", "tcg,thread=single", "-smp", "1", "-m", "512M",
+        "-cpu", "cortex-a72", "-accel", f"tcg,thread={tcg_thread}", "-smp", str(cpus), "-m", "512M",
         "-display", "none", "-monitor", "none", "-serial", f"file:{serial}" if serial else "stdio", "-no-reboot",
         "-netdev", network,
         "-device", "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
@@ -544,7 +545,7 @@ def prepare_fixture(args):
 
 
 @contextmanager
-def launch_guest(args, out, results, fixture=None):
+def launch_guest(args, out, results, fixture=None, *, cpus=1):
     """Own the boot, disposable credentials and QEMU cleanup for one guest."""
     qemu = tool(args.qemu)
     version = subprocess.check_output([qemu, "--version"], env=HOST_ENV, text=True).splitlines()[0]
@@ -568,7 +569,7 @@ def launch_guest(args, out, results, fixture=None):
         known = secret.root / f"known_hosts-{port}"
         write_private(known, f"[127.0.0.1]:{port} ".encode("ascii") + secret.host_public + b"\n")
         results["archive"] = {"bytes": secret.archive_size, "sha256": secret.archive_sha256}
-        command = qemu_command(qemu, args.kernel, str(secret.archive), out / "serial.log", port)
+        command = qemu_command(qemu, args.kernel, str(secret.archive), out / "serial.log", port, cpus=cpus)
         client_command = ssh_command(ssh, port, str(secret.identity), str(known))
         scratch = str(secret.root)
         results["qemu_argv"] = [part.replace(scratch, "<private-temp>") for part in command]
@@ -593,10 +594,10 @@ def launch_guest(args, out, results, fixture=None):
                     known.unlink()
 
 
-def execute(args, out, results, fixture=None):
+def execute(args, out, results, fixture=None, *, cpus=1):
     limit = EXTENDED_TIMEOUT if args.extended or args.pty else TIMEOUT
     results["deadline_seconds"] = limit
-    with launch_guest(args, out, results, fixture) as guest:
+    with launch_guest(args, out, results, fixture, cpus=cpus) as guest:
         deadline = time.monotonic() + limit
         cases = [(COMMAND, guest.identity)]
         if args.extended:
@@ -622,11 +623,16 @@ def add_tool_args(parser):
     parser.add_argument("--docker-context", default="desktop-linux")
 
 
+def add_cpu_arg(parser):
+    parser.add_argument("--cpus", type=int, choices=range(1, 5), default=1, help="guest CPUs (default: 1)")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", type=Path, required=True, help="Linux Image or raw Keruba boot artifact")
     parser.add_argument("--out", type=Path, required=True, help="fresh evidence directory")
     add_tool_args(parser)
+    add_cpu_arg(parser)
     parser.add_argument("--extended", action="store_true", help="verify rejected auth and an independent bulk echo, then request guest poweroff")
     parser.add_argument("--pty", action="store_true", help="drive a separate interactive session using a real allocated guest PTY")
     parser.set_defaults(applets=())
@@ -654,7 +660,7 @@ def main(argv=None):
         with protected_session():
             results["kernel"] = {"path": str(args.kernel), "sha256": sha(args.kernel)}
             results["binaries"] = checked_artifacts(args)
-            execute(args, out, results)
+            execute(args, out, results, cpus=args.cpus)
         results["result"] = "pass"
         print(f"SSH public-key session matched stdout, stderr and exit {EXIT}.")
         if args.extended:
