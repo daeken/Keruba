@@ -1,0 +1,104 @@
+//! The exact range and cursor operations linked into the VirtIO block driver.
+#![no_std]
+#![allow(dead_code)]
+
+#[macro_use]
+#[path = "../../kernel/linux/src/virtio_block_range.rs"]
+mod production;
+
+mod checked {
+    use vstd::prelude::*;
+
+    macro_rules! checked_item {
+        ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+            [$($contracts:tt)*] $body:block) => {
+            verus! {
+                fn $name($($args)*) -> ($result: $ret)
+                    $($contracts)*
+                    $body
+            }
+        };
+        ($($item:tt)*) => { verus! { $($item)* } };
+    }
+    block_range_source!(checked_item);
+
+    verus! {
+    spec fn legal_data_len(len: usize) -> bool {
+        512 <= len <= 4096 && len as int % 512 == 0
+    }
+
+    spec fn sector_end(sector: u64, len: usize) -> int {
+        sector as int + len as int / 512
+    }
+
+    spec fn fits(capacity: u64, sector: u64, len: usize) -> bool {
+        len as int % 512 == 0 && sector_end(sector, len) <= capacity as int
+    }
+
+    spec fn range_result(capacity: u64, sector: u64, len: usize,
+                         result: Result<TransferRange, i32>) -> bool {
+        match result {
+            Ok(range) => {
+                &&& fits(capacity, sector, len)
+                &&& range.next == sector
+                &&& range.end as int == sector_end(sector, len)
+            },
+            Err(code) => code == 22 && !fits(capacity, sector, len),
+        }
+    }
+
+    spec fn chunk_result(range: TransferRange, len: usize,
+                         result: Result<(u64, TransferRange), i32>) -> bool {
+        let fits_chunk = legal_data_len(len) && fits(range.end, range.next, len);
+        match result {
+            Ok((first, rest)) => {
+                &&& fits_chunk
+                &&& first == range.next
+                &&& rest.next as int == sector_end(range.next, len)
+                &&& first < rest.next <= range.end
+                &&& rest.end == range.end
+            },
+            Err(code) => code == 22 && !fits_chunk,
+        }
+    }
+
+    spec fn math_capacity(low: u32, high: u32) -> int {
+        low as int + high as int * 4294967296
+    }
+
+    spec fn capacity_result(low: u32, high: u32, sector_size: usize, result: Option<u64>) -> bool {
+        let expected = math_capacity(low, high);
+        match result {
+            Some(sectors) => 0 < expected && sectors as int == expected && sector_size == 512,
+            None => expected == 0 || sector_size != 512,
+        }
+    }
+
+    // `chunks(4096)` and `chunks_mut(4096)` choose this same maximal prefix.
+    // From a remaining aligned byte count, the next step always fits the
+    // previously checked range and maintains its correspondence to bytes left.
+    fn accepts_next_slice_chunk(range: TransferRange, remaining: usize)
+        -> (result: Result<(u64, TransferRange), i32>)
+        requires
+            0 < remaining,
+            remaining as int % 512 == 0,
+            range.next as int + remaining as int / 512 == range.end as int,
+        ensures
+            match result {
+                Ok((sector, rest)) => {
+                    let len = if remaining <= 4096 { remaining as int } else { 4096 };
+                    &&& sector == range.next
+                    &&& legal_data_len(len as usize)
+                    &&& range.next < rest.next <= range.end
+                    &&& rest.next as int + (remaining as int - len) / 512 == range.end as int
+                    &&& (remaining as int - len) % 512 == 0
+                    &&& rest.end == range.end
+                },
+                Err(_) => false,
+            },
+    {
+        let len = if remaining <= MAX_TRANSFER { remaining } else { MAX_TRANSFER };
+        take_chunk(range, len)
+    }
+    }
+}

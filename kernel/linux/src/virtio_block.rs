@@ -11,14 +11,17 @@ use super::{CONFIG, Device, ENODEV, IRQ_CONFIG, Reg, barrier, deadline, discover
 use super::{Descriptor, EIO, EOPNOTSUPP, Page, Rings, SplitQueue};
 use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 
+#[path = "virtio_block_range.rs"]
+mod range;
+use range::{
+    EINVAL, MAX_TRANSFER, SECTOR_SIZE, check_range, checked_capacity, take_chunk, valid_data_len,
+};
+
 const QUEUE: u32 = 0;
-const SECTOR_SIZE: usize = 512;
-const MAX_TRANSFER: usize = 4096;
 const HEADER_SIZE: usize = 16;
 const STATUS_UNSET: u8 = 0xff;
 #[cfg(not(test))]
 const EBUSY: i32 = 16;
-const EINVAL: i32 = 22;
 #[cfg(not(test))]
 const EROFS: i32 = 30;
 
@@ -126,9 +129,7 @@ impl BlockQueue {
     fn post(&mut self, operation: Operation, sector: u64, len: usize) -> Result<(), i32> {
         match operation {
             Operation::Flush if sector == 0 && len == 0 => (),
-            Operation::Read | Operation::Write
-                if (SECTOR_SIZE..=MAX_TRANSFER).contains(&len)
-                    && len.is_multiple_of(SECTOR_SIZE) => {}
+            Operation::Read | Operation::Write if valid_data_len(len) => (),
             _ => return Err(EINVAL),
         }
         let (head, index) = self.ring.reserve(1)?;
@@ -188,17 +189,6 @@ impl BlockQueue {
     }
 }
 
-fn check_range(capacity: u64, sector: u64, len: usize) -> Result<(), i32> {
-    if !len.is_multiple_of(SECTOR_SIZE)
-        || sector
-            .checked_add((len / SECTOR_SIZE) as u64)
-            .is_none_or(|end| end > capacity)
-    {
-        return Err(EINVAL);
-    }
-    Ok(())
-}
-
 #[cfg(not(test))]
 enum Transfer<'a> {
     Read(&'a mut [u8]),
@@ -226,13 +216,12 @@ impl Block {
     }
 
     pub(crate) fn read(&mut self, sector: u64, dst: &mut [u8]) -> Result<(), i32> {
-        check_range(self.capacity, sector, dst.len())?;
+        let mut range = check_range(self.capacity, sector, dst.len())?;
         self.check_ready()?;
-        let mut sector = sector;
         for chunk in dst.chunks_mut(MAX_TRANSFER) {
-            let len = chunk.len();
+            let (sector, rest) = take_chunk(range, chunk.len())?;
             self.request(sector, Transfer::Read(chunk))?;
-            sector += (len / SECTOR_SIZE) as u64;
+            range = rest;
         }
         Ok(())
     }
@@ -241,12 +230,12 @@ impl Block {
         if self.is_read_only() {
             return Err(EROFS);
         }
-        check_range(self.capacity, sector, src.len())?;
+        let mut range = check_range(self.capacity, sector, src.len())?;
         self.check_ready()?;
-        let mut sector = sector;
         for chunk in src.chunks(MAX_TRANSFER) {
+            let (sector, rest) = take_chunk(range, chunk.len())?;
             self.request(sector, Transfer::Write(chunk))?;
-            sector += (chunk.len() / SECTOR_SIZE) as u64;
+            range = rest;
         }
         Ok(())
     }
@@ -355,10 +344,7 @@ fn geometry(device: &Device, features: u32) -> Result<(u64, u32), i32> {
         };
         barrier();
         if device.read(Reg::ConfigGeneration) == generation {
-            let capacity = u64::from(lo) | (u64::from(hi) << 32);
-            if capacity == 0 || sector_size != SECTOR_SIZE {
-                return Err(EOPNOTSUPP);
-            }
+            let capacity = checked_capacity(lo, hi, sector_size).ok_or(EOPNOTSUPP)?;
             if device.read(Reg::InterruptStatus) & IRQ_CONFIG != 0 {
                 return Err(EIO);
             }
@@ -595,11 +581,42 @@ mod tests {
 
     #[test]
     fn capacity_validation_covers_the_entire_transfer() {
-        assert_eq!(check_range(32, 16, 8192), Ok(()));
-        assert_eq!(check_range(32, 17, 8192), Err(EINVAL));
-        assert_eq!(check_range(32, 32, 0), Ok(()));
-        assert_eq!(check_range(32, 33, 0), Err(EINVAL));
-        assert_eq!(check_range(32, 0, 513), Err(EINVAL));
-        assert_eq!(check_range(u64::MAX, u64::MAX, 512), Err(EINVAL));
+        let check = |capacity, sector, len| check_range(capacity, sector, len).map(|_| ());
+        assert_eq!(check(32, 16, 8192), Ok(()));
+        assert_eq!(check(32, 17, 8192), Err(EINVAL));
+        assert_eq!(check(32, 32, 0), Ok(()));
+        assert_eq!(check(32, 33, 0), Err(EINVAL));
+        assert_eq!(check(32, 0, 513), Err(EINVAL));
+        assert_eq!(check(u64::MAX, u64::MAX, 512), Err(EINVAL));
+    }
+
+    #[test]
+    fn validated_chunks_advance_to_the_exact_capacity_without_wrapping() {
+        let capacity = u64::MAX;
+        let first = capacity - 10;
+        let range = check_range(capacity, first, MAX_TRANSFER + 2 * SECTOR_SIZE).unwrap();
+        assert_eq!(take_chunk(range, 0).map(|_| ()), Err(EINVAL));
+        assert_eq!(
+            take_chunk(range, MAX_TRANSFER + SECTOR_SIZE).map(|_| ()),
+            Err(EINVAL)
+        );
+        let (sector, range) = take_chunk(range, MAX_TRANSFER).unwrap();
+        assert_eq!(sector, first);
+        assert_eq!(take_chunk(range, 3 * SECTOR_SIZE).map(|_| ()), Err(EINVAL));
+        let (sector, range) = take_chunk(range, 2 * SECTOR_SIZE).unwrap();
+        assert_eq!(sector, capacity - 2);
+        assert_eq!(take_chunk(range, SECTOR_SIZE).map(|_| ()), Err(EINVAL));
+    }
+
+    #[test]
+    fn configuration_reconstructs_both_capacity_words_and_requires_512_byte_sectors() {
+        assert_eq!(
+            checked_capacity(0x89ab_cdef, 0x0123_4567, 512),
+            Some(0x0123_4567_89ab_cdef)
+        );
+        assert_eq!(checked_capacity(u32::MAX, u32::MAX, 512), Some(u64::MAX));
+        assert_eq!(checked_capacity(0, 1, 512), Some(1 << 32));
+        assert_eq!(checked_capacity(0, 0, 512), None);
+        assert_eq!(checked_capacity(1, 0, 4096), None);
     }
 }

@@ -35,12 +35,16 @@ and [open work](#boundaries-and-next-work).
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **15 verified claims,
+The [inventory](../verification/inventory.json) has **16 verified claims,
 two conditional claims and 18 specified without proof**. Of 32 open
 obligations, nine concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [block transfer proof](../verification/block-range/README.md) checks
+  device capacity, sector bounds and transfer cursor arithmetic. It passed
+  nine checks and rejected eleven altered implementations. Actual DMA and
+  storage durability still rely on the device contract.
 - The full pinned verifier passed at `cb8bd32`. This includes ten linked
   suites, byte-range arithmetic, 33 compiler tests and the standalone
   authority and planner suites. Verus checked 217 authority and 60 planner

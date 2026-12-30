@@ -32,7 +32,7 @@ put that directory on `PATH` or set `VERUS` to its `verus` executable:
 VERUS=/absolute/path/to/verus python3 verification/verify.py
 ```
 
-For kernel development, add `--linked` to run only the eleven suites for
+For kernel development, add `--linked` to run only the twelve suites for
 code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
@@ -60,6 +60,7 @@ the same Rust bodies as the corresponding images.
 | [User ranges](../verification/range/README.md) | Overflow-safe admission and exact page coverage of the 1 GiB user address range, including empty and unaligned requests |
 | [User copies](../verification/space/README.md#user-copies) | Exact acceptance and rejection by the permission loop, conditional on stable active-root and page observations from the memory service |
 | [VirtIO cursor](../verification/virtqueue/README.md) | Outstanding ring capacity, distinct heads, 16-bit index wrap, FIFO completion identity and counter exhaustion |
+| [VirtIO block ranges](../verification/block-range/README.md) | Sector capacity, whole transfer admission, exact chunk progress and preservation of the exclusive sector end |
 | [ext4 directory records](../verification/ext4-record/README.md) | Exact record acceptance and forward progress, aligned placement and legal final padding for both 4 KiB directory layouts |
 | [SMP reservations](../verification/handoff/README.md) | Exclusive CPU, task, principal and space slot, exact free CPU mask, context recovery, stale receipt rejection and the exact conditions for a collection pass to clear all reservations |
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission, correct initialization and exact values at publication and claim, conditional on the raw atomic and cell adapters |
