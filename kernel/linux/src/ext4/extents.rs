@@ -3,13 +3,14 @@ use super::{
     get32, put16, put32,
 };
 
+mod length;
+
 const MAGIC: u16 = 0xf30a;
 const HEADER: usize = 12;
 const ENTRY: usize = 12;
 const ROOT_SLOTS: usize = 4;
 const LEAF_SLOTS: usize = (BLOCK_SIZE - HEADER) / ENTRY;
 const MAX_EXTENTS: usize = ROOT_SLOTS * LEAF_SLOTS;
-const MAX_INITIALIZED: u16 = 32768;
 pub(super) const MAX_FILE_SIZE: u64 = (u32::MAX as u64 + 1) * BLOCK_SIZE as u64;
 
 pub(super) fn block_count(size: u64) -> u64 {
@@ -38,8 +39,7 @@ impl Extent {
 
     fn encode(self, out: &mut [u8], offset: usize) {
         put32(out, offset, self.logical);
-        let encoded = self.len + if self.unwritten { MAX_INITIALIZED } else { 0 };
-        put16(out, offset + 4, encoded);
+        put16(out, offset + 4, length::encode(self.len, self.unwritten));
         put32(out, offset + 8, self.physical);
     }
 }
@@ -111,15 +111,9 @@ impl Map {
         for index in 0..count {
             let offset = HEADER + index * ENTRY;
             let logical = get32(buf, offset);
-            let encoded_len = get16(buf, offset + 4);
-            let unwritten = encoded_len > MAX_INITIALIZED;
-            let len = if unwritten {
-                encoded_len - MAX_INITIALIZED
-            } else {
-                encoded_len
-            };
+            let (len, unwritten) = length::decode(get16(buf, offset + 4)).ok_or(EIO)?;
             let physical = get32(buf, offset + 8);
-            if get16(buf, offset + 6) != 0 || len == 0 {
+            if get16(buf, offset + 6) != 0 {
                 return Err(EIO);
             }
             let span = Extent {
@@ -259,9 +253,7 @@ impl Map {
         physical: u32,
         unwritten: bool,
     ) -> Result<(), i32> {
-        // An ee_len of exactly 32768 encodes a *written* 32768-block run.
-        // Unwritten extents therefore split one block earlier.
-        let max = MAX_INITIALIZED - u16::from(unwritten);
+        let max = length::maximum(unwritten);
         if let Some(last) = self.spans[..self.count].last_mut()
             && last.unwritten == unwritten
             && last.end() == u64::from(logical)

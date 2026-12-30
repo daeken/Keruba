@@ -265,7 +265,7 @@ and selection of each continuously eligible slot within 16 decisions.
 Run `python3 -B verification/verify.py --status` to see the recorded
 claims and remaining obligations. This only needs Python. With the
 [pinned verifier](docs/verification.md), run
-`python3 -B verification/verify.py --linked` for the seventeen kernel suites.
+`python3 -B verification/verify.py --linked` for the eighteen kernel suites.
 The [block proof](verification/block-range/README.md) covers disk capacity,
 sector ranges and the progress of each transfer chunk.
 The ext4 proofs cover [directory record bounds and placement](verification/ext4-record/README.md)
@@ -274,6 +274,8 @@ inode lookup and disjoint bitmap slices. The [free-block search](verification/ex
 checks which bit the allocator selects and changes and when it reports
 exhaustion. The [journal proof](verification/journal-plan/README.md)
 checks the transaction footprint and the exact position of each record.
+The [extent proof](verification/ext4-length/README.md) distinguishes
+initialized runs of 32,768 blocks from shorter unwritten reservations.
 The [range proof](verification/ext4-window/README.md) checks which bytes
 to copy on a page and which bytes to keep before EOF. The [cache
 proof](verification/ext4-packing/README.md) checks the positions of live

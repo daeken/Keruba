@@ -149,6 +149,10 @@ obligations, nine concern the Linux personality and platform. User copies need s
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [extent-length proof](../verification/ext4-length/README.md)
+  passed seven Verus checks and rejected six changed implementations.
+  A separate native test covers all 65,536 raw length values, including
+  the boundary between initialized and unwritten extents.
 - The [range-edit proof](../verification/ext4-window/README.md) passed
   seven Verus checks and rejected eight altered implementations. It
   links admitted write ranges to the source and destination slices
