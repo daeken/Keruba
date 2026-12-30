@@ -88,3 +88,45 @@ python3 -B compat/ext4/test_root.py --linux-only --modern --inodes 4096 --out ta
 python3 -B compat/ext4/test_interop.py --linux-only --modern --out target/integration/modern-interop-test
 python3 -B compat/ext4/test_mount.py --guest linux --modern --out target/integration/modern-mount-test
 ```
+
+`--journal` selects the modern profile **with** the internal ext4 journal
+(`-O has_journal`); it implies the modern inode choices, so `--inodes 4096`
+does not require a separate `--modern`. The API accepts
+`create(path, journal=True, inodes=4096)`. The 16 MiB profile has compat
+`0x3c`, incompat `0x2c2`, ro-compat `0x46b`, and a 1024-block journal in
+inode 8. The deterministic 256-inode boot fixture hashes to
+`56a10a7e7ba7d3cfd423be87960d3d6dcb9a907cbfe0e5e4496cc91ae7afa598`;
+the 4096-inode version hashes to
+`62d48ec55d5de2ddee52297ba5f547bc29847b5db1077e447a4f6c25eabd82c1`.
+Journal blocks are extent-mapped and need not be physically contiguous.
+
+`check` rejects the ext4 `needs_recovery` incompatibility bit even when the
+filesystem state says clean and `e2fsck -fn` exits zero. The direct-root test
+remounts Linux's writable root read-only before poweroff; the initramfs tests
+unmount their test filesystem. Those clean runs are distinct from the replay
+specimen below, which intentionally preserves an unclean journal image.
+
+```sh
+python3 -B compat/ext4/fixture.py create --journal --boot --inodes 4096 target/integration/journal-root.img
+python3 -B compat/ext4/test_root.py --linux-only --journal --inodes 4096 --cpus 4 --out target/integration/journal-root-test
+python3 -B compat/ext4/test_interop.py --linux-only --journal --inodes 4096 --cpus 4 --out target/integration/journal-interop-test
+python3 -B compat/ext4/test_mount.py --guest linux --journal --inodes 4096 --cpus 4 --out target/integration/journal-mount-test
+python3 -B compat/ext4/journal_specimen.py --inodes 4096 --cpus 4 --out target/integration/journal-replay-test
+python3 -B scripts/linux_disk.py --create --journal --inodes 4096 --root --linux-image ~/keruba-oracle/6.12.121/out/Image target/integration/journal-shell.img
+```
+
+The optional specimen script creates a clean journal fixture, then boots Linux,
+performs synced writes and forces poweroff without a read-only remount. It
+requires the resulting image to have the recovery bit and a logged descriptor
+and commit, preserves that `forced.img`, and verifies Linux recovery on a
+separate `recovered.img` followed by read-only remount and strict checking.
+The initial fixture is byte-reproducible. The Linux-written recovery image is
+**not** guaranteed byte-reproducible: commit timestamps and scheduling can
+change journal bytes and transaction placement. The script records hashes and
+logs and fails rather than claiming a replay specimen if it does not observe a
+committed transaction.
+
+When exiting an interactive writable Linux root shell launched by
+`scripts/linux_disk.py`, run `sync` and then
+`mount -n -t ext4 -o remount,ro /dev/vda /` before `exit`; forced BusyBox
+poweroff by itself does not cleanly unmount the root filesystem.

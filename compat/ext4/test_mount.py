@@ -101,7 +101,7 @@ def run(args):
         path.write_bytes(ref.pack_newc(entries))
     original = out / 'original.img'
     print('creating fresh fixture', flush=True)
-    initial = fixture.create(original, modern=args.modern, inodes=args.inodes)
+    initial = fixture.create(original, modern=args.modern, journal=args.journal, inodes=args.inodes)
     (out / 'initial.sha256').write_text(initial + '\n')
     failures = []
     guests = (('linux', linux), ('keruba', keruba))
@@ -155,6 +155,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--modern', action='store_true', help='use modern ext4 feature defaults')
+    parser.add_argument('--journal', action='store_true', help='use modern features with an internal journal')
     parser.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--kernel', type=Path, default=KERNEL)
@@ -164,8 +165,8 @@ def main():
     parser.add_argument('--cpus', type=int, nargs='+', choices=(1, 4), default=(1, 4))
     parser.add_argument('--timeout', type=int, default=45)
     args = parser.parse_args()
-    if args.inodes == 4096 and not args.modern:
-        parser.error('--inodes 4096 requires --modern')
+    if args.inodes == 4096 and not (args.modern or args.journal):
+        parser.error('--inodes 4096 requires --modern or --journal')
     if args.timeout <= 0:
         parser.error('--timeout must be positive')
     try:

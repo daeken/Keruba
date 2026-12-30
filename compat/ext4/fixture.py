@@ -15,6 +15,7 @@ BUSYBOX_SHA256 = '825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bb
 HELLO = b'KERUBA-EXT4-RW\n'
 FEATURES = 'none,extent,filetype,sparse_super,large_file,extra_isize,dir_nlink'
 MODERN_FEATURES = '^has_journal'
+JOURNAL_FEATURES = 'has_journal'
 ROOT = Path(__file__).resolve().parents[2]
 BOOT_APPLETS = tuple('ash awk basename cat chmod chown clear cmp cp cut date dd diff dirname du echo env false find grep gunzip gzip head hexdump id kill ln ls mkdir mkfifo mknod mv nproc printf ps pwd readlink realpath rm rmdir sed seq sh sleep sort stat stty sync tail tar taskset tee test touch tr true truncate tty uname uniq uptime vi wc which whoami xargs mount umount df'.split())
 UUID = '11111111-2222-4333-8444-555555555555'
@@ -95,12 +96,12 @@ def _tar_input(empty, busybox, boot=False):
     return data.getvalue()
 
 
-def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=False, modern=False):
+def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=False, modern=False, journal=False):
     """Create a new image exclusively; return its SHA-256. Never overwrite a file."""
     if not isinstance(size_mib, int) or not 8 <= size_mib <= 128:
         raise ValueError('size_mib must be an integer from 8 through 128')
-    if inodes not in ((256, 512, 4096) if modern else (256, 512)):
-        raise ValueError('inodes must be 256 or 512 (4096 also supported with modern=True)')
+    if inodes not in ((256, 512, 4096) if modern or journal else (256, 512)):
+        raise ValueError('inodes must be 256 or 512 (4096 also supported with modern=True or journal=True)')
     if empty and boot:
         raise ValueError('empty and boot are mutually exclusive')
     payload = _tar_input(empty, busybox, boot)
@@ -108,7 +109,7 @@ def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=F
     # Build elsewhere first, then exclusively create the requested output.
     with tempfile.NamedTemporaryFile() as generated:
         proc = subprocess.run(_docker(_CREATE, size_mib * 1024 * 1024, inodes,
-                                      UUID, MODERN_FEATURES if modern else FEATURES,
+                                      UUID, JOURNAL_FEATURES if journal else MODERN_FEATURES if modern else FEATURES,
                                       'empty' if empty else 'populated'),
                               input=payload, stdout=generated, stderr=subprocess.PIPE)
         if proc.returncode:
@@ -129,10 +130,14 @@ def check(image):
     with Path(image).open('rb') as source:
         source.seek(1024 + 0x3a)
         state = source.read(2)
+        source.seek(1024 + 0x60)
+        incompat = int.from_bytes(source.read(4), 'little')
         source.seek(0)
         proc = subprocess.run(_docker(_CHECK), stdin=source, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT)
     output = proc.stdout.decode(errors='replace')
+    if incompat & 0x4:
+        raise RuntimeError(f'ext4 journal recovery required (incompat={incompat:#x}):\n{output}')
     if proc.returncode:
         raise RuntimeError(f'e2fsck failed (exit {proc.returncode}):\n{output}')
     # e2fsck -fn can exit zero while reporting stale counters after a
@@ -154,6 +159,7 @@ def main():
     gen.add_argument('--size-mib', type=int, default=16)
     gen.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     gen.add_argument('--modern', action='store_true')
+    gen.add_argument('--journal', action='store_true', help='use modern features with an internal journal')
     choice = gen.add_mutually_exclusive_group()
     choice.add_argument('--empty', action='store_true')
     choice.add_argument('--boot', action='store_true')
@@ -162,9 +168,9 @@ def main():
     verify.add_argument('image', type=Path)
     args = parser.parse_args()
     if args.command == 'create':
-        if args.inodes == 4096 and not args.modern:
-            parser.error('--inodes 4096 requires --modern')
-        print(create(args.output, args.size_mib, args.inodes, args.empty, args.busybox, args.boot, modern=args.modern))
+        if args.inodes == 4096 and not (args.modern or args.journal):
+            parser.error('--inodes 4096 requires --modern or --journal')
+        print(create(args.output, args.size_mib, args.inodes, args.empty, args.busybox, args.boot, modern=args.modern, journal=args.journal))
     else:
         print(check(args.image), end='')
 

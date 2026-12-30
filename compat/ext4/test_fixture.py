@@ -6,6 +6,8 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+from types import SimpleNamespace
 
 import fixture
 
@@ -117,6 +119,44 @@ done'''
             self.assertEqual(struct.unpack_from('<I', sb, 0x248)[0], 261)
             with self.assertRaises(ValueError):
                 fixture.create(Path(directory) / 'invalid.img', inodes=4096, empty=True)
+
+    def test_journal_profile_and_recovery_flag(self):
+        scratch = fixture.ROOT / 'target/integration'
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='ext4-journal-test-', dir=scratch) as directory:
+            a, b, large = (Path(directory) / name for name in ('a.img', 'b.img', 'large.img'))
+            expected = '56a10a7e7ba7d3cfd423be87960d3d6dcb9a907cbfe0e5e4496cc91ae7afa598'
+            self.assertEqual(fixture.create(a, boot=True, journal=True), expected)
+            self.assertEqual(fixture.create(b, boot=True, journal=True), expected)
+            self.assertEqual(a.read_bytes(), b.read_bytes())
+            self.assertIn('Pass 5', fixture.check(a))
+            sb = a.read_bytes()[1024:2048]
+            self.assertEqual(struct.unpack_from('<III', sb, 92), (0x3c, 0x2c2, 0x46b))
+            self.assertEqual(struct.unpack_from('<I', sb, 0xe0)[0], 8)
+            self.assertEqual(struct.unpack_from('<I', sb, 0x248)[0], 1045)
+            journal_superblock = a.read_bytes()[9 * 4096:10 * 4096]
+            self.assertEqual(struct.unpack_from('>12I', journal_superblock),
+                             (0xc03b3998, 4, 0, 4096, 1024, 1, 1, 0, 0, 0, 0, 0))
+            self.assertEqual(fixture.create(large, boot=True, inodes=4096, journal=True),
+                             '62d48ec55d5de2ddee52297ba5f547bc29847b5db1077e447a4f6c25eabd82c1')
+            self.assertIn('Pass 5', fixture.check(large))
+            sb = large.read_bytes()[1024:2048]
+            self.assertEqual(struct.unpack_from('<I', sb)[0], 4096)
+            self.assertEqual(struct.unpack_from('<I', sb, 0x248)[0], 1285)
+            # Test that the incompat bit is decisive even when state is clean
+            # and the checker process claims success with no extra diagnostics.
+            with b.open('r+b') as source:
+                source.seek(1024 + 0x60)
+                bits = struct.unpack('<I', source.read(4))[0]
+                source.seek(1024 + 0x60)
+                source.write(struct.pack('<I', bits | 4))
+            before = hashlib.sha256(b.read_bytes()).digest()
+            output = ('e2fsck test\n' + ''.join(f'Pass {i}: ok\n' for i in range(1, 6))
+                      + '/tmp/image: ok blocks\n').encode()
+            with mock.patch.object(fixture.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=output)):
+                with self.assertRaisesRegex(RuntimeError, 'journal recovery required'):
+                    fixture.check(b)
+            self.assertEqual(hashlib.sha256(b.read_bytes()).digest(), before)
 
     def test_validation(self):
         for size in (7, 129):

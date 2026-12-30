@@ -153,7 +153,7 @@ def run(args):
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
     disk = out / 'root.img'
     print('creating bootable fixture', flush=True)
-    (out / 'initial.sha256').write_text(fixture.create(disk, boot=True, modern=args.modern, inodes=args.inodes) + '\n')
+    (out / 'initial.sha256').write_text(fixture.create(disk, boot=True, modern=args.modern, journal=args.journal, inodes=args.inodes) + '\n')
     for index, kernel in enumerate((other, linux, other, other)):
         readonly = index == 3
         before = digest(disk)
@@ -186,6 +186,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--modern', action='store_true', help='use modern ext4 feature defaults')
+    parser.add_argument('--journal', action='store_true', help='use modern features with an internal journal')
     parser.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     parser.add_argument('--out', type=Path, required=True, help='new local directory')
     parser.add_argument('--linux-image', type=Path, default=LINUX)
@@ -195,8 +196,8 @@ def main():
     parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     parser.add_argument('--timeout', type=int, default=120, help='seconds per boot')
     args = parser.parse_args()
-    if args.inodes == 4096 and not args.modern:
-        parser.error('--inodes 4096 requires --modern')
+    if args.inodes == 4096 and not (args.modern or args.journal):
+        parser.error('--inodes 4096 requires --modern or --journal')
     if args.linux_only == bool(args.kernel):
         parser.error('choose exactly one of --linux-only or --kernel')
     if args.timeout <= 0:
