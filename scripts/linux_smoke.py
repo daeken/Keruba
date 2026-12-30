@@ -48,29 +48,48 @@ class SmokeError(Exception):
     pass
 
 
-def check_success(raw: bytes, status: int, entry: int, output: bytes, exit_code: int):
+def execution(output, exit_code, cpus):
+    """Kernel diagnostics must surround the exact program output and wait status."""
+    program = re.escape(output + f"Keruba init wait status {exit_code << 8}\n".encode())
+    if cpus == 1:
+        return program
+    return (f"Keruba SMP online={cpus}\n".encode() + program
+            + rb"(?P<shutdown>(?:Keruba SMP [^\n]+\n){%d})" % (cpus + 2))
+
+
+def check_workers(match, cpus):
+    if cpus > 1:
+        try:
+            reference.check_keruba_shutdown(match["shutdown"][:-1].split(b"\n"), cpus)
+        except reference.ObservationError as error:
+            raise SmokeError(str(error)) from error
+
+
+def check_success(raw: bytes, status: int, entry: int, output: bytes, exit_code: int, *, cpus=1):
     if status != 0:
         raise SmokeError(f"QEMU status {status}")
     prefix = BOOT + (rb"Keruba EL0 /init entry=0x" + f"{entry:x}".encode() +
                      rb" sp=0x[0-9a-f]+\n")
-    tail = output + f"Keruba init wait status {exit_code << 8}\n".encode() + POST
-    if re.fullmatch(prefix + re.escape(tail), raw) is None:
+    match = re.fullmatch(prefix + execution(output, exit_code, cpus) + POST, raw)
+    if match is None:
         raise SmokeError(f"serial mismatch: expected exact payload and status, got {raw!r}")
+    check_workers(match, cpus)
 
 
-def check_memory(raw: bytes, status: int, entry=0x400078, output=b"KERUBA M3\0\r\n", exit_code=42, retired=130):
+def check_memory(raw: bytes, status: int, entry=0x400078, output=b"KERUBA M3\0\r\n",
+                 exit_code=42, retired=130, *, cpus=1):
     """Require exact frame accounting, output and status, then scrubbed reuse."""
-    program = re.escape(output + f"Keruba init wait status {exit_code << 8}\n".encode())
     match = re.fullmatch(
-        BOOT + rb"Keruba MMU A=(\d+) B=(\d+) reissued=(\d+) stale=denied zero=4096\n"
+        BOOT + rb"Keruba MMU A=(?P<a>\d+) B=(?P<b>\d+) reissued=(?P<reused>\d+) stale=denied zero=4096\n"
         + f"Keruba EL0 /init entry=0x{entry:x} ".encode() + rb"sp=0x[0-9a-f]+\n"
-        + program + f"Keruba MMU drained={retired} ".encode()
-        + rb"frame=(\d+) old=(\d+) new=(\d+) zero=4096\n" + POST,
+        + execution(output, exit_code, cpus) + f"Keruba MMU drained={retired} ".encode()
+        + rb"frame=(?P<frame>\d+) old=(?P<old>\d+) new=(?P<new>\d+) zero=4096\n" + POST,
         raw,
     )
     if not match or status != 0:
         raise SmokeError(f"missing memory audit evidence or wrong status {status}: {raw!r}")
-    first, second, reused, frame, old, new = map(int, match.groups())
+    check_workers(match, cpus)
+    first, second, reused, frame, old, new = map(int, match.group("a", "b", "reused", "frame", "old", "new"))
     if first == second or first != reused or max(first, second, frame) >= 16384 or not 0 < old < new:
         raise SmokeError("wrong frame discriminator or lease order")
 
@@ -99,6 +118,17 @@ def selftest():
     audited = raw.replace(b"Keruba EL0", b"Keruba MMU A=0 B=1 reissued=0 stale=denied zero=4096\nKeruba EL0")
     audited = audited.replace(POST, b"Keruba MMU drained=130 frame=129 old=267 new=271 zero=4096\n" + POST)
     check_memory(audited, 0)
+    smp = audited.replace(b"KERUBA M3", b"Keruba SMP online=2\nKERUBA M3").replace(
+        b"Keruba MMU drained", b"Keruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=3 timer=1\n"
+        b"Keruba SMP cpu=1 runs=0 timer=0\nKeruba SMP parked=1 migrations=0 overlap_ns=0\nKeruba MMU drained")
+    check_memory(smp, 0, cpus=2)
+    for old, new in ((b"online=2", b"online=1"), (b"cpu=1", b"cpu=0"), (b"timer=0", b"timer=1"),
+                     (b"at_stop=0", b"at_stop=1"), (b"parked=1", b"parked=0"), (b"M3\0", b"M4\0")):
+        try:
+            check_memory(smp.replace(old, new), 0, cpus=2)
+        except SmokeError:
+            continue
+        raise SmokeError(f"SMP oracle accepted a changed {old!r}")
     for bad, replacement in [(b"B=1", b"B=0"), (b"reissued=0", b"reissued=1"),
                              (b"new=271", b"new=267"), (b"drained=130", b"drained=129"),
                              (b"stale=denied", b"stale=admitted"), (b"zero=4096", b"zero=0")]:
@@ -272,25 +302,25 @@ def guest_cases(probes):
     ]
 
 
-def check_guest(out, name, expected, raw, status):
+def check_guest(out, name, expected, raw, status, *, cpus=1):
     if name == "memory-reuse":
-        check_memory(raw, status)
+        check_memory(raw, status, cpus=cpus)
     elif name == "exec-rollback":
         # Count actual PT_LOAD pages, stack and trampoline for two successful
         # images plus one installed RX page per failed candidate.
         elf = reference.elf_inventory(out / "exec-rollback.elf")
         pages = sum(((h["vaddr"] % 4096) + h["memsz"] + 4095) // 4096
                     for h in elf["headers"] if h["type"] == 1 and h["memsz"])
-        check_memory(raw, status, *expected, retired=2 * (129 + pages) + 32)
+        check_memory(raw, status, *expected, retired=2 * (129 + pages) + 32, cpus=cpus)
     elif len(expected) == 3:
-        check_success(raw, status, *expected)
+        check_success(raw, status, *expected, cpus=cpus)
     else:
         check_refusal(raw, status, *expected)
 
 
-def guest_command(network, qemu, kernel, name, archive_path, archive, ram):
-    command = (network["qemu_command"](qemu, kernel, str(archive_path), None, None)
-               if network else reference.qemu_command(qemu, kernel, archive_path))
+def guest_command(network, qemu, kernel, name, archive_path, archive, ram, *, cpus=1):
+    command = (network["qemu_command"](qemu, kernel, str(archive_path), None, None, cpus=cpus)
+               if network else reference.qemu_command(qemu, kernel, archive_path, cpus=cpus))
     if name in ("memory-reuse", "exec-rollback"):
         command[command.index("-append") + 1] += " keruba.audit=memory"
     if archive is None:
@@ -342,7 +372,7 @@ def run_suite(args, out: Path):
             probe_metadata[name]["startup_sha256"] = reference.digest(EXTRA_TESTS / "guest-start.S")
             probe_metadata[name]["raw_call_sha256"] = reference.digest(EXTRA_TESTS / "raw-call.h")
     metadata = {"kernel": str(source_kernel), "kernel_snapshot": str(kernel),
-                "kernel_sha256": source_digest, "qemu": version, "network": args.network,
+                "kernel_sha256": source_digest, "qemu": version, "network": args.network, "cpus": args.cpus,
                 "clang": subprocess.check_output([clang, "--version"], text=True).splitlines()[0],
                 "linker": subprocess.check_output([linker, "-flavor", "gnu", "--version"], text=True).splitlines()[0],
                 "probes": probe_metadata, "cases": {}}
@@ -352,7 +382,7 @@ def run_suite(args, out: Path):
         archive_path = case / "initramfs.cpio"
         if archive is not None:
             archive_path.write_bytes(archive)
-        command, drive = guest_command(network, qemu, kernel, name, archive_path, archive, ram)
+        command, drive = guest_command(network, qemu, kernel, name, archive_path, archive, ram, cpus=args.cpus)
         record = {"command": command, "archive_sha256": reference.digest(archive_path) if archive is not None else None}
         try:
             if drive:
@@ -362,7 +392,7 @@ def run_suite(args, out: Path):
                           serial_sha256=sha256(raw).hexdigest())
             if stderr:
                 raise SmokeError(f"unexpected QEMU stderr: {stderr!r}")
-            check_guest(out, name, expected, raw, status)
+            check_guest(out, name, expected, raw, status, cpus=args.cpus)
             record["result"] = "pass"
             print(f"PASS {name}", flush=True)
         except (SmokeError, OSError) as error:
@@ -385,6 +415,7 @@ def main():
     parser.add_argument("--out", type=Path, help="new directory outside repository to retain raw evidence")
     parser.add_argument("--pty-exec", action="store_true", help="enable PTY, execveat/groups and file I/O guest probes")
     parser.add_argument("--network", action="store_true", help="use VirtIO net and rng with no forwarded host port")
+    parser.add_argument("--cpus", choices=range(1, 5), type=int, default=1, help="number of QEMU processors")
     parser.add_argument("--selftest", action="store_true", help="test output oracles without QEMU")
     args = parser.parse_args()
     try:

@@ -288,10 +288,11 @@ def shell_boots(out, corpus, kind):
     return summary
 
 
-def guest_probes(folder, digest, network):
+def guest_probes(folder, digest, network, cpus=1):
     guest = read(folder / "results.json")
     image = folder / "kernel.Image"
-    require(guest["kernel_sha256"] == digest == SHA(image) and guest["network"] is network, "guest profile")
+    require(guest["kernel_sha256"] == digest == SHA(image) and guest["network"] is network
+            and guest["cpus"] == cpus, "guest profile")
     programs = {}
     for name, source, suffix in SMOKE["probe_sources"](True):
         elf = folder / (name + ".elf")
@@ -314,14 +315,15 @@ def guest_probes(folder, digest, network):
             require(not cpio.exists() and case["archive_sha256"] is None, "unexpected archive")
         else:
             require(archive == cpio.read_bytes() and SHA(cpio) == case["archive_sha256"], "changed initrd")
-        cmd, drive = SMOKE["guest_command"](SSH["DRIVER"] if network else None, qemu, image, name, cpio, archive, ram)
+        cmd, drive = SMOKE["guest_command"](SSH["DRIVER"] if network else None, qemu, image, name, cpio,
+                                            archive, ram, cpus=cpus)
         raw = (path / "serial.bin").read_bytes()
         require(case["result"] == "pass" and case["command"] == cmd
                 and case.get("serial_input_hex", []) == [data.hex() for _, data in drive]
                 and case["stderr_bytes"] == 0 and not (path / "qemu-stderr.bin").read_bytes()
                 and case["serial_bytes"] == len(raw) and case["serial_sha256"] == observed(raw)["sha256"],
                 f"unexpected guest log or command for {name}")
-        SMOKE["check_guest"](folder, name, expected, raw, case["qemu_status"])
+        SMOKE["check_guest"](folder, name, expected, raw, case["qemu_status"], cpus=cpus)
     return list(guest["cases"])
 
 
@@ -377,6 +379,14 @@ def extra(out, root, corpus):
         if not network:
             cases = checked
         require(cases == checked, "different device profile probes")
+        if root["smp"]:
+            multi = out / (path + "-4cpu")
+            require(guest_probes(multi, root["kernels"][kernel], network, 4) == cases, "different SMP probes")
+            single = read(out / path / "results.json")
+            parallel = read(multi / "results.json")
+            require(single["probes"] == parallel["probes"] and all(
+                single["cases"][case]["archive_sha256"] == parallel["cases"][case]["archive_sha256"]
+                for case in cases), "changed SMP probe programs or archive")
     archive = SHA(out / "busybox-init/initramfs.cpio")
     for name, kernel in (("linux", corpus["linux"]["image_sha256"]), ("keruba", root["kernels"]["image.Image"])):
         if not root["stress"]:
@@ -400,7 +410,8 @@ def extra(out, root, corpus):
         session = (direct / "serial.bin").read_bytes().partition(b"keruba$ ")[2]
         cycle = command[:-1] + IMMEDIATE["MARKER"] + IMMEDIATE["EXPECTED_TAIL"]
         require(session.startswith(cycle * 500 + b"exit\r\n"), "unexpected immediate interrupt stream")
-    return {"guest_probes_on_both_profiles": cases, "shell_archive_sha256": archive,
+    return {"guest_probes_on_both_profiles": cases, "guest_probe_cpu_counts": [1, 4] if root["smp"] else [1],
+            "shell_archive_sha256": archive,
             "metadata_transcript_sha256": observed(META["EXPECTED"])["sha256"],
             "immediate_interrupts_per_kernel": 500 if root["stress"] else None,
             "immediate_interrupt_cpus": cpus if root["stress"] else None}
@@ -412,13 +423,17 @@ def review(out):
     require(CHECK["inputs"](True) == root["inputs"] and CHECK["harness"](True) == root["harness"]
             and hashlib.sha256(json.dumps(root["inputs"], sort_keys=True).encode()).hexdigest()
             == root["inputs_sha256"], "sources changed")
-    checks = """format image-tests image-lint image-guest-lint image-build smoke-oracles smoke
-                collector-tests archive linux paired""".split()
+    checks = "format image-tests image-lint image-guest-lint image-build smoke-oracles smoke".split()
+    if root["smp"]:
+        checks.append("smoke-4cpu")
+    checks += ["collector-tests", "archive", "linux", "paired"]
     if root["smp"]:
         checks += ["linux-2cpu", "paired-2cpu", "linux-3cpu", "paired-3cpu", "linux-4cpu", "paired-4cpu"]
     checks += """system-cpio busybox-init task-names shell-linux shell-keruba shell-metadata
-                network-tests network-lint network-guest-lint network-build network-smoke
-                ssh-reference-tests ssh-pair-tests ssh-series-tests ssh-pair ssh-shell
+                network-tests network-lint network-guest-lint network-build network-smoke""".split()
+    if root["smp"]:
+        checks.append("network-smoke-4cpu")
+    checks += """ssh-reference-tests ssh-pair-tests ssh-series-tests ssh-pair ssh-shell
                 concurrent-linux concurrent-keruba""".split()
     if root["smp"]:
         checks += ["concurrent-smp-linux", "concurrent-smp-keruba"]
@@ -440,7 +455,8 @@ def review(out):
     if root["stress"]:
         manifests.extend(["immediate-linux/events.json", "immediate-keruba/events.json", "ssh-series/manifest.json"])
     if root["smp"]:
-        manifests += ["smp/results.json", "concurrent-smp-linux/manifest.json",
+        manifests += ["guest-4cpu/results.json", "network-guest-4cpu/results.json",
+                      "smp/results.json", "concurrent-smp-linux/manifest.json",
                       "concurrent-smp-keruba/manifest.json"]
         for n in (2, 3, 4):
             require(busybox(out, root, n) == corpus, "BusyBox observations changed with CPU count")

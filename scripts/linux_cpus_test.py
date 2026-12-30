@@ -47,7 +47,7 @@ class CpuOptionsTests(unittest.TestCase):
         for name in ("linux-2cpu", "immediate-linux"):
             self.assertEqual(statuses[name], 1)
             self.assertIn(name + " failed", str(failure.exception))
-        for name in ("paired", "paired-3cpu", "paired-4cpu", "concurrent-smp-keruba",
+        for name in ("smoke-4cpu", "network-smoke-4cpu", "paired", "paired-3cpu", "paired-4cpu", "concurrent-smp-keruba",
                      "ssh-series", "smp", "immediate-keruba"):
             self.assertEqual(statuses[name], 0)
 
@@ -77,7 +77,7 @@ class CpuOptionsTests(unittest.TestCase):
         for launcher, *args in (
             (SHELL,), (SSH,), (REFERENCE,), (REFERENCE.with_name("test_concurrent.py"),),
             (REFERENCE.with_name("run-ssh-series.py"),), (ROOT / "compat/shell/test_immediate.py",),
-            (corpus, "linux"), (corpus, "paired"),
+            (corpus, "linux"), (corpus, "paired"), (ROOT / "scripts/linux_smoke.py",),
         ):
             with self.subTest(launcher=launcher.name, args=args):
                 command = [sys.executable, "-B", str(launcher), *args]

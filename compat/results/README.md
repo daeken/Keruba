@@ -15,7 +15,7 @@ choose a fresh directory and run the following from the checkout root.
 
 ```sh
 run="$HOME/keruba-oracle/paired-review"
-python3 -B scripts/linux_check.py --network --out "$run"
+python3 -B scripts/linux_check.py --network --smp --out "$run"
 python3 -B compat/review-linux-check.py "$run" > "$run/observations.json"
 python3 -B compat/test_review_linux_check.py "$run"
 ```
@@ -33,7 +33,13 @@ host, system cpio metadata, ephemeral credentials and fresh run paths can
 change digests between experiments. Use one archive
 within each comparison. Keep the original run directory outside Git.
 
-The last command checks the original run before and after trying seventeen
+With `--smp`, the reviewer compares the full BusyBox observations across
+all four processor counts, checks that one- and four-CPU guest probes
+used the same programs and archives, and replays the standalone SMP
+parser against each retained serial log. It checks the commands and
+transcripts of overlapping SSH sessions at both processor counts.
+
+The last command checks the original run before and after trying
 altered observations in memory. These include a missing boot, a wrong
 guest result with a matching checksum and wrong terminal and executable
 paths shared by all four SSH boots. All alterations must be rejected.

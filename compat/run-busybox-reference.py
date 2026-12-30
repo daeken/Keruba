@@ -685,19 +685,26 @@ def check_keruba_transport(raw, status, *, cpus=1):
     if (positions[:4] != [0, 1, 2, 3 + int(cpus > 1)] or not positions[3] < positions[4] < positions[5]
             or any(lines[positions[-1] + 1:])):
         raise ObservationError("Keruba transport markers out of order or unexpected data outside collection")
-    shutdown = lines[positions[4] + 1:positions[5]]
+    if cpus > 1 and lines[3] != f"Keruba SMP online={cpus}".encode():
+        raise ObservationError("Keruba SMP startup mismatch")
+    check_keruba_shutdown(lines[positions[4] + 1:positions[5]], cpus)
+
+
+def check_keruba_shutdown(shutdown, cpus):
+    """These programs join their children before the init process exits."""
     if cpus == 1:
         if shutdown:
             raise ObservationError("unexpected data after collection")
         return
-    if (lines[3] != f"Keruba SMP online={cpus}".encode() or len(shutdown) != cpus + 2
+    if (len(shutdown) != cpus + 2
             or shutdown[0] != b"Keruba SMP outstanding_at_stop=0"
             or not re.fullmatch(f"Keruba SMP parked={cpus-1} ".encode()
                                 + rb"migrations=\d+ overlap_ns=\d+", shutdown[-1])):
-        raise ObservationError("Keruba SMP startup or shutdown mismatch")
+        raise ObservationError("Keruba SMP shutdown mismatch")
     for cpu in range(cpus):
         counters = re.fullmatch(f"Keruba SMP cpu={cpu} ".encode() + rb"runs=(\d+) timer=(\d+)", shutdown[cpu+1])
-        if not counters or int(counters[2]) > int(counters[1]):
+        if (not counters or int(counters[2]) > int(counters[1])
+                or (cpu == 0 and int(counters[1]) == 0)):
             raise ObservationError("invalid Keruba CPU counters")
 
 

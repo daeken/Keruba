@@ -16,6 +16,22 @@ for the separate Linux/BusyBox paired collector. Use `--network` with the
 network image to repeat the probes on the VirtIO platform with no port
 forwarding.
 
+Use `--cpus 2`, `--cpus 3` or `--cpus 4` to run under multithreaded TCG.
+For example, these commands need no Linux image or external BusyBox binary.
+
+```sh
+bash scripts/linux_build.sh
+python3 -B scripts/linux_smoke.py --cpus 4 --pty-exec --kernel target/linux/image/Image
+```
+
+With `scripts/linux_check.py --smp`, the same programs run with one and
+four CPUs. Adding `--network` repeats them on the VirtIO image. Each
+successful launch requires the exact guest bytes and wait status, plus
+the requested CPU count, one counter row per CPU, zero outstanding
+contexts and all workers parked. Boot refusal checks still require the
+exact refusal before worker startup. The [separate paired tests](../../docs/smp.md)
+exercise all processor counts and shutdown with outstanding contexts.
+
 `exec-rollback` checks the kernel's fixed-size memory pool. The candidate
 image needs one code page followed by 64 MiB of zero-initialized data.
 It cannot fit while the caller is live. After each of 32 `ENOMEM` returns

@@ -294,6 +294,7 @@ class ObservationTests(unittest.TestCase):
             with self.assertRaises(OBS_ERROR):
                 check(raw, 0, cpus=count)
         for old, new in ((b"online=2", b"online=1"), (b"parked=1", b"parked=0"),
+                         (b"runs=10 timer=1", b"runs=0 timer=0"),
                          (b"cpu=1", b"cpu=0"), (b"timer=0", b"timer=3"),
                          (b"at_stop=0", b"at_stop=1"), (b"cpu=1", b"extra\ncpu=1")):
             with self.subTest(field=old), self.assertRaises(OBS_ERROR):

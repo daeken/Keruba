@@ -76,6 +76,19 @@ class ReviewTests(unittest.TestCase):
         if "smp" not in self.original:
             self.skipTest("supply --network --smp evidence")
         folder = self.run_dir / "smp"
+        multi = self.run_dir / "network-guest-4cpu"
+        path = multi / "results.json"
+        digest = self.original["kernels"]["network.Image"]
+        wrong_count = REVIEW["read"](path)
+        wrong_count["cpus"] = 1
+        with self.reject("guest profile", {path: wrong_count}):
+            REVIEW["guest_probes"](multi, digest, True, 4)
+        serial = multi / "preempt/serial.bin"
+        wrong_park = serial.read_bytes().replace(b"parked=3", b"parked=2")
+        altered = REVIEW["read"](path)
+        altered["cases"]["preempt"]["serial_sha256"] = hashlib.sha256(wrong_park).hexdigest()
+        with self.reject("SMP shutdown mismatch", {path: altered, serial: wrong_park}):
+            REVIEW["guest_probes"](multi, digest, True, 4)
         profile = self.run_dir / "paired-4cpu/manifest.json"
         mismatched = REVIEW["read"](profile)
         mismatched["cpus"] = 2

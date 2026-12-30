@@ -19,8 +19,9 @@ CPUs the launcher selects [multithreaded TCG](https://www.qemu.org/docs/master/d
 For the full integration check, use `python3 -B scripts/linux_check.py --network --smp`.
 It replays the [frozen BusyBox corpus](../compat/m4/README.md) twice on
 each kernel at one, two, three and four CPUs with one unchanged archive.
-It also runs interactive four-CPU
-serial sessions on both kernels, the four-CPU Dropbear console on Keruba,
+The [26 standalone Keruba probes](../compat/smoke/README.md) run at one
+and four CPUs on each selected device profile. It also runs interactive
+four-CPU serial sessions on both kernels, the four-CPU Dropbear console on Keruba,
 two simultaneous SSH sessions on each kernel at one and four CPUs and
 the paired workloads below. Omit `--network` to skip VirtIO and SSH.
 With `--smp`, adding `--stress` runs the optional 500 immediate interrupts

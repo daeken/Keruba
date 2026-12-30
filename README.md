@@ -105,7 +105,8 @@ shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
 packed by system `cpio` and process names across fork and descriptor-based
 exec. The third includes both sets and a four-boot SSH comparison.
 The fourth replays the same BusyBox corpus twice on each kernel at every
-supported CPU count. Twelve more boots use a dedicated SMP archive to
+supported CPU count. It runs the [26 standalone guest probes](compat/smoke/README.md)
+on both images at one and four CPUs. Twelve more boots use a dedicated SMP archive to
 test process migration, register preservation, per-CPU accounting and
 shutdown with children still running. Two overlapping Dropbear sessions
 also run on each kernel at one and four CPUs.

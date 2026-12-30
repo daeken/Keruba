@@ -114,13 +114,20 @@ def run_checks(opts, out, manifest):
         manifest["kernels"][image.name] = sha(image)
         return image
 
+    def probes(kernel, network=False):
+        prefix = "network-" if network else ""
+        for cpus in ((1, 4) if opts.smp else (1,)):
+            suffix = "" if cpus == 1 else "-4cpu"
+            run(prefix + "smoke" + suffix, *PYTHON, "scripts/linux_smoke.py",
+                *(["--network"] if network else []), "--pty-exec", "--kernel", kernel,
+                "--cpus", str(cpus), "--out", out / (prefix + "guest" + suffix))
+
     manifest["rust"] = rustc("-vV")
     host = next(s[6:] for s in manifest["rust"].splitlines() if s.startswith("host: "))
     run("format", "cargo", "fmt", "--check", "-p", "keruba-linux")
     image = profile(False)
     run("smoke-oracles", *PYTHON, "scripts/linux_smoke.py", "--selftest")
-    run("smoke", *PYTHON, "scripts/linux_smoke.py", "--pty-exec", "--kernel", image,
-        "--out", out / "guest")
+    probes(image)
     run("collector-tests", *PYTHON, "compat/test_run_busybox_reference.py")
     if not opts.paired:
         return
@@ -158,8 +165,7 @@ def run_checks(opts, out, manifest):
             "--kernel", image, "--out", out / "shell-metadata")
     if opts.network:
         net = profile(True)
-        run("network-smoke", *PYTHON, "scripts/linux_smoke.py", "--network", "--pty-exec",
-            "--kernel", net, "--out", out / "network-guest")
+        probes(net, True)
         for suite in ("reference", "pair", "series"):
             run(f"ssh-{suite}-tests", *PYTHON, f"compat/dropbear/test_run_ssh_{suite}.py")
         observe("ssh-pair", *PYTHON, "compat/dropbear/run-ssh-pair.py", "--keruba", net,
