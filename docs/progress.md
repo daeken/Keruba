@@ -156,6 +156,11 @@ obligations, nine concern the Linux personality and platform. User copies need s
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- At `5d80509`, the pinned verifier passed all 18 linked suites with
+  472 verified items and rejected 134 deliberately altered implementations.
+  The eight storage suites account for 89 verified items and 65 rejected
+  variants. This leaves file placement, journal ordering, replay and the
+  device contract open.
 - The [extent-length proof](../verification/ext4-length/README.md)
   passed seven Verus checks and rejected six changed implementations.
   A separate native test covers all 65,536 raw length values, including

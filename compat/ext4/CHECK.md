@@ -22,8 +22,10 @@ python3 -B scripts/linux_disk_check.py --all --cpus 1 --out target/integration/d
 
 The runner first runs the disk-enabled library and image unit tests on
 the host with the default thread stack. The reviewer checks their totals
-against the individual test results. The ignored cases need disk fixtures.
-The runner also exercises the fixture and [host tests](HOST.md) once. For
+against the individual test results. It matches every ignored Rust test
+to a named pass in the [host](HOST.md), orphan or checkpoint logs and
+reports each execution count. The runner also exercises the fixture
+and host tests once. For
 each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
 [mount lifecycle](MOUNT.md), [remounts](REMOUNT.md), [file I/O](FILEIO.md),
 [large sparse files](RANGE.md), [space reservation](FALLOCATE.md)
@@ -69,7 +71,11 @@ the evidence tree available. The reviewer accepts a clean source build
 with all three profiles. It checks the plan and all step digests, including
 the complete named output trees, rebuilds guest command lines, checks
 serial markers, shutdown and offline checker reports, and compares
-selected read-only hashes, space counts and index transitions.
+read-only hashes, space counts and index transitions. It reads the saved
+superblocks independently to check each format, volume size, group width,
+inode count and journal recovery flag. The compact result includes byte
+counts for short writes and space reuse, changes to group counts, and
+the digests of the three distinct interrupted checkpoint images.
 
 ```sh
 python3 -B compat/test_review_disk_check.py

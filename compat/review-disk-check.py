@@ -126,6 +126,31 @@ def review_native(text):
     return {'passed': passed, 'ignored': ignored}
 
 
+def review_fixture_tests(native, logs):
+    """Match tests skipped in the default Rust run to the image-backed runs."""
+    ignored = re.findall(r'^test (\S+) \.\.\. ignored', native, re.M)
+    expected = set(ignored)
+    require(expected and len(expected) == len(ignored), 'duplicate or missing fixture tests')
+    coverage = Counter()
+    for log in logs:
+        rows = re.findall(r'^test (\S+) \.\.\. ok$', log, re.M)
+        counts = re.findall(r'^test result: ok\. (\d+) passed; 0 failed; 0 ignored; '
+                            r'0 measured; \d+ filtered out;', log, re.M)
+        require(rows and len(set(rows)) == len(rows) and counts == [str(len(rows))]
+                and log.count('test result:') == 1, 'fixture test results')
+        coverage.update(rows)
+    require(set(coverage) == expected, 'fixture tests do not match the ignored tests')
+    return dict(coverage)
+
+
+def review_fixture_suite(text):
+    tests = re.findall(r'^(\w+) \(test_fixture\.FixtureTests\.\1\) \.\.\. ok$', text, re.M)
+    totals = re.findall(r'^Ran (\d+) tests in [\d.]+s$', text, re.M)
+    require(tests and len(tests) == len(set(tests)) and totals == [str(len(tests))]
+            and text.rstrip().endswith('\nOK'), 'fixture suite results')
+    return len(tests)
+
+
 def check_fsck(text):
     lines = text.splitlines()
     require(len(lines) == 7 and lines[0].startswith('e2fsck ')
@@ -171,15 +196,60 @@ def load(path):
     return json.loads(path.read_text())
 
 
-def review_effects(directory, suite, busybox_size):
+# The fixture profile must also match the artifacts, independently of
+# which options the runner recorded in the command.
+FORMATS = {
+    'classic': (256, 0, 0x42, 0x63),
+    'modern': (4096, 0x38, 0x2c2, 0x46b),
+    'journal': (4096, 0x3c, 0x2c2, 0x46b),
+}
+
+
+def review_volume(image, name, dirty=False):
+    profile, suite = name.split('-', 1)
+    size_mib = 64 if suite == 'cache' else 8 if suite == 'capacity' and profile != 'journal' else 16
+    group = 1024 if suite in ('groups', 'group-recovery') else 32768
+    inodes, compat, incompat, ro = FORMATS[profile]
+    if dirty:
+        require(profile == 'journal', 'interruption without journal')
+        incompat |= 4
+    with image.open('rb') as f:
+        f.seek(1024)
+        sb = f.read(1024)
+    require(image.stat().st_size == size_mib * 1024**2 and sb[56:58] == b'\x53\xef'
+            and int.from_bytes(sb[88:90], 'little') == 256, f'{image}: ext4 image geometry')
+    fields = tuple(int.from_bytes(sb[x:x + 4], 'little') for x in (0, 4, 24, 32, 92, 96, 100))
+    require(fields == (inodes, size_mib * 256, 2, group, compat, incompat, ro),
+            f'{image}: ext4 profile or recovery state')
+    return {'size_mib': size_mib, 'inodes': inodes, 'blocks_per_group': group}
+
+
+def review_effects(directory, suite, busybox_size, cpus=1):
+    facts = {}
     if suite in ('root', 'groups', 'cache', 'xattr', 'fileio', 'range', 'fallocate', 'capacity'):
         label, disk = ('boot', 'root.img') if suite in ('root', 'groups', 'cache') else ('phase', suite + '.img')
         phases = (0, 1) if suite == 'capacity' else (2, 3)
         after = [(directory / f'{label}-{n}.sha256').read_text().strip() for n in phases]
         require(after[0] == after[1] == SHA(directory / disk), 'read-only disk changed')
+        facts['readonly_sha256'] = after[0]
+    if suite in ('mount', 'remount'):
+        mount = suite == 'mount'
+        base = SHA(directory / ('original.img' if mount else 'remount-base.img'))
+        cases = ('ro-rw-drive', 'ro-ro-drive') if mount else ('drive-ro',)
+        if mount:
+            require((directory / 'initial.sha256').read_text().strip() == base, 'mount fixture')
+        for guest in KERNELS:
+            for case in cases:
+                name = f'{guest}-{cpus}-{case}'
+                require(SHA(directory / (name + '.img')) == base, f'{name}: read-only disk changed')
+                if mount:
+                    digest = (directory / (name + '-initial.sha256')).read_text().strip()
+                    require(digest == base, f'{name}: read-only hash')
+        facts['readonly_sha256'] = base
     if suite == 'cache':
         require((directory / 'root.img').stat().st_size == 64 * 1024**2
                 and 16 * busybox_size > 20 * 1024**2, 'cache workload size')
+        facts['initial_bytes_per_file'] = 4 * busybox_size
     if suite == 'capacity':
         observations = []
         for phase in range(2):
@@ -190,6 +260,7 @@ def review_effects(directory, suite, busybox_size):
         fill, wrote, retained, reused = observations[0]
         require(observations[0] == observations[1] and wrote == 4096 and retained > 0
                 and fill - retained == reused == 8192, 'short write and reclaim counts')
+        facts.update(filler_bytes=fill, short_write_bytes=wrote, retained_bytes=retained, reused_bytes=reused)
     if suite == 'groups':
         def counts(label):
             rows = load(directory / f'groups-{label}.json')
@@ -199,6 +270,8 @@ def review_effects(directory, suite, busybox_size):
         initial = counts('initial')
         for n in range(4):
             check(initial, counts(n), n, False, busybox_size, 1024)
+        facts['file_bytes'] = busybox_size * 5
+        facts['blocks_used_by_group'] = [a[0] - b[0] for a, b in zip(initial, counts(0), strict=True)]
     if suite == 'indexed':
         before, metadata, after = (load(directory / f'index-{stage}.json')
                                    for stage in ('before', 'metadata', 'after'))
@@ -207,6 +280,7 @@ def review_effects(directory, suite, busybox_size):
                 'directory index preservation or conversion')
         require(SHA(directory / 'linux-indexed-source.img') == SHA(directory / 'readonly-copy.img')
                 == (directory / 'source.sha256').read_text().strip(), 'indexed source changed')
+        facts.update(leaf_count=before['dx_entries'], linear_blocks=after['blocks'])
     if suite in ('orphan', 'held'):
         state = load(directory / 'forced.state.json')
         inspect = runpy.run_path(str(ROOT / 'compat/ext4/test_orphan.py'))['disk_state']
@@ -226,6 +300,8 @@ def review_effects(directory, suite, busybox_size):
                 require(not result['needs_recovery'] and not result['last_orphan'], 'orphan cleanup')
                 counters.append((result['free_blocks'], result['free_inodes']))
         require(counters[0] == counters[1], 'orphan recovery space counts')
+        facts.update(reclaimed_blocks=counters[0][0] - state['free_blocks'],
+                     reclaimed_inodes=counters[0][1] - state['free_inodes'])
         require((directory / 'readback.sha256').read_bytes() == (directory / 'recovered-keruba.sha256').read_bytes(),
                 'orphan readback changed the disk')
         if suite == 'held':
@@ -247,6 +323,19 @@ def review_effects(directory, suite, busybox_size):
         for tag in ('clean', 'forced', 'recovered'):
             require(SHA(specimen / f'{tag}.img') == (specimen / f'{tag}.sha256').read_text().strip(),
                     f'changed {tag} image')
+        review_volume(specimen / 'clean.img', directory.name)
+        snapshots = {}
+        for point in ('before-commit', 'after-commit', 'mid-checkpoint'):
+            source = directory / 'checkpoint-images' / f'{point}.img'
+            review_volume(source, directory.name, dirty=True)
+            snapshots[point] = SHA(source)
+            for guest in KERNELS:
+                name = f'{guest}-{point}'
+                require(SHA(directory / f'{name}.img') == (directory / f'{name}.sha256').read_text().strip(),
+                        f'{name}: recovered image mismatch')
+        require(len(set(snapshots.values())) == 3, 'checkpoint snapshots must differ')
+        facts['interrupted_sha256'] = snapshots
+    return facts
 
 
 def review_suite(directory, cpus, busybox_size, origins=None):
@@ -260,8 +349,12 @@ def review_suite(directory, cpus, busybox_size, origins=None):
     for boot in boots:
         counts[boot.guest] += 1
         counts[review_boot(directory, suite, boot, cpus, origins)] += 1
-    review_effects(directory, suite, busybox_size)
-    return counts
+    # A boot may reuse a previous boot's disk. Check each final artifact once.
+    images = {boot.disk: boot.label.endswith('forced') for boot in boots}
+    for disk, dirty in images.items():
+        volume = review_volume(directory / disk, directory.name, dirty)
+    facts = review_effects(directory, suite, busybox_size, cpus)
+    return counts, {'volume': volume, **facts}
 
 
 def provenance(out, p):
@@ -330,10 +423,26 @@ def review(out):
             digest = GATE['artifact_hash'](out / name)
             expected['artifacts_sha256'] = entry['artifacts_sha256'] = digest
         require(check == expected, f'{name}: status, command or digest mismatch')
+        if name == 'host':
+            reports = ('volume-classic', 'vfs-modern', 'vfs-explicit-seed',
+                       'modern-explicit-seed', 'vfs-three-groups')
+            for report in reports:
+                check_fsck((out / name / (report + '.e2fsck.log')).read_text())
+            entry['clean'] = len(reports)
+        if name == 'fixture-tests':
+            entry['passed'] = review_fixture_suite((out / expected['log']).read_text())
         if name == 'native-tests':
-            entry.update(review_native((out / expected['log']).read_text()))
+            native = (out / expected['log']).read_text()
+            entry.update(review_native(native))
+            fixture_logs = [
+                *sorted((out / 'host').glob('*.cargo.log')),
+                out / 'journal-orphan/orphan-interruptions.cargo.log',
+                out / 'journal-recovery/checkpoint.cargo.log',
+                out / 'journal-group-recovery/checkpoint.cargo.log',
+            ]
+            entry['fixture_passes'] = review_fixture_tests(native, (p.read_text() for p in fixture_logs))
         if '--kernel' in expected.get('command', []):
-            counts = review_suite(out / name, cpus, (out / 'busybox').stat().st_size, origins)
+            counts, entry['effects'] = review_suite(out / name, cpus, (out / 'busybox').stat().st_size, origins)
             entry.update(counts)
             totals.update(counts)
         runs[name] = entry

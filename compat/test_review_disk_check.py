@@ -5,6 +5,7 @@ from collections import Counter
 from pathlib import Path
 import runpy
 import shlex
+import struct
 import tempfile
 import unittest
 
@@ -81,6 +82,18 @@ class DiskReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 REVIEW['review_native'](bad)
 
+    def test_fixture_coverage(self):
+        ignore = 'test a ... ignored, needs a fixture\ntest b ... ignored\n'
+        a = ('test a ... ok\n'
+             'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out;\n')
+        b = a.replace('test a ', 'test b ')
+        check = REVIEW['review_fixture_tests']
+        self.assertEqual(check(ignore, [a, a, b]), {'a': 2, 'b': 1})
+        for logs in ([a], [a, b.replace('test b ', 'test c ')], [a, b + b],
+                     [a, b.replace('1 passed', '2 passed')], [a, b.replace('0 failed', '1 failed')]):
+            with self.assertRaises(ValueError):
+                check(ignore, logs)
+
     def test_offline_reports(self):
         check = REVIEW['check_fsck']
         check(REPORT)
@@ -126,6 +139,45 @@ class DiskReviewTests(unittest.TestCase):
                 cmd.write_text(change)
                 with self.assertRaises(ValueError):
                     check(directory, 'root', boot, 4, origins.copy())
+
+    def test_fixture_suite(self):
+        text = ('test_a (test_fixture.FixtureTests.test_a) ... ok\n'
+                'test_b (test_fixture.FixtureTests.test_b) ... ok\nRan 2 tests in 10.1s\n\nOK\n')
+        self.assertEqual(REVIEW['review_fixture_suite'](text), 2)
+        for bad in (text + text, text.replace('test_b', 'test_a'), text.replace('2 tests', '3 tests'),
+                    text.replace('OK', 'FAILED'), text.replace('... ok', '... skipped')):
+            with self.assertRaises(ValueError):
+                REVIEW['review_fixture_suite'](bad)
+
+    def test_disk_format_and_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / 'disk.img'
+            sb = bytearray(1024)
+            struct.pack_into('<II', sb, 0, 4096, 4096)
+            struct.pack_into('<III', sb, 24, 2, 2, 32768)
+            struct.pack_into('<H', sb, 56, 0xef53)
+            struct.pack_into('<H', sb, 88, 256)
+            struct.pack_into('<III', sb, 92, 0x3c, 0x2c6, 0x46b)
+            with image.open('wb') as f:
+                f.seek(1024)
+                f.write(sb)
+                f.truncate(16 * 1024**2)
+            check = REVIEW['review_volume']
+            self.assertEqual(check(image, 'journal-recovery', True)['inodes'], 4096)
+            for name, dirty in [('journal-recovery', False), ('classic-root', False),
+                                ('journal-group-recovery', True), ('modern-root', True)]:
+                with self.assertRaises(ValueError):
+                    check(image, name, dirty)
+
+    def test_readonly_remount_matches_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for name in ('remount-base', 'linux-3-drive-ro', 'keruba-3-drive-ro'):
+                (path / f'{name}.img').write_bytes(b'initial')
+            REVIEW['review_effects'](path, 'remount', 0, 3)
+            (path / 'keruba-3-drive-ro.img').write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                REVIEW['review_effects'](path, 'remount', 0, 3)
 
     def test_final_disk_matches_readonly_hash(self):
         with tempfile.TemporaryDirectory() as tmp:
