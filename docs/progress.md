@@ -135,6 +135,10 @@ obligations, nine concern the Linux personality and platform. User copies need s
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [range-edit proof](../verification/ext4-window/README.md) passed
+  seven Verus checks and rejected eight altered implementations. It
+  links admitted write ranges to the source and destination slices
+  copied on each page, and bounds the retained data before EOF.
 - The [cache rotation](../verification/ext4-packing/README.md) suite
   verified six obligations and rejected five changed implementations.
   It assumes packed input extents and Rust slice rotation semantics.

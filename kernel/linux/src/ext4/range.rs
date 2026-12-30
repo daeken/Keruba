@@ -4,6 +4,8 @@ use super::{
     Metadata, S_IFMT, S_IFREG, State, Volume, block_count,
 };
 
+mod window;
+
 const BLOCK_BYTES: u64 = BLOCK_SIZE as u64;
 
 impl Volume {
@@ -28,15 +30,7 @@ impl Volume {
         if meta.mode & S_IFMT != S_IFREG || meta.links == 0 {
             return Err(EINVAL);
         }
-        let bytes = if data.is_empty() {
-            0..0
-        } else {
-            let end = offset
-                .checked_add(data.len() as u64)
-                .filter(|&end| end <= MAX_SIZE)
-                .ok_or(EFBIG)?;
-            offset..end
-        };
+        let bytes = window::edit_bytes(offset, data.len(), MAX_SIZE).ok_or(EFBIG)?;
         let mut inode = self.inode(dev, ino)?;
         let old = inode.metadata()?;
         if old.mode & S_IFMT != S_IFREG
@@ -93,24 +87,16 @@ impl Volume {
             let Some((physical, false)) = map.physical(logical) else {
                 return Err(EIO);
             };
-            let page = u64::from(logical) * BLOCK_BYTES;
             let old_address = old_map.physical(logical);
             let initialized = old_address == Some((physical, false));
-            let preserve = if initialized {
+            if initialized {
                 dev.read(physical, &mut prior)?;
-                prefix.saturating_sub(page).min(BLOCK_BYTES) as usize
-            } else {
-                0
-            };
+            }
+            let preserve = window::preserved_prefix(logical, prefix, initialized);
             next[..preserve].copy_from_slice(&prior[..preserve]);
             next[preserve..].fill(0);
-            let start = bytes.start.max(page);
-            let end = bytes.end.min(page + BLOCK_BYTES);
-            if start < end {
-                let within = (start - page) as usize;
-                let from = (start - bytes.start) as usize;
-                let len = (end - start) as usize;
-                next[within..within + len].copy_from_slice(&data[from..from + len]);
+            if let Some(copy) = window::overlap(logical, &bytes) {
+                next[copy.destination].copy_from_slice(&data[copy.source]);
             }
             if !initialized || next != prior {
                 if old_address.is_some_and(|(block, _)| block == physical) {
