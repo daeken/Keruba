@@ -407,6 +407,16 @@
       ]
     },
     {
+      "id": "M4-EXT4-RECORD",
+      "scope": "kernel/linux/src/vfs/disk/record.rs, one bounded linear ext4 directory record",
+      "status": "verified",
+      "claim": "The shared decoder decision accepts exactly aligned records containing the complete header and name within a 4096 or 4084 byte payload and returns the next offset with strict progress. The shared placement decision rounds a valid name up to a four-byte boundary, uses the current block exactly when it fits and yields legal minimal and final padded records. Directory iteration, field decoding, checksum integrity, allocation and writeback remain open.",
+      "check": "python3 -B verification/ext4-record/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-VIRTQUEUE-CURSOR",
       "scope": "kernel/linux/src/virtqueue.rs, the one- or eight-request FIFO software cursor",
       "status": "verified",
@@ -614,6 +624,12 @@
       "state": "open",
       "scope": "kernel/linux/src/virtio.rs and platform.rs",
       "detail": "Establish ring ownership, descriptor directions, bounds, identity, device-visible ordering, completion and reset against the actual trusted QEMU devices. Show pinned storage cannot alias the reusable frame bank."
+    },
+    {
+      "id": "PO-M4-EXT4",
+      "state": "open",
+      "scope": "kernel/linux/src/ext4.rs, vfs/disk.rs, disk.rs and virtio_block.rs with their submodules",
+      "detail": "Relate mounted cache state to reachable names, references, inode and block allocation, extents, data, holes and capacity. Establish consistent staged writeback, flush ordering, failure states, clean unmount and shutdown under an explicit persistent device contract."
     },
     {
       "id": "PO-M4-NET",

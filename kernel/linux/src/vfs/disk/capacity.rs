@@ -66,9 +66,10 @@ struct DirectoryEdit<'a> {
 
 impl Vfs<'_> {
     fn directory_blocks(&self, node: Node, edit: Option<DirectoryEdit<'_>>) -> u32 {
-        // Dot and dot-dot occupy one 12-byte record each. As in the encoder,
-        // each block's last record absorbs the slack at the end of the block.
-        let mut cursor = 24;
+        let limit = self.disk.as_ref().expect("ext4 mount").volume.dir_limit();
+        let mut cursor = dir::Cursor::new(limit);
+        cursor.push(1).expect("dot");
+        cursor.push(2).expect("dot-dot");
         for (slot, entry) in self.entries[..MAX_DIRENTS].iter().enumerate() {
             let name = if let Some(edit) = edit.filter(|edit| edit.slot == slot) {
                 (edit.parent == node).then_some(edit.name)
@@ -84,14 +85,10 @@ impl Vfs<'_> {
                     .map(|entry| &entry.name)
             };
             if let Some(name) = name {
-                let record = (8 + name.bytes().len()).next_multiple_of(4);
-                if cursor % BLOCK_SIZE + record > BLOCK_SIZE {
-                    cursor = cursor.next_multiple_of(BLOCK_SIZE);
-                }
-                cursor += record;
+                cursor.push(name.bytes().len()).expect("checked name");
             }
         }
-        cursor.div_ceil(BLOCK_SIZE) as u32
+        cursor.blocks() as u32
     }
 
     pub(in crate::vfs) fn disk_directory_size(&self, node: Node) -> u64 {

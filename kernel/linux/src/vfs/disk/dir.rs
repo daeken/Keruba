@@ -1,5 +1,6 @@
 //! Classic ext4_dir_entry_2 records. The filetype feature is mandatory.
 //! Check every block independently. The last record consumes the tail.
+use super::record;
 use super::{BLOCK_SIZE, Block, EINVAL, ENOSPC, Result, S_IFDIR, S_IFLNK, S_IFREG};
 
 pub(super) fn tag(kind: u32) -> Result<u8> {
@@ -13,20 +14,19 @@ pub(super) fn tag(kind: u32) -> Result<u8> {
 
 pub(super) fn decode(
     block: &Block,
+    limit: usize,
     mut visit: impl FnMut(u32, u8, &[u8]) -> Result<()>,
 ) -> Result<()> {
     let mut p = 0;
-    while p < BLOCK_SIZE {
-        let tail = &block[p..];
+    while p < limit {
+        let tail = block.get(p..limit).ok_or(EINVAL)?;
         if tail.len() < 8 {
             return Err(EINVAL);
         }
         let ino = u32::from_le_bytes(tail[0..4].try_into().unwrap());
         let len = usize::from(u16::from_le_bytes([tail[4], tail[5]]));
         let count = usize::from(tail[6]);
-        if len < 8 + count || !len.is_multiple_of(4) || len > tail.len() {
-            return Err(EINVAL);
-        }
+        let next = record::advance(p, len, count, limit).ok_or(EINVAL)?;
         if ino != 0 {
             let name = &tail[8..8 + count];
             if name.is_empty() || name.contains(&0) || name.contains(&b'/') {
@@ -34,51 +34,75 @@ pub(super) fn decode(
             }
             visit(ino, tail[7], name)?;
         }
-        p += len;
+        p = next;
     }
     Ok(())
+}
+
+pub(super) struct Cursor {
+    base: usize,
+    at: usize,
+    limit: usize,
+}
+
+impl Cursor {
+    pub(super) fn new(limit: usize) -> Self {
+        Self {
+            base: 0,
+            at: 0,
+            limit,
+        }
+    }
+
+    pub(super) fn push(&mut self, count: usize) -> Result<usize> {
+        let (start, next) = record::place(self.at, count, self.limit).ok_or(EINVAL)?;
+        if start < self.at {
+            self.base += BLOCK_SIZE
+        }
+        self.at = next;
+        Ok(self.base + start)
+    }
+
+    pub(super) fn blocks(&self) -> usize {
+        self.base / BLOCK_SIZE + 1
+    }
 }
 
 pub(super) fn encode<'a>(
     this: u32,
     parent: u32,
     entries: impl Iterator<Item = (u32, u32, &'a [u8])>,
+    limit: usize,
     out: &mut [u8],
 ) -> Result<usize> {
-    let mut cursor = 0usize;
+    let mut cursor = Cursor::new(limit);
     let mut previous = 0usize;
     let dots = [(this, S_IFDIR, &b"."[..]), (parent, S_IFDIR, &b".."[..])];
     for (ino, kind, name) in dots.into_iter().chain(entries) {
-        let need = (8 + name.len()).next_multiple_of(4);
-        if ino == 0 || !(1..=255).contains(&name.len()) {
+        if ino == 0 {
             return Err(EINVAL);
         }
-        if cursor % BLOCK_SIZE + need > BLOCK_SIZE {
-            let next = cursor.next_multiple_of(BLOCK_SIZE);
-            out[cursor..next].fill(0);
-            cursor = next;
-        }
-        let end = (cursor + need).next_multiple_of(BLOCK_SIZE);
+        let start = cursor.push(name.len())?;
+        let end = cursor.base + BLOCK_SIZE;
         if end > out.len() {
             return Err(ENOSPC);
         }
-        if cursor != 0 {
-            let rec_len = (cursor - previous) as u16;
-            out[previous + 4..previous + 6].copy_from_slice(&rec_len.to_le_bytes());
+        if start == cursor.base {
+            // The checksum writer owns the reserved trailer, if present.
+            out[start..end].fill(0);
+        } else {
+            out[previous + 4..previous + 6]
+                .copy_from_slice(&((start - previous) as u16).to_le_bytes());
         }
-        let record = &mut out[cursor..cursor + need];
-        record.fill(0);
+        let record = &mut out[start..cursor.base + cursor.at];
         record[..4].copy_from_slice(&ino.to_le_bytes());
-        record[4..6].copy_from_slice(&((end - cursor) as u16).to_le_bytes());
+        record[4..6].copy_from_slice(&((cursor.base + limit - start) as u16).to_le_bytes());
         record[6] = name.len() as u8;
         record[7] = tag(kind)?;
         record[8..8 + name.len()].copy_from_slice(name);
-        previous = cursor;
-        cursor += need;
+        previous = start;
     }
-    let used = cursor.next_multiple_of(BLOCK_SIZE);
-    out[cursor..used].fill(0);
-    Ok(used)
+    Ok(cursor.blocks() * BLOCK_SIZE)
 }
 
 #[cfg(test)]
@@ -91,13 +115,13 @@ mod tests {
         let name = [b'w'; 255];
         let entries = || (10..40).map(|n| (n, S_IFREG, &name[..]));
         assert_eq!(
-            encode(2, 2, entries(), &mut table[..BLOCK_SIZE]),
+            encode(2, 2, entries(), BLOCK_SIZE, &mut table[..BLOCK_SIZE]),
             Err(ENOSPC)
         );
-        assert_eq!(encode(2, 2, entries(), &mut table), Ok(8192));
+        assert_eq!(encode(2, 2, entries(), BLOCK_SIZE, &mut table), Ok(8192));
         let mut ids = Vec::new();
         for b in table.as_chunks::<BLOCK_SIZE>().0 {
-            decode(b, |ino, t, n| {
+            decode(b, BLOCK_SIZE, |ino, t, n| {
                 ids.push(ino);
                 if ino > 2 {
                     assert_eq!((t, n), (1, &name[..]));
@@ -113,10 +137,13 @@ mod tests {
     fn deleted_entry_is_ignored_and_invalid_record_lengths_fail() {
         let mut b = [0; BLOCK_SIZE];
         b[4..6].copy_from_slice(&(BLOCK_SIZE as u16).to_le_bytes());
-        decode(&b, |_, _, _| unreachable!()).unwrap();
+        decode(&b, BLOCK_SIZE, |_, _, _| unreachable!()).unwrap();
         for bad in [0u16, 4, 11, 4092, 4097] {
             b[4..6].copy_from_slice(&bad.to_le_bytes());
-            assert_eq!(decode(&b, |_, _, _| unreachable!()), Err(EINVAL));
+            assert_eq!(
+                decode(&b, BLOCK_SIZE, |_, _, _| unreachable!()),
+                Err(EINVAL)
+            );
         }
     }
 }

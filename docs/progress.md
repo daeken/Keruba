@@ -8,11 +8,30 @@ AArch64 CPUs in QEMU. CPU 0 owns kernel services. Independent processes
 can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+## Persistent storage
+
+- `4f11572` mounts a single non-journaled ext4 disk on the RAM root.
+  `b981cf9` boots `/sbin/init` from the raw disk without an initramfs.
+  On one and four CPUs, Linux and Keruba each read files the other wrote.
+  The [root test](../compat/ext4/ROOT.md) also checked that a read-only
+  boot preserved every byte. Linux needs an explicit read-only remount
+  before the fixture calls `poweroff -f`. A zero checker status alone
+  missed stale counters on the first Linux forced poweroff. The runner
+  now checks the superblock state and the full five-pass report.
+- `91661bd` exercises busy unmounts, cross-device links, rename, holes
+  and open files. `62c3074` adds space accounting, the mount table and
+  nanosecond times. The read-only BusyBox view matched the raw counters.
+- `92725f3` extends the boot geometry proof to disk roots. The
+  [record proof](../verification/ext4-record/README.md) covers one
+  directory step. The next implementation target is compatibility with
+  the metadata checksums and 64-byte group descriptors made by the
+  pinned formatter with the journal disabled.
+
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **14 verified claims,
-two conditional claims and 18 specified without proof**. Of 31 open
-obligations, eight concern the initramfs profile. User copies need stable
+The [inventory](../verification/inventory.json) has **15 verified claims,
+two conditional claims and 18 specified without proof**. Of 32 open
+obligations, nine concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 

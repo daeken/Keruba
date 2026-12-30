@@ -213,6 +213,7 @@ fn malformed_directory_rolls_back_partially_imported_cache() {
         ROOT_INO,
         ROOT_INO,
         duplicate_names.into_iter(),
+        BLOCK_SIZE,
         &mut directory,
     )
     .unwrap();

@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from smp_checks import verify
+from linked_checks import verify
 
 SOURCE = Path("kernel/linux/src/selection.rs")
 PROOF = Path("verification/selection/proof.rs")

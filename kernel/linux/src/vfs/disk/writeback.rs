@@ -5,16 +5,21 @@ use super::*;
 use batch::Batch;
 
 const RECORD: usize = (8 + NAME_MAX).next_multiple_of(4);
-const DIR_BYTES: usize = ((MAX_DIRENTS + 2) * RECORD).div_ceil(BLOCK_SIZE - RECORD) * BLOCK_SIZE;
+const DIR_BYTES: usize =
+    ((MAX_DIRENTS + 2) * RECORD).div_ceil(BLOCK_SIZE - 12 - RECORD) * BLOCK_SIZE;
 
 impl Vfs<'_> {
     pub fn sync_ext4(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
-        let Some(mut mount) = self.disk.take() else {
+        let Some(mount) = self.disk.as_ref() else {
             return Ok(());
         };
-        let result = self.writeback(&mut mount, dev, staging);
-        self.disk = Some(mount);
-        result
+        if mount.failed {
+            return Err(EIO);
+        }
+        if mount.readonly {
+            return Ok(());
+        }
+        self.writeback(dev, staging)
     }
 
     pub fn umount_ext4(
@@ -57,18 +62,8 @@ impl Vfs<'_> {
         Ok(())
     }
 
-    fn writeback(
-        &mut self,
-        mount: &mut Mount,
-        dev: &mut dyn Device,
-        staging: &mut [Block],
-    ) -> Result<()> {
-        if mount.failed {
-            return Err(EIO);
-        }
-        if mount.readonly {
-            return Ok(());
-        }
+    fn writeback(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
+        let mount = self.disk.as_ref().ok_or(EIO)?;
         let mut volume = mount.volume.clone();
         let mut batch = Batch::new(dev, staging);
         for (ino, deletion) in mount.deletes.iter().enumerate() {
@@ -110,6 +105,7 @@ impl Vfs<'_> {
             }
         }
         volume.sync(&mut batch)?;
+        let mount = self.disk.as_mut().ok_or(EIO)?;
         if let Err(e) = batch.publish() {
             mount.failed = true;
             return Err(e);
@@ -162,7 +158,13 @@ impl Vfs<'_> {
             } else {
                 self.dir(inode.parent)?.metadata.ino as u32
             };
-            let len = dir::encode(ino, parent, self.disk_children(node), &mut directory)?;
+            let len = dir::encode(
+                ino,
+                parent,
+                self.disk_children(node),
+                volume.dir_limit(),
+                &mut directory,
+            )?;
             meta.size = len as u64;
             &directory[..len]
         } else {

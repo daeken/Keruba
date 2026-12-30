@@ -1,4 +1,4 @@
-"""Run the SMP contracts and require genuine Verus failures on private edits."""
+"""Run linked contracts and require genuine Verus failures on private edits."""
 import json
 import os
 from pathlib import Path
@@ -52,7 +52,8 @@ def pinned():
     return verus, rust["host"], env
 
 
-def verify(source, proof, mutations, test_filter, minimum):
+def verify(source, proof, mutations, test_filter, minimum, *,
+           profile=("--features", "image", "--bin", "keruba-linux")):
     try:
         verus, host, env = pinned()
         inputs = {path: (ROOT / path).read_text() for path in (source, proof)}
@@ -63,7 +64,7 @@ def verify(source, proof, mutations, test_filter, minimum):
             env["CARGO_TARGET_DIR"] = directory
             tests = subprocess.check_output([
                 "cargo", "test", "--locked", "--offline", "-p", "keruba-linux",
-                "--features", "image", "--bin", "keruba-linux", "--target", host, test_filter,
+                *profile, "--target", host, test_filter,
             ], cwd=ROOT, env=env, text=True, timeout=120)
             print(tests, end="")
             count = re.search(r"test result: ok\. (\d+) passed;", tests)

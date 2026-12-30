@@ -9,6 +9,7 @@ mod capacity;
 mod devices;
 mod dir;
 mod import;
+mod record;
 mod space;
 pub use space::FsStats;
 #[cfg(test)]

@@ -86,7 +86,7 @@ impl Vfs<'_> {
                 if vol.read(dev, ino, offset, &mut block)? != BLOCK_SIZE {
                     return Err(EIO);
                 }
-                dir::decode(&block, |id, tag, name| {
+                dir::decode(&block, vol.dir_limit(), |id, tag, name| {
                     position += 1;
                     if position <= 2 {
                         let (target, expected) = if position == 1 {

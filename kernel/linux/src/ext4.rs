@@ -296,6 +296,10 @@ impl Volume {
         self.fsid
     }
 
+    pub fn dir_limit(&self) -> usize {
+        BLOCK_SIZE
+    }
+
     pub fn data_blocks(&self) -> u32 {
         // Superblock, descriptors, two bitmaps, and the inode table.
         self.blocks - 4 - self.inodes / INODES_PER_BLOCK

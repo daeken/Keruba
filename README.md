@@ -208,7 +208,10 @@ and selection of each continuously eligible slot within 16 decisions.
 Run `python3 -B verification/verify.py --status` to see the recorded
 claims and remaining obligations. This only needs Python. With the
 [pinned verifier](docs/verification.md), run
-`python3 -B verification/verify.py --linked` for the ten kernel suites.
+`python3 -B verification/verify.py --linked` for the eleven kernel suites.
+The [ext4 proof](verification/ext4-record/README.md) covers individual
+directory record bounds and placement. Allocation and writeback have
+runtime tests and remain unproved.
 Omit `--linked` to include the standalone proofs and tool checks.
 Hardware behavior, the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
