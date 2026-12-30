@@ -30,7 +30,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "kernel/linux/tests"
 EXTRA_TESTS = ROOT / "compat/smoke"
-C_PROBES = ("pty-guest", "execat-groups", "execat-helper", "file-io")
+C_PROBES = ("pty-guest", "execat-groups", "execat-helper", "file-io", "exec-rollback")
 MODULE_PATH = ROOT / "compat/run-busybox-reference.py"
 spec = importlib.util.spec_from_file_location("keruba_busybox_reference", MODULE_PATH)
 reference = importlib.util.module_from_spec(spec)
@@ -58,13 +58,14 @@ def check_success(raw: bytes, status: int, entry: int, output: bytes, exit_code:
         raise SmokeError(f"serial mismatch: expected exact payload and status, got {raw!r}")
 
 
-def check_memory(raw: bytes, status: int):
-    """One loader page, 128 stack pages and the sigreturn trampoline."""
+def check_memory(raw: bytes, status: int, entry=0x400078, output=b"KERUBA M3\0\r\n", exit_code=42, retired=130):
+    """Require exact frame accounting, output and status, then scrubbed reuse."""
+    program = re.escape(output + f"Keruba init wait status {exit_code << 8}\n".encode())
     match = re.fullmatch(
         BOOT + rb"Keruba MMU A=(\d+) B=(\d+) reissued=(\d+) stale=denied zero=4096\n"
-        rb"Keruba EL0 /init entry=0x400078 sp=0x[0-9a-f]+\n"
-        rb"KERUBA M3\x00\r\nKeruba init wait status 10752\n"
-        rb"Keruba MMU drained=130 frame=(\d+) old=(\d+) new=(\d+) zero=4096\n" + POST,
+        + f"Keruba EL0 /init entry=0x{entry:x} ".encode() + rb"sp=0x[0-9a-f]+\n"
+        + program + f"Keruba MMU drained={retired} ".encode()
+        + rb"frame=(\d+) old=(\d+) new=(\d+) zero=4096\n" + POST,
         raw,
     )
     if not match or status != 0:
@@ -142,12 +143,17 @@ def linker_for(rustc: str) -> str:
     return str(linker)
 
 
-def build_probes(out: Path, clang: str, linker: str, extended=False):
-    binaries = {}
+def probe_sources(extended):
     sources = [(name, TESTS, ".S") for name in ("pipe", "range", "signal")]
     sources += [(name, EXTRA_TESTS, ".S") for name in ("clock", "vm", "guard", "tty", "tty-input", "exec", "exec-helper", "preempt")]
     if extended:
         sources += [(name, EXTRA_TESTS, ".c") for name in C_PROBES]
+    return sources
+
+
+def build_probes(out: Path, clang: str, linker: str, extended=False):
+    binaries = {}
+
     def run(command):
         completed = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if completed.returncode:
@@ -155,7 +161,7 @@ def build_probes(out: Path, clang: str, linker: str, extended=False):
     start = out / "guest-start.o"
     if extended:
         run([clang, *reference.COMPILE, "-c", str(EXTRA_TESTS / "guest-start.S"), "-o", str(start)])
-    for name, source, suffix in sources:
+    for name, source, suffix in probe_sources(extended):
         obj = out / (name + ".o")
         binary = out / (name + ".elf")
         run([clang, *reference.COMPILE, "-c", str(source / (name + suffix)), "-o", str(obj)])
@@ -222,6 +228,80 @@ def archive_init(payload: bytes, extra=()):
     return reference.pack_newc([reference.Entry("init", stat.S_IFREG | 0o755, payload), *extra])
 
 
+def guest_cases(probes):
+    fixture = reference.FROZEN_FIXTURE
+    reference.require_digest(fixture, reference.FROZEN_FIXTURE_SHA)
+    pristine = fixture.read_bytes()
+    wx = bytearray(pristine)
+    struct.pack_into("<I", wx, 68, 7)
+
+    def extras(name):
+        if name == "exec":
+            return [reference.Entry("helper", stat.S_IFREG | 0o755, probes["exec-helper"])]
+        if name == "execat-groups":
+            return [reference.Entry("helper", stat.S_IFREG | 0o755, probes["execat-helper"])]
+        if name == "pty-guest":
+            return [reference.Entry("dev", stat.S_IFDIR | 0o755),
+                    reference.Entry("dev/ptmx", stat.S_IFCHR | 0o666, major=5, minor=2)]
+        return []
+
+    def probe_result(name, data):
+        output = {
+            "clock": b"CLOCK-PROBE OK\r\n",
+            "tty-input": b"TTY-READY\r\nab\x08 \x08c\r\nRAW-READY\r\ntty-input-ok\r\n",
+        }.get(name, (name + "-ok\r\n").encode())
+        return struct.unpack_from("<Q", data, 24)[0], output, 0
+
+    return [
+        ("fixture", archive_init(pristine), None, (0x400078, b"KERUBA M3\0\r\n", 42)),
+        ("memory-reuse", archive_init(pristine), None, None),
+        *((name, archive_init(data, extras(name)), None, probe_result(name, data))
+          for name, data in probes.items() if name not in ("exec-helper", "execat-helper")),
+        ("missing-init", reference.pack_newc([]), None, (True, rb"Keruba boot refused /init errno 2")),
+        ("malformed-newc", b"bad", None, (True, rb"Keruba boot refused newc Truncated")),
+        ("bad-newc-magic", b"XXXXXX" + bytes(104), None,
+         (True, rb"Keruba boot refused newc InvalidHeader")),
+        ("traversal-newc", reference.pack_newc([reference.Entry("../init", stat.S_IFREG | 0o755, pristine)]), None,
+         (True, rb"Keruba boot refused newc InvalidName")),
+        ("newc-trailing-data", reference.pack_newc([]) + b"bad", None,
+         (True, rb"Keruba boot refused newc TrailingData")),
+        ("wrong-elf", archive_init(b"not an ELF"), None, (True, rb"Keruba boot refused /init errno 8")),
+        ("write-execute", archive_init(bytes(wx)), None, (True, rb"Keruba boot refused /init errno 8")),
+        ("missing-initrd", None, None, (False, rb"Keruba boot refused DTB or missing initrd")),
+        ("wrong-ram", archive_init(pristine), "256M", (False, rb"Keruba boot refused boot layout")),
+    ]
+
+
+def check_guest(out, name, expected, raw, status):
+    if name == "memory-reuse":
+        check_memory(raw, status)
+    elif name == "exec-rollback":
+        # Count actual PT_LOAD pages, stack and trampoline for two successful
+        # images plus one installed RX page per failed candidate.
+        elf = reference.elf_inventory(out / "exec-rollback.elf")
+        pages = sum(((h["vaddr"] % 4096) + h["memsz"] + 4095) // 4096
+                    for h in elf["headers"] if h["type"] == 1 and h["memsz"])
+        check_memory(raw, status, *expected, retired=2 * (129 + pages) + 32)
+    elif len(expected) == 3:
+        check_success(raw, status, *expected)
+    else:
+        check_refusal(raw, status, *expected)
+
+
+def guest_command(network, qemu, kernel, name, archive_path, archive, ram):
+    command = (network["qemu_command"](qemu, kernel, str(archive_path), None, None)
+               if network else reference.qemu_command(qemu, kernel, archive_path))
+    if name in ("memory-reuse", "exec-rollback"):
+        command[command.index("-append") + 1] += " keruba.audit=memory"
+    if archive is None:
+        index = command.index("-initrd")
+        del command[index:index + 2]
+    if ram is not None:
+        command[command.index("-m") + 1] = ram
+    drive = ((b"TTY-READY\r\n", b"ab\x7fc\r"), (b"RAW-READY\r\n", b"Q\x03")) if name == "tty-input" else ()
+    return command, drive
+
+
 def run_suite(args, out: Path):
     network = runpy.run_path(str(ROOT / "compat/dropbear/run-ssh-reference.py")) if args.network else None
     qemu = executable(args.qemu)
@@ -247,42 +327,10 @@ def run_suite(args, out: Path):
     shutil.copyfile(source_kernel, kernel)
     if reference.digest(kernel) != source_digest or reference.digest(source_kernel) != source_digest:
         raise SmokeError("kernel changed while the smoke image was being copied")
-    fixture = reference.FROZEN_FIXTURE
-    reference.require_digest(fixture, reference.FROZEN_FIXTURE_SHA)
-    pristine = fixture.read_bytes()
-    wx = bytearray(pristine)
-    struct.pack_into("<I", wx, 68, 7)
     clang = executable(args.clang)
     linker = executable(args.linker) if args.linker else linker_for(executable("rustc"))
     probes = build_probes(out, clang, linker, args.pty_exec)
-    def extras(name):
-        if name == "exec":
-            return [reference.Entry("helper", stat.S_IFREG | 0o755, probes["exec-helper"])]
-        if name == "execat-groups":
-            return [reference.Entry("helper", stat.S_IFREG | 0o755, probes["execat-helper"])]
-        if name == "pty-guest":
-            return [reference.Entry("dev", stat.S_IFDIR | 0o755),
-                    reference.Entry("dev/ptmx", stat.S_IFCHR | 0o666, major=5, minor=2)]
-        return []
-    cases = [
-        ("fixture", archive_init(pristine), None, (0x400078, b"KERUBA M3\0\r\n", 42)),
-        ("memory-reuse", archive_init(pristine), None, None),
-        *((name, archive_init(data, extras(name)), None,
-           (struct.unpack_from("<Q", data, 24)[0], b"CLOCK-PROBE OK\r\n" if name == "clock" else b"TTY-READY\r\nab\x08 \x08c\r\nRAW-READY\r\ntty-input-ok\r\n" if name == "tty-input" else (name + "-ok\r\n").encode(), 0))
-          for name, data in probes.items() if name not in ("exec-helper", "execat-helper")),
-        ("missing-init", reference.pack_newc([]), None, (True, rb"Keruba boot refused /init errno 2")),
-        ("malformed-newc", b"bad", None, (True, rb"Keruba boot refused newc Truncated")),
-        ("bad-newc-magic", b"XXXXXX" + bytes(104), None,
-         (True, rb"Keruba boot refused newc InvalidHeader")),
-        ("traversal-newc", reference.pack_newc([reference.Entry("../init", stat.S_IFREG | 0o755, pristine)]), None,
-         (True, rb"Keruba boot refused newc InvalidName")),
-        ("newc-trailing-data", reference.pack_newc([]) + b"bad", None,
-         (True, rb"Keruba boot refused newc TrailingData")),
-        ("wrong-elf", archive_init(b"not an ELF"), None, (True, rb"Keruba boot refused /init errno 8")),
-        ("write-execute", archive_init(bytes(wx)), None, (True, rb"Keruba boot refused /init errno 8")),
-        ("missing-initrd", None, None, (False, rb"Keruba boot refused DTB or missing initrd")),
-        ("wrong-ram", archive_init(pristine), "256M", (False, rb"Keruba boot refused boot layout")),
-    ]
+    cases = guest_cases(probes)
     failures = []
     probe_metadata = {}
     for name, data in probes.items():
@@ -304,30 +352,17 @@ def run_suite(args, out: Path):
         archive_path = case / "initramfs.cpio"
         if archive is not None:
             archive_path.write_bytes(archive)
-        command = (network["qemu_command"](qemu, kernel, str(archive_path), None, None)
-                   if network else reference.qemu_command(qemu, kernel, archive_path))
-        if name == "memory-reuse":
-            command[command.index("-append") + 1] += " keruba.audit=memory"
-        if archive is None:
-            index = command.index("-initrd")
-            del command[index:index + 2]
-        if ram is not None:
-            command[command.index("-m") + 1] = ram
+        command, drive = guest_command(network, qemu, kernel, name, archive_path, archive, ram)
         record = {"command": command, "archive_sha256": reference.digest(archive_path) if archive is not None else None}
         try:
-            drive = ((b"TTY-READY\r\n", b"ab\x7fc\r"), (b"RAW-READY\r\n", b"Q\x03")) if name == "tty-input" else ()
             if drive:
                 record["serial_input_hex"] = [data.hex() for _, data in drive]
             raw, stderr, status = boot(command, args.timeout, case, drive)
-            record.update(qemu_status=status, serial_bytes=len(raw), stderr_bytes=len(stderr))
+            record.update(qemu_status=status, serial_bytes=len(raw), stderr_bytes=len(stderr),
+                          serial_sha256=sha256(raw).hexdigest())
             if stderr:
                 raise SmokeError(f"unexpected QEMU stderr: {stderr!r}")
-            if name == "memory-reuse":
-                check_memory(raw, status)
-            elif len(expected) == 3:
-                check_success(raw, status, *expected)
-            else:
-                check_refusal(raw, status, *expected)
+            check_guest(out, name, expected, raw, status)
             record["result"] = "pass"
             print(f"PASS {name}", flush=True)
         except (SmokeError, OSError) as error:

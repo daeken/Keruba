@@ -1,8 +1,8 @@
 # Opt-in AArch64 guest probes
 
 `scripts/linux_smoke.py` compiles these freestanding probes and boots them as
-`/init`. Add `--pty-exec` for the PTY, executable-fd, group and file I/O
-probes. With all probes enabled the runner executes 24 fresh boots.
+`/init`. Add `--pty-exec` for the PTY, executable-fd, group, file I/O
+and exec rollback probes. The full set runs 25 fresh boots.
 
 ```sh
 python3 -B scripts/linux_smoke.py --pty-exec --kernel /absolute/path/to/Image \
@@ -15,6 +15,16 @@ probes are checks of the supplied image, not an automatic proof or a substitute
 for the separate Linux/BusyBox paired collector. Use `--network` with the
 network image to repeat the probes on the VirtIO platform with no port
 forwarding.
+
+`exec-rollback` checks the kernel's fixed-size memory pool. The candidate
+image needs one code page followed by 64 MiB of zero-initialized data.
+It cannot fit while the caller is live. After each of 32 `ENOMEM` returns
+the caller checks its original data, close-on-exec flag, file offsets and
+contents. A smaller exec then succeeds, closes just the flagged descriptor
+and reads the next byte from the surviving one. The memory audit counts
+the two complete images plus the 32 retired candidate pages and observes
+all-zero reuse. The exact expected count comes from the linked ELF headers,
+128 stack pages per image and one signal trampoline per image.
 
 `file-io` checks regular-file, directory, pipe, terminal, path-only and
 closed descriptors for the sync calls. It checks `sendfile` with separate

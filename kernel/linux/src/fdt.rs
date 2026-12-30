@@ -60,7 +60,7 @@ fn set<T>(slot: &mut Option<T>, v: T) -> Result<(), Error> {
     Ok(())
 }
 
-/// Accepts one root memory bank, one chosen node, empty reserve map, and no
+/// Accepts one available root memory bank, one chosen node, empty reserve map, and no
 /// reserved-memory children. The caller separately validates physical layout.
 pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
     if u32be(blob, 0)? != 0xd00dfeed {
@@ -115,6 +115,7 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
     let mut seen_reserved = false;
     let mut candidate = false;
     let mut type_memory = None;
+    let mut status = None;
     let mut reg = None;
     let mut memory = None;
     let mut addr_cells = None;
@@ -155,6 +156,7 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
                     }
                     candidate = name == b"memory" || name.starts_with(b"memory@");
                     type_memory = None;
+                    status = None;
                     reg = None;
                 } else if depth == 2 && reserved {
                     return Err(Error::Unsupported);
@@ -170,6 +172,13 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
                         return Err(Error::Conflict);
                     }
                     if candidate || type_memory == Some(true) {
+                        // A bank may also be identified by a late device_type.
+                        // Only absent or explicitly available status is usable.
+                        if let Some(raw) = status
+                            && !matches!(one_string(raw)?, b"okay" | b"ok")
+                        {
+                            return Err(Error::Unsupported);
+                        }
                         let r = reg.ok_or(Error::Missing)?;
                         set(&mut memory, r)?;
                     }
@@ -222,6 +231,7 @@ pub fn parse(blob: &[u8]) -> Result<Boot<'_>, Error> {
                         b"device_type" => {
                             set(&mut type_memory, one_string(value)? == b"memory")?;
                         }
+                        b"status" => set(&mut status, value)?,
                         b"reg" => set(&mut reg, value)?,
                         _ => {}
                     }
@@ -290,8 +300,11 @@ mod tests {
         }
     }
     fn tree(extra_reserved: bool) -> Vec<u8> {
+        tree_with_status(extra_reserved, &[])
+    }
+    fn tree_with_status(extra_reserved: bool, statuses: &[&[u8]]) -> Vec<u8> {
         let names =
-            b"#address-cells\0#size-cells\0reg\0linux,initrd-start\0linux,initrd-end\0bootargs\0";
+            b"#address-cells\0#size-cells\0reg\0linux,initrd-start\0linux,initrd-end\0bootargs\0status\0";
         let mut s = Vec::new();
         node(b"", &mut s);
         prop(0, &2u32.to_be_bytes(), &mut s);
@@ -302,6 +315,9 @@ mod tests {
             word(x, &mut reg);
         }
         prop(27, &reg, &mut s);
+        for status in statuses {
+            prop(76, status, &mut s);
+        }
         word(2, &mut s);
         node(b"chosen", &mut s);
         prop(31, &0x48000000u32.to_be_bytes(), &mut s);
@@ -346,6 +362,33 @@ mod tests {
             (0x48000000, 0x48100000)
         );
         assert_eq!(boot.bootargs, b"test=1");
+    }
+    #[test]
+    fn a_bank_must_be_available() {
+        for status in [b"ok\0".as_slice(), b"okay\0"] {
+            assert!(parse(&tree_with_status(false, &[status])).is_ok());
+        }
+        for status in [
+            b"disabled\0".as_slice(),
+            b"reserved\0",
+            b"fail\0",
+            b"other\0",
+        ] {
+            assert_eq!(
+                parse(&tree_with_status(false, &[status])),
+                Err(Error::Unsupported)
+            );
+        }
+        for status in [b"okay".as_slice(), b"okay\0disabled\0"] {
+            assert_eq!(
+                parse(&tree_with_status(false, &[status])),
+                Err(Error::Structure)
+            );
+        }
+        assert_eq!(
+            parse(&tree_with_status(false, &[b"okay\0", b"ok\0"])),
+            Err(Error::Conflict)
+        );
     }
     #[test]
     fn rejects_reserved_and_truncation() {

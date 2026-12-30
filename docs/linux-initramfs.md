@@ -92,8 +92,9 @@ launcher, memory topology or peripherals.
 
 The bootstrap first establishes the fixed privileged mappings and range
 checks the FDT header and declared size before reading through them.
-[The parser](../kernel/linux/src/fdt.rs) requires a single memory bank, an
-empty reserve map, no reserved-memory children, and chosen initrd bounds.
+[The parser](../kernel/linux/src/fdt.rs) requires one available memory bank,
+an empty reserve map, no reserved-memory children and chosen initrd bounds.
+Memory status must be absent, `ok` or `okay`.
 The runner supplies `rdinit=/init`. The FDT is at most 2 MiB, the initrd
 at most 16 MiB. [Layout admission](../kernel/linux/src/layout.rs) checks
 the linked end and exact RAM bank, containment and page-rounded separation
@@ -263,7 +264,8 @@ including 16-bit wire wrap. RX relies on the pinned device completing in
 publication order. TX and entropy have one request in flight at a time.
 The driver performs full-system barriers and bounded completion waits.
 Its BSS pages stay pinned outside the user pool for the whole boot.
-Ordinary shutdown resets the devices and checks queue state.
+Ordinary shutdown resets the devices and checks queue state. An archive
+or init refusal after device setup stops the posted queues before poweroff.
 
 The launcher and QEMU are trusted to provide coherent identity DMA and to
 touch only posted buffers. There is no SMMU or hardware enforcement of
