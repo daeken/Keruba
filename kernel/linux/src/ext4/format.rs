@@ -1,6 +1,6 @@
 //! The two admitted 4 KiB formats share one allocation engine. Checksummed
 //! volumes have a 64-byte descriptor, optional online-growth reservations,
-//! and no journal. The feature enabling directory indexes is harmless for
+//! and an optional internal journal. The feature enabling directory indexes is harmless for
 //! linear directories. The inode decoder rejects actual indexed directories.
 use super::{Block, EIO, EOPNOTSUPP, checksum::Checksums, get16, get32};
 
@@ -8,6 +8,7 @@ use super::{Block, EIO, EOPNOTSUPP, checksum::Checksums, get16, get32};
 pub(super) struct Format {
     pub(super) checksums: Option<Checksums>,
     pub(super) resize: bool,
+    pub(super) journal: bool,
     pub(super) reserved_gdt: u16,
 }
 
@@ -20,7 +21,9 @@ impl Format {
         let resize = compat & 0x10 != 0;
         let checksums = match (compat, incompat, ro, get16(sb, 0xfe)) {
             (0, 0x42, 0x63, 0 | 32) => None,
-            (0x28 | 0x38, 0x2c2 | 0x22c2, 0x46b, 64) => Some(Checksums::from_super(sb).ok_or(EIO)?),
+            (0x28 | 0x38 | 0x2c | 0x3c, 0x2c2 | 0x22c2, 0x46b, 64) => {
+                Some(Checksums::from_super(sb).ok_or(EIO)?)
+            }
             _ => return Err(EOPNOTSUPP),
         };
         if !resize && reserved_gdt != 0 || reserved_gdt > 1024 {
@@ -29,6 +32,7 @@ impl Format {
         Ok(Self {
             checksums,
             resize,
+            journal: compat & 4 != 0,
             reserved_gdt,
         })
     }

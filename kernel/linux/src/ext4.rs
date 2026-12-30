@@ -1,4 +1,4 @@
-//! Block and inode access for a clean, single-group, non-journaled ext4 volume.
+//! Block and inode access for a clean, single-group ext4 volume.
 //!
 //! The caller serializes access, supplies directory contents, and manages name
 //! lookup and link counts. `begin` persists the dirty flag before mutation.
@@ -9,6 +9,7 @@ mod checksum;
 mod extents;
 mod format;
 mod inode;
+mod journal;
 mod resize;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -17,6 +18,7 @@ use checksum::{Checksums, InodeSeed};
 use extents::{Map, block_count};
 use format::Format;
 use inode::Inode;
+use journal::Journal;
 
 pub const BLOCK_SIZE: usize = 4096;
 pub const ROOT_INO: u32 = 2;
@@ -109,6 +111,7 @@ impl<'a> Payload<'a> {
 #[derive(Clone)]
 pub struct Volume {
     format: Format,
+    journal: Option<Journal>,
     fsid: u64,
     blocks: u32,
     reserved_blocks: u32,
@@ -186,6 +189,15 @@ impl Volume {
         {
             return Err(EIO);
         }
+        let journal = if format.journal {
+            let log = Journal::load(dev, sb, blocks)?;
+            if !log.empty() {
+                return Err(EIO);
+            }
+            Some(log)
+        } else {
+            None
+        };
         dev.read(1, &mut buf)?;
         let desc: [u8; 64] = buf[..64].try_into().unwrap();
         format.check_group(&desc, inodes)?;
@@ -225,6 +237,7 @@ impl Volume {
         let inode_bitmap = buf;
         let volume = Self {
             format,
+            journal,
             fsid,
             blocks,
             reserved_blocks,
@@ -268,17 +281,24 @@ impl Volume {
                     continue;
                 }
                 self.verify_inode(ino, bytes)?;
+                let claim = |block| {
+                    if !self.is_allocated_data(block) || bit_set(&claimed, block) {
+                        return Err(EIO);
+                    }
+                    set_bit(&mut claimed, block, true);
+                    Ok(())
+                };
                 if ino == resize::INO && self.format.resize {
-                    resize::validate(dev, bytes, self.format.reserved_gdt, |block| {
-                        if !self.is_allocated_data(block) || bit_set(&claimed, block) {
-                            return Err(EIO);
-                        }
-                        set_bit(&mut claimed, block, true);
-                        Ok(())
-                    })?;
+                    resize::validate(dev, bytes, self.format.reserved_gdt, claim)?;
                     continue;
                 }
                 let inode = Inode::from_bytes(bytes);
+                if ino == journal::INO
+                    && let Some(log) = self.journal
+                {
+                    log.validate(&inode, claim)?;
+                    continue;
+                }
                 if ino < FIRST_INO && ino != ROOT_INO {
                     inode.check_reserved()?;
                     continue;
@@ -290,13 +310,7 @@ impl Volume {
                 }
                 dirs += u16::from(kind == S_IFDIR);
                 let map = self.map(dev, ino, &inode, meta)?;
-                map.visit_blocks(|block| {
-                    if bit_set(&claimed, block) {
-                        return Err(EIO);
-                    }
-                    set_bit(&mut claimed, block, true);
-                    Ok(())
-                })?;
+                map.visit_blocks(claim)?;
             }
         }
         if dirs != self.dirs || count_free(&claimed, self.blocks) != self.free_blocks {
@@ -323,8 +337,12 @@ impl Volume {
     }
 
     pub fn data_blocks(&self) -> u32 {
-        // Superblock, descriptors, two bitmaps, and the inode table.
-        self.blocks - 4 - self.inodes / INODES_PER_BLOCK - u32::from(self.format.reserved_gdt)
+        // Static metadata, growth reservations and the internal journal.
+        self.blocks
+            - 4
+            - self.inodes / INODES_PER_BLOCK
+            - u32::from(self.format.reserved_gdt)
+            - self.journal.map_or(0, |log| log.len)
     }
 
     pub fn blocks(&self) -> u32 {
@@ -513,6 +531,9 @@ impl Volume {
     }
 
     pub fn begin(&mut self, dev: &mut dyn Device) -> Result<(), i32> {
+        if self.journal.is_some() {
+            return Err(EROFS);
+        }
         match self.state {
             State::Clean => {}
             State::Dirty => return Ok(()),
