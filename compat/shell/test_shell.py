@@ -256,20 +256,25 @@ def run_tools(args):
                     raise AssertionError(f"{marker!r} missing for {line!r}: {output!r}")
                 if b"_FAIL\r\n" in output:
                     raise AssertionError(f"explicit failure for {line!r}: {output!r}")
-            # Check both sides of the IXOFF threshold, record truncation
-            # including the newline, and a subsequent independent record.
-            for length, ixoff in [(n, True) for n in (1024, 3967, 3968, 4094, 4095, 4096, 5000, 1)] + [(5000, False)]:
+            # BusyBox read -t 0 polls without consuming. Mark a complete,
+            # unread record before starting head, so a reader cannot drain
+            # the line before the serial driver transmits its stop byte.
+            cases = [(n, True) for n in (1024, 3967, 3968, 4094, 4095, 4096, 5000, 1)] + [(5000, False)]
+            for length, ixoff in cases:
                 mode = b"ixoff" if ixoff else b"-ixoff"
-                process.stdin.write(b"stty -echo icanon " + mode + b"; echo SEND; head -n1 | wc -c; stty echo ixoff\n")
+                process.stdin.write(b"stty -echo icanon " + mode + b"; echo SEND; "
+                                    b"until read -t 0 line; do :; done; echo DRAIN; "
+                                    b"head -n1 | wc -c; stty echo ixoff\n")
                 process.stdin.flush()
                 prompt(needle=b"\r\nSEND\r\n")
                 process.stdin.write(b"x" * length + b"\n")
                 process.stdin.flush()
                 output = prompt()
-                flow = b"\x13\x11" if ixoff and length + 1 > 3968 else b""
-                expected = flow + f"{min(length + 1, 4096)}\r\nkeruba$ ".encode()
+                flow = ixoff and length + 1 > 3968
+                before_read = b"\x13DRAIN\r\n\x11" if flow else b"DRAIN\r\n"
+                expected = before_read + f"{min(length + 1, 4096)}\r\nkeruba$ ".encode()
                 if output != expected:
-                    raise AssertionError(f"canonical input of {length} bytes: {output!r}")
+                    raise AssertionError(f"canonical input of {length} bytes, {mode!r}: {output!r}")
             process.stdin.close()
             process.stdin = None
             remaining, _ = process.communicate(timeout=15)

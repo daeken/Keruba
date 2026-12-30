@@ -77,8 +77,13 @@ Ctrl-D, piped EOF, `ps`, device files, archive round trips and applet
 pipelines. They check `dd conv=fsync`, `sync -f` and a copy and pipe of
 all 1,312,536 BusyBox bytes. A 1,287-byte burst exercises a previous
 input loss. Canonical lines cross the software flow-control boundary
-and the 4096-byte record limit. The exact stop and start bytes are
-checked with `IXOFF` enabled and their absence is checked with it disabled.
+and the 4096-byte record limit. BusyBox `read -t 0` polls for the complete
+record without consuming it. The shell prints `DRAIN` before starting
+the reader. When `IXOFF` is enabled and the record exceeds 3968 bytes,
+the stop byte must precede that marker and the start byte must follow it.
+Both bytes must be absent below the threshold and with `IXOFF` disabled.
+The test compares the entire response, including the count and next prompt.
+
 The metadata comparison records exact directory sizes, links, holes,
 truncation, block counts and `du` on both kernels. During a paste the
 terminal can echo a suffix of the input while ash changes modes. In

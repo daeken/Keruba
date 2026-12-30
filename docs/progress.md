@@ -58,6 +58,13 @@ both `-10` and `-12`. Queuing PL011 transmission fixed its earlier duplicate
 output in the observed runs. The [comparison](../compat/m4/README.md)
 continues to reject every difference.
 
+`check-clean-8dd7eb9` exposed a race in the separate long-line check.
+Linux returned 4096 bytes for a 5000-byte input without either IXOFF
+byte. The test now polls for the complete record and emits a marker
+before consuming it. A long single-boot experiment also caught Linux
+printing its random-initialization message inside a response. Keep the
+byte checks strict and repeat the nine cases on fresh boots.
+
 ## Boundaries and next work
 
 One QEMU CPU, trusted root programs, RAM storage and coherent DMA only.
