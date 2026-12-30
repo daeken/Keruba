@@ -85,7 +85,14 @@ Both bytes must be absent below the threshold and with `IXOFF` disabled.
 The test compares the entire response, including the count and next prompt.
 
 The metadata comparison records exact directory sizes, links, holes,
-truncation, block counts and `du` on both kernels. During a paste the
+truncation, block counts and `du` on both kernels. It opens the second
+of two hard links, reopens it through proc and moves it into a directory.
+Both descriptors must follow the new name. Unlink and replacement leave
+the original data readable. A replacement open keeps its own contents.
+The comparison checks independent offsets and the full ` (deleted)`
+paths after renaming, deleting and recreating the parent directory.
+
+During a paste the
 terminal can echo a suffix of the input while ash changes modes. In
 `check-20261230-09` the echoed suffix began at `META_END` and produced
 an extra delimiter before the real results. The comparison failed.

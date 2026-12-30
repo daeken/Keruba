@@ -176,8 +176,7 @@ impl Kernel<'_> {
         self.files.check_install(&self.task().fds)?;
 
         self.fs.set_now(self.now());
-        let mut resolved = [0u8; PATH_MAX];
-        let path = if let Some(link) = self.proc_link(base, path)? {
+        let (node, name) = if let Some(link) = self.proc_link(base, path)? {
             if options.create && options.exclusive {
                 return Err(EEXIST);
             }
@@ -185,17 +184,21 @@ impl Kernel<'_> {
                 return Err(40);
             }
             if matches!(
-                link,
+                link.target,
                 fd::Target::PipeRead(_) | fd::Target::PipeWrite(_) | fd::Target::Socket(_)
             ) {
                 return Err(ENXIO);
             }
-            let n = self.proc_name(link, &mut resolved)?;
-            &resolved[..n]
+            if let Some(entry) = link.entry {
+                (self.fs.reopen(&entry, options)?, Some(entry))
+            } else {
+                let mut resolved = [0u8; PATH_MAX];
+                let n = self.proc_name(&link, &mut resolved)?;
+                self.fs.open_named(base, &resolved[..n], options)?
+            }
         } else {
-            path
+            self.fs.open_named(base, path, options)?
         };
-        let (node, name) = self.fs.open_named(base, path, options)?;
         let result = self.install_open_node(node, name, flags, saved_flags, options.path_only);
         match result {
             Ok(fd) => Ok(fd as usize),
@@ -211,11 +214,20 @@ impl Kernel<'_> {
     fn install_open_node(
         &mut self,
         node: vfs::Node,
-        name: Option<vfs::ExecName>,
+        name: Option<vfs::DirectoryEntry>,
         flags: u32,
         saved_flags: u32,
         path_only: bool,
     ) -> Result<i32, i32> {
+        if let Some(link) = name {
+            return self.files.install_file(
+                &mut self.tasks[self.current].fds,
+                &mut self.fs,
+                link,
+                saved_flags,
+                flags & fd::O_CLOEXEC != 0,
+            );
+        }
         let stat = self.fs.stat(node)?;
         let mut target = fd::Target::File(node);
         if !path_only && stat.mode & vfs::S_IFMT == vfs::S_IFCHR {
@@ -255,12 +267,11 @@ impl Kernel<'_> {
                 _ => return Err(ENXIO),
             }
         }
-        let installed = self.files.install_named(
+        let installed = self.files.install(
             &mut self.tasks[self.current].fds,
             target,
             saved_flags,
             flags & fd::O_CLOEXEC != 0,
-            name,
         );
         if let fd::Target::Pty { master, id, .. } = target {
             if installed.is_err() {
@@ -398,7 +409,7 @@ impl Kernel<'_> {
         }
         self.fs.set_now(self.now());
         if let Some(name) = self.fs.rename(old_base, source, new_base, dest)? {
-            self.files.renamed(name);
+            self.files.renamed(&mut self.fs, name);
         }
         Ok(0)
     }
@@ -564,7 +575,7 @@ impl Kernel<'_> {
         if !path.is_empty()
             && let Some(link) = self.proc_link(self.at(fd, path)?, path)?
         {
-            let n = self.proc_name(link, &mut buffer)?.min(size as usize);
+            let n = self.proc_name(&link, &mut buffer)?.min(size as usize);
             self.copyout(out, &buffer[..n])?;
             return Ok(n);
         }
@@ -663,7 +674,7 @@ impl Kernel<'_> {
                 if flags & AT_SYMLINK_NOFOLLOW != 0 {
                     return Ok(AbiStat::special(5, 1, vfs::S_IFLNK | 0o700, (0, 0)));
                 }
-                return self.target_stat(link);
+                return self.target_stat(link.target);
             }
             self.fs
                 .lookup(self.at(fd, path)?, path, flags & AT_SYMLINK_NOFOLLOW == 0)?

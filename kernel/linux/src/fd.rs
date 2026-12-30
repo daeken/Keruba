@@ -1,5 +1,5 @@
 //! Bounded descriptor tables, shared open descriptions, and pipe FIFOs.
-use super::vfs::{ExecName, Node, Vfs};
+use super::vfs::{DirectoryEntry, Node, Vfs};
 
 pub type Result<T> = core::result::Result<T, i32>;
 pub const O_ACCMODE: u32 = 3;
@@ -39,7 +39,7 @@ struct Descriptor {
 #[derive(Clone, Copy)]
 struct Ofd {
     target: Target,
-    exec_name: Option<ExecName>,
+    opened_link: Option<DirectoryEntry>,
     flags: u32,
     offset: u64,
     refs: u32,
@@ -149,13 +149,31 @@ impl Files {
         self.install_named(fds, target, flags, cloexec, None)
     }
 
-    pub fn install_named(
+    /// Each independent open pins its own parent. Duplicated descriptors
+    /// share that pin until the last close, just like the file reference.
+    pub fn install_file(
+        &mut self,
+        fds: &mut Fds,
+        fs: &mut Vfs<'_>,
+        link: DirectoryEntry,
+        flags: u32,
+        cloexec: bool,
+    ) -> Result<i32> {
+        fs.retain(link.parent)?;
+        let result = self.install_named(fds, Target::File(link.node), flags, cloexec, Some(link));
+        if result.is_err() {
+            fs.release(link.parent)?;
+        }
+        result
+    }
+
+    fn install_named(
         &mut self,
         fds: &mut Fds,
         target: Target,
         flags: u32,
         cloexec: bool,
-        exec_name: Option<ExecName>,
+        opened_link: Option<DirectoryEntry>,
     ) -> Result<i32> {
         if matches!(target, Target::PipeRead(_) | Target::PipeWrite(_)) {
             return Err(EINVAL);
@@ -173,7 +191,7 @@ impl Files {
         let ofd = self.free_ofd()?;
         self.ofds[ofd] = Some(Ofd {
             target,
-            exec_name,
+            opened_link,
             flags: flags & !O_CLOEXEC,
             offset: 0,
             refs: 1,
@@ -184,15 +202,21 @@ impl Files {
     pub fn target(&self, fds: &Fds, fd: i32) -> Result<Target> {
         Ok(self.entry(fds, fd)?.target)
     }
-    pub fn exec_name(&self, fds: &Fds, fd: i32) -> Result<Option<ExecName>> {
-        Ok(self.entry(fds, fd)?.exec_name)
+    pub fn opened_link(&self, fds: &Fds, fd: i32) -> Result<Option<DirectoryEntry>> {
+        Ok(self.entry(fds, fd)?.opened_link)
     }
     /// A rename follows the entry across all opens, dup and fork. Unlink
     /// leaves the cached basename intact, even if its old slot is reused.
-    pub fn renamed(&mut self, new: ExecName) {
+    pub fn renamed(&mut self, fs: &mut Vfs<'_>, new: DirectoryEntry) {
         for ofd in self.ofds.iter_mut().flatten() {
-            if ofd.exec_name.is_some_and(|old| old.same_entry(new)) {
-                ofd.exec_name = Some(new);
+            if let Some(old) = &mut ofd.opened_link
+                && old.same_entry(&new)
+            {
+                if old.parent != new.parent {
+                    fs.retain(new.parent).expect("live rename destination");
+                    fs.release(old.parent).expect("retained rename source");
+                }
+                *old = new;
             }
         }
     }
@@ -315,6 +339,9 @@ impl Files {
             return Ok(());
         }
         let target = ofd.target;
+        if let Some(link) = &ofd.opened_link {
+            fs.release(link.parent)?;
+        }
         self.ofds[d.ofd] = None;
         match target {
             Target::File(node) => fs.release(node)?,
@@ -387,14 +414,14 @@ impl Files {
         };
         self.ofds[ro] = Some(Ofd {
             target: Target::PipeRead(id),
-            exec_name: None,
+            opened_link: None,
             flags: flags & O_NONBLOCK,
             offset: 0,
             refs: 1,
         });
         self.ofds[wo] = Some(Ofd {
             target: Target::PipeWrite(id),
-            exec_name: None,
+            opened_link: None,
             flags: (flags & O_NONBLOCK) | 1,
             offset: 0,
             refs: 1,
@@ -479,7 +506,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exec_name_tracks_only_the_opened_link_and_survives_replacement() {
+    fn opened_link_tracks_its_own_renames_and_survives_replacement() {
         let mut memory = [0; 4096];
         let mut fs = Vfs::new(&mut memory);
         let mut files = Files::new();
@@ -491,7 +518,7 @@ mod tests {
         };
         let (node, source) = fs.open_named(ROOT, b"source", options).unwrap();
         let source = files
-            .install_named(&mut parent, Target::File(node), 0, false, source)
+            .install_file(&mut parent, &mut fs, source.unwrap(), 0, false)
             .unwrap();
         fs.link(node, ROOT, b"second").unwrap();
         fs.symlink(b"second", ROOT, b"via").unwrap();
@@ -502,7 +529,7 @@ mod tests {
         let (same, second) = fs.open_named(ROOT, b"via", path).unwrap();
         assert_eq!(same, node);
         let second = files
-            .install_named(&mut parent, Target::File(same), 0, false, second)
+            .install_file(&mut parent, &mut fs, second.unwrap(), 0, false)
             .unwrap();
         let dup = files.dup_min(&mut parent, second, 0, false).unwrap();
         let mut child = files.fork(&parent).unwrap();
@@ -510,41 +537,120 @@ mod tests {
         // A same-inode destination leaves both hard links unchanged.
         assert_eq!(fs.rename(ROOT, b"source", ROOT, b"second"), Ok(None));
         let read = |files: &Files, fds: &Fds, fd| {
-            files.exec_name(fds, fd).unwrap().unwrap().bytes().to_vec()
+            files
+                .opened_link(fds, fd)
+                .unwrap()
+                .unwrap()
+                .bytes()
+                .to_vec()
         };
         assert_eq!(read(&files, &child, second), b"second");
         let update = fs
             .rename(ROOT, b"second", ROOT, b"a-long-executable")
             .unwrap()
             .unwrap();
-        files.renamed(update);
+        files.renamed(&mut fs, update);
         assert_eq!(read(&files, &parent, source), b"source");
-        assert_eq!(read(&files, &parent, dup), b"a-long-executab");
-        assert_eq!(read(&files, &child, second), b"a-long-executab");
+        assert_eq!(read(&files, &parent, dup), b"a-long-executable");
+        assert_eq!(read(&files, &child, second), b"a-long-executable");
 
         // The replaced descriptor must not follow the new occupant.
-        let (other, name) = fs.open_named(ROOT, b"other", options).unwrap();
+        let (_, name) = fs.open_named(ROOT, b"other", options).unwrap();
         let fd = files
-            .install_named(&mut parent, Target::File(other), 0, false, name)
+            .install_file(&mut parent, &mut fs, name.unwrap(), 0, false)
             .unwrap();
         for (old, new) in [
             ("other", "a-long-executable"),
             ("a-long-executable", "next"),
         ] {
-            files.renamed(
-                fs.rename(ROOT, old.as_bytes(), ROOT, new.as_bytes())
-                    .unwrap()
-                    .unwrap(),
-            );
+            let update = fs
+                .rename(ROOT, old.as_bytes(), ROOT, new.as_bytes())
+                .unwrap()
+                .unwrap();
+            files.renamed(&mut fs, update);
         }
         assert_eq!(read(&files, &parent, fd), b"next");
-        assert_eq!(read(&files, &child, second), b"a-long-executab");
+        assert_eq!(read(&files, &child, second), b"a-long-executable");
+        let replaced = files.opened_link(&child, second).unwrap().unwrap();
+        let mut buf = [0; 128];
+        let len = fs.path_of_entry(&replaced, &mut buf).unwrap();
+        assert_eq!(&buf[..len], b"/a-long-executable (deleted)");
+        assert_eq!(fs.path_of_entry(&replaced, &mut buf[..len - 1]), Err(34));
         files
             .close_all(&mut child, &mut fs, |_| unreachable!())
             .unwrap();
         files
             .close_all(&mut parent, &mut fs, |_| unreachable!())
             .unwrap();
+    }
+
+    #[test]
+    fn reopened_link_pins_removed_ancestors_until_the_last_description_closes() {
+        let mut memory = [0; 4096];
+        let mut fs = Vfs::new(&mut memory);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let source = fs.mkdir(ROOT, b"source", 0o755, 0).unwrap();
+        let top = fs.mkdir(ROOT, b"top", 0o755, 0).unwrap();
+        let mid = fs.mkdir(top, b"mid", 0o755, 0).unwrap();
+        let leaf = fs.mkdir(mid, b"leaf", 0o755, 0).unwrap();
+        let create = OpenOptions {
+            create: true,
+            ..OpenOptions::default()
+        };
+        let (node, link) = fs.open_named(source, b"data", create).unwrap();
+        let fd = files
+            .install_file(&mut fds, &mut fs, link.unwrap(), 0, false)
+            .unwrap();
+        let dup = files.dup_min(&mut fds, fd, 0, false).unwrap();
+        files.set_offset(&fds, fd, 7).unwrap();
+        let moved = fs.rename(source, b"data", leaf, b"new").unwrap().unwrap();
+        files.renamed(&mut fs, moved);
+        fs.unlink(ROOT, b"source", true).unwrap();
+        assert_eq!(fs.stat(source), Err(2));
+        let link = files.opened_link(&fds, dup).unwrap().unwrap();
+        fs.unlink(leaf, b"new", false).unwrap();
+        fs.unlink(mid, b"leaf", true).unwrap();
+        fs.unlink(top, b"mid", true).unwrap();
+        fs.rename(ROOT, b"top", ROOT, b"renamed").unwrap();
+        let mut buf = [0; 128];
+        assert_eq!(fs.getcwd(leaf, &mut buf), Err(2));
+        assert_eq!(fs.lookup(top, b"mid", true), Err(2));
+        assert_eq!(fs.stat(top).unwrap().size, 40);
+        assert!(fs.next_dirent(top, 2).unwrap().is_none());
+        let len = fs.path_of_entry(&link, &mut buf).unwrap();
+        assert_eq!(&buf[..len], b"/renamed/mid/leaf/new (deleted)");
+        fs.unlink(ROOT, b"renamed", true).unwrap();
+        let replacement = fs.mkdir(ROOT, b"renamed", 0o755, 0).unwrap();
+        // A new open has its own offset and flags. It keeps just one pin
+        // even if a descriptor is duplicated or inherited.
+        assert_eq!(fs.reopen(&link, create), Ok(node));
+        let again = files
+            .install_file(&mut fds, &mut fs, link, O_APPEND, true)
+            .unwrap();
+        assert_eq!(files.offset(&fds, dup), Ok(7));
+        assert_eq!(files.offset(&fds, again), Ok(0));
+        assert_eq!(files.getfl(&fds, again), Ok(O_APPEND));
+        assert_eq!(files.getfd(&fds, again), Ok(FD_CLOEXEC));
+        for old in [fd, dup] {
+            files
+                .close(&mut fds, old, &mut fs, |_| unreachable!())
+                .unwrap();
+        }
+        let mut child = files.fork(&fds).unwrap();
+        files
+            .close_all(&mut fds, &mut fs, |_| unreachable!())
+            .unwrap();
+        let link = files.opened_link(&child, again).unwrap().unwrap();
+        let len = fs.path_of_entry(&link, &mut buf).unwrap();
+        assert_eq!(&buf[..len], b"/renamed/mid/leaf/new (deleted)");
+        files
+            .close_all(&mut child, &mut fs, |_| unreachable!())
+            .unwrap();
+        for old in [node, leaf, mid, top] {
+            assert_eq!(fs.stat(old), Err(2));
+        }
+        assert_eq!(fs.lookup(ROOT, b"renamed", true), Ok(replacement));
     }
 
     #[test]

@@ -43,6 +43,33 @@ for i in 127 128; do
   stat -c '%s %b' link
   rm link
 done
+exec 3<hard
+readlink /proc/self/fd/3
+exec 4</proc/self/fd/3
+mv hard f/renamed-alias-over-fifteen
+readlink /proc/self/fd/3
+readlink /proc/self/fd/4
+rm f/renamed-alias-over-fifteen
+printf new >f/renamed-alias-over-fifteen
+readlink /proc/self/fd/3
+readlink /proc/self/fd/4
+cat <&3; echo
+cat <&4; echo
+cat /proc/self/fd/3; echo
+cat /proc/self/fd/4; echo
+cat f/renamed-alias-over-fifteen; echo
+exec 5<f/renamed-alias-over-fifteen
+mv y f/renamed-alias-over-fifteen
+readlink /proc/self/fd/5
+rm f/renamed-alias-over-fifteen
+mv f old-dir
+rmdir old-dir
+mkdir old-dir
+readlink /proc/self/fd/4
+readlink /proc/self/fd/5
+cat /proc/self/fd/4; echo
+cat /proc/self/fd/5; echo
+exec 3<&- 4<&- 5<&-
 printf 'META_%s\\n' END
 )
 printf 'META_%s=%s\\n' EXIT "$?"
@@ -64,6 +91,21 @@ EXPECTED = b"""META_BEGIN
 16 512
 127 0
 128 8
+/tmp/work/hard
+/tmp/work/f/renamed-alias-over-fifteen
+/tmp/work/f/renamed-alias-over-fifteen
+/tmp/work/f/renamed-alias-over-fifteen (deleted)
+/tmp/work/f/renamed-alias-over-fifteen (deleted)
+x
+x
+x
+x
+new
+/tmp/work/f/renamed-alias-over-fifteen (deleted)
+/tmp/work/old-dir/renamed-alias-over-fifteen (deleted)
+/tmp/work/old-dir/renamed-alias-over-fifteen (deleted)
+x
+new
 META_END
 """.replace(b"\n", b"\r\n")
 FINISH = (b"keruba$ printf 'META_%s=%s\\n' EXIT \"$?\"\r\n"
@@ -119,7 +161,7 @@ def main():
             if item["archive_sha256"] != record["boots"][0]["archive_sha256"]:
                 raise ValueError("shell archives differ")
         record["result"] = "pass"
-        print("Matched directory, file, hard-link, symlink, sparse, truncate and du observations.")
+        print("Matched file metadata, sparse data, du, proc fd links and independent reopen after deletion.")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         record.update(result="failure", detail=str(error))
         print(error, file=sys.stderr)

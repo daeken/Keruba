@@ -4,13 +4,18 @@
 use crate::{Kernel, State};
 use keruba_linux::{
     fd::Target,
-    vfs::{self, Node, ROOT, Result, S_IFCHR, info::Info},
+    vfs::{self, DirectoryEntry, Node, ROOT, Result, S_IFCHR, info::Info},
 };
 
 #[derive(Default)]
 pub(crate) struct Mounts {
     pts: Option<Node>,
 }
+pub(crate) struct ProcLink {
+    pub target: Target,
+    pub entry: Option<DirectoryEntry>,
+}
+
 const BUSY: i32 = 16;
 const UNSUPPORTED: i32 = 95;
 
@@ -90,7 +95,7 @@ impl Kernel<'_> {
         self.mounts.pts == Some(node) || self.fs.proc_root() == Some(node)
     }
     /// Only the final path component can be a magic link in this subset.
-    pub(crate) fn proc_link(&self, base: Node, path: &[u8]) -> Result<Option<Target>> {
+    pub(crate) fn proc_link(&self, base: Node, path: &[u8]) -> Result<Option<ProcLink>> {
         if self.fs.proc_root().is_none() {
             return Ok(None);
         }
@@ -105,12 +110,16 @@ impl Kernel<'_> {
         };
         let info = self.fs.info(parent)?;
         if info == Some(Info::Process(self.current)) {
-            return Ok(match name {
-                b"exe" => Some(Target::File(self.task().exe)),
-                b"cwd" => Some(Target::File(self.task().cwd)),
-                b"root" => Some(Target::File(ROOT)),
-                _ => None,
-            });
+            let node = match name {
+                b"exe" => self.task().exe,
+                b"cwd" => self.task().cwd,
+                b"root" => ROOT,
+                _ => return Ok(None),
+            };
+            return Ok(Some(ProcLink {
+                target: Target::File(node),
+                entry: None,
+            }));
         }
         if info != Some(Info::Descriptors(self.current)) {
             return Ok(None);
@@ -127,10 +136,18 @@ impl Kernel<'_> {
                 num.checked_mul(10)?.checked_add(i32::from(b - b'0'))
             })
             .ok_or(2)?;
-        self.fd_target(fd).map(Some).map_err(|_| 2)
+        let target = self.fd_target(fd).map_err(|_| 2)?;
+        let entry = self
+            .files
+            .opened_link(&self.task().fds, fd)
+            .map_err(|_| 2)?;
+        Ok(Some(ProcLink { target, entry }))
     }
-    pub(crate) fn proc_name(&self, target: Target, out: &mut [u8]) -> Result<usize> {
-        let (label, number) = match target {
+    pub(crate) fn proc_name(&self, link: &ProcLink, out: &mut [u8]) -> Result<usize> {
+        if let Some(entry) = &link.entry {
+            return self.fs.path_of_entry(entry, out);
+        }
+        let (label, number) = match link.target {
             Target::File(n) | Target::Pty { node: n, .. } => return self.fs.path_of(n, out),
             Target::Console => {
                 let path = b"/dev/console";

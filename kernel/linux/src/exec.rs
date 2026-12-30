@@ -6,7 +6,7 @@ use crate::memory::{Memory, Perm, Registers, Space};
 use keruba_linux::{
     elf,
     layout::PAGE,
-    vfs::{ExecName, Node, Result, Vfs},
+    vfs::{DirectoryEntry, Node, Result, Vfs},
 };
 
 pub const TRAMPOLINE: usize = 0x3fff_f000;
@@ -214,7 +214,7 @@ pub struct Program<'a> {
     pub path: &'a [u8],
     // Empty-path exec uses the file's directory entry for comm, while
     // AT_EXECFN and a script's interpreter argument keep /dev/fd/N.
-    pub fd_name: Option<ExecName>,
+    pub fd_name: Option<DirectoryEntry>,
 }
 
 pub fn load_node(
@@ -312,7 +312,7 @@ pub fn load_node(
         brk: plan.brk,
         file,
         command: crate::procfs::Command::new(
-            fd_name.as_ref().map_or(path, ExecName::bytes),
+            fd_name.as_ref().map_or(path, DirectoryEntry::bytes),
             arg_start,
             &args.data[..if args.argc < args.count {
                 args.offsets[args.argc]

@@ -113,7 +113,7 @@ pub struct Dirent<'a> {
     pub next: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Name {
     len: u8,
     bytes: [u8; NAME_MAX],
@@ -137,38 +137,23 @@ impl Name {
     }
 }
 
-#[derive(Clone, Copy)]
-struct DirectoryEntry {
+/// A snapshot of the exact link selected when opening a regular file.
+/// Its serial is unique even when the same inode acquires the same name
+/// again. Only the VFS constructs links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirectoryEntry {
     serial: u64,
-    parent: Node,
-    node: Node,
+    pub(crate) parent: Node,
+    pub(crate) node: Node,
     name: Name,
 }
 
-/// The selected directory entry, not just the inode, supplies the task
-/// name for an empty-path exec. Keep only the bytes that can reach comm.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExecName {
-    serial: u64,
-    prefix: [u8; crate::TASK_COMM_LEN - 1],
-}
-
-impl ExecName {
-    fn new(serial: u64, name: &Name) -> Self {
-        let mut prefix = [0; crate::TASK_COMM_LEN - 1];
-        let n = prefix.len().min(name.bytes().len());
-        prefix[..n].copy_from_slice(&name.bytes()[..n]);
-        Self { serial, prefix }
-    }
+impl DirectoryEntry {
     pub fn bytes(&self) -> &[u8] {
-        let n = self
-            .prefix
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(self.prefix.len());
-        &self.prefix[..n]
+        self.name.bytes()
     }
-    pub(crate) fn same_entry(self, other: Self) -> bool {
+
+    pub(crate) fn same_entry(&self, other: &Self) -> bool {
         self.serial == other.serial
     }
 }
@@ -223,8 +208,8 @@ impl Inode {
     }
 }
 
-enum Walk {
-    Found(Node, Option<ExecName>),
+enum Walk<'a> {
+    Found(Node, Option<&'a DirectoryEntry>),
     Missing(Node, core::ops::Range<usize>),
 }
 
@@ -233,6 +218,9 @@ pub struct Vfs<'a> {
     pages: Pages,
     inodes: [Inode; MAX_INODES + info::SLOTS],
     entries: [Option<DirectoryEntry>; MAX_DIRENTS + info::SLOTS],
+    // Only removed directories with outstanding references need a name.
+    // Never charge them against the live directory entry quota.
+    detached: [Name; MAX_INODES],
     last_entry: u64,
     now: Timespec,
     proc_root: Option<Node>,
@@ -247,6 +235,7 @@ impl<'a> Vfs<'a> {
             pages: Pages::EMPTY,
             inodes: [Inode::EMPTY; MAX_INODES + info::SLOTS],
             entries: [None; MAX_DIRENTS + info::SLOTS],
+            detached: [Name::EMPTY; MAX_INODES],
             last_entry: 0,
             now: Timespec::ZERO,
             proc_root: None,
@@ -308,9 +297,9 @@ impl<'a> Vfs<'a> {
         base: Node,
         path: &[u8],
         follow_final: bool,
-    ) -> Result<(Node, Option<ExecName>)> {
+    ) -> Result<(Node, Option<DirectoryEntry>)> {
         match self.walk(base, path, follow_final, false, &mut [0; PATH_MAX])? {
-            Walk::Found(node, name) => Ok((node, name)),
+            Walk::Found(node, name) => Ok((node, name.copied())),
             Walk::Missing(..) => Err(ENOENT),
         }
     }
@@ -322,7 +311,7 @@ impl<'a> Vfs<'a> {
         follow_final: bool,
         allow_missing: bool,
         buffer: &mut [u8; PATH_MAX],
-    ) -> Result<Walk> {
+    ) -> Result<Walk<'_>> {
         validate_path(path)?;
         buffer[..path.len()].copy_from_slice(path);
         let mut len = path.len();
@@ -398,9 +387,7 @@ impl<'a> Vfs<'a> {
                 if trailing {
                     self.dir(node)?;
                 }
-                let name = dirent
-                    .filter(|e| e.serial != 0 && inode.kind() == S_IFREG)
-                    .map(|e| ExecName::new(e.serial, &e.name));
+                let name = dirent.filter(|e| e.serial != 0 && inode.kind() == S_IFREG);
                 return Ok(Walk::Found(node, name));
             }
             current = node;
@@ -471,9 +458,15 @@ impl<'a> Vfs<'a> {
         Ok(())
     }
 
-    fn reclaim(&mut self, index: usize) {
-        let inode = &mut self.inodes[index];
-        if inode.refs == 0 && inode.metadata.nlink == 0 {
+    fn reclaim(&mut self, mut index: usize) {
+        // Removed directories form acyclic chains ending at a live
+        // ancestor. Each retained basename owns one parent reference.
+        loop {
+            let inode = &mut self.inodes[index];
+            if inode.refs != 0 || inode.metadata.nlink != 0 {
+                break;
+            }
+            let parent = inode.parent;
             if inode.kind() == S_IFREG {
                 self.pages.resize(index, 0);
             }
@@ -482,6 +475,12 @@ impl<'a> Vfs<'a> {
                 generation,
                 ..Inode::EMPTY
             };
+            if self.detached[index].len == 0 {
+                break;
+            }
+            self.detached[index] = Name::EMPTY;
+            index = self.inode_index(parent).expect("retained directory parent");
+            self.inodes[index].refs -= 1;
         }
     }
 
@@ -494,7 +493,7 @@ impl<'a> Vfs<'a> {
         base: Node,
         path: &[u8],
         options: OpenOptions,
-    ) -> Result<(Node, Option<ExecName>)> {
+    ) -> Result<(Node, Option<DirectoryEntry>)> {
         let create = options.create && !options.path_only;
         if create && options.directory {
             return Err(EINVAL);
@@ -506,15 +505,41 @@ impl<'a> Vfs<'a> {
                 if create && options.exclusive {
                     return Err(EEXIST);
                 }
-                (node, name)
+                (node, name.copied())
             }
             Walk::Missing(parent, name) => {
                 let mode = self.new_mode(parent, S_IFREG, options.mode, options.umask)?;
                 let name = Name::new(&buffer[name])?;
                 let node = self.add(parent, name, mode, &[])?;
-                (node, Some(ExecName::new(self.last_entry, &name)))
+                (
+                    node,
+                    Some(DirectoryEntry {
+                        serial: self.last_entry,
+                        parent,
+                        node,
+                        name,
+                    }),
+                )
             }
         };
+        self.open_existing(node, options)?;
+        Ok((node, name))
+    }
+
+    /// Reopening /proc/self/fd/N follows the retained file, even when
+    /// another inode now occupies its last pathname.
+    pub fn reopen(&mut self, entry: &DirectoryEntry, options: OpenOptions) -> Result<Node> {
+        if options.create && options.exclusive {
+            return Err(EEXIST);
+        }
+        if options.nofollow {
+            return Err(ELOOP);
+        }
+        self.open_existing(entry.node, options)?;
+        Ok(entry.node)
+    }
+
+    fn open_existing(&mut self, node: Node, options: OpenOptions) -> Result<()> {
         let kind = self.inode(node)?.kind();
         if options.directory && kind != S_IFDIR {
             return Err(ENOTDIR);
@@ -523,7 +548,7 @@ impl<'a> Vfs<'a> {
             if kind == S_IFLNK {
                 return Err(ELOOP);
             }
-            if kind == S_IFDIR && (options.write || create || options.truncate) {
+            if kind == S_IFDIR && (options.write || options.create || options.truncate) {
                 return Err(EISDIR);
             }
             if options.write || options.truncate {
@@ -533,8 +558,7 @@ impl<'a> Vfs<'a> {
                 self.truncate(node, 0)?;
             }
         }
-        self.retain(node)?;
-        Ok((node, name))
+        self.retain(node)
     }
 
     fn new_mode(&self, parent: Node, kind: u32, mode: u32, umask: u32) -> Result<Stat> {
@@ -701,8 +725,14 @@ impl<'a> Vfs<'a> {
     }
 
     fn remove_entry(&mut self, index: usize, entry: DirectoryEntry, dir: bool) {
-        self.entries[index] = None;
         let entry_inode = usize::from(entry.node.index);
+        if dir && self.inodes[entry_inode].refs != 0 {
+            // The namespace has at most MAX_INODES directories and a
+            // bounded descriptor and task table. A live parent always fits.
+            self.retain(entry.parent).expect("live directory parent");
+            self.detached[entry_inode] = entry.name;
+        }
+        self.entries[index] = None;
         let metadata = &mut self.inodes[entry_inode].metadata;
         metadata.nlink = if dir { 0 } else { metadata.nlink - 1 };
         metadata.ctime = self.now;
@@ -718,7 +748,7 @@ impl<'a> Vfs<'a> {
         old_path: &[u8],
         new_base: Node,
         new_path: &[u8],
-    ) -> Result<Option<ExecName>> {
+    ) -> Result<Option<DirectoryEntry>> {
         let (old_parent, old_name, old_trailing) = self.parent_name(old_base, old_path)?;
         let old_slot = self
             .entry_index(old_parent, old_name.bytes())
@@ -779,10 +809,11 @@ impl<'a> Vfs<'a> {
         self.inodes[old_index].metadata.ctime = self.now;
         self.touch_dir(old_parent, if dir { -1 } else { 0 });
         self.touch_dir(new_parent, if dir { 1 } else { 0 });
-        Ok(
-            (self.inodes[old_index].kind() == S_IFREG)
-                .then(|| ExecName::new(old.serial, &new_name)),
-        )
+        Ok(if self.inodes[old_index].kind() == S_IFREG {
+            self.entries[old_slot]
+        } else {
+            None
+        })
     }
 
     pub fn chdir(&self, base: Node, path: &[u8]) -> Result<Node> {
@@ -791,7 +822,16 @@ impl<'a> Vfs<'a> {
         Ok(node)
     }
 
-    pub fn getcwd(&self, mut node: Node, buf: &mut [u8]) -> Result<usize> {
+    pub fn getcwd(&self, node: Node, buf: &mut [u8]) -> Result<usize> {
+        self.directory_path(node, buf, false)
+    }
+
+    fn directory_path(
+        &self,
+        mut node: Node,
+        buf: &mut [u8],
+        include_detached: bool,
+    ) -> Result<usize> {
         let mut index = buf.len().checked_sub(1).ok_or(ERANGE)?;
         buf[index] = 0;
         if node == ROOT {
@@ -800,18 +840,22 @@ impl<'a> Vfs<'a> {
         }
         while node != ROOT {
             let parent = self.dir(node)?.parent;
-            let entry = self
+            let name = self
                 .entries
                 .iter()
                 .flatten()
                 .find(|entry| entry.parent == parent && entry.node == node)
+                .map(|entry| &entry.name)
+                .or_else(|| {
+                    self.detached
+                        .get(usize::from(node.index))
+                        .filter(|name| include_detached && name.len != 0)
+                })
                 .ok_or(ENOENT)?;
             let end = index;
-            index = index
-                .checked_sub(entry.name.bytes().len() + 1)
-                .ok_or(ERANGE)?;
+            index = index.checked_sub(name.bytes().len() + 1).ok_or(ERANGE)?;
             buf[index] = b'/';
-            buf[index + 1..end].copy_from_slice(entry.name.bytes());
+            buf[index + 1..end].copy_from_slice(name.bytes());
             node = parent;
         }
         let len = buf.len() - index;
@@ -831,7 +875,21 @@ impl<'a> Vfs<'a> {
             .flatten()
             .find(|e| e.node == node)
             .ok_or(ENOENT)?;
-        let mut pos = self.getcwd(entry.parent, buf)? - 1;
+        self.entry_path(entry, buf, false)
+    }
+
+    /// A proc fd link names the opened alias for its whole lifetime.
+    pub fn path_of_entry(&self, entry: &DirectoryEntry, buf: &mut [u8]) -> Result<usize> {
+        self.inode(entry.node)?;
+        let deleted = !self.entries[..MAX_DIRENTS]
+            .iter()
+            .flatten()
+            .any(|e| e.same_entry(entry));
+        self.entry_path(entry, buf, deleted)
+    }
+
+    fn entry_path(&self, entry: &DirectoryEntry, buf: &mut [u8], deleted: bool) -> Result<usize> {
+        let mut pos = self.directory_path(entry.parent, buf, deleted)? - 1;
         if pos > 1 {
             *buf.get_mut(pos).ok_or(ERANGE)? = b'/';
             pos += 1
@@ -840,6 +898,13 @@ impl<'a> Vfs<'a> {
         buf.get_mut(pos..end)
             .ok_or(ERANGE)?
             .copy_from_slice(entry.name.bytes());
+        if deleted {
+            let suffix = b" (deleted)";
+            buf.get_mut(end..end + suffix.len())
+                .ok_or(ERANGE)?
+                .copy_from_slice(suffix);
+            return Ok(end + suffix.len());
+        }
         Ok(end)
     }
 

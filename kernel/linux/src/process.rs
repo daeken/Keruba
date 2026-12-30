@@ -159,7 +159,7 @@ impl Kernel<'_> {
             let Target::File(node) = self.fd_target(dirfd)? else {
                 return Err(13);
             };
-            fd_name = self.files.exec_name(&self.task().fds, dirfd)?;
+            fd_name = self.files.opened_link(&self.task().fds, dirfd)?;
             node
         } else {
             let path = &path[..len];

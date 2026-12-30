@@ -33,6 +33,11 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
 - `eae6167` checks exact metadata markers, exit and shutdown. `11f09b3` fixes
   the re-executed SSH worker's name. `8dd7eb9` checks process names across
   fork, fd exec, script interpretation, rename, unlink and link-slot reuse.
+- `141112a` checks stop and start bytes on opposite sides of an explicit
+  line-ready marker. The first metadata run in `metadata-proc-20261230-01`
+  showed five wrong proc fd names. The extended transcript in `-03` matched
+  Linux through alias replacement and parent removal. The host suite passed
+  100 tests including final-close reclamation and reopen flags.
 
 ## Integration evidence
 
@@ -69,5 +74,5 @@ byte checks strict and repeat the nine cases on fresh boots.
 
 One QEMU CPU, trusted root programs, RAM storage and coherent DMA only.
 The memory owner can relate the MMU adapter to `PO-M4-COPY-VIEW`.
-The filesystem owner can extend hard-link tests to proc readlink and
-reopen. Proc path rendering still chooses the first live link of an inode.
+The filesystem owner can extend the same alias handling to the executable.
+Running BusyBox as `/tmp/readlink` still reports `/bin/busybox` for its exe.

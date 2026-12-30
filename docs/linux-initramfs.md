@@ -183,12 +183,13 @@ closes close-on-exec descriptors.
 
 For `execveat` with an empty pathname, the loader keeps `/dev/fd/N` for
 `AT_EXECFN`. The task name comes from the selected directory entry or
-the resolved interpreter for a script. Each regular file open caches up
-to 15 bytes of the name and the entry's distinct serial number. Renaming
+the resolved interpreter for a script. Each regular file open keeps the
+full basename, parent and entry's distinct serial number. Renaming
 that link updates every matching open description. Unlinking it preserves
 the last name. Opening a different hard link or reusing the vacated slot
 cannot redirect the update. An ordinary pathname exec uses its basename.
-Proc links reconstructed by inode still choose the first live hard link.
+The task name keeps at most 15 bytes. The executable proc link still
+selects the first live name by inode.
 
 The initial 16-byte-aligned stack has argc, argv, environment, auxiliary
 vector and the executable name. Argument and environment storage together
@@ -227,6 +228,16 @@ it, and the final reference releases its backing object. There are 64
 descriptors per task, 256 open descriptions, 16 pipes of 4096 bytes each,
 and four PTYs. Staged transfers are at most 16 KiB. A pipe reader observes
 EOF only after all write descriptions close and buffered data drains.
+
+Regular-file `/proc/self/fd/N` links preserve the selected alias. Each
+open description holds one reference to its parent. A cross-directory
+rename transfers that reference. On removal the last name remains
+visible with ` (deleted)` appended. A removed directory with an outstanding
+reference holds its own parent until final release. A separate 32 KiB
+table stores up to one such basename per RAM inode. These names are
+invisible to lookup, readdir and directory size accounting. Reopening
+through proc uses the retained inode, applies the requested flags and
+starts with a fresh file offset, even when all its names have gone.
 
 File accounting tracks 4 KiB pages written, including writes of zeros.
 Growing a file by truncation creates holes. Reads return zeros there and

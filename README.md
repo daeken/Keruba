@@ -69,6 +69,11 @@ shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
 packed by system `cpio` and process names across fork and descriptor-based
 exec. The third includes both sets and a four-boot SSH comparison.
 
+The [filesystem checks](compat/shell/README.md) also exercise a BusyBox
+shell that opens a hard link, moves it between directories and deletes
+it. `readlink /proc/self/fd/3` follows that alias. Reopening the descriptor
+still reads the original file after a replacement takes its name.
+
 The [recorded run](compat/results/arm64-2026-12-30.json) passed 29 checks,
 including **20 matching batch cases and an exact interactive transcript**,
 26 guest probes on each build and the SSH comparison. A separate `getcpu`

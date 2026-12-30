@@ -17,6 +17,77 @@ fn entry_identity_exhaustion_leaves_namespace_and_link_counts_intact() {
     fs.release(file).unwrap();
 }
 
+#[test]
+fn proc_reopen_applies_open_flags_to_the_retained_inode_only() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let old = create(&mut fs, ROOT, b"entry", 0o640);
+    fs.write(old, 0, b"old", false).unwrap();
+    let (_, entry) = fs.lookup_named(ROOT, b"entry", true).unwrap();
+    let entry = entry.unwrap();
+    fs.unlink(ROOT, b"entry", false).unwrap();
+    let new = create(&mut fs, ROOT, b"entry", 0o644);
+    fs.write(new, 0, b"new", false).unwrap();
+    let truncate = OpenOptions {
+        write: true,
+        truncate: true,
+        ..OpenOptions::default()
+    };
+    for (options, error) in [
+        (
+            OpenOptions {
+                directory: true,
+                ..truncate
+            },
+            ENOTDIR,
+        ),
+        (
+            OpenOptions {
+                nofollow: true,
+                ..truncate
+            },
+            ELOOP,
+        ),
+        (
+            OpenOptions {
+                create: true,
+                exclusive: true,
+                ..truncate
+            },
+            EEXIST,
+        ),
+    ] {
+        assert_eq!(fs.reopen(&entry, options), Err(error));
+    }
+    assert_eq!(fs.inode(old).unwrap().refs, 1);
+    assert_eq!(fs.regular(old), Ok(b"old".as_slice()));
+    let path = OpenOptions {
+        path_only: true,
+        ..truncate
+    };
+    assert_eq!(fs.reopen(&entry, path), Ok(old));
+    assert_eq!(fs.regular(old), Ok(b"old".as_slice()));
+    fs.release(old).unwrap();
+    assert_eq!(
+        fs.reopen(
+            &entry,
+            OpenOptions {
+                create: true,
+                ..truncate
+            }
+        ),
+        Ok(old)
+    );
+    assert_eq!(fs.stat(old).unwrap().nlink, 0);
+    assert_eq!(fs.stat(old).unwrap().mode, S_IFREG | 0o640);
+    assert!(fs.regular(old).unwrap().is_empty());
+    assert_eq!(fs.regular(new), Ok(b"new".as_slice()));
+    fs.release(old).unwrap();
+    fs.release(old).unwrap();
+    assert_eq!(fs.reopen(&entry, truncate), Err(ENOENT));
+    fs.release(new).unwrap();
+}
+
 fn create(fs: &mut Vfs<'_>, base: Node, path: &[u8], mode: u32) -> Node {
     fs.open(
         base,
@@ -325,7 +396,11 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
     assert!(views <= 40 * 1024);
     let maps = core::mem::size_of::<Pages>();
     assert!(maps <= 2 * 1024);
-    assert!(core::mem::size_of::<Vfs<'static>>() - views - maps < 72 * 1024);
+    // Detached ancestors have their own bounded cache, one basename per
+    // RAM inode. They do not occupy the slots used by live directory entries.
+    let names = core::mem::size_of_val(&fs.detached);
+    assert!(names <= 32 * 1024);
+    assert!(core::mem::size_of::<Vfs<'static>>() - views - maps - names < 72 * 1024);
 }
 
 #[test]
