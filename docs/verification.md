@@ -32,7 +32,7 @@ put that directory on `PATH` or set `VERUS` to its `verus` executable:
 VERUS=/absolute/path/to/verus python3 verification/verify.py
 ```
 
-For kernel development, add `--linked` to run only the fourteen suites for
+For kernel development, add `--linked` to run only the fifteen suites for
 code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
@@ -62,6 +62,7 @@ the same Rust bodies as the corresponding images.
 | [VirtIO cursor](../verification/virtqueue/README.md) | Outstanding ring capacity, distinct heads, 16-bit index wrap, FIFO completion identity and counter exhaustion |
 | [VirtIO block ranges](../verification/block-range/README.md) | Sector capacity, whole transfer admission, exact chunk progress and preservation of the exclusive sector end |
 | [JBD2 journal layout](../verification/journal-plan/README.md) | Exact transaction fit, payload locations, descriptor tag offsets and final markers |
+| [ext4 block search](../verification/ext4-search/README.md) | Wraparound scan order, exact single-bit update, cursor advancement and exhaustion on a bounded allocation bitmap |
 | [ext4 block groups](../verification/ext4-groups/README.md) | Volume geometry, block coverage through the final group, disjoint bitmap slices and exact inode lookup |
 | [ext4 directory records](../verification/ext4-record/README.md) | Exact record acceptance and forward progress, aligned placement and legal final padding for both 4 KiB directory layouts |
 | [SMP reservations](../verification/handoff/README.md) | Exclusive CPU, task, principal and space slot, exact free CPU mask, context recovery, stale receipt rejection and the exact conditions for a collection pass to clear all reservations |

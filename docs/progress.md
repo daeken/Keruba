@@ -97,12 +97,16 @@ and [open work](#boundaries-and-next-work).
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **18 verified claims,
+The [inventory](../verification/inventory.json) has **19 verified claims,
 two conditional claims and 18 specified without proof**. Of 32 open
 obligations, nine concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [free-block search](../verification/ext4-search/README.md) passed
+  seven Verus checks and rejected seven altered implementations. It
+  selects the first clear bit in circular order, changes just that bit
+  and leaves the bitmap and cursor unchanged on exhaustion.
 - The [ext4 block group proof](../verification/ext4-groups/README.md)
   passed 34 Verus checks and rejected nine altered implementations.
   It covers accepted geometry, block coverage

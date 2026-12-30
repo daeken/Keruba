@@ -417,6 +417,16 @@
       ]
     },
     {
+      "id": "M4-EXT4-SEARCH",
+      "scope": "kernel/linux/src/ext4/free_search.rs, one circular physical-block search in a bounded bitmap",
+      "status": "verified",
+      "claim": "With a cursor from two through the block count and enough bitmap bytes, the search terminates and selects the first clear bit from the cursor to the end, wrapping to block two. It sets only that bit and advances the cursor past it. Exhaustion requires all allocatable bits set and preserves the bitmap and cursor. Establishing the caller bounds, metadata reservations, mapping file offsets and persisting allocation changes remain outside the proof.",
+      "check": "python3 -B verification/ext4-search/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-EXT4-GROUPS",
       "scope": "kernel/linux/src/ext4/groups/geometry.rs, up to four ext4 block groups",
       "status": "verified",

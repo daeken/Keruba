@@ -9,6 +9,7 @@ mod allocation;
 mod checksum;
 mod extents;
 mod format;
+mod free_search;
 mod groups;
 mod index;
 mod inode;
@@ -964,13 +965,7 @@ impl Volume {
 }
 
 fn allocate(bits: &mut AllocationMap, blocks: u32, next: &mut u32) -> Result<u32, i32> {
-    let block = (*next..blocks)
-        .chain(2..*next)
-        .find(|&block| !bit_set(bits, block))
-        .ok_or(ENOSPC)?;
-    set_bit(bits, block, true);
-    *next = block + 1;
-    Ok(block)
+    free_search::claim(bits, blocks, next).ok_or(ENOSPC)
 }
 
 fn count_free(bits: &[u8], end: u32) -> u32 {
