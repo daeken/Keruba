@@ -37,8 +37,10 @@ class Boot:
 
 
 def expected_boots(suite, cpus):
-    if suite in ('root', 'groups'):
-        for phase, guest in enumerate((KERUBA, LINUX, KERUBA, KERUBA)):
+    if suite in ('root', 'groups', 'cache'):
+        guests = ((LINUX, KERUBA, LINUX, KERUBA) if suite == 'cache'
+                  else (KERUBA, LINUX, KERUBA, KERUBA))
+        for phase, guest in enumerate(guests):
             yield Boot(f'boot-{phase}', guest, 'root.img', readonly=phase == 3)
     elif suite == 'capacity':
         yield Boot('phase-0', KERUBA, 'capacity.img', root=False)
@@ -88,6 +90,11 @@ def check_serial(data, boot, suite):
     markers = [b'INTEROP-PASS'] if suite == 'interop' else [b'ROOT-TEST-PASS', b'ROOT-STATUS:0']
     if suite in ('xattr', 'capacity', 'fileio'):
         markers.append(suite.encode() + b'-ok')
+    if suite == 'cache' and boot.label == 'boot-1':
+        expected = (b'read-a read-renamed read-c read-d read-d read-c read-renamed read-a '
+                    b'write-e write-f write-g write-h').split()
+        seen = [line for line in lines if line.startswith((b'read-', b'write-'))]
+        require(seen == expected, 'missing or misordered cache operations')
     require(all(lines.count(marker) == 1 for marker in markers), f'{boot.label}: pass markers')
     # Shell tracing prints the declaration of the EXIT trap on success.
     require(b'INTEROP-FAIL' not in lines and
@@ -145,11 +152,14 @@ def load(path):
 
 
 def review_effects(directory, suite, busybox_size):
-    if suite in ('root', 'groups', 'xattr', 'fileio', 'capacity'):
-        label, disk = ('boot', 'root.img') if suite in ('root', 'groups') else ('phase', suite + '.img')
+    if suite in ('root', 'groups', 'cache', 'xattr', 'fileio', 'capacity'):
+        label, disk = ('boot', 'root.img') if suite in ('root', 'groups', 'cache') else ('phase', suite + '.img')
         phases = (0, 1) if suite == 'capacity' else (2, 3)
         after = [(directory / f'{label}-{n}.sha256').read_text().strip() for n in phases]
         require(after[0] == after[1] == SHA(directory / disk), 'read-only disk changed')
+    if suite == 'cache':
+        require((directory / 'root.img').stat().st_size == 64 * 1024**2
+                and 16 * busybox_size > 20 * 1024**2, 'cache workload size')
     if suite == 'capacity':
         observations = []
         for phase in range(2):

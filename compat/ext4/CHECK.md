@@ -17,7 +17,7 @@ python3 -B scripts/linux_disk_check.py --all --cpus 1 --out target/integration/d
 - `--kernel PATH` uses an existing disk-enabled Image. The manifest
   records its digest and identifies it as a supplied build.
 - Use `--out` outside the checkout or below `target/integration`.
-  Keep room for multiple 16 MiB raw images and temporary build outputs.
+  Keep room for multiple raw images up to 64 MiB each and temporary build outputs.
 - `--selftest` checks planning and result handling without running guests.
 
 The runner exercises the fixture and [host tests](HOST.md) once. For
@@ -26,8 +26,9 @@ each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
 and [full-disk writes](CAPACITY.md). The modern and
 journal profiles also exercise [indexed directories](INDEXED.md),
 [inline user attributes](XATTR.md) and [multi-group allocation](GROUPS.md).
-The journal profile adds [recovery](RECOVERY.md) on both one and four
-groups and [orphan cleanup](ORPHAN.md). The manifest marks
+The journal profile adds [cache pressure](CACHE.md), [orphan
+cleanup](ORPHAN.md) and [recovery](RECOVERY.md) on both one and four
+groups. A complete run uses 72 Keruba boots and 66 Linux boots. The manifest marks
 inapplicable checks as skipped. These tests need no network or login.
 
 The runner checks the pinned local Rust, QEMU, Linux Image and configuration,

@@ -27,7 +27,7 @@ class DiskReviewTests(unittest.TestCase):
             self.assertEqual(len(boots), len({b.label for b in boots}))
             counts.update(b.guest for b in boots)
             counts['forced'] += sum(b.label.endswith('forced') for b in boots)
-        self.assertEqual(counts, {'linux': 64, 'keruba': 70, 'forced': 3})
+        self.assertEqual(counts, {'linux': 66, 'keruba': 72, 'forced': 3})
 
     def test_serial_markers_and_shutdown(self):
         boot = BOOT('example', 'keruba', 'disk.img')
@@ -49,6 +49,17 @@ class DiskReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(readback, linux, 'recovery')
         check(b'EXT4-fs: recovery complete\n' + readback, linux, 'recovery')
+
+    def test_cache_workload(self):
+        boot = BOOT('boot-1', 'keruba', 'root.img')
+        check = REVIEW['check_serial']
+        reads = b'read-a read-renamed read-c read-d read-d read-c read-renamed read-a'
+        writes = b'write-e write-f write-g write-h'
+        serial = b'\r\n'.join(reads.split() + writes.split()) + b'\r\n' + GOOD
+        check(serial, boot, 'cache')
+        for bad in (serial.replace(b'write-h', b''), serial.replace(b'read-a', b'read-b'), GOOD):
+            with self.assertRaises(ValueError):
+                check(bad, boot, 'cache')
 
     def test_offline_reports(self):
         check = REVIEW['check_fsck']
