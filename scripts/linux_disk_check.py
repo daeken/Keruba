@@ -61,6 +61,15 @@ def mapping_hash(mapping):
     return hashlib.sha256(json.dumps(mapping, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def artifact_hash(directory):
+    """Commit to the entire set of outputs, including all raw guest logs."""
+    files = {p.relative_to(directory).as_posix(): sha(p)
+             for p in directory.rglob('*') if p.is_file()}
+    if not files:
+        raise RuntimeError(f'missing step artifacts in {directory.name}')
+    return mapping_hash(files)
+
+
 def step(name, argv=None, skip=None):
     record = {'name': name, 'status': 'skipped' if skip else 'planned'}
     if argv is not None:
@@ -193,6 +202,10 @@ def selftest():
             calls = []
             def fake_run(command, **kwargs):
                 calls.append(command)
+                if '--out' in command:
+                    step_out = Path(command[command.index('--out') + 1])
+                    step_out.mkdir()
+                    (step_out / 'test.log').write_text('simulated artifact')
                 kwargs['stdout'].write(b'simulated step\n')
                 return SimpleNamespace(returncode=1 if name == 'child-fail' and len(calls) == 1 else 0)
             preflight = ValueError(f'failed at {path}') if name == 'preflight-fail' else fake_inputs
@@ -205,6 +218,11 @@ def selftest():
             assert status == (0 if name == 'ok' else 1)
             assert report['result'] == ('pass' if name == 'ok' else 'failed')
             assert str(path) not in json.dumps(report) and str(Path.home()) not in json.dumps(report)
+            if name == 'ok':
+                host = next(entry for entry in report['checks'] if entry['name'] == 'host')
+                assert host['artifacts_sha256'] == artifact_hash(evidence / 'host')
+                (evidence / 'host/test.log').write_text('changed')
+                assert host['artifacts_sha256'] != artifact_hash(evidence / 'host')
             if name in ('changed', 'preflight-fail'):
                 assert report['summary']['skipped'] > 0
             if name == 'child-fail':
@@ -424,6 +442,8 @@ def execute(args, out):
                     code = 127
             active.update(status='pass' if code == 0 else 'failed', exit_code=code,
                           log_sha256=sha(log_path))
+            if code == 0 and '--out' in active['command']:
+                active['artifacts_sha256'] = artifact_hash(out / active['name'])
             if active['name'] == 'build-kernel' and code == 0:
                 original = ROOT / 'target/linux/image,disk/Image'
                 kernel_hash = snapshot(original, out / 'kernel.Image')
