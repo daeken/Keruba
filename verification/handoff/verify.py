@@ -9,6 +9,10 @@ from smp_checks import verify
 SOURCE = Path("kernel/linux/src/handoff.rs")
 PROOF = Path("verification/handoff/proof.rs")
 MUTATIONS = (
+    (SOURCE, "exclude the dispatcher", "let mut free = 1usize;", "let mut free = 0usize;"),
+    (SOURCE, "skip the last online CPU", "while [i < count]", "while [i + 1 < count]"),
+    (SOURCE, "offer a busy CPU", "if self.active[i].is_none() {", "if self.active[i].is_some() {"),
+    (SOURCE, "offer the preceding CPU", "free |= 1usize << i;", "free |= 1usize << (i - 1);"),
     (SOURCE, "miss a held slot", "if t.slot == slot {", "if t.slot == slot && i != 2 {"),
     (SOURCE, "share a processor", "ticket.cpu == t.cpu || ", ""),
     (SOURCE, "share a task", " || ticket.task == t.task", ""),
@@ -39,4 +43,4 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "memory::", 27)
+    verify(SOURCE, PROOF, MUTATIONS, "memory::", 28)

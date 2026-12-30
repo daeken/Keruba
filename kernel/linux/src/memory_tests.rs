@@ -17,12 +17,15 @@ fn mapped(pages: usize) -> (Memory, Space) {
 #[test]
 fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
     let (mut m, a) = mapped(1);
+    assert_eq!(m.free_cpus(), 1);
     m.start_workers(4);
+    assert_eq!(m.free_cpus(), 0b1111);
     let b = m.duplicate(&a).unwrap();
     let mut ctx = m.bind(a, Registers::default());
     ctx.regs.x[1] = 472;
     let key = ctx.binding;
     m.assign(1, 3, ctx);
+    assert_eq!(m.free_cpus(), 0b1101);
     assert!(!m.mmu.active(key.slot));
     assert!(
         catch_unwind(AssertUnwindSafe(|| {
@@ -34,8 +37,10 @@ fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
     m.activate(&b);
     let ctx = m.bind(b, Registers::default());
     m.assign(3, 2, ctx);
+    assert_eq!(m.free_cpus(), 0b0101);
     assert!(m.collect(2).is_none());
     let (task, b, _) = m.collect(3).unwrap();
+    assert_eq!(m.free_cpus(), 0b1101);
     assert_eq!(task, 2);
     m.destroy(b.space);
     assert_eq!(m.available(), FRAMES - 1);
@@ -48,6 +53,7 @@ fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
     assert_eq!(a.regs.x[1], 472);
     assert_eq!(a.binding, key);
     m.park();
+    assert_eq!(m.free_cpus(), 1);
     m.destroy(a.space);
     m.assert_drained();
 }

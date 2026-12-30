@@ -13,11 +13,11 @@ Use the [pinned Verus setup](../../docs/verification.md) and run
 VERUS=/absolute/path/to/verus python3 -B verification/handoff/verify.py
 ```
 
-The proof and the image expand the same executable bodies. Both array
+The proof and the image expand the same executable bodies. All three array
 scans share their initialization, loop condition, body, increment and
 result. The proof expansion adds contracts and loop invariants. The runner
 uses `--no-cheating`, checks the Verus and Rust versions, challenges the
-contracts with 21 changes in private copies and runs the host memory tests.
+contracts with 25 changes in private copies and runs the host memory tests.
 
 ## What the contracts establish
 
@@ -25,6 +25,13 @@ contracts with 21 changes in private copies and runs the host memory tests.
   belongs to its own nonzero CPU index, with nonzero generation, principal
   and sequence. Distinct entries have distinct CPU, task, principal, space
   slot and sequence. A different generation of a busy slot is still busy.
+- The free mask always includes CPU 0. Each other bit is set exactly
+  when that worker is online and its reservation is empty. No bit above
+  CPU 3 can be set. This supplies the four-bit bound used by the
+  [placement proof](../selection/README.md). For a secondary request
+  satisfying the non-CPU requirements, its bit is set exactly when
+  issue would succeed on this snapshot. The scheduler still has to
+  supply the right process and use the snapshot before it changes.
 - The admission scan checks every entry. Issue succeeds exactly for a
   compatible request, an online secondary within the four-CPU bound,
   nonzero generation and principal, and room to advance the sequence.

@@ -115,16 +115,6 @@ impl Stats {
 }
 
 impl Kernel<'_> {
-    fn available(&self) -> usize {
-        let mut free = 1;
-        for cpu in 1..self.cpus {
-            if !self.memory.busy(cpu) {
-                free |= 1 << cpu;
-            }
-        }
-        free
-    }
-
     fn collect(&mut self, cpu: usize) -> Option<(usize, Slice)> {
         let (i, context, slice) = self.memory.collect(cpu)?;
         let t = &mut self.tasks[i];
@@ -182,7 +172,7 @@ impl Kernel<'_> {
                     self.trap(slice, &mut blocked);
                 }
             }
-            let free = self.available();
+            let free = self.memory.free_cpus();
             let (next, selected) = selection::select(&self.tasks, &blocked, cursor, free);
             cursor = next;
             let Some(i) = selected else {

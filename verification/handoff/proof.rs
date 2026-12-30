@@ -46,7 +46,11 @@ mod checked {
         };
     }
 
-    handoff_source!(checked_data, checked_methods, checked_scan);
+    macro_rules! facts {
+        ($($body:tt)*) => { ::vstd::prelude::verus_exec_expr! { proof { $($body)* } } };
+    }
+
+    handoff_source!(checked_data, checked_methods, checked_scan, facts);
 
     verus! {
 
@@ -68,6 +72,48 @@ mod checked {
                 (Some(a), Some(b)) => disjoint(a.ticket, b.ticket) && a.ticket.epoch != b.ticket.epoch,
                 _ => true,
             }
+    }
+
+    // The scheduler tests individual bits. The high bound is also the
+    // premise of the placement theorem in the selection suite.
+    spec fn bit(mask: usize, i: usize) -> bool {
+        mask & (1usize << i) != 0
+    }
+
+    spec fn free_prefix<C>(s: &Outstanding<C>, end: usize, mask: usize) -> bool {
+        &&& mask < 16
+        &&& mask & 1 == 1
+        &&& forall |j: usize| 1 <= j < CPUS ==>
+            (#[trigger] bit(mask, j)) == (j < end && s.active@[j as int].is_none())
+    }
+
+    proof fn initial_free<C>(s: &Outstanding<C>)
+        ensures free_prefix(s, 1, 1),
+    {
+        assert(1usize & 1usize == 1usize) by (bit_vector);
+        assert forall |j: usize| 1 <= j < CPUS implies !#[trigger] bit(1, j) by {
+            assert(1usize & (1usize << j) == 0) by (bit_vector)
+                requires 1usize <= j, j < 4usize;
+        }
+    }
+
+    proof fn extend_free<C>(s: &Outstanding<C>, i: usize, mask: usize)
+        requires 1 <= i < CPUS, free_prefix(s, i, mask),
+        ensures free_prefix(s, (i + 1) as usize, if s.active@[i as int].is_none() {
+            mask | (1usize << i)
+        } else { mask }),
+    {
+        let added = mask | (1usize << i);
+        let next = if s.active@[i as int].is_none() { added } else { mask };
+        assert((mask | (1usize << i)) < 16usize && (mask | (1usize << i)) & 1usize == 1usize)
+            by (bit_vector) requires 1usize <= i, i < 4usize, mask < 16usize, mask & 1usize == 1usize;
+        assert forall |j: usize| 1 <= j < CPUS implies
+            (#[trigger] bit(next, j)) == (j < i + 1 && s.active@[j as int].is_none()) by {
+            assert(bit(mask, j) == (j < i && s.active@[j as int].is_none()));
+            assert(((mask | (1usize << i)) & (1usize << j) != 0)
+                == (i == j || mask & (1usize << j) != 0)) by (bit_vector)
+                requires i < 4usize, j < 4usize;
+        }
     }
 
     spec fn clear_prefix<C>(s: &Outstanding<C>, slot: usize, end: int) -> bool {
@@ -93,6 +139,35 @@ mod checked {
         &&& request.principal > 0 && request.generation > 0
         &&& s.epoch < u64::MAX
         &&& compatible(s, request, CPUS as int)
+    }
+
+    // Provided the non-CPU prerequisites hold, the bit observed by
+    // placement is exactly the CPU admission decision for this request.
+    proof fn free_matches_issue<C>(s: &Outstanding<C>, request: Ticket, count: usize, mask: usize)
+        requires
+            valid(s), 1 <= count <= CPUS, free_prefix(s, count, mask),
+            1 <= request.cpu < CPUS,
+            request.principal > 0, request.generation > 0, s.epoch < u64::MAX,
+            forall |j: int| 0 <= j < CPUS ==> match #[trigger] s.active@[j] {
+                Some(a) => a.ticket.task != request.task && a.ticket.slot != request.slot
+                    && a.ticket.principal != request.principal,
+                None => true,
+            },
+        ensures bit(mask, request.cpu) == admissible(s, request, count),
+    {
+        if bit(mask, request.cpu) {
+            assert forall |j: int| 0 <= j < CPUS implies match #[trigger] s.active@[j] {
+                Some(a) => disjoint(a.ticket, request),
+                None => true,
+            } by {
+                if let Some(a) = s.active@[j] {
+                    assert(j != request.cpu);
+                    assert(a.ticket.cpu == j);
+                }
+            }
+        } else if admissible(s, request, count) {
+            assert(s.active@[request.cpu as int].is_none());
+        }
     }
 
     spec fn stamped(request: Ticket, epoch: u64) -> Ticket {

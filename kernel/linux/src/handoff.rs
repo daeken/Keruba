@@ -1,7 +1,7 @@
 //! Execution reservations owned by the sole dispatcher. The linked methods
 //! and their Verus expansion share these bodies, including the array updates.
 macro_rules! handoff_source {
-    ($data:ident, $methods:ident, $scan:ident) => {
+    ($data:ident, $methods:ident, $scan:ident, $facts:ident) => {
         $data! {
             pub(super) const CPUS: usize = 4;
 
@@ -28,6 +28,36 @@ macro_rules! handoff_source {
                 epoch: u64,
                 active: [Option<Run<C>>; CPUS],
             }
+        }
+
+        // Called on CPU 0 between user entries. A completed worker stays
+        // occupied until its matching receipt has actually been collected.
+        $scan! {
+            pub fn free_mask(&self, count: usize) -> (out: usize)
+            [
+                requires 1 <= count <= CPUS,
+                ensures free_prefix(self, count, out),
+            ]
+            {
+                let mut free = 1usize;
+                let mut i = 1usize;
+                $facts! { initial_free(self); }
+            }
+            while [i < count]
+            [
+                invariant
+                    1 <= i <= count <= CPUS,
+                    free_prefix(self, i, free),
+                decreases count - i,
+            ]
+            {
+                $facts! { extend_free(self, i, free); }
+                if self.active[i].is_none() {
+                    free |= 1usize << i;
+                }
+                i += 1;
+            }
+            { free }
         }
 
         $scan! {
@@ -218,7 +248,11 @@ macro_rules! scan {
     };
 }
 
-handoff_source!(data, methods, scan);
+macro_rules! erase {
+    ($($statement:tt)*) => {};
+}
+
+handoff_source!(data, methods, scan, erase);
 
 #[cfg(test)]
 impl<C> Outstanding<C> {
@@ -313,6 +347,40 @@ mod tests {
         assert_eq!(runs.task(1), Some(T.task));
         assert_eq!(runs.accept(1, one).as_deref(), Some("first"));
         assert_eq!(runs.sent(1), None);
+    }
+
+    #[test]
+    fn every_online_set_excludes_exactly_the_reserved_workers_until_return() {
+        for count in 1..=CPUS {
+            let online = (1usize << count) - 1;
+            for reserved in (0..=online).step_by(2) {
+                let mut runs = Outstanding::new();
+                let mut issued = Vec::new();
+                for cpu in 1..count {
+                    if reserved & (1 << cpu) != 0 {
+                        let req = Ticket {
+                            cpu,
+                            task: cpu,
+                            slot: cpu,
+                            principal: cpu as u64,
+                            ..T
+                        };
+                        issued.push(runs.issue(req, count, 42, cpu).unwrap());
+                    }
+                }
+                let mut free = online ^ reserved;
+                assert_eq!(runs.free_mask(count), free);
+                for ticket in issued {
+                    let stale = Ticket { epoch: 0, ..ticket };
+                    assert_eq!(runs.accept(ticket.cpu, stale), None);
+                    assert_eq!(runs.free_mask(count), free);
+                    assert_eq!(runs.accept(ticket.cpu, ticket), Some(ticket.cpu));
+                    free |= 1 << ticket.cpu;
+                    assert_eq!(runs.free_mask(count), free);
+                }
+                assert_eq!(free, online);
+            }
+        }
     }
 
     #[test]

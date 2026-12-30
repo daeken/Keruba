@@ -160,8 +160,11 @@ These decisions may see different task tables and CPU masks. The proof
 gives no wall-clock bound.
 
 The [execution reservation proof](../verification/handoff/README.md)
-covers issue, local admission, lookup, return and the edit guard. It
-proves that an unrelated transition cannot release a reserved space,
+covers issue, local admission, lookup, return and the edit guard.
+The free CPU mask comes from the same table. It includes CPU 0 and
+exactly the online workers with no outstanding reservation, even if a
+worker has already published a response. The proof also establishes
+that an unrelated transition cannot release a reserved space,
 a matching return recovers exactly the dispatched context and an old
 receipt cannot become current again. The
 [mailbox proof](../verification/exchange/README.md) checks exclusive

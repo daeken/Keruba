@@ -247,6 +247,9 @@ impl Memory {
     pub fn busy(&self, cpu: usize) -> bool {
         self.runs.sent(cpu).is_some()
     }
+    pub fn free_cpus(&self) -> usize {
+        self.runs.free_mask(self.cpus)
+    }
     pub fn await_trap(&self, cpu: usize, task: usize) {
         assert_eq!(self.runs.task(cpu), Some(task));
         platform::await_trap(cpu);

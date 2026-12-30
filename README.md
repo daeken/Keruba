@@ -137,9 +137,9 @@ for every page of a request given a stable view of the mappings. Other
 checks cover the shared scratch window, boot geometry, address-space
 authority, per-frame retirement, [user page descriptors](verification/retirement/README.md#user-page-descriptors),
 frame index accounting and the VirtIO ring cursor. The
-[SMP handoff proof](verification/handoff/README.md) checks that the table
-rejects duplicate assignments and stale returns. A matching receipt
-recovers the exact saved context. The
+[SMP handoff proof](verification/handoff/README.md) checks the free CPU
+mask and rejection of duplicate assignments and stale returns. A matching
+receipt recovers the exact saved context. The
 [mailbox proof](verification/exchange/README.md) checks exclusive ownership
 and the value carried by each transfer given the atomic and cell contracts. The
 [scheduler proof](verification/selection/README.md) checks CPU placement

@@ -39,7 +39,10 @@ regardless of user affinity.
   allowed. It returns no CPU precisely when the free and affinity masks
   have no common CPU in the profile.
 - For a free mask confined to the four CPUs and an unchanged view,
-  a selected slot without a pending call always has a placement.
+  a selected slot without a pending call always has a placement. The
+  [reservation table](../handoff/README.md) supplies that mask. Its
+  separate proof relates each worker bit to the issue decision on the
+  same snapshot, given the other requirements for issuing a ticket.
 
 The runner requires 15 changes to the executable code to produce contract
 failures. [Host tests](../../kernel/linux/src/selection_tests.rs) use
