@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: MIT
+"""Host-side M4 archive, observation and comparator regression checks."""
+
+from copy import deepcopy
+from pathlib import Path
+import runpy
+import unittest
+
+RUNNER = runpy.run_path(str(Path(__file__).with_name("run-busybox-reference.py")))
+ENTRY = RUNNER["Entry"]
+PACK = RUNNER["pack_newc"]
+PARSE = RUNNER["parse_serial"]
+COMPARE = RUNNER["compare"]
+EXPECTED = RUNNER["expected_observation"]()
+RUN_ERROR = RUNNER["RunError"]
+OBS_ERROR = RUNNER["ObservationError"]
+PREFIX = RUNNER["PREFIX"]
+
+
+def frames_for_observation(observation):
+    def frame(text):
+        return PREFIX + text.encode("ascii") + b"\r\n"
+
+    result = bytearray(frame("begin"))
+    for name, case in observation["cases"].items():
+        result.extend(frame(f"case {name}"))
+        for stream in ("stderr", "stdout"):
+            hex_data = case[f"{stream}_hex"]
+            # Split streams into one-byte frames to exercise reassembly.
+            for index in range(0, len(hex_data), 2):
+                result.extend(frame(f"data {stream} {hex_data[index:index + 2]}"))
+            result.extend(frame(f"eof {stream} {len(hex_data) // 2}"))
+        result.extend(frame("wait " + " ".join(map(str, case["status"]))))
+        for path, effect in case["effects"].items():
+            value = "missing" if effect is None else f"{effect['mode']} {effect['data_hex'] or '-'}"
+            result.extend(frame(f"effect {path} {value}"))
+        result.extend(frame("case-end"))
+    result.extend(frame("interactive"))
+    result.extend(bytes.fromhex(observation["interactive"]["transcript_hex"]))
+    result.extend(frame("interactive-end"))
+    result.extend(frame("wait " + " ".join(map(str, observation["interactive"]["status"]))))
+    result.extend(frame("end"))
+    return bytes(result)
+
+
+class ObservationTests(unittest.TestCase):
+    def test_parse_independent_streams_file_effects_and_signal(self):
+        self.assertEqual(PARSE(frames_for_observation(EXPECTED)), EXPECTED)
+
+    def test_wrong_stdout_byte_is_a_mismatch(self):
+        observed = deepcopy(EXPECTED)
+        observed["cases"]["m3-write-exit"]["stdout_hex"] = b"KERUBa M3\0\n".hex()
+        with self.assertRaisesRegex(RUN_ERROR, "m3-write-exit: stdout_hex"):
+            COMPARE(EXPECTED, PARSE(frames_for_observation(observed)))
+
+    def test_wrong_status_is_a_mismatch(self):
+        observed = deepcopy(EXPECTED)
+        observed["cases"]["busybox-false"]["status"] = ["exit", 0]
+        with self.assertRaisesRegex(RUN_ERROR, "busybox-false: status"):
+            COMPARE(EXPECTED, PARSE(frames_for_observation(observed)))
+
+    def test_missing_stderr_eof_is_a_harness_error(self):
+        raw = frames_for_observation(EXPECTED)
+        raw = raw.replace(PREFIX + b"eof stderr 0\r\n", b"", 1)
+        with self.assertRaisesRegex(OBS_ERROR, "busybox-true"):
+            PARSE(raw)
+
+    def test_after_eof_data_is_rejected(self):
+        raw = frames_for_observation(EXPECTED)
+        eof = PREFIX + b"eof stderr 0\r\n"
+        raw = raw.replace(eof, eof + PREFIX + b"data stderr 00\r\n", 1)
+        with self.assertRaisesRegex(OBS_ERROR, "after stderr EOF"):
+            PARSE(raw)
+
+    def test_wrong_symlink_target_is_a_mismatch(self):
+        observed = deepcopy(EXPECTED)
+        observed["cases"]["busybox-files"]["effects"]["/tmp/m4/link"]["data_hex"] = b"other".hex()
+        with self.assertRaisesRegex(RUN_ERROR, "busybox-files: effects"):
+            COMPARE(EXPECTED, PARSE(frames_for_observation(observed)))
+
+    def test_truncated_interactive_end_is_a_harness_error(self):
+        raw = frames_for_observation(EXPECTED)
+        with self.assertRaisesRegex(OBS_ERROR, "truncated"):
+            PARSE(raw[:-1])
+
+    def test_interactive_command_must_execute(self):
+        raw = frames_for_observation(EXPECTED)
+        raw = raw.replace(b"\r\nALIVE\r\n", b"\r\n", 1)
+        with self.assertRaisesRegex(RUN_ERROR, "interactive: transcript_hex"):
+            COMPARE(EXPECTED, PARSE(raw))
+
+    def test_only_exact_deferred_exit_can_be_a_policy_rejection(self):
+        observed = deepcopy(EXPECTED)
+        deferred = observed["cases"]["m3-deferred-call"]
+        deferred["status"] = ["exit", 77]
+        with self.assertRaisesRegex(RUN_ERROR, "m3-deferred-call: status"):
+            COMPARE(EXPECTED, observed)
+        self.assertEqual(COMPARE(EXPECTED, observed, True), ["m3-deferred-call"])
+        deferred["stdout_hex"] = "00"
+        with self.assertRaisesRegex(RUN_ERROR, "m3-deferred-call: stdout_hex, status"):
+            COMPARE(EXPECTED, observed, True)
+
+    def test_deferred_policy_requires_linux_success_and_keruba_rejection(self):
+        with self.assertRaisesRegex(RUN_ERROR, "m3-deferred-call"):
+            COMPARE(EXPECTED, deepcopy(EXPECTED), True)
+        linux_wrong = deepcopy(EXPECTED)
+        linux_wrong["cases"]["m3-deferred-call"]["status"] = ["exit", 77]
+        with self.assertRaisesRegex(RUN_ERROR, "m3-deferred-call"):
+            COMPARE(linux_wrong, deepcopy(EXPECTED), True)
+
+    def test_extra_fields_never_disappear(self):
+        observed = deepcopy(EXPECTED)
+        observed["cases"]["busybox-true"]["unexpected"] = 1
+        with self.assertRaisesRegex(RUN_ERROR, "busybox-true"):
+            COMPARE(EXPECTED, observed)
+
+    def test_unframed_batch_bytes_are_rejected(self):
+        raw = frames_for_observation(EXPECTED)
+        raw = raw.replace(PREFIX + b"case busybox-true\r\n", b"unexpected\r\n" + PREFIX + b"case busybox-true\r\n", 1)
+        with self.assertRaises(OBS_ERROR):
+            PARSE(raw)
+
+    def test_duplicate_ready_or_extra_prompt_is_not_normalized_away(self):
+        raw = frames_for_observation(EXPECTED)
+        for duplicate in (b"READY\r\n", b"READY", b"keruba$ "):
+            mutated = raw.replace(b"^C\r\n", b"^C\r\n" + duplicate, 1)
+            with self.assertRaises(RUN_ERROR):
+                COMPARE(EXPECTED, PARSE(mutated))
+
+    def test_interactive_line_endings_are_not_normalized(self):
+        raw = frames_for_observation(EXPECTED).replace(b"HELLO\r\n", b"HELLO\n", 1)
+        with self.assertRaises(RUN_ERROR):
+            COMPARE(EXPECTED, PARSE(raw))
+
+    def test_matching_omission_is_still_rejected(self):
+        incomplete = deepcopy(EXPECTED)
+        del incomplete["cases"]["m3-deferred-call"]
+        with self.assertRaisesRegex(RUN_ERROR, "omits"):
+            COMPARE(incomplete, deepcopy(incomplete))
+
+    def test_duplicate_collection_boundary_is_rejected(self):
+        raw = frames_for_observation(EXPECTED)
+        for marker in (PREFIX + b"begin\r\n", PREFIX + b"interactive\r\n",
+                       PREFIX + b"interactive-end\r\n", PREFIX + b"end\r\n"):
+            with self.subTest(marker=marker):
+                mutated = raw.replace(marker, marker + marker, 1)
+                with self.assertRaises(OBS_ERROR):
+                    PARSE(mutated)
+
+    def test_protocol_requires_crlf_and_exact_interactive_bytes(self):
+        raw = frames_for_observation(EXPECTED)
+        raw = raw.replace(PREFIX + b"case busybox-true\r\n", PREFIX + b"case busybox-true\n", 1)
+        with self.assertRaises(OBS_ERROR):
+            PARSE(raw)
+
+    def test_timing_record_must_show_full_pause(self):
+        validate = RUNNER["validate_timings"]
+        pause = RUNNER["INTERRUPT_PAUSE_NS"]
+        timings = [{"phase": i, "marker_ns": i * (pause + 1),
+                    "sent_ns": i * (pause + 1) + (pause if i == 2 else 0)} for i in range(5)]
+        validate(timings)
+        early = deepcopy(timings)
+        early[2]["sent_ns"] -= 1
+        with self.assertRaisesRegex(RUN_ERROR, "required pause"):
+            validate(early)
+        with self.assertRaisesRegex(RUN_ERROR, "incomplete"):
+            validate(timings[:-1])
+        extra = deepcopy(timings)
+        extra[1]["ignored"] = True
+        with self.assertRaisesRegex(RUN_ERROR, "fields"):
+            validate(extra)
+
+    def test_keruba_powerdown_and_fault_are_transport_checks(self):
+        raw = (
+            b"Keruba arm64 / FDT 0x1234\nKeruba initrd 0x12..0x34, 512 frames\n"
+            b"Keruba EL0 /init entry=0x10 sp=0x20\n" + frames_for_observation(EXPECTED)
+        )
+        check = RUNNER["check_keruba_transport"]
+        check(raw + b"Keruba power down\n", 0)
+        with self.assertRaisesRegex(OBS_ERROR, "power down"):
+            check(raw, 0)
+        with self.assertRaisesRegex(OBS_ERROR, "Keruba error"):
+            check(raw + b"Keruba fault ESR 0x123\nKeruba power down\n", 0)
+
+
+class ArchiveTests(unittest.TestCase):
+    def test_archive_expectation_metadata_has_explicit_exact_formats(self):
+        classify = RUNNER["archive_expectation_format"]
+        current = deepcopy(EXPECTED)
+        self.assertEqual(classify({"expected_observation": current}, False), "raw-crlf")
+        legacy = deepcopy(current)
+        legacy["interactive"]["transcript_hex"] = RUNNER["LEGACY_INTERACTIVE_EXPECTED"].hex()
+        self.assertEqual(classify({"expected_observation": legacy}, False), "legacy-lf-metadata-only")
+        legacy["cases"]["busybox-false"]["status"] = ["exit", 0]
+        with self.assertRaisesRegex(RUN_ERROR, "corpus differs"):
+            classify({"expected_observation": legacy}, False)
+        self.assertEqual(classify({}, True), "frozen-initial-no-embedded-expectation")
+        with self.assertRaisesRegex(RUN_ERROR, "unexpected expectations"):
+            classify({"expected_observation": current}, True)
+
+    def test_newc_is_deterministic_with_aligned_trailer(self):
+        entries = [ENTRY("bin", 0o40755), ENTRY("bin/sh", 0o120777, b"busybox")]
+        archive = PACK(entries)
+        self.assertEqual(archive, PACK(entries))
+        self.assertEqual(len(archive) % 512, 0)
+        self.assertEqual(archive[:6], b"070701")
+        trailer = archive.index(b"TRAILER!!!\0")
+        self.assertEqual((trailer - 110) % 4, 0)
+        self.assertFalse(any(archive[trailer + len(b"TRAILER!!!\0"):]))
+
+
+if __name__ == "__main__":
+    unittest.main()
