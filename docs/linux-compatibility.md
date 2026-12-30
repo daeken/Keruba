@@ -14,10 +14,14 @@ through Ctrl-C, a subsequent command and shell exit 7. The remaining batch
 case recorded an explicit difference. Linux accepted `getcpu`. Keruba
 returned `-ENOSYS` without changing the destination.
 
-Two further [initrd comparisons](../compat/shell/README.md) use the same
+Three further [initrd comparisons](../compat/shell/README.md) use the same
 two boots per kernel. The first runs a shebang script in a system-packed
 CPIO. The second follows `/init` to BusyBox, runs the init applet and
 checks the PID 1 name, rewritten argv, serial terminal and login shell.
+The third runs the same freestanding task-name and executable descriptor
+tests on both kernels as children of BusyBox ash. They check the fixed
+name buffer, fork, group state, close-on-exec and the distinct sources
+of the process name, argv[0] and `AT_EXECFN` after rename and unlink.
 These archives have independent hashes and do not change the frozen corpus.
 
 The [SSH comparison](../compat/dropbear/README.md) has a separate device

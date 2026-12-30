@@ -38,6 +38,11 @@ connects through a restricted QEMU network forwarded to IPv4 loopback.
 python3 -B scripts/linux_ssh.py
 ```
 
+In that shell, try `tty` and `ps -o pid,comm`. The terminal is
+`/dev/pts/0`. Dropbear runs as PID 1 and starts another Dropbear
+process for the connection. `exit` closes the shell and the launcher
+requests guest poweroff.
+
 A new checkout needs Rust 1.100.1, Python 3.10+, QEMU 11.1.4 and the
 [pinned BusyBox artifact](compat/m4/README.md). Packaging alone needs
 only Python and the BusyBox binary. SSH also needs OpenSSH,
@@ -60,13 +65,13 @@ python3 -B scripts/linux_check.py --network
 The first command runs host checks and standalone QEMU probes built with
 Clang. The second adds the pinned Linux 6.12.121 reference and boots each
 shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
-(LLVM 21.1.6 on this Mac), the direct BusyBox login, and a separate
-shell-script initrd packed by system `cpio`. The third includes both sets
-and a four-boot SSH comparison.
+(LLVM 21.1.6 on this Mac), the direct BusyBox login, a shell-script initrd
+packed by system `cpio` and process names across fork and descriptor-based
+exec. The third includes both sets and a four-boot SSH comparison.
 
-The [recorded run](compat/results/arm64-2026-12-30.json) passed 28 checks,
+The [recorded run](compat/results/arm64-2026-12-30.json) passed 29 checks,
 including **20 matching batch cases and an exact interactive transcript**,
-25 guest probes on each build and the SSH comparison. A separate `getcpu`
+26 guest probes on each build and the SSH comparison. A separate `getcpu`
 probe records Keruba's deliberate `-ENOSYS`. Add `--stress` for 500
 immediate interrupts per kernel and, with networking, 25 consecutive
 logins. Linux has sometimes repeated output in that test and once
@@ -140,9 +145,10 @@ in the gate page, copy its bytes into a private sink and return to EL0 once, so
 the fixture's second `svc` is the stop; four of them refuse an unknown vector
 number, a pointer outside the EL0 leaves, an oversized count or a zero count.
 See the [fixture probe contract](docs/m3-fixture-probe.md) and the
-[syscall service contract](docs/m3-syscall-service.md). The pages are probe
-statics fed from an offline generator, not an admission or materialisation
-path, and there is no Linux ABI and no proof.
+[syscall service contract](docs/m3-syscall-service.md). This historical
+probe uses static pages from an offline generator and remains unproved.
+The [initramfs image](docs/linux-initramfs.md) uses a separate ELF loader
+and Linux syscall dispatcher.
 
 Run `bash crates/frame-pool/check.sh` for the M2b scratch provider slice: a
 host-tested two-frame lifecycle core (initial scrub, reserve/publish/report, the
