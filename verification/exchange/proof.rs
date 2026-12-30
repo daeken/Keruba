@@ -31,25 +31,35 @@ mod checked {
         };
     }
 
-    exchange_source!(checked_data, checked_methods);
+    macro_rules! snapshot {
+        ($($value:tt)*) => { ::vstd::prelude::verus_exec_expr! { Ghost($($value)*) } };
+    }
+
+    exchange_source!(checked_data, checked_methods, snapshot);
 
     verus! {
 
+    tracked struct Published<T> {
+        tracked permission: Option<PointsTo<T>>,
+        ghost value: Option<T>,
+    }
+
     struct Inv;
-    impl<T> AtomicInvariantPredicate<CellId, usize, Option<PointsTo<T>>> for Inv {
-        closed spec fn atomic_inv(id: CellId, state: usize, perm: Option<PointsTo<T>>) -> bool {
-            match perm {
-                None => state == HELD,
-                Some(p) => p.id() == id && (
-                    (state == EMPTY && p.is_uninit()) ||
-                    ((state == REQUEST || state == RESPONSE) && p.is_init())
-                ),
+    impl<T> AtomicInvariantPredicate<CellId, usize, Published<T>> for Inv {
+        closed spec fn atomic_inv(id: CellId, state: usize, published: Published<T>) -> bool {
+            match published.permission {
+                None => state == HELD && published.value.is_none(),
+                Some(p) => p.id() == id && match published.value {
+                    None => state == EMPTY && p.is_uninit(),
+                    Some(value) => (state == REQUEST || state == RESPONSE)
+                        && p.is_init() && p.value() == value,
+                },
             }
         }
     }
 
     struct Exchange<T> {
-        state: AtomicUsize<CellId, Option<PointsTo<T>>, Inv>,
+        state: AtomicUsize<CellId, Published<T>, Inv>,
         cell: PCell<T>,
     }
 
@@ -57,6 +67,7 @@ mod checked {
         slot: &'a Exchange<T>,
         perm: Tracked<PointsTo<T>>,
         origin: Ghost<usize>,
+        claimed: Ghost<Option<T>>,
     }
 
     impl<T> Exchange<T> {
@@ -68,7 +79,10 @@ mod checked {
             ensures s.wf(),
         {
             let (cell, Tracked(p)) = PCell::empty();
-            let state = AtomicUsize::new(Ghost(cell.id()), EMPTY, Tracked(Some(p)));
+            let state = AtomicUsize::new(
+                Ghost(cell.id()), EMPTY,
+                Tracked(Published { permission: Some(p), value: None }),
+            );
             Self { state, cell }
         }
 
@@ -85,27 +99,30 @@ mod checked {
                     &&& permit.slot == self
                     &&& permit.wf()
                     &&& permit.origin@ == expected
-                    &&& if expected == EMPTY { permit.perm@.is_uninit() } else { permit.perm@.is_init() }
+                    &&& permit.matches_claim()
                 },
                 None => true,
             },
         {
             assert!(matches!(expected, EMPTY | REQUEST | RESPONSE));
             let tracked permission: Option<PointsTo<T>>;
+            let ghost claimed: Option<T>;
             let result = atomic_with_ghost!(&self.state => compare_exchange(expected, HELD);
                 returning ret;
                 ghost g => {
                     if ret.is_ok() {
-                        permission = g;
-                        g = None;
+                        claimed = g.value;
+                        permission = g.permission;
+                        g = Published { permission: None, value: None };
                     } else {
+                        claimed = None;
                         permission = None;
                     }
                 }
             );
             if result.is_ok() {
                 let tracked p = permission.tracked_unwrap();
-                Some(Permit { slot: self, perm: Tracked(p), origin: Ghost(expected) })
+                Some(Permit { slot: self, perm: Tracked(p), origin: Ghost(expected), claimed: Ghost(claimed) })
             } else {
                 None
             }
@@ -117,12 +134,21 @@ mod checked {
             self.slot.wf() && self.perm@.id() == self.slot.cell.id()
         }
 
+        spec fn matches_claim(&self) -> bool {
+            if self.origin@ == EMPTY {
+                self.perm@.is_uninit() && self.claimed@.is_none()
+            } else {
+                self.perm@.is_init() && self.claimed@ == Some(self.perm@.value())
+            }
+        }
+
         fn put(&mut self, value: T)
             requires old(self).wf(), old(self).perm@.is_uninit(),
             ensures
                 final(self).wf(),
                 final(self).slot == old(self).slot,
                 final(self).origin == old(self).origin,
+                final(self).claimed == old(self).claimed,
                 final(self).perm@.is_init(),
                 final(self).perm@.value() == value,
         {
@@ -130,35 +156,43 @@ mod checked {
         }
 
         fn take(&mut self) -> (value: T)
-            requires old(self).wf(), old(self).perm@.is_init(),
+            requires old(self).wf(), old(self).origin@ != EMPTY, old(self).matches_claim(),
             ensures
                 final(self).wf(),
                 final(self).slot == old(self).slot,
                 final(self).origin == old(self).origin,
+                final(self).claimed == old(self).claimed,
                 final(self).perm@.is_uninit(),
-                value == old(self).perm@.value(),
+                Some(value) == old(self).claimed@,
         {
             self.slot.cell.take(Tracked(self.perm.borrow_mut()))
         }
 
-        fn publish(self, next: usize)
+        fn publish(self, next: usize, evidence: Ghost<Option<T>>)
             requires
                 self.wf(),
                 (self.origin@ == EMPTY && next == REQUEST
                     || self.origin@ == REQUEST && next == RESPONSE
                     || self.origin@ == RESPONSE && next == EMPTY),
-                if next == EMPTY { self.perm@.is_uninit() } else { self.perm@.is_init() },
+                if next == EMPTY {
+                    self.perm@.is_uninit() && evidence@ == self.claimed@
+                } else {
+                    self.perm@.is_init() && evidence@ == Some(self.perm@.value())
+                },
         {
             let tracked mut p = self.perm.get();
             atomic_with_ghost!(&self.slot.state => store(next);
                 update prev -> after;
                 ghost g => {
-                    if let Some(ref other) = g {
+                    if let Some(ref other) = g.permission {
                         p.is_exclusive(other);
                         assert(false);
                     }
                     assert(prev == HELD);
-                    g = Some(p);
+                    g = Published {
+                        permission: Some(p),
+                        value: if next == EMPTY { None } else { evidence@ },
+                    };
                 }
             );
         }

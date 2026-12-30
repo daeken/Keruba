@@ -12,7 +12,7 @@ use core::{
 mod tests;
 
 macro_rules! exchange_source {
-    ($data:ident, $methods:ident) => {
+    ($data:ident, $methods:ident, $snapshot:ident) => {
         $data! {
             const EMPTY: usize = 0;
             const REQUEST: usize = 1;
@@ -36,7 +36,7 @@ macro_rules! exchange_source {
                             &&& permit.slot == self
                             &&& permit.wf()
                             &&& permit.origin@ == expected
-                            &&& if expected == EMPTY { permit.perm@.is_uninit() } else { permit.perm@.is_init() }
+                            &&& permit.matches_claim()
                         },
                         None => true,
                     },
@@ -67,8 +67,9 @@ macro_rules! exchange_source {
                     let Some(mut permit) = self.claim(EMPTY) else {
                         return false;
                     };
+                    let publication = $snapshot!(Some(value));
                     permit.put(value);
-                    permit.publish(REQUEST);
+                    permit.publish(REQUEST, publication);
                     true
                 }
 
@@ -77,7 +78,8 @@ macro_rules! exchange_source {
                     requires self.wf(),
                     ensures match taken {
                         None => true,
-                        Some(w) => w.ready() && w.permit.slot == self,
+                        Some(w) => w.ready() && w.permit.slot == self
+                            && w.permit.claimed@ == Some(w.value),
                     },
                 ]
                 {
@@ -91,7 +93,7 @@ macro_rules! exchange_source {
                 {
                     let mut permit = self.claim(RESPONSE)?;
                     let value = permit.take();
-                    permit.publish(EMPTY);
+                    permit.publish(EMPTY, $snapshot!(Some(value)));
                     Some(value)
                 }
             }
@@ -103,8 +105,9 @@ macro_rules! exchange_source {
                 [requires self.ready(),]
                 {
                     let Work { mut permit, value } = self;
+                    let publication = $snapshot!(Some(value));
                     permit.put(value);
-                    permit.publish(RESPONSE);
+                    permit.publish(RESPONSE, publication);
                 }
             }
         }
@@ -125,7 +128,13 @@ macro_rules! methods {
     };
 }
 
-exchange_source!(data, methods);
+macro_rules! erase_snapshot {
+    ($($value:tt)*) => {
+        ()
+    };
+}
+
+exchange_source!(data, methods, erase_snapshot);
 
 pub(super) struct Exchange<T> {
     state: AtomicUsize,
@@ -180,7 +189,7 @@ impl<T> Permit<'_, T> {
         unsafe { (*self.slot.cell.get()).assume_init_read() }
     }
 
-    fn publish(self, next: usize) {
+    fn publish(self, next: usize, _: ()) {
         self.slot.state.store(next, SeqCst);
     }
 }

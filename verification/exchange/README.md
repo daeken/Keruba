@@ -34,12 +34,26 @@ both sides of every transfer. A successful begin hands the worker an
 uninitialized cell and the sole right to publish a response. Finishing
 consumes that right. Abandoning the work leaves the exchange held.
 
+## Payload identity
+
+The invariant records a ghost value alongside the cell permission at the
+atomic publication. While a request or response is published, that value
+equals the initialized cell's contents. The successful compare and exchange
+captures the value and the permission from the same publication. `post`
+records its input before moving it into the cell, and `begin` checks its
+returned value against the claimed request. `finish` records the current
+`Work` value before moving it into the cell, and `collect` checks the value
+it returns against the claimed response before releasing the empty slot.
+This works for arbitrary `T` without copying the payload. The snapshots
+erase to unit in the kernel.
+
 The runner requires successful verification with `--no-cheating`. It then
-checks that nine edits to the shared bodies and four to the checked
-adapters fail verification in temporary copies. A compile error alone
-does not count. Native tests use the kernel atomics and cell. They
-compete for each phase from six threads, abandon one request and round
-trip 8,192 multiword packets across two threads.
+checks that twelve edits to the shared bodies and five to the checked
+adapters fail verification in temporary copies, including substitutions
+that keep the phase and cell initialization intact. A compile error alone
+does not count. Native tests use the kernel atomics and cell. They compete
+for each phase from six threads, abandon one request and round trip 8,192
+multiword packets across two threads.
 
 ## Assumptions
 
@@ -48,9 +62,9 @@ and [permissioned cell](https://github.com/verus-lang/verus/blob/d8ac11accc6e297
 model the kernel's sequentially consistent `AtomicUsize` operations and
 moves through `UnsafeCell<MaybeUninit<T>>`. Their correspondence, the
 unsafe `Sync` implementation and the target's memory behavior remain
-trusted. The proof checks permitted access and publication. It does
-not prove that a caller eventually acts, that a packet is unchanged
-during execution, or that a CPU invalidated a translation before
-returning the packet. The separate boot and stop channel, wakeups and
+trusted. The proof checks permitted access, publication and the value
+carried by each transfer. Worker execution, progress, the relation between
+a request and its response, and translation invalidation before return
+remain outside the proof. The separate boot and stop channel, wakeups and
 the scheduler's use of this protocol remain in
 [`PO-M4-SMP`](../inventory.json).

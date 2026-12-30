@@ -157,7 +157,8 @@ covers issue, local admission, lookup, return and the edit guard. It
 proves that an unrelated transition cannot release a reserved space
 and an old receipt cannot become current again. The
 [mailbox proof](../verification/exchange/README.md) checks exclusive
-ownership and initialization of the packet cell, conditional on the
-atomic and cell adapters. Connecting the software decisions to the
+ownership, initialization and the value carried on each transfer. It
+assumes the raw atomic and cell operations implement their adapters.
+It leaves the work done between the two transfers unproved. Connecting the software decisions to the
 assembly and memory ordering remains open. See `PO-M4-SMP` in the
 [inventory](../verification/inventory.json).

@@ -355,7 +355,7 @@
       "id": "M4-MAILBOX-OWNERSHIP",
       "scope": "kernel/linux/src/exchange.rs, shared packet operations and their Verus atomic and cell adapters in verification/exchange/proof.rs",
       "status": "conditionally_verified",
-      "claim": "For a well-formed exchange, successful claim transfers the unique cell permission to a private permit. Only an initialized cell can be read, only an uninitialized one written, and publication restores the permission with the right initialization for the next phase in the empty, request, response cycle. This assumes the raw sequentially consistent atomic and cell adapters implement the checked operations. No progress, payload identity across a worker execution, or architectural ordering claim.",
+      "claim": "For a well-formed exchange, successful claim transfers the unique cell permission to a private permit. Only an initialized cell can be read, only an uninitialized one written, and publication restores the permission with the right initialization. Each successful claim obtains the exact value in the corresponding published request or response. This assumes the raw sequentially consistent atomic and cell adapters implement the checked operations. No progress, payload identity across a worker execution, or architectural ordering claim.",
       "check": "python3 -B verification/exchange/verify.py",
       "depends_on": ["TOOL-VERUS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
     },
@@ -595,7 +595,7 @@
       "id": "PO-M4-SMP",
       "state": "open",
       "scope": "kernel/linux/src/{entry.S,workers.rs,exchange.rs,scheduler.rs,selection.rs,platform.rs,memory.rs} and crates/arch-aarch64",
-      "detail": "Show that the live task table and its linear contexts refine one reservation table. Link the selection inputs and cursor to actual service state through signal delivery, retries and slot reuse. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Link the acquired mailbox values to exact publication, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
+      "detail": "Show that the live task table and its linear contexts refine one reservation table. Link the selection inputs and cursor to actual service state through signal delivery, retries and slot reuse. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Relate actual packet publication and acquisition to the checked value transfers. Link the request to the response across worker execution, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
     },
     {
       "id": "PO-M4-CONTEXT",

@@ -140,7 +140,7 @@ frame index accounting and the VirtIO ring cursor. The
 [SMP handoff proof](verification/handoff/README.md) checks the table
 that prevents duplicate assignments and stale returns. The
 [mailbox proof](verification/exchange/README.md) checks exclusive ownership
-and initialization of the cell given the atomic and cell contracts. The
+and the value carried by each transfer given the atomic and cell contracts. The
 [scheduler proof](verification/selection/README.md) checks CPU placement
 and selection of each continuously eligible slot within 16 decisions.
 With the [pinned verifier](docs/verification.md), run
