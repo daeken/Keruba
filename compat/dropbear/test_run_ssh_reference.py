@@ -72,8 +72,8 @@ class ArchiveTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         applets = runpy.run_path(str(root / "scripts/linux_shell.py"))["APPLETS"]
         interactive = unpack_newc(pack(*args, pty=True, applets=applets))
-        self.assertEqual(len(interactive) + 1, 95)
-        for name in ("cmp", "truncate", "awk", "uniq", "diff", "gzip", "gunzip"):
+        self.assertEqual(len(interactive) + 1, 97)
+        for name in ("cmp", "truncate", "awk", "uniq", "diff", "gzip", "gunzip", "taskset", "nproc"):
             self.assertEqual(interactive["bin/" + name], (0o120777, 0, 0, b"busybox"))
 
     def test_sensitive_named_files_are_created_mode_600(self):

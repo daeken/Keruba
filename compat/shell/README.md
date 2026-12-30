@@ -28,12 +28,15 @@ pipe or regular file, input waits for the first prompt and EOF sends an
 on that command. The launcher restores the host terminal on normal exit
 and handled termination signals. A host crash or SIGKILL prevents cleanup.
 
-The serial archive uses 83 of the VFS's 128 inodes including root. It
-includes 64 applet links and character devices such as `/dev/zero` and
-`/dev/full`. The separate SSH interactive archive uses 95 inodes. Proc
+The serial archive uses 85 of the VFS's 128 inodes including root. It
+includes 66 applet links and character devices such as `/dev/zero` and
+`/dev/full`. The separate SSH interactive archive uses 97 inodes. Proc
 records use another fixed quota. The filesystem lives in RAM and changes
 disappear on shutdown. Some applets require Linux interfaces outside
 [the supported profile](../../docs/linux-initramfs.md).
+
+For a four-CPU shell, add `--cpus 4` to the serial or SSH launcher.
+Compare `nproc` with `taskset 8 nproc` and inspect `/proc/cpuinfo`.
 
 ## Paired initrd checks
 

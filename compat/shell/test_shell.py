@@ -174,7 +174,7 @@ def run_pipe(args):
         if result.returncode or b"\r\nPIPE_OK\r\n" not in result.stdout or b"\r\nfile\r\n" not in result.stdout:
             raise AssertionError(f"piped shell failed: {result.returncode} {result.stdout!r} {result.stderr!r}")
         entries = unpack_newc(saved.read_bytes())
-        if len(entries) + 1 != 83:
+        if len(entries) + 1 != 85:
             raise AssertionError(f"unexpected initial inode count: {len(entries) + 1}")
         if entries.get("init") != (0o120777, 0, 0, b"bin/busybox"):
             raise AssertionError("PID 1 is not BusyBox")
@@ -184,7 +184,7 @@ def run_pipe(args):
         for name, minor in (("dev/zero", 5), ("dev/full", 7)):
             if entries.get(name) != (0o20666, 1, minor, b""):
                 raise AssertionError(f"wrong device node: {name}")
-        for name in ("cmp", "truncate", "awk", "uniq", "diff", "gzip", "gunzip"):
+        for name in ("cmp", "truncate", "awk", "uniq", "diff", "gzip", "gunzip", "nproc", "taskset"):
             if entries.get("bin/" + name) != (0o120777, 0, 0, b"busybox"):
                 raise AssertionError(f"missing applet symlink: {name}")
         if not result.stdout.endswith(poweroff(args)):
@@ -194,6 +194,7 @@ def run_pipe(args):
 def tool_steps():
     return [
         (b"cd /tmp", None),
+        (b'if test "$(taskset 1 nproc)" = 1; then echo AFFINITY_OK; else echo AFFINITY_FAIL; fi', b"AFFINITY_OK"),
         (b"mkdir -p demo/extract", None),
         (br"printf 'alpha\nbeta\n' > demo/source", None),
         (b"cp demo/source demo/copy", None),
