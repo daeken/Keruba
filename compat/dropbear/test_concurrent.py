@@ -24,8 +24,19 @@ INPUT = b'concurrent-input\x00\xff\x80\n'
 CASE = DRIVER['BatchCase']('concurrent', COMMAND, INPUT,
                            b'nonpty-out\x00\xff\n' + INPUT,
                            b'nonpty-err\x00\xfe\n', 37)
-PTY_COMMAND = b'/bin/busybox printf "PTY_STILL_ALIVE\\n"\n'
-EXPECTED = PROMPT + PTY_COMMAND + b'PTY_STILL_ALIVE\n' + PROMPT + b'exit 23\n'
+
+
+def pty_steps(cpus):
+    if cpus > 1:
+        yield b'/bin/busybox nproc\n', f'{cpus}\n'.encode()
+        mask = 1 << (cpus - 1)
+        yield f'/bin/busybox taskset {mask:x} /bin/busybox nproc\n'.encode(), b'1\n'
+    yield b'/bin/busybox printf "PTY_STILL_ALIVE\\n"\n', b'PTY_STILL_ALIVE\n'
+
+
+def expected_pty(cpus):
+    lines = b''.join(PROMPT + command + answer for command, answer in pty_steps(cpus))
+    return (lines + PROMPT + b'exit 23\n').replace(b'\n', b'\r\n')
 
 
 def run(args, out, result):
@@ -34,7 +45,7 @@ def run(args, out, result):
     root = None
     start = time.monotonic()
     try:
-        with DRIVER['launch_guest'](args, out, result) as guest:
+        with DRIVER['launch_guest'](args, out, result, cpus=args.cpus) as guest:
             root = guest.identity.parent
             deadline = time.monotonic() + DRIVER['EXTENDED_TIMEOUT']
             SERIES['wait_for_listener'](guest, out / 'serial.log', min(deadline, time.monotonic() + 14))
@@ -74,9 +85,10 @@ def run(args, out, result):
                                        out, result, min(deadline, time.monotonic() + 15))
                     if proc.poll() is not None:
                         raise RunError('PTY ended during concurrent session')
-                    proc.stdin.write(PTY_COMMAND)
-                    proc.stdin.flush()
-                    await_prompt(2)
+                    for count, (command, _) in enumerate(pty_steps(args.cpus), 2):
+                        proc.stdin.write(command)
+                        proc.stdin.flush()
+                        await_prompt(count)
                     proc.stdin.write(b'exit 23\n')
                     proc.stdin.flush()
                     while sel.get_map():
@@ -93,7 +105,7 @@ def run(args, out, result):
                                     raise RunError('PTY output exceeded limit')
                     status = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
                     result['pty_status'] = status
-                    if status != 23 or bytes(transcript) != EXPECTED.replace(b'\n', b'\r\n') or errors:
+                    if status != 23 or bytes(transcript) != expected_pty(args.cpus) or errors:
                         raise RunError('PTY transcript, stderr or exit status did not match')
             finally:
                 if proc.poll() is None:
@@ -118,6 +130,7 @@ def main():
     parser.add_argument('--kernel', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True, help='new private evidence directory')
     DRIVER['add_tool_args'](parser)
+    DRIVER['add_cpu_arg'](parser)
     parser.set_defaults(extended=False, pty=True, applets=())
     args = parser.parse_args()
     for name in ('kernel', 'out', 'busybox', 'dropbear', 'dropbearkey'):
@@ -132,7 +145,7 @@ def main():
     result = {'schema': 'keruba-dropbear-concurrent/1', 'result': 'incomplete',
               'source_sha256': DRIVER['sha'](Path(__file__)),
               'driver_sha256': DRIVER['sha'](REFERENCE),
-              'kernel': {'path': str(args.kernel)}, 'sessions': [], 'ssh_attempts': 0}
+              'kernel': {'path': str(args.kernel)}, 'cpus': args.cpus, 'sessions': [], 'ssh_attempts': 0}
     try:
         with DRIVER['protected_session']():
             result['kernel']['sha256'] = DRIVER['sha'](args.kernel)

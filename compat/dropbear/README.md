@@ -225,8 +225,12 @@ The focused concurrent-session check keeps one authenticated PTY at its prompt
 while a second authenticated connection exchanges binary stdin, stdout and stderr
 and exits. It then checks the original PTY and authenticated guest poweroff.
 Run `python3 -B compat/dropbear/test_concurrent.py --kernel /path/to/Image
---out /path/to/new-private-evidence-directory` separately for Linux and Keruba;
-the directory retains raw streams and a manifest, while credentials are removed.
+--out /path/to/new-private-evidence-directory` separately for Linux and
+Keruba. The directory retains raw streams and a manifest. The runner
+removes its temporary credentials. With `--cpus 4`, the original shell
+also checks that `nproc` reports four CPUs and a command restricted to
+the last CPU sees one. The integrated `--network --smp` run includes
+both the single-CPU and four-CPU comparisons.
 
 ## Sequential SSH reuse
 
@@ -236,7 +240,8 @@ isolated network and per-boot disposable credentials. The default is 25
 sessions. Each command echoes a unique input with NUL and 0xff bytes,
 reports its guest soft `RLIMIT_NOFILE` on stderr, and exits 37. The runner
 requires one Dropbear disconnect record per command and then an additional
-authenticated connection for orderly guest poweroff.
+authenticated connection for orderly guest poweroff. Use `--cpus 4`
+with the series runner to repeat this check on an SMP guest.
 
 ```sh
 python3 -B compat/dropbear/run-ssh-series.py \

@@ -107,6 +107,12 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   the parser's submodule. With an explicit path to `fdt/platform.rs`,
   26 geometry checks and 14 host tests passed. A new native rotation
   test also reaches the 16-decision bound at every starting position.
+- `8fcc683` adds the register migration check. All 12 boots passed with
+  the fifth probe. The `smp-ssh-01` runs compared a PTY and a simultaneous
+  binary command on both four-CPU guests. The original PTY reported four
+  CPUs and a pinned command reported one. A separate Keruba boot passed
+  25 command sessions, all 25 disconnects and orderly poweroff. Each
+  runner removed its temporary credentials.
 
 ## Integration evidence
 

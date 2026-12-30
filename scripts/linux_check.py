@@ -130,6 +130,7 @@ def run_checks(opts, out, manifest):
         "--linux-image", linux / "Image", "--kernel", image, "--out", out / "task-names")
     terminal_env = os.environ.copy()
     terminal_env.pop("KERUBA_SMP_CPUS", None)
+    stress_cpus = "4" if opts.smp else "1"
     if opts.smp:
         terminal_env["KERUBA_SMP_CPUS"] = "4"
     for name, flag, kernel in (("linux", "--linux-image", linux / "Image"), ("keruba", "--kernel", image)):
@@ -146,12 +147,15 @@ def run_checks(opts, out, manifest):
             "--out", out / "ssh")
         run("ssh-shell", *PYTHON, "compat/dropbear/test_linux_ssh.py", "-v",
             env={**terminal_env, "KERUBA_SSH_TEST_KERNEL": str(net)})
-        for name, kernel in (("linux", linux / "Image"), ("keruba", net)):
-            run(f"concurrent-{name}", *PYTHON, "compat/dropbear/test_concurrent.py",
-                "--kernel", kernel, "--out", out / f"concurrent-{name}")
+        for cpus in ((1, 4) if opts.smp else (1,)):
+            prefix = "concurrent" if cpus == 1 else "concurrent-smp"
+            for name, kernel in (("linux", linux / "Image"), ("keruba", net)):
+                case = f"{prefix}-{name}"
+                run(case, *PYTHON, "compat/dropbear/test_concurrent.py",
+                    "--kernel", kernel, "--cpus", str(cpus), "--out", out / case)
         if opts.stress:
             run("ssh-series", *PYTHON, "compat/dropbear/run-ssh-series.py",
-                "--kernel", net, "--count", "25", "--out", out / "ssh-series")
+                "--kernel", net, "--cpus", stress_cpus, "--count", "25", "--out", out / "ssh-series")
     if opts.smp:
         run("smp-options", *PYTHON, "scripts/linux_cpus_test.py")
         run("smp-oracles", *PYTHON, "scripts/linux_smp.py", "--selftest")
@@ -167,7 +171,7 @@ def run_checks(opts, out, manifest):
         for name, flag, kernel in (("linux", "--linux-image", linux / "Image"), ("keruba", "--kernel", image)):
             try:
                 run(f"immediate-{name}", *PYTHON, "compat/shell/test_immediate.py", flag, kernel,
-                    "--iterations", "500", "--out", out / f"immediate-{name}")
+                    "--cpus", stress_cpus, "--iterations", "500", "--out", out / f"immediate-{name}")
             except RuntimeError as error:
                 failures.append(str(error))
         if failures:
@@ -180,7 +184,7 @@ def main():
     parser.add_argument("--paired", action="store_true", help="include Linux and BusyBox and both direct shells")
     parser.add_argument("--network", action="store_true", help="also run both paired suites and the local SSH launcher")
     parser.add_argument("--smp", action="store_true",
-                        help="include paired 2-4 CPU boots and interactive affinity checks")
+                        help="include paired 2-4 CPU boots, four-CPU terminals and four CPUs for optional stress runs")
     parser.add_argument("--stress", action="store_true", help="include paired checks and 500 immediate interrupts per kernel, plus 25 logins if --network")
     parser.add_argument("--clang", default=str(homebrew) if homebrew.is_file() else "clang",
                         help="compiler for BusyBox corpus collector (originally LLVM 21.1.6)")

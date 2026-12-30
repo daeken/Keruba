@@ -149,6 +149,25 @@ class ReviewTests(unittest.TestCase):
                 with self.reject(reason, {path: pair}):
                     REVIEW["dropbear"](self.run_dir, root, self.original["corpus"])
 
+    def test_concurrent_cpu_profile_and_terminal(self):
+        pair = REVIEW["read"](self.run_dir / "ssh/manifest.json")
+        for n in ((1, 4) if "smp" in self.original else (1,)):
+            folder = self.run_dir / ("concurrent-smp-keruba" if n == 4 else "concurrent-keruba")
+            path = folder / "manifest.json"
+            check = REVIEW["concurrent"]
+            with self.subTest(cpus=n):
+                data = REVIEW["read"](path)
+                command = data["qemu_argv"]
+                command[command.index("-smp") + 1] = "2"
+                with self.reject("SSH QEMU command", {path: data}):
+                    check(self.run_dir, pair, n)
+                transcript = folder / "ssh-pty-transcript.bin"
+                changed = transcript.read_bytes().replace(b"\r\n4\r\n", b"\r\n3\r\n") if n == 4 else b""
+                data = REVIEW["read"](path)
+                data["evidence_sha256"][transcript.name] = hashlib.sha256(changed).hexdigest()
+                with self.reject("concurrent PTY transcript", {path: data, transcript: changed}):
+                    check(self.run_dir, pair, n)
+
     def test_ssh_terminal_bytes(self):
         path = self.run_dir / "ssh/manifest.json"
         root = REVIEW["read"](self.run_dir / "manifest.json")

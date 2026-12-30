@@ -18,8 +18,11 @@ CPUs the launcher selects [multithreaded TCG](https://www.qemu.org/docs/master/d
 
 For the full integration check, use `python3 -B scripts/linux_check.py --network --smp`.
 It includes the original one-CPU comparisons, interactive four-CPU
-serial sessions on both kernels, the four-CPU Dropbear console on Keruba
-and the paired workloads below. Omit `--network` to skip VirtIO and SSH.
+serial sessions on both kernels, the four-CPU Dropbear console on Keruba,
+two simultaneous SSH sessions on each kernel at one and four CPUs and
+the paired workloads below. Omit `--network` to skip VirtIO and SSH.
+With `--smp`, adding `--stress` runs the optional 500 immediate interrupts
+per kernel and 25 sequential Keruba SSH sessions on four CPUs.
 
 The [standalone paired check](../scripts/linux_smp.py) requires QEMU 11.1.4, the
 pinned Linux and BusyBox binaries, Clang and Rust's linker. Use an empty

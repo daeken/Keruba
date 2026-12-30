@@ -72,7 +72,7 @@ def run(args, out, result):
     serial = out / "serial.log"
     root = None
     try:
-        with DRIVER["launch_guest"](args, out, result) as guest:
+        with DRIVER["launch_guest"](args, out, result, cpus=args.cpus) as guest:
             root = guest.identity.parent
             wait_for_listener(guest, serial, min(total_deadline, time.monotonic() + 14))
             result["rss_kib"] = [{"session": 0, "rss": rss_kib(guest.process.pid)}]
@@ -114,6 +114,7 @@ def main(argv=None):
     parser.add_argument("--count", type=count_arg, default=25)
     parser.add_argument("--nofile", type=int, default=64, help="expected guest soft RLIMIT_NOFILE")
     DRIVER["add_tool_args"](parser)
+    DRIVER["add_cpu_arg"](parser)
     parser.set_defaults(extended=False, pty=False, applets=())
     args = parser.parse_args(argv)
     for name in ("kernel", "out", "busybox", "dropbear", "dropbearkey"):
@@ -128,7 +129,7 @@ def main(argv=None):
         "schema": "keruba-dropbear-series/1", "result": "incomplete",
         "source_sha256": DRIVER["sha"](Path(__file__)), "driver_sha256": DRIVER["sha"](REFERENCE),
         "kernel": {"path": str(args.kernel)}, "sessions": [], "ssh_attempts": 0,
-        "requested_sessions": args.count, "expected_nofile": args.nofile,
+        "requested_sessions": args.count, "expected_nofile": args.nofile, "cpus": args.cpus,
         "deadline_seconds": DRIVER["EXTENDED_TIMEOUT"],
     }
     try:

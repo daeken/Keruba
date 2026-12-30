@@ -133,6 +133,8 @@ line. It checks every byte through the next prompt. The default writer is
 the ash builtin `printf`. Use `--writer echo` for a separate comparison.
 The default pause is zero. `--pause-ms` is explicit in the result, as are
 the image and archive hashes, raw serial bytes and per-iteration timings.
+The driver accepts `--cpus 1` through `--cpus 4` and records the count.
+The integrated `--smp --stress` check uses four CPUs on both guests.
 
 An earlier Keruba build duplicated output when interrupted during a write.
 The driver now commits each write to a transmit queue before servicing it.

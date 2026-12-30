@@ -45,7 +45,7 @@ def run(args, out):
     selector = selectors.DefaultSelector()
     selector.register(master, selectors.EVENT_READ)
     mode = ["--linux-image" if args.linux_image else "--kernel", str(image)]
-    command = [sys.executable, "-B", str(LAUNCHER), *mode,
+    command = [sys.executable, "-B", str(LAUNCHER), *mode, "--cpus", str(args.cpus),
                "--archive-out", str(out / "initramfs.cpio")]
     process = None
     raw = bytearray()
@@ -53,7 +53,7 @@ def run(args, out):
     events = []
     errors = []
     duplicates = []
-    metadata = {"command": command, "writer": args.writer, "workload_hex": workload.hex(),
+    metadata = {"command": command, "cpus": args.cpus, "writer": args.writer, "workload_hex": workload.hex(),
                 "requested_iterations": args.iterations,
                 "pause_ms": args.pause_ms, "iterations": events}
     metadata["launcher_sha256"] = digest(LAUNCHER)
@@ -153,6 +153,7 @@ def main():
     images = parser.add_mutually_exclusive_group(required=True)
     images.add_argument("--kernel", type=Path, help="existing Keruba Image")
     images.add_argument("--linux-image", type=Path, help="Linux Image for comparison")
+    parser.add_argument("--cpus", type=int, choices=range(1, 5), default=1)
     parser.add_argument("--iterations", type=int, default=500)
     parser.add_argument("--writer", choices=COMMANDS, default="printf",
                         help="ash builtin to print the marker (default: printf)")

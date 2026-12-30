@@ -94,20 +94,33 @@ def batch(driver, folder, case, status):
     driver["compare"](CompletedProcess([], status, *streams), case)
 
 
-def concurrent(out, kernels):
+def concurrent(out, pair, cpus):
+    prefix = "concurrent" if cpus == 1 else "concurrent-smp"
+    expected_files = {"qemu-stderr.log", "serial.log", "ssh-pty-transcript.bin", "ssh-pty-stderr.bin",
+                      "ssh-poweroff-stdout.bin", "ssh-poweroff-stderr.bin", "ssh-concurrent-stdin.bin",
+                      "ssh-concurrent-stdout.bin", "ssh-concurrent-stderr.bin"}
     for guest in ("linux", "keruba"):
-        folder = out / f"concurrent-{guest}"
+        folder = out / f"{prefix}-{guest}"
         evidence = read(folder / "manifest.json")
-        require(evidence["result"] == "pass" and evidence["kernel"] == kernels[guest]
+        require(evidence["result"] == "pass" and evidence["kernel"] == pair["kernels"][guest]
                 and evidence["credential_scratch_removed"] and evidence["poweroff"]["graceful"]
-                and evidence["qemu_exit_before_cleanup"] == 0, "overlapping sessions")
+                and evidence["qemu_exit_before_cleanup"] == 0 and evidence["qemu_exit"] == 0, "overlapping sessions")
+        require(evidence["cpus"] == cpus and evidence["binaries"] == pair["binaries"]
+                and evidence["source_sha256"] == SHA(HERE / "dropbear/test_concurrent.py")
+                and evidence["driver_sha256"] == SHA(SSH["REFERENCE"])
+                and all(evidence[k] == pair["boots"][0][k] for k in ("ssh", "qemu", "dropbearkey_container")),
+                "concurrent SSH inputs")
+        ssh_commands(evidence, folder, pair["kernels"][guest]["path"], cpus)
+        require(set(evidence["evidence_sha256"]) == expected_files and not (folder / "qemu-stderr.log").read_bytes()
+                and (folder / "ssh-concurrent-stdin.bin").read_bytes() == CONCURRENT["INPUT"],
+                "concurrent SSH captures")
         check_files(folder, evidence["evidence_sha256"])
         session, = evidence["sessions"]
         require(session["result"] == "pass" and evidence["pty_status"] == 23, "concurrent SSH exits")
         batch(CONCURRENT["DRIVER"], folder, CONCURRENT["CASE"], session["status"])
-        require((folder / "ssh-pty-transcript.bin").read_bytes() == CONCURRENT["EXPECTED"].replace(b"\n", b"\r\n")
+        require((folder / "ssh-pty-transcript.bin").read_bytes() == CONCURRENT["expected_pty"](cpus)
                 and not (folder / "ssh-pty-stderr.bin").read_bytes(), "concurrent PTY transcript")
-    return {"command_exit": session["status"], "pty_exit": evidence["pty_status"]}
+    return {"cpus": cpus, "command_exit": session["status"], "pty_exit": evidence["pty_status"]}
 
 
 def ssh_inputs(out, root, pair):
@@ -138,17 +151,22 @@ def ssh_inputs(out, root, pair):
             "SSH tools")
 
 
-def ssh_launch(boot, folder, kernel):
-    """Check the absolute launch profile even when all four commands agree."""
+def ssh_commands(boot, folder, kernel, cpus):
+    """Check each launch against the requested machine and CPU count."""
     driver = SSH["DRIVER"]
     argv = boot["qemu_argv"]
     forward = SSH["FORWARD"].fullmatch(argv[argv.index("-netdev") + 1])
     require(forward and 1 <= int(forward[1]) <= 65535, "SSH loopback forward")
     port = int(forward[1])
     require(argv == driver["qemu_command"](boot["qemu"]["path"], kernel, "<private-temp>/initramfs.cpio",
-                                           folder / "serial.log", port), "SSH QEMU command")
+                                           folder / "serial.log", port, cpus=cpus), "SSH QEMU command")
     require(boot["ssh_argv"] == driver["ssh_command"](boot["ssh"]["path"], port, "<private-temp>/client",
                                                       f"<private-temp>/known_hosts-{port}"), "SSH client command")
+
+
+def ssh_launch(boot, folder, kernel):
+    driver = SSH["DRIVER"]
+    ssh_commands(boot, folder, kernel, 1)
     expected = {*SSH["COMPARE_FILES"], "qemu-stderr.log", "serial.log",
                 "ssh-poweroff-stdout.bin", "ssh-poweroff-stderr.bin"}
     require(set(boot["evidence_sha256"]) == expected and not (folder / "qemu-stderr.log").read_bytes()
@@ -183,9 +201,13 @@ def dropbear(out, root, corpus):
     if root["stress"]:
         folder = out / "ssh-series"
         series = read(folder / "manifest.json")
+        cpus = 4 if root["smp"] else 1
         require(series["result"] == "pass" and series["credential_scratch_removed"]
                 and series["qemu_exit_before_cleanup"] == 0 and series["poweroff"]["graceful"]
-                and series["kernel"] == pair["kernels"]["keruba"] and len(series["sessions"]) == 25, "SSH series")
+                and series["kernel"] == pair["kernels"]["keruba"] and len(series["sessions"]) == 25
+                and series["cpus"] == cpus and series["binaries"] == pair["binaries"]
+                and all(series[k] == control[k] for k in ("ssh", "qemu", "dropbearkey_container")), "SSH series")
+        ssh_commands(series, folder, series["kernel"]["path"], cpus)
         check_files(folder, series["evidence_sha256"])
         SERIES["check_children"](folder / "serial.log", 25)
         for i, session in enumerate(series["sessions"], 1):
@@ -197,7 +219,9 @@ def dropbear(out, root, corpus):
             "matched_streams": {k: observed(v) for k, v in reference.items()},
             "pty_transcript": reference["ssh-pty-transcript.bin"].decode("ascii"),
             "consecutive_logins": 25 if root["stress"] else None,
-            "concurrent_sessions": concurrent(out, pair["kernels"])}
+            "consecutive_login_cpus": cpus if root["stress"] else None,
+            "concurrent_sessions": concurrent(out, pair, 1),
+            **({"concurrent_smp": concurrent(out, pair, 4)} if root["smp"] else {})}
 
 
 def shell_boots(out, corpus, kind):
@@ -356,6 +380,12 @@ def extra(out, root, corpus):
             continue
         direct = out / f"immediate-{name}"
         event = read(direct / "events.json")
+        cpus = 4 if root["smp"] else 1
+        flag = "--linux-image" if name == "linux" else "--kernel"
+        require(event["cpus"] == cpus and event["command"][3:] == [
+            flag, str(direct / "kernel.Image"), "--cpus", str(cpus),
+            "--archive-out", str(direct / "initramfs.cpio"),
+        ], "immediate shell CPU profile")
         require(archive == SHA(direct / "initramfs.cpio") == event["archive_sha256"],
                 "immediate shell archive")
         require(event["kernel_sha256"] == kernel == SHA(direct / "kernel.Image") and event["launcher_status"] == 0
@@ -369,7 +399,8 @@ def extra(out, root, corpus):
         require(session.startswith(cycle * 500 + b"exit\r\n"), "unexpected immediate interrupt stream")
     return {"guest_probes_on_both_profiles": cases, "shell_archive_sha256": archive,
             "metadata_transcript_sha256": observed(META["EXPECTED"])["sha256"],
-            "immediate_interrupts_per_kernel": 500 if root["stress"] else None}
+            "immediate_interrupts_per_kernel": 500 if root["stress"] else None,
+            "immediate_interrupt_cpus": cpus if root["stress"] else None}
 
 
 def review(out):
@@ -383,6 +414,8 @@ def review(out):
                 network-tests network-lint network-guest-lint network-build network-smoke
                 ssh-reference-tests ssh-pair-tests ssh-series-tests ssh-pair ssh-shell
                 concurrent-linux concurrent-keruba""".split()
+    if root["smp"]:
+        checks += ["concurrent-smp-linux", "concurrent-smp-keruba"]
     if root["stress"]:
         checks += ["ssh-series"]
     if root["smp"]:
@@ -401,7 +434,8 @@ def review(out):
     if root["stress"]:
         manifests.extend(["immediate-linux/events.json", "immediate-keruba/events.json", "ssh-series/manifest.json"])
     if root["smp"]:
-        manifests.append("smp/results.json")
+        manifests += ["smp/results.json", "concurrent-smp-linux/manifest.json",
+                      "concurrent-smp-keruba/manifest.json"]
     return {"schema": "keruba-arm64-observations/1", "local_run": out.name,
             "manifests_sha256": {k: SHA(out / k) for k in manifests}, "rust": root["rust"].splitlines()[0],
             "inputs_sha256": root["inputs_sha256"], "kernels": root["kernels"], "corpus": corpus,
