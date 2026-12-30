@@ -23,6 +23,22 @@ PY
 dest="$PWD/target/linux/$profile$trace"
 if [[ $profile == network ]]; then
     build=(--manifest-path kernel/linux-net/Cargo.toml)
+    # Dependency panic locations would otherwise embed the builder's home
+    # directory. Append to the target flags already set in .cargo/config.toml.
+    registry_flags="$(python3 -B - <<'PY'
+import json
+import os
+from pathlib import Path
+
+home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+# Cargo can preserve a symlink spelling such as /tmp on macOS.
+src = home.absolute() / "registry/src"
+paths = dict.fromkeys((src, src.resolve()))
+flags = [f"--remap-path-prefix={p}=/cargo/registry/src" for p in paths]
+print("target.aarch64-unknown-none-softfloat.rustflags=" + json.dumps(flags, ensure_ascii=False))
+PY
+)"
+    build+=(--config "$registry_flags")
     if [[ -n $trace ]]; then build+=(--features trace); fi
 else
     build=(-p keruba-linux --features "image$trace")

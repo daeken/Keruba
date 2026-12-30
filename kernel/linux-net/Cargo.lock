@@ -44,15 +44,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "keruba-linux"
-version = "0.1.0"
-
-[[package]]
 name = "keruba-network"
 version = "0.1.0"
 dependencies = [
  "arch-aarch64",
- "keruba-linux",
  "smoltcp",
 ]
 

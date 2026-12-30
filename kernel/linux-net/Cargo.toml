@@ -10,6 +10,12 @@ license = "MIT"
 rust-version = "1.100"
 build = "../linux/build.rs"
 
+# Keep Cargo package IDs relative to this workspace. Dependencies outside
+# its root otherwise include the checkout path in the compiled metadata.
+[lib]
+name = "keruba_linux"
+path = "../linux/src/lib.rs"
+
 [[bin]]
 name = "keruba-linux"
 path = "../linux/src/main.rs"
@@ -20,11 +26,10 @@ bench = false
 trace = []
 
 [dependencies]
-keruba-linux = { path = "../linux" }
 smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp"] }
 
 [target.'cfg(all(target_arch = "aarch64", target_os = "none"))'.dependencies]
-arch-aarch64 = { path = "../../crates/arch-aarch64", features = ["entry-probe"] }
+arch-aarch64 = { path = "arch-aarch64", features = ["entry-probe"] }
 
 [profile.release]
 panic = "abort"

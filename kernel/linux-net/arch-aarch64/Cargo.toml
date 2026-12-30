@@ -1,0 +1,16 @@
+# Build the same platform sources in the opt-in network workspace.
+# Keep the package and features aligned with crates/arch-aarch64/Cargo.toml.
+[package]
+name = "arch-aarch64"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+
+[lib]
+name = "arch_aarch64"
+path = "../../../crates/arch-aarch64/src/lib.rs"
+
+[features]
+default = []
+entry-probe = []
