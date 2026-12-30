@@ -417,6 +417,36 @@
       ]
     },
     {
+      "id": "M4-EXT4-PACKING",
+      "scope": "kernel/linux/src/vfs/disk/cache/packing.rs, one packed tail of the disk file cache",
+      "status": "verified",
+      "claim": "Given disjoint live extents packed within the used prefix, the shared decision detects exactly when a nonempty target has bytes after it. The computed starts preserve bounds and separation, and every byte maps to its position under the specified left rotation. Initial packing, Rust slice operations, pinning and eviction remain outside this proof.",
+      "check": "python3 -B verification/ext4-packing/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
+      "id": "M4-EXT4-WINDOW",
+      "scope": "kernel/linux/src/ext4/range/window.rs, the byte ranges of one page edit",
+      "status": "verified",
+      "claim": "A nonempty edit is admitted exactly when its end fits the supplied limit. A length of zero yields the empty edit. The retained bytes on a page are exactly the initialized prefix below the supplied cutoff. Intersection with an ordered edit whose length fits usize gives bounded nonempty slices of equal length with identical absolute offsets, or no copy for an empty intersection. Page selection, initialization state, cutoff choice and actual I/O remain open.",
+      "check": "python3 -B verification/ext4-window/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
+      "id": "M4-EXT4-LENGTH",
+      "scope": "kernel/linux/src/ext4/extents/length.rs, the 16-bit length of one extent",
+      "status": "verified",
+      "claim": "Zero is rejected. The shared codec represents exactly the initialized lengths 1 through 32768 and the unwritten lengths 1 through 32767. Both directions round trip on their respective domains and the maximum length is exact in each case. Parsing the field, choosing runs and maintaining the extent tree remain outside this claim.",
+      "check": "python3 -B verification/ext4-length/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-EXT4-SEARCH",
       "scope": "kernel/linux/src/ext4/free_search.rs, one circular physical-block search in a bounded bitmap",
       "status": "verified",
@@ -669,7 +699,7 @@
       "id": "PO-M4-EXT4",
       "state": "open",
       "scope": "kernel/linux/src/ext4.rs, vfs/disk.rs, disk.rs and virtio_block.rs with their submodules",
-      "detail": "Relate mounted cache state to reachable names, references, inode and block allocation, extents, data, holes and capacity. Establish consistent staged writeback, flush ordering, failure states, clean unmount and shutdown under an explicit persistent device contract."
+      "detail": "Relate the mounted cache and direct I/O paths to reachable names, held unlinked files, allocation, initialized and unwritten extents, data, holes and capacity. Establish consistent writeback, journal commit, replay, orphan reclamation, unmount and shutdown under an explicit contract for failures, block persistence and flush ordering."
     },
     {
       "id": "PO-M4-NET",
