@@ -39,8 +39,14 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   Linux through alias replacement and parent removal. The host suite passed
   100 tests including final-close reclamation and reopen flags.
 - `6ece546` retains the selected hard link on open. Executables now keep
-  the same identity across fork and exec in `73da8d1`. `task-name-pair-05` passed four
-  boots including proc reads and re-exec of an unlinked program.
+  the same identity across fork and exec in `73da8d1`. `task-name-pair-05`
+  passed four boots including proc reads and re-exec of an unlinked program.
+  `e5a6f19` uses this four-boot driver for the metadata comparison too.
+- The [user leaf rules](../verification/retirement/README.md#user-page-descriptors)
+  are linked into the hardware backend. The retirement suite verified
+  50 obligations and rejected six changes. Host tests enumerated all
+  65,536 encodings. The 102 host tests, all 26 serial guest probes and
+  the four-boot executable comparison passed on this change.
 
 ## Integration evidence
 

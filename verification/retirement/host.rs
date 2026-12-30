@@ -1,6 +1,8 @@
 //! Host tests of the production retirement transitions.
 #[path = "../../kernel/linux/src/retirement.rs"]
 mod retirement;
+#[path = "../../kernel/linux/src/user_leaf.rs"]
+mod user_leaf;
 
 use retirement::*;
 

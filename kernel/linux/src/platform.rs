@@ -1,7 +1,7 @@
 //! Trusted single-PE boundary. All hardware table writes and user-pointer
 //! dereferences stay here. The Linux personality only receives checked copies.
 #![allow(unsafe_code)]
-use super::{Effect, Ledger, Memory, Perm, Registers};
+use super::{Effect, Ledger, Memory, Perm, Registers, user_leaf};
 use arch_aarch64::{
     console::Uart,
     cpu, emergency,
@@ -317,19 +317,17 @@ impl Withdrawal {
     }
 }
 
-fn pa(frame: usize) -> u64 {
-    assert!(frame < FRAMES);
-    (POOL.start + frame * PAGE) as u64
-}
+// The checked leaf format is tied to this profile, including the high
+// address bits above the frame index.
+const _: () = {
+    assert!(POOL.start as u64 == user_leaf::BASE);
+    assert!(PAGE as u64 == user_leaf::PAGE_BYTES);
+    assert!(FRAMES == user_leaf::FRAME_COUNT);
+    assert!(POOL.end == POOL.start + FRAMES * PAGE);
+};
+
 fn descriptor(e: Effect) -> u64 {
-    const USER: u64 = ACCESS | PXN | 0x843;
-    pa(e.frame)
-        | match e.perm {
-            Perm::None => 0, // invalid, retains the private software frame index
-            Perm::Execute => USER | RO,
-            Perm::Write => USER | UXN,
-            Perm::Read => USER | RO | UXN,
-        }
+    user_leaf::encode(e.frame, e.perm).expect("managed frame")
 }
 fn clear(table: &mut Table, i: usize) {
     // SAFETY: mask held and no outstanding user continuation can run.
@@ -372,12 +370,9 @@ impl Mmu {
         let u = &self.tables.users[slot];
         assert_eq!(u.l2.get(va / BLOCK), u.leaves[region].descriptor());
         let word = u.leaves[region].get(va / PAGE % 512);
-        if word == 0 {
-            return None;
-        }
-        let addr = (word & 0xfffff000) as usize;
-        assert!(POOL.contains(&addr));
-        Some((addr - POOL.start) / PAGE)
+        user_leaf::decode(word)
+            .expect("unexpected user leaf")
+            .map(|(frame, _)| frame)
     }
     pub(super) fn verify(&self, e: Effect, region: usize) {
         let u = &self.tables.users[e.space.slot];
@@ -402,7 +397,7 @@ impl Mmu {
     }
     fn scratch(&mut self, e: Effect, op: impl FnOnce(&mut [u8; PAGE])) {
         assert_eq!(self.tables.scratch.get(0), 0);
-        let word = pa(e.frame) | KERNEL | 3;
+        let word = user_leaf::address(e.frame).expect("managed frame") | KERNEL | 3;
         self.tables.scratch.set(0, word);
         publish();
         assert_eq!(self.tables.scratch.get(0), word);

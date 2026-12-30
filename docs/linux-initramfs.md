@@ -135,6 +135,13 @@ checks that the unused suffix, recycled indices and charged leases form
 a partition. A lease stays charged through cut and acknowledgement.
 Physical withdrawal, scrub and exclusive ownership are caller obligations.
 
+The page-table backend uses the [verified descriptor functions](../verification/retirement/README.md#user-page-descriptors)
+to form user L3 words and recover the frame index from readback. Zero is
+vacant. A `PROT_NONE` mapping retains the frame address with no valid bit.
+The backend stops on an unknown encoding and checks the entire word
+against the active effect. The proof concerns the supplied software
+values. Selecting the actual hardware table and leaf remains open.
+
 Each frame record retains its lease, revision, owner, VA and permission.
 A first use zeroes the uninitialized suffix through the exclusive privileged
 scratch VA `0x60000000`. A clean reused page already has a verified zero

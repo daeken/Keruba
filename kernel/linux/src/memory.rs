@@ -22,6 +22,8 @@ mod range;
 mod registers;
 #[path = "retirement.rs"]
 mod retirement;
+#[path = "user_leaf.rs"]
+mod user_leaf;
 
 use authority::Authority;
 use frame_ids::{FrameIds, Step};

@@ -287,6 +287,17 @@
       ]
     },
     {
+      "id": "M4-USER-LEAF",
+      "scope": "kernel/linux/src/user_leaf.rs and verification/retirement/leaf.rs, 64 MiB pool and four AArch64 L3 word formats",
+      "status": "verified",
+      "claim": "For all indices and software permissions, encoding succeeds exactly for the 16384 managed frames. Decoding classifies every 64-bit word, distinguishes zero from a hidden frame, and admits only the unique exact encodings. Given a word, effect and record, exact word comparison combined with software access agrees with the decoded frame, permission and active record. Hardware interpretation and table selection remain open.",
+      "check": "python3 -B verification/retirement/verify.py",
+      "depends_on": [
+        "TOOL-VERUS",
+        "M4-RETIREMENT-RECORD"
+      ]
+    },
+    {
       "id": "M4-FRAME-INDICES",
       "scope": "kernel/linux/src/frame_ids.rs with the software retirement records",
       "status": "verified",
@@ -341,6 +352,7 @@
       "depends_on": [
         "M4-BOOT-GEOMETRY",
         "M4-RETIREMENT-RECORD",
+        "M4-USER-LEAF",
         "M4-FRAME-INDICES",
         "M4-SPACE-AUTHORITY",
         "M4-USER-RANGE",

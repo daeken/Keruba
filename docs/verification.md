@@ -42,6 +42,7 @@ the same Rust bodies as the corresponding images.
 | --- | --- |
 | [Shared window](../verification/frame-window/README.md) | One scratch window, exact publication or uncertainty, matching withdrawal and acknowledgement, and checked counter advancement |
 | [Retirement](../verification/retirement/README.md) | Exact effect matching in a single software record, revocation, acknowledgement, scrub, reissue and permission change |
+| [User page descriptors](../verification/retirement/README.md#user-page-descriptors) | Exact software encoding, classification, uniqueness and agreement with a supplied current record |
 | [Frame indices](../verification/frame-ids/README.md) | Partition of unused, recycled and leased indices, exact accounting, issue order, local updates and release after reported scrub |
 | [Space authority](../verification/space/README.md) | Per-slot generation and cut, composition with a selected frame record and checked identity batch arithmetic |
 | [Boot geometry](../verification/geometry/README.md) | The 512 MiB profile's accepted scalar inputs, exact pool and page-rounded disjointness of the input reservations |

@@ -89,8 +89,9 @@ and [image contract](docs/linux-initramfs.md).
 Verus checks the [user-buffer permission loop](verification/space/README.md)
 for every page of a request given a stable view of the mappings. Other
 checks cover the shared scratch window, boot geometry, address-space
-authority, per-frame retirement, frame index accounting and VirtIO ring
-cursor. Hardware behavior, the full memory service and the Linux personality
+authority, per-frame retirement, [user page descriptors](verification/retirement/README.md#user-page-descriptors),
+frame index accounting and the VirtIO ring cursor. Hardware behavior,
+the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
 still has static evidence only. The x86-64 profile exercises boot and serial.
 Dynamic linking, SMP and persistent filesystems remain future work.

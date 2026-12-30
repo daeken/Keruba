@@ -1,0 +1,167 @@
+//! Pure user L3 descriptor encoding for the 64 MiB bank. The hardware
+//! adapter checks each observed word against the exact recorded effect.
+use super::retirement::Perm;
+
+macro_rules! user_leaf_source {
+    ($data:ident, $step:ident) => {
+        $data! {
+            pub(super) const BASE: u64 = 0x4400_0000;
+            pub(super) const PAGE_BYTES: u64 = 4096;
+            pub(super) const FRAME_COUNT: usize = 16384;
+            const USER: u64 = 0x0020_0000_0000_0f43; // access, user page, PXN
+            const RO: u64 = 0x80;
+            const UXN: u64 = 0x0040_0000_0000_0000;
+            const READ: u64 = USER + RO + UXN;
+            const WRITE: u64 = USER + UXN;
+            const EXEC: u64 = USER + RO;
+        }
+
+        $step! {
+            pub(super) fn address(frame: usize) -> (out: Option<u64>)
+            [
+                ensures out == if frame < 16384 {
+                    Some((0x4400_0000 + frame as int * 4096) as u64)
+                } else { None },
+            ]
+            {
+                if frame >= FRAME_COUNT {
+                    return None;
+                }
+                Some(BASE + frame as u64 * PAGE_BYTES)
+            }
+        }
+
+        $step! {
+            pub(super) fn encode(frame: usize, perm: Perm) -> (out: Option<u64>)
+            [
+                ensures out == if frame < 16384 {
+                    Some(leaf_word(frame, perm) as u64)
+                } else { None },
+            ]
+            {
+                let pa = address(frame)?;
+                // The address and attribute bits are disjoint. Perm::None
+                // is an invalid hardware descriptor retaining the frame.
+                let attributes = match perm {
+                    Perm::None => 0,
+                    Perm::Read => READ,
+                    Perm::Write => WRITE,
+                    Perm::Execute => EXEC,
+                };
+                Some(pa + attributes)
+            }
+        }
+
+        $step! {
+            pub(super) fn decode(word: u64) -> (out: Result<Option<(usize, Perm)>, ()>)
+            [
+                ensures out == classify(word),
+            ]
+            {
+                if word == 0 {
+                    return Ok(None);
+                }
+                // The bank is aligned to its size. Remove only the fourteen
+                // frame bits. All remaining bits must match a complete tag.
+                let frame = word / PAGE_BYTES % FRAME_COUNT as u64;
+                let tag = word - frame * PAGE_BYTES;
+                let perm = if tag == BASE {
+                    Perm::None
+                } else if tag == BASE + READ {
+                    Perm::Read
+                } else if tag == BASE + WRITE {
+                    Perm::Write
+                } else if tag == BASE + EXEC {
+                    Perm::Execute
+                } else {
+                    return Err(());
+                };
+                Ok(Some((frame as usize, perm)))
+            }
+        }
+    };
+}
+
+macro_rules! leaf_data {
+    ($($item:tt)*) => { $($item)* };
+}
+macro_rules! leaf_step {
+    ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+        [$($contracts:tt)*] $body:block) => {
+        $vis fn $name($($args)*) -> $ret $body
+    };
+}
+
+user_leaf_source!(leaf_data, leaf_step);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    const FRAMES: usize = 16_384;
+    const START: u64 = 0x4400_0000;
+    const END: u64 = 0x4800_0000;
+    const PAGE: u64 = 4096;
+    // Literal values from the platform's access, PXN, UXN and RO bits.
+    const MODES: [(Perm, u64); 4] = [
+        (Perm::None, 0),
+        (Perm::Read, 0x0060_0000_0000_0fc3),
+        (Perm::Write, 0x0060_0000_0000_0f43),
+        (Perm::Execute, 0x0020_0000_0000_0fc3),
+    ];
+
+    #[test]
+    fn all_frames_and_permissions_match_the_platform_and_round_trip() {
+        let mut words = HashSet::with_capacity(FRAMES * MODES.len());
+        for frame in 0..FRAMES {
+            let pa = START + frame as u64 * PAGE;
+            assert!((START..END).contains(&pa));
+            assert_eq!(address(frame), Some(pa));
+            for (perm, flags) in MODES {
+                let expected = pa | flags;
+                assert_eq!(
+                    encode(frame, perm),
+                    Some(expected),
+                    "frame={frame} {perm:?}"
+                );
+                assert_eq!(decode(expected), Ok(Some((frame, perm))));
+                assert!(words.insert(expected), "aliased descriptor {expected:#x}");
+            }
+        }
+        assert_eq!(words.len(), FRAMES * 4);
+        assert_eq!(address(FRAMES), None);
+        assert_eq!(address(usize::MAX), None);
+        for (perm, _) in MODES {
+            assert_eq!(encode(FRAMES, perm), None);
+            assert_eq!(encode(usize::MAX, perm), None);
+        }
+        assert_eq!(decode(0), Ok(None));
+        assert_eq!(decode(START), Ok(Some((0, Perm::None))));
+        assert_ne!(START, 0);
+    }
+
+    #[test]
+    fn invalid_flags_and_non_pool_addresses_are_not_leaf_entries() {
+        for frame in [0, FRAMES / 2, FRAMES - 1] {
+            let pa = START + frame as u64 * PAGE;
+            for (_, flags) in MODES {
+                let word = pa | flags;
+                // Each flip changes a required descriptor bit or sets a reserved bit.
+                // RO and UXN are omitted because those can select another valid mode.
+                for bit in [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 52, 53, 55, 63] {
+                    let altered = word ^ (1u64 << bit);
+                    assert_eq!(decode(altered), Err(()), "word={altered:#x} bit={bit}");
+                }
+            }
+        }
+        for pa in [START - PAGE, END, END + PAGE, 0x1_0000_0000] {
+            for (_, flags) in MODES {
+                assert_eq!(decode(pa | flags), Err(()));
+            }
+        }
+        for word in [1, 2, 3, 0xfff, u64::MAX] {
+            assert_eq!(decode(word), Err(()));
+        }
+    }
+}

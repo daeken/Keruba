@@ -4,7 +4,10 @@
 
 #[macro_use]
 #[path = "../../kernel/linux/src/retirement.rs"]
-mod production;
+mod retirement;
+#[macro_use]
+#[path = "../../kernel/linux/src/user_leaf.rs"]
+mod user_leaf;
 
 mod checked {
     use vstd::prelude::*;
@@ -32,6 +35,7 @@ mod checked {
     }
 
     retirement_source!(checked_data, checked_step);
+    include!("leaf.rs");
 
     verus! {
 
