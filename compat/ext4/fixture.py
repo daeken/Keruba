@@ -14,6 +14,8 @@ BUSYBOX = Path('~/keruba-oracle/m4-busybox/build/busybox').expanduser()
 BUSYBOX_SHA256 = '825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5'
 HELLO = b'KERUBA-EXT4-RW\n'
 FEATURES = 'none,extent,filetype,sparse_super,large_file,extra_isize,dir_nlink'
+ROOT = Path(__file__).resolve().parents[2]
+BOOT_APPLETS = tuple('ash awk basename cat chmod chown clear cmp cp cut date dd diff dirname du echo env false find grep gunzip gzip head hexdump id kill ln ls mkdir mkfifo mknod mv nproc printf ps pwd readlink realpath rm rmdir sed seq sh sleep sort stat stty sync tail tar taskset tee test touch tr true truncate tty uname uniq uptime vi wc which whoami xargs mount umount df'.split())
 UUID = '11111111-2222-4333-8444-555555555555'
 
 _CREATE = r'''set -eu
@@ -61,7 +63,7 @@ def _docker(script, *args):
             CONTAINER, 'sh', '-c', script, 'fixture', *map(str, args)]
 
 
-def _tar_input(empty, busybox):
+def _tar_input(empty, busybox, boot=False):
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode='w') as archive:
         if not empty:
@@ -72,6 +74,19 @@ def _tar_input(empty, busybox):
                         ('config', b'keruba=ext4\n', 0o644),
                         ('commands', _COMMANDS.encode(), 0o644),
                         ('busybox', executable, 0o755)]
+            if boot:
+                payloads.extend([
+                    ('inittab', (ROOT / 'compat/shell/inittab').read_bytes(), 0o644),
+                    ('profile', (ROOT / 'compat/shell/profile').read_bytes(), 0o644),
+                    ('passwd', b'root:x:0:0:root:/root:/bin/sh\n', 0o644),
+                    ('group', b'root:x:0:\n', 0o644),
+                ])
+                commands = _COMMANDS + 'mkdir dev/pts\n' + ''.join(
+                    f'symlink bin/{name} busybox\n' for name in BOOT_APPLETS if name != 'sh')
+                commands += ''.join(f'write /work/{name} etc/{name}\n'
+                                    for name in ('inittab', 'profile', 'passwd', 'group'))
+                payloads = [(name, commands.encode() if name == 'commands' else content, mode)
+                            for name, content, mode in payloads]
             for name, content, mode in payloads:
                 info = tarfile.TarInfo(name)
                 info.size, info.mode, info.mtime = len(content), mode, 0
@@ -79,13 +94,15 @@ def _tar_input(empty, busybox):
     return data.getvalue()
 
 
-def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX):
+def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=False):
     """Create a new image exclusively; return its SHA-256. Never overwrite a file."""
     if not isinstance(size_mib, int) or not 8 <= size_mib <= 128:
         raise ValueError('size_mib must be an integer from 8 through 128')
     if inodes not in (256, 512):
         raise ValueError('inodes must be 256 or 512')
-    payload = _tar_input(empty, busybox)
+    if empty and boot:
+        raise ValueError('empty and boot are mutually exclusive')
+    payload = _tar_input(empty, busybox, boot)
     output = Path(output)
     # Build elsewhere first, then exclusively create the requested output.
     with tempfile.TemporaryFile() as generated:
@@ -121,13 +138,15 @@ def main():
     gen.add_argument('output', type=Path)
     gen.add_argument('--size-mib', type=int, default=16)
     gen.add_argument('--inodes', type=int, choices=(256, 512), default=256)
-    gen.add_argument('--empty', action='store_true')
+    choice = gen.add_mutually_exclusive_group()
+    choice.add_argument('--empty', action='store_true')
+    choice.add_argument('--boot', action='store_true')
     gen.add_argument('--busybox', type=Path, default=BUSYBOX)
     verify = sub.add_parser('check')
     verify.add_argument('image', type=Path)
     args = parser.parse_args()
     if args.command == 'create':
-        print(create(args.output, args.size_mib, args.inodes, args.empty, args.busybox))
+        print(create(args.output, args.size_mib, args.inodes, args.empty, args.busybox, args.boot))
     else:
         print(check(args.image), end='')
 

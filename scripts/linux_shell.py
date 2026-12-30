@@ -33,7 +33,7 @@ class LauncherError(Exception):
     pass
 
 
-def archive(busybox):
+def archive_entries(busybox):
     """One unmodified executable supplies init, the login shell and all applets."""
     if hashlib.sha256(busybox).hexdigest() != reference.BUSYBOX_SHA:
         raise LauncherError("unexpected BusyBox SHA-256")
@@ -58,7 +58,11 @@ def archive(busybox):
     entries.extend(e("bin/" + name, stat.S_IFLNK | 0o777, b"busybox") for name in APPLETS)
     if len(set(item.name for item in entries)) != len(entries) or len(entries) + 1 > 85:
         raise LauncherError("archive entries exceed the small filesystem profile")
-    return reference.pack_newc(entries)
+    return entries
+
+
+def archive(busybox):
+    return reference.pack_newc(archive_entries(busybox))
 
 
 def qemu_command(qemu, kernel, image, *, cpus=1):

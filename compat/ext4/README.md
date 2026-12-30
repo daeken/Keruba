@@ -45,3 +45,17 @@ allocation order and input bytes, and uses explicit `debugfs` commands rather
 than host directory traversal. Reproducibility is defined for the pinned
 container and BusyBox bytes. Two default builds were checked byte-for-byte;
 their SHA-256 is `a5bd9044879a9d59808d0b088cdff9e145f6fcd2270bf6a7135c970c2f0b55ca`.
+
+For a directly bootable root filesystem, pass `--boot` (or `boot=True` to
+`create`). This retains the default contents and adds the exact `inittab` and
+`profile` from `compat/shell`, root entries in `/etc/passwd` and `/etc/group`,
+BusyBox applet symlinks matching `scripts/linux_shell.py` plus mount, umount,
+and df, and an empty `/dev/pts` directory. `/dev` otherwise has no device
+nodes: the guest kernel supplies its device view. `--boot` and `--empty` are
+mutually exclusive and `--boot` requires the pinned BusyBox. Two builds of the
+boot profile produced SHA-256
+`a3cc5a23bac7d4d950bd8090a83eb6c8b79039b5df709121ce098032a1fc3d6c`.
+
+For example, after creating a new boot fixture, Linux can boot it directly via
+`scripts/linux_disk.py --root --linux-image ~/keruba-oracle/6.12.121/out/Image IMAGE`.
+This attaches the image read-write; use only a disposable image.

@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Run BusyBox with one disposable raw ext4 image on a modern VirtIO block device."""
+import argparse
+import json
+from pathlib import Path
+import runpy
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SHELL = runpy.run_path(str(ROOT / "scripts/linux_shell.py"))
+REF = SHELL["reference"]
+VDA_MAJOR = 254
+
+
+def qemu_command(qemu, kernel, archive, disk, *, cpus=1, readonly=False, root=False):
+    """The JSON form keeps paths containing commas distinct from QEMU options."""
+    command = SHELL["qemu_command"](qemu, kernel, archive, cpus=cpus)
+    machine = command.index("-machine") + 1
+    command[machine] = command[machine].replace("virtio-mmio-transports=0", "virtio-mmio-transports=32")
+    if root:
+        start = command.index("-initrd")
+        del command[start:start+2]
+        command[command.index("-append") + 1] = (
+            "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 "
+            + ("ro" if readonly else "rw") + " init=/sbin/init panic=1"
+        )
+    device = {"driver": "raw", "node-name": "rootfs", "read-only": readonly,
+              "file": {"driver": "file", "filename": str(Path(disk).resolve()), "read-only": readonly}}
+    return [*command, "-global", "virtio-mmio.force-legacy=false", "-blockdev", json.dumps(device),
+            "-device", "virtio-blk-device,drive=rootfs"]
+
+
+def archive(busybox):
+    entries = SHELL["archive_entries"](busybox)
+    e = REF.Entry
+    entries += [e("mnt", stat.S_IFDIR | 0o755),
+                e("dev/vda", stat.S_IFBLK | 0o600, major=VDA_MAJOR, minor=0)]
+    entries += [e("bin/" + name, stat.S_IFLNK | 0o777, b"busybox")
+                for name in ("mount", "umount", "df")]
+    return REF.pack_newc(entries)
+
+
+def run(args):
+    disk = args.disk.expanduser()
+    if args.create:
+        fixture = runpy.run_path(str(ROOT / "compat/ext4/fixture.py"))
+        print(f"Creating {disk}", file=sys.stderr)
+        fixture["create"](disk, busybox=args.busybox, boot=args.root)
+    if not disk.is_file():
+        raise ValueError("supply a raw ext4 image file or use --create with a new path")
+    qemu = shutil.which(args.qemu)
+    if not qemu:
+        raise ValueError("missing QEMU")
+    version = subprocess.check_output([qemu, "--version"], text=True).splitlines()[0]
+    expected = "QEMU emulator version " + REF.QEMU_VERSION
+    if version != expected and not version.startswith(expected + " "):
+        raise ValueError(f"{expected} required, got {version}")
+    kernel = args.kernel or args.linux_image
+    if kernel is None:
+        subprocess.run(["bash", "scripts/linux_build.sh", "--disk"], cwd=ROOT,
+                       stdout=subprocess.PIPE, check=True)
+        kernel = ROOT / "target/linux/image,disk/Image"
+    with tempfile.TemporaryDirectory(prefix="keruba-disk-") as folder:
+        initrd = Path(folder) / "initramfs.cpio"
+        if not args.root:
+            initrd.write_bytes(archive(args.busybox.read_bytes()))
+        command = qemu_command(qemu, kernel.resolve(strict=True), initrd, disk, cpus=args.cpus,
+                               readonly=args.read_only, root=args.root)
+        print(f"Disk {disk} ({'read-only' if args.read_only else 'read-write'}). "
+              "Exit the shell to power off the guest.", file=sys.stderr)
+        return SHELL["bridge"](command)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("disk", type=Path, help="local raw filesystem image, modified in place unless --read-only")
+    cli.add_argument("--create", action="store_true", help="create the fixture at a new path first")
+    cli.add_argument("--read-only", action="store_true", help="expose a read-only block device")
+    cli.add_argument("--root", action="store_true", help="boot /sbin/init from disk with no initramfs")
+    cli.add_argument("--cpus", type=int, choices=(1, 2, 3, 4), default=1)
+    cli.add_argument("--qemu", default="qemu-system-aarch64")
+    cli.add_argument("--busybox", type=Path, default=SHELL["DEFAULT_BUSYBOX"])
+    kernels = cli.add_mutually_exclusive_group()
+    kernels.add_argument("--kernel", type=Path, help="prebuilt Keruba Image with disk support")
+    kernels.add_argument("--linux-image", type=Path, help="use Linux for the reference guest")
+    try:
+        return run(cli.parse_args())
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError, SHELL["LauncherError"]) as e:
+        print(f"Disk launch failed: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

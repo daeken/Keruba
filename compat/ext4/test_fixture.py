@@ -1,5 +1,6 @@
 """Offline integration tests; run with python3 -m unittest discover -s compat/ext4."""
 import hashlib
+import runpy
 from pathlib import Path
 import struct
 import subprocess
@@ -17,6 +18,7 @@ class FixtureTests(unittest.TestCase):
             directory = Path(directory)
             a, b, empty = (directory / name for name in ('a.img', 'b.img', 'empty.img'))
             digest = fixture.create(a)
+            self.assertEqual(digest, 'a5bd9044879a9d59808d0b088cdff9e145f6fcd2270bf6a7135c970c2f0b55ca')
             self.assertEqual(digest, fixture.create(b))
             self.assertEqual(a.read_bytes(), b.read_bytes())
             self.assertIn('Pass 5', fixture.check(a))
@@ -56,6 +58,35 @@ done'''
             self.assertEqual(hashlib.sha256(empty.read_bytes()).digest(), before)
             with self.assertRaises(FileExistsError):
                 fixture.create(a, empty=True)
+
+    def test_boot_profile(self):
+        scratch = Path('~/keruba-oracle').expanduser()
+        scratch.mkdir(parents=True, exist_ok=True)
+        shell = runpy.run_path(str(fixture.ROOT / 'scripts/linux_shell.py'))
+        self.assertEqual(set(fixture.BOOT_APPLETS), set(shell['APPLETS']) | {'mount', 'umount', 'df'})
+        with tempfile.TemporaryDirectory(prefix='ext4-boot-test-', dir=scratch) as directory:
+            a, b = Path(directory) / 'a.img', Path(directory) / 'b.img'
+            self.assertEqual(fixture.create(a, boot=True), fixture.create(b, boot=True))
+            self.assertEqual(a.read_bytes(), b.read_bytes())
+            self.assertIn('Pass 5', fixture.check(a))
+            for name in ('inittab', 'profile'):
+                script = f"cat > /tmp/image; debugfs -R 'cat /etc/{name}' /tmp/image"
+                with a.open('rb') as source:
+                    result = subprocess.run(fixture._docker(script), stdin=source, capture_output=True, check=True)
+                self.assertEqual(result.stdout, (fixture.ROOT / 'compat/shell' / name).read_bytes())
+            commands = '; '.join(f'debugfs -R \"stat /bin/{name}\" /tmp/image 2>/dev/null'
+                                 for name in fixture.BOOT_APPLETS)
+            script = 'cat > /tmp/image; ' + commands
+            with a.open('rb') as source:
+                result = subprocess.run(fixture._docker(script), stdin=source, capture_output=True, check=True)
+            self.assertEqual(result.stdout.count(b'Fast link dest: "busybox"'), len(fixture.BOOT_APPLETS))
+            script = "cat > /tmp/image; debugfs -R 'ls -p /dev' /tmp/image"
+            with a.open('rb') as source:
+                result = subprocess.run(fixture._docker(script), stdin=source, capture_output=True, check=True)
+            names = {line.split('/')[5] for line in result.stdout.decode().splitlines() if line.startswith('/')}
+            self.assertEqual(names, {'.', '..', 'pts'})
+            with self.assertRaises(ValueError):
+                fixture.create(Path(directory) / 'bad.img', empty=True, boot=True)
 
     def test_validation(self):
         for size in (7, 129):
