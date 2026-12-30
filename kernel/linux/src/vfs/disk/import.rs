@@ -31,7 +31,7 @@ impl Vfs<'_> {
             volume,
             readonly,
             failed: false,
-            deletes: [None; INO_SLOTS],
+            deletes: [None; MAX_INODES],
         });
         Ok(())
     }
@@ -156,7 +156,7 @@ impl Vfs<'_> {
         // An allocated unreachable inode would make our cached free space
         // and any later allocation decisions inconsistent with the bitmap.
         for ino in FIRST_INO..=vol.inodes() {
-            if vol.inode_allocated(ino) != self.by_number(ino).is_some() {
+            if vol.inode_allocated(ino) && self.by_number(ino).is_none() {
                 return Err(EIO);
             }
         }

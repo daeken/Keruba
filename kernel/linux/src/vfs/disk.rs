@@ -19,7 +19,6 @@ pub use batch::STAGE_BLOCKS;
 
 const EIO: i32 = 5;
 const EXDEV: i32 = 18;
-const INO_SLOTS: usize = ext4::MAX_INODES as usize + 1;
 pub const VDA_MAJOR: u32 = 254;
 
 #[derive(Clone, Copy)]
@@ -57,8 +56,9 @@ pub(super) struct Mount {
     volume: Volume,
     readonly: bool,
     failed: bool,
-    // Inode 0 is unused. A zero-length file can also be pending deletion.
-    deletes: [Option<u32>; INO_SLOTS],
+    // Only inodes present at the preceding writeback can be removed
+    // from disk. They all fit in the cache, even when the bitmap is large.
+    deletes: [Option<(u32, u32)>; MAX_INODES],
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -131,7 +131,8 @@ impl Vfs<'_> {
         // A reclaimed inode number is reusable in the very same writeback.
         (FIRST_INO..=mount.volume.inodes())
             .find(|&ino| {
-                (mount.deletes[ino as usize].is_some() || !mount.volume.inode_allocated(ino))
+                (!mount.volume.inode_allocated(ino)
+                    || mount.deletes.iter().flatten().any(|&(old, _)| old == ino))
                     && self.by_number(ino).is_none()
             })
             .map(Some)
@@ -145,8 +146,12 @@ impl Vfs<'_> {
         };
         if inode.metadata.nlink == 0 {
             if backing.on_disk {
-                self.disk.as_mut().expect("mounted inode").deletes[inode.metadata.ino as usize] =
-                    Some(backing.sectors);
+                let deletes = &mut self.disk.as_mut().expect("mounted inode").deletes;
+                let slot = deletes
+                    .iter_mut()
+                    .find(|d| d.is_none())
+                    .expect("at most one deletion per persisted inode");
+                *slot = Some((inode.metadata.ino as u32, backing.sectors));
                 backing.on_disk = false;
             }
         } else {

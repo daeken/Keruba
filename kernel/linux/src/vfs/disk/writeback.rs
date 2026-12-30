@@ -66,10 +66,8 @@ impl Vfs<'_> {
         let mount = self.disk.as_ref().ok_or(EIO)?;
         let mut volume = mount.volume.clone();
         let mut batch = Batch::new(dev, staging);
-        for (ino, deletion) in mount.deletes.iter().enumerate() {
-            if deletion.is_some() {
-                volume.remove(&mut batch, ino as u32)?
-            }
+        for &(ino, _) in mount.deletes.iter().flatten() {
+            volume.remove(&mut batch, ino)?;
         }
         let mut saved = [None; MAX_INODES];
         // Shrink before growing other files, then assign new inodes. All

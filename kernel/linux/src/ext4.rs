@@ -16,7 +16,7 @@ use inode::Inode;
 pub const BLOCK_SIZE: usize = 4096;
 pub const ROOT_INO: u32 = 2;
 pub const FIRST_INO: u32 = 11;
-pub const MAX_INODES: u32 = 512;
+pub const MAX_INODES: u32 = BLOCK_SIZE as u32 * 8;
 
 pub type Block = [u8; BLOCK_SIZE];
 
@@ -71,7 +71,6 @@ const EOPNOTSUPP: i32 = 95;
 const SUPER: usize = 1024;
 const INODE_SIZE: usize = 256;
 const INODES_PER_BLOCK: u32 = (BLOCK_SIZE / INODE_SIZE) as u32;
-const INODE_BITMAP_BYTES: usize = MAX_INODES as usize / 8;
 const MIN_BLOCKS: u32 = 8 * 1024 * 1024 / BLOCK_SIZE as u32;
 const MAX_BLOCKS: u32 = (BLOCK_SIZE * 8) as u32;
 const S_IFMT: u16 = 0xf000;
@@ -112,7 +111,7 @@ pub struct Volume {
     inode_bitmap_at: u32,
     inode_table_at: u32,
     block_bitmap: Block,
-    inode_bitmap: [u8; INODE_BITMAP_BYTES],
+    inode_bitmap: Block,
     free_blocks: u32,
     free_inodes: u32,
     dirs: u16,
@@ -219,8 +218,7 @@ impl Volume {
         {
             return Err(EIO);
         }
-        let mut inode_bitmap = [0; INODE_BITMAP_BYTES];
-        inode_bitmap.copy_from_slice(&buf[..INODE_BITMAP_BYTES]);
+        let inode_bitmap = buf;
         let volume = Self {
             fsid,
             blocks,
@@ -254,6 +252,10 @@ impl Volume {
         let mut dirs = 0;
         let mut buf = [0; BLOCK_SIZE];
         for table_index in 0..self.inodes / INODES_PER_BLOCK {
+            let first = table_index * INODES_PER_BLOCK;
+            if !(first..first + INODES_PER_BLOCK).any(|bit| bit_set(&self.inode_bitmap, bit)) {
+                continue;
+            }
             dev.read(self.inode_table_at + table_index, &mut buf)?;
             for (slot, bytes) in buf.as_chunks::<INODE_SIZE>().0.iter().enumerate() {
                 let ino = table_index * INODES_PER_BLOCK + slot as u32 + 1;
@@ -734,9 +736,8 @@ impl Volume {
         dev.flush()?;
         if self.updated {
             dev.write(self.block_bitmap_at, &self.block_bitmap)?;
-            let mut buf = [0xff; BLOCK_SIZE];
-            buf[..INODE_BITMAP_BYTES].copy_from_slice(&self.inode_bitmap);
-            dev.write(self.inode_bitmap_at, &buf)?;
+            dev.write(self.inode_bitmap_at, &self.inode_bitmap)?;
+            let mut buf = [0; BLOCK_SIZE];
             dev.read(1, &mut buf)?;
             put16(&mut buf, 12, self.free_blocks as u16);
             put16(&mut buf, 14, self.free_inodes as u16);

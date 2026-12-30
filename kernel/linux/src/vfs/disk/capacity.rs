@@ -135,7 +135,7 @@ impl Vfs<'_> {
 
     pub(super) fn available_blocks(&self, mount: &Mount) -> i64 {
         let mut free = i64::from(mount.volume.free_blocks());
-        for sectors in mount.deletes.iter().flatten() {
+        for (_, sectors) in mount.deletes.iter().flatten() {
             free += i64::from(sectors / SECTORS_PER_BLOCK);
         }
         for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
