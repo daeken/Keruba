@@ -5,6 +5,8 @@
 #![cfg_attr(test, allow(dead_code, unused_imports))]
 #![deny(unsafe_code)]
 
+#[cfg(feature = "disk")]
+mod disk;
 mod exec;
 mod io;
 mod memory;
@@ -19,7 +21,7 @@ mod socket;
 mod sysfs;
 mod syssignal;
 mod system;
-#[cfg(keruba_network)]
+#[cfg(any(keruba_network, feature = "disk"))]
 mod virtio;
 mod vm;
 
@@ -150,6 +152,8 @@ struct Kernel<'a> {
     stats: scheduler::Stats,
     audit: bool,
     net: net::Network<'a>,
+    #[cfg(feature = "disk")]
+    disk: disk::Disk<'a>,
     uart: Uart,
     tick: Tick,
     tty: Tty,
@@ -166,6 +170,13 @@ struct Kernel<'a> {
 #[cfg(not(test))]
 fn start(boot: memory::Boot) -> ! {
     let mut fs = Vfs::new(boot.files);
+    #[cfg(feature = "disk")]
+    let mut block = boot.block;
+    #[cfg(feature = "disk")]
+    let mut disk = disk::Disk {
+        media: &mut block,
+        staging: boot.staging,
+    };
     let result = newc::unpack(boot.archive, |e| {
         fs.insert_newc(vfs::NewcEntry {
             path: e.path,
@@ -187,6 +198,8 @@ fn start(boot: memory::Boot) -> ! {
             nic.stop();
             rng.stop();
         }
+        #[cfg(feature = "disk")]
+        disk.media.stop();
         boot.memory.assert_drained();
         boot.uart
             .write_args(format_args!("Keruba boot refused newc {e:?}\n"));
@@ -223,6 +236,11 @@ fn start(boot: memory::Boot) -> ! {
         Err(e) => {
             #[cfg(keruba_network)]
             net.stop();
+            #[cfg(feature = "disk")]
+            if let Err(err) = disk.shutdown(&mut fs) {
+                boot.uart
+                    .write_args(format_args!("Keruba disk shutdown errno {err}\n"));
+            }
             mem.assert_drained();
             boot.uart
                 .write_args(format_args!("Keruba boot refused /init errno {e}\n"));
@@ -266,6 +284,8 @@ fn start(boot: memory::Boot) -> ! {
         stats: scheduler::Stats::new(memory::nanos()),
         memory: mem,
         audit: boot.audit,
+        #[cfg(feature = "disk")]
+        disk,
         net,
         uart: boot.uart,
         tick: boot.tick,
@@ -329,6 +349,8 @@ impl Kernel<'_> {
 
     fn dispatch(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
         match num {
+            #[cfg(feature = "disk")]
+            39 => self.umount(a),
             40 => self.mount(a),
             17
             | 34..=38

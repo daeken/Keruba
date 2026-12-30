@@ -129,6 +129,10 @@ static mut TABLES: Tables = Tables {
     }; SPACES],
 };
 static mut LEDGER: Ledger = Ledger::EMPTY;
+// The linker includes the entire writeback arena in the kernel-only BSS.
+#[cfg(feature = "disk")]
+static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_BLOCKS] =
+    [[0; keruba_linux::ext4::BLOCK_SIZE]; keruba_linux::vfs::disk::STAGE_BLOCKS];
 static mut FILES: [u8; layout::MAX_ARCHIVE] = [0; layout::MAX_ARCHIVE];
 
 fn publish() {
@@ -257,6 +261,10 @@ pub struct Boot {
     pub tick: Tick,
     #[cfg(keruba_network)]
     pub devices: (crate::virtio::Nic, crate::virtio::Rng),
+    #[cfg(feature = "disk")]
+    pub block: crate::virtio::Block,
+    #[cfg(feature = "disk")]
+    pub staging: &'static mut [keruba_linux::ext4::Block],
     pub memory: Memory,
     pub archive: &'static [u8],
     pub files: &'static mut [u8],
@@ -319,7 +327,22 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         ledger,
     );
     // SAFETY: one bootstrap entry, transport pages mapped above. The
-    // separate restricted network profile trusts only the two QEMU devices.
+    // disk profile reserves a distinct queue and DMA storage for the disk.
+    #[cfg(feature = "disk")]
+    let block = match unsafe { crate::virtio::claim_block() } {
+        Ok(block) => block,
+        Err(e) => {
+            uart.write_args(format_args!("Keruba boot refused VirtIO block errno {e}\n"));
+            poweroff()
+        }
+    };
+    #[cfg(feature = "disk")]
+    uart.write_args(format_args!(
+        "Keruba vda sectors={} read_only={}\n",
+        block.sectors(),
+        block.is_read_only()
+    ));
+    // SAFETY: distinct bootstrap claims for the NIC and entropy device.
     #[cfg(keruba_network)]
     let devices = unsafe { crate::virtio::claim() };
     crate::start(Boot {
@@ -329,6 +352,11 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         memory,
         archive,
         files,
+        #[cfg(feature = "disk")]
+        block,
+        // SAFETY: the unique mutable borrow lasts for this boot.
+        #[cfg(feature = "disk")]
+        staging: unsafe { &mut *addr_of_mut!(STAGING) },
         audit,
         #[cfg(keruba_network)]
         devices,

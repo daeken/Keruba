@@ -126,6 +126,12 @@ pub fn unpack<'a>(bytes: &'a [u8], mut add: impl FnMut(Entry<'a>) -> bool) -> Re
             0o040000 if nlink >= 1 && size == 0 => {}
             0o100000 | 0o120000 if nlink == 1 => {}
             0o020000 if nlink == 1 && size == 0 => {}
+            #[cfg(feature = "disk")]
+            0o060000
+                if nlink == 1
+                    && size == 0
+                    && major == crate::vfs::disk::VDA_MAJOR
+                    && minor == 0 => {}
             _ => return Err(Error::Unsupported),
         }
         if path.is_empty() && kind != 0o040000 {

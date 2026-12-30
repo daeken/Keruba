@@ -389,6 +389,12 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
     fs.write(file, 0, b"x", false).unwrap();
     fs.read(file, 0, &mut [0u8; 1]).unwrap();
     assert_eq!(fs.stat(file).unwrap().atime, t2);
+    // The disk profile doubles the inode, name and detached quotas. It
+    // includes an allocation map, pending deletes and per-inode dirty bits.
+    if cfg!(feature="disk") {
+        assert!(core::mem::size_of::<Vfs<'static>>() <= 272 * 1024);
+        return;
+    }
     // Keep the original 72 KiB RAM namespace budget. Reserve an additional
     // 40 KiB for process entries, independent of file and directory quotas.
     let views = (core::mem::size_of::<Option<DirectoryEntry>>() + core::mem::size_of::<Inode>())

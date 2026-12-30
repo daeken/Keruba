@@ -201,6 +201,10 @@ impl Kernel<'_> {
             Target::File(n) => {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
                 let (size, next) = self.fs.write(n, off, data, flags & O_APPEND != 0)?;
+                #[cfg(feature = "disk")]
+                if flags & crate::sysfs::O_DSYNC != 0 && self.fs.on_ext4(n) {
+                    self.disk.sync(&mut self.fs)?;
+                }
                 if pos.is_none() {
                     self.files.set_offset(fds, fd, next)?
                 }

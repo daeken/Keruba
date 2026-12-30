@@ -4,12 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 profile=image
+disk=
 trace=
 for arg; do
     case "$arg" in
         --network) profile=network ;;
+        --disk) disk=,disk ;;
         --trace) trace=,trace ;;
-        *) echo "usage: $0 [--network] [--trace]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--network] [--disk] [--trace]" >&2; exit 2 ;;
     esac
 done
 objcopy="$(python3 -B - <<'PY'
@@ -20,7 +22,7 @@ if error:
 print(tool)
 PY
 )"
-dest="$PWD/target/linux/$profile$trace"
+dest="$PWD/target/linux/$profile$disk$trace"
 if [[ $profile == network ]]; then
     build=(--manifest-path kernel/linux-net/Cargo.toml)
     # Dependency panic locations would otherwise embed the builder's home
@@ -40,8 +42,9 @@ PY
 )"
     build+=(--config "$registry_flags")
     if [[ -n $trace ]]; then build+=(--features trace); fi
+    if [[ -n $disk ]]; then build+=(--features disk); fi
 else
-    build=(-p keruba-linux --features "image$trace")
+    build=(-p keruba-linux --features "image$disk$trace")
 fi
 CARGO_TARGET_DIR="$dest" cargo build --offline --locked --release --bin keruba-linux "${build[@]}"
 elf="$dest/aarch64-unknown-none-softfloat/release/keruba-linux"

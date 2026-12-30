@@ -1,16 +1,16 @@
 use super::*;
 use std::{env, fs, io::Write, vec, vec::Vec};
 
-struct Disk {
-    bytes: Vec<u8>,
-    writes: Vec<u32>,
-    flushes: usize,
-    fail_next_write: bool,
-    fail_next_flush: bool,
+pub(crate) struct Disk {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) writes: Vec<u32>,
+    pub(crate) flushes: usize,
+    pub(crate) fail_next_write: bool,
+    pub(crate) fail_next_flush: bool,
 }
 
 impl Disk {
-    fn new(bytes: Vec<u8>) -> Self {
+    pub(crate) fn new(bytes: Vec<u8>) -> Self {
         Self {
             bytes,
             writes: Vec::new(),
@@ -20,12 +20,12 @@ impl Disk {
         }
     }
 
-    fn block(&mut self, block: u32) -> &mut [u8] {
+    pub(crate) fn block(&mut self, block: u32) -> &mut [u8] {
         let start = block as usize * BLOCK_SIZE;
         &mut self.bytes[start..start + BLOCK_SIZE]
     }
 
-    fn fs_state(&self) -> u16 {
+    pub(crate) fn fs_state(&self) -> u16 {
         get16(&self.bytes, SUPER + 0x3a)
     }
 }
@@ -70,7 +70,7 @@ fn meta(mode: u16, size: usize, links: u16) -> Metadata {
     }
 }
 
-fn image(inodes: u32) -> Disk {
+pub(crate) fn image(inodes: u32) -> Disk {
     let mut dev = Disk::new(vec![0; MIN_BLOCKS as usize * BLOCK_SIZE]);
     let root = 4 + inodes / INODES_PER_BLOCK;
     let free_blocks = MIN_BLOCKS - (root + 1);

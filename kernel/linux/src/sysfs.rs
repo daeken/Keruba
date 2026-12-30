@@ -1,4 +1,4 @@
-//! AArch64 Linux syscall entry points for the RAM filesystem.
+//! AArch64 Linux filesystem syscall entry points.
 
 use crate::Kernel;
 use keruba_linux::{fd, vfs};
@@ -33,7 +33,7 @@ const O_CREAT: u32 = 0o100;
 const O_EXCL: u32 = 0o200;
 const O_NOCTTY: u32 = 0o400;
 const O_TRUNC: u32 = 0o1000;
-const O_DSYNC: u32 = 0o10000;
+pub(crate) const O_DSYNC: u32 = 0o10000;
 const O_DIRECTORY: u32 = 0o40000;
 const O_NOFOLLOW: u32 = 0o100000;
 const O_DIRECT: u32 = 0o200000;
@@ -110,6 +110,16 @@ impl Kernel<'_> {
                     None
                 };
                 self.fs.sync(node)?;
+                #[cfg(feature = "disk")]
+                if num == 81
+                    || (num == 267
+                        && self
+                            .fs_fd_node(fd, EINVAL)
+                            .is_ok_and(|n| self.fs.on_ext4(n)))
+                    || node.is_some_and(|n| self.fs.on_ext4(n))
+                {
+                    self.disk.sync(&mut self.fs)?;
+                }
                 Ok(0)
             }
             88 => self.fs_utimensat(a[0] as i32, a[1], a[2], a[3] as u32),
@@ -682,7 +692,20 @@ impl Kernel<'_> {
             self.fs
                 .lookup(self.at(fd, path)?, path, flags & AT_SYMLINK_NOFOLLOW == 0)?
         };
-        Ok(AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?))
+        self.node_stat(node)
+    }
+
+    fn node_stat(&self, node: vfs::Node) -> Result<AbiStat, i32> {
+        let stat = AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?);
+        #[cfg(feature = "disk")]
+        if self.fs.on_ext4(node) && self.fs.proc_root() != Some(node) {
+            return Ok(AbiStat {
+                device_major: vfs::disk::VDA_MAJOR,
+                device_minor: 0,
+                ..stat
+            });
+        }
+        Ok(stat)
     }
 
     fn fs_fd_stat(&self, fd: i32) -> Result<AbiStat, i32> {
@@ -690,9 +713,7 @@ impl Kernel<'_> {
     }
     fn target_stat(&self, target: fd::Target) -> Result<AbiStat, i32> {
         let stat = match target {
-            fd::Target::File(node) | fd::Target::Pty { node, .. } => {
-                AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?)
-            }
+            fd::Target::File(node) | fd::Target::Pty { node, .. } => self.node_stat(node)?,
             fd::Target::Console => AbiStat::special(4, 1, vfs::S_IFCHR | 0o600, (5, 1)),
             fd::Target::PipeRead(id) | fd::Target::PipeWrite(id) => {
                 AbiStat::special(2, id as u64 + 1, 0o010000 | 0o600, (0, 0))
@@ -805,6 +826,7 @@ fn open_flags(mut flags: u32, mode: u32, umask: u32) -> Result<(vfs::OpenOptions
 #[derive(Clone, Copy)]
 struct AbiStat {
     metadata: vfs::Stat,
+    device_major: u32,
     device_minor: u32,
     blocks: u64,
 }
@@ -813,6 +835,7 @@ impl AbiStat {
     fn ram(metadata: vfs::Stat, blocks: u64) -> Self {
         Self {
             metadata,
+            device_major: 0,
             device_minor: 1,
             blocks,
         }
@@ -828,6 +851,7 @@ impl AbiStat {
                 minor: dev.1,
                 ..vfs::Stat::default()
             },
+            device_major: 0,
             device_minor,
             blocks: 0,
         }
@@ -849,7 +873,7 @@ fn stat_bytes(stat: AbiStat) -> [u8; 128] {
     put(
         &mut out,
         0,
-        encoded_device(0, stat.device_minor).to_le_bytes(),
+        encoded_device(stat.device_major, stat.device_minor).to_le_bytes(),
     );
     put(&mut out, 8, st.ino.to_le_bytes());
     put(&mut out, 16, st.mode.to_le_bytes());
@@ -889,6 +913,7 @@ fn statx_bytes(stat: AbiStat) -> [u8; 256] {
     }
     put(&mut out, 128, st.major.to_le_bytes());
     put(&mut out, 132, st.minor.to_le_bytes());
+    put(&mut out, 136, stat.device_major.to_le_bytes());
     put(&mut out, 140, stat.device_minor.to_le_bytes());
     out
 }
@@ -937,6 +962,7 @@ mod tests {
                 mtime: vfs::Timespec { sec: 22, nsec: 8 },
                 ctime: vfs::Timespec { sec: 33, nsec: 7 },
             },
+            device_major: 0,
             device_minor: 123,
             blocks: 3,
         }

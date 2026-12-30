@@ -1,10 +1,13 @@
-//! Bounded, root-only RAM filesystem for the Linux personality.
+//! Bounded VFS for the Linux personality. The optional disk profile uses
+//! the same inode cache, path walker and open descriptions for ext4.
 //!
 //! Inodes, directory entries and file data have fixed capacity. A node
 //! identifies an inode incarnation. A descriptor's open-file description
 //! holds a reference independent of directory links. File contents occupy
 //! contiguous extents in the caller's RAM, including zero-filled holes.
 
+#[cfg(feature = "disk")]
+pub mod disk;
 #[path = "vfs/info.rs"]
 pub mod info;
 #[path = "vfs/pages.rs"]
@@ -36,14 +39,16 @@ pub const S_IFDIR: u32 = 0o040000;
 pub const S_IFREG: u32 = 0o100000;
 pub const S_IFLNK: u32 = 0o120000;
 pub const S_IFCHR: u32 = 0o020000;
+#[cfg(feature = "disk")]
+pub const S_IFBLK: u32 = 0o060000;
 const PERMS: u32 = 0o7777;
 const S_ISGID: u32 = 0o2000;
 const S_ISUID: u32 = 0o4000;
 const NAME_MAX: usize = 255;
 const PATH_MAX: usize = 4096;
 const MAX_SYMLINKS: usize = 40;
-const MAX_INODES: usize = 128;
-const MAX_DIRENTS: usize = 192;
+const MAX_INODES: usize = if cfg!(feature = "disk") { 256 } else { 128 };
+const MAX_DIRENTS: usize = if cfg!(feature = "disk") { 384 } else { 192 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Node {
@@ -193,6 +198,8 @@ struct Inode {
     metadata: Stat,
     parent: Node,
     data: Extent,
+    #[cfg(feature = "disk")]
+    backing: Option<disk::Backing>,
 }
 
 impl Inode {
@@ -214,7 +221,17 @@ impl Inode {
         },
         parent: ROOT,
         data: Extent::EMPTY,
+        #[cfg(feature = "disk")]
+        backing: None,
     };
+
+    fn changed(&mut self, _data: bool) {
+        #[cfg(feature = "disk")]
+        if let Some(backing) = &mut self.backing {
+            backing.dirty = true;
+            backing.contents |= _data;
+        }
+    }
 
     fn kind(&self) -> u32 {
         self.metadata.mode & S_IFMT
@@ -238,6 +255,8 @@ pub struct Vfs<'a> {
     now: Timespec,
     proc_root: Option<Node>,
     proc_alias: Name,
+    #[cfg(feature = "disk")]
+    disk: Option<disk::Mount>,
 }
 
 impl<'a> Vfs<'a> {
@@ -253,6 +272,8 @@ impl<'a> Vfs<'a> {
             now: Timespec::ZERO,
             proc_root: None,
             proc_alias: Name::EMPTY,
+            #[cfg(feature = "disk")]
+            disk: None,
         };
         fs.inodes[0].generation = ROOT.generation.get();
         fs.inodes[0].metadata.ino = 1;
@@ -427,6 +448,13 @@ impl<'a> Vfs<'a> {
 
     pub fn stat(&self, node: Node) -> Result<Stat> {
         let mut st = self.inode(node)?.metadata;
+        #[cfg(feature = "disk")]
+        if self.on_ext4(node) && self.proc_root != Some(node) {
+            if st.mode & S_IFMT == S_IFDIR && self.inode(node)?.backing.unwrap().contents {
+                st.size = self.disk_directory_size(node);
+            }
+            return Ok(st);
+        }
         if st.mode & S_IFMT == S_IFDIR && !node.special() && self.proc_root != Some(node) {
             // The Linux shmem directory size counts dot, dot-dot and each
             // live name, independent of the number of links to its target.
@@ -443,6 +471,17 @@ impl<'a> Vfs<'a> {
     /// Units are 512-byte sectors. A short symlink has no data pages.
     pub fn blocks(&self, node: Node) -> Result<u64> {
         let i = self.inode_index(node)?;
+        #[cfg(feature = "disk")]
+        if let Some(b) = self.inodes[i].backing {
+            if !b.contents {
+                return Ok(b.sectors.into());
+            }
+            match self.inodes[i].kind() {
+                S_IFDIR => return Ok(self.disk_directory_size(node) / 512),
+                S_IFLNK => return Ok(if self.inodes[i].data.len < 60 { 0 } else { 8 }),
+                _ => {}
+            }
+        }
         Ok(match self.inodes[i].kind() {
             S_IFREG if !node.special() => self.pages.blocks(i),
             S_IFLNK if self.inodes[i].data.len >= 128 => 8,
@@ -593,6 +632,11 @@ impl<'a> Vfs<'a> {
             return Err(ENOTDIR);
         }
         if !options.path_only {
+            #[cfg(feature = "disk")]
+            if kind == S_IFBLK {
+                // The block device is a mount source. No raw block file I/O.
+                return Err(ENXIO);
+            }
             if kind == S_IFLNK {
                 return Err(ELOOP);
             }
@@ -653,10 +697,16 @@ impl<'a> Vfs<'a> {
         let generation = self.inodes[index].generation + 1;
         let node = Node::new(index as u16, generation);
         let start = self.find_gap(data.len(), None)?;
+        #[cfg(feature = "disk")]
+        let disk_ino = self.reserve_inode(parent, metadata.mode & S_IFMT, data.len())?;
         self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
         self.ram[start..start + data.len()].copy_from_slice(data);
         let dir = metadata.mode & S_IFMT == S_IFDIR;
         metadata.ino = u64::from(generation - 1) * MAX_INODES as u64 + index as u64 + 1;
+        #[cfg(feature = "disk")]
+        if let Some(ino) = disk_ino {
+            metadata.ino = ino.into();
+        }
         metadata.nlink = if dir { 2 } else { 1 };
         metadata.size = data.len() as u64;
         if metadata.mode & S_IFMT == S_IFREG {
@@ -671,6 +721,8 @@ impl<'a> Vfs<'a> {
             refs: 0,
             metadata,
             parent,
+            #[cfg(feature = "disk")]
+            backing: disk_ino.map(|_| disk::Backing::NEW),
             data: Extent {
                 start,
                 len: data.len(),
@@ -689,7 +741,14 @@ impl<'a> Vfs<'a> {
 
     fn touch_dir(&mut self, node: Node, link_delta: i32) {
         // Live directory entries only refer to owned, occupied inode slots.
-        let metadata = &mut self.inodes[usize::from(node.index)].metadata;
+        #[cfg(feature = "disk")]
+        if self.proc_root == Some(node) && self.on_ext4(node) {
+            // Proc task publication must never dirty the covered directory.
+            return;
+        }
+        let inode = &mut self.inodes[usize::from(node.index)];
+        inode.changed(true);
+        let metadata = &mut inode.metadata;
         metadata.nlink = metadata.nlink.saturating_add_signed(link_delta);
         metadata.mtime = self.now;
         metadata.ctime = self.now;
@@ -728,11 +787,14 @@ impl<'a> Vfs<'a> {
         if trailing {
             return Err(ENOENT);
         }
+        #[cfg(feature = "disk")]
+        self.same_mount(old_node, parent)?;
         let slot = self.entry_slot(parent, &name)?;
         self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
         let metadata = &mut self.inodes[old_index].metadata;
         metadata.nlink += 1;
         metadata.ctime = self.now;
+        self.inodes[old_index].changed(false);
         self.entries[slot] = Some(DirectoryEntry {
             serial: self.last_entry,
             parent,
@@ -747,6 +809,8 @@ impl<'a> Vfs<'a> {
         let (parent, name, trailing) = self.parent_name(base, path)?;
         let index = self.entry_index(parent, name.bytes()).ok_or(ENOENT)?;
         let entry = self.entries[index].ok_or(ENOENT)?;
+        #[cfg(feature = "disk")]
+        self.check_removal(entry)?;
         self.writable(entry.node)?;
         let dir = self.inode(entry.node)?.kind() == S_IFDIR;
         if (trailing || remove_dir) && !dir {
@@ -781,6 +845,8 @@ impl<'a> Vfs<'a> {
         let metadata = &mut self.inodes[entry_inode].metadata;
         metadata.nlink = if dir { 0 } else { metadata.nlink - 1 };
         metadata.ctime = self.now;
+        #[cfg(feature = "disk")]
+        self.removed_link(entry_inode);
         self.touch_dir(entry.parent, if dir { -1 } else { 0 });
         self.reclaim(entry_inode);
     }
@@ -799,10 +865,14 @@ impl<'a> Vfs<'a> {
             .entry_index(old_parent, old_name.bytes())
             .ok_or(ENOENT)?;
         let old = self.entries[old_slot].ok_or(ENOENT)?;
+        #[cfg(feature = "disk")]
+        self.check_removal(old)?;
         self.writable(old.node)?;
         let old_index = self.inode_index(old.node)?;
         let dir = self.inodes[old_index].kind() == S_IFDIR;
         let (new_parent, new_name, new_trailing) = self.parent_name(new_base, new_path)?;
+        #[cfg(feature = "disk")]
+        self.same_mount(old_parent, new_parent)?;
         if !dir && (old_trailing || new_trailing) {
             return Err(ENOTDIR);
         }
@@ -812,6 +882,8 @@ impl<'a> Vfs<'a> {
         let dest = self.entry_index(new_parent, new_name.bytes());
         if let Some(dest) = dest {
             let replacement = self.entries[dest].ok_or(ENOENT)?;
+            #[cfg(feature = "disk")]
+            self.check_removal(replacement)?;
             self.writable(replacement.node)?;
             if old.node == replacement.node {
                 return Ok(None);
@@ -852,6 +924,7 @@ impl<'a> Vfs<'a> {
             self.inodes[old_index].parent = new_parent;
         }
         self.inodes[old_index].metadata.ctime = self.now;
+        self.inodes[old_index].changed(dir && old_parent != new_parent);
         self.touch_dir(old_parent, if dir { -1 } else { 0 });
         self.touch_dir(new_parent, if dir { 1 } else { 0 });
         Ok(if self.inodes[old_index].kind() == S_IFREG {
@@ -995,6 +1068,7 @@ impl<'a> Vfs<'a> {
         }
         inode.metadata.mode = inode.kind() | (mode & PERMS);
         inode.metadata.ctime = self.now;
+        inode.changed(false);
         Ok(())
     }
 
@@ -1015,6 +1089,7 @@ impl<'a> Vfs<'a> {
             }
         }
         inode.metadata.ctime = self.now;
+        inode.changed(false);
         Ok(())
     }
 
@@ -1054,6 +1129,7 @@ impl<'a> Vfs<'a> {
         }
         if atime.is_some() || mtime.is_some() {
             metadata.ctime = self.now;
+            self.inodes[index].changed(false);
         }
         Ok(())
     }
@@ -1075,9 +1151,8 @@ impl<'a> Vfs<'a> {
         Ok(self.data(inode))
     }
 
-    /// The sole backing store is RAM. File and metadata updates commit
-    /// synchronously, with no writeback queue. Order the committed stores
-    /// before returning. There is no persistence across guest shutdown.
+    /// Validate the object and order RAM stores. The syscall layer also
+    /// flushes the volume when the requested backing store is persistent.
     pub fn sync(&self, node: Option<Node>) -> Result<()> {
         if let Some(node) = node {
             let kind = self.inode(node)?.kind();
@@ -1091,7 +1166,13 @@ impl<'a> Vfs<'a> {
 
     pub fn accessed(&mut self, node: Node) -> Result<()> {
         self.regular(node)?;
-        self.inodes[usize::from(node.index)].metadata.atime = self.now;
+        #[cfg(feature = "disk")]
+        if self.readonly_ext4(node) {
+            return Ok(());
+        }
+        let inode = &mut self.inodes[usize::from(node.index)];
+        inode.metadata.atime = self.now;
+        inode.changed(false);
         Ok(())
     }
 
@@ -1142,6 +1223,8 @@ impl<'a> Vfs<'a> {
         if offset >= end {
             return Err(ENOSPC);
         }
+        #[cfg(feature = "disk")]
+        let end = self.disk_write_limit(index, offset, end)?;
         let requested = inode.data.len.max(end);
         let max_len = self.resize_for_write(index, requested)?;
         let end = end.min(max_len);
@@ -1179,6 +1262,7 @@ impl<'a> Vfs<'a> {
     fn set_len(&mut self, index: usize, len: usize) {
         self.pages.resize(index, len);
         let inode = &mut self.inodes[index];
+        inode.changed(true);
         inode.data.len = len;
         inode.metadata.size = len as u64;
         inode.metadata.mtime = self.now;
@@ -1315,6 +1399,9 @@ impl<'a> Vfs<'a> {
             S_IFREG => {}
             S_IFLNK => validate_path(entry.data)?,
             S_IFDIR | S_IFCHR if entry.data.is_empty() => {}
+            #[cfg(feature = "disk")]
+            S_IFBLK
+                if entry.data.is_empty() && (entry.major, entry.minor) == (disk::VDA_MAJOR, 0) => {}
             _ => return Err(EINVAL),
         }
         let metadata = Stat {

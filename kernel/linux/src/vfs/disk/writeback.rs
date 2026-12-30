@@ -1,0 +1,172 @@
+//! Stage a consistent set of inode, name and bitmap changes in caller-owned
+//! RAM. A preparation error is retryable. A failed transfer to media leaves
+//! this mount failed and the filesystem unclean for offline repair.
+use super::*;
+use batch::Batch;
+
+const RECORD: usize = (8 + NAME_MAX).next_multiple_of(4);
+const DIR_BYTES: usize = ((MAX_DIRENTS + 2) * RECORD).div_ceil(BLOCK_SIZE - RECORD) * BLOCK_SIZE;
+
+impl Vfs<'_> {
+    pub fn sync_ext4(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
+        let Some(mut mount) = self.disk.take() else {
+            return Ok(());
+        };
+        let result = self.writeback(&mut mount, dev, staging);
+        self.disk = Some(mount);
+        result
+    }
+
+    pub fn umount_ext4(
+        &mut self,
+        root: Node,
+        dev: &mut dyn Device,
+        staging: &mut [Block],
+    ) -> Result<()> {
+        if self.ext4_root() != Some(root) {
+            return Err(EINVAL);
+        }
+        if root == ROOT
+            || self.proc_root.is_some_and(|n| self.on_ext4(n))
+            || self
+                .inodes
+                .iter()
+                .any(|i| i.backing.is_some() && i.refs != 0)
+        {
+            return Err(EBUSY);
+        }
+        self.finish_ext4(dev, staging)?;
+        let mount = self.disk.take().expect("checked mount");
+        self.drop_cached(root, mount.covered);
+        Ok(())
+    }
+
+    /// Call only after task teardown at shutdown or after checking mount
+    /// references on unmount. The clean flag is a separate durability step.
+    pub fn finish_ext4(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
+        self.sync_ext4(dev, staging)?;
+        if let Some(mount) = self.disk.as_mut()
+            && !mount.readonly
+        {
+            if let Err(e) = mount.volume.finish(dev) {
+                mount.failed = true;
+                return Err(e);
+            }
+            mount.readonly = true;
+        }
+        Ok(())
+    }
+
+    fn writeback(
+        &mut self,
+        mount: &mut Mount,
+        dev: &mut dyn Device,
+        staging: &mut [Block],
+    ) -> Result<()> {
+        if mount.failed {
+            return Err(EIO);
+        }
+        if mount.readonly {
+            return Ok(());
+        }
+        let mut volume = mount.volume.clone();
+        let mut batch = Batch::new(dev, staging);
+        for (ino, deletion) in mount.deletes.iter().enumerate() {
+            if deletion.is_some() {
+                volume.remove(&mut batch, ino as u32)?
+            }
+        }
+        let mut saved = [None; MAX_INODES];
+        // Shrink before growing other files, then assign new inodes. All
+        // directory targets already have their final inode numbers in RAM.
+        for pass in 0..3 {
+            for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
+                let Some(b) = inode.backing else { continue };
+                if !b.dirty || inode.metadata.nlink == 0 {
+                    continue;
+                }
+                let phase = if !b.on_disk {
+                    2
+                } else if !b.contents || self.data_blocks(i) <= b.sectors / 8 {
+                    0
+                } else {
+                    1
+                };
+                if pass != phase {
+                    continue;
+                }
+                let size = self.write_inode(i, b, mount.root, &mut volume, &mut batch)?;
+                let sectors = volume.allocated_sectors(&mut batch, inode.metadata.ino as u32)?;
+                saved[i] = Some((size, sectors));
+            }
+        }
+        volume.sync(&mut batch)?;
+        if let Err(e) = batch.publish() {
+            mount.failed = true;
+            return Err(e);
+        }
+        mount.volume = volume;
+        mount.deletes.fill(None);
+        for (inode, update) in self.inodes.iter_mut().zip(saved) {
+            if let Some((size, sectors)) = update {
+                inode.metadata.size = size;
+                inode.backing = Some(Backing {
+                    on_disk: true,
+                    dirty: false,
+                    contents: false,
+                    sectors,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn write_inode(
+        &self,
+        i: usize,
+        b: Backing,
+        root: Node,
+        volume: &mut Volume,
+        dev: &mut dyn Device,
+    ) -> Result<u64> {
+        let inode = &self.inodes[i];
+        let stat = inode.metadata;
+        let ino = stat.ino as u32;
+        let time = |ts: Timespec| u32::try_from(ts.sec).map_err(|_| EOVERFLOW);
+        let mut meta = Metadata {
+            mode: stat.mode as u16,
+            uid: stat.uid,
+            gid: stat.gid,
+            links: stat.nlink.try_into().map_err(|_| EOVERFLOW)?,
+            size: stat.size,
+            atime: time(stat.atime)?,
+            mtime: time(stat.mtime)?,
+            ctime: time(stat.ctime)?,
+        };
+        if b.on_disk && !b.contents {
+            volume.set_metadata(dev, ino, meta)?;
+            return Ok(meta.size);
+        }
+        let mut directory = [0; DIR_BYTES];
+        let data = if inode.kind() == S_IFDIR {
+            let node = Node::new(i as u16, inode.generation);
+            let parent = if node == root {
+                ROOT_INO
+            } else {
+                self.dir(inode.parent)?.metadata.ino as u32
+            };
+            let len = dir::encode(ino, parent, self.disk_children(node), &mut directory)?;
+            meta.size = len as u64;
+            &directory[..len]
+        } else {
+            self.data(inode)
+        };
+        let data_page = |page: u32| self.pages.initialized(i, page as usize);
+        if b.on_disk {
+            volume.replace_with_blocks(dev, ino, meta, data, data_page)?;
+        } else {
+            volume.create_at_with_blocks(dev, ino, meta, data, data_page)?;
+        }
+        Ok(meta.size)
+    }
+}

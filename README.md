@@ -68,9 +68,43 @@ Both launchers build offline and expect local inputs under
 `~/keruba-oracle/`. The guest runs trusted root programs. Use this private
 test environment only with trusted inputs.
 
+## Save files on an ext4 disk
+
+The optional disk image mounts a **read-write ext4 filesystem** over
+VirtIO. Use a new filename and the [offline fixture tools](compat/ext4/README.md).
+QEMU writes the image in place. Use only disposable, trusted test disks.
+
+```sh
+python3 -B scripts/linux_disk.py --create ~/keruba-oracle/data.img
+```
+
+In the BusyBox shell, mount the disk, write a file and unmount it.
+
+```sh
+mount -n -t ext4 /dev/vda /mnt
+echo hello >/mnt/message
+sync
+umount /mnt
+exit
+```
+
+Run the launcher again without `--create`. Mount the same disk and
+run `cat /mnt/message` to read the saved file. After shutdown, use
+`python3 -B compat/ext4/fixture.py check ~/keruba-oracle/data.img` for
+an offline `e2fsck -fn` on a copy. The [interoperability test](compat/ext4/INTEROP.md)
+passed with one and four CPUs. Linux and Keruba alternated four times on
+one disk per run, with a clean check after every boot.
+
+This first profile accepts one clean, single-group, non-journaled ext4
+volume with 4 KiB blocks and a [specific feature set](compat/ext4/README.md).
+The RAM root and mounted volume share a 16 MiB file cache, 256 inode
+slots and 384 directory entries. A successful sync flushes writes to
+the device. Clean unmount or poweroff is required. There is no journal
+replay or guarantee of recovery after interrupted writes.
+
 ## Run on multiple CPUs
 
-Both launchers default to one CPU. Add `--cpus 2`, `--cpus 3` or
+The launchers default to one CPU. Add `--cpus 2`, `--cpus 3` or
 `--cpus 4` for [parallel process execution](docs/smp.md) under QEMU
 multithreaded TCG. Try this on the development Mac.
 
@@ -163,7 +197,7 @@ Omit `--linked` to include the standalone proofs and tool checks.
 Hardware behavior, the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
 still has static evidence only. The x86-64 profile exercises boot and serial.
-Dynamic linking, shared-memory threads and persistent filesystems remain future work.
+Dynamic linking and shared-memory threads remain future work.
 
 ## Independent boot and architecture probes
 

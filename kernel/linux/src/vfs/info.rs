@@ -33,6 +33,10 @@ impl Node {
 
 impl Vfs<'_> {
     pub(super) fn writable(&self, node: Node) -> Result<()> {
+        #[cfg(feature = "disk")]
+        if self.readonly_ext4(node) {
+            return Err(30);
+        }
         if node.special() || self.proc_root == Some(node) {
             Err(30) // EROFS
         } else {
@@ -80,6 +84,38 @@ impl Vfs<'_> {
         self.publish(UPTIME, 1, root, b"uptime", S_IFREG | 0o444);
         self.publish(CPUINFO, 1, root, b"cpuinfo", S_IFREG | 0o444);
         self.publish(CPUSTAT, 1, root, b"stat", S_IFREG | 0o444);
+        Ok(())
+    }
+
+    #[cfg(feature = "disk")]
+    pub fn in_proc(&self, node: Node) -> bool {
+        node.special() || self.proc_root == Some(node)
+    }
+
+    /// The caller checks task cwd and descriptor references, including
+    /// synthetic nodes (these do not carry individual reference counts).
+    #[cfg(feature = "disk")]
+    pub fn umount_proc(&mut self, root: Node) -> Result<()> {
+        if self.proc_root != Some(root) {
+            return Err(EINVAL);
+        }
+        if self.dir(root)?.refs != 0 {
+            return Err(EBUSY);
+        }
+        for task in 0..TASKS {
+            if self.entries[MAX_DIRENTS + START + task * WIDTH].is_some() {
+                self.unpublish_task(task);
+            }
+        }
+        self.entries[MAX_DIRENTS..].fill(None);
+        for node in &mut self.inodes[MAX_INODES..] {
+            *node = Inode {
+                generation: node.generation,
+                ..Inode::EMPTY
+            };
+        }
+        self.proc_alias = Name::EMPTY;
+        self.proc_root = None;
         Ok(())
     }
 
@@ -146,6 +182,14 @@ impl Vfs<'_> {
     ) -> Node {
         let i = MAX_INODES + slot;
         assert!(self.entries[MAX_DIRENTS + slot].is_none());
+        // A remount can publish the same live pid into a retired slot.
+        #[cfg(feature = "disk")]
+        let generation = generation.max(
+            self.inodes[i]
+                .generation
+                .checked_add(1)
+                .expect("proc generation"),
+        );
         assert!(generation > self.inodes[i].generation);
         let node = Node::new(i as u16, generation);
         let dir = mode & S_IFMT == S_IFDIR;

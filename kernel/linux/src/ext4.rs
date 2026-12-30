@@ -8,7 +8,7 @@
 mod extents;
 mod inode;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use extents::{Map, block_count};
 use inode::Inode;

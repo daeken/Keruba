@@ -1,0 +1,454 @@
+use super::*;
+use crate::ext4::tests::{Disk, image};
+use std::{env, fs, io::Write};
+
+const EROFS: i32 = 30;
+const NOW: Timespec = Timespec {
+    sec: 1_700_000_100,
+    nsec: 0,
+};
+
+fn create(vfs: &mut Vfs<'_>, parent: Node, name: &[u8]) -> Result<Node> {
+    vfs.open(
+        parent,
+        name,
+        OpenOptions {
+            read: true,
+            write: true,
+            create: true,
+            exclusive: true,
+            mode: 0o644,
+            ..OpenOptions::default()
+        },
+    )
+}
+
+fn mounted(vfs: &mut Vfs<'_>, disk: &mut Disk) -> Node {
+    let root = vfs.mkdir(ROOT, b"mnt", 0o700, 0).unwrap();
+    vfs.mount_ext4(root, disk, false).unwrap();
+    vfs.set_now(NOW);
+    root
+}
+
+#[test]
+fn nested_names_links_and_rename_survive_remount() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 64 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    let root = mounted(&mut vfs, &mut disk);
+    let from = vfs.mkdir(root, b"from", 0o755, 0).unwrap();
+    let to = vfs.mkdir(root, b"to", 0o755, 0).unwrap();
+    let inner = vfs.mkdir(from, b"inner", 0o755, 0).unwrap();
+    let file = create(&mut vfs, inner, b"blob").unwrap();
+    let number = vfs.stat(file).unwrap().ino;
+    assert_eq!(vfs.write(file, 0, b"disk data", false), Ok((9, 9)));
+    vfs.link(file, to, b"hard").unwrap();
+    vfs.release(file).unwrap();
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    vfs.rename(from, b"inner", to, b"inner").unwrap();
+    vfs.rename(inner, b"blob", inner, b"data").unwrap();
+    vfs.symlink(b"data", inner, b"short").unwrap();
+    let mut target = b"./".repeat(32);
+    target.extend_from_slice(b"data");
+    vfs.symlink(&target, inner, b"long").unwrap();
+    assert_eq!(vfs.stat(from).unwrap().nlink, 2);
+    assert_eq!(vfs.stat(to).unwrap().nlink, 3);
+    vfs.unlink(root, b"from", true).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.stat(root).unwrap().mode, S_IFDIR | 0o700);
+    assert_eq!(disk.fs_state(), 1);
+    assert_eq!(vfs.lookup(root, b"to", true), Err(ENOENT));
+
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    let to = vfs.lookup(root, b"to", true).unwrap();
+    let inner = vfs.lookup(to, b"inner", true).unwrap();
+    let file = vfs.lookup(inner, b"data", true).unwrap();
+    assert_eq!(vfs.lookup(inner, b"short", true), Ok(file));
+    assert_eq!(vfs.lookup(inner, b"long", true), Ok(file));
+    assert_eq!(vfs.lookup(to, b"hard", true), Ok(file));
+    assert_eq!(vfs.lookup(root, b"from", true), Err(ENOENT));
+    assert_eq!(vfs.lookup(inner, b"..", true), Ok(to));
+    assert_eq!(vfs.lookup(root, b"..", true), Ok(ROOT));
+    let target_dirent = vfs.next_dirent(inner, 1).unwrap().unwrap();
+    assert_eq!(
+        (target_dirent.node, target_dirent.name),
+        (to, b"..".as_slice())
+    );
+    let link = vfs.lookup(inner, b"long", false).unwrap();
+    assert_eq!(vfs.readlink(link), Ok(target.as_slice()));
+    assert_eq!(vfs.stat(file).unwrap().ino, number);
+    assert_eq!(vfs.stat(file).unwrap().nlink, 2);
+    assert_eq!(vfs.regular(file), Ok(b"disk data".as_slice()));
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+}
+
+#[test]
+fn final_unlink_keeps_the_open_node_and_defers_inode_number_reuse() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 32 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 16];
+    let root = mounted(&mut vfs, &mut disk);
+    let file = create(&mut vfs, root, b"name").unwrap();
+    let number = vfs.stat(file).unwrap().ino;
+    vfs.write(file, 0, b"old", false).unwrap();
+    vfs.link(file, root, b"other").unwrap();
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    vfs.unlink(root, b"name", false).unwrap();
+    assert_eq!(vfs.stat(file).unwrap().nlink, 1);
+    vfs.unlink(root, b"other", false).unwrap();
+    assert_eq!(vfs.stat(file).unwrap().nlink, 0);
+    assert_eq!(vfs.lookup(root, b"name", true), Err(ENOENT));
+    let replacement = create(&mut vfs, root, b"name").unwrap();
+    assert_ne!(vfs.stat(replacement).unwrap().ino, number);
+    vfs.write(replacement, 0, b"new", false).unwrap();
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.regular(file), Ok(b"old".as_slice()));
+    assert_eq!(vfs.write(file, 0, b"held", false), Ok((4, 4)));
+    assert_eq!(vfs.regular(replacement), Ok(b"new".as_slice()));
+    assert_eq!(vfs.umount_ext4(root, &mut disk, &mut staging), Err(EBUSY));
+    vfs.release(file).unwrap();
+    let recycled = create(&mut vfs, root, b"recycled").unwrap();
+    assert_eq!(vfs.stat(recycled).unwrap().ino, number);
+    assert_ne!(recycled, file);
+    assert_eq!(vfs.regular(file), Err(ENOENT));
+    vfs.release(recycled).unwrap();
+    vfs.release(replacement).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    assert_eq!(vfs.lookup(root, b"other", true), Err(ENOENT));
+    let recycled = vfs.lookup(root, b"recycled", true).unwrap();
+    let replacement = vfs.lookup(root, b"name", true).unwrap();
+    assert_eq!(vfs.stat(recycled).unwrap().ino, number);
+    assert_eq!(vfs.regular(recycled), Ok(&b""[..]));
+    assert_eq!(vfs.regular(replacement), Ok(b"new".as_slice()));
+}
+
+#[test]
+fn sparse_zero_blocks_inodes_and_metadata_round_trip() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 64 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 16];
+    let root = mounted(&mut vfs, &mut disk);
+    let file = create(&mut vfs, root, b"sparse").unwrap();
+    let block = BLOCK_SIZE as u64;
+    vfs.write(file, 0, b"prefix", false).unwrap();
+    vfs.write(file, 2 * block, &[0], false).unwrap();
+    vfs.truncate(file, 4 * block).unwrap();
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    vfs.chown(file, Some(0x12345), Some(0xabcde)).unwrap();
+    vfs.chmod(file, 0o604).unwrap();
+    let atime = Timespec {
+        sec: NOW.sec - 5,
+        nsec: 0,
+    };
+    let mtime = Timespec {
+        sec: NOW.sec - 2,
+        nsec: 0,
+    };
+    vfs.set_times(file, Some(atime), Some(mtime)).unwrap();
+    let metadata = vfs.stat(file).unwrap();
+    vfs.release(file).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    vfs.mount_ext4(root, &mut disk, false).unwrap();
+    let file = vfs.lookup(root, b"sparse", true).unwrap();
+    assert_eq!(vfs.stat(file).unwrap(), metadata);
+    assert_eq!(vfs.blocks(file), Ok(16));
+    assert_eq!(vfs.seek(file, 0, 0, 4), Ok(block));
+    assert_eq!(vfs.seek(file, 0, block as i64, 3), Ok(2 * block));
+    assert_eq!(vfs.seek(file, 0, (2 * block) as i64, 4), Ok(3 * block));
+    assert_eq!(&vfs.regular(file).unwrap()[..6], b"prefix");
+    assert!(
+        vfs.regular(file).unwrap()[6..]
+            .iter()
+            .all(|&byte| byte == 0)
+    );
+    vfs.truncate(file, 3).unwrap();
+    vfs.truncate(file, 4 * block).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    let file = vfs.lookup(root, b"sparse", true).unwrap();
+    assert_eq!(vfs.stat(file).unwrap().size, 4 * block);
+    assert_eq!(vfs.blocks(file), Ok(8));
+    assert_eq!(vfs.seek(file, 0, block as i64, 3), Err(ENXIO));
+    assert_eq!(&vfs.regular(file).unwrap()[..6], b"pre\0\0\0");
+}
+
+#[test]
+fn malformed_directory_rolls_back_partially_imported_cache() {
+    let mut disk = image(256);
+    let mut volume = Volume::open(&mut disk).unwrap();
+    volume.begin(&mut disk).unwrap();
+    let data = vec![b'd'; 16 * 1024];
+    let number = volume
+        .create(
+            &mut disk,
+            Metadata {
+                mode: S_IFREG as u16 | 0o644,
+                links: 1,
+                size: data.len() as u64,
+                ..Metadata::default()
+            },
+            &data,
+        )
+        .unwrap();
+    let mut directory = [0; BLOCK_SIZE];
+    let duplicate_names = [(number, S_IFREG, b"same".as_slice()); 2];
+    dir::encode(
+        ROOT_INO,
+        ROOT_INO,
+        duplicate_names.into_iter(),
+        &mut directory,
+    )
+    .unwrap();
+    let metadata = volume.stat(&mut disk, ROOT_INO).unwrap();
+    volume
+        .replace(&mut disk, ROOT_INO, metadata, &directory)
+        .unwrap();
+    volume.finish(&mut disk).unwrap();
+    let mut ram = vec![0; 24 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let previous = create(&mut vfs, ROOT, b"previous").unwrap();
+    vfs.write(previous, 0, b"RAM", false).unwrap();
+    let root = vfs.mkdir(ROOT, b"mnt", 0o700, 0).unwrap();
+    let covered = vfs.stat(root).unwrap();
+    let serial = vfs.last_entry;
+    let old_writes = disk.writes.len();
+    assert_eq!(vfs.mount_ext4(root, &mut disk, false), Err(EIO));
+    assert_eq!(vfs.ext4_root(), None);
+    assert_eq!(vfs.stat(root), Ok(covered));
+    assert_eq!(vfs.lookup(root, b"same", true), Err(ENOENT));
+    assert_eq!(vfs.regular(previous), Ok(b"RAM".as_slice()));
+    assert_eq!(vfs.last_entry, serial);
+    assert_eq!(disk.writes.len(), old_writes);
+    assert_eq!(disk.fs_state(), 1);
+    let large = vec![b'x'; 20 * 1024];
+    let temp = create(&mut vfs, root, b"temp").unwrap();
+    assert_eq!(
+        vfs.write(temp, 0, &large, false),
+        Ok((large.len(), large.len() as u64))
+    );
+}
+
+#[test]
+fn inode_capacity_and_immediate_reuse_match_statfs() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 16 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    let root = mounted(&mut vfs, &mut disk);
+    let total = vfs.ext4_space().unwrap().free_inodes;
+    assert_eq!(total, 246);
+    for i in 0..total {
+        let name = format!("file-{i:03}");
+        let file = create(&mut vfs, root, name.as_bytes()).unwrap();
+        assert_eq!(vfs.stat(file).unwrap().ino, u64::from(FIRST_INO + i));
+        vfs.release(file).unwrap();
+    }
+    assert_eq!(vfs.ext4_space().unwrap().free_inodes, 0);
+    assert_eq!(create(&mut vfs, root, b"overflow"), Err(ENOSPC));
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    vfs.unlink(root, b"file-000", false).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_inodes, 1);
+    let replacement = create(&mut vfs, root, b"replacement").unwrap();
+    assert_eq!(vfs.stat(replacement).unwrap().ino, u64::from(FIRST_INO));
+    vfs.release(replacement).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(Volume::open(&mut disk).unwrap().free_inodes(), 0);
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    assert_eq!(vfs.lookup(root, b"file-000", true), Err(ENOENT));
+    assert!(vfs.lookup(root, b"replacement", true).is_ok());
+    assert!(vfs.lookup(root, b"file-245", true).is_ok());
+}
+
+#[test]
+fn full_disk_short_writes_and_truncate_reclaim_blocks() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 12 * 1024 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 2048];
+    let root = mounted(&mut vfs, &mut disk);
+    let free = vfs.ext4_space().unwrap().free_blocks as usize;
+    assert!(free > 1);
+    let filler = create(&mut vfs, root, b"fill").unwrap();
+    let data = vec![0xa7; (free - 1) * BLOCK_SIZE];
+    assert_eq!(
+        vfs.write(filler, 0, &data, false),
+        Ok((data.len(), data.len() as u64))
+    );
+    let victim = create(&mut vfs, root, b"last").unwrap();
+    assert_eq!(
+        vfs.write(victim, 0, &[b'z'; 2 * BLOCK_SIZE], false),
+        Ok((BLOCK_SIZE, BLOCK_SIZE as u64))
+    );
+    assert_eq!(vfs.write(victim, 0, b"z", true), Err(ENOSPC));
+    assert_eq!(vfs.mkdir(root, b"full-dir", 0o755, 0), Err(ENOSPC));
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    let shorter = (data.len() - BLOCK_SIZE) as u64;
+    vfs.truncate(filler, shorter).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 1);
+    assert_eq!(
+        vfs.write(victim, 0, b"z", true),
+        Ok((1, BLOCK_SIZE as u64 + 1))
+    );
+    vfs.release(victim).unwrap();
+    vfs.release(filler).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(Volume::open(&mut disk).unwrap().free_blocks(), 0);
+}
+
+#[test]
+fn mount_boundaries_busy_references_and_readonly_mutations() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 32 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 16];
+    let root = vfs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
+    let subdir = vfs.mkdir(root, b"subdir", 0o755, 0).unwrap();
+    assert_eq!(vfs.mount_ext4(root, &mut disk, false), Err(EBUSY));
+    vfs.unlink(root, b"subdir", true).unwrap();
+    assert_eq!(vfs.stat(subdir), Err(ENOENT));
+    vfs.retain(root).unwrap();
+    assert_eq!(vfs.mount_ext4(root, &mut disk, false), Err(EBUSY));
+    vfs.release(root).unwrap();
+    let ramfile = create(&mut vfs, ROOT, b"ram").unwrap();
+    vfs.mount_ext4(root, &mut disk, false).unwrap();
+    let diskfile = create(&mut vfs, root, b"disk").unwrap();
+    vfs.write(diskfile, 0, b"data", false).unwrap();
+    assert_eq!(vfs.link(ramfile, root, b"outside"), Err(EXDEV));
+    assert_eq!(vfs.link(diskfile, ROOT, b"inside"), Err(EXDEV));
+    assert_eq!(vfs.rename(ROOT, b"ram", root, b"outside"), Err(EXDEV));
+    assert_eq!(vfs.rename(root, b"disk", ROOT, b"inside"), Err(EXDEV));
+    assert_eq!(vfs.unlink(ROOT, b"mnt", true), Err(EBUSY));
+    assert_eq!(vfs.rename(ROOT, b"mnt", ROOT, b"move"), Err(EBUSY));
+    assert_eq!(vfs.umount_ext4(root, &mut disk, &mut staging), Err(EBUSY));
+    vfs.release(diskfile).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    let old_writes = disk.writes.len();
+    let old_flushes = disk.flushes;
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    assert!(vfs.ext4_space().unwrap().readonly);
+    let diskfile = vfs.lookup(root, b"disk", true).unwrap();
+    let stats = vfs.stat(diskfile).unwrap();
+    let mut buf = [0; 4];
+    assert_eq!(vfs.read(diskfile, 0, &mut buf), Ok(4));
+    assert_eq!(&buf, b"data");
+    assert_eq!(vfs.stat(diskfile), Ok(stats));
+    assert_eq!(vfs.write(diskfile, 0, b"fail", false), Err(EROFS));
+    assert_eq!(vfs.truncate(diskfile, 0), Err(EROFS));
+    assert_eq!(vfs.chmod(diskfile, 0), Err(EROFS));
+    assert_eq!(vfs.chown(diskfile, Some(42), None), Err(EROFS));
+    assert_eq!(vfs.set_times(diskfile, Some(NOW), None), Err(EROFS));
+    assert_eq!(vfs.mkdir(root, b"dir", 0o755, 0), Err(EROFS));
+    assert_eq!(vfs.symlink(b"disk", root, b"sym"), Err(EROFS));
+    assert_eq!(vfs.link(diskfile, root, b"hard"), Err(EROFS));
+    assert_eq!(vfs.unlink(root, b"disk", false), Err(EROFS));
+    assert_eq!(create(&mut vfs, root, b"create"), Err(EROFS));
+    vfs.write(ramfile, 0, b"works", false).unwrap();
+    vfs.release(ramfile).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(disk.writes.len(), old_writes);
+    assert_eq!(disk.flushes, old_flushes);
+    assert_eq!(disk.fs_state(), 1);
+}
+
+#[test]
+fn staging_enospc_does_not_publish_and_can_be_retried() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 32 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let root = mounted(&mut vfs, &mut disk);
+    let file = create(&mut vfs, root, b"pending").unwrap();
+    vfs.write(file, 0, b"staged data", false).unwrap();
+    let unchanged = disk.bytes.clone();
+    let before = vfs.ext4_space().unwrap();
+    assert_eq!(
+        vfs.sync_ext4(&mut disk, &mut [[0; BLOCK_SIZE]; 1]),
+        Err(ENOSPC)
+    );
+    assert_eq!(disk.bytes, unchanged);
+    assert_eq!(vfs.ext4_space(), Some(before));
+    assert_eq!(vfs.regular(file), Ok(b"staged data".as_slice()));
+    let mut staging = vec![[0; BLOCK_SIZE]; 16];
+    vfs.release(file).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    let file = vfs.lookup(root, b"pending", true).unwrap();
+    assert_eq!(vfs.regular(file), Ok(b"staged data".as_slice()));
+}
+
+#[test]
+fn write_and_flush_errors_poison_the_mount_and_leave_the_disk_dirty() {
+    for write_failure in [true, false] {
+        let mut disk = image(256);
+        let mut ram = vec![0; 32 * 1024];
+        let mut vfs = Vfs::new(&mut ram);
+        let mut staging = vec![[0; BLOCK_SIZE]; 16];
+        let root = mounted(&mut vfs, &mut disk);
+        let file = create(&mut vfs, root, b"pending").unwrap();
+        vfs.write(file, 0, b"staged", false).unwrap();
+        vfs.release(file).unwrap();
+        disk.fail_next_write = write_failure;
+        disk.fail_next_flush = !write_failure;
+        assert_eq!(vfs.sync_ext4(&mut disk, &mut staging), Err(EIO));
+        assert!(vfs.ext4_space().unwrap().readonly);
+        assert!(vfs.readonly_ext4(file));
+        assert_eq!(vfs.write(file, 0, b"blocked", false), Err(EROFS));
+        assert_eq!(vfs.sync_ext4(&mut disk, &mut staging), Err(EIO));
+        assert_eq!(vfs.umount_ext4(root, &mut disk, &mut staging), Err(EIO));
+        assert_eq!(vfs.ext4_root(), Some(root));
+        assert_eq!(disk.fs_state(), 0);
+        assert!(matches!(Volume::open(&mut disk), Err(EIO)));
+    }
+}
+
+#[test]
+#[ignore = "requires KERUBA_EXT4_VFS_TEST_SOURCE and a new KERUBA_EXT4_VFS_TEST_OUTPUT path"]
+fn mke2fs_fixture_survives_vfs_writeback() {
+    let source = env::var_os("KERUBA_EXT4_VFS_TEST_SOURCE").unwrap();
+    let output = env::var_os("KERUBA_EXT4_VFS_TEST_OUTPUT").unwrap();
+    let mut disk = Disk::new(fs::read(source).unwrap());
+    let mut ram = vec![0; 8 * 1024 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    let root = mounted(&mut vfs, &mut disk);
+    let hello = vfs.lookup(root, b"hello", false).unwrap();
+    assert_eq!(vfs.lookup(root, b"hello-hardlink", true), Ok(hello));
+    assert_eq!(vfs.lookup(root, b"hello-link", true), Ok(hello));
+    assert_eq!(vfs.regular(hello), Ok(b"KERUBA-EXT4-RW\n".as_slice()));
+    let suite = vfs.mkdir(root, b"host-vfs-test", 0o700, 0).unwrap();
+    let file = create(&mut vfs, suite, b"file").unwrap();
+    let payload = b"VFS writes ext4\n";
+    let offset = (2 * BLOCK_SIZE) as u64;
+    vfs.write(file, offset, payload, false).unwrap();
+    vfs.chown(file, Some(70_001), Some(70_002)).unwrap();
+    vfs.link(file, suite, b"hardlink").unwrap();
+    vfs.release(file).unwrap();
+    vfs.rename(suite, b"file", suite, b"renamed").unwrap();
+    vfs.symlink(b"renamed", suite, b"symlink").unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    let suite = vfs.lookup(root, b"host-vfs-test", true).unwrap();
+    let file = vfs.lookup(suite, b"renamed", true).unwrap();
+    assert_eq!(vfs.lookup(suite, b"hardlink", true), Ok(file));
+    assert_eq!(vfs.lookup(suite, b"symlink", true), Ok(file));
+    assert_eq!(vfs.seek(file, 0, 0, 3), Ok(offset));
+    assert_eq!(&vfs.regular(file).unwrap()[offset as usize..], payload);
+    let metadata = vfs.stat(file).unwrap();
+    assert_eq!(
+        (metadata.uid, metadata.gid, metadata.nlink),
+        (70_001, 70_002, 2)
+    );
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)
+        .unwrap()
+        .write_all(&disk.bytes)
+        .unwrap();
+}

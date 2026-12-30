@@ -1,4 +1,4 @@
-//! Narrow, RAM-backed pseudo-filesystem mounts. Each task retains its own
+//! Pseudo-filesystems and optional ext4. Each task retains its own
 //! executable. Descriptor links always use the calling task's open file table.
 use crate::{Kernel, State};
 use keruba_linux::{
@@ -31,7 +31,12 @@ impl Kernel<'_> {
         } else {
             flags
         };
-        if flags & !0x8000 != 0 {
+        let allowed = if cfg!(feature = "disk") && &kind[..k] == b"ext4" {
+            0x8001
+        } else {
+            0x8000
+        };
+        if flags & !allowed != 0 {
             return Err(UNSUPPORTED);
         }
         let mut data = [0; 256];
@@ -45,6 +50,26 @@ impl Kernel<'_> {
             return Err(BUSY);
         }
         match &kind[..k] {
+            #[cfg(feature = "disk")]
+            b"ext4" => {
+                if root == ROOT {
+                    return Err(BUSY);
+                }
+                if !options.is_empty() {
+                    return Err(UNSUPPORTED);
+                }
+                let mut source = [0; 4096];
+                let len = self.cstr(a[0], &mut source)?;
+                let dev = self.fs.lookup(self.task().cwd, &source[..len], true)?;
+                let stat = self.fs.stat(dev)?;
+                if stat.mode & vfs::S_IFMT != vfs::S_IFBLK {
+                    return Err(15);
+                }
+                if (stat.major, stat.minor) != (vfs::disk::VDA_MAJOR, 0) {
+                    return Err(19);
+                }
+                self.disk.mount(&mut self.fs, root, flags & 1 != 0)?;
+            }
             b"proc" => {
                 if !options.is_empty() {
                     return Err(UNSUPPORTED);
@@ -90,7 +115,40 @@ impl Kernel<'_> {
         }
         Ok(0)
     }
+    #[cfg(feature = "disk")]
+    pub(crate) fn umount(&mut self, a: [usize; 6]) -> Result<usize> {
+        const UMOUNT_NOFOLLOW: usize = 8;
+        if a[1] & !UMOUNT_NOFOLLOW != 0 {
+            return Err(22);
+        }
+        let mut name = [0; 4096];
+        let n = self.cstr(a[0], &mut name)?;
+        let root = self
+            .fs
+            .lookup(self.task().cwd, &name[..n], a[1] & UMOUNT_NOFOLLOW == 0)?;
+        if self.fs.proc_root() == Some(root) {
+            for task in self.tasks.iter().filter(|t| t.state != State::Free) {
+                if self.fs.in_proc(task.cwd) || (0..keruba_linux::fd::MAX_FDS).any(|fd| {
+                    matches!(self.files.target(&task.fds,fd as i32),Ok(Target::File(node)) if self.fs.in_proc(node))
+                }) {return Err(BUSY)}
+            }
+            self.fs.umount_proc(root)?;
+        } else if self.mounts.pts == Some(root) {
+            return Err(UNSUPPORTED);
+        } else {
+            if self.mounts.pts.is_some_and(|n| self.fs.on_ext4(n)) {
+                return Err(BUSY);
+            }
+            self.disk.umount(&mut self.fs, root)?;
+        }
+        Ok(0)
+    }
+
     pub(crate) fn mount_root(&self, node: Node) -> bool {
+        #[cfg(feature = "disk")]
+        if self.fs.ext4_root() == Some(node) {
+            return true;
+        }
         self.mounts.pts == Some(node) || self.fs.proc_root() == Some(node)
     }
     /// Only the final path component can be a magic link in this subset.

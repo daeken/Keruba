@@ -1,0 +1,65 @@
+//! The single serialized owner of a VirtIO volume. Only the transport has
+//! DMA access, through fixed private bounce buffers.
+use keruba_linux::{
+    ext4::{BLOCK_SIZE, Block, Device},
+    vfs::{Node, Result, Vfs},
+};
+
+pub(crate) trait Media: Device {
+    fn readonly(&self) -> bool;
+    fn stop(&mut self);
+}
+
+#[cfg(not(test))]
+impl Device for crate::virtio::Block {
+    fn blocks(&self) -> u64 {
+        self.sectors() / (BLOCK_SIZE as u64 / 512)
+    }
+    fn read(&mut self, block: u32, dst: &mut Block) -> Result<()> {
+        self.read(u64::from(block) * (BLOCK_SIZE as u64 / 512), dst)
+    }
+    fn write(&mut self, block: u32, src: &Block) -> Result<()> {
+        self.write(u64::from(block) * (BLOCK_SIZE as u64 / 512), src)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.flush()
+    }
+}
+
+#[cfg(not(test))]
+impl Media for crate::virtio::Block {
+    fn readonly(&self) -> bool {
+        self.is_read_only()
+    }
+    fn stop(&mut self) {
+        self.stop()
+    }
+}
+
+pub(crate) struct Disk<'a> {
+    pub media: &'a mut dyn Media,
+    pub staging: &'a mut [Block],
+}
+
+impl Disk<'_> {
+    pub(crate) fn mount(&mut self, fs: &mut Vfs<'_>, root: Node, readonly: bool) -> Result<()> {
+        if !readonly && self.media.readonly() {
+            return Err(30);
+        }
+        fs.mount_ext4(root, self.media, readonly)
+    }
+
+    pub(crate) fn sync(&mut self, fs: &mut Vfs<'_>) -> Result<()> {
+        fs.sync_ext4(self.media, self.staging)
+    }
+
+    pub(crate) fn umount(&mut self, fs: &mut Vfs<'_>, root: Node) -> Result<()> {
+        fs.umount_ext4(root, self.media, self.staging)
+    }
+
+    pub(crate) fn shutdown(&mut self, fs: &mut Vfs<'_>) -> Result<()> {
+        let result = fs.finish_ext4(self.media, self.staging);
+        self.media.stop();
+        result
+    }
+}

@@ -1,0 +1,238 @@
+//! Read a complete namespace before dirtying a writable disk. Directory
+//! traversal is iterative. Neither nesting nor the number of hard links can
+//! increase the kernel stack bound.
+use super::*;
+
+impl Vfs<'_> {
+    pub fn mount_ext4(&mut self, root: Node, dev: &mut dyn Device, readonly: bool) -> Result<()> {
+        let covered = *self.dir(root)?;
+        if self.disk.is_some()
+            || root.special()
+            || self.proc_root == Some(root)
+            || self.has_children(root)
+            || covered.refs != 0
+            || covered.metadata.nlink == 0
+        {
+            return Err(EBUSY);
+        }
+        let mut volume = Volume::open(dev)?;
+        let previous = self.last_entry;
+        let result = self
+            .import_tree(root, &volume, dev)
+            .and_then(|()| if readonly { Ok(()) } else { volume.begin(dev) });
+        if let Err(e) = result {
+            self.drop_cached(root, covered);
+            self.last_entry = previous;
+            return Err(e);
+        }
+        self.disk = Some(Mount {
+            root,
+            covered,
+            volume,
+            readonly,
+            failed: false,
+            deletes: [None; INO_SLOTS],
+        });
+        Ok(())
+    }
+
+    pub(super) fn drop_cached(&mut self, root: Node, covered: Inode) {
+        for slot in &mut self.entries[..MAX_DIRENTS] {
+            if slot.is_some_and(|e| self.inodes[usize::from(e.parent.index)].backing.is_some()) {
+                *slot = None;
+            }
+        }
+        for (i, x) in self.inodes[..MAX_INODES].iter_mut().enumerate() {
+            if x.backing.is_some() {
+                if x.kind() == S_IFREG {
+                    self.pages.resize(i, 0)
+                }
+                *x = Inode {
+                    generation: x.generation,
+                    ..Inode::EMPTY
+                };
+            }
+        }
+        self.inodes[usize::from(root.index)] = covered;
+    }
+
+    fn import_tree(&mut self, root: Node, vol: &Volume, dev: &mut dyn Device) -> Result<()> {
+        let parent = self.dir(root)?.parent;
+        self.import_inode(vol, dev, ROOT_INO, root, parent)?;
+        let mut scanned = [false; MAX_INODES];
+        let mut links = [0u32; MAX_INODES];
+        while let Some(index) = self.inodes[..MAX_INODES]
+            .iter()
+            .enumerate()
+            .position(|(i, x)| x.backing.is_some() && x.kind() == S_IFDIR && !scanned[i])
+        {
+            scanned[index] = true;
+            let d = self.inodes[index];
+            let current = Node::new(index as u16, d.generation);
+            let ino = d.metadata.ino as u32;
+            let up = if current == root {
+                ROOT_INO
+            } else {
+                self.dir(d.parent)?.metadata.ino as u32
+            };
+            let mut block = [0; BLOCK_SIZE];
+            let mut position = 0usize;
+            links[index] = 2;
+            // This profile admits only materialized, linear directories.
+            if d.metadata.size > u64::from(vol.blocks()) * BLOCK_SIZE as u64 {
+                return Err(EIO);
+            }
+            for offset in (0..d.metadata.size).step_by(BLOCK_SIZE) {
+                if vol.read(dev, ino, offset, &mut block)? != BLOCK_SIZE {
+                    return Err(EIO);
+                }
+                dir::decode(&block, |id, tag, name| {
+                    position += 1;
+                    if position <= 2 {
+                        let (target, expected) = if position == 1 {
+                            (ino, &b"."[..])
+                        } else {
+                            (up, &b".."[..])
+                        };
+                        return if id == target && name == expected && matches!(tag, 0 | 2) {
+                            Ok(())
+                        } else {
+                            Err(EIO)
+                        };
+                    }
+                    if id < FIRST_INO
+                        || id > vol.inodes()
+                        || matches!(name, b"." | b"..")
+                        || self.child(current, name).is_some()
+                    {
+                        return Err(EIO);
+                    }
+                    let target = if let Some(existing) = self.by_number(id) {
+                        if self.inode(existing)?.kind() == S_IFDIR {
+                            return Err(EIO);
+                        }
+                        existing
+                    } else {
+                        let i = self.inodes[..MAX_INODES]
+                            .iter()
+                            .position(|x| x.metadata.mode == 0 && x.generation < u32::MAX)
+                            .ok_or(ENOSPC)?;
+                        let new = Node::new(i as u16, self.inodes[i].generation + 1);
+                        self.import_inode(vol, dev, id, new, current)?;
+                        new
+                    };
+                    let kind = self.inode(target)?.kind();
+                    if tag != 0 && tag != dir::tag(kind)? {
+                        return Err(EIO);
+                    }
+                    let slot = self.entries[..MAX_DIRENTS]
+                        .iter()
+                        .position(Option::is_none)
+                        .ok_or(ENOSPC)?;
+                    self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
+                    self.entries[slot] = Some(DirectoryEntry {
+                        parent: current,
+                        node: target,
+                        name: Name::new(name)?,
+                        serial: self.last_entry,
+                    });
+                    if kind == S_IFDIR {
+                        links[index] += 1;
+                    } else {
+                        links[usize::from(target.index)] += 1;
+                    }
+                    Ok(())
+                })?;
+                if position < 2 {
+                    return Err(EIO);
+                }
+            }
+        }
+        for (i, x) in self.inodes[..MAX_INODES].iter().enumerate() {
+            if x.backing.is_some() && links[i] != x.metadata.nlink {
+                return Err(EIO);
+            }
+        }
+        // An allocated unreachable inode would make our cached free space
+        // and any later allocation decisions inconsistent with the bitmap.
+        for ino in FIRST_INO..=vol.inodes() {
+            if vol.inode_allocated(ino) != self.by_number(ino).is_some() {
+                return Err(EIO);
+            }
+        }
+        Ok(())
+    }
+
+    fn import_inode(
+        &mut self,
+        vol: &Volume,
+        dev: &mut dyn Device,
+        ino: u32,
+        node: Node,
+        parent: Node,
+    ) -> Result<()> {
+        let meta = vol.stat(dev, ino)?;
+        let sectors = vol.allocated_sectors(dev, ino)?;
+        let time = |sec: u32| Timespec {
+            sec: i64::from(sec),
+            nsec: 0,
+        };
+        let metadata = Stat {
+            ino: u64::from(ino),
+            mode: u32::from(meta.mode),
+            nlink: u32::from(meta.links),
+            size: meta.size,
+            uid: meta.uid,
+            gid: meta.gid,
+            atime: time(meta.atime),
+            mtime: time(meta.mtime),
+            ctime: time(meta.ctime),
+            ..Stat::default()
+        };
+        let i = usize::from(node.index);
+        let kind = metadata.mode & S_IFMT;
+        let data = if kind == S_IFDIR {
+            Extent::EMPTY
+        } else {
+            let len = usize::try_from(meta.size).map_err(|_| ENOSPC)?;
+            let start = self.find_gap(len, None)?;
+            let out = &mut self.ram[start..start + len];
+            if vol.read(dev, ino, 0, out)? != len {
+                return Err(EIO);
+            }
+            if kind == S_IFLNK {
+                validate_path(out)?
+            }
+            Extent {
+                start,
+                len,
+                capacity: len,
+            }
+        };
+        self.inodes[i] = Inode {
+            generation: node.generation.get(),
+            parent,
+            metadata,
+            refs: 0,
+            data,
+            backing: Some(Backing {
+                on_disk: true,
+                dirty: false,
+                contents: false,
+                sectors,
+            }),
+        };
+        if kind == S_IFREG {
+            self.pages.resize(i, data.len);
+            vol.initialized_blocks(dev, ino, |first, n| {
+                let start = first as usize * BLOCK_SIZE;
+                let end = (first as usize + n as usize) * BLOCK_SIZE;
+                if start < data.len {
+                    self.pages.write(i, start, end.min(data.len))
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+}

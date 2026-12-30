@@ -283,6 +283,12 @@ impl Kernel<'_> {
             }
         }
         self.fs.assert_drained();
+        #[cfg(feature = "disk")]
+        if let Err(e) = self.disk.shutdown(&mut self.fs) {
+            self.uart.write_args(format_args!(
+                "Keruba disk shutdown errno {e}, offline check required\n"
+            ));
+        }
         self.memory.assert_drained();
         if self.audit {
             let (retired, frame, old, fresh) = self.memory.check_reuse();

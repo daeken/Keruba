@@ -63,6 +63,13 @@ impl Pages {
             words[page / 64] |= 1 << (page % 64);
         }
     }
+    #[cfg(feature = "disk")]
+    pub(super) fn initialized(&self, inode: usize, page: usize) -> bool {
+        self.words(inode)
+            .get(page / 64)
+            .is_some_and(|w| w & (1 << (page % 64)) != 0)
+    }
+
     pub(super) fn blocks(&self, inode: usize) -> u64 {
         self.words(inode)
             .iter()
