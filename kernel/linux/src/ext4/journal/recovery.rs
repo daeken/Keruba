@@ -6,14 +6,13 @@ use crate::ext4::{
     Block, Checksums, EROFS, Format, MAX_BLOCKS, MIN_BLOCKS, SUPER, State, Volume, put32,
 };
 
+mod locations;
 mod orphan;
 
 // Journal block zero never holds a payload. The upper bit is available
 // because the log's offsets are strictly below 32,768 independent of home
 // block count. The table index is the full home block number.
-const ESCAPED: u16 = 1 << 15;
-const REVOKED: u16 = ESCAPED;
-const _: () = assert!(MAX_LOG_BLOCKS <= ESCAPED as u32);
+const _: () = assert!(MAX_LOG_BLOCKS <= locations::ESCAPED as u32);
 type Locations = [u16; MAX_BLOCKS as usize];
 
 struct Reader<'a> {
@@ -79,19 +78,15 @@ impl Reader<'_> {
                 }
                 offset += UUID_SIZE;
             }
-            let mut logical = self.next(&mut payload)?;
+            let logical = self.next(&mut payload)?;
             if crc32c(seed, &payload) != expected {
                 return Err(EIO);
             }
-            if flags & ESCAPE != 0 {
-                if be(&payload, 0) != 0 {
-                    return Err(EIO);
-                }
-                logical |= ESCAPED;
+            let escaped = flags & ESCAPE != 0;
+            if escaped && be(&payload, 0) != 0 {
+                return Err(EIO);
             }
-            if self.pending[home] != REVOKED {
-                self.pending[home] = logical;
-            }
+            locations::stage(&mut self.pending[home], logical, escaped);
             if flags & LAST != 0 {
                 return Ok(());
             }
@@ -113,7 +108,7 @@ impl Reader<'_> {
                 return Err(EOPNOTSUPP);
             }
             let home = self.target(be(item, 4))?;
-            self.pending[home] = REVOKED;
+            locations::revoke(&mut self.pending[home]);
         }
         Ok(())
     }
@@ -146,12 +141,7 @@ impl Reader<'_> {
                         .zip(self.pending.iter_mut())
                         .take(self.blocks as usize)
                     {
-                        match *pending {
-                            0 => continue,
-                            REVOKED => *slot = 0,
-                            location => *slot = location,
-                        }
-                        *pending = 0;
+                        locations::commit(slot, pending);
                     }
                     self.sequence = self.sequence.wrapping_add(1);
                     incomplete = false;
@@ -244,13 +234,11 @@ impl<'a> Overlay<'a> {
         if home >= self.blocks {
             return Err(EIO);
         }
-        let location = self.locations[home as usize];
-        if location == 0 {
+        let Some((logical, escaped)) = locations::decode(self.locations[home as usize]) else {
             return self.device.read(home, dst);
-        }
-        self.device
-            .read(self.log.block(u32::from(location & !ESCAPED))?, dst)?;
-        if location & ESCAPED != 0 {
+        };
+        self.device.read(self.log.block(u32::from(logical))?, dst)?;
+        if escaped {
             set(dst, 0, MAGIC);
         }
         Ok(())
@@ -388,12 +376,90 @@ mod tests {
             };
             assert_eq!(reader.scan(&mut committed), Ok(sequence.wrapping_add(1)));
         }
-        assert_eq!(committed[home as usize], ESCAPED | 2);
+        assert_eq!(committed[home as usize], locations::ESCAPED | 2);
         assert_eq!(committed[low_word as usize], 0);
         let mut actual = [0; BLOCK_SIZE];
         device.read(home, &mut actual).unwrap();
         assert_eq!(actual, payload);
         device.read(low_word, &mut actual).unwrap();
         assert_eq!(actual, [0; BLOCK_SIZE]);
+    }
+
+    #[test]
+    fn replay_commits_revokes_and_later_writes_per_home_block() {
+        let (mut device, sb) = fixture(1024);
+        let log = Journal::load(&mut device, &sb, MAX_BLOCKS).unwrap();
+        let sequence = log.sequence;
+        let seed = log.seed();
+        let rewritten = MAX_BLOCKS - 1;
+        let erased = MAX_BLOCKS - 2;
+        let retained = MAX_BLOCKS - 3;
+        let mut next = 1;
+        let mut append = |generation: u32, kind, home| {
+            let id = sequence.wrapping_add(generation);
+            let mut record = [0; BLOCK_SIZE];
+            set(&mut record, 0, MAGIC);
+            set(&mut record, 4, kind);
+            set(&mut record, 8, id);
+            let at = next;
+            next += 1;
+            let limit = BLOCK_SIZE - 4;
+            let checksum_at = match kind {
+                DESCRIPTOR => {
+                    let payload = [0x52; BLOCK_SIZE];
+                    set(&mut record, HEADER, home);
+                    set(&mut record, HEADER + 4, LAST);
+                    set(
+                        &mut record,
+                        HEADER + 12,
+                        crc32c(crc32c(seed, &id.to_be_bytes()), &payload),
+                    );
+                    device.write(log.block(next).unwrap(), &payload).unwrap();
+                    next += 1;
+                    limit
+                }
+                REVOKE => {
+                    set(&mut record, HEADER, 24);
+                    set(&mut record, 20, home);
+                    limit
+                }
+                COMMIT => 16,
+                _ => unreachable!(),
+            };
+            let sum = checksum(seed, &record, checksum_at);
+            set(&mut record, checksum_at, sum);
+            device.write(log.block(at).unwrap(), &record).unwrap();
+            (at + 1) as u16
+        };
+        append(0, DESCRIPTOR, rewritten);
+        append(0, DESCRIPTOR, erased);
+        let earlier = append(0, DESCRIPTOR, retained);
+        append(0, COMMIT, 0);
+
+        append(1, DESCRIPTOR, erased);
+        append(1, REVOKE, erased);
+        append(1, DESCRIPTOR, erased);
+        append(1, REVOKE, rewritten);
+        append(1, COMMIT, 0);
+
+        let later = append(2, DESCRIPTOR, rewritten);
+        append(2, COMMIT, 0);
+        append(3, DESCRIPTOR, rewritten); // No commit for the suffix.
+
+        let mut committed = [0; MAX_BLOCKS as usize];
+        let mut reader = Reader {
+            device: &mut device,
+            journal: &log,
+            blocks: MAX_BLOCKS,
+            cursor: 1,
+            left: log.len - 1,
+            sequence,
+            seed,
+            pending: &mut [0; MAX_BLOCKS as usize],
+        };
+        assert_eq!(reader.scan(&mut committed), Ok(sequence.wrapping_add(4)));
+        assert_eq!(committed[rewritten as usize], later);
+        assert_eq!(committed[erased as usize], 0);
+        assert_eq!(committed[retained as usize], earlier);
     }
 }

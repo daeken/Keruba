@@ -32,7 +32,7 @@ put that directory on `PATH` or set `VERUS` to its `verus` executable:
 VERUS=/absolute/path/to/verus python3 verification/verify.py
 ```
 
-For kernel development, add `--linked` to run only the eighteen suites for
+For kernel development, add `--linked` to run only the nineteen suites for
 code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
@@ -61,6 +61,7 @@ the same Rust bodies as the corresponding images.
 | [User copies](../verification/space/README.md#user-copies) | Exact acceptance and rejection by the permission loop, conditional on stable active-root and page observations from the memory service |
 | [VirtIO cursor](../verification/virtqueue/README.md) | Outstanding ring capacity, distinct heads, 16-bit index wrap, FIFO completion identity and counter exhaustion |
 | [VirtIO block ranges](../verification/block-range/README.md) | Sector capacity, whole transfer admission, exact chunk progress and preservation of the exclusive sector end |
+| [JBD2 replay](../verification/journal-replay/README.md) | Which descriptor or revoke affects a home block at commit, pending reset and offset decoding |
 | [JBD2 journal layout](../verification/journal-plan/README.md) | Exact transaction fit, payload locations, descriptor tag offsets and final markers |
 | [ext4 extent lengths](../verification/ext4-length/README.md) | Initialized and unwritten length limits, decoding of every raw field and round trips |
 | [ext4 range windows](../verification/ext4-window/README.md) | Source and destination slices for each edit, matching file offsets and earlier EOF prefix |

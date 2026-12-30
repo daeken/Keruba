@@ -467,6 +467,16 @@
       ]
     },
     {
+      "id": "M4-JOURNAL-REPLAY",
+      "scope": "kernel/linux/src/ext4/journal/recovery/locations.rs, pending and committed locations for a single home block",
+      "status": "verified",
+      "claim": "For a valid committed slot and nonzero 15-bit journal offsets, staging a descriptor preserves its offset and escape flag unless this transaction revoked the home block. A revoke dominates earlier and subsequent descriptors until commit. Commit leaves an absent update alone, clears a revoked mapping or installs the latest descriptor, and resets pending state. A later transaction can replace a revoked mapping. The parser, home address choice, log validity, initial state, materialization and device ordering remain outside the claim.",
+      "check": "python3 -B verification/journal-replay/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-JOURNAL-PLAN",
       "scope": "kernel/linux/src/ext4/journal/plan.rs, one synchronous transaction in a 4 KiB JBD2 log",
       "status": "verified",

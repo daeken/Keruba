@@ -150,12 +150,20 @@ and [open work](#boundaries-and-next-work).
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **22 verified claims,
+The [inventory](../verification/inventory.json) has **23 verified claims,
 two conditional claims and 18 specified without proof**. Of 32 open
 obligations, nine concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [journal replay proof](../verification/journal-replay/README.md)
+  passed 15 checks and rejected seven altered implementations. It
+  covers the update selected at commit for one home block. A native
+  scan test also checks three committed transactions followed by an
+  incomplete one.
+- The full verifier passed at `c113726` with 17 linked suites and
+  the standalone authority and memory planner checks. All 28 authority
+  tests and 24 planner tests passed.
 - At `5d80509`, the pinned verifier passed all 18 linked suites with
   472 verified items and rejected 134 deliberately altered implementations.
   The eight storage suites account for 89 verified items and 65 rejected
