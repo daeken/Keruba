@@ -181,3 +181,22 @@ impl fmt::Write for Uart {
         Ok(())
     }
 }
+
+#[cfg(feature = "entry-probe")]
+impl Uart {
+    /// Preserve binary data, including NULs and bytes outside UTF-8.
+    pub fn transmit(&self, byte: u8) {
+        self.write_byte(byte);
+    }
+
+    /// Only the single-owner serial driver consumes RX. Reading DR dequeues a
+    /// byte, so never read it speculatively while RXFE is set.
+    pub fn receive(&mut self) -> Option<u8> {
+        if self.read_reg(FR) & (1 << 4) != 0 {
+            return None;
+        }
+        // SAFETY: the same fixed device mapping as FR. RX is enabled by
+        // claim(), and no IRQ or other component can consume the byte.
+        Some(unsafe { core::ptr::read_volatile((self.base + DR) as *const u32) } as u8)
+    }
+}

@@ -1,0 +1,68 @@
+# Opt-in AArch64 guest probes
+
+`scripts/linux_smoke.py` compiles these freestanding probes and boots them as
+`/init`. Add `--pty-exec` for the PTY, executable-fd, group and file I/O
+probes. With all probes enabled the runner executes 24 fresh boots.
+
+```sh
+python3 -B scripts/linux_smoke.py --pty-exec --kernel /absolute/path/to/Image \
+  --out /absolute/path/outside/the/repository
+```
+
+The output directory contains the snapshotted kernel, ELF files, archives,
+QEMU commands, raw serial and stderr bytes, hashes, and case results. The
+probes are checks of the supplied image, not an automatic proof or a substitute
+for the separate Linux/BusyBox paired collector. Use `--network` with the
+network image to repeat the probes on the VirtIO platform with no port
+forwarding.
+
+`file-io` checks regular-file, directory, pipe, terminal, path-only and
+closed descriptors for the sync calls. It checks `sendfile` with separate
+and shared positions, binary data, a pipe destination, EOF, a bad user
+pointer, a nonseekable input and append mode. The C probes use
+[`raw-call.h`](raw-call.h) and the same freestanding startup code.
+
+`pty-guest` opens `/dev/ptmx`, gets the number using `TIOCGPTN`, checks the
+locked slave and then opens the actual `/dev/pts/N` after unlocking. It covers
+canonical input and echo, CR translation, raw bytes, synchronized FIONREAD,
+shared master descriptions across dup/fork, foreground Ctrl-C to a slave in
+its own controlling session, and final-close hangup, EOF and EIO. After a
+child-ready handshake the parent waits 100 ms before Ctrl-C; this reduces but
+does not prove the absence of a scheduling race. The FIONREAD checks first
+wait for slave readability because line-discipline processing can be
+asynchronous. A 5000-byte canonical line must deliver 4095 data bytes
+and the newline, followed by a separate intact record.
+
+`execat-groups` verifies supplementary groups across fork and exec, failed
+`setgroups` without state change, `execveat(AT_EMPTY_PATH)` through a retained
+fd after unlink, and both close-on-exec and non-close-on-exec cases. Its
+`execat-helper` is installed in the test archive and is not run as its own
+case. Failures emit stage numbers before exiting nonzero.
+
+The other probes cover clock and interval timer behavior, anonymous mappings,
+permission changes and reuse, actual access faults at the code and stack
+boundaries, terminal ioctls and serial input, and failed exec/fork/vfork with
+close-on-exec. They are ordinary bounded tests and do not assert Linux parity
+outside their observations.
+
+`preempt` forks two children with distinct general-register, TPIDR_EL0,
+FPCR/FPSR, and SIMD sentinels. Each enters a syscall-free increment loop. The
+parent sleeps for 300 ms, signals both, and joins them. The signal handler
+changes the saved return PC to leave the loop and deliberately clobbers GPR,
+SIMD and floating-point status/control registers; each child checks its own
+restored state, TLS value and nonzero loop counter before exiting. Without
+EL0 timer preemption the parent cannot complete and the host timeout fails the
+case. This is a bounded observation of this schedule and signal return, not a
+proof of scheduler fairness or all register states.
+
+The `memory-reuse` case boots the frozen fixture with `keruba.audit=memory`.
+Before the fixture, the linked image uses its real allocator and translation
+backend to hold frame A withdrawn while mapping distinct B, then scrubs and
+reissues A, checking stale authority is denied and the entire reused page is
+zero. After the actual fixture exits, it drains the fixture's one code page,
+128 stack pages and signal trampoline, checks all pool records are free, then
+reissues the last frame under a newer lease and reads all 4096 bytes as zero.
+The host checks the ordered audit lines, distinct A/B and fresh lease. These
+are runtime checks on the pinned QEMU profile with the provider and hardware
+operations in the trusted boundary; they are not a proof of refinement or of
+SMP behavior.

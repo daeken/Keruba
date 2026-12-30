@@ -1,0 +1,21 @@
+[package]
+name = "keruba-linux"
+description = "Single-CPU AArch64 initramfs and static Linux userspace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+image = ["dep:arch-aarch64"]
+trace = ["image"]
+
+[target.'cfg(all(target_arch = "aarch64", target_os = "none"))'.dependencies]
+arch-aarch64 = { path = "../../crates/arch-aarch64", features = ["entry-probe"], optional = true }
+
+[[bin]]
+name = "keruba-linux"
+path = "src/main.rs"
+required-features = ["image"]
+test = true
+bench = false

@@ -1,0 +1,379 @@
+//! Software tests of the same service used by the image. Fault injection
+//! checks what remains owned even when the backend breaks its contract.
+use super::*;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+const VA: usize = 0x1800_0000;
+
+fn bank() -> Memory {
+    Memory::new(Mmu::default(), Box::leak(Box::new(Ledger::EMPTY)))
+}
+
+fn mapped(pages: usize) -> (Memory, Space) {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+    m.map(&mut s, VA, VA + pages * PAGE, Perm::Write, b"old bytes")
+        .unwrap();
+    (m, s)
+}
+
+#[test]
+fn disjoint_frame_replacement_and_exclusive_scrub() {
+    let mut m = bank();
+    assert_eq!(m.exercise(), (0, 1, 0));
+    let mut s = m.space().unwrap();
+    m.map(&mut s, VA, VA + PAGE, Perm::Execute, b"executable")
+        .unwrap();
+    m.activate(&s);
+    m.destroy(s);
+    let (n, _, old, new) = m.check_reuse();
+    assert_eq!(n, 1);
+    assert!(new > old);
+}
+
+#[test]
+fn control_and_frame_grants_are_independently_required() {
+    let (mut m, mut s) = mapped(2);
+    let left = m.lookup(&s, VA).unwrap();
+    let right = m.lookup(&s, VA + PAGE).unwrap();
+    assert!(m.allowed(s.key, left, true) && m.allowed(s.key, right, true));
+    let other = m.space().unwrap();
+    assert!(!m.allowed(other.key, left, false));
+    m.activate(&other);
+    assert_eq!(m.check(&s, VA, 1, false), Err(BAD_ADDRESS));
+    m.activate(&s);
+    let r = s.region(VA).unwrap();
+    let pending = m.detach(&mut s, r, left);
+    assert!(!m.allowed(s.key, left, false));
+    assert!(m.allowed(s.key, right, true));
+    assert!(!retirement::free(m.ledger.records()[left.frame]));
+    assert_eq!(m.available(), FRAMES - 2);
+    m.recycle(pending);
+    assert_eq!(m.available(), FRAMES - 1);
+    m.revoke_space(&s);
+    // The frame dependency still exists for cleanup, yet a new user may
+    // neither use it nor mint an authority for the slot during this cut.
+    assert!(!m.allowed(s.key, right, false));
+    assert_eq!(
+        retirement::current(m.ledger.records()[right.frame]),
+        Some(right)
+    );
+    let spare = m.space().unwrap();
+    assert_ne!(spare.key.slot, s.key.slot);
+    let old_key = s.key;
+    m.drain(s);
+    let mut new = m.space().unwrap();
+    assert_eq!(new.key.slot, old_key.slot);
+    assert_ne!(new.key, old_key);
+    m.map(&mut new, VA + PAGE, VA + 2 * PAGE, Perm::Write, &[])
+        .unwrap();
+    let fresh = m.lookup(&new, VA + PAGE).unwrap();
+    assert_eq!(fresh.frame, right.frame);
+    assert_ne!(fresh.lease, right.lease);
+    assert!(!m.allowed(new.key, right, false));
+    assert!(!m.allowed(old_key, fresh, false));
+    for s in [other, spare, new] {
+        m.destroy(s)
+    }
+    m.assert_drained();
+}
+
+#[test]
+fn partial_range_error_has_no_copy_and_no_permission_change() {
+    let (mut m, mut s) = mapped(2);
+    m.protect(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::Read)
+        .unwrap();
+    m.write(&s, VA + PAGE - 1, b"Z").unwrap();
+    assert_eq!(m.write(&s, VA + PAGE - 1, b"xx"), Err(BAD_ADDRESS));
+    let mut data = [9u8; 2];
+    m.read(&s, VA + PAGE - 1, &mut data).unwrap();
+    assert_eq!(&data, b"Z\0");
+    assert_eq!(m.read(&s, VA + 2 * PAGE - 1, &mut data), Err(BAD_ADDRESS));
+    assert_eq!(&data, b"Z\0");
+    assert_eq!(
+        m.protect(&mut s, VA, VA + 3 * PAGE, Perm::None),
+        Err(NO_MEMORY)
+    );
+    assert!(m.check(&s, VA, 1, true).is_ok());
+    assert_eq!(m.check(&s, usize::MAX, 2, false), Err(BAD_ADDRESS));
+    assert!(m.check(&s, usize::MAX, 0, true).is_ok());
+    assert_eq!(m.check(&s, 0x0900_0000, 8, false), Err(BAD_ADDRESS));
+    m.destroy(s);
+}
+
+#[test]
+fn failed_maps_do_not_consume_a_frame_or_publish_a_prefix() {
+    let (mut m, mut s) = mapped(1);
+    let serial = m.serial;
+    assert_eq!(
+        m.map(&mut s, VA - PAGE, VA + PAGE, Perm::Write, &[]),
+        Err(17)
+    );
+    assert_eq!(
+        m.map(
+            &mut s,
+            VA + PAGE,
+            VA + (FRAMES + 1) * PAGE,
+            Perm::Write,
+            &[]
+        ),
+        Err(NO_MEMORY)
+    );
+    assert_eq!(
+        m.map(&mut s, 0x0a00_0000, 0x0a00_1000, Perm::Write, &[]),
+        Err(22)
+    );
+    assert_eq!(m.map(&mut s, 0, 0x10000, Perm::Write, &[]), Err(22));
+    assert_eq!(m.serial, serial);
+    assert_eq!(m.available(), FRAMES - 1);
+    assert!(!m.mapped(&s, VA - PAGE));
+    m.destroy(s);
+}
+
+#[test]
+fn exact_receipt_must_match_before_any_reuse() {
+    let (mut m, mut s) = mapped(1);
+    let old = m.lookup(&s, VA).unwrap();
+    m.protect(&mut s, VA, VA + PAGE, Perm::Read).unwrap();
+    let current = m.lookup(&s, VA).unwrap();
+    assert!(current.revision > old.revision);
+    assert_eq!(current.lease, old.lease);
+    m.mmu.forged = Some(old);
+    let failed = catch_unwind(AssertUnwindSafe(|| m.unmap(&mut s, VA, VA + PAGE)));
+    assert!(failed.is_err());
+    assert!(!m.allowed(s.key, old, false));
+    assert!(!m.allowed(s.key, current, false));
+    assert!(!retirement::free(m.ledger.records()[current.frame]));
+    assert_eq!(m.available(), FRAMES - 1);
+}
+
+#[test]
+fn failed_scrub_cannot_publish_reuse() {
+    let (mut m, mut s) = mapped(1);
+    let e = m.lookup(&s, VA).unwrap();
+    m.mmu.dirty = Some(e.frame);
+    let failed = catch_unwind(AssertUnwindSafe(|| m.unmap(&mut s, VA, VA + PAGE)));
+    assert!(failed.is_err());
+    assert!(!m.allowed(s.key, e, false));
+    assert!(!retirement::free(m.ledger.records()[e.frame]));
+    assert_eq!(m.available(), FRAMES - 1);
+}
+
+#[test]
+fn fork_preserves_hidden_data_without_usable_aliases() {
+    let (mut m, mut s) = mapped(1);
+    m.protect(&mut s, VA, VA + PAGE, Perm::None).unwrap();
+    let mut child = m.duplicate(&s).unwrap();
+    assert_ne!(
+        m.lookup(&s, VA).unwrap().frame,
+        m.lookup(&child, VA).unwrap().frame
+    );
+    let mut data = [0; 9];
+    m.activate(&child);
+    assert_eq!(m.read(&child, VA, &mut data), Err(BAD_ADDRESS));
+    m.protect(&mut child, VA, VA + PAGE, Perm::Write).unwrap();
+    m.read(&child, VA, &mut data).unwrap();
+    assert_eq!(&data, b"old bytes");
+    m.write(&child, VA, b"new bytes").unwrap();
+    m.activate(&s);
+    m.protect(&mut s, VA, VA + PAGE, Perm::Read).unwrap();
+    m.read(&s, VA, &mut data).unwrap();
+    assert_eq!(&data, b"old bytes");
+    m.destroy(child);
+    m.destroy(s);
+    m.assert_drained();
+}
+
+#[test]
+fn multi_region_exhaustion_and_recovery() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    for i in 0..REGIONS {
+        let va = VA + i * REGION;
+        m.map(&mut s, va, va + PAGE, Perm::Write, &[]).unwrap()
+    }
+    let next = VA + REGIONS * REGION;
+    assert_eq!(
+        m.map(&mut s, next, next + PAGE, Perm::Read, &[]),
+        Err(NO_MEMORY)
+    );
+    m.unmap(&mut s, VA, VA + PAGE).unwrap();
+    m.map(&mut s, next, next + PAGE, Perm::Read, &[]).unwrap();
+    m.destroy(s);
+    m.assert_drained()
+}
+
+#[test]
+fn space_reserves_both_identities_without_leaving_a_slot_on_exhaustion() {
+    let mut m = bank();
+    m.serial = u64::MAX - 1;
+    assert!(matches!(m.space(), Err(NO_MEMORY)));
+    assert_eq!(m.serial, u64::MAX - 1);
+    m.assert_drained();
+
+    m.serial = u64::MAX - 2;
+    let s = m.space().unwrap();
+    assert_eq!(s.key.generation, u64::MAX - 1);
+    let ctx = m.bind(s, Registers::default());
+    assert_eq!(ctx.principal, u64::MAX);
+    assert_eq!(ctx.binding, ctx.space.key);
+    assert_eq!(m.serial, u64::MAX);
+    assert!(matches!(m.space(), Err(NO_MEMORY)));
+    m.destroy(ctx.space);
+    m.assert_drained();
+}
+
+#[test]
+fn map_exhaustion_does_not_attach_a_region_or_publish_a_prefix() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    m.serial = u64::MAX - 3;
+    let start = VA + REGION - PAGE;
+    let end = start + 2 * PAGE;
+    assert_eq!(
+        m.map(&mut s, start, end, Perm::Write, b"would be visible"),
+        Err(NO_MEMORY)
+    );
+    assert_eq!(m.serial, u64::MAX - 3);
+    assert_eq!(m.available(), FRAMES);
+    assert_eq!(s.resident, 0);
+    assert!(s.regions.iter().all(|region| region.base == EMPTY));
+    assert!(!m.mapped(&s, start));
+    assert!(!m.mapped(&s, start + PAGE));
+
+    m.serial = u64::MAX - 4;
+    m.map(&mut s, start, end, Perm::Write, b"complete").unwrap();
+    assert_eq!(m.serial, u64::MAX);
+    assert_eq!(s.resident, 2);
+    let first = m.lookup(&s, start).unwrap();
+    let last = m.lookup(&s, start + PAGE).unwrap();
+    assert_eq!((first.lease, first.revision), (u64::MAX - 3, u64::MAX - 2));
+    assert_eq!((last.lease, last.revision), (u64::MAX - 1, u64::MAX));
+    m.destroy(s);
+    m.assert_drained();
+}
+
+#[test]
+fn protect_reserves_only_changed_revisions_before_any_withdrawal() {
+    let (mut m, mut s) = mapped(3);
+    m.protect(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::Read)
+        .unwrap();
+    let before: [Effect; 3] = std::array::from_fn(|i| m.lookup(&s, VA + i * PAGE).unwrap());
+    m.serial = u64::MAX - 1;
+    assert_eq!(
+        m.protect(&mut s, VA, VA + 3 * PAGE, Perm::Read),
+        Err(NO_MEMORY)
+    );
+    assert_eq!(m.serial, u64::MAX - 1);
+    assert_eq!(
+        before,
+        std::array::from_fn(|i| m.lookup(&s, VA + i * PAGE).unwrap())
+    );
+    assert!(m.allowed(s.key, before[0], true));
+    assert!(m.allowed(s.key, before[2], true));
+
+    m.serial = u64::MAX - 2;
+    m.protect(&mut s, VA, VA + 3 * PAGE, Perm::Read).unwrap();
+    assert_eq!(m.lookup(&s, VA + PAGE), Some(before[1]));
+    assert_eq!(m.lookup(&s, VA).unwrap().revision, u64::MAX - 1);
+    assert_eq!(m.lookup(&s, VA + 2 * PAGE).unwrap().revision, u64::MAX);
+    assert_eq!(m.serial, u64::MAX);
+    assert_eq!(m.protect(&mut s, VA, VA + 3 * PAGE, Perm::Read), Ok(()));
+    m.destroy(s);
+    m.assert_drained();
+}
+
+#[test]
+fn duplicate_exhaustion_leaves_the_active_root_and_all_ledgers_intact() {
+    let (mut m, s) = mapped(2);
+    let other = m.space().unwrap();
+    m.activate(&other);
+    let slots = m.live;
+    let frames = m.available();
+    let effect = m.lookup(&s, VA).unwrap();
+    m.serial = u64::MAX - 5;
+    assert!(matches!(m.duplicate(&s), Err(NO_MEMORY)));
+    assert!(m.mmu.active(other.key.slot));
+    assert_eq!(m.serial, u64::MAX - 5);
+    assert_eq!(m.live, slots);
+    assert_eq!(m.available(), frames);
+    assert_eq!(m.lookup(&s, VA), Some(effect));
+
+    m.serial = u64::MAX - 6;
+    let child = m.duplicate(&s).unwrap();
+    assert_eq!(child.resident, s.resident);
+    assert_eq!(m.serial, u64::MAX);
+    let child = m.bind(child, Registers::default());
+    assert_eq!(child.principal, u64::MAX - 4);
+    m.destroy(child.space);
+    m.destroy(s);
+    m.destroy(other);
+    m.assert_drained();
+}
+
+#[test]
+fn replacement_at_identity_exhaustion_keeps_the_original_principal() {
+    let (mut m, s) = mapped(1);
+    let mut ctx = m.bind(s, Registers::default());
+    let principal = ctx.principal;
+    let old_key = ctx.binding;
+    let new = m.space().unwrap();
+    let new_key = new.key;
+    m.serial = u64::MAX;
+    let mut regs = Registers::default();
+    regs.pc = VA;
+    m.replace(&mut ctx, new, regs);
+    assert_eq!(ctx.principal, principal);
+    assert_eq!(ctx.binding, new_key);
+    assert_eq!(ctx.regs.pc, VA);
+    assert_eq!(m.serial, u64::MAX);
+    assert!(authority::vacant(m.live[old_key.slot]));
+    assert!(authority::live(m.live[new_key.slot], new_key));
+    m.destroy(ctx.space);
+    m.assert_drained();
+}
+
+#[test]
+fn zero_length_uses_no_active_root_and_top_byte_is_the_last_accessible_one() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    assert_eq!(m.read(&s, usize::MAX, &mut []), Ok(()));
+    assert_eq!(m.write(&s, usize::MAX, &[]), Ok(()));
+    assert_eq!(m.check(&s, 0, 1, false), Err(BAD_ADDRESS));
+
+    m.map(&mut s, LIMIT - PAGE, LIMIT, Perm::Write, &[])
+        .unwrap();
+    m.activate(&s);
+    assert_eq!(m.write(&s, LIMIT - 1, b"A"), Ok(()));
+    assert_eq!(m.write(&s, LIMIT - 1, b"BC"), Err(BAD_ADDRESS));
+    assert_eq!(m.check(&s, LIMIT, 1, false), Err(BAD_ADDRESS));
+    assert_eq!(m.check(&s, usize::MAX - 1, 2, false), Err(BAD_ADDRESS));
+    let mut byte = [0];
+    m.read(&s, LIMIT - 1, &mut byte).unwrap();
+    assert_eq!(byte, [b'A']);
+    m.destroy(s);
+}
+
+#[test]
+fn unaligned_range_checks_every_page_and_excludes_the_end_page() {
+    let (mut m, mut s) = mapped(3);
+    m.protect(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::None)
+        .unwrap();
+    let start = VA + PAGE - 1;
+    assert_eq!(m.write(&s, start, b"A"), Ok(()));
+    assert_eq!(m.check(&s, start, 2, false), Err(BAD_ADDRESS));
+    assert_eq!(m.check(&s, start, PAGE + 2, false), Err(BAD_ADDRESS));
+    assert_eq!(m.write(&s, start, &[b'X'; PAGE + 2]), Err(BAD_ADDRESS));
+    let mut byte = [0];
+    m.read(&s, start, &mut byte).unwrap();
+    assert_eq!(byte, [b'A']);
+    m.read(&s, VA + 2 * PAGE, &mut byte).unwrap();
+    assert_eq!(byte, [0]);
+
+    m.protect(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::Read)
+        .unwrap();
+    assert_eq!(m.check(&s, start, PAGE + 2, false), Ok(()));
+    assert_eq!(m.check(&s, start, PAGE + 2, true), Err(BAD_ADDRESS));
+    m.destroy(s);
+}

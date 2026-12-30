@@ -40,12 +40,14 @@ members = [
     # fixture, so a default workspace build compiles nothing from this package
     # and every other image is unaffected.
     "kernel/m3-fixture-probe",
+    # Raw arm64 Image with an external Linux-format initramfs.
+    "kernel/linux",
 ]
 # `crates/frame-pool` is its own workspace root: it is host-tested against the
 # host triple and a `no_std` library for the bare-metal target, and it is a path
 # dependency of the frame probe above. Cargo requires such a nested workspace
 # root to be excluded from the enclosing one.
-exclude = ["crates/frame-pool"]
+exclude = ["crates/frame-pool", "kernel/linux-net"]
 
 [workspace.package]
 version = "0.1.0"

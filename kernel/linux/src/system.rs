@@ -1,0 +1,611 @@
+//! Time, credentials and global system queries for the Linux personality.
+
+use crate::{Kernel, RETRY, State, exec, memory};
+use keruba_linux::{fd, layout, signal::SignalInfo, vfs::Timespec};
+
+const EPERM: i32 = 1;
+const ESRCH: i32 = 3;
+const EINVAL: i32 = 22;
+const ENOSYS: i32 = 38;
+const EOPNOTSUPP: i32 = 95;
+
+const NS_PER_SEC: u64 = 1_000_000_000;
+const NS_PER_USEC: u64 = 1_000;
+const CLOCK_REALTIME: i32 = 0;
+const CLOCK_MONOTONIC: i32 = 1;
+const CLOCK_MONOTONIC_RAW: i32 = 4;
+const CLOCK_BOOTTIME: i32 = 7;
+const TIMER_ABSTIME: u32 = 1;
+const ITIMER_REAL: i32 = 0;
+const SIGALRM: u8 = 14;
+
+const REBOOT_MAGIC: u32 = 0xfee1_dead;
+const REBOOT_POWER_OFF: u32 = 0x4321_fedc;
+
+impl Kernel<'_> {
+    pub(crate) fn system_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
+        match num {
+            101 => self.nanosleep(CLOCK_MONOTONIC, 0, a[0]),
+            102 => self.getitimer(a[0] as i32, a[1]),
+            103 => self.setitimer(a[0] as i32, a[1], a[2]),
+            113 => self.clock_gettime(a[0] as i32, a[1]),
+            114 => self.clock_getres(a[0] as i32, a[1]),
+            115 => self.nanosleep(a[0] as i32, a[1] as u32, a[2]),
+            142 => self.reboot(a[0] as u32, a[1] as u32, a[2] as u32),
+            143 | 145 => keep_ids(&a[..2], true),
+            144 | 146 => keep_ids(&a[..1], false),
+            147 | 149 => keep_ids(&a[..3], true),
+            148 | 150 => self.getresid(a[0], a[1], a[2]),
+            // setfsuid and setfsgid always return the prior ID, including
+            // when the requested change cannot be applied.
+            151 | 152 => Ok(0),
+            158 => self.getgroups(a[0] as i32, a[1]),
+            159 => self.setgroups(a[0] as i32, a[1]),
+            160 => self.uname(a[0]),
+            163 => self.prlimit(0, a[0] as u32, 0, a[1]),
+            164 => self.prlimit(0, a[0] as u32, a[1], 0),
+            167 => prctl(a[0] as i32, a[1]),
+            169 => self.gettimeofday(a[0], a[1]),
+            174..=177 => Ok(0),
+            179 => self.sysinfo(a[0]),
+            261 => self.prlimit(a[0] as i32, a[1] as u32, a[2], a[3]),
+            _ => Err(ENOSYS),
+        }
+    }
+
+    pub(crate) fn now(&self) -> Timespec {
+        split_time(memory::nanos().saturating_add(self.realtime_offset))
+    }
+
+    fn clock_gettime(&mut self, clock: i32, out: usize) -> Result<usize, i32> {
+        let offset = self.clock_offset(clock)?;
+        let time = memory::nanos().saturating_add(offset);
+        self.copyout(out, &time_bytes(time, 1))?;
+        Ok(0)
+    }
+
+    fn clock_offset(&self, clock: i32) -> Result<u64, i32> {
+        match clock {
+            CLOCK_REALTIME => Ok(self.realtime_offset),
+            // No frequency correction and no suspend are available in this
+            // one-PE profile, so all three use the physical counter.
+            CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_BOOTTIME => Ok(0),
+            _ => Err(EINVAL),
+        }
+    }
+
+    fn clock_getres(&mut self, clock: i32, out: usize) -> Result<usize, i32> {
+        self.clock_offset(clock)?;
+        if out != 0 {
+            let nanos = NS_PER_SEC.div_ceil(memory::counter_hz());
+            self.copyout(out, &time_bytes(nanos, 1))?;
+        }
+        Ok(0)
+    }
+
+    fn gettimeofday(&mut self, out: usize, tz: usize) -> Result<usize, i32> {
+        if out != 0 {
+            self.check_write(out, 16)?;
+        }
+        if tz != 0 {
+            self.check_write(tz, 8)?;
+        }
+        if out != 0 {
+            let time = memory::nanos().saturating_add(self.realtime_offset);
+            self.copyout(out, &time_bytes(time, NS_PER_USEC))?;
+        }
+        if tz != 0 {
+            // The RTC and the Linux wall clock are UTC.
+            self.copyout(tz, &[0; 8])?;
+        }
+        Ok(0)
+    }
+
+    fn nanosleep(&mut self, clock: i32, flags: u32, request: usize) -> Result<usize, i32> {
+        if !matches!(clock, CLOCK_REALTIME | CLOCK_MONOTONIC | CLOCK_BOOTTIME)
+            || flags & !TIMER_ABSTIME != 0
+        {
+            return Err(EINVAL);
+        }
+        let now = memory::nanos();
+        let deadline = match self.task().deadline {
+            Some(deadline) => deadline,
+            None => {
+                let duration = self.read_timespec(request)?;
+                let deadline = if flags == TIMER_ABSTIME {
+                    duration.saturating_sub(self.clock_offset(clock)?)
+                } else {
+                    now.saturating_add(duration)
+                };
+                self.task_mut().deadline = Some(deadline);
+                deadline
+            }
+        };
+        if now >= deadline { Ok(0) } else { Err(RETRY) }
+    }
+
+    /// Start one relative timeout and keep it across retries. A null
+    /// timespec denotes an unlimited wait.
+    pub(crate) fn sleep_deadline(&mut self, timespec: usize) -> Result<bool, i32> {
+        if timespec == 0 {
+            return Ok(false);
+        }
+        let now = memory::nanos();
+        let deadline = match self.task().deadline {
+            Some(deadline) => deadline,
+            None => {
+                let deadline = now.saturating_add(self.read_timespec(timespec)?);
+                self.task_mut().deadline = Some(deadline);
+                deadline
+            }
+        };
+        Ok(now >= deadline)
+    }
+
+    /// Write the remaining relative sleep when a signal interrupts it.
+    pub(crate) fn sleep_remainder(&mut self, num: usize, a: [usize; 6]) -> Result<(), i32> {
+        let out = match num {
+            72 | 73 => {
+                let out = if num == 72 { a[4] } else { a[2] };
+                // Linux preserves EINTR if this optional copy fails.
+                let _ = self.timeout_remainder(out);
+                return Ok(());
+            }
+            101 => a[1],
+            115 if a[1] as u32 & TIMER_ABSTIME == 0 => a[3],
+            _ => 0,
+        };
+        self.timeout_remainder(out)
+    }
+
+    /// Return the remaining relative timeout through the original syscall
+    /// pointer. Linux applies this to raw ppoll and pselect6 as well.
+    pub(crate) fn timeout_remainder(&mut self, out: usize) -> Result<(), i32> {
+        if let Some(deadline) = self.task().deadline
+            && out != 0
+        {
+            let remaining = deadline.saturating_sub(memory::nanos());
+            self.copyout(out, &time_bytes(remaining, 1))?;
+        }
+        Ok(())
+    }
+
+    fn read_timespec(&self, addr: usize) -> Result<u64, i32> {
+        let mut bytes = [0; 16];
+        self.copyin(addr, &mut bytes)?;
+        decode_time(&bytes, 1)
+    }
+
+    fn getitimer(&mut self, which: i32, out: usize) -> Result<usize, i32> {
+        timer_kind(which)?;
+        let now = memory::nanos();
+        let alarm = self.task().alarm;
+        let interval = self.task().alarm_interval;
+        self.copyout(out, &timer_bytes(alarm, interval, now))?;
+        Ok(0)
+    }
+
+    fn setitimer(&mut self, which: i32, value: usize, old: usize) -> Result<usize, i32> {
+        timer_kind(which)?;
+        let (duration, interval) = if value == 0 {
+            (0, 0)
+        } else {
+            let mut bytes = [0; 32];
+            self.copyin(value, &mut bytes)?;
+            let interval = decode_time(&bytes[..16], NS_PER_USEC)?;
+            let duration = decode_time(&bytes[16..], NS_PER_USEC)?;
+            (duration, interval)
+        };
+        let now = memory::nanos();
+        let task = self.task_mut();
+        let previous = timer_bytes(task.alarm, task.alarm_interval, now);
+        task.alarm = (duration != 0).then(|| now.saturating_add(duration));
+        task.alarm_interval = if duration == 0 { 0 } else { interval };
+        if old != 0 {
+            self.copyout(old, &previous)?;
+        }
+        Ok(0)
+    }
+
+    pub(crate) fn expire_alarm(&mut self, index: usize, now: u64) {
+        let task = &mut self.tasks[index];
+        if let Some(deadline) = task.alarm
+            && deadline <= now
+        {
+            task.alarm = next_alarm(deadline, task.alarm_interval, now);
+            let _ = task.signals.queue(SignalInfo::new(SIGALRM, 128));
+        }
+    }
+
+    fn getresid(&mut self, real: usize, effective: usize, saved: usize) -> Result<usize, i32> {
+        for ptr in [real, effective, saved] {
+            self.check_write(ptr, 4)?;
+        }
+        for ptr in [real, effective, saved] {
+            self.copyout(ptr, &0u32.to_le_bytes())?;
+        }
+        Ok(0)
+    }
+
+    fn uname(&mut self, out: usize) -> Result<usize, i32> {
+        let bytes = uname_bytes([
+            b"Keruba",
+            b"keruba",
+            env!("CARGO_PKG_VERSION").as_bytes(),
+            b"Keruba Linux personality",
+            b"aarch64",
+            b"",
+        ]);
+        self.copyout(out, &bytes)?;
+        Ok(0)
+    }
+
+    fn prlimit(&mut self, pid: i32, resource: u32, set: usize, out: usize) -> Result<usize, i32> {
+        if pid != 0
+            && !self
+                .tasks
+                .iter()
+                .any(|task| task.state != State::Free && task.pid == pid)
+        {
+            return Err(ESRCH);
+        }
+        let limit = resource_limit(resource)?;
+        if set != 0 {
+            let mut bytes = [0; 16];
+            self.copyin(set, &mut bytes)?;
+            let soft = read_u64(&bytes[..8]);
+            let hard = read_u64(&bytes[8..]);
+            if soft > hard {
+                return Err(EINVAL);
+            }
+            if soft != limit || hard != limit {
+                return Err(EPERM);
+            }
+        }
+        if out != 0 {
+            let mut bytes = [0; 16];
+            bytes[..8].copy_from_slice(&limit.to_le_bytes());
+            bytes[8..].copy_from_slice(&limit.to_le_bytes());
+            self.copyout(out, &bytes)?;
+        }
+        Ok(0)
+    }
+
+    pub(crate) fn sample_load(&mut self, now: u64) {
+        let runnable = self
+            .tasks
+            .iter()
+            .filter(|task| task.state == State::Live && task.pending.is_none())
+            .count() as u64;
+        self.load.update(now, runnable);
+    }
+
+    fn sysinfo(&mut self, out: usize) -> Result<usize, i32> {
+        let total = layout::POOL.len() as u64;
+        let resident = self
+            .tasks
+            .iter()
+            .filter_map(|task| task.context.as_ref())
+            .map(|ctx| ctx.space.resident() as u64)
+            .sum::<u64>()
+            * layout::PAGE as u64;
+        let procs = self
+            .tasks
+            .iter()
+            .filter(|task| task.state != State::Free)
+            .count() as u16;
+        let bytes = sysinfo_bytes(
+            memory::nanos().div_ceil(NS_PER_SEC),
+            self.load.linux(),
+            total,
+            total
+                .checked_sub(resident)
+                .expect("resident frames exceed the pool"),
+            procs,
+        );
+        self.copyout(out, &bytes)?;
+        Ok(0)
+    }
+
+    fn reboot(&mut self, magic1: u32, magic2: u32, command: u32) -> Result<usize, i32> {
+        if magic1 != REBOOT_MAGIC
+            || !matches!(magic2, 672274793 | 85072278 | 369367448 | 537993216)
+            || command != REBOOT_POWER_OFF
+        {
+            return Err(EINVAL);
+        }
+        self.shutdown()
+    }
+}
+
+fn split_time(nanos: u64) -> Timespec {
+    Timespec {
+        sec: (nanos / NS_PER_SEC) as i64,
+        nsec: (nanos % NS_PER_SEC) as u32,
+    }
+}
+
+// unit is 1 for timespec and 1000 for timeval.
+fn time_bytes(nanos: u64, unit: u64) -> [u8; 16] {
+    let mut bytes = [0; 16];
+    let time = split_time(nanos);
+    bytes[..8].copy_from_slice(&time.sec.to_le_bytes());
+    bytes[8..].copy_from_slice(&(u64::from(time.nsec) / unit).to_le_bytes());
+    bytes
+}
+
+fn decode_time(bytes: &[u8], unit: u64) -> Result<u64, i32> {
+    let sec = read_u64(&bytes[..8]) as i64;
+    let subsec = read_u64(&bytes[8..]);
+    if sec < 0 || subsec >= NS_PER_SEC / unit {
+        return Err(EINVAL);
+    }
+    Ok((sec as u64)
+        .saturating_mul(NS_PER_SEC)
+        .saturating_add(subsec * unit))
+}
+
+fn read_u64(bytes: &[u8]) -> u64 {
+    u64::from_le_bytes(bytes.try_into().expect("64-bit ABI field"))
+}
+
+fn timer_kind(which: i32) -> Result<(), i32> {
+    match which {
+        ITIMER_REAL => Ok(()),
+        1 | 2 => Err(EOPNOTSUPP),
+        _ => Err(EINVAL),
+    }
+}
+
+fn timer_bytes(alarm: Option<u64>, interval: u64, now: u64) -> [u8; 32] {
+    let mut bytes = [0; 32];
+    let remaining = alarm.map_or(0, |at| at.saturating_sub(now));
+    let rounded = remaining.div_ceil(NS_PER_USEC).saturating_mul(NS_PER_USEC);
+    bytes[..16].copy_from_slice(&time_bytes(interval, NS_PER_USEC));
+    bytes[16..].copy_from_slice(&time_bytes(rounded, NS_PER_USEC));
+    bytes
+}
+
+fn next_alarm(deadline: u64, interval: u64, now: u64) -> Option<u64> {
+    let skipped = (now - deadline).checked_div(interval)?.checked_add(1)?;
+    deadline.checked_add(interval.checked_mul(skipped)?)
+}
+
+fn keep_ids(ids: &[usize], allow_unchanged: bool) -> Result<usize, i32> {
+    if ids.iter().any(|&id| {
+        let id = id as u32;
+        id != 0 && !(allow_unchanged && id == u32::MAX)
+    }) {
+        return Err(EPERM);
+    }
+    Ok(0)
+}
+
+fn uname_bytes(fields: [&[u8]; 6]) -> [u8; 390] {
+    let mut bytes = [0; 390];
+    for (slot, field) in bytes.as_chunks_mut::<65>().0.iter_mut().zip(fields) {
+        let len = field.len().min(64);
+        slot[..len].copy_from_slice(&field[..len]);
+    }
+    bytes
+}
+
+fn resource_limit(resource: u32) -> Result<u64, i32> {
+    match resource {
+        1 => Ok(layout::MAX_ARCHIVE as u64), // RLIMIT_FSIZE, RAM file arena
+        3 => Ok(exec::STACK_SIZE as u64),    // RLIMIT_STACK
+        4 => Ok(0),                          // RLIMIT_CORE, no core dump backend
+        6 => Ok(crate::TASKS as u64),        // RLIMIT_NPROC
+        7 => Ok(fd::MAX_FDS as u64),         // RLIMIT_NOFILE
+        9 => Ok(layout::POOL.len() as u64),  // RLIMIT_AS, all pages are resident
+        0..16 => Err(EOPNOTSUPP),
+        _ => Err(EINVAL),
+    }
+}
+
+fn prctl(option: i32, arg: usize) -> Result<usize, i32> {
+    match (option, arg) {
+        (3, _) | (4, 0) => Ok(0), // PR_GET_DUMPABLE / PR_SET_DUMPABLE
+        (4, 1) => Err(EOPNOTSUPP),
+        _ => Err(EINVAL),
+    }
+}
+
+// Linux's load ABI is unsigned 16.16. Keep the scheduler average in
+// 11 fractional bits, sampling runnable processes every five seconds.
+const LOAD_STEP: u64 = 5 * NS_PER_SEC;
+const LOAD_ONE: u64 = 1 << 11;
+const DECAY: [u64; 3] = [1884, 2014, 2037];
+
+pub(crate) struct LoadAverage {
+    next: u64,
+    mean: [u64; 3],
+}
+
+impl LoadAverage {
+    pub(crate) fn new(now: u64) -> Self {
+        Self {
+            next: now.saturating_add(LOAD_STEP),
+            mean: [0; 3],
+        }
+    }
+
+    fn update(&mut self, now: u64, runnable: u64) {
+        if now < self.next {
+            return;
+        }
+        let samples = (now - self.next) / LOAD_STEP + 1;
+        self.next = self.next.saturating_add(samples.saturating_mul(LOAD_STEP));
+        let active = runnable * LOAD_ONE;
+        // A jump of over five hours leaves less than one output unit of any
+        // prior sample at the longest averaging period.
+        if samples > 4096 {
+            self.mean = [active; 3];
+            return;
+        }
+        for _ in 0..samples {
+            for (average, decay) in self.mean.iter_mut().zip(DECAY) {
+                let adjusted = *average * decay + active * (LOAD_ONE - decay);
+                let rounding = if active >= *average { LOAD_ONE - 1 } else { 0 };
+                *average = (adjusted + rounding) / LOAD_ONE;
+            }
+        }
+    }
+
+    fn linux(&self) -> [u64; 3] {
+        self.mean.map(|average| average << (16 - 11))
+    }
+}
+
+fn sysinfo_bytes(uptime: u64, load: [u64; 3], total: u64, free: u64, procs: u16) -> [u8; 112] {
+    let mut bytes = [0; 112];
+    for (index, value) in [uptime, load[0], load[1], load[2], total, free]
+        .into_iter()
+        .enumerate()
+    {
+        let at = index * 8;
+        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[80..82].copy_from_slice(&procs.to_le_bytes());
+    bytes[104..108].copy_from_slice(&1u32.to_le_bytes());
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_abi_checks_signed_seconds_and_distinct_subsecond_units() {
+        let nanos = 42 * NS_PER_SEC + 987_654_321;
+        let timespec = time_bytes(nanos, 1);
+        let timeval = time_bytes(nanos, NS_PER_USEC);
+        assert_eq!(&timespec[..8], &42i64.to_le_bytes());
+        assert_eq!(&timespec[8..], &987_654_321i64.to_le_bytes());
+        assert_eq!(&timeval[8..], &987_654i64.to_le_bytes());
+        assert_eq!(decode_time(&timespec, 1), Ok(nanos));
+        assert_eq!(decode_time(&timeval, NS_PER_USEC), Ok(nanos - 321));
+        let mut outside = [0; 16];
+        outside[..8].copy_from_slice(&(-1i64).to_le_bytes());
+        assert_eq!(decode_time(&outside, 1), Err(EINVAL));
+        outside[..8].fill(0);
+        outside[8..].copy_from_slice(&NS_PER_SEC.to_le_bytes());
+        assert_eq!(decode_time(&outside, 1), Err(EINVAL));
+        outside[8..].copy_from_slice(&1_000_000u64.to_le_bytes());
+        assert_eq!(decode_time(&outside, NS_PER_USEC), Err(EINVAL));
+    }
+
+    #[test]
+    fn periodic_alarm_skips_missed_intervals_and_preserves_their_phase() {
+        assert_eq!(next_alarm(100, 0, 100), None);
+        assert_eq!(next_alarm(100, 10, 100), Some(110));
+        assert_eq!(next_alarm(100, 10, 136), Some(140));
+        assert_eq!(next_alarm(100, 10, 140), Some(150));
+        assert_eq!(next_alarm(u64::MAX - 1, 4, u64::MAX), None);
+        let bytes = timer_bytes(Some(4001), 7000, 1000);
+        assert_eq!(decode_time(&bytes[..16], NS_PER_USEC), Ok(7000));
+        assert_eq!(decode_time(&bytes[16..], NS_PER_USEC), Ok(4000));
+        assert_eq!(timer_bytes(None, 0, 1000), [0; 32]);
+    }
+
+    #[test]
+    fn root_identity_accepts_only_current_ids_or_the_unchanged_sentinel() {
+        assert_eq!(keep_ids(&[0, 0, 0], true), Ok(0));
+        assert_eq!(keep_ids(&[0, u32::MAX as usize], true), Ok(0));
+        assert_eq!(keep_ids(&[u32::MAX as usize], false), Err(EPERM));
+        assert_eq!(keep_ids(&[0, 1], true), Err(EPERM));
+        assert_eq!(resource_limit(7), Ok(fd::MAX_FDS as u64));
+        assert_eq!(resource_limit(3), Ok(exec::STACK_SIZE as u64));
+        assert_eq!(resource_limit(15), Err(EOPNOTSUPP));
+        assert_eq!(resource_limit(16), Err(EINVAL));
+    }
+
+    #[test]
+    fn sysinfo_uses_linux_alignment_and_load_scale() {
+        let mut load = LoadAverage::new(200);
+        load.update(200 + LOAD_STEP - 1, 2);
+        assert_eq!(load.linux(), [0; 3]);
+        load.update(200 + LOAD_STEP, 2);
+        let first = load.linux();
+        assert_eq!(first, [10_496, 2_176, 704]);
+        load.update(200 + 2 * LOAD_STEP, 0);
+        let second = load.linux();
+        assert!(first.into_iter().zip(second).all(|(prev, now)| now < prev));
+        let bytes = sysinfo_bytes(7, first, 8192, 4096, 2);
+        assert_eq!(&bytes[0..8], &7u64.to_le_bytes());
+        assert_eq!(&bytes[8..16], &first[0].to_le_bytes());
+        assert_eq!(&bytes[32..40], &8192u64.to_le_bytes());
+        assert_eq!(&bytes[40..48], &4096u64.to_le_bytes());
+        assert_eq!(&bytes[80..82], &2u16.to_le_bytes());
+        assert_eq!(&bytes[84..104], &[0; 20]);
+        assert_eq!(&bytes[104..108], &1u32.to_le_bytes());
+    }
+
+    #[test]
+    fn uname_pads_and_terminates_fields_individually() {
+        let bytes = uname_bytes([b"Keruba", b"host", b"0", &[b'x'; 65], b"aarch64", b""]);
+        assert_eq!(&bytes[0..7], b"Keruba\0");
+        assert_eq!(&bytes[65..70], b"host\0");
+        assert_eq!(&bytes[195..259], &[b'x'; 64]);
+        assert_eq!(bytes[259], 0);
+        assert_eq!(&bytes[260..268], b"aarch64\0");
+        assert_eq!(&bytes[325..], &[0; 65]);
+    }
+}
+
+const MAX_GROUPS: usize = 32;
+
+/// Supplementary group IDs survive both fork and exec. This profile retains
+/// uid/euid/gid/egid zero. The root VFS authority is independent of this list.
+#[derive(Clone, Copy)]
+pub(crate) struct Groups {
+    count: usize,
+    ids: [u32; MAX_GROUPS],
+}
+
+impl Groups {
+    pub(crate) fn ids(&self) -> &[u32] {
+        &self.ids[..self.count]
+    }
+    pub(crate) const EMPTY: Self = Self {
+        count: 0,
+        ids: [0; MAX_GROUPS],
+    };
+}
+
+impl Kernel<'_> {
+    fn getgroups(&mut self, count: i32, ptr: usize) -> Result<usize, i32> {
+        let groups = self.task().groups;
+        if count < 0 || (count != 0 && (count as usize) < groups.count) {
+            return Err(EINVAL);
+        }
+        if count != 0 {
+            let mut buf = [0; MAX_GROUPS * 4];
+            for (idx, id) in groups.ids[..groups.count].iter().enumerate() {
+                buf[4 * idx..4 * idx + 4].copy_from_slice(&id.to_le_bytes());
+            }
+            self.copyout(ptr, &buf[..4 * groups.count])?;
+        }
+        Ok(groups.count)
+    }
+    fn setgroups(&mut self, count: i32, ptr: usize) -> Result<usize, i32> {
+        let count = usize::try_from(count).map_err(|_| EINVAL)?;
+        if count > MAX_GROUPS {
+            return Err(EINVAL);
+        }
+        let mut groups = Groups::EMPTY;
+        let mut buf = [0; MAX_GROUPS * 4];
+        self.copyin(ptr, &mut buf[..4 * count])?;
+        for (idx, bytes) in buf[..4 * count].as_chunks::<4>().0.iter().enumerate() {
+            let gid = u32::from_le_bytes(*bytes);
+            if gid == u32::MAX {
+                return Err(EINVAL);
+            }
+            groups.ids[idx] = gid;
+        }
+        groups.ids[..count].sort_unstable();
+        groups.count = count;
+        self.task_mut().groups = groups;
+        Ok(0)
+    }
+}

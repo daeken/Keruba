@@ -1,0 +1,366 @@
+use super::*;
+
+fn create(fs: &mut Vfs<'_>, base: Node, path: &[u8], mode: u32) -> Node {
+    fs.open(
+        base,
+        path,
+        OpenOptions {
+            read: true,
+            write: true,
+            create: true,
+            mode,
+            umask: 0o022,
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+fn insert(fs: &mut Vfs<'_>, path: &[u8], mode: u32, data: &[u8]) -> Result<()> {
+    fs.insert_newc(NewcEntry {
+        path,
+        data,
+        mode,
+        uid: 12,
+        gid: 34,
+        major: if mode & S_IFMT == S_IFCHR { 5 } else { 0 },
+        minor: if mode & S_IFMT == S_IFCHR { 1 } else { 0 },
+    })
+}
+
+#[test]
+fn archive_entries_keep_bytes_types_and_ownership_without_requiring_parent_order() {
+    let mut ram = [0xcc; 8192];
+    let mut fs = Vfs::new(&mut ram);
+    insert(
+        &mut fs,
+        b"./usr/bin/program",
+        S_IFREG | 0o755,
+        b"\x7fELF\x00",
+    )
+    .unwrap();
+    insert(&mut fs, b"usr", S_IFDIR | 0o711, b"").unwrap();
+    insert(&mut fs, b"init", S_IFLNK | 0o777, b"/usr/bin/program").unwrap();
+    insert(&mut fs, b"dev/console", S_IFCHR | 0o600, b"").unwrap();
+    let program = fs.lookup(ROOT, b"/init", true).unwrap();
+    assert_eq!(fs.regular(program), Ok(b"\x7fELF\x00".as_slice()));
+    let meta = fs.stat(program).unwrap();
+    assert_eq!(
+        (meta.mode, meta.uid, meta.gid, meta.size),
+        (S_IFREG | 0o755, 12, 34, 5)
+    );
+    let usr = fs.lookup(ROOT, b"/usr", true).unwrap();
+    assert_eq!(fs.stat(usr).unwrap().mode, S_IFDIR | 0o711);
+    let console = fs.lookup(ROOT, b"/dev/console", true).unwrap();
+    let meta = fs.stat(console).unwrap();
+    assert_eq!((meta.mode, meta.major, meta.minor), (S_IFCHR | 0o600, 5, 1));
+    assert_eq!(fs.regular(console), Err(ENXIO));
+    assert_eq!(fs.seek(console, 0, 0, 0), Err(ESPIPE));
+}
+
+#[test]
+fn archive_entry_names_cannot_escape_or_traverse_a_symlink() {
+    let mut ram = [0; 512];
+    let mut fs = Vfs::new(&mut ram);
+    insert(&mut fs, b"dir", S_IFDIR | 0o755, b"").unwrap();
+    insert(&mut fs, b"alias", S_IFLNK | 0o777, b"dir").unwrap();
+    assert_eq!(
+        insert(&mut fs, b"alias/sub", S_IFREG | 0o644, b""),
+        Err(ENOTDIR)
+    );
+    assert_eq!(
+        insert(&mut fs, b"prefix/../sub", S_IFREG | 0o644, b""),
+        Err(EINVAL)
+    );
+    assert_eq!(fs.lookup(ROOT, b"/prefix", true), Err(ENOENT));
+    assert_eq!(
+        insert(&mut fs, b"/alias", S_IFREG | 0o644, b""),
+        Err(EINVAL)
+    );
+    assert_eq!(
+        insert(&mut fs, b"file/", S_IFREG | 0o644, b""),
+        Err(ENOTDIR)
+    );
+    assert_eq!(fs.lookup(ROOT, b"/dir/sub", true), Err(ENOENT));
+    assert_eq!(insert(&mut fs, b".", S_IFDIR | 0o700, b""), Ok(()));
+    assert_eq!(fs.stat(ROOT).unwrap().mode, S_IFDIR | 0o700);
+}
+
+#[test]
+fn traversal_handles_dirfd_relative_symlinks_and_dot_components() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let dir = fs.mkdir(ROOT, b"/dir/", 0o777, 0o022).unwrap();
+    fs.mkdir(dir, b"inner", 0o777, 0).unwrap();
+    let file = create(&mut fs, dir, b"inner/name", 0o666);
+    fs.symlink(b"inner", dir, b"child").unwrap();
+    fs.symlink(b"/dir/child/..", ROOT, b"abs").unwrap();
+    assert_eq!(fs.lookup(dir, b"child/./../inner/name", true), Ok(file));
+    assert_eq!(fs.lookup(dir, b"/abs/inner/name", true), Ok(file));
+    assert_eq!(fs.lookup(ROOT, b"/../../dir", true), Ok(dir));
+    assert_eq!(fs.lookup(dir, b"inner/name/", false), Err(ENOTDIR));
+    assert_eq!(fs.lookup(file, b".", true), Err(ENOTDIR));
+    assert_eq!(fs.lookup(file, b"/dir", true), Ok(dir));
+    let link = fs.lookup(dir, b"child", false).unwrap();
+    assert_eq!(fs.readlink(link), Ok(b"inner".as_slice()));
+    fs.symlink(b"loop", dir, b"loop").unwrap();
+    assert_eq!(fs.lookup(dir, b"loop", true), Err(ELOOP));
+    assert_eq!(fs.stat(dir).unwrap().mode, S_IFDIR | 0o755);
+}
+
+#[test]
+fn open_flags_handle_symlinks_missing_entries_and_truncation() {
+    let mut ram = [0; 512];
+    let mut fs = Vfs::new(&mut ram);
+    fs.symlink(b"new", ROOT, b"dangling").unwrap();
+    let create_exclusive = OpenOptions {
+        create: true,
+        exclusive: true,
+        ..OpenOptions::default()
+    };
+    assert_eq!(fs.open(ROOT, b"dangling", create_exclusive), Err(EEXIST));
+    let nofollow = OpenOptions {
+        nofollow: true,
+        ..OpenOptions::default()
+    };
+    assert_eq!(fs.open(ROOT, b"dangling", nofollow), Err(ELOOP));
+    let path_only = OpenOptions {
+        path_only: true,
+        ..nofollow
+    };
+    let link = fs.open(ROOT, b"dangling", path_only).unwrap();
+    assert_eq!(fs.readlink(link), Ok(b"new".as_slice()));
+    fs.release(link).unwrap();
+    let file = create(&mut fs, ROOT, b"dangling", 0o666);
+    assert_eq!(fs.lookup(ROOT, b"new", true), Ok(file));
+    fs.write(file, 0, b"something", false).unwrap();
+    let options = OpenOptions {
+        write: true,
+        truncate: true,
+        ..OpenOptions::default()
+    };
+    assert_eq!(fs.open(ROOT, b"new", options), Ok(file));
+    assert_eq!(fs.regular(file), Ok(b"".as_slice()));
+    assert_eq!(fs.stat(file).unwrap().mode, S_IFREG | 0o644);
+    assert_eq!(fs.open(ROOT, b"/", options), Err(EISDIR));
+    fs.release(file).unwrap();
+    fs.release(file).unwrap();
+    assert_eq!(fs.release(file), Err(EINVAL));
+}
+
+#[test]
+fn file_offset_append_resize_and_failed_truncate_preserve_bytes() {
+    let mut ram = [0xaa; 256];
+    let mut fs = Vfs::new(&mut ram);
+    let file = create(&mut fs, ROOT, b"file", 0o666);
+    assert_eq!(fs.write(file, 3, b"abc", false), Ok((3, 6)));
+    assert_eq!(fs.write(file, 0, b"def", true), Ok((3, 9)));
+    assert_eq!(fs.regular(file), Ok(b"\0\0\0abcdef".as_slice()));
+    assert_eq!(fs.seek(file, 2, 3, 1), Ok(5));
+    assert_eq!(fs.seek(file, 0, -3, 2), Ok(6));
+    assert_eq!(fs.seek(file, 0, 1, 4), Ok(9));
+    assert_eq!(fs.seek(file, 0, 9, 3), Err(ENXIO));
+    assert_eq!(fs.seek(file, 0, -1, 0), Err(EINVAL));
+    let mut buf = [0xff; 4];
+    assert_eq!(fs.read(file, 7, &mut buf), Ok(2));
+    assert_eq!(buf, [b'e', b'f', 0xff, 0xff]);
+    assert_eq!(fs.read(file, u64::MAX, &mut buf), Ok(0));
+    assert_eq!(fs.truncate(file, 257), Err(ENOSPC));
+    assert_eq!(fs.regular(file), Ok(b"\0\0\0abcdef".as_slice()));
+    fs.truncate(file, 4).unwrap();
+    fs.truncate(file, 6).unwrap();
+    assert_eq!(fs.regular(file), Ok(b"\0\0\0a\0\0".as_slice()));
+}
+
+#[test]
+fn file_extents_move_without_corrupting_other_inodes_and_reuse_freed_ram() {
+    let mut ram = [0xcc; 24];
+    let mut fs = Vfs::new(&mut ram);
+    insert(&mut fs, b"a", S_IFREG | 0o777, b"aaa").unwrap();
+    insert(&mut fs, b"b", S_IFREG | 0o777, b"bbb").unwrap();
+    let a = fs.lookup(ROOT, b"a", true).unwrap();
+    let b = fs.lookup(ROOT, b"b", true).unwrap();
+    assert_eq!(fs.write(a, 5, b"c", false), Ok((1, 6)));
+    assert_eq!(fs.regular(a), Ok(b"aaa\0\0c".as_slice()));
+    assert_eq!(fs.regular(b), Ok(b"bbb".as_slice()));
+    fs.unlink(ROOT, b"a", false).unwrap();
+    fs.unlink(ROOT, b"b", false).unwrap();
+    assert_eq!(fs.regular(a), Err(ENOENT));
+    let data = [b'z'; 24];
+    insert(&mut fs, b"next", S_IFREG | 0o777, &data).unwrap();
+    let next = fs.lookup(ROOT, b"next", true).unwrap();
+    assert_ne!(a, next);
+    assert_eq!(fs.regular(next), Ok(data.as_slice()));
+}
+
+#[test]
+fn hard_links_and_open_file_references_outlive_unlink() {
+    let mut ram = [0; 512];
+    let mut fs = Vfs::new(&mut ram);
+    let node = create(&mut fs, ROOT, b"one", 0o666);
+    fs.write(node, 0, b"bytes", false).unwrap();
+    fs.link(node, ROOT, b"two").unwrap();
+    assert_eq!(fs.lookup(ROOT, b"two", true), Ok(node));
+    assert_eq!(fs.stat(node).unwrap().nlink, 2);
+    fs.unlink(ROOT, b"one", false).unwrap();
+    assert_eq!(fs.stat(node).unwrap().nlink, 1);
+    fs.unlink(ROOT, b"two", false).unwrap();
+    assert_eq!(fs.stat(node).unwrap().nlink, 0);
+    assert_eq!(fs.regular(node), Ok(b"bytes".as_slice()));
+    assert_eq!(fs.link(node, ROOT, b"third"), Err(ENOENT));
+    fs.release(node).unwrap();
+    assert_eq!(fs.stat(node), Err(ENOENT));
+    let new = create(&mut fs, ROOT, b"third", 0o666);
+    assert_ne!(node, new);
+    assert_eq!(fs.regular(new), Ok(b"".as_slice()));
+}
+
+#[test]
+fn rename_updates_directory_parents_and_replaced_file_stays_open() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let parent = fs.mkdir(ROOT, b"parent", 0o777, 0).unwrap();
+    let child = fs.mkdir(parent, b"child", 0o777, 0).unwrap();
+    let dest = fs.mkdir(ROOT, b"dest", 0o777, 0).unwrap();
+    assert_eq!(fs.rename(ROOT, b"parent", child, b"cycle"), Err(EINVAL));
+    assert_eq!(fs.unlink(ROOT, b"parent", true), Err(ENOTEMPTY));
+    fs.rename(parent, b"child", dest, b"moved").unwrap();
+    assert_eq!(fs.lookup(child, b"..", true), Ok(dest));
+    assert_eq!(fs.stat(parent).unwrap().nlink, 2);
+    assert_eq!(fs.stat(dest).unwrap().nlink, 3);
+    let mut cwd = [0; 21];
+    let len = fs.getcwd(child, &mut cwd).unwrap();
+    assert_eq!(&cwd[..len], b"/dest/moved\0");
+
+    let old = create(&mut fs, ROOT, b"original", 0o666);
+    let new = create(&mut fs, ROOT, b"target", 0o666);
+    fs.write(old, 0, b"new content", false).unwrap();
+    fs.write(new, 0, b"old content", false).unwrap();
+    fs.rename(ROOT, b"original", ROOT, b"target").unwrap();
+    assert_eq!(fs.lookup(ROOT, b"target", true), Ok(old));
+    assert_eq!(fs.lookup(ROOT, b"original", true), Err(ENOENT));
+    assert_eq!(fs.regular(new), Ok(b"old content".as_slice()));
+    assert_eq!(fs.stat(new).unwrap().nlink, 0);
+    fs.release(new).unwrap();
+    assert_eq!(fs.stat(new), Err(ENOENT));
+}
+
+#[test]
+fn getcwd_and_directory_cookies_handle_renames_and_unlinked_current_directory() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let dir = fs.mkdir(ROOT, b"dir", 0o777, 0).unwrap();
+    fs.mkdir(dir, b"one", 0o777, 0).unwrap();
+    let two = create(&mut fs, dir, b"two", 0o644);
+    fs.unlink(dir, b"one", true).unwrap();
+    let dot = fs.next_dirent(dir, 0).unwrap().unwrap();
+    assert_eq!((dot.name, dot.node, dot.kind), (b".".as_slice(), dir, 4));
+    let dotdot = fs.next_dirent(dir, dot.next).unwrap().unwrap();
+    assert_eq!((dotdot.name, dotdot.node), (b"..".as_slice(), ROOT));
+    let entry = fs.next_dirent(dir, dotdot.next).unwrap().unwrap();
+    assert_eq!(
+        (entry.name, entry.node, entry.kind),
+        (b"two".as_slice(), two, 8)
+    );
+    assert!(fs.next_dirent(dir, entry.next).unwrap().is_none());
+    assert!(fs.next_dirent(dir, u64::MAX).unwrap().is_none());
+    fs.unlink(dir, b"two", false).unwrap();
+    let cwd = fs.chdir(ROOT, b"dir").unwrap();
+    fs.retain(cwd).unwrap();
+    fs.unlink(ROOT, b"dir", true).unwrap();
+    assert_eq!(fs.getcwd(cwd, &mut [0; 30]), Err(ENOENT));
+    assert_eq!(fs.mkdir(cwd, b"child", 0o755, 0), Err(ENOENT));
+    fs.release(cwd).unwrap();
+    assert_eq!(fs.stat(cwd), Err(ENOENT));
+    assert_eq!(fs.getcwd(ROOT, &mut [0; 1]), Err(ERANGE));
+}
+
+#[test]
+fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let t1 = Timespec { sec: 42, nsec: 5 };
+    let t2 = Timespec { sec: 50, nsec: 6 };
+    fs.set_now(t1);
+    let file = create(&mut fs, ROOT, b"file", 0o600);
+    assert_eq!(fs.stat(file).unwrap().mtime, t1);
+    assert_eq!(fs.access(file, 7), Err(EACCES));
+    assert_eq!(fs.access(file, 6), Ok(()));
+    fs.chmod(file, 0o6755).unwrap();
+    assert_eq!(fs.access(file, 7), Ok(()));
+    fs.set_now(t2);
+    fs.chown(file, Some(12), Some(34)).unwrap();
+    let meta = fs.stat(file).unwrap();
+    assert_eq!(
+        (meta.mode, meta.uid, meta.gid, meta.ctime),
+        (S_IFREG | 0o755, 12, 34, t2)
+    );
+    fs.set_times(file, Some(t1), Some(t2)).unwrap();
+    assert_eq!(fs.stat(file).unwrap().mtime, t2);
+    assert_eq!(fs.stat(file).unwrap().atime, t1);
+    fs.write(file, 0, b"x", false).unwrap();
+    fs.read(file, 0, &mut [0u8; 1]).unwrap();
+    assert_eq!(fs.stat(file).unwrap().atime, t2);
+    // Keep the original 72 KiB RAM namespace budget. Reserve an additional
+    // 40 KiB for process entries, independent of file and directory quotas.
+    let views = (core::mem::size_of::<Option<DirectoryEntry>>() + core::mem::size_of::<Inode>())
+        * info::SLOTS;
+    assert!(views <= 40 * 1024);
+    let maps = core::mem::size_of::<Pages>();
+    assert!(maps <= 2 * 1024);
+    assert!(core::mem::size_of::<Vfs<'static>>() - views - maps < 72 * 1024);
+}
+
+#[test]
+fn sparse_pages_are_counted_across_truncate_seek_and_reclaim() {
+    let mut ram = [0xff; 5 * 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let n = create(&mut fs, ROOT, b"file", 0o644);
+    fs.truncate(n, 3 * 4096 + 9).unwrap();
+    assert_eq!(fs.blocks(n), Ok(0));
+    assert_eq!(fs.seek(n, 0, 1, 3), Err(ENXIO));
+    assert_eq!(fs.seek(n, 0, 9, 4), Ok(9));
+    fs.write(n, 8191, b"\0\0", false).unwrap();
+    assert_eq!(fs.blocks(n), Ok(16));
+    assert_eq!(fs.seek(n, 0, 2, 3), Ok(4096));
+    assert_eq!(fs.seek(n, 0, 4099, 3), Ok(4099));
+    assert_eq!(fs.seek(n, 0, 4099, 4), Ok(12288));
+    assert_eq!(fs.seek(n, 0, 12289, 3), Err(ENXIO));
+    assert_eq!(fs.seek(n, 0, 12297, 4), Err(ENXIO));
+    fs.truncate(n, 8192).unwrap();
+    assert_eq!(fs.blocks(n), Ok(8));
+    fs.truncate(n, 8193).unwrap();
+    assert_eq!(fs.blocks(n), Ok(8));
+    assert_eq!(fs.seek(n, 0, 8156, 4), Ok(8192));
+    assert!(fs.regular(n).unwrap().iter().all(|&b| b == 0));
+    fs.unlink(ROOT, b"file", false).unwrap();
+    assert_eq!(fs.blocks(n), Ok(8));
+    fs.release(n).unwrap();
+    let new = create(&mut fs, ROOT, b"file", 0o644);
+    fs.truncate(new, 8193).unwrap();
+    assert_eq!(fs.blocks(n), Err(ENOENT));
+    assert_eq!(fs.blocks(new), Ok(0));
+}
+
+#[test]
+fn ram_directory_size_and_block_counts_follow_names_and_links() {
+    let mut ram = [0; 8192];
+    let mut fs = Vfs::new(&mut ram);
+    let dir = fs.mkdir(ROOT, b"dir", 0o755, 0).unwrap();
+    assert_eq!(fs.stat(dir).unwrap().size, 40);
+    insert(&mut fs, b"dir/f", S_IFREG | 0o600, &[0xa5; 4097]).unwrap();
+    let file = fs.lookup(dir, b"f", true).unwrap();
+    assert_eq!(fs.blocks(file), Ok(16));
+    fs.link(file, dir, b"hard").unwrap();
+    assert_eq!(fs.stat(dir).unwrap().size, 80);
+    fs.rename(dir, b"hard", ROOT, b"moved").unwrap();
+    assert_eq!(fs.stat(dir).unwrap().size, 60);
+    fs.symlink(&[b'a'; 127], dir, b"small").unwrap();
+    fs.symlink(&[b'b'; 128], dir, b"large").unwrap();
+    assert_eq!(fs.blocks(fs.lookup(dir, b"small", false).unwrap()), Ok(0));
+    assert_eq!(fs.blocks(fs.lookup(dir, b"large", false).unwrap()), Ok(8));
+    assert_eq!(fs.stat(dir).unwrap().size, 100);
+    fs.rename(dir, b"small", dir, b"large").unwrap();
+    assert_eq!(fs.stat(dir).unwrap().size, 80);
+    assert_eq!(fs.blocks(dir), Ok(0));
+}

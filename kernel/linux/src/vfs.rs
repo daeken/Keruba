@@ -1,0 +1,1224 @@
+//! Bounded, root-only RAM filesystem for the Linux personality.
+//!
+//! Inodes, directory entries and file data have fixed capacity. A node
+//! identifies an inode incarnation. A descriptor's open-file description
+//! holds a reference independent of directory links. File contents occupy
+//! contiguous extents in the caller's RAM, including zero-filled holes.
+
+#[path = "vfs/info.rs"]
+pub mod info;
+#[path = "vfs/pages.rs"]
+mod pages;
+use pages::Pages;
+
+pub type Result<T> = core::result::Result<T, i32>;
+
+const EPERM: i32 = 1;
+const ENOENT: i32 = 2;
+const ENXIO: i32 = 6;
+const EACCES: i32 = 13;
+const EBUSY: i32 = 16;
+const EEXIST: i32 = 17;
+const ENOTDIR: i32 = 20;
+const EISDIR: i32 = 21;
+const EINVAL: i32 = 22;
+const ENOSPC: i32 = 28;
+const ESPIPE: i32 = 29;
+const ERANGE: i32 = 34;
+const ENAMETOOLONG: i32 = 36;
+const ENOTEMPTY: i32 = 39;
+const ELOOP: i32 = 40;
+const EOVERFLOW: i32 = 75;
+
+pub const S_IFMT: u32 = 0o170000;
+pub const S_IFDIR: u32 = 0o040000;
+pub const S_IFREG: u32 = 0o100000;
+pub const S_IFLNK: u32 = 0o120000;
+pub const S_IFCHR: u32 = 0o020000;
+const PERMS: u32 = 0o7777;
+const S_ISGID: u32 = 0o2000;
+const S_ISUID: u32 = 0o4000;
+const NAME_MAX: usize = 255;
+const PATH_MAX: usize = 4096;
+const MAX_SYMLINKS: usize = 40;
+const MAX_INODES: usize = 128;
+const MAX_DIRENTS: usize = 192;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Node {
+    index: u16,
+    generation: u32,
+}
+
+pub const ROOT: Node = Node {
+    index: 0,
+    generation: 1,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Timespec {
+    pub sec: i64,
+    pub nsec: u32,
+}
+
+impl Timespec {
+    const ZERO: Self = Self { sec: 0, nsec: 0 };
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stat {
+    pub ino: u64,
+    pub mode: u32,
+    pub nlink: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub size: u64,
+    pub major: u32,
+    pub minor: u32,
+    pub atime: Timespec,
+    pub mtime: Timespec,
+    pub ctime: Timespec,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct OpenOptions {
+    pub read: bool,
+    pub write: bool,
+    pub create: bool,
+    pub exclusive: bool,
+    pub truncate: bool,
+    pub directory: bool,
+    pub nofollow: bool,
+    pub path_only: bool,
+    pub mode: u32,
+    pub umask: u32,
+}
+
+pub struct NewcEntry<'a> {
+    pub path: &'a [u8],
+    pub data: &'a [u8],
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub major: u32,
+    pub minor: u32,
+}
+
+pub struct Dirent<'a> {
+    pub node: Node,
+    pub ino: u64,
+    /// Linux d_type.
+    pub kind: u8,
+    pub name: &'a [u8],
+    pub next: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Name {
+    len: u8,
+    bytes: [u8; NAME_MAX],
+}
+
+impl Name {
+    const EMPTY: Self = Self {
+        len: 0,
+        bytes: [0; NAME_MAX],
+    };
+
+    fn new(bytes: &[u8]) -> Result<Self> {
+        let len = u8::try_from(bytes.len()).map_err(|_| ENAMETOOLONG)?;
+        let mut name = Self { len, ..Self::EMPTY };
+        name.bytes[..bytes.len()].copy_from_slice(bytes);
+        Ok(name)
+    }
+
+    fn bytes(&self) -> &[u8] {
+        &self.bytes[..self.len as usize]
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DirectoryEntry {
+    parent: Node,
+    node: Node,
+    name: Name,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Extent {
+    start: usize,
+    len: usize,
+    capacity: usize,
+}
+
+impl Extent {
+    const EMPTY: Self = Self {
+        start: 0,
+        len: 0,
+        capacity: 0,
+    };
+}
+
+#[derive(Clone, Copy)]
+struct Inode {
+    generation: u32,
+    refs: u32,
+    metadata: Stat,
+    parent: Node,
+    data: Extent,
+}
+
+impl Inode {
+    const EMPTY: Self = Self {
+        generation: 0,
+        refs: 0,
+        metadata: Stat {
+            ino: 0,
+            mode: 0,
+            nlink: 0,
+            uid: 0,
+            gid: 0,
+            size: 0,
+            major: 0,
+            minor: 0,
+            atime: Timespec::ZERO,
+            mtime: Timespec::ZERO,
+            ctime: Timespec::ZERO,
+        },
+        parent: ROOT,
+        data: Extent::EMPTY,
+    };
+
+    fn kind(&self) -> u32 {
+        self.metadata.mode & S_IFMT
+    }
+}
+
+enum Walk {
+    Found(Node),
+    Missing(Node, core::ops::Range<usize>),
+}
+
+pub struct Vfs<'a> {
+    ram: &'a mut [u8],
+    pages: Pages,
+    inodes: [Inode; MAX_INODES + info::SLOTS],
+    entries: [Option<DirectoryEntry>; MAX_DIRENTS + info::SLOTS],
+    now: Timespec,
+    proc_root: Option<Node>,
+    proc_alias: Name,
+}
+
+impl<'a> Vfs<'a> {
+    pub fn new(ram: &'a mut [u8]) -> Self {
+        let capacity = ram.len().min(crate::layout::MAX_ARCHIVE);
+        let mut fs = Self {
+            ram: &mut ram[..capacity],
+            pages: Pages::EMPTY,
+            inodes: [Inode::EMPTY; MAX_INODES + info::SLOTS],
+            entries: [None; MAX_DIRENTS + info::SLOTS],
+            now: Timespec::ZERO,
+            proc_root: None,
+            proc_alias: Name::EMPTY,
+        };
+        fs.inodes[0].generation = ROOT.generation;
+        fs.inodes[0].metadata.ino = 1;
+        // The pinned initramfs root starts with tmpfs defaults. An explicit
+        // directory entry for "." can set the root's archive attributes.
+        fs.inodes[0].metadata.mode = S_IFDIR | 0o1777;
+        fs.inodes[0].metadata.nlink = 2;
+        fs
+    }
+
+    pub fn set_now(&mut self, now: Timespec) {
+        self.now = now;
+    }
+
+    fn inode_index(&self, node: Node) -> Result<usize> {
+        let index = usize::from(node.index);
+        let inode = self.inodes.get(index).ok_or(ENOENT)?;
+        if inode.metadata.mode == 0 || inode.generation != node.generation {
+            return Err(ENOENT);
+        }
+        Ok(index)
+    }
+
+    fn inode(&self, node: Node) -> Result<&Inode> {
+        Ok(&self.inodes[self.inode_index(node)?])
+    }
+
+    fn dir(&self, node: Node) -> Result<&Inode> {
+        let inode = self.inode(node)?;
+        if inode.kind() != S_IFDIR {
+            return Err(ENOTDIR);
+        }
+        Ok(inode)
+    }
+
+    fn entry_index(&self, parent: Node, name: &[u8]) -> Option<usize> {
+        self.entries.iter().position(|entry| {
+            entry
+                .as_ref()
+                .is_some_and(|entry| entry.parent == parent && entry.name.bytes() == name)
+        })
+    }
+
+    fn child(&self, parent: Node, name: &[u8]) -> Option<Node> {
+        self.entries[self.entry_index(parent, name)?].map(|entry| entry.node)
+    }
+
+    pub fn lookup(&self, base: Node, path: &[u8], follow_final: bool) -> Result<Node> {
+        match self.walk(base, path, follow_final, false, &mut [0; PATH_MAX])? {
+            Walk::Found(node) => Ok(node),
+            Walk::Missing(..) => Err(ENOENT),
+        }
+    }
+
+    fn walk(
+        &self,
+        base: Node,
+        path: &[u8],
+        follow_final: bool,
+        allow_missing: bool,
+        buffer: &mut [u8; PATH_MAX],
+    ) -> Result<Walk> {
+        validate_path(path)?;
+        buffer[..path.len()].copy_from_slice(path);
+        let mut len = path.len();
+        let mut cursor = 0;
+        let mut current = if path[0] == b'/' { ROOT } else { base };
+        let mut followed = 0;
+
+        loop {
+            let start = cursor
+                + buffer[cursor..len]
+                    .iter()
+                    .take_while(|&&byte| byte == b'/')
+                    .count();
+            let parent = self.dir(current)?;
+            if start == len {
+                return Ok(Walk::Found(current));
+            }
+            let end = start
+                + buffer[start..len]
+                    .iter()
+                    .take_while(|&&byte| byte != b'/')
+                    .count();
+            let component = &buffer[start..end];
+            if component.len() > NAME_MAX {
+                return Err(ENAMETOOLONG);
+            }
+            let more = buffer[end..len].iter().any(|&byte| byte != b'/');
+            let trailing = end != len;
+
+            let node = match component {
+                b"." => Some(current),
+                b".." => Some(parent.parent),
+                _ => self.child(current, component),
+            };
+            let Some(node) = node else {
+                if allow_missing && !trailing {
+                    return Ok(Walk::Missing(current, start..end));
+                }
+                return Err(ENOENT);
+            };
+
+            let inode = self.inode(node)?;
+            if inode.kind() == S_IFLNK && (trailing || follow_final) {
+                followed += 1;
+                if followed > MAX_SYMLINKS {
+                    return Err(ELOOP);
+                }
+                let target = self.data(inode);
+                if target.is_empty() {
+                    return Err(ENOENT);
+                }
+                let expanded = target.len() + len - end;
+                if expanded >= PATH_MAX {
+                    return Err(ENAMETOOLONG);
+                }
+                if target[0] == b'/' {
+                    current = ROOT;
+                }
+                buffer.copy_within(end..len, target.len());
+                buffer[..target.len()].copy_from_slice(target);
+                len = expanded;
+                cursor = 0;
+                continue;
+            }
+
+            if !more {
+                if trailing {
+                    self.dir(node)?;
+                }
+                return Ok(Walk::Found(node));
+            }
+            current = node;
+            cursor = end;
+        }
+    }
+
+    fn parent_name(&self, base: Node, path: &[u8]) -> Result<(Node, Name, bool)> {
+        validate_path(path)?;
+        let end = path.iter().rposition(|&byte| byte != b'/').ok_or(EBUSY)? + 1;
+        let trailing = end != path.len();
+        let parent_end = path[..end].iter().rposition(|&byte| byte == b'/');
+        let (part, parent) = match parent_end {
+            Some(at) => (&path[at + 1..end], self.lookup(base, &path[..=at], true)?),
+            None => (&path[..end], base),
+        };
+        self.dir(parent)?;
+        self.writable(parent)?;
+        if part == b"." || part == b".." {
+            return Err(EINVAL);
+        }
+        Ok((parent, Name::new(part)?, trailing))
+    }
+
+    pub fn stat(&self, node: Node) -> Result<Stat> {
+        let mut st = self.inode(node)?.metadata;
+        if st.mode & S_IFMT == S_IFDIR && !node.special() && self.proc_root != Some(node) {
+            // The Linux shmem directory size counts dot, dot-dot and each
+            // live name, independent of the number of links to its target.
+            let count = self.entries[..MAX_DIRENTS]
+                .iter()
+                .flatten()
+                .filter(|e| e.parent == node)
+                .count();
+            st.size = (count as u64 + 2) * 20;
+        }
+        Ok(st)
+    }
+
+    /// Units are 512-byte sectors. A short symlink has no data pages.
+    pub fn blocks(&self, node: Node) -> Result<u64> {
+        let i = self.inode_index(node)?;
+        Ok(match self.inodes[i].kind() {
+            S_IFREG if !node.special() => self.pages.blocks(i),
+            S_IFLNK if self.inodes[i].data.len >= 128 => 8,
+            _ => 0,
+        })
+    }
+
+    pub fn retain(&mut self, node: Node) -> Result<()> {
+        let index = self.inode_index(node)?;
+        if node.special() {
+            return Ok(());
+        }
+        let refs = &mut self.inodes[index].refs;
+        *refs = refs.checked_add(1).ok_or(EOVERFLOW)?;
+        Ok(())
+    }
+
+    pub fn release(&mut self, node: Node) -> Result<()> {
+        if node.special() {
+            return Ok(());
+        }
+        let index = self.inode_index(node)?;
+        let refs = &mut self.inodes[index].refs;
+        *refs = refs.checked_sub(1).ok_or(EINVAL)?;
+        self.reclaim(index);
+        Ok(())
+    }
+
+    fn reclaim(&mut self, index: usize) {
+        let inode = &mut self.inodes[index];
+        if inode.refs == 0 && inode.metadata.nlink == 0 {
+            if inode.kind() == S_IFREG {
+                self.pages.resize(index, 0);
+            }
+            let generation = inode.generation;
+            *inode = Inode {
+                generation,
+                ..Inode::EMPTY
+            };
+        }
+    }
+
+    pub fn open(&mut self, base: Node, path: &[u8], options: OpenOptions) -> Result<Node> {
+        let create = options.create && !options.path_only;
+        if create && options.directory {
+            return Err(EINVAL);
+        }
+        let follow = !(options.nofollow || create && options.exclusive);
+        let mut buffer = [0; PATH_MAX];
+        let node = match self.walk(base, path, follow, create, &mut buffer)? {
+            Walk::Found(node) => {
+                if create && options.exclusive {
+                    return Err(EEXIST);
+                }
+                node
+            }
+            Walk::Missing(parent, name) => {
+                let mode = self.new_mode(parent, S_IFREG, options.mode, options.umask)?;
+                self.add(parent, Name::new(&buffer[name])?, mode, &[])?
+            }
+        };
+        let kind = self.inode(node)?.kind();
+        if options.directory && kind != S_IFDIR {
+            return Err(ENOTDIR);
+        }
+        if !options.path_only {
+            if kind == S_IFLNK {
+                return Err(ELOOP);
+            }
+            if kind == S_IFDIR && (options.write || create || options.truncate) {
+                return Err(EISDIR);
+            }
+            if options.write || options.truncate {
+                self.writable(node)?;
+            }
+            if options.truncate && kind == S_IFREG {
+                self.truncate(node, 0)?;
+            }
+        }
+        self.retain(node)?;
+        Ok(node)
+    }
+
+    fn new_mode(&self, parent: Node, kind: u32, mode: u32, umask: u32) -> Result<Stat> {
+        let parent = self.dir(parent)?;
+        let mode = (mode & PERMS) & !(umask & 0o777);
+        let inherited_gid = parent.metadata.mode & S_ISGID != 0;
+        let gid = if inherited_gid {
+            parent.metadata.gid
+        } else {
+            0
+        };
+        let setgid = if inherited_gid && kind == S_IFDIR {
+            S_ISGID
+        } else {
+            0
+        };
+        Ok(Stat {
+            mode: kind | mode | setgid,
+            gid,
+            ..Stat::default()
+        })
+    }
+
+    fn entry_slot(&self, parent: Node, name: &Name) -> Result<usize> {
+        self.writable(parent)?;
+        if self.dir(parent)?.metadata.nlink == 0 {
+            return Err(ENOENT);
+        }
+        if self.child(parent, name.bytes()).is_some() {
+            return Err(EEXIST);
+        }
+        self.entries[..MAX_DIRENTS]
+            .iter()
+            .position(Option::is_none)
+            .ok_or(ENOSPC)
+    }
+
+    fn add(&mut self, parent: Node, name: Name, mut metadata: Stat, data: &[u8]) -> Result<Node> {
+        let slot = self.entry_slot(parent, &name)?;
+        let index = self.inodes[..MAX_INODES]
+            .iter()
+            .position(|inode| inode.metadata.mode == 0 && inode.generation < u32::MAX)
+            .ok_or(ENOSPC)?;
+        let generation = self.inodes[index].generation + 1;
+        let node = Node {
+            index: index as u16,
+            generation,
+        };
+        let start = self.find_gap(data.len(), None)?;
+        self.ram[start..start + data.len()].copy_from_slice(data);
+        let dir = metadata.mode & S_IFMT == S_IFDIR;
+        metadata.ino = u64::from(generation - 1) * MAX_INODES as u64 + index as u64 + 1;
+        metadata.nlink = if dir { 2 } else { 1 };
+        metadata.size = data.len() as u64;
+        if metadata.mode & S_IFMT == S_IFREG {
+            self.pages.resize(index, data.len());
+            self.pages.write(index, 0, data.len());
+        }
+        metadata.ctime = self.now;
+        metadata.mtime = self.now;
+        metadata.atime = self.now;
+        self.inodes[index] = Inode {
+            generation,
+            refs: 0,
+            metadata,
+            parent,
+            data: Extent {
+                start,
+                len: data.len(),
+                capacity: data.len(),
+            },
+        };
+        self.entries[slot] = Some(DirectoryEntry { parent, node, name });
+        self.touch_dir(parent, if dir { 1 } else { 0 });
+        Ok(node)
+    }
+
+    fn touch_dir(&mut self, node: Node, link_delta: i32) {
+        // Live directory entries only refer to owned, occupied inode slots.
+        let metadata = &mut self.inodes[usize::from(node.index)].metadata;
+        metadata.nlink = metadata.nlink.saturating_add_signed(link_delta);
+        metadata.mtime = self.now;
+        metadata.ctime = self.now;
+    }
+
+    pub fn mkdir(&mut self, base: Node, path: &[u8], mode: u32, umask: u32) -> Result<Node> {
+        let (parent, name, _) = self
+            .parent_name(base, path)
+            .map_err(|err| if err == EBUSY { EEXIST } else { err })?;
+        let mode = self.new_mode(parent, S_IFDIR, mode, umask)?;
+        self.add(parent, name, mode, &[])
+    }
+
+    pub fn symlink(&mut self, target: &[u8], base: Node, path: &[u8]) -> Result<()> {
+        validate_path(target)?;
+        let (parent, name, trailing) = self.parent_name(base, path)?;
+        if trailing {
+            return Err(ENOENT);
+        }
+        let mode = self.new_mode(parent, S_IFLNK, 0o777, 0)?;
+        self.add(parent, name, mode, target)?;
+        Ok(())
+    }
+
+    pub fn link(&mut self, old_node: Node, new_base: Node, new_path: &[u8]) -> Result<()> {
+        self.writable(old_node)?;
+        let old_index = self.inode_index(old_node)?;
+        let inode = &self.inodes[old_index];
+        if inode.kind() == S_IFDIR {
+            return Err(EPERM);
+        }
+        if inode.metadata.nlink == 0 {
+            return Err(ENOENT);
+        }
+        let (parent, name, trailing) = self.parent_name(new_base, new_path)?;
+        if trailing {
+            return Err(ENOENT);
+        }
+        let slot = self.entry_slot(parent, &name)?;
+        let metadata = &mut self.inodes[old_index].metadata;
+        metadata.nlink += 1;
+        metadata.ctime = self.now;
+        self.entries[slot] = Some(DirectoryEntry {
+            parent,
+            node: old_node,
+            name,
+        });
+        self.touch_dir(parent, 0);
+        Ok(())
+    }
+
+    pub fn unlink(&mut self, base: Node, path: &[u8], remove_dir: bool) -> Result<()> {
+        let (parent, name, trailing) = self.parent_name(base, path)?;
+        let index = self.entry_index(parent, name.bytes()).ok_or(ENOENT)?;
+        let entry = self.entries[index].ok_or(ENOENT)?;
+        self.writable(entry.node)?;
+        let dir = self.inode(entry.node)?.kind() == S_IFDIR;
+        if (trailing || remove_dir) && !dir {
+            return Err(ENOTDIR);
+        }
+        if dir && !remove_dir {
+            return Err(EISDIR);
+        }
+        if dir && self.has_children(entry.node) {
+            return Err(ENOTEMPTY);
+        }
+        self.remove_entry(index, entry, dir);
+        Ok(())
+    }
+
+    fn has_children(&self, dir: Node) -> bool {
+        self.entries
+            .iter()
+            .flatten()
+            .any(|entry| entry.parent == dir)
+    }
+
+    fn remove_entry(&mut self, index: usize, entry: DirectoryEntry, dir: bool) {
+        self.entries[index] = None;
+        let entry_inode = usize::from(entry.node.index);
+        let metadata = &mut self.inodes[entry_inode].metadata;
+        metadata.nlink = if dir { 0 } else { metadata.nlink - 1 };
+        metadata.ctime = self.now;
+        self.touch_dir(entry.parent, if dir { -1 } else { 0 });
+        self.reclaim(entry_inode);
+    }
+
+    pub fn rename(
+        &mut self,
+        old_base: Node,
+        old_path: &[u8],
+        new_base: Node,
+        new_path: &[u8],
+    ) -> Result<()> {
+        let (old_parent, old_name, old_trailing) = self.parent_name(old_base, old_path)?;
+        let old_slot = self
+            .entry_index(old_parent, old_name.bytes())
+            .ok_or(ENOENT)?;
+        let old = self.entries[old_slot].ok_or(ENOENT)?;
+        self.writable(old.node)?;
+        let old_index = self.inode_index(old.node)?;
+        let dir = self.inodes[old_index].kind() == S_IFDIR;
+        let (new_parent, new_name, new_trailing) = self.parent_name(new_base, new_path)?;
+        if !dir && (old_trailing || new_trailing) {
+            return Err(ENOTDIR);
+        }
+        if self.dir(new_parent)?.metadata.nlink == 0 {
+            return Err(ENOENT);
+        }
+        let dest = self.entry_index(new_parent, new_name.bytes());
+        if let Some(dest) = dest {
+            let replacement = self.entries[dest].ok_or(ENOENT)?;
+            self.writable(replacement.node)?;
+            if old.node == replacement.node {
+                return Ok(());
+            }
+            let replacement_dir = self.inode(replacement.node)?.kind() == S_IFDIR;
+            if dir && !replacement_dir {
+                return Err(ENOTDIR);
+            }
+            if !dir && replacement_dir {
+                return Err(EISDIR);
+            }
+            if replacement_dir && self.has_children(replacement.node) {
+                return Err(ENOTEMPTY);
+            }
+        }
+
+        if dir {
+            let mut ancestor = new_parent;
+            while ancestor != ROOT {
+                if ancestor == old.node {
+                    return Err(EINVAL);
+                }
+                ancestor = self.dir(ancestor)?.parent;
+            }
+        }
+
+        if let Some(dest) = dest {
+            let replacement = self.entries[dest].ok_or(ENOENT)?;
+            self.remove_entry(dest, replacement, dir);
+        }
+        self.entries[old_slot] = Some(DirectoryEntry {
+            parent: new_parent,
+            node: old.node,
+            name: new_name,
+        });
+        if dir {
+            self.inodes[old_index].parent = new_parent;
+        }
+        self.inodes[old_index].metadata.ctime = self.now;
+        self.touch_dir(old_parent, if dir { -1 } else { 0 });
+        self.touch_dir(new_parent, if dir { 1 } else { 0 });
+        Ok(())
+    }
+
+    pub fn chdir(&self, base: Node, path: &[u8]) -> Result<Node> {
+        let node = self.lookup(base, path, true)?;
+        self.dir(node)?;
+        Ok(node)
+    }
+
+    pub fn getcwd(&self, mut node: Node, buf: &mut [u8]) -> Result<usize> {
+        let mut index = buf.len().checked_sub(1).ok_or(ERANGE)?;
+        buf[index] = 0;
+        if node == ROOT {
+            index = index.checked_sub(1).ok_or(ERANGE)?;
+            buf[index] = b'/';
+        }
+        while node != ROOT {
+            let parent = self.dir(node)?.parent;
+            let entry = self
+                .entries
+                .iter()
+                .flatten()
+                .find(|entry| entry.parent == parent && entry.node == node)
+                .ok_or(ENOENT)?;
+            let end = index;
+            index = index
+                .checked_sub(entry.name.bytes().len() + 1)
+                .ok_or(ERANGE)?;
+            buf[index] = b'/';
+            buf[index + 1..end].copy_from_slice(entry.name.bytes());
+            node = parent;
+        }
+        let len = buf.len() - index;
+        buf.copy_within(index.., 0);
+        Ok(len)
+    }
+
+    /// One current directory entry for a retained inode. Directories have
+    /// unique parents. A multiply-linked file uses its first live name.
+    pub fn path_of(&self, node: Node, buf: &mut [u8]) -> Result<usize> {
+        if self.inode(node)?.kind() == S_IFDIR {
+            return self.getcwd(node, buf).map(|n| n - 1);
+        }
+        let entry = self
+            .entries
+            .iter()
+            .flatten()
+            .find(|e| e.node == node)
+            .ok_or(ENOENT)?;
+        let mut pos = self.getcwd(entry.parent, buf)? - 1;
+        if pos > 1 {
+            *buf.get_mut(pos).ok_or(ERANGE)? = b'/';
+            pos += 1
+        }
+        let end = pos + entry.name.bytes().len();
+        buf.get_mut(pos..end)
+            .ok_or(ERANGE)?
+            .copy_from_slice(entry.name.bytes());
+        Ok(end)
+    }
+
+    pub fn next_dirent(&self, node: Node, cookie: u64) -> Result<Option<Dirent<'_>>> {
+        let parent = self.dir(node)?.parent;
+        let (node, name, next) = match cookie {
+            0 => (node, b".".as_slice(), 1),
+            1 => (parent, b"..".as_slice(), 2),
+            offset => {
+                let Ok(offset) = usize::try_from(offset - 2) else {
+                    return Ok(None);
+                };
+                let Some(tail) = self.entries.get(offset..) else {
+                    return Ok(None);
+                };
+                let Some((index, entry)) = tail.iter().enumerate().find_map(|(idx, entry)| {
+                    entry
+                        .as_ref()
+                        .filter(|entry| entry.parent == node)
+                        .map(|entry| (idx + offset, entry))
+                }) else {
+                    return Ok(None);
+                };
+                (entry.node, entry.name.bytes(), index as u64 + 3)
+            }
+        };
+        let inode = self.inode(node)?;
+        Ok(Some(Dirent {
+            node,
+            ino: inode.metadata.ino,
+            kind: (inode.kind() >> 12) as u8,
+            name,
+            next,
+        }))
+    }
+
+    pub fn chmod(&mut self, node: Node, mode: u32) -> Result<()> {
+        self.writable(node)?;
+        let index = self.inode_index(node)?;
+        let inode = &mut self.inodes[index];
+        if inode.kind() == S_IFLNK {
+            return Err(EINVAL);
+        }
+        inode.metadata.mode = inode.kind() | (mode & PERMS);
+        inode.metadata.ctime = self.now;
+        Ok(())
+    }
+
+    pub fn chown(&mut self, node: Node, uid: Option<u32>, gid: Option<u32>) -> Result<()> {
+        self.writable(node)?;
+        let index = self.inode_index(node)?;
+        let inode = &mut self.inodes[index];
+        if let Some(uid) = uid {
+            inode.metadata.uid = uid;
+        }
+        if let Some(gid) = gid {
+            inode.metadata.gid = gid;
+        }
+        if inode.kind() == S_IFREG && (uid.is_some() || gid.is_some()) {
+            inode.metadata.mode &= !S_ISUID;
+            if inode.metadata.mode & 0o010 != 0 {
+                inode.metadata.mode &= !S_ISGID;
+            }
+        }
+        inode.metadata.ctime = self.now;
+        Ok(())
+    }
+
+    pub fn access(&self, node: Node, mask: u32) -> Result<()> {
+        let inode = self.inode(node)?;
+        if mask & !7 != 0 {
+            return Err(EINVAL);
+        }
+        if mask & 2 != 0 {
+            self.writable(node)?;
+        }
+        if mask & 1 != 0 && inode.kind() != S_IFDIR && inode.metadata.mode & 0o111 == 0 {
+            return Err(EACCES);
+        }
+        Ok(())
+    }
+
+    pub fn set_times(
+        &mut self,
+        node: Node,
+        atime: Option<Timespec>,
+        mtime: Option<Timespec>,
+    ) -> Result<()> {
+        if atime.is_some_and(|time| time.nsec >= 1_000_000_000)
+            || mtime.is_some_and(|time| time.nsec >= 1_000_000_000)
+        {
+            return Err(EINVAL);
+        }
+        self.writable(node)?;
+        let index = self.inode_index(node)?;
+        let metadata = &mut self.inodes[index].metadata;
+        if let Some(atime) = atime {
+            metadata.atime = atime;
+        }
+        if let Some(mtime) = mtime {
+            metadata.mtime = mtime;
+        }
+        if atime.is_some() || mtime.is_some() {
+            metadata.ctime = self.now;
+        }
+        Ok(())
+    }
+
+    fn data(&self, inode: &Inode) -> &[u8] {
+        if inode.kind() == S_IFLNK && inode.metadata.ino & (1 << 62) != 0 {
+            return self.proc_alias.bytes();
+        }
+        let extent = inode.data;
+        &self.ram[extent.start..extent.start + extent.len]
+    }
+
+    pub fn regular(&self, node: Node) -> Result<&[u8]> {
+        let inode = self.inode(node)?;
+        check_regular(inode)?;
+        if node.special() {
+            return Err(ENXIO);
+        }
+        Ok(self.data(inode))
+    }
+
+    /// The sole backing store is RAM. File and metadata updates commit
+    /// synchronously, with no writeback queue. Order the committed stores
+    /// before returning. There is no persistence across guest shutdown.
+    pub fn sync(&self, node: Option<Node>) -> Result<()> {
+        if let Some(node) = node {
+            let kind = self.inode(node)?.kind();
+            if !matches!(kind, S_IFREG | S_IFDIR) || node.special() {
+                return Err(EINVAL);
+            }
+        }
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    pub fn accessed(&mut self, node: Node) -> Result<()> {
+        self.regular(node)?;
+        self.inodes[usize::from(node.index)].metadata.atime = self.now;
+        Ok(())
+    }
+
+    pub fn readlink(&self, node: Node) -> Result<&[u8]> {
+        let inode = self.inode(node)?;
+        if inode.kind() != S_IFLNK {
+            return Err(EINVAL);
+        }
+        Ok(self.data(inode))
+    }
+
+    pub fn read(&mut self, node: Node, offset: u64, buf: &mut [u8]) -> Result<usize> {
+        let data = self.regular(node)?;
+        let Some(offset) = usize::try_from(offset)
+            .ok()
+            .filter(|&offset| offset < data.len())
+        else {
+            return Ok(0);
+        };
+        let count = (data.len() - offset).min(buf.len());
+        buf[..count].copy_from_slice(&data[offset..offset + count]);
+        if count != 0 {
+            self.accessed(node)?;
+        }
+        Ok(count)
+    }
+
+    pub fn write(
+        &mut self,
+        node: Node,
+        offset: u64,
+        buf: &[u8],
+        append: bool,
+    ) -> Result<(usize, u64)> {
+        self.writable(node)?;
+        let index = self.inode_index(node)?;
+        let inode = &self.inodes[index];
+        check_regular(inode)?;
+        let offset = if append { inode.metadata.size } else { offset };
+        if buf.is_empty() {
+            return Ok((0, offset));
+        }
+        let offset = usize::try_from(offset).map_err(|_| ENOSPC)?;
+        let end = offset
+            .checked_add(buf.len())
+            .ok_or(ENOSPC)?
+            .min(self.ram.len());
+        if offset >= end {
+            return Err(ENOSPC);
+        }
+        let requested = inode.data.len.max(end);
+        let max_len = self.resize_for_write(index, requested)?;
+        let end = end.min(max_len);
+        if offset >= end {
+            return Err(ENOSPC);
+        }
+        let count = end - offset;
+        let start = self.inodes[index].data.start;
+        let old_len = self.inodes[index].data.len;
+        self.ram[start + old_len..start + old_len.max(offset)].fill(0);
+        self.ram[start + offset..start + end].copy_from_slice(&buf[..count]);
+        self.set_len(index, old_len.max(end));
+        self.pages.write(index, offset, end);
+        Ok((count, end as u64))
+    }
+
+    pub fn truncate(&mut self, node: Node, len: u64) -> Result<()> {
+        self.writable(node)?;
+        let index = self.inode_index(node)?;
+        check_regular(&self.inodes[index])?;
+        let len = usize::try_from(len).map_err(|_| ENOSPC)?;
+        let old_len = self.inodes[index].data.len;
+        self.ensure_capacity(index, len)?;
+        if len > old_len {
+            let start = self.inodes[index].data.start;
+            self.ram[start + old_len..start + len].fill(0);
+        }
+        self.set_len(index, len);
+        if len == 0 {
+            self.inodes[index].data = Extent::EMPTY;
+        }
+        Ok(())
+    }
+
+    fn set_len(&mut self, index: usize, len: usize) {
+        self.pages.resize(index, len);
+        let inode = &mut self.inodes[index];
+        inode.data.len = len;
+        inode.metadata.size = len as u64;
+        inode.metadata.mtime = self.now;
+        inode.metadata.ctime = self.now;
+    }
+
+    fn resize_for_write(&mut self, index: usize, requested: usize) -> Result<usize> {
+        match self.ensure_capacity(index, requested) {
+            Ok(()) => Ok(requested),
+            Err(ENOSPC) => Ok(self.inodes[index].data.capacity),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn ensure_capacity(&mut self, index: usize, needed: usize) -> Result<()> {
+        let old = self.inodes[index].data;
+        if old.capacity >= needed {
+            return Ok(());
+        }
+        if needed > self.ram.len() {
+            return Err(ENOSPC);
+        }
+        let preferred = old
+            .capacity
+            .saturating_mul(2)
+            .max(128)
+            .max(needed)
+            .min(self.ram.len());
+        let (start, capacity) = if self.extent_fits(old.start, preferred, Some(index)) {
+            (old.start, preferred)
+        } else if self.extent_fits(old.start, needed, Some(index)) {
+            (old.start, needed)
+        } else if let Ok(start) = self.find_gap(preferred, Some(index)) {
+            (start, preferred)
+        } else {
+            (self.find_gap(needed, Some(index))?, needed)
+        };
+        if start != old.start {
+            self.ram.copy_within(old.start..old.start + old.len, start);
+        }
+        self.inodes[index].data = Extent {
+            start,
+            len: old.len,
+            capacity,
+        };
+        Ok(())
+    }
+
+    fn extent_fits(&self, start: usize, len: usize, ignore: Option<usize>) -> bool {
+        let Some(end) = start.checked_add(len).filter(|&end| end <= self.ram.len()) else {
+            return false;
+        };
+        self.overlap_end(start, end, ignore).is_none()
+    }
+
+    fn find_gap(&self, len: usize, ignore: Option<usize>) -> Result<usize> {
+        if len == 0 {
+            return Ok(0);
+        }
+        let mut start: usize = 0;
+        loop {
+            let end = start
+                .checked_add(len)
+                .filter(|&end| end <= self.ram.len())
+                .ok_or(ENOSPC)?;
+            let Some(after) = self.overlap_end(start, end, ignore) else {
+                return Ok(start);
+            };
+            start = after;
+        }
+    }
+
+    fn overlap_end(&self, start: usize, end: usize, ignore: Option<usize>) -> Option<usize> {
+        self.inodes
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, inode)| {
+                let extent = inode.data;
+                let extent_end = extent.start + extent.capacity;
+                (Some(idx) != ignore
+                    && extent.capacity != 0
+                    && start < extent_end
+                    && extent.start < end)
+                    .then_some(extent_end)
+            })
+            .max()
+    }
+
+    pub fn seek(&self, node: Node, offset: u64, delta: i64, whence: i32) -> Result<u64> {
+        let inode = self.inode(node)?;
+        if inode.kind() == S_IFCHR {
+            return Err(ESPIPE);
+        }
+        let base = match whence {
+            0 => 0,
+            1 => offset,
+            2 => self.stat(node)?.size,
+            3 | 4 if inode.kind() == S_IFREG => {
+                if delta < 0 {
+                    return Err(EINVAL);
+                }
+                if delta as u64 >= inode.metadata.size {
+                    return Err(ENXIO);
+                }
+                return self.pages.seek(
+                    usize::from(node.index),
+                    delta as usize,
+                    inode.data.len,
+                    whence == 3,
+                );
+            }
+            _ => return Err(EINVAL),
+        };
+        base.checked_add_signed(delta)
+            .filter(|&offset| offset <= i64::MAX as u64)
+            .ok_or(EINVAL)
+    }
+
+    /// Add one archive entry. Missing parent directories can be supplied
+    /// later with their real metadata. Archive paths never follow symlinks.
+    pub fn insert_newc(&mut self, entry: NewcEntry<'_>) -> Result<()> {
+        validate_path(entry.path)?;
+        if entry.path[0] == b'/' {
+            return Err(EINVAL);
+        }
+        let kind = entry.mode & S_IFMT;
+        if kind != S_IFDIR
+            && (entry.path.ends_with(b"/")
+                || entry.path.rsplit(|&byte| byte == b'/').next() == Some(b"."))
+        {
+            return Err(ENOTDIR);
+        }
+        match kind {
+            S_IFREG => {}
+            S_IFLNK => validate_path(entry.data)?,
+            S_IFDIR | S_IFCHR if entry.data.is_empty() => {}
+            _ => return Err(EINVAL),
+        }
+        let metadata = Stat {
+            mode: kind | (entry.mode & PERMS),
+            uid: entry.uid,
+            gid: entry.gid,
+            major: entry.major,
+            minor: entry.minor,
+            ..Stat::default()
+        };
+        let mut components = entry
+            .path
+            .split(|&byte| byte == b'/')
+            .filter(|part| !part.is_empty() && *part != b".")
+            .peekable();
+        let mut parent = ROOT;
+        if components.peek().is_none() {
+            if kind != S_IFDIR {
+                return Err(EISDIR);
+            }
+            self.update_archive_dir(ROOT, metadata)?;
+            return Ok(());
+        }
+        for part in components.clone() {
+            if part == b".." {
+                return Err(EINVAL);
+            }
+            Name::new(part)?;
+        }
+        while let Some(part) = components.next() {
+            let name = Name::new(part)?;
+            if components.peek().is_none() {
+                match self.child(parent, part) {
+                    Some(node) if kind == S_IFDIR => self.update_archive_dir(node, metadata)?,
+                    Some(_) => return Err(EEXIST),
+                    None => {
+                        self.add(parent, name, metadata, entry.data)?;
+                    }
+                }
+                return Ok(());
+            }
+            parent = match self.child(parent, part) {
+                Some(node) => {
+                    self.dir(node)?;
+                    node
+                }
+                None => {
+                    let mode = self.new_mode(parent, S_IFDIR, 0o755, 0)?;
+                    self.add(parent, name, mode, &[])?
+                }
+            };
+        }
+        Ok(())
+    }
+
+    fn update_archive_dir(&mut self, node: Node, metadata: Stat) -> Result<()> {
+        self.dir(node)?;
+        self.writable(node)?;
+        let index = self.inode_index(node)?;
+        let old = &mut self.inodes[index].metadata;
+        old.mode = metadata.mode;
+        old.uid = metadata.uid;
+        old.gid = metadata.gid;
+        Ok(())
+    }
+}
+
+fn validate_path(path: &[u8]) -> Result<()> {
+    if path.is_empty() {
+        return Err(ENOENT);
+    }
+    if path.len() >= PATH_MAX {
+        return Err(ENAMETOOLONG);
+    }
+    if path.contains(&0) {
+        return Err(EINVAL);
+    }
+    Ok(())
+}
+
+fn check_regular(inode: &Inode) -> Result<()> {
+    match inode.kind() {
+        S_IFREG => Ok(()),
+        S_IFDIR => Err(EISDIR),
+        S_IFCHR => Err(ENXIO),
+        _ => Err(EINVAL),
+    }
+}
+
+#[cfg(test)]
+#[path = "vfs/tests.rs"]
+mod tests;

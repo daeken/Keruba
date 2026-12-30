@@ -23,6 +23,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "keruba-linux"
+version = "0.1.0"
+dependencies = [
+ "arch-aarch64",
+]
+
+[[package]]
 name = "m2b-activation"
 version = "0.1.0"
 

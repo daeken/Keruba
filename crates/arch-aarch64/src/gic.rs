@@ -105,8 +105,8 @@ pub(crate) fn init_timer_irq() -> Result<(), EntryError> {
     Ok(())
 }
 
-/// Acknowledge the highest-priority Group 1 interrupt. Called only from the
-/// fixed IRQ vector; the caller must validate the returned INTID before
+/// Acknowledge the highest-priority Group 1 interrupt. The fixed IRQ vector
+/// and the userspace runtime validate the returned INTID before
 /// treating the interrupt as handled.
 pub(crate) fn acknowledge() -> u32 {
     let intid: u64;

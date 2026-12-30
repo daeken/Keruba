@@ -1,0 +1,608 @@
+//! Bounded descriptor tables, shared open descriptions, and pipe FIFOs.
+use super::vfs::{Node, Vfs};
+
+pub type Result<T> = core::result::Result<T, i32>;
+pub const O_ACCMODE: u32 = 3;
+pub const O_NONBLOCK: u32 = 0x800;
+pub const O_APPEND: u32 = 0x400;
+pub const O_CLOEXEC: u32 = 0x80000;
+pub const FD_CLOEXEC: u32 = 1;
+pub const POLLIN: u16 = 1;
+pub const POLLOUT: u16 = 4;
+pub const POLLERR: u16 = 8;
+pub const POLLHUP: u16 = 16;
+const EBADF: i32 = 9;
+const EAGAIN: i32 = 11;
+const EINVAL: i32 = 22;
+const ENFILE: i32 = 23;
+const EMFILE: i32 = 24;
+const EPIPE: i32 = 32;
+pub const MAX_FDS: usize = 64;
+const MAX_OFD: usize = 256;
+const MAX_PIPES: usize = 16;
+pub const PIPE_CAPACITY: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    File(Node),
+    Console,
+    PipeRead(usize),
+    PipeWrite(usize),
+    Socket(usize),
+    Pty { node: Node, id: usize, master: bool },
+}
+#[derive(Clone, Copy)]
+struct Descriptor {
+    ofd: usize,
+    cloexec: bool,
+}
+#[derive(Clone, Copy)]
+struct Ofd {
+    target: Target,
+    flags: u32,
+    offset: u64,
+    refs: u32,
+}
+#[derive(Clone, Copy)]
+struct Pipe {
+    used: bool,
+    reader: bool,
+    writer: bool,
+    head: usize,
+    len: usize,
+    data: [u8; PIPE_CAPACITY],
+}
+impl Pipe {
+    const EMPTY: Self = Self {
+        used: false,
+        reader: false,
+        writer: false,
+        head: 0,
+        len: 0,
+        data: [0; PIPE_CAPACITY],
+    };
+}
+
+pub struct Fds {
+    entries: [Option<Descriptor>; MAX_FDS],
+}
+impl Fds {
+    pub const fn new() -> Self {
+        Self {
+            entries: [None; MAX_FDS],
+        }
+    }
+}
+impl Default for Fds {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+pub struct Files {
+    pub ptys: crate::pty::Ptys,
+    ofds: [Option<Ofd>; MAX_OFD],
+    pipes: [Pipe; MAX_PIPES],
+}
+impl Files {
+    pub const fn new() -> Self {
+        Self {
+            ofds: [None; MAX_OFD],
+            ptys: crate::pty::Ptys::new(),
+            pipes: [Pipe::EMPTY; MAX_PIPES],
+        }
+    }
+    fn index(fds: &Fds, fd: i32) -> Result<usize> {
+        let i = usize::try_from(fd).map_err(|_| EBADF)?;
+        fds.entries
+            .get(i)
+            .and_then(|x| *x)
+            .map(|d| d.ofd)
+            .ok_or(EBADF)
+    }
+    fn descriptor(fds: &Fds, fd: i32) -> Result<Descriptor> {
+        let i = usize::try_from(fd).map_err(|_| EBADF)?;
+        fds.entries.get(i).and_then(|x| *x).ok_or(EBADF)
+    }
+    fn entry(&self, fds: &Fds, fd: i32) -> Result<&Ofd> {
+        self.ofds
+            .get(Self::index(fds, fd)?)
+            .and_then(Option::as_ref)
+            .ok_or(EBADF)
+    }
+    fn entry_mut(&mut self, fds: &Fds, fd: i32) -> Result<&mut Ofd> {
+        self.ofds
+            .get_mut(Self::index(fds, fd)?)
+            .and_then(Option::as_mut)
+            .ok_or(EBADF)
+    }
+    fn free_fd(fds: &Fds, min: usize) -> Result<usize> {
+        if min >= MAX_FDS {
+            return Err(EINVAL);
+        }
+        (min..MAX_FDS)
+            .find(|&i| fds.entries[i].is_none())
+            .ok_or(EMFILE)
+    }
+    fn free_ofd(&self) -> Result<usize> {
+        self.ofds.iter().position(Option::is_none).ok_or(ENFILE)
+    }
+
+    /// Check capacity before opening a file that may create or truncate it.
+    /// The caller holds the operation gate through the subsequent install.
+    pub fn check_install(&self, fds: &Fds) -> Result<()> {
+        Self::free_fd(fds, 0)?;
+        self.free_ofd()?;
+        Ok(())
+    }
+
+    /// Consumes one already-retained File node only on success. Pipe endpoints
+    /// can only be created together by `pipe2`. Socket IDs must be installed
+    /// once per socket; all further references must use dup/fork.
+    pub fn install(
+        &mut self,
+        fds: &mut Fds,
+        target: Target,
+        flags: u32,
+        cloexec: bool,
+    ) -> Result<i32> {
+        if matches!(target, Target::PipeRead(_) | Target::PipeWrite(_)) {
+            return Err(EINVAL);
+        }
+        if let Target::Socket(id) = target
+            && self
+                .ofds
+                .iter()
+                .flatten()
+                .any(|ofd| ofd.target == Target::Socket(id))
+        {
+            return Err(EINVAL);
+        }
+        let fd = Self::free_fd(fds, 0)?;
+        let ofd = self.free_ofd()?;
+        self.ofds[ofd] = Some(Ofd {
+            target,
+            flags: flags & !O_CLOEXEC,
+            offset: 0,
+            refs: 1,
+        });
+        fds.entries[fd] = Some(Descriptor { ofd, cloexec });
+        Ok(fd as i32)
+    }
+    pub fn target(&self, fds: &Fds, fd: i32) -> Result<Target> {
+        Ok(self.entry(fds, fd)?.target)
+    }
+    pub fn offset(&self, fds: &Fds, fd: i32) -> Result<u64> {
+        Ok(self.entry(fds, fd)?.offset)
+    }
+    pub fn set_offset(&mut self, fds: &Fds, fd: i32, offset: u64) -> Result<()> {
+        self.entry_mut(fds, fd)?.offset = offset;
+        Ok(())
+    }
+    pub fn getfl(&self, fds: &Fds, fd: i32) -> Result<u32> {
+        Ok(self.entry(fds, fd)?.flags)
+    }
+    pub fn setfl(&mut self, fds: &Fds, fd: i32, flags: u32) -> Result<()> {
+        let ofd = self.entry_mut(fds, fd)?;
+        ofd.flags = (ofd.flags & !(O_APPEND | O_NONBLOCK)) | (flags & (O_APPEND | O_NONBLOCK));
+        Ok(())
+    }
+    pub fn getfd(&self, fds: &Fds, fd: i32) -> Result<u32> {
+        Ok(if Self::descriptor(fds, fd)?.cloexec {
+            FD_CLOEXEC
+        } else {
+            0
+        })
+    }
+    pub fn setfd(&mut self, fds: &mut Fds, fd: i32, flags: u32) -> Result<()> {
+        let i = usize::try_from(fd).map_err(|_| EBADF)?;
+        let d = fds
+            .entries
+            .get_mut(i)
+            .and_then(Option::as_mut)
+            .ok_or(EBADF)?;
+        d.cloexec = flags & FD_CLOEXEC != 0;
+        Ok(())
+    }
+    pub fn dup_min(&mut self, fds: &mut Fds, fd: i32, min: i32, cloexec: bool) -> Result<i32> {
+        let old = Self::descriptor(fds, fd)?;
+        let min = usize::try_from(min).map_err(|_| EINVAL)?;
+        let dest = Self::free_fd(fds, min)?;
+        let ofd = self.ofds[old.ofd].as_mut().ok_or(EBADF)?;
+        ofd.refs = ofd.refs.checked_add(1).ok_or(ENFILE)?;
+        fds.entries[dest] = Some(Descriptor {
+            ofd: old.ofd,
+            cloexec,
+        });
+        Ok(dest as i32)
+    }
+    /// `dup3` semantics: old==new is EINVAL. Last socket close is reported
+    /// through `socket_closed`; the caller owns that socket table.
+    pub fn dup_to(
+        &mut self,
+        fds: &mut Fds,
+        old: i32,
+        new: i32,
+        cloexec: bool,
+        fs: &mut Vfs<'_>,
+        mut socket_closed: impl FnMut(usize),
+    ) -> Result<i32> {
+        let source = Self::descriptor(fds, old)?;
+        let dest = usize::try_from(new).map_err(|_| EBADF)?;
+        if dest >= MAX_FDS {
+            return Err(EBADF);
+        }
+        if old == new {
+            return Err(EINVAL);
+        }
+        self.ofds[source.ofd]
+            .as_ref()
+            .ok_or(EBADF)?
+            .refs
+            .checked_add(1)
+            .ok_or(ENFILE)?;
+        if fds.entries[dest].is_some() {
+            self.close(fds, new, fs, &mut socket_closed)?;
+        }
+        self.ofds[source.ofd].as_mut().ok_or(EBADF)?.refs += 1;
+        fds.entries[dest] = Some(Descriptor {
+            ofd: source.ofd,
+            cloexec,
+        });
+        Ok(new)
+    }
+    pub fn fork(&mut self, fds: &Fds) -> Result<Fds> {
+        // Count multiplicity first: failure cannot leave a partially cloned table.
+        let mut counts = [0u32; MAX_OFD];
+        for d in fds.entries.iter().flatten() {
+            counts[d.ofd] = counts[d.ofd].checked_add(1).ok_or(ENFILE)?;
+        }
+        for (i, &count) in counts.iter().enumerate() {
+            if count != 0 {
+                self.ofds[i]
+                    .as_ref()
+                    .ok_or(EBADF)?
+                    .refs
+                    .checked_add(count)
+                    .ok_or(ENFILE)?;
+            }
+        }
+        for (i, &count) in counts.iter().enumerate() {
+            if count != 0 {
+                self.ofds[i].as_mut().unwrap().refs += count;
+            }
+        }
+        Ok(Fds {
+            entries: fds.entries,
+        })
+    }
+    pub fn close(
+        &mut self,
+        fds: &mut Fds,
+        fd: i32,
+        fs: &mut Vfs<'_>,
+        mut socket_closed: impl FnMut(usize),
+    ) -> Result<()> {
+        let i = usize::try_from(fd).map_err(|_| EBADF)?;
+        let d = fds.entries.get_mut(i).and_then(Option::take).ok_or(EBADF)?;
+        let ofd = self.ofds[d.ofd].as_mut().ok_or(EBADF)?;
+        ofd.refs -= 1;
+        if ofd.refs != 0 {
+            return Ok(());
+        }
+        let target = ofd.target;
+        self.ofds[d.ofd] = None;
+        match target {
+            Target::File(node) => fs.release(node)?,
+            Target::Socket(id) => socket_closed(id),
+            Target::Pty { node, id, master } => {
+                self.ptys.close(id, master, fs)?;
+                fs.release(node)?;
+            }
+            Target::PipeRead(id) | Target::PipeWrite(id) => {
+                let pipe = &mut self.pipes[id];
+                match target {
+                    Target::PipeRead(_) => pipe.reader = false,
+                    _ => pipe.writer = false,
+                }
+                if !pipe.reader && !pipe.writer {
+                    *pipe = Pipe::EMPTY;
+                }
+            }
+            Target::Console => {}
+        }
+        Ok(())
+    }
+    pub fn close_all(
+        &mut self,
+        fds: &mut Fds,
+        fs: &mut Vfs<'_>,
+        mut socket_closed: impl FnMut(usize),
+    ) -> Result<()> {
+        for i in 0..MAX_FDS {
+            if fds.entries[i].is_some() {
+                self.close(fds, i as i32, fs, &mut socket_closed)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn close_exec(
+        &mut self,
+        fds: &mut Fds,
+        fs: &mut Vfs<'_>,
+        mut socket_closed: impl FnMut(usize),
+    ) -> Result<()> {
+        for i in 0..MAX_FDS {
+            if fds.entries[i].is_some_and(|d| d.cloexec) {
+                self.close(fds, i as i32, fs, &mut socket_closed)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn pipe2(&mut self, fds: &mut Fds, flags: u32) -> Result<(i32, i32)> {
+        if flags & !(O_NONBLOCK | O_CLOEXEC) != 0 {
+            return Err(EINVAL);
+        }
+        let r = Self::free_fd(fds, 0)?;
+        let w = (r + 1..MAX_FDS)
+            .find(|&i| fds.entries[i].is_none())
+            .ok_or(EMFILE)?;
+        let mut slots = self
+            .ofds
+            .iter()
+            .enumerate()
+            .filter_map(|(i, x)| x.is_none().then_some(i));
+        let ro = slots.next().ok_or(ENFILE)?;
+        let wo = slots.next().ok_or(ENFILE)?;
+        let id = self.pipes.iter().position(|p| !p.used).ok_or(ENFILE)?;
+        self.pipes[id] = Pipe {
+            used: true,
+            reader: true,
+            writer: true,
+            ..Pipe::EMPTY
+        };
+        self.ofds[ro] = Some(Ofd {
+            target: Target::PipeRead(id),
+            flags: flags & O_NONBLOCK,
+            offset: 0,
+            refs: 1,
+        });
+        self.ofds[wo] = Some(Ofd {
+            target: Target::PipeWrite(id),
+            flags: (flags & O_NONBLOCK) | 1,
+            offset: 0,
+            refs: 1,
+        });
+        fds.entries[r] = Some(Descriptor {
+            ofd: ro,
+            cloexec: flags & O_CLOEXEC != 0,
+        });
+        fds.entries[w] = Some(Descriptor {
+            ofd: wo,
+            cloexec: flags & O_CLOEXEC != 0,
+        });
+        Ok((r as i32, w as i32))
+    }
+    pub fn pipe_read(&mut self, fds: &Fds, fd: i32, out: &mut [u8]) -> Result<usize> {
+        let Target::PipeRead(id) = self.target(fds, fd)? else {
+            return Err(EBADF);
+        };
+        if out.is_empty() {
+            return Ok(0);
+        }
+        let p = &mut self.pipes[id];
+        if p.len == 0 {
+            return if p.writer { Err(EAGAIN) } else { Ok(0) };
+        }
+        let n = out.len().min(p.len);
+        for b in &mut out[..n] {
+            *b = p.data[p.head];
+            p.head = (p.head + 1) % PIPE_CAPACITY;
+        }
+        p.len -= n;
+        Ok(n)
+    }
+    pub fn pipe_write(&mut self, fds: &Fds, fd: i32, data: &[u8]) -> Result<usize> {
+        let Target::PipeWrite(id) = self.target(fds, fd)? else {
+            return Err(EBADF);
+        };
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let p = &mut self.pipes[id];
+        if !p.reader {
+            return Err(EPIPE);
+        }
+        let free = PIPE_CAPACITY - p.len;
+        if free == 0 || (data.len() <= PIPE_CAPACITY && data.len() > free) {
+            return Err(EAGAIN);
+        }
+        let n = free.min(data.len());
+        for &b in &data[..n] {
+            let at = (p.head + p.len) % PIPE_CAPACITY;
+            p.data[at] = b;
+            p.len += 1;
+        }
+        Ok(n)
+    }
+    /// Pipe readiness flags. Non-pipe targets are handled by their backend.
+    pub fn poll(&self, fds: &Fds, fd: i32) -> Result<u16> {
+        match self.target(fds, fd)? {
+            Target::PipeRead(id) => {
+                let p = &self.pipes[id];
+                Ok((if p.len > 0 { POLLIN } else { 0 }) | (if !p.writer { POLLHUP } else { 0 }))
+            }
+            Target::PipeWrite(id) => {
+                let p = &self.pipes[id];
+                Ok((if p.len < PIPE_CAPACITY { POLLOUT } else { 0 })
+                    | (if !p.reader { POLLERR } else { 0 }))
+            }
+            _ => Err(EINVAL),
+        }
+    }
+}
+impl Default for Files {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::vfs::{OpenOptions, ROOT};
+    use super::*;
+    #[test]
+    fn pipe_lifetime_fork_dup_and_eof() {
+        let mut memory = [0; 4096];
+        let mut fs = Vfs::new(&mut memory);
+        let mut files = Files::new();
+        let mut parent = Fds::new();
+        let (r, w) = files.pipe2(&mut parent, 0).unwrap();
+        let mut child = files.fork(&parent).unwrap();
+        let w2 = files.dup_min(&mut child, w, 3, false).unwrap();
+        files.close(&mut parent, w, &mut fs, |_| {}).unwrap();
+        files.close(&mut child, w, &mut fs, |_| {}).unwrap();
+        let mut out = [0; 8];
+        assert_eq!(files.pipe_read(&parent, r, &mut out), Err(EAGAIN));
+        assert_eq!(files.pipe_write(&child, w2, b"abc"), Ok(3));
+        assert_eq!(files.pipe_read(&parent, r, &mut out), Ok(3));
+        assert_eq!(&out[..3], b"abc");
+        files.close(&mut child, w2, &mut fs, |_| {}).unwrap();
+        assert_eq!(files.poll(&parent, r), Ok(POLLHUP));
+        assert_eq!(files.pipe_read(&parent, r, &mut out), Ok(0));
+        files.close_all(&mut child, &mut fs, |_| {}).unwrap();
+        files.close_all(&mut parent, &mut fs, |_| {}).unwrap();
+    }
+    #[test]
+    fn fifo_wrap_atomic_write_and_peer_close() {
+        let mut memory = [0; 256];
+        let mut fs = Vfs::new(&mut memory);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let (r, w) = files.pipe2(&mut fds, O_NONBLOCK).unwrap();
+        let data = [0x42; PIPE_CAPACITY];
+        assert_eq!(files.pipe_write(&fds, w, &data), Ok(PIPE_CAPACITY));
+        assert_eq!(files.pipe_write(&fds, w, b"x"), Err(EAGAIN));
+        let mut out = [0; 256];
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(256));
+        assert_eq!(out, [0x42; 256]);
+        assert_eq!(files.pipe_write(&fds, w, &[0x31; 257]), Err(EAGAIN));
+        assert_eq!(files.pipe_write(&fds, w, &[0x31; 256]), Ok(256));
+        let mut all = [0; PIPE_CAPACITY];
+        assert_eq!(files.pipe_read(&fds, r, &mut all), Ok(PIPE_CAPACITY));
+        assert!(all[..3840].iter().all(|&x| x == 0x42));
+        assert!(all[3840..].iter().all(|&x| x == 0x31));
+        files.close(&mut fds, r, &mut fs, |_| {}).unwrap();
+        assert_eq!(files.pipe_write(&fds, w, b"x"), Err(EPIPE));
+        assert_eq!(files.pipe_write(&fds, w, b""), Ok(0));
+        assert_ne!(files.poll(&fds, w).unwrap() & POLLERR, 0);
+    }
+    #[test]
+    fn descriptors_share_flags_offset_and_final_file_reference() {
+        let mut memory = [0; 4096];
+        let mut fs = Vfs::new(&mut memory);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let node = fs
+            .open(
+                ROOT,
+                b"file",
+                OpenOptions {
+                    create: true,
+                    write: true,
+                    mode: 0o600,
+                    ..OpenOptions::default()
+                },
+            )
+            .unwrap();
+        let fd = files
+            .install(&mut fds, Target::File(node), 1, false)
+            .unwrap();
+        let dup = files.dup_min(&mut fds, fd, 0, true).unwrap();
+        files.set_offset(&fds, fd, 33).unwrap();
+        assert_eq!(files.offset(&fds, dup), Ok(33));
+        files.setfl(&fds, dup, O_NONBLOCK | O_APPEND).unwrap();
+        assert_eq!(files.getfl(&fds, fd), Ok(1 | O_NONBLOCK | O_APPEND));
+        assert_eq!(files.getfd(&fds, fd), Ok(0));
+        assert_eq!(files.getfd(&fds, dup), Ok(FD_CLOEXEC));
+        fs.unlink(ROOT, b"file", false).unwrap();
+        files.close_exec(&mut fds, &mut fs, |_| {}).unwrap();
+        assert!(fs.stat(node).is_ok());
+        assert_eq!(files.target(&fds, dup), Err(EBADF));
+        files.close(&mut fds, fd, &mut fs, |_| {}).unwrap();
+        assert!(fs.stat(node).is_err());
+    }
+    #[test]
+    fn allocation_failures_are_atomic_and_dup_replace() {
+        let mut memory = [0; 256];
+        let mut fs = Vfs::new(&mut memory);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        for _ in 0..63 {
+            files.install(&mut fds, Target::Console, 2, false).unwrap();
+        }
+        assert_eq!(files.pipe2(&mut fds, O_CLOEXEC), Err(EMFILE));
+        assert_eq!(files.check_install(&fds), Ok(()));
+        assert_eq!(files.install(&mut fds, Target::Console, 2, false), Ok(63));
+        assert_eq!(files.check_install(&fds), Err(EMFILE));
+        assert_eq!(
+            files.dup_to(&mut fds, 0, 0, false, &mut fs, |_| {}),
+            Err(EINVAL)
+        );
+        assert_eq!(files.dup_to(&mut fds, 0, 63, true, &mut fs, |_| {}), Ok(63));
+        assert_eq!(files.getfd(&fds, 63), Ok(FD_CLOEXEC));
+    }
+    #[test]
+    fn check_install_detects_global_description_exhaustion() {
+        let mut files = Files::new();
+        let mut tables: [Fds; MAX_OFD.div_ceil(MAX_FDS)] = core::array::from_fn(|_| Fds::new());
+        for (index, table) in tables.iter_mut().enumerate() {
+            let count = (MAX_OFD - index * MAX_FDS).min(MAX_FDS);
+            for _ in 0..count {
+                files.install(table, Target::Console, 2, false).unwrap();
+            }
+        }
+        let spare = Fds::new();
+        assert_eq!(files.check_install(&spare), Err(ENFILE));
+        assert_eq!(files.target(&spare, 0), Err(EBADF));
+    }
+    #[test]
+    fn socket_last_close_reported_once() {
+        let mut memory = [0; 256];
+        let mut fs = Vfs::new(&mut memory);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let fd = files
+            .install(&mut fds, Target::Socket(7), 2, false)
+            .unwrap();
+        assert_eq!(
+            files.install(&mut fds, Target::Socket(7), 2, false),
+            Err(EINVAL)
+        );
+        let dup = files.dup_min(&mut fds, fd, 0, false).unwrap();
+        let mut closed = Vec::new();
+        files
+            .close(&mut fds, fd, &mut fs, |id| closed.push(id))
+            .unwrap();
+        assert!(closed.is_empty());
+        files
+            .close(&mut fds, dup, &mut fs, |id| closed.push(id))
+            .unwrap();
+        assert_eq!(closed, [7]);
+    }
+    #[test]
+    fn pipe_pool_exhaustion_does_not_allocate_descriptors() {
+        let mut memory = [0; 256];
+        let mut fs = Vfs::new(&mut memory);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let mut pairs = [(0, 0); MAX_PIPES];
+        for pair in &mut pairs {
+            *pair = files.pipe2(&mut fds, 0).unwrap();
+        }
+        assert_eq!(files.pipe2(&mut fds, 0), Err(ENFILE));
+        assert_eq!(files.install(&mut fds, Target::Console, 0, false), Ok(32));
+        files.close(&mut fds, pairs[0].0, &mut fs, |_| {}).unwrap();
+        files.close(&mut fds, pairs[0].1, &mut fs, |_| {}).unwrap();
+        assert_eq!(files.pipe2(&mut fds, O_CLOEXEC), Ok((0, 1)));
+    }
+}

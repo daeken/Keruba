@@ -1,0 +1,456 @@
+//! One thread per process. Ordinary fork eagerly copies the address space.
+//! vfork transfers its exclusive use to the child and parks the parent's
+//! registers until exec or exit. PIDs increase monotonically across slot reuse.
+
+use crate::{Kernel, RESUME, RETRY, State, Task, exec, memory};
+use keruba_linux::{
+    fd::{FD_CLOEXEC, Target},
+    signal::{SA_NOCLDWAIT, SIG_IGN, SignalInfo},
+    vfs,
+    vfs::Result,
+};
+
+const SIGCHLD: u8 = 17;
+const VM: usize = 0x100;
+const VFORK: usize = 0x4000;
+const SETTLS: usize = 0x80000;
+const PARENT_SETTID: usize = 0x100000;
+const CHILD_CLEARTID: usize = 0x200000;
+const CHILD_SETTID: usize = 0x1000000;
+
+impl Kernel<'_> {
+    fn clone_process(&mut self, args: [usize; 6]) -> Result<usize> {
+        let [flags, sp, ptid, tls, ctid, _] = args;
+        if flags & 0xff != SIGCHLD as usize
+            || flags & !(0xff | VM | VFORK | SETTLS | PARENT_SETTID | CHILD_SETTID | CHILD_CLEARTID)
+                != 0
+        {
+            return Err(22);
+        }
+        let vfork = flags & (VM | VFORK) == VM | VFORK;
+        if !vfork && flags & (VM | VFORK) != 0 {
+            return Err(22);
+        }
+        if flags & PARENT_SETTID != 0 {
+            self.check_write(ptid, 4)?
+        }
+        if flags & CHILD_SETTID != 0 {
+            self.check_write(ctid, 4)?
+        }
+        let i = self
+            .tasks
+            .iter()
+            .position(|t| t.state == State::Free)
+            .ok_or(11)?;
+        let pid = self.next_pid;
+        let next = pid.checked_add(1).ok_or(11)?;
+        let p = self.current;
+        let parent = &mut self.tasks[p];
+        let cwd = parent.cwd;
+        self.fs.retain(cwd)?;
+        let mut fds = match self.files.fork(&parent.fds) {
+            Ok(f) => f,
+            Err(e) => {
+                self.fs.release(cwd).unwrap();
+                return Err(e);
+            }
+        };
+        let mut ctx = if vfork {
+            parent.state = State::Vfork;
+            parent.saved_regs = Some(parent.ctx().regs);
+            parent.context.take().unwrap()
+        } else {
+            let space = match self.memory.duplicate(&parent.ctx().space) {
+                Ok(s) => s,
+                Err(e) => {
+                    self.files
+                        .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
+                        .unwrap();
+                    self.fs.release(cwd).unwrap();
+                    return Err(e);
+                }
+            };
+            self.memory.bind(space, parent.ctx().regs)
+        };
+        self.fs.retain(parent.exe).expect("live executable");
+        self.next_pid = next;
+        ctx.regs.x[0] = 0;
+        if sp != 0 {
+            ctx.regs.sp = sp
+        }
+        if flags & SETTLS != 0 {
+            ctx.regs.tls = tls
+        }
+        if flags & PARENT_SETTID != 0 {
+            let space = if vfork {
+                &ctx.space
+            } else {
+                &parent.ctx().space
+            };
+            self.memory.write(space, ptid, &pid.to_le_bytes()).unwrap()
+        }
+        if flags & CHILD_SETTID != 0 {
+            self.memory.activate(&ctx.space);
+            self.memory
+                .write(&ctx.space, ctid, &pid.to_le_bytes())
+                .unwrap()
+        }
+        self.tasks[i] = Task {
+            state: State::Live,
+            pid,
+            ppid: parent.pid,
+            pgid: parent.pgid,
+            sid: parent.sid,
+            context: Some(ctx),
+            fds,
+            cwd,
+            exe: parent.exe,
+            command: parent.command,
+            usage: crate::procfs::Usage::new(),
+            umask: parent.umask,
+            groups: parent.groups,
+            signals: parent.signals.fork(),
+            clear_tid: if flags & CHILD_CLEARTID != 0 { ctid } else { 0 },
+            vfork_parent: vfork.then_some(p),
+            brk: parent.brk,
+            floor: parent.floor,
+            ..Task::empty()
+        };
+        self.fs.publish_task(i, pid);
+        Ok(pid as usize)
+    }
+    fn release_vfork(&mut self) -> bool {
+        let Some(p) = self.task_mut().vfork_parent.take() else {
+            return false;
+        };
+        let mut ctx = self.task_mut().context.take().unwrap();
+        let parent = &mut self.tasks[p];
+        assert_eq!(parent.state, State::Vfork);
+        ctx.regs = parent.saved_regs.take().unwrap();
+        parent.context = Some(ctx);
+        parent.state = State::Live;
+        true
+    }
+    fn execve(
+        &mut self,
+        dirfd: i32,
+        name: usize,
+        argv: usize,
+        env: usize,
+        flags: u32,
+    ) -> Result<usize> {
+        const AT_FDCWD: i32 = -100;
+        const NOFOLLOW: u32 = 0x100;
+        const EMPTY_PATH: u32 = 0x1000;
+        if flags & !(NOFOLLOW | EMPTY_PATH) != 0 {
+            return Err(22);
+        }
+        let mut path = [0u8; 4096];
+        let mut len = self.cstr(name, &mut path)?;
+        let cwd = self.task().cwd;
+        let file = if len == 0 {
+            if flags & EMPTY_PATH == 0 {
+                return Err(2);
+            }
+            if dirfd == AT_FDCWD {
+                return Err(13);
+            }
+            let Target::File(node) = self.fd_target(dirfd)? else {
+                return Err(13);
+            };
+            node
+        } else {
+            let path = &path[..len];
+            self.fs
+                .lookup(self.at(dirfd, path)?, path, flags & NOFOLLOW == 0)?
+        };
+        if self.fs.stat(file)?.mode & vfs::S_IFMT == vfs::S_IFLNK {
+            return Err(40);
+        }
+        if dirfd != AT_FDCWD && !path[..len].starts_with(b"/") {
+            // Linux exposes a dirfd-relative executable as /dev/fd/N[/name].
+            // A script interpreter cannot re-open an already closed dirfd.
+            if self.files.getfd(&self.task().fds, dirfd)? & FD_CLOEXEC != 0
+                && self
+                    .fs
+                    .regular(file)
+                    .is_ok_and(|data| data.starts_with(b"#!"))
+            {
+                return Err(2);
+            }
+            let mut digits = [0; 10];
+            let mut offset = digits.len();
+            let mut number = dirfd as u32;
+            loop {
+                offset -= 1;
+                digits[offset] = b'0' + (number % 10) as u8;
+                number /= 10;
+                if number == 0 {
+                    break;
+                }
+            }
+            let prefix = b"/dev/fd/";
+            let end = prefix.len() + digits.len() - offset;
+            let start = end + usize::from(len != 0);
+            if start + len >= path.len() {
+                return Err(36);
+            }
+            path.copy_within(..len, start);
+            path[..prefix.len()].copy_from_slice(prefix);
+            path[prefix.len()..end].copy_from_slice(&digits[offset..]);
+            if len != 0 {
+                path[end] = b'/'
+            }
+            len += start;
+        }
+        let args = exec::Arguments::from_user(&self.memory, &self.task().ctx().space, argv, env)?;
+        let image = exec::load_node(
+            &mut self.memory,
+            &self.fs,
+            file,
+            cwd,
+            &path[..len],
+            &args,
+            self.net.seed()?,
+        )?;
+        self.fs.retain(image.file).expect("loaded executable");
+        self.fs.release(self.task().exe).unwrap();
+        self.task_mut().exe = image.file;
+        self.task_mut().command = image.command;
+        if self.release_vfork() {
+            self.tasks[self.current].context = Some(self.memory.bind(image.space, image.regs));
+        } else {
+            self.memory
+                .replace(self.tasks[self.current].ctx_mut(), image.space, image.regs)
+        }
+        let task = &mut self.tasks[self.current];
+        task.signals.exec();
+        task.clear_tid = 0;
+        task.execed = true;
+        task.floor = image.brk;
+        task.brk = image.brk;
+        self.files
+            .close_exec(&mut task.fds, &mut self.fs, |id| self.net.close(id))
+            .unwrap();
+        Err(RESUME)
+    }
+    fn release_task(&mut self, i: usize) {
+        let task = &mut self.tasks[i];
+        self.files
+            .close_all(&mut task.fds, &mut self.fs, |id| self.net.close(id))
+            .unwrap();
+        self.fs.release(task.cwd).unwrap();
+        self.fs.release(task.exe).unwrap();
+        if let Some(ctx) = task.context.take() {
+            self.memory.destroy(ctx.space)
+        }
+        task.pending = None;
+    }
+    pub(crate) fn shutdown(&mut self) -> ! {
+        self.flush_serial();
+        for i in 0..self.tasks.len() {
+            if matches!(
+                self.tasks[i].state,
+                State::Live | State::Stopped | State::Vfork
+            ) {
+                self.release_task(i);
+                self.tasks[i].state = State::Free;
+            }
+        }
+        self.memory.assert_drained();
+        if self.audit {
+            let (retired, frame, old, fresh) = self.memory.check_reuse();
+            self.uart.write_args(format_args!(
+                "Keruba MMU drained={retired} frame={frame} old={old} new={fresh} zero=4096\n"
+            ));
+        }
+        #[cfg(keruba_network)]
+        self.net.stop();
+        self.uart.write_line("Keruba power down");
+        memory::poweroff()
+    }
+    pub(crate) fn exit_current(&mut self, status: u32) {
+        let (pid, ppid, tid) = (self.task().pid, self.task().ppid, self.task().clear_tid);
+        if tid != 0 {
+            let _ = self.copyout(tid, &0u32.to_le_bytes());
+        }
+        if pid == 1 {
+            self.flush_serial();
+            self.uart
+                .write_args(format_args!("Keruba init wait status {status}\n"));
+            self.shutdown();
+        }
+        self.release_vfork();
+        self.release_task(self.current);
+        if self.tty.session == pid {
+            self.tty.session = 0;
+            self.tty.fg = 0
+        }
+        if let Some(id) = self.files.ptys.controlling(pid) {
+            let tty = self.files.ptys.tty_mut(id).expect("session");
+            tty.session = 0;
+            tty.fg = 0;
+        }
+        let mut reap = false;
+        for t in &mut self.tasks {
+            if t.state == State::Free {
+                continue;
+            }
+            if t.ppid == pid {
+                t.ppid = 1
+            }
+            if t.pid == ppid {
+                let disposition = t.signals.action(SIGCHLD).unwrap();
+                reap = disposition.handler == SIG_IGN || disposition.flags & SA_NOCLDWAIT != 0;
+                let (code, value) = if status & 127 == 0 {
+                    (1, status >> 8)
+                } else {
+                    (2, status & 127)
+                };
+                let _ = t
+                    .signals
+                    .queue(SignalInfo::child(code, pid, 0, value as i32));
+            }
+        }
+        self.task_mut().state = if reap {
+            self.fs.unpublish_task(self.current);
+            State::Free
+        } else {
+            State::Zombie(status)
+        };
+    }
+    fn wait(&mut self, a: [usize; 6]) -> Result<usize> {
+        let pid = a[0] as i32;
+        let options = a[2] as u32;
+        if options & !(1 | 2 | 8 | 0xe0000000) != 0 {
+            return Err(22);
+        }
+        let mut eligible = false;
+        for i in 0..self.tasks.len() {
+            let child = &self.tasks[i];
+            if child.state == State::Free || child.ppid != self.task().pid {
+                continue;
+            }
+            if !match pid {
+                -1 => true,
+                0 => child.pgid == self.task().pgid,
+                n if n < 0 => n.checked_neg() == Some(child.pgid),
+                n => child.pid == n,
+            } {
+                continue;
+            }
+            eligible = true;
+            let (status, reap) = match child.state {
+                State::Zombie(status) => (status, true),
+                _ => match child.stop_event {
+                    Some(0xffff) if options & 8 != 0 => (0xffff, false),
+                    Some(s) if s != 0xffff && options & 2 != 0 => (s, false),
+                    _ => continue,
+                },
+            };
+            let id = child.pid;
+            if a[1] != 0 {
+                self.check_write(a[1], 4)?
+            }
+            if a[3] != 0 {
+                return Err(95);
+            }
+            if a[1] != 0 {
+                self.copyout(a[1], &status.to_le_bytes())?
+            }
+            if reap {
+                self.fs.unpublish_task(i);
+                self.tasks[i] = Task::empty()
+            } else {
+                self.tasks[i].stop_event = None
+            }
+            return Ok(id as usize);
+        }
+        if !eligible {
+            Err(10)
+        } else if options & 1 != 0 {
+            Ok(0)
+        } else {
+            Err(RETRY)
+        }
+    }
+    fn setpgid(&mut self, pid: i32, group: i32) -> Result<usize> {
+        if group < 0 {
+            return Err(22);
+        }
+        let (me, sid) = (self.task().pid, self.task().sid);
+        let pid = if pid == 0 { me } else { pid };
+        let group = if group == 0 { pid } else { group };
+        let i = self.find_pid(pid).ok_or(3)?;
+        let t = &self.tasks[i];
+        if pid != me && t.ppid != me {
+            return Err(3);
+        }
+        if pid != me && t.execed {
+            return Err(13);
+        }
+        if t.sid != sid || pid == sid {
+            return Err(1);
+        }
+        if group != pid
+            && !self
+                .tasks
+                .iter()
+                .any(|t| t.state != State::Free && t.sid == sid && t.pgid == group)
+        {
+            return Err(1);
+        }
+        self.tasks[i].pgid = group;
+        Ok(0)
+    }
+    fn find_pid(&self, pid: i32) -> Option<usize> {
+        self.tasks
+            .iter()
+            .position(|t| t.pid == pid && t.state != State::Free)
+    }
+    pub(crate) fn process_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
+        match num {
+            93 | 94 => {
+                self.exit_current(((a[0] as u32) & 255) << 8);
+                Err(RESUME)
+            }
+            96 => {
+                self.task_mut().clear_tid = a[0];
+                Ok(self.task().pid as usize)
+            }
+            154 => self.setpgid(a[0] as i32, a[1] as i32),
+            155 | 156 => {
+                let i = if a[0] == 0 {
+                    self.current
+                } else {
+                    self.find_pid(a[0] as i32).ok_or(3)?
+                };
+                Ok(if num == 155 {
+                    self.tasks[i].pgid
+                } else {
+                    self.tasks[i].sid
+                } as usize)
+            }
+            157 => {
+                let pid = self.task().pid;
+                if self
+                    .tasks
+                    .iter()
+                    .any(|t| t.state != State::Free && t.pgid == pid)
+                {
+                    return Err(1);
+                }
+                self.task_mut().pgid = pid;
+                self.task_mut().sid = pid;
+                Ok(pid as usize)
+            }
+            172 | 178 => Ok(self.task().pid as usize),
+            173 => Ok(self.task().ppid as usize),
+            220 => self.clone_process(a),
+            221 => self.execve(-100, a[0], a[1], a[2], 0),
+            281 => self.execve(a[0] as i32, a[1], a[2], a[3], a[4] as u32),
+            260 => self.wait(a),
+            _ => Err(38),
+        }
+    }
+}

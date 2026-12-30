@@ -1,0 +1,245 @@
+//! Read-only process entries. An open descriptor can outlive removal without
+//! pinning the task or referring to a successor. PIDs never repeat in a boot.
+use super::*;
+
+pub const TASKS: usize = 16;
+const SELF: usize = 0;
+const UPTIME: usize = 1;
+const START: usize = 2;
+const FIELDS: [&[u8]; 5] = [b"fd", b"stat", b"status", b"cmdline", b"comm"];
+const WIDTH: usize = 1 + FIELDS.len();
+pub(super) const SLOTS: usize = START + WIDTH * TASKS;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Info {
+    Uptime,
+    Process(usize),
+    Descriptors(usize),
+    Stat(usize),
+    Status(usize),
+    Cmdline(usize),
+    Comm(usize),
+}
+
+impl Node {
+    pub(super) fn special(self) -> bool {
+        usize::from(self.index) >= MAX_INODES
+    }
+}
+
+impl Vfs<'_> {
+    pub(super) fn writable(&self, node: Node) -> Result<()> {
+        if node.special() || self.proc_root == Some(node) {
+            Err(30) // EROFS
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Check the generation even for an old descriptor with the same index as
+    /// a newly published task.
+    pub fn info(&self, node: Node) -> Result<Option<Info>> {
+        let Some(i) = self.inode_index(node)?.checked_sub(MAX_INODES) else {
+            return Ok(None);
+        };
+        match i {
+            SELF => Ok(None),
+            UPTIME => Ok(Some(Info::Uptime)),
+            _ => {
+                let task = (i - START) / WIDTH;
+                Ok(Some(match (i - START) % WIDTH {
+                    0 => Info::Process(task),
+                    1 => Info::Descriptors(task),
+                    2 => Info::Stat(task),
+                    3 => Info::Status(task),
+                    4 => Info::Cmdline(task),
+                    5 => Info::Comm(task),
+                    _ => unreachable!(),
+                }))
+            }
+        }
+    }
+
+    pub fn proc_root(&self) -> Option<Node> {
+        self.proc_root
+    }
+
+    pub fn mount_proc(&mut self, root: Node) -> Result<()> {
+        self.dir(root)?;
+        if self.proc_root.is_some() || self.has_children(root) || root.special() {
+            return Err(EBUSY);
+        }
+        self.proc_root = Some(root);
+        self.publish(SELF, 1, root, b"self", S_IFLNK | 0o777);
+        self.publish(UPTIME, 1, root, b"uptime", S_IFREG | 0o444);
+        Ok(())
+    }
+
+    /// The dispatcher selects the caller before resolving any of its paths.
+    pub fn set_caller(&mut self, task: usize) {
+        if self.proc_root.is_some() {
+            let i = MAX_DIRENTS + START + task * WIDTH;
+            self.proc_alias = self.entries[i].as_ref().expect("published caller").name;
+            self.inodes[MAX_INODES + SELF].metadata.size = self.proc_alias.len.into();
+        }
+    }
+
+    pub fn publish_task(&mut self, task: usize, pid: i32) {
+        let Some(root) = self.proc_root else { return };
+        assert!(task < TASKS && pid > 0);
+        let mut digits = [0; 10];
+        let mut at = digits.len();
+        let mut value = pid;
+        while value > 0 {
+            at -= 1;
+            digits[at] = b'0' + (value % 10) as u8;
+            value /= 10;
+        }
+        let start = START + task * WIDTH;
+        let parent = self.publish(start, pid as u32, root, &digits[at..], S_IFDIR | 0o555);
+        for (i, name) in FIELDS.iter().enumerate() {
+            let mode = if i == 0 {
+                S_IFDIR | 0o500
+            } else {
+                S_IFREG | 0o444
+            };
+            self.publish(start + 1 + i, pid as u32, parent, name, mode);
+        }
+    }
+
+    pub fn unpublish_task(&mut self, task: usize) {
+        if self.proc_root.is_none() {
+            return;
+        }
+        let start = START + task * WIDTH;
+        for slot in (start..start + WIDTH).rev() {
+            let entry = self.entries[MAX_DIRENTS + slot]
+                .take()
+                .expect("published task");
+            let i = MAX_INODES + slot;
+            let inode = self.inodes[i];
+            if inode.kind() == S_IFDIR {
+                self.touch_dir(entry.parent, -1);
+            }
+            self.inodes[i] = Inode {
+                generation: inode.generation,
+                ..Inode::EMPTY
+            };
+        }
+    }
+
+    fn publish(
+        &mut self,
+        slot: usize,
+        generation: u32,
+        parent: Node,
+        name: &[u8],
+        mode: u32,
+    ) -> Node {
+        let i = MAX_INODES + slot;
+        assert!(self.entries[MAX_DIRENTS + slot].is_none());
+        assert!(generation > self.inodes[i].generation);
+        let node = Node {
+            index: i as u16,
+            generation,
+        };
+        let dir = mode & S_IFMT == S_IFDIR;
+        let metadata = Stat {
+            ino: (1 << 62) | (u64::from(generation) << 16) | i as u64,
+            mode,
+            nlink: if dir { 2 } else { 1 },
+            ctime: self.now,
+            mtime: self.now,
+            atime: self.now,
+            ..Stat::default()
+        };
+        self.inodes[i] = Inode {
+            generation,
+            metadata,
+            parent,
+            ..Inode::EMPTY
+        };
+        self.entries[MAX_DIRENTS + slot] = Some(DirectoryEntry {
+            parent,
+            node,
+            name: Name::new(name).expect("short internal name"),
+        });
+        if dir {
+            self.touch_dir(parent, 1);
+        }
+        node
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proc_fd_never_aliases_a_replacement_pid() {
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+        fs.mount_proc(root).unwrap();
+        fs.publish_task(2, 7);
+        fs.set_caller(2);
+        let alias = fs.lookup(root, b"self", false).unwrap();
+        assert_eq!(fs.readlink(alias), Ok(&b"7"[..]));
+        let old = fs.open(root, b"self/stat", OpenOptions::default()).unwrap();
+        assert_eq!(fs.info(old), Ok(Some(Info::Stat(2))));
+        assert_eq!(fs.lookup(root, b"7/stat", true), Ok(old));
+        fs.unpublish_task(2);
+        assert_eq!(fs.info(old), Err(ENOENT));
+        fs.publish_task(2, 12);
+        fs.set_caller(2);
+        assert_eq!(fs.readlink(alias), Ok(&b"12"[..]));
+        let new = fs.lookup(root, b"self/stat", true).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(fs.lookup(root, b"7/stat", true), Err(ENOENT));
+        assert_eq!(fs.info(old), Err(ENOENT));
+        fs.release(old).unwrap();
+        assert_eq!(fs.info(new), Ok(Some(Info::Stat(2))));
+    }
+
+    #[test]
+    fn proc_nodes_and_parents_are_read_only_and_do_not_consume_ram_slots() {
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+        fs.mount_proc(root).unwrap();
+        for slot in 0..TASKS {
+            fs.publish_task(slot, slot as i32 + 1);
+        }
+        fs.set_caller(0);
+        let node = fs.lookup(root, b"self/status", true).unwrap();
+        assert_eq!(fs.write(node, 0, b"x", false), Err(30));
+        assert_eq!(fs.truncate(node, 0), Err(30));
+        assert_eq!(
+            fs.open(
+                root,
+                b"1/status",
+                OpenOptions {
+                    write: true,
+                    ..OpenOptions::default()
+                }
+            ),
+            Err(30)
+        );
+        assert_eq!(fs.link(node, ROOT, b"user"), Err(30));
+        assert_eq!(fs.chmod(node, 0o777), Err(30));
+        assert_eq!(fs.unlink(root, b"self/status", false), Err(30));
+        assert_eq!(fs.mkdir(root, b"fake", 0, 0), Err(30));
+        assert_eq!(fs.rename(root, b"1", ROOT, b"fake"), Err(30));
+        assert_eq!(fs.rename(ROOT, b"proc", ROOT, b"other"), Err(30));
+        assert_eq!(
+            fs.inodes[..MAX_INODES]
+                .iter()
+                .filter(|i| i.metadata.mode != 0)
+                .count(),
+            2
+        );
+        assert_eq!(fs.stat(root).unwrap().nlink, TASKS as u32 + 2);
+        for slot in 0..TASKS {
+            fs.unpublish_task(slot);
+        }
+        assert_eq!(fs.stat(root).unwrap().nlink, 2);
+    }
+}

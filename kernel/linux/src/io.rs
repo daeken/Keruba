@@ -1,0 +1,681 @@
+//! Linux descriptor and serial operations. Copy data across the user boundary
+//! before handing it to a provider. A sleeping call is rechecked from scratch.
+//! No user mapping or VFS borrow survives a scheduling point.
+
+use crate::{Kernel, RETRY, State, sysfs::O_PATH};
+use keruba_linux::{
+    fd::{self, O_APPEND, O_CLOEXEC, O_NONBLOCK, POLLERR, POLLHUP, POLLIN, POLLOUT, Target},
+    signal::{SIG_SETMASK, SignalInfo},
+    vfs::{self, Result},
+};
+
+const STAGE: usize = 16384;
+const MAX_IOV: usize = 64;
+const POLLNVAL: u16 = 32;
+const EBADF: i32 = 9;
+const EAGAIN: i32 = 11;
+const EINVAL: i32 = 22;
+const ENOTTY: i32 = 25;
+
+/// One staged console write, including worst-case NL -> CRNL expansion.
+/// A successful write commits to this queue. Service it at the next trap,
+/// so the host cannot interrupt a writer in the middle of its own serial
+/// transfer. Echo is generated separately when the line discipline runs.
+pub(crate) struct SerialTx {
+    bytes: [u8; STAGE * 2],
+    len: usize,
+}
+impl SerialTx {
+    pub(crate) const fn new() -> Self {
+        Self {
+            bytes: [0; STAGE * 2],
+            len: 0,
+        }
+    }
+    fn push(&mut self, b: u8) {
+        self.bytes[self.len] = b;
+        self.len += 1
+    }
+}
+
+impl Kernel<'_> {
+    pub(crate) fn flush_serial(&mut self) {
+        for &b in &self.tx.bytes[..self.tx.len] {
+            self.uart.transmit(b)
+        }
+        self.tx.len = 0;
+    }
+    pub(crate) fn poll_input(&mut self) {
+        while self.tty.can_receive() {
+            let Some(byte) = self.uart.receive() else {
+                break;
+            };
+            let sig = self.tty.input(byte, |b| self.uart.transmit(b));
+            if let Some(sig) = sig
+                && self.tty.fg > 0
+            {
+                // A terminal's foreground group is independent of whichever
+                // process happened to be scheduled when the byte arrived.
+                let fg = self.tty.fg;
+                for t in &mut self.tasks {
+                    if t.pgid == fg
+                        && matches!(t.state, State::Live | State::Stopped | State::Vfork)
+                    {
+                        let _ = t.signals.queue(SignalInfo::new(sig, 128));
+                    }
+                }
+            }
+        }
+    }
+    fn device(&self, target: Target) -> Result<Option<(u32, u32)>> {
+        match target {
+            Target::Console => Ok(Some((5, 1))),
+            Target::File(n) => {
+                let st = self.fs.stat(n)?;
+                Ok((st.mode & vfs::S_IFMT == vfs::S_IFCHR).then_some((st.major, st.minor)))
+            }
+            _ => Ok(None),
+        }
+    }
+    fn tty_for(&self, target: Target) -> Result<&crate::Tty> {
+        match target {
+            Target::Pty { id, .. } => self.files.ptys.tty(id),
+            _ if self.is_tty(target)? => Ok(&self.tty),
+            _ => Err(ENOTTY),
+        }
+    }
+    fn tty_for_mut(&mut self, target: Target) -> Result<&mut crate::Tty> {
+        match target {
+            Target::Pty { id, .. } => self.files.ptys.tty_mut(id),
+            _ if self.is_tty(target)? => Ok(&mut self.tty),
+            _ => Err(ENOTTY),
+        }
+    }
+    fn foreground_read(&mut self, target: Target) -> Result<()> {
+        let tty = self.tty_for(target)?;
+        if self.task().sid == tty.session && tty.fg > 0 && self.task().pgid != tty.fg {
+            if self.task().signals.mask() & (1 << 20) != 0
+                || self.task().signals.action(21)?.handler == 1
+            {
+                return Err(5);
+            }
+            self.send(-self.task().pgid, SignalInfo::new(21, 128))?;
+            return Err(RETRY);
+        }
+        Ok(())
+    }
+    fn is_tty(&self, target: Target) -> Result<bool> {
+        Ok(matches!(target, Target::Pty { .. })
+            || matches!(self.device(target)?, Some((5, 0 | 1) | (204, 64))))
+    }
+    fn read_backend(
+        &mut self,
+        fd: i32,
+        target: Target,
+        out: &mut [u8],
+        pos: Option<u64>,
+    ) -> Result<usize> {
+        if let Some(device) = self.device(target)? {
+            return match device {
+                (1, 3) => Ok(0),
+                #[cfg(keruba_network)]
+                (1, 8 | 9) => {
+                    self.net.entropy(out)?;
+                    Ok(out.len())
+                }
+                (1, 5 | 7) => {
+                    out.fill(0);
+                    Ok(out.len())
+                }
+                (5, 0 | 1) | (204, 64) => {
+                    if pos.is_some() {
+                        return Err(29);
+                    }
+                    self.foreground_read(target)?;
+                    self.tty.read(out).ok_or(EAGAIN)
+                }
+                _ => Err(6),
+            };
+        }
+        let fds = &self.tasks[self.current].fds;
+        match target {
+            Target::File(n) => {
+                let off = pos.unwrap_or(self.files.offset(fds, fd)?);
+                let size = match self.fs.info(n)? {
+                    Some(info) => self.read_proc(info, off, out)?,
+                    None => self.fs.read(n, off, out)?,
+                };
+                if pos.is_none() {
+                    self.files.set_offset(fds, fd, off + size as u64)?
+                }
+                Ok(size)
+            }
+            _ if pos.is_some() => Err(29),
+            Target::Pty { id, master, .. } => {
+                if !master {
+                    self.foreground_read(target)?
+                }
+                self.files.ptys.read(id, master, out)
+            }
+            #[cfg(keruba_network)]
+            Target::Socket(id) => self.net.read(id, out, false),
+            Target::PipeRead(_) => self.files.pipe_read(fds, fd, out),
+            _ => Err(EBADF),
+        }
+    }
+    fn write_backend(
+        &mut self,
+        fd: i32,
+        target: Target,
+        data: &[u8],
+        pos: Option<u64>,
+        flags: u32,
+    ) -> Result<usize> {
+        if let Some(device) = self.device(target)? {
+            return match device {
+                (1, 3 | 5) => Ok(data.len()),
+                (1, 7) => Err(28),
+                (5, 0 | 1) | (204, 64) => {
+                    if pos.is_some() {
+                        return Err(29);
+                    }
+                    if self.tx.len != 0 {
+                        return Err(EAGAIN);
+                    }
+                    self.tty.output(data, |b| self.tx.push(b));
+                    Ok(data.len())
+                }
+                _ => Err(6),
+            };
+        }
+        let fds = &self.tasks[self.current].fds;
+        match target {
+            Target::File(n) => {
+                let off = pos.unwrap_or(self.files.offset(fds, fd)?);
+                let (size, next) = self.fs.write(n, off, data, flags & O_APPEND != 0)?;
+                if pos.is_none() {
+                    self.files.set_offset(fds, fd, next)?
+                }
+                Ok(size)
+            }
+            _ if pos.is_some() => Err(29),
+            Target::Pty { id, master, .. } => {
+                let fg = self.files.ptys.tty(id)?.fg;
+                let mut raised = 0u64;
+                let n = self
+                    .files
+                    .ptys
+                    .write(id, master, data, |sig| raised |= 1u64 << sig)?;
+                while raised != 0 && fg > 0 {
+                    let sig = raised.trailing_zeros() as u8;
+                    raised &= raised - 1;
+                    let _ = self.send(-fg, SignalInfo::new(sig, 128));
+                }
+                Ok(n)
+            }
+            #[cfg(keruba_network)]
+            Target::Socket(id) => self.net.write(id, data),
+            Target::PipeWrite(_) => self.files.pipe_write(fds, fd, data),
+            _ => Err(EBADF),
+        }
+    }
+    fn transfer_flags(&self, fd: i32, writing: bool) -> Result<u32> {
+        let flags = self.files.getfl(&self.task().fds, fd)?;
+        if flags & O_PATH != 0 || matches!((writing, flags & 3), (true, 0) | (false, 1) | (_, 3)) {
+            return Err(EBADF);
+        }
+        Ok(flags)
+    }
+    fn transfer_result(&mut self, result: Result<usize>, flags: u32) -> Result<usize> {
+        match result {
+            Err(EAGAIN) if flags & O_NONBLOCK == 0 => Err(RETRY),
+            Err(32) => {
+                let _ = self.task_mut().signals.queue(SignalInfo::new(13, 128));
+                Err(32)
+            }
+            other => other,
+        }
+    }
+    /// The input is a seekable RAM file. Stage a bounded prefix before
+    /// invoking the output backend, which can resize or move that same file.
+    /// A blocked write leaves both offsets unchanged and retains no bytes.
+    fn sendfile(&mut self, dst: i32, src: i32, offset: usize, count: usize) -> Result<usize> {
+        let mut word = [0; 8];
+        if offset != 0 {
+            self.copyin(offset, &mut word)?;
+            self.check_write(offset, word.len())?;
+        }
+        self.transfer_flags(src, false)?;
+        let Target::File(file) = self.fd_target(src)? else {
+            return Err(if offset == 0 { EINVAL } else { 29 });
+        };
+        let start = if offset == 0 {
+            self.files.offset(&self.task().fds, src)?
+        } else {
+            u64::from_le_bytes(word)
+        };
+        if start > i64::MAX as u64 || count > isize::MAX as usize {
+            return Err(EINVAL);
+        }
+        let flags = self.transfer_flags(dst, true)?;
+        if flags & O_APPEND != 0 {
+            return Err(EINVAL);
+        }
+        let output = self.fd_target(dst)?;
+        let data = self.fs.regular(file).map_err(|_| EINVAL)?;
+        let remaining = data.get(start as usize..).unwrap_or_default();
+        let size = remaining.len().min(count).min(STAGE);
+        if size == 0 {
+            return Ok(0);
+        }
+        let mut stage = [0; STAGE];
+        stage[..size].copy_from_slice(&remaining[..size]);
+        let result = self.write_backend(dst, output, &stage[..size], None, flags);
+        let done = self.transfer_result(result, flags)?;
+        if done != 0 {
+            self.fs.accessed(file)?;
+            let next = start + done as u64;
+            if offset == 0 {
+                self.files
+                    .set_offset(&self.tasks[self.current].fds, src, next)?;
+            } else {
+                self.copyout(offset, &next.to_le_bytes())?;
+            }
+        }
+        Ok(done)
+    }
+    fn transfer(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
+        let fd = a[0] as i32;
+        let target = self.fd_target(fd)?;
+        let writing = matches!(num, 64 | 66 | 68);
+        let flags = self.transfer_flags(fd, writing)?;
+        let pos = if num >= 67 {
+            if (a[3] as isize) < 0 {
+                return Err(EINVAL);
+            }
+            Some(a[3] as u64)
+        } else {
+            None
+        };
+        let mut iov = [(0usize, 0usize); MAX_IOV];
+        let count = if num == 65 || num == 66 {
+            if a[2] > MAX_IOV {
+                return Err(EINVAL);
+            }
+            let mut raw = [0; 16 * MAX_IOV];
+            self.copyin(a[1], &mut raw[..a[2] * 16])?;
+            for (i, v) in iov[..a[2]].iter_mut().enumerate() {
+                let rec = &raw[i * 16..i * 16 + 16];
+                *v = (
+                    usize::from_le_bytes(rec[..8].try_into().unwrap()),
+                    usize::from_le_bytes(rec[8..].try_into().unwrap()),
+                );
+            }
+            a[2]
+        } else {
+            iov[0] = (a[1], a[2]);
+            1
+        };
+        let mut stage = [0u8; STAGE];
+        let mut n = 0;
+        for &(addr, len) in &iov[..count] {
+            if len > isize::MAX as usize {
+                return Err(EINVAL);
+            }
+            let take = len.min(STAGE - n);
+            if writing {
+                self.copyin(addr, &mut stage[n..n + take])?
+            } else {
+                self.check_write(addr, take)?
+            }
+            n += take;
+            if n == STAGE {
+                break;
+            }
+        }
+        if n == 0 {
+            return Ok(0);
+        }
+        let result = if writing {
+            self.write_backend(fd, target, &stage[..n], pos, flags)
+        } else {
+            self.read_backend(fd, target, &mut stage[..n], pos)
+        };
+        let done = self.transfer_result(result, flags)?;
+        if !writing {
+            let mut copied = 0;
+            for &(addr, len) in &iov[..count] {
+                if copied == done {
+                    break;
+                }
+                let take = len.min(done - copied);
+                self.copyout(addr, &stage[copied..copied + take])?;
+                copied += take;
+            }
+        }
+        Ok(done)
+    }
+    fn ready(&self, fd: i32) -> Result<u16> {
+        let target = self.fd_target(fd)?;
+        if let Target::Pty { id, master, .. } = target {
+            return self.files.ptys.ready(id, master);
+        }
+        if self.is_tty(target)? {
+            return Ok(POLLOUT | if self.tty.readable() { POLLIN } else { 0 });
+        }
+        match target {
+            Target::PipeRead(_) | Target::PipeWrite(_) => self.files.poll(&self.task().fds, fd),
+            Target::File(_) => Ok(POLLIN | POLLOUT),
+            #[cfg(keruba_network)]
+            Target::Socket(id) => Ok(self.net.ready(id)),
+            _ => Err(EBADF),
+        }
+    }
+    fn poll_mask(&mut self, ptr: usize, len: usize) -> Result<()> {
+        if ptr != 0 && self.task().saved_mask.is_none() {
+            if len != 8 {
+                return Err(EINVAL);
+            }
+            let mut buf = [0; 8];
+            self.copyin(ptr, &mut buf)?;
+            let old = self
+                .task_mut()
+                .signals
+                .set_mask(SIG_SETMASK, u64::from_le_bytes(buf))?;
+            self.task_mut().saved_mask = Some(old);
+        }
+        Ok(())
+    }
+    fn ppoll(&mut self, a: [usize; 6]) -> Result<usize> {
+        let n = a[1];
+        if n > 64 {
+            return Err(EINVAL);
+        }
+        let mut raw = [0; 64 * 8];
+        self.copyin(a[0], &mut raw[..n * 8])?;
+        self.check_write(a[0], n * 8)?;
+        self.poll_mask(a[3], a[4])?;
+        let expired = self.sleep_deadline(a[2])?;
+        let mut count = 0;
+        for entry in raw[..n * 8].as_chunks_mut::<8>().0 {
+            let fd = i32::from_le_bytes(entry[..4].try_into().unwrap());
+            let events = u16::from_le_bytes(entry[4..6].try_into().unwrap());
+            let revents = if fd < 0 {
+                0
+            } else {
+                self.ready(fd)
+                    .map(|mask| mask & (events | POLLERR | POLLHUP))
+                    .unwrap_or(POLLNVAL)
+            };
+            if revents != 0 {
+                count += 1
+            }
+            entry[6..].copy_from_slice(&revents.to_le_bytes())
+        }
+        if count == 0 && !expired {
+            return Err(RETRY);
+        }
+        self.copyout(a[0], &raw[..n * 8])?;
+        Ok(count)
+    }
+    fn pselect(&mut self, a: [usize; 6]) -> Result<usize> {
+        if (a[0] as i32) < 0 {
+            return Err(EINVAL);
+        }
+        let nfds = a[0].min(64);
+        let mut input = [0u64; 3];
+        let mut output = [0u64; 3];
+        for (i, &ptr) in a[1..4].iter().enumerate() {
+            if ptr == 0 || nfds == 0 {
+                continue;
+            }
+            let mut data = [0; 8];
+            self.copyin(ptr, &mut data)?;
+            self.check_write(ptr, 8)?;
+            input[i] = u64::from_le_bytes(data);
+        }
+        if a[5] != 0 {
+            let mut m = [0; 16];
+            self.copyin(a[5], &mut m)?;
+            self.poll_mask(
+                usize::from_le_bytes(m[..8].try_into().unwrap()),
+                usize::from_le_bytes(m[8..].try_into().unwrap()),
+            )?;
+        }
+        let expired = self.sleep_deadline(a[4])?;
+        let mut count = 0;
+        for fd in 0..nfds {
+            let bit = 1 << fd;
+            if (input[0] | input[1] | input[2]) & bit == 0 {
+                continue;
+            }
+            let ready = self.ready(fd as i32)?;
+            for (i, mask) in [POLLIN | POLLHUP | POLLERR, POLLOUT | POLLERR, 2]
+                .iter()
+                .enumerate()
+            {
+                if input[i] & bit != 0 && ready & mask != 0 {
+                    output[i] |= bit;
+                    count += 1
+                }
+            }
+        }
+        if count == 0 && !expired {
+            return Err(RETRY);
+        }
+        for (i, &ptr) in a[1..4].iter().enumerate() {
+            if ptr != 0 && nfds > 0 {
+                self.copyout(ptr, &output[i].to_le_bytes())?
+            }
+        }
+        Ok(count)
+    }
+    fn ioctl(&mut self, fd: i32, request: u32, arg: usize) -> Result<usize> {
+        let target = self.fd_target(fd)?;
+        if self.files.getfl(&self.task().fds, fd)? & O_PATH != 0 {
+            return Err(EBADF);
+        }
+        if request == 0x5421 {
+            // FIONBIO
+            let mut raw = [0; 4];
+            self.copyin(arg, &mut raw)?;
+            let fds = &self.task().fds;
+            let old = self.files.getfl(fds, fd)?;
+            let add = if i32::from_le_bytes(raw) != 0 {
+                O_NONBLOCK
+            } else {
+                0
+            };
+            self.files
+                .setfl(&self.tasks[self.current].fds, fd, (old & !O_NONBLOCK) | add)?;
+            return Ok(0);
+        }
+        #[cfg(keruba_network)]
+        if let Target::Socket(id) = target {
+            return self.socket_ioctl(id, request, arg);
+        }
+        if !self.is_tty(target)? {
+            return Err(ENOTTY);
+        }
+        if let Target::Pty {
+            id, master: true, ..
+        } = target
+        {
+            match request {
+                0x80045430 => return self.copyout(arg, &(id as u32).to_le_bytes()).map(|_| 0),
+                0x40045431 => {
+                    let mut b = [0; 4];
+                    self.copyin(arg, &mut b)?;
+                    self.files.ptys.set_locked(id, i32::from_le_bytes(b) != 0)?;
+                    return Ok(0);
+                }
+                0x80045439 => {
+                    let locked = self.files.ptys.locked(id)? as i32;
+                    return self.copyout(arg, &locked.to_le_bytes()).map(|_| 0);
+                }
+                0x5441 => return self.open_peer(id, arg as u32),
+                _ => {}
+            }
+        }
+        let sid = self.task().sid;
+        let tty = self.tty_for(target)?;
+        match request {
+            0x5401 => self.copyout(arg, &tty.termios())?,
+            0x5402..=0x5404 => {
+                let mut data = [0; 36];
+                self.copyin(arg, &mut data)?;
+                if request != 0x5402 && !matches!(target, Target::Pty { .. }) {
+                    self.uart.sync()
+                }
+                self.tty_for_mut(target)?
+                    .set_termios(data, request == 0x5404);
+            }
+            0x540e => {
+                if self.task().pid != sid
+                    || (tty.session != 0 && tty.session != sid)
+                    || (tty.session != sid
+                        && (self.tty.session == sid || self.files.ptys.controlling(sid).is_some()))
+                    || matches!(target, Target::Pty { master: true, .. })
+                {
+                    return Err(1);
+                }
+                let fg = self.task().pgid;
+                let tty = self.tty_for_mut(target)?;
+                tty.session = sid;
+                tty.fg = fg;
+            }
+            0x540f | 0x5429 => {
+                if sid != tty.session && !matches!(target, Target::Pty { master: true, .. }) {
+                    return Err(ENOTTY);
+                }
+                let n = if request == 0x540f {
+                    tty.fg
+                } else {
+                    tty.session
+                };
+                self.copyout(arg, &n.to_le_bytes())?
+            }
+            0x5410 => {
+                if sid != tty.session {
+                    return Err(ENOTTY);
+                }
+                let mut b = [0; 4];
+                self.copyin(arg, &mut b)?;
+                let pg = i32::from_le_bytes(b);
+                if pg <= 0 {
+                    return Err(EINVAL);
+                }
+                if !self
+                    .tasks
+                    .iter()
+                    .any(|t| t.pgid == pg && t.sid == sid && t.state != State::Free)
+                {
+                    return Err(1);
+                }
+                self.tty_for_mut(target)?.fg = pg
+            }
+            0x5413 => {
+                let size = tty.winsize;
+                self.copyout(arg, &size)?
+            }
+            0x5414 => {
+                let mut b = [0; 8];
+                self.copyin(arg, &mut b)?;
+                if b != tty.winsize {
+                    let fg = tty.fg;
+                    self.tty_for_mut(target)?.winsize = b;
+                    if fg > 0 {
+                        let _ = self.send(-fg, SignalInfo::new(28, 128));
+                    }
+                }
+            }
+            0x541b => {
+                let count = match target {
+                    Target::Pty { id, master, .. } => self.files.ptys.queued(id, master)?,
+                    _ => tty.queued(),
+                };
+                self.copyout(arg, &(count as i32).to_le_bytes())?
+            }
+            0x5422 => {
+                if sid != tty.session {
+                    return Err(ENOTTY);
+                }
+                let tty = self.tty_for_mut(target)?;
+                tty.session = 0;
+                tty.fg = 0;
+            }
+            _ => return Err(ENOTTY),
+        }
+        Ok(0)
+    }
+    pub(crate) fn io_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
+        let fd = a[0] as i32;
+        let i = self.current;
+        match num {
+            23 => Ok(self.files.dup_min(&mut self.tasks[i].fds, fd, 0, false)? as usize),
+            24 => {
+                if a[2] & !(O_CLOEXEC as usize) != 0 {
+                    return Err(EINVAL);
+                }
+                Ok(self.files.dup_to(
+                    &mut self.tasks[i].fds,
+                    fd,
+                    a[1] as i32,
+                    a[2] != 0,
+                    &mut self.fs,
+                    |id| self.net.close(id),
+                )? as usize)
+            }
+            25 => {
+                let fds = &mut self.tasks[i].fds;
+                match a[1] as i32 {
+                    0 | 1030 => {
+                        Ok(self.files.dup_min(fds, fd, a[2] as i32, a[1] == 1030)? as usize)
+                    }
+                    1 => Ok(self.files.getfd(fds, fd)? as usize),
+                    2 => self.files.setfd(fds, fd, a[2] as u32).map(|_| 0),
+                    3 => Ok(self.files.getfl(fds, fd)? as usize),
+                    4 => self.files.setfl(fds, fd, a[2] as u32).map(|_| 0),
+                    1032 if matches!(
+                        self.files.target(fds, fd)?,
+                        Target::PipeRead(_) | Target::PipeWrite(_)
+                    ) =>
+                    {
+                        Ok(fd::PIPE_CAPACITY)
+                    }
+                    _ => Err(EINVAL),
+                }
+            }
+            29 => self.ioctl(fd, a[1] as u32, a[2]),
+            57 => self
+                .files
+                .close(&mut self.tasks[i].fds, fd, &mut self.fs, |id| {
+                    self.net.close(id)
+                })
+                .map(|_| 0),
+            59 => {
+                self.check_write(a[0], 8)?;
+                let (r, w) = self.files.pipe2(&mut self.tasks[i].fds, a[1] as u32)?;
+                self.copyout(a[0], &r.to_le_bytes())?;
+                self.copyout(a[0] + 4, &w.to_le_bytes())?;
+                Ok(0)
+            }
+            63..=68 => self.transfer(num, a),
+            71 => self.sendfile(fd, a[1] as i32, a[2], a[3]),
+            72 | 73 => {
+                let result = if num == 72 {
+                    self.pselect(a)
+                } else {
+                    self.ppoll(a)
+                };
+                if result != Err(RETRY)
+                    && let Some(old) = self.task_mut().saved_mask.take()
+                {
+                    self.task_mut().signals.set_mask(SIG_SETMASK, old)?;
+                }
+                result
+            }
+            _ => Err(38),
+        }
+    }
+}

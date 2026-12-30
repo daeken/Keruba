@@ -1,0 +1,1035 @@
+//! AArch64 Linux syscall entry points for the RAM filesystem.
+
+use crate::Kernel;
+use keruba_linux::{fd, vfs};
+
+const EPERM: i32 = 1;
+const ENOENT: i32 = 2;
+const ENXIO: i32 = 6;
+const EBADF: i32 = 9;
+const EACCES: i32 = 13;
+const EFAULT: i32 = 14;
+const EEXIST: i32 = 17;
+const ENOTDIR: i32 = 20;
+const EISDIR: i32 = 21;
+const EINVAL: i32 = 22;
+const ESPIPE: i32 = 29;
+const ERANGE: i32 = 34;
+const ENAMETOOLONG: i32 = 36;
+const ENOSYS: i32 = 38;
+const EOPNOTSUPP: i32 = 95;
+
+const AT_FDCWD: i32 = -100;
+const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
+const AT_REMOVEDIR: u32 = 0x200;
+const AT_EACCESS: u32 = 0x200;
+const AT_SYMLINK_FOLLOW: u32 = 0x400;
+const AT_NO_AUTOMOUNT: u32 = 0x800;
+const AT_EMPTY_PATH: u32 = 0x1000;
+const AT_STATX_SYNC_TYPE: u32 = 0x6000;
+const STAT_FLAGS: u32 = AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH | AT_STATX_SYNC_TYPE;
+
+const O_CREAT: u32 = 0o100;
+const O_EXCL: u32 = 0o200;
+const O_NOCTTY: u32 = 0o400;
+const O_TRUNC: u32 = 0o1000;
+const O_DSYNC: u32 = 0o10000;
+const O_DIRECTORY: u32 = 0o40000;
+const O_NOFOLLOW: u32 = 0o100000;
+const O_DIRECT: u32 = 0o200000;
+const O_LARGEFILE: u32 = 0o400000;
+const O_NOATIME: u32 = 0o1000000;
+const O_SYNC_BIT: u32 = 0o4000000;
+pub(crate) const O_PATH: u32 = 0o10000000;
+const O_TMPFILE_BIT: u32 = 0o20000000;
+const OPEN_ONLY: u32 = O_CREAT | O_EXCL | O_NOCTTY | O_TRUNC;
+
+const PATH_MAX: usize = 4096;
+const D_NAME: usize = 19;
+const DIRENT_MAX: usize = 280;
+const STATX_BASIC_STATS: u32 = 0x7ff;
+const STATX_RESERVED: u32 = 0x8000_0000;
+const UTIME_NOW: i64 = 0x3fff_ffff;
+const UTIME_OMIT: i64 = 0x3fff_fffe;
+const RENAME_NOREPLACE: u32 = 1;
+
+impl Kernel<'_> {
+    pub(crate) fn fs_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
+        match num {
+            17 => self.fs_getcwd(a[0], a[1]),
+            34 => self.fs_mkdirat(a[0] as i32, a[1], a[2] as u32),
+            35 => self.fs_unlinkat(a[0] as i32, a[1], a[2] as u32),
+            36 => self.fs_symlinkat(a[0], a[1] as i32, a[2]),
+            37 => self.fs_linkat(a[0] as i32, a[1], a[2] as i32, a[3], a[4] as u32),
+            38 => self.fs_renameat(a[0] as i32, a[1], a[2] as i32, a[3], 0),
+            45 => self.fs_truncate(a[0], a[1] as i64),
+            46 => self.fs_ftruncate(a[0] as i32, a[1] as i64),
+            48 => self.fs_accessat(a[0] as i32, a[1], a[2] as u32, 0),
+            49 => {
+                let mut path = [0; PATH_MAX];
+                let len = self.cstr(a[0], &mut path)?;
+                self.fs_cwd(self.fs.chdir(self.task().cwd, &path[..len])?)
+            }
+            50 => self.fs_cwd(self.fs_fd_node(a[0] as i32, ENOTDIR)?),
+            52 => {
+                let fd = a[0] as i32;
+                self.fs_data_fd(fd)?;
+                self.fs_chmod(self.fs_fd_node(fd, EOPNOTSUPP)?, a[1] as u32)
+            }
+            53 => self.fs_chmodat(a[0] as i32, a[1], a[2] as u32, 0),
+            54 => self.fs_chownat(a[0] as i32, a[1], a[2] as u32, a[3] as u32, a[4] as u32),
+            55 => {
+                let fd = a[0] as i32;
+                self.fs_data_fd(fd)?;
+                self.fs_chown(self.fs_fd_node(fd, EOPNOTSUPP)?, a[1] as u32, a[2] as u32)
+            }
+            56 => self.fs_openat(a[0] as i32, a[1], a[2] as u32, a[3] as u32),
+            61 => self.fs_getdents(a[0] as i32, a[1], a[2] as u32 as usize),
+            62 => self.fs_lseek(a[0] as i32, a[1] as i64, a[2] as i32),
+            78 => self.fs_readlinkat(a[0] as i32, a[1], a[2], a[3] as i32),
+            79 => {
+                let stat = self.fs_statat(a[0] as i32, a[1], a[3] as u32)?;
+                self.copyout(a[2], &stat_bytes(stat))?;
+                Ok(0)
+            }
+            80 => {
+                let stat = self.fs_fd_stat(a[0] as i32)?;
+                self.copyout(a[1], &stat_bytes(stat))?;
+                Ok(0)
+            }
+            81..=83 | 267 => {
+                // sync and syncfs apply to a whole backing store. For
+                // syncfs the descriptor still has to name a live object.
+                let fd = a[0] as i32;
+                if num != 81 {
+                    self.fs_data_fd(fd)?;
+                }
+                let node = if matches!(num, 82 | 83) {
+                    Some(self.fs_fd_node(fd, EINVAL)?)
+                } else {
+                    None
+                };
+                self.fs.sync(node)?;
+                Ok(0)
+            }
+            88 => self.fs_utimensat(a[0] as i32, a[1], a[2], a[3] as u32),
+            166 => {
+                let umask = &mut self.tasks[self.current].umask;
+                let old = *umask;
+                *umask = a[0] as u32 & 0o777;
+                Ok(old as usize)
+            }
+            276 => self.fs_renameat(a[0] as i32, a[1], a[2] as i32, a[3], a[4] as u32),
+            291 => {
+                if a[3] as u32 & STATX_RESERVED != 0 {
+                    return Err(EINVAL);
+                }
+                let stat = self.fs_statat(a[0] as i32, a[1], a[2] as u32)?;
+                self.copyout(a[4], &statx_bytes(stat))?;
+                Ok(0)
+            }
+            439 => self.fs_accessat(a[0] as i32, a[1], a[2] as u32, a[3] as u32),
+            452 => self.fs_chmodat(a[0] as i32, a[1], a[2] as u32, a[3] as u32),
+            _ => Err(ENOSYS),
+        }
+    }
+
+    fn fs_getcwd(&mut self, address: usize, size: usize) -> Result<usize, i32> {
+        let mut path = [0; PATH_MAX];
+        let len = self
+            .fs
+            .getcwd(self.task().cwd, &mut path)
+            .map_err(|err| if err == ERANGE { ENAMETOOLONG } else { err })?;
+        if len > size {
+            return Err(ERANGE);
+        }
+        self.copyout(address, &path[..len])?;
+        Ok(len)
+    }
+
+    fn fs_cwd(&mut self, node: vfs::Node) -> Result<usize, i32> {
+        if self.fs.stat(node)?.mode & vfs::S_IFMT != vfs::S_IFDIR {
+            return Err(ENOTDIR);
+        }
+        let old = self.task().cwd;
+        if old != node {
+            self.fs.retain(node)?;
+            if let Err(err) = self.fs.release(old) {
+                self.fs.release(node)?;
+                return Err(err);
+            }
+            self.tasks[self.current].cwd = node;
+        }
+        Ok(0)
+    }
+
+    fn fs_openat(
+        &mut self,
+        dirfd: i32,
+        address: usize,
+        flags: u32,
+        mode: u32,
+    ) -> Result<usize, i32> {
+        let (options, saved_flags) = open_flags(flags, mode, self.task().umask)?;
+        let mut input = [0; PATH_MAX];
+        let (base, path) = self.fs_path_at(dirfd, address, &mut input)?;
+        self.files.check_install(&self.task().fds)?;
+
+        self.fs.set_now(self.now());
+        let mut resolved = [0u8; PATH_MAX];
+        let path = if let Some(link) = self.proc_link(base, path)? {
+            if options.create && options.exclusive {
+                return Err(EEXIST);
+            }
+            if options.nofollow {
+                return Err(40);
+            }
+            if matches!(
+                link,
+                fd::Target::PipeRead(_) | fd::Target::PipeWrite(_) | fd::Target::Socket(_)
+            ) {
+                return Err(ENXIO);
+            }
+            let n = self.proc_name(link, &mut resolved)?;
+            &resolved[..n]
+        } else {
+            path
+        };
+        let node = self.fs.open(base, path, options)?;
+        let result = self.install_open_node(node, flags, saved_flags, options.path_only);
+        match result {
+            Ok(fd) => Ok(fd as usize),
+            Err(err) => {
+                self.fs.release(node)?;
+                Err(err)
+            }
+        }
+    }
+
+    /// The path open has retained the VFS node. A PTY open holds a
+    /// separate endpoint reference, shared by all duplicates of this OFD.
+    fn install_open_node(
+        &mut self,
+        node: vfs::Node,
+        flags: u32,
+        saved_flags: u32,
+        path_only: bool,
+    ) -> Result<i32, i32> {
+        let stat = self.fs.stat(node)?;
+        let mut target = fd::Target::File(node);
+        if !path_only && stat.mode & vfs::S_IFMT == vfs::S_IFCHR {
+            let sid = self.task().sid;
+            match (stat.major, stat.minor) {
+                #[cfg(keruba_network)]
+                (1, 8 | 9) => {}
+                (1, 3 | 5 | 7) | (5, 1) | (204, 64) => {}
+                (5, 0) if sid != 0 && sid == self.tty.session => {}
+                (5, 0) => {
+                    let id = self.files.ptys.controlling(sid).ok_or(ENXIO)?;
+                    let slave = self.files.ptys.slave_node(id)?;
+                    self.files.ptys.slave(id, slave)?;
+                    target = fd::Target::Pty {
+                        node,
+                        id,
+                        master: false,
+                    };
+                }
+                (5, 2) => {
+                    let id = self.files.ptys.master(&mut self.fs)?;
+                    target = fd::Target::Pty {
+                        node,
+                        id,
+                        master: true,
+                    };
+                }
+                (136, minor) => {
+                    let id = minor as usize;
+                    self.files.ptys.slave(id, node)?;
+                    target = fd::Target::Pty {
+                        node,
+                        id,
+                        master: false,
+                    };
+                }
+                _ => return Err(ENXIO),
+            }
+        }
+        let installed = self.files.install(
+            &mut self.tasks[self.current].fds,
+            target,
+            saved_flags,
+            flags & fd::O_CLOEXEC != 0,
+        );
+        if let fd::Target::Pty { master, id, .. } = target {
+            if installed.is_err() {
+                self.files.ptys.close(id, master, &mut self.fs)?;
+            } else if !master && flags & O_NOCTTY == 0 {
+                let sid = self.task().sid;
+                let pgid = self.task().pgid;
+                if self.task().pid == sid
+                    && sid != self.tty.session
+                    && self.files.ptys.controlling(sid).is_none()
+                {
+                    let tty = self.files.ptys.tty_mut(id).expect("open slave");
+                    if tty.session == 0 {
+                        tty.session = sid;
+                        tty.fg = pgid
+                    }
+                }
+            }
+        }
+        installed
+    }
+
+    pub(crate) fn open_peer(&mut self, id: usize, flags: u32) -> Result<usize, i32> {
+        if flags & !(fd::O_ACCMODE | O_NOCTTY | fd::O_NONBLOCK | fd::O_CLOEXEC) != 0 {
+            return Err(EINVAL);
+        }
+        self.files.check_install(&self.task().fds)?;
+        let node = self.files.ptys.slave_node(id)?;
+        self.fs.retain(node)?;
+        match self.install_open_node(node, flags, (flags & !OPEN_ONLY) | O_LARGEFILE, false) {
+            Ok(fd) => Ok(fd as usize),
+            Err(e) => {
+                self.fs.release(node)?;
+                Err(e)
+            }
+        }
+    }
+
+    fn fs_mkdirat(&mut self, dirfd: i32, address: usize, mode: u32) -> Result<usize, i32> {
+        let mut input = [0; PATH_MAX];
+        let (base, path) = self.fs_path_at(dirfd, address, &mut input)?;
+        self.fs.set_now(self.now());
+        self.fs.mkdir(base, path, mode, self.task().umask)?;
+        Ok(0)
+    }
+
+    fn fs_unlinkat(&mut self, dirfd: i32, address: usize, flags: u32) -> Result<usize, i32> {
+        valid_flags(flags, AT_REMOVEDIR)?;
+        let mut input = [0; PATH_MAX];
+        let (base, path) = self.fs_path_at(dirfd, address, &mut input)?;
+        if self
+            .fs
+            .lookup(base, path, false)
+            .is_ok_and(|n| self.mount_root(n))
+        {
+            return Err(16);
+        }
+        self.fs.set_now(self.now());
+        self.fs.unlink(base, path, flags & AT_REMOVEDIR != 0)?;
+        Ok(0)
+    }
+
+    fn fs_symlinkat(&mut self, target: usize, dirfd: i32, name: usize) -> Result<usize, i32> {
+        let mut source = [0; PATH_MAX];
+        let source_len = self.cstr(target, &mut source)?;
+        let mut input = [0; PATH_MAX];
+        let (base, name) = self.fs_path_at(dirfd, name, &mut input)?;
+        self.fs.set_now(self.now());
+        self.fs.symlink(&source[..source_len], base, name)?;
+        Ok(0)
+    }
+
+    fn fs_linkat(
+        &mut self,
+        from_fd: i32,
+        from: usize,
+        to_fd: i32,
+        to: usize,
+        flags: u32,
+    ) -> Result<usize, i32> {
+        valid_flags(flags, AT_EMPTY_PATH | AT_SYMLINK_FOLLOW)?;
+        let mut old = [0; PATH_MAX];
+        let len = self.cstr(from, &mut old)?;
+        let source = &old[..len];
+        let node = if source.is_empty() {
+            if flags & AT_EMPTY_PATH == 0 {
+                return Err(ENOENT);
+            }
+            self.fs_empty_node(from_fd, EPERM)?
+        } else {
+            self.fs.lookup(
+                self.at(from_fd, source)?,
+                source,
+                flags & AT_SYMLINK_FOLLOW != 0,
+            )?
+        };
+        let mut new = [0; PATH_MAX];
+        let (base, dest) = self.fs_path_at(to_fd, to, &mut new)?;
+        self.fs.set_now(self.now());
+        self.fs.link(node, base, dest)?;
+        Ok(0)
+    }
+
+    fn fs_renameat(
+        &mut self,
+        from_fd: i32,
+        from: usize,
+        to_fd: i32,
+        to: usize,
+        flags: u32,
+    ) -> Result<usize, i32> {
+        valid_flags(flags, RENAME_NOREPLACE)?;
+        let mut old = [0; PATH_MAX];
+        let (old_base, source) = self.fs_path_at(from_fd, from, &mut old)?;
+        let mut new = [0; PATH_MAX];
+        let (new_base, dest) = self.fs_path_at(to_fd, to, &mut new)?;
+        if self
+            .fs
+            .lookup(old_base, source, false)
+            .is_ok_and(|n| self.mount_root(n))
+            || self
+                .fs
+                .lookup(new_base, dest, false)
+                .is_ok_and(|n| self.mount_root(n))
+        {
+            return Err(16);
+        }
+        if flags & RENAME_NOREPLACE != 0 {
+            self.fs.lookup(old_base, source, false)?;
+            match self.fs.lookup(new_base, dest, false) {
+                Ok(_) => return Err(EEXIST),
+                Err(ENOENT) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        self.fs.set_now(self.now());
+        self.fs.rename(old_base, source, new_base, dest)?;
+        Ok(0)
+    }
+
+    fn fs_path_at<'p>(
+        &self,
+        fd: i32,
+        address: usize,
+        input: &'p mut [u8; PATH_MAX],
+    ) -> Result<(vfs::Node, &'p [u8]), i32> {
+        let len = self.cstr(address, input)?;
+        if len == 0 {
+            return Err(ENOENT);
+        }
+        let path = &input[..len];
+        Ok((self.at(fd, path)?, path))
+    }
+
+    fn fs_fd_node(&self, fd: i32, other: i32) -> Result<vfs::Node, i32> {
+        match self.fd_target(fd)? {
+            fd::Target::File(node) | fd::Target::Pty { node, .. } => Ok(node),
+            _ => Err(other),
+        }
+    }
+
+    fn fs_empty_node(&self, fd: i32, other: i32) -> Result<vfs::Node, i32> {
+        if fd == AT_FDCWD {
+            Ok(self.task().cwd)
+        } else {
+            self.fs_fd_node(fd, other)
+        }
+    }
+
+    fn fs_data_fd(&self, fd: i32) -> Result<u32, i32> {
+        let flags = self.files.getfl(&self.task().fds, fd)?;
+        if flags & O_PATH != 0 {
+            return Err(EBADF);
+        }
+        Ok(flags)
+    }
+
+    fn fs_at_node(&self, fd: i32, name: usize, flags: u32) -> Result<vfs::Node, i32> {
+        let mut path = [0; PATH_MAX];
+        let len = self.cstr(name, &mut path)?;
+        let path = &path[..len];
+        if path.is_empty() {
+            if flags & AT_EMPTY_PATH == 0 {
+                return Err(ENOENT);
+            }
+            return self.fs_empty_node(fd, EOPNOTSUPP);
+        }
+        self.fs
+            .lookup(self.at(fd, path)?, path, flags & AT_SYMLINK_NOFOLLOW == 0)
+    }
+
+    fn fs_accessat(&self, fd: i32, name: usize, mode: u32, flags: u32) -> Result<usize, i32> {
+        valid_flags(flags, AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH | AT_EACCESS)?;
+        if mode & !7 != 0 {
+            return Err(EINVAL);
+        }
+        // This Linux profile has one effective and real identity, root.
+        let mut path = [0; PATH_MAX];
+        let len = self.cstr(name, &mut path)?;
+        let path = &path[..len];
+        if path.is_empty() {
+            if flags & AT_EMPTY_PATH == 0 {
+                return Err(ENOENT);
+            }
+            if fd == AT_FDCWD {
+                self.fs.access(self.task().cwd, mode)?;
+            } else {
+                let stat = self.fs_fd_stat(fd)?.metadata;
+                if mode & 1 != 0
+                    && stat.mode & vfs::S_IFMT != vfs::S_IFDIR
+                    && stat.mode & 0o111 == 0
+                {
+                    return Err(EACCES);
+                }
+            }
+            return Ok(0);
+        }
+        let node = self
+            .fs
+            .lookup(self.at(fd, path)?, path, flags & AT_SYMLINK_NOFOLLOW == 0)?;
+        self.fs.access(node, mode)?;
+        Ok(0)
+    }
+
+    fn fs_chmod(&mut self, node: vfs::Node, mode: u32) -> Result<usize, i32> {
+        if self.fs.stat(node)?.mode & vfs::S_IFMT == vfs::S_IFLNK {
+            return Err(EOPNOTSUPP);
+        }
+        self.fs.set_now(self.now());
+        self.fs.chmod(node, mode)?;
+        Ok(0)
+    }
+
+    fn fs_chmodat(&mut self, fd: i32, name: usize, mode: u32, flags: u32) -> Result<usize, i32> {
+        valid_flags(flags, AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)?;
+        self.fs_chmod(self.fs_at_node(fd, name, flags)?, mode)
+    }
+
+    fn fs_chown(&mut self, node: vfs::Node, uid: u32, gid: u32) -> Result<usize, i32> {
+        self.fs.set_now(self.now());
+        self.fs.chown(
+            node,
+            (uid != u32::MAX).then_some(uid),
+            (gid != u32::MAX).then_some(gid),
+        )?;
+        Ok(0)
+    }
+
+    fn fs_chownat(
+        &mut self,
+        fd: i32,
+        name: usize,
+        uid: u32,
+        gid: u32,
+        flags: u32,
+    ) -> Result<usize, i32> {
+        valid_flags(flags, AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)?;
+        self.fs_chown(self.fs_at_node(fd, name, flags)?, uid, gid)
+    }
+
+    fn fs_truncate(&mut self, address: usize, len: i64) -> Result<usize, i32> {
+        if len < 0 {
+            return Err(EINVAL);
+        }
+        let node = self.fs_at_node(AT_FDCWD, address, 0)?;
+        match self.fs.stat(node)?.mode & vfs::S_IFMT {
+            vfs::S_IFREG => {}
+            vfs::S_IFDIR => return Err(EISDIR),
+            _ => return Err(EINVAL),
+        }
+        self.fs.set_now(self.now());
+        self.fs.truncate(node, len as u64)?;
+        Ok(0)
+    }
+
+    fn fs_ftruncate(&mut self, fd: i32, len: i64) -> Result<usize, i32> {
+        if len < 0 {
+            return Err(EINVAL);
+        }
+        let flags = self.fs_data_fd(fd)?;
+        let node = self.fs_fd_node(fd, EINVAL)?;
+        if !matches!(flags & fd::O_ACCMODE, 1 | 2)
+            || self.fs.stat(node)?.mode & vfs::S_IFMT != vfs::S_IFREG
+        {
+            return Err(EINVAL);
+        }
+        self.fs.set_now(self.now());
+        self.fs.truncate(node, len as u64)?;
+        Ok(0)
+    }
+
+    fn fs_readlinkat(&mut self, fd: i32, name: usize, out: usize, size: i32) -> Result<usize, i32> {
+        if size <= 0 {
+            return Err(EINVAL);
+        }
+        let mut buffer = [0; PATH_MAX];
+        let len = self.cstr(name, &mut buffer)?;
+        let path = &buffer[..len];
+        if !path.is_empty()
+            && let Some(link) = self.proc_link(self.at(fd, path)?, path)?
+        {
+            let n = self.proc_name(link, &mut buffer)?.min(size as usize);
+            self.copyout(out, &buffer[..n])?;
+            return Ok(n);
+        }
+        let node = if path.is_empty() {
+            self.fs_empty_node(fd, ENOENT)?
+        } else {
+            self.fs.lookup(self.at(fd, path)?, path, false)?
+        };
+        let data = self.fs.readlink(node).map_err(|err| {
+            if path.is_empty() && err == EINVAL {
+                ENOENT
+            } else {
+                err
+            }
+        })?;
+        let len = (size as usize).min(data.len());
+        buffer[..len].copy_from_slice(&data[..len]);
+        self.copyout(out, &buffer[..len])?;
+        Ok(len)
+    }
+
+    fn fs_lseek(&mut self, fd: i32, offset: i64, whence: i32) -> Result<usize, i32> {
+        self.fs_data_fd(fd)?;
+        if !(0..=4).contains(&whence) {
+            return Err(EINVAL);
+        }
+        let node = self.fs_fd_node(fd, ESPIPE)?;
+        let stat = self.fs.stat(node)?;
+        let new_pos = if stat.mode & vfs::S_IFMT == vfs::S_IFCHR
+            && matches!((stat.major, stat.minor), (1, 3 | 5 | 7))
+        {
+            0
+        } else {
+            let old_pos = self.files.offset(&self.task().fds, fd)?;
+            self.fs.seek(node, old_pos, offset, whence)?
+        };
+        self.files
+            .set_offset(&self.tasks[self.current].fds, fd, new_pos)?;
+        Ok(new_pos as usize)
+    }
+
+    fn fs_getdents(&mut self, fd: i32, out: usize, size: usize) -> Result<usize, i32> {
+        self.fs_data_fd(fd)?;
+        let node = self.fs_fd_node(fd, ENOTDIR)?;
+        let mut cookie = self.files.offset(&self.task().fds, fd)?;
+        let mut used = 0usize;
+        while let Some(entry) = self.fs.next_dirent(node, cookie)? {
+            let (bytes, len) = dirent_bytes(entry.ino, entry.next, entry.kind, entry.name);
+            if len > size - used {
+                if used == 0 {
+                    return Err(EINVAL);
+                }
+                break;
+            }
+            let next = entry.next;
+            let result = out
+                .checked_add(used)
+                .ok_or(EFAULT)
+                .and_then(|addr| self.copyout(addr, &bytes[..len]));
+            match result {
+                Ok(()) => {
+                    used += len;
+                    cookie = next;
+                }
+                Err(err) if used == 0 => return Err(err),
+                Err(_) => break,
+            }
+        }
+        self.files
+            .set_offset(&self.tasks[self.current].fds, fd, cookie)?;
+        Ok(used)
+    }
+
+    fn fs_statat(&self, fd: i32, address: usize, flags: u32) -> Result<AbiStat, i32> {
+        valid_flags(flags, STAT_FLAGS)?;
+        if flags & AT_STATX_SYNC_TYPE == AT_STATX_SYNC_TYPE {
+            return Err(EINVAL);
+        }
+        let mut path = [0; PATH_MAX];
+        let len = if address == 0 && flags & AT_EMPTY_PATH != 0 {
+            0
+        } else {
+            self.cstr(address, &mut path)?
+        };
+        let node = if len == 0 {
+            if flags & AT_EMPTY_PATH == 0 {
+                return Err(ENOENT);
+            }
+            if fd != AT_FDCWD {
+                return self.fs_fd_stat(fd);
+            }
+            self.task().cwd
+        } else {
+            let path = &path[..len];
+            if let Some(link) = self.proc_link(self.at(fd, path)?, path)? {
+                if flags & AT_SYMLINK_NOFOLLOW != 0 {
+                    return Ok(AbiStat::special(5, 1, vfs::S_IFLNK | 0o700, (0, 0)));
+                }
+                return self.target_stat(link);
+            }
+            self.fs
+                .lookup(self.at(fd, path)?, path, flags & AT_SYMLINK_NOFOLLOW == 0)?
+        };
+        Ok(AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?))
+    }
+
+    fn fs_fd_stat(&self, fd: i32) -> Result<AbiStat, i32> {
+        self.target_stat(self.fd_target(fd)?)
+    }
+    fn target_stat(&self, target: fd::Target) -> Result<AbiStat, i32> {
+        let stat = match target {
+            fd::Target::File(node) | fd::Target::Pty { node, .. } => {
+                AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?)
+            }
+            fd::Target::Console => AbiStat::special(4, 1, vfs::S_IFCHR | 0o600, (5, 1)),
+            fd::Target::PipeRead(id) | fd::Target::PipeWrite(id) => {
+                AbiStat::special(2, id as u64 + 1, 0o010000 | 0o600, (0, 0))
+            }
+            fd::Target::Socket(id) => AbiStat::special(3, id as u64 + 1, 0o140000 | 0o777, (0, 0)),
+        };
+        Ok(stat)
+    }
+
+    fn fs_utimensat(
+        &mut self,
+        fd: i32,
+        name: usize,
+        times: usize,
+        flags: u32,
+    ) -> Result<usize, i32> {
+        let now = self.now();
+        let (atime, mtime) = if times == 0 {
+            (Some(now), Some(now))
+        } else {
+            let mut bytes = [0; 32];
+            self.copyin(times, &mut bytes)?;
+            let atime = decode_time(&bytes[..16], now)?;
+            let mtime = decode_time(&bytes[16..], now)?;
+            (atime, mtime)
+        };
+        if atime.is_none() && mtime.is_none() {
+            return Ok(0);
+        }
+        valid_flags(flags, AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)?;
+        let node = if name == 0 && fd != AT_FDCWD {
+            if flags != 0 {
+                return Err(EINVAL);
+            }
+            self.fs_data_fd(fd)?;
+            self.fs_fd_node(fd, EOPNOTSUPP)?
+        } else {
+            self.fs_at_node(fd, name, flags)?
+        };
+        self.fs.set_now(now);
+        self.fs.set_times(node, atime, mtime)?;
+        Ok(0)
+    }
+}
+
+fn valid_flags(flags: u32, allowed: u32) -> Result<(), i32> {
+    if flags & !allowed != 0 {
+        return Err(EINVAL);
+    }
+    Ok(())
+}
+
+fn open_flags(mut flags: u32, mode: u32, umask: u32) -> Result<(vfs::OpenOptions, u32), i32> {
+    if flags & O_PATH != 0 {
+        flags &= O_PATH | O_DIRECTORY | O_NOFOLLOW;
+        return Ok((
+            vfs::OpenOptions {
+                path_only: true,
+                directory: flags & O_DIRECTORY != 0,
+                nofollow: flags & O_NOFOLLOW != 0,
+                ..vfs::OpenOptions::default()
+            },
+            flags,
+        ));
+    }
+    if flags & O_TMPFILE_BIT != 0 {
+        if flags & O_DIRECTORY == 0 || !matches!(flags & fd::O_ACCMODE, 1 | 2) {
+            return Err(EINVAL);
+        }
+        return Err(EOPNOTSUPP);
+    }
+    if flags & O_DIRECT != 0 {
+        return Err(EINVAL);
+    }
+    if flags & O_NOATIME != 0 {
+        return Err(EOPNOTSUPP);
+    }
+    // Legacy openat ignores unknown bits. Its persistent flags describe the
+    // open file description, while the caller retains O_CLOEXEC per descriptor.
+    let persistent = fd::O_ACCMODE
+        | fd::O_APPEND
+        | fd::O_NONBLOCK
+        | O_DSYNC
+        | O_DIRECTORY
+        | O_NOFOLLOW
+        | O_LARGEFILE
+        | O_SYNC_BIT;
+    flags &= persistent | OPEN_ONLY;
+    if flags & O_SYNC_BIT != 0 {
+        flags |= O_DSYNC;
+    }
+    let access = flags & fd::O_ACCMODE;
+    Ok((
+        vfs::OpenOptions {
+            read: matches!(access, 0 | 2),
+            write: matches!(access, 1 | 2),
+            create: flags & O_CREAT != 0,
+            exclusive: flags & O_EXCL != 0,
+            truncate: flags & O_TRUNC != 0,
+            directory: flags & O_DIRECTORY != 0,
+            nofollow: flags & O_NOFOLLOW != 0,
+            path_only: false,
+            mode,
+            umask,
+        },
+        (flags & persistent) | O_LARGEFILE,
+    ))
+}
+
+#[derive(Clone, Copy)]
+struct AbiStat {
+    metadata: vfs::Stat,
+    device_minor: u32,
+    blocks: u64,
+}
+
+impl AbiStat {
+    fn ram(metadata: vfs::Stat, blocks: u64) -> Self {
+        Self {
+            metadata,
+            device_minor: 1,
+            blocks,
+        }
+    }
+
+    fn special(device_minor: u32, ino: u64, mode: u32, dev: (u32, u32)) -> Self {
+        Self {
+            metadata: vfs::Stat {
+                ino,
+                mode,
+                nlink: 1,
+                major: dev.0,
+                minor: dev.1,
+                ..vfs::Stat::default()
+            },
+            device_minor,
+            blocks: 0,
+        }
+    }
+}
+
+fn put<const N: usize>(out: &mut [u8], at: usize, bytes: [u8; N]) {
+    out[at..at + N].copy_from_slice(&bytes);
+}
+
+fn encoded_device(major: u32, minor: u32) -> u64 {
+    u64::from((minor & 0xff) | ((major & 0xfff) << 8) | ((minor & 0xfff00) << 12))
+}
+
+// arm64 LP64 struct stat. Gaps and reserved words are always initialized.
+fn stat_bytes(stat: AbiStat) -> [u8; 128] {
+    let mut out = [0; 128];
+    let st = stat.metadata;
+    put(
+        &mut out,
+        0,
+        encoded_device(0, stat.device_minor).to_le_bytes(),
+    );
+    put(&mut out, 8, st.ino.to_le_bytes());
+    put(&mut out, 16, st.mode.to_le_bytes());
+    put(&mut out, 20, st.nlink.to_le_bytes());
+    put(&mut out, 24, st.uid.to_le_bytes());
+    put(&mut out, 28, st.gid.to_le_bytes());
+    put(
+        &mut out,
+        32,
+        encoded_device(st.major, st.minor).to_le_bytes(),
+    );
+    put(&mut out, 48, st.size.to_le_bytes());
+    put(&mut out, 56, 4096i32.to_le_bytes());
+    put(&mut out, 64, stat.blocks.to_le_bytes());
+    for (at, time) in [(72, st.atime), (88, st.mtime), (104, st.ctime)] {
+        put(&mut out, at, time.sec.to_le_bytes());
+        put(&mut out, at + 8, u64::from(time.nsec).to_le_bytes());
+    }
+    out
+}
+
+fn statx_bytes(stat: AbiStat) -> [u8; 256] {
+    let mut out = [0; 256];
+    let st = stat.metadata;
+    put(&mut out, 0, STATX_BASIC_STATS.to_le_bytes());
+    put(&mut out, 4, 4096u32.to_le_bytes());
+    put(&mut out, 16, st.nlink.to_le_bytes());
+    put(&mut out, 20, st.uid.to_le_bytes());
+    put(&mut out, 24, st.gid.to_le_bytes());
+    put(&mut out, 28, (st.mode as u16).to_le_bytes());
+    put(&mut out, 32, st.ino.to_le_bytes());
+    put(&mut out, 40, st.size.to_le_bytes());
+    put(&mut out, 48, stat.blocks.to_le_bytes());
+    for (at, time) in [(64, st.atime), (96, st.ctime), (112, st.mtime)] {
+        put(&mut out, at, time.sec.to_le_bytes());
+        put(&mut out, at + 8, time.nsec.to_le_bytes());
+    }
+    put(&mut out, 128, st.major.to_le_bytes());
+    put(&mut out, 132, st.minor.to_le_bytes());
+    put(&mut out, 140, stat.device_minor.to_le_bytes());
+    out
+}
+
+fn dirent_bytes(ino: u64, next: u64, kind: u8, name: &[u8]) -> ([u8; DIRENT_MAX], usize) {
+    let mut bytes = [0; DIRENT_MAX];
+    let len = (D_NAME + name.len() + 1).next_multiple_of(8);
+    put(&mut bytes, 0, ino.to_le_bytes());
+    put(&mut bytes, 8, next.to_le_bytes());
+    put(&mut bytes, 16, (len as u16).to_le_bytes());
+    bytes[18] = kind;
+    bytes[D_NAME..D_NAME + name.len()].copy_from_slice(name);
+    (bytes, len)
+}
+
+fn decode_time(bytes: &[u8], now: vfs::Timespec) -> Result<Option<vfs::Timespec>, i32> {
+    let sec = i64::from_le_bytes(bytes[..8].try_into().expect("timespec seconds"));
+    let nanos = i64::from_le_bytes(bytes[8..16].try_into().expect("timespec nanoseconds"));
+    match nanos {
+        UTIME_NOW => Ok(Some(now)),
+        UTIME_OMIT => Ok(None),
+        0..=999_999_999 => Ok(Some(vfs::Timespec {
+            sec,
+            nsec: nanos as u32,
+        })),
+        _ => Err(EINVAL),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_stat() -> AbiStat {
+        AbiStat {
+            metadata: vfs::Stat {
+                ino: 0x0123_4567_89ab_cdef,
+                mode: vfs::S_IFCHR | 0o624,
+                nlink: 2,
+                uid: 42,
+                gid: 43,
+                size: 1025,
+                major: 0xabc,
+                minor: 0x54321,
+                atime: vfs::Timespec { sec: -11, nsec: 9 },
+                mtime: vfs::Timespec { sec: 22, nsec: 8 },
+                ctime: vfs::Timespec { sec: 33, nsec: 7 },
+            },
+            device_minor: 123,
+            blocks: 3,
+        }
+    }
+
+    #[test]
+    fn lp64_stat_serializes_exact_widths_offsets_and_padding() {
+        let bytes = stat_bytes(sample_stat());
+        assert_eq!(&bytes[0..8], &123u64.to_le_bytes());
+        assert_eq!(&bytes[8..16], &0x0123_4567_89ab_cdefu64.to_le_bytes());
+        assert_eq!(&bytes[16..20], &(vfs::S_IFCHR | 0o624).to_le_bytes());
+        assert_eq!(&bytes[20..24], &2u32.to_le_bytes());
+        assert_eq!(&bytes[24..28], &42u32.to_le_bytes());
+        assert_eq!(&bytes[28..32], &43u32.to_le_bytes());
+        assert_eq!(&bytes[32..40], &0x543a_bc21u64.to_le_bytes());
+        assert_eq!(&bytes[40..48], &[0; 8]);
+        assert_eq!(&bytes[48..56], &1025u64.to_le_bytes());
+        assert_eq!(&bytes[56..60], &4096u32.to_le_bytes());
+        assert_eq!(&bytes[60..64], &[0; 4]);
+        assert_eq!(&bytes[64..72], &3u64.to_le_bytes());
+        assert_eq!(&bytes[72..80], &(-11i64).to_le_bytes());
+        assert_eq!(&bytes[80..88], &9u64.to_le_bytes());
+        assert_eq!(&bytes[88..96], &22i64.to_le_bytes());
+        assert_eq!(&bytes[96..104], &8u64.to_le_bytes());
+        assert_eq!(&bytes[104..112], &33i64.to_le_bytes());
+        assert_eq!(&bytes[112..120], &7u64.to_le_bytes());
+        assert_eq!(&bytes[120..], &[0; 8]);
+    }
+
+    #[test]
+    fn statx_reports_only_present_fields_and_serializes_separate_device_numbers() {
+        let bytes = statx_bytes(sample_stat());
+        assert_eq!(&bytes[0..4], &0x7ffu32.to_le_bytes());
+        assert_eq!(
+            &bytes[28..30],
+            &((vfs::S_IFCHR | 0o624) as u16).to_le_bytes()
+        );
+        assert_eq!(&bytes[64..72], &(-11i64).to_le_bytes());
+        assert_eq!(&bytes[72..76], &9u32.to_le_bytes());
+        assert_eq!(&bytes[80..96], &[0; 16]);
+        assert_eq!(&bytes[96..104], &33i64.to_le_bytes());
+        assert_eq!(&bytes[112..120], &22i64.to_le_bytes());
+        assert_eq!(&bytes[128..132], &0xabcu32.to_le_bytes());
+        assert_eq!(&bytes[132..136], &0x54321u32.to_le_bytes());
+        assert_eq!(&bytes[136..140], &0u32.to_le_bytes());
+        assert_eq!(&bytes[140..144], &123u32.to_le_bytes());
+        assert!(bytes[144..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn getdents64_records_round_up_and_terminate_names() {
+        let (bytes, len) = dirent_bytes(2, 8, 8, b"a");
+        assert_eq!(len, 24);
+        assert_eq!(&bytes[0..8], &2u64.to_le_bytes());
+        assert_eq!(&bytes[8..16], &8u64.to_le_bytes());
+        assert_eq!(&bytes[16..18], &24u16.to_le_bytes());
+        assert_eq!(&bytes[18..24], &[8, b'a', 0, 0, 0, 0]);
+        let (bytes, len) = dirent_bytes(1, 2, 4, &[b'n'; 255]);
+        assert_eq!(len, DIRENT_MAX);
+        assert_eq!(&bytes[19..274], &[b'n'; 255]);
+        assert_eq!(&bytes[274..], &[0; 6]);
+    }
+
+    #[test]
+    fn open_modes_preserve_persistent_flags_and_isolate_path_descriptors() {
+        let (options, flags) = open_flags(
+            2 | O_CREAT | O_EXCL | O_NOCTTY | O_TRUNC | fd::O_APPEND | O_SYNC_BIT | fd::O_CLOEXEC,
+            0o666,
+            0o022,
+        )
+        .unwrap();
+        assert!(
+            options.read
+                && options.write
+                && options.create
+                && options.exclusive
+                && options.truncate
+        );
+        assert_eq!((options.mode, options.umask), (0o666, 0o022));
+        assert_eq!(flags, 2 | fd::O_APPEND | O_SYNC_BIT | O_DSYNC | O_LARGEFILE);
+        let (options, flags) = open_flags(
+            O_PATH | O_NOFOLLOW | O_CREAT | fd::O_CLOEXEC | O_DIRECT,
+            0,
+            0,
+        )
+        .unwrap();
+        assert!(options.nofollow && options.path_only);
+        assert!(!options.read && !options.write && !options.create);
+        assert_eq!(flags, O_PATH | O_NOFOLLOW);
+    }
+
+    #[test]
+    fn utimensat_distinguishes_sentinels_and_rejects_out_of_range_nanoseconds() {
+        let now = vfs::Timespec { sec: 1, nsec: 2 };
+        let mut timespec = [0; 16];
+        put(&mut timespec, 0, (-77i64).to_le_bytes());
+        put(&mut timespec, 8, 999_999_999i64.to_le_bytes());
+        assert_eq!(
+            decode_time(&timespec, now),
+            Ok(Some(vfs::Timespec {
+                sec: -77,
+                nsec: 999_999_999
+            }))
+        );
+        put(&mut timespec, 8, UTIME_NOW.to_le_bytes());
+        assert_eq!(decode_time(&timespec, now), Ok(Some(now)));
+        put(&mut timespec, 8, UTIME_OMIT.to_le_bytes());
+        assert_eq!(decode_time(&timespec, now), Ok(None));
+        put(&mut timespec, 8, 1_000_000_000i64.to_le_bytes());
+        assert_eq!(decode_time(&timespec, now), Err(EINVAL));
+        put(&mut timespec, 8, (-1i64).to_le_bytes());
+        assert_eq!(decode_time(&timespec, now), Err(EINVAL));
+    }
+}

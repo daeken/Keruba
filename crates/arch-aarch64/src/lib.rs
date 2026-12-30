@@ -44,3 +44,8 @@ mod gic;
 pub mod psci;
 #[cfg(feature = "entry-probe")]
 mod timer;
+
+// The external-initrd image supplies its own entry and lower-EL vectors. Its
+// private boot path may claim these devices once instead of using M1's entry.
+#[cfg(feature = "entry-probe")]
+pub mod runtime;

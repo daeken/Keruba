@@ -54,6 +54,13 @@ impl Timer {
         write_ctl(CTL_ENABLE);
         isb();
     }
+
+    /// Short wakeup for the polled devices in the userspace profile.
+    pub(crate) fn arm_poll(&self) {
+        write_tval((self.frequency / 500).max(1));
+        write_ctl(CTL_ENABLE);
+        isb();
+    }
 }
 
 /// Read `CNTPCT_EL0`, the physical counter used for normal-context deadlines.

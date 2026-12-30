@@ -1,0 +1,296 @@
+//! Linux static ELF startup. Stage arguments before changing any mapping.
+//! A failed exec returns with the old image intact. Building the candidate
+//! never activates it, exposes an RX alias, or edits the caller's descriptors.
+
+use crate::memory::{Memory, Perm, Registers, Space};
+use keruba_linux::{
+    elf,
+    layout::PAGE,
+    vfs::{Node, Result, Vfs},
+};
+
+pub const TRAMPOLINE: usize = 0x3fff_f000;
+pub const STACK_TOP: usize = 0x3ff0_0000;
+pub const STACK_SIZE: usize = 512 * 1024;
+const STRINGS: usize = 32768;
+const NARGS: usize = 256;
+const E2BIG: i32 = 7;
+const ENOEXEC: i32 = 8;
+const EFAULT: i32 = 14;
+
+/// All strings (including the executable name) are stored once, terminated,
+/// with offsets independent of the outgoing address space.
+pub struct Arguments {
+    data: [u8; STRINGS],
+    used: usize,
+    offsets: [usize; NARGS],
+    count: usize,
+    argc: usize,
+}
+impl Arguments {
+    pub fn new() -> Self {
+        Self {
+            data: [0; STRINGS],
+            used: 0,
+            offsets: [0; NARGS],
+            count: 0,
+            argc: 0,
+        }
+    }
+    pub fn push(&mut self, s: &[u8]) -> Result<()> {
+        if s.len() >= STRINGS - self.used || self.count == NARGS {
+            return Err(E2BIG);
+        }
+        self.offsets[self.count] = self.used;
+        self.count += 1;
+        self.data[self.used..self.used + s.len()].copy_from_slice(s);
+        self.used += s.len() + 1;
+        Ok(())
+    }
+    pub fn finish_args(&mut self) {
+        self.argc = self.count
+    }
+    fn vector(&mut self, memory: &Memory, space: &Space, mut ptr: usize) -> Result<()> {
+        if ptr == 0 {
+            return Ok(());
+        }
+        loop {
+            let mut raw = [0; 8];
+            memory.read(space, ptr, &mut raw)?;
+            let addr = usize::from_le_bytes(raw);
+            if addr == 0 {
+                return Ok(());
+            }
+            if self.count == NARGS || self.used == STRINGS {
+                return Err(E2BIG);
+            }
+            let n = memory
+                .string(space, addr, &mut self.data[self.used..])
+                .map_err(|e| if e == 36 { E2BIG } else { e })?;
+            self.offsets[self.count] = self.used;
+            self.count += 1;
+            self.used += n + 1;
+            ptr = ptr.checked_add(8).ok_or(EFAULT)?;
+        }
+    }
+    pub fn from_user(memory: &Memory, space: &Space, argv: usize, envp: usize) -> Result<Self> {
+        let mut args = Self::new();
+        args.vector(memory, space, argv)?;
+        if args.count == 0 {
+            args.push(b"")?
+        }
+        args.finish_args();
+        args.vector(memory, space, envp)?;
+        Ok(args)
+    }
+    fn get(&self, i: usize) -> &[u8] {
+        let end = if i + 1 == self.count {
+            self.used
+        } else {
+            self.offsets[i + 1]
+        };
+        &self.data[self.offsets[i]..end - 1]
+    }
+    fn script(&self, interp: &[u8], option: &[u8], path: &[u8]) -> Result<Self> {
+        let mut args = Self::new();
+        args.push(interp)?;
+        if !option.is_empty() {
+            args.push(option)?
+        }
+        args.push(path)?;
+        for i in 1..self.argc {
+            args.push(self.get(i))?
+        }
+        args.finish_args();
+        for i in self.argc..self.count {
+            args.push(self.get(i))?
+        }
+        Ok(args)
+    }
+    fn stack(
+        &self,
+        plan: &elf::Plan,
+        filename: &[u8],
+        buf: &mut [u8],
+        seed: Option<[u8; 16]>,
+    ) -> Result<usize> {
+        let name = buf.len().checked_sub(filename.len() + 1).ok_or(E2BIG)?;
+        buf[name..name + filename.len()].copy_from_slice(filename);
+        let base = STACK_TOP - buf.len();
+        let mut end = name;
+        if let Some(random) = seed {
+            end = name.checked_sub(16).ok_or(E2BIG)?;
+            buf[end..name].copy_from_slice(&random);
+        }
+        let strings = end.checked_sub(self.used).ok_or(E2BIG)?;
+        buf[strings..end].copy_from_slice(&self.data[..self.used]);
+        // Only the profile with a real entropy source supplies AT_RANDOM.
+        // HWCAP advertises FP and ASIMD with context save.
+        let auxv = [
+            (3, plan.phdr),
+            (4, 56),
+            (5, plan.phnum),
+            (6, PAGE),
+            (7, 0),
+            (8, 0),
+            (9, plan.entry),
+            (11, 0),
+            (12, 0),
+            (13, 0),
+            (14, 0),
+            (16, 3),
+            (17, 100),
+            (23, 0),
+            (26, 0),
+            (31, base + name),
+        ];
+        let words = self.count + 3 + (auxv.len() + 1 + usize::from(seed.is_some())) * 2;
+        let sp = strings.checked_sub(words * 8).ok_or(E2BIG)? & !15;
+        let mut at = sp;
+        let mut word = |value: usize| {
+            buf[at..at + 8].copy_from_slice(&value.to_le_bytes());
+            at += 8;
+        };
+        word(self.argc);
+        for off in &self.offsets[..self.argc] {
+            word(base + strings + *off)
+        }
+        word(0);
+        for off in &self.offsets[self.argc..self.count] {
+            word(base + strings + *off)
+        }
+        word(0);
+        for (tag, value) in auxv {
+            word(tag);
+            word(value)
+        }
+        if seed.is_some() {
+            word(25);
+            word(base + end)
+        }
+        word(0);
+        word(0);
+        Ok(base + sp)
+    }
+}
+
+pub struct Image {
+    pub regs: Registers,
+    pub space: Space,
+    pub brk: usize,
+    pub file: Node,
+    pub command: crate::procfs::Command,
+}
+fn executable<'a>(fs: &'a Vfs<'_>, node: Node) -> Result<&'a [u8]> {
+    fs.access(node, 1)?;
+    fs.regular(node).map_err(|_| 13)
+}
+
+pub fn load(
+    mem: &mut Memory,
+    fs: &Vfs<'_>,
+    cwd: Node,
+    path: &[u8],
+    args: &Arguments,
+    seed: Option<[u8; 16]>,
+) -> Result<Image> {
+    let file = fs.lookup(cwd, path, true)?;
+    load_node(mem, fs, file, cwd, path, args, seed)
+}
+
+pub fn load_node(
+    mem: &mut Memory,
+    fs: &Vfs<'_>,
+    mut file: Node,
+    cwd: Node,
+    path: &[u8],
+    args: &Arguments,
+    seed: Option<[u8; 16]>,
+) -> Result<Image> {
+    let mut data = executable(fs, file)?;
+    let rewritten;
+    let args = if data.starts_with(b"#!") {
+        let line = &data[2..data.len().min(256)];
+        let end = line.iter().position(|b| *b == b'\n').ok_or(ENOEXEC)?;
+        let line = line[..end].trim_ascii();
+        let k = line
+            .iter()
+            .position(|b| *b == b' ' || *b == b'\t')
+            .unwrap_or(line.len());
+        let interp = &line[..k];
+        if interp.is_empty() || line.contains(&0) {
+            return Err(ENOEXEC);
+        }
+        rewritten = args.script(interp, line[k..].trim_ascii(), path)?;
+        file = fs.lookup(cwd, interp, true)?;
+        data = executable(fs, file)?;
+        &rewritten
+    } else {
+        args
+    };
+    let plan = elf::parse(data).map_err(|_| ENOEXEC)?;
+    let mut tail = [0u8; STRINGS + 8192];
+    let sp = args.stack(&plan, path, &mut tail, seed)?;
+    let mut space = mem.space()?;
+    let populate = (|| {
+        for seg in plan.segments() {
+            let perm = if seg.execute {
+                Perm::Execute
+            } else if seg.write {
+                Perm::Write
+            } else {
+                Perm::Read
+            };
+            let first = seg.va & !(PAGE - 1);
+            let end = (seg.va + seg.memsz).next_multiple_of(PAGE);
+            // The first offset may be unaligned. Linux maps from the file
+            // page boundary. The planner checked congruence and both ends.
+            let start = seg.offset - (seg.va - first);
+            let init = if seg.filesz == 0 {
+                &[][..]
+            } else {
+                &data[start..seg.offset + seg.filesz]
+            };
+            mem.map(&mut space, first, end, perm, init)?;
+        }
+        let tail_addr = STACK_TOP - tail.len();
+        mem.map(
+            &mut space,
+            STACK_TOP - STACK_SIZE,
+            tail_addr,
+            Perm::Write,
+            &[],
+        )?;
+        mem.map(&mut space, tail_addr, STACK_TOP, Perm::Write, &tail)?;
+        // __kernel_rt_sigreturn: mov x8, #139 ; svc #0.
+        mem.map(
+            &mut space,
+            TRAMPOLINE,
+            TRAMPOLINE + PAGE,
+            Perm::Execute,
+            &[0x68, 0x11, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4],
+        )?;
+        Ok(())
+    })();
+    if let Err(e) = populate {
+        mem.destroy(space);
+        return Err(e);
+    }
+    let mut regs = Registers::default();
+    regs.pc = plan.entry;
+    regs.sp = sp;
+    Ok(Image {
+        regs,
+        space,
+        brk: plan.brk,
+        file,
+        command: crate::procfs::Command::new(
+            path,
+            &args.data[..if args.argc < args.count {
+                args.offsets[args.argc]
+            } else {
+                args.used
+            }],
+        ),
+    })
+}
