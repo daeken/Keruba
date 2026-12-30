@@ -16,8 +16,9 @@ impl Vfs<'_> {
             return Err(EBUSY);
         }
         let previous = self.last_entry;
+        let mut placements = Placements::EMPTY;
         let volume = match Volume::mount_with(dev, readonly, |volume, source| {
-            self.import_tree(root, volume, source)
+            self.import_tree(root, volume, source, &mut placements)
         }) {
             Ok(volume) => volume,
             Err(e) => {
@@ -27,6 +28,7 @@ impl Vfs<'_> {
             }
         };
         self.disk = Some(Mount {
+            placements,
             root,
             covered,
             volume,
@@ -58,9 +60,15 @@ impl Vfs<'_> {
         self.inodes[usize::from(root.index)] = covered;
     }
 
-    fn import_tree(&mut self, root: Node, vol: &Volume, dev: &mut dyn Device) -> Result<()> {
+    fn import_tree(
+        &mut self,
+        root: Node,
+        vol: &Volume,
+        dev: &mut dyn Device,
+        placements: &mut Placements,
+    ) -> Result<()> {
         let parent = self.dir(root)?.parent;
-        self.import_inode(vol, dev, ROOT_INO, root, parent)?;
+        self.import_inode(vol, dev, placements, ROOT_INO, root, parent)?;
         let mut scanned = [false; MAX_INODES];
         let mut links = [0u32; MAX_INODES];
         while let Some(index) = self.inodes[..MAX_INODES]
@@ -118,7 +126,7 @@ impl Vfs<'_> {
                             .position(|x| x.metadata.mode == 0 && x.generation < u32::MAX)
                             .ok_or(ENOSPC)?;
                         let new = Node::new(i as u16, self.inodes[i].generation + 1);
-                        self.import_inode(vol, dev, id, new, current)?;
+                        self.import_inode(vol, dev, placements, id, new, current)?;
                         new
                     };
                     let kind = self.inode(target)?.kind();
@@ -167,6 +175,7 @@ impl Vfs<'_> {
         &mut self,
         vol: &Volume,
         dev: &mut dyn Device,
+        placements: &mut Placements,
         ino: u32,
         node: Node,
         parent: Node,
@@ -221,7 +230,7 @@ impl Vfs<'_> {
             self.pages.resize(i, data.len);
         }
         let mut layout = capacity::Layout::EMPTY;
-        vol.initialized_blocks(dev, ino, |first, n| {
+        placements.observe(vol, dev, ino, |first, n| {
             layout.add_extent(n);
             if kind == S_IFREG {
                 let start = first as usize * BLOCK_SIZE;

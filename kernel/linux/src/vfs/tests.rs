@@ -399,7 +399,12 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
             // Two 4 KiB bitmaps for each of three additional groups.
             let added_groups = 2 * (core::mem::size_of::<crate::ext4::AllocationMap>() - 4096);
             assert_eq!(added_groups, 24 * 1024);
-            assert!(core::mem::size_of::<Vfs<'static>>() - attributes - added_groups <= 272 * 1024);
+            let placements = core::mem::size_of::<disk::Placements>();
+            assert!(placements <= 28 * 1024);
+            assert!(
+                core::mem::size_of::<Vfs<'static>>() - attributes - added_groups - placements
+                    <= 272 * 1024
+            );
         }
         return;
     }

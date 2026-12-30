@@ -27,6 +27,18 @@ python3 -B compat/ext4/test_capacity.py --kernel target/linux/image,disk/Image \
   --journal --inodes 4096 --out /tmp/keruba-capacity-journal
 ```
 
+A separate [host regression](../../kernel/linux/src/vfs/disk/tests.rs)
+fills a disk and releases five isolated blocks. Four data extents fit in
+the inode. A fifth would also need a block for the extent tree. Keruba
+checks for this before accepting the bytes, including while deletes are
+still pending. The same physical placement code runs at writeback.
+
+The disk profile caches up to 6,144 block addresses, including holes and
+extent nodes. Preallocations past EOF or large, mostly empty directories
+can exhaust this optional cache. In that case an affected write uses the
+logical estimate and a later sync can still report a placement error.
+A failed staging attempt leaves the disk and cached placements unchanged.
+
 Classic is the default. `--classic` selects it explicitly. Classic and
 modern use empty 8 MiB images. The journaled profile uses a 16 MiB image
 whose internal journal leaves at most 12 MiB for file data. The runner

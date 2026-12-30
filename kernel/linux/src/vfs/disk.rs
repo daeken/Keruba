@@ -55,7 +55,12 @@ impl Backing {
     }
 }
 
+// One address per file page, plus partial pages, directory blocks and
+// extent nodes. Excess preallocation falls back to staged writeback.
+pub(super) type Placements = ext4::Placements<MAX_INODES, 6144>;
+
 pub(super) struct Mount {
+    placements: Placements,
     root: Node,
     covered: Inode,
     volume: Volume,

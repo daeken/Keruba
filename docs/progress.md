@@ -89,6 +89,12 @@ and [open work](#boundaries-and-next-work).
   fitting contiguous prefix when the full request exceeds the arena.
   The 201 ordinary disk-profile host tests passed on the default stack.
 
+- The fragmented-disk regression previously accepted 20,480 bytes with
+  five isolated blocks left and no room for an extent leaf. The shared
+  [allocator](../kernel/linux/src/ext4/allocation.rs) now admits 16,384,
+  then accepts the last page once another block is freed. The VFS keeps
+  less than 28 KiB of optional placement data for this preview.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **18 verified claims,

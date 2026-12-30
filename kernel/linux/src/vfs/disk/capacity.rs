@@ -5,6 +5,7 @@ const SECTORS_PER_BLOCK: u32 = BLOCK_SIZE as u32 / 512;
 const INLINE_EXTENTS: u32 = 4;
 const LEAF_EXTENTS: u32 = (BLOCK_SIZE as u32 - 12) / 12;
 const EFBIG: i32 = 27;
+const EOPNOTSUPP: i32 = 95;
 
 /// Initialized data blocks and the extents describing them.
 #[derive(Clone, Copy)]
@@ -109,7 +110,7 @@ impl Vfs<'_> {
 
     /// Project the footprint of a modified inode. Clean inodes are charged at
     /// their on-disk sector count, which includes physical extent nodes.
-    pub(in crate::vfs) fn data_blocks(&self, index: usize) -> u32 {
+    fn estimated_blocks(&self, index: usize) -> u32 {
         let inode = &self.inodes[index];
         let backing = inode.backing.expect("ext4 inode");
         let layout = match inode.kind() {
@@ -127,13 +128,107 @@ impl Vfs<'_> {
     fn charged_blocks(&self, index: usize) -> u32 {
         let backing = self.inodes[index].backing.expect("ext4 inode");
         if backing.contents {
-            self.data_blocks(index)
+            self.estimated_blocks(index)
         } else {
             backing.sectors / SECTORS_PER_BLOCK
         }
     }
 
+    // The same inode order is used by the preview and staged writeback.
+    // Shrinking existing files can make space for later allocations.
+    pub(super) fn allocation_phase(&self, i: usize, b: Backing, edit: Option<Layout>) -> u8 {
+        if !b.on_disk {
+            return 2;
+        }
+        if !b.contents && edit.is_none() {
+            return 0;
+        }
+        let blocks = edit.map_or_else(|| self.estimated_blocks(i), |l| l.footprint(b.layout));
+        u8::from(blocks > b.sectors / SECTORS_PER_BLOCK)
+    }
+
+    fn written_layout(&self, index: usize, pages: core::ops::Range<usize>) -> Layout {
+        let mut layout = self.regular_layout(index);
+        let first = pages.start;
+        for page in pages {
+            if !self.pages.initialized(index, page) {
+                let before = page > first || (page != 0 && self.pages.initialized(index, page - 1));
+                layout.materialize(before, self.pages.initialized(index, page + 1));
+            }
+        }
+        layout
+    }
+
+    /// Predict physical placement after all pending changes. A pair of
+    /// counts describes remaining space and the observed inode's footprint.
+    fn project(
+        &self,
+        mount: &Mount,
+        observe: Option<usize>,
+        write: core::ops::Range<usize>,
+    ) -> Result<(u32, u32)> {
+        let mut preview = mount.placements.preview(&mount.volume);
+        for &(ino, _) in mount.deletes.iter().flatten() {
+            preview.remove(ino)?;
+        }
+        let mut footprint = 0;
+        let proposed = observe
+            .filter(|_| !write.is_empty())
+            .map(|index| self.written_layout(index, write.clone()));
+        for phase in 0..3 {
+            for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
+                let Some(b) = inode.backing else { continue };
+                let selected = Some(i) == observe;
+                let modified = selected && !write.is_empty();
+                if (!b.contents && !modified) || inode.metadata.nlink == 0 {
+                    continue;
+                }
+                let edit = proposed.filter(|_| selected);
+                if self.allocation_phase(i, b, edit) != phase {
+                    continue;
+                }
+                let pages = match inode.kind() {
+                    S_IFDIR => {
+                        self.directory_blocks(Node::new(i as u16, inode.generation), None) as usize
+                    }
+                    S_IFLNK => usize::from(inode.data.len >= 60),
+                    S_IFREG => inode.data.len.div_ceil(BLOCK_SIZE).max(if modified {
+                        write.end
+                    } else {
+                        0
+                    }),
+                    _ => 0,
+                };
+                let blocks =
+                    preview.assign(inode.metadata.ino as u32, b.on_disk, pages, |page| {
+                        inode.kind() != S_IFREG
+                            || (modified && write.contains(&page))
+                            || self.pages.initialized(i, page)
+                    })?;
+                if selected {
+                    footprint = blocks;
+                }
+            }
+        }
+        Ok((preview.free(), footprint))
+    }
+
+    pub(in crate::vfs) fn data_blocks(&self, index: usize) -> u32 {
+        if self.inodes[index].metadata.nlink != 0
+            && let Some(mount) = &self.disk
+            && let Ok((_, footprint)) = self.project(mount, Some(index), 0..0)
+        {
+            return footprint;
+        }
+        self.estimated_blocks(index)
+    }
+
     pub(super) fn available_blocks(&self, mount: &Mount) -> i64 {
+        self.project(mount, None, 0..0)
+            .map_or_else(|_| self.estimated_free(mount), |(free, _)| i64::from(free))
+    }
+
+    fn estimated_free(&self, mount: &Mount) -> i64 {
         let mut free = i64::from(mount.volume.free_blocks());
         for (_, sectors) in mount.deletes.iter().flatten() {
             free += i64::from(sectors / SECTORS_PER_BLOCK);
@@ -143,7 +238,8 @@ impl Vfs<'_> {
                 && b.contents
                 && inode.metadata.nlink > 0
             {
-                free += i64::from(b.sectors / SECTORS_PER_BLOCK) - i64::from(self.data_blocks(i));
+                free +=
+                    i64::from(b.sectors / SECTORS_PER_BLOCK) - i64::from(self.estimated_blocks(i));
             }
         }
         free
@@ -228,11 +324,55 @@ impl Vfs<'_> {
         let Some(backing) = inode.backing.filter(|_| inode.metadata.nlink != 0) else {
             return Ok(end);
         };
-        let budget = self.available_blocks(self.disk.as_ref().ok_or(EIO)?)
-            + i64::from(self.charged_blocks(index));
-        let mut layout = self.regular_layout(index);
+        let mount = self.disk.as_ref().ok_or(EIO)?;
         let first = start / BLOCK_SIZE;
-        for page in first..end.div_ceil(BLOCK_SIZE) {
+        let limit = end.div_ceil(BLOCK_SIZE);
+        let added = (first..limit)
+            .filter(|&p| !self.pages.initialized(index, p))
+            .count();
+        if added == 0 {
+            return Ok(end);
+        }
+        // A dirty inode can need at most four external extent nodes.
+        // Skip the physical walk when even one extent per data page fits.
+        let dirty = self.inodes[..MAX_INODES]
+            .iter()
+            .filter(|x| x.backing.is_some_and(|b| b.contents))
+            .count()
+            + 1;
+        let worst = u64::from(INLINE_EXTENTS) * u64::from(LEAF_EXTENTS);
+        if self.pages.blocks(index) / u64::from(SECTORS_PER_BLOCK) + added as u64 <= worst
+            && self.estimated_free(mount)
+                >= added as i64 + (dirty as i64 * i64::from(INLINE_EXTENTS))
+        {
+            return Ok(end);
+        }
+        match self.project(mount, Some(index), first..limit) {
+            Ok(_) => return Ok(end),
+            Err(error @ (ENOSPC | EFBIG)) => {
+                // Restrict a short count to the last whole page that still
+                // fits. A write starting within a page needs that page too.
+                let (mut lo, mut hi) = (first, limit);
+                while hi - lo > 1 {
+                    let mid = lo + (hi - lo) / 2;
+                    match self.project(mount, Some(index), first..mid) {
+                        Ok(_) => lo = mid,
+                        Err(ENOSPC | EFBIG) => hi = mid,
+                        Err(other) => return Err(other),
+                    }
+                }
+                return if lo > first {
+                    Ok(lo * BLOCK_SIZE)
+                } else {
+                    Err(error)
+                };
+            }
+            Err(EOPNOTSUPP) => {} // Uncached preallocation. Use logical estimates.
+            Err(error) => return Err(error),
+        }
+        let budget = self.estimated_free(mount) + i64::from(self.charged_blocks(index));
+        let mut layout = self.regular_layout(index);
+        for page in first..limit {
             if self.pages.initialized(index, page) {
                 continue;
             }

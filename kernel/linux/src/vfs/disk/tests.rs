@@ -314,6 +314,60 @@ fn full_disk_short_writes_and_truncate_reclaim_blocks() {
     assert_eq!(Volume::open(&mut disk).unwrap().free_blocks(), 0);
 }
 
+#[test]
+fn fragmented_final_blocks_reserve_extent_leaves_before_writeback() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 12 * 1024 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 2048];
+    let root = mounted(&mut vfs, &mut disk);
+    for name in b'a'..=b'j' {
+        let file = create(&mut vfs, root, &[name]).unwrap();
+        vfs.write(file, 0, &[name], false).unwrap();
+        vfs.release(file).unwrap();
+    }
+    let victim = create(&mut vfs, root, b"target").unwrap();
+    let filler = create(&mut vfs, root, b"fill").unwrap();
+    let fill = vfs.ext4_space().unwrap().free_blocks as usize * BLOCK_SIZE;
+    assert_eq!(
+        vfs.write(filler, 0, &vec![0x41; fill], false).unwrap().0,
+        fill
+    );
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+    for name in b"acegi" {
+        vfs.unlink(root, &[*name], false).unwrap();
+    }
+    // Admission includes the pending deletes. A failed staging attempt
+    // must leave the published maps in place, so a retry gives the same answer.
+    let data = vec![0x5a; BLOCK_SIZE * 5];
+    let end = 4 * BLOCK_SIZE;
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 5);
+    assert_eq!(vfs.write(victim, 0, &data, false), Ok((end, end as u64)));
+    assert_eq!(vfs.sync_ext4(&mut disk, &mut staging[..1]), Err(ENOSPC));
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 1);
+    vfs.truncate(victim, 0).unwrap();
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 5);
+    // Four extents fit inline. The fifth data page would also need a leaf.
+    assert_eq!(vfs.write(victim, 0, &data, false), Ok((end, end as u64)));
+    assert_eq!(vfs.write(victim, 0, b"!", true), Err(ENOSPC));
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 1);
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    vfs.truncate(filler, (fill - BLOCK_SIZE) as u64).unwrap();
+    assert_eq!(
+        vfs.write(victim, 0, &data[end..], true),
+        Ok((BLOCK_SIZE, data.len() as u64))
+    );
+    assert_eq!(vfs.blocks(victim), Ok(6 * 8));
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+    vfs.release(victim).unwrap();
+    vfs.release(filler).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    let vol = Volume::open(&mut disk).unwrap();
+    assert_eq!(vol.free_blocks(), 0);
+}
+
 fn long_name(suffix: u8) -> [u8; NAME_MAX] {
     let mut name = [b'x'; NAME_MAX];
     name[0] = b'a' + suffix;

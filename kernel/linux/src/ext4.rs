@@ -5,6 +5,7 @@
 //! `sync` persists pending inode and allocation changes. `finish` publishes
 //! the clean flag after the caller has written all directory and inode changes.
 
+mod allocation;
 mod checksum;
 mod extents;
 mod format;
@@ -15,6 +16,7 @@ mod journal;
 mod resize;
 mod xattr;
 
+pub(crate) use allocation::Placements;
 pub(crate) use xattr::Attributes;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -809,9 +811,6 @@ impl Volume {
         inode.set_metadata(payload.meta)?;
         let mut bitmap = self.block_bitmap;
         let mut map = Map::new();
-        // Prefer the inode's group. Exhausting it must not hide free
-        // space in earlier groups, including the tail of a short group.
-        let mut next_free = self.groups.data_hint(ino)?;
         let kind = payload.meta.mode & S_IFMT;
         let fast = kind == S_IFLNK && payload.bytes.len() < inode::PAYLOAD_SIZE;
         let materialize = |logical: u32, already_initialized: bool| {
@@ -822,38 +821,14 @@ impl Volume {
                         || bytes.iter().any(|&byte| byte != 0)
                 })
         };
-        old.visit_data(|logical, physical| {
-            if !materialize(logical, matches!(old.physical(logical), Some((_, false)))) {
-                set_bit(&mut bitmap, physical, false);
-            }
-            Ok(())
-        })?;
-        for &physical in old.nodes() {
-            set_bit(&mut bitmap, physical, false);
-        }
-        let retained = bitmap;
-        for logical in 0..block_count(payload.meta.size) {
-            let logical = logical as u32;
-            let physical = match old.physical(logical) {
-                Some((physical, _)) if bit_set(&retained, physical) => physical,
-                None if materialize(logical, false) => {
-                    allocate(&mut bitmap, self.blocks, &mut next_free)?
-                }
-                _ => continue,
-            };
-            map.add_block(logical, physical)?;
-        }
-        for index in 0..map.node_count() {
-            let prior = old.nodes().get(index).copied();
-            let physical = match prior.filter(|&block| !bit_set(&bitmap, block)) {
-                Some(block) => {
-                    set_bit(&mut bitmap, block, true);
-                    block
-                }
-                None => allocate(&mut bitmap, self.blocks, &mut next_free)?,
-            };
-            map.set_node(index, physical);
-        }
+        self.assign(
+            &mut bitmap,
+            ino,
+            old,
+            block_count(payload.meta.size),
+            materialize,
+            &mut map,
+        )?;
         if fast {
             inode.set_fast_symlink(payload.bytes);
         } else {

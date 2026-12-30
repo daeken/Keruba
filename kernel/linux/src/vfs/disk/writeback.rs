@@ -71,6 +71,12 @@ impl Vfs<'_> {
             volume.remove(&mut batch, ino)?;
         }
         let mut saved = [None; MAX_INODES];
+        let mut placements = Placements::EMPTY;
+        for inode in &self.inodes[..MAX_INODES] {
+            if inode.metadata.nlink != 0 && inode.backing.is_some_and(|b| !b.contents) {
+                placements.retain(&mount.placements, inode.metadata.ino as u32);
+            }
+        }
         // Shrink before growing other files, then assign new inodes. All
         // directory targets already have their final inode numbers in RAM.
         for pass in 0..3 {
@@ -79,14 +85,7 @@ impl Vfs<'_> {
                 if !b.dirty || inode.metadata.nlink == 0 {
                     continue;
                 }
-                let phase = if !b.on_disk {
-                    2
-                } else if !b.contents || self.data_blocks(i) <= b.sectors / 8 {
-                    0
-                } else {
-                    1
-                };
-                if pass != phase {
+                if pass != self.allocation_phase(i, b, None) {
                     continue;
                 }
                 let size = self.write_inode(i, b, mount.root, &mut volume, &mut batch)?;
@@ -99,7 +98,7 @@ impl Vfs<'_> {
                 let mut layout = b.layout;
                 if b.contents {
                     layout = capacity::Layout::EMPTY;
-                    volume.initialized_blocks(&mut batch, ino, |_, count| {
+                    placements.observe(&volume, &mut batch, ino, |_, count| {
                         layout.add_extent(count);
                         Ok(())
                     })?;
@@ -118,6 +117,7 @@ impl Vfs<'_> {
             }
         }
         mount.volume = volume;
+        mount.placements = placements;
         mount.deletes.fill(None);
         for (inode, update) in self.inodes.iter_mut().zip(saved) {
             if let Some((size, backing)) = update {
