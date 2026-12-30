@@ -88,12 +88,13 @@ pub struct Space {
 }
 
 impl Inode {
-    fn needs_mapping(&self) -> bool {
-        self.unloaded() || self.backing.is_some_and(|b| b.unwritten && !b.contents)
-    }
-
+    // Keep one policy for small, sparse and preallocated files. A writer
+    // can reserve space or grow beyond the cache after the last unlink.
     fn held_on_disk(&self) -> bool {
-        self.metadata.nlink == 0 && self.backing.is_some_and(|b| b.on_disk)
+        self.metadata.nlink == 0
+            && self.refs != 0
+            && self.kind() == S_IFREG
+            && self.backing.is_some()
     }
 
     fn needs_disk_entry(&self) -> bool {
@@ -192,7 +193,7 @@ impl Vfs<'_> {
 
     pub(super) fn removed_link(&mut self, i: usize) {
         let inode = &mut self.inodes[i];
-        if inode.refs != 0 && inode.metadata.nlink == 0 && inode.needs_mapping() {
+        if inode.held_on_disk() {
             // Keep the disk allocation and add a legacy orphan record on
             // sync. The descriptor remains readable past namespace removal.
             inode.changed(false);

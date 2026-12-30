@@ -270,3 +270,40 @@ fn exhausted_disk_converts_a_reservation_but_rejects_extra_pages() {
     fs.release(n).unwrap();
     fs.umount_ext4(root, &mut dev, &mut staging).unwrap();
 }
+
+#[test]
+fn resident_open_file_can_gain_reservations_and_sparse_ranges_after_unlink() {
+    for persist_before in [false, true] {
+        let mut dev = image(256);
+        let mut ram = vec![0; 4 * BLOCK_SIZE];
+        let mut fs = Vfs::new(&mut ram);
+        let mut staging = vec![[0; BLOCK_SIZE]; 32];
+        let root = fs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
+        fs.mount_ext4_cached(root, &mut dev, false).unwrap();
+        let space = fs.statfs(root).unwrap();
+        let file = fs.open(root, b"scratch", CREATE).unwrap();
+        fs.write(file, 0, b"kept", false).unwrap();
+        if persist_before {
+            fs.sync_ext4(&mut dev, &mut staging).unwrap();
+        }
+        fs.unlink(root, b"scratch", false).unwrap();
+        fs.sync_ext4(&mut dev, &mut staging).unwrap();
+        assert_eq!(fs.stat(file).unwrap().nlink, 0);
+        assert_eq!(fs.statfs(root).unwrap().free, space.free - 1);
+        fs.fallocate_ext4(file, 1, PAGE as i64, PAGE as i64, &mut dev, &mut staging)
+            .unwrap();
+        assert_eq!(fs.stat(file).unwrap().size, 4);
+        assert_eq!(fs.statfs(root).unwrap().free, space.free - 2);
+        fs.truncate_ext4_range(file, FAR, &mut dev, &mut staging)
+            .unwrap();
+        let mut data = [1; 5];
+        assert_eq!(fs.read_ext4_range(file, &mut dev, 0, &mut data), Ok(5));
+        assert_eq!(&data, b"kept\0");
+        fs.release(file).unwrap();
+        fs.sync_ext4(&mut dev, &mut staging).unwrap();
+        assert_eq!(fs.statfs(root).unwrap(), space);
+        fs.umount_ext4(root, &mut dev, &mut staging).unwrap();
+        fs.mount_ext4_cached(root, &mut dev, true).unwrap();
+        assert_eq!(fs.lookup(root, b"scratch", true), Err(ENOENT));
+    }
+}

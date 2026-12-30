@@ -1,5 +1,5 @@
-//! An unlinked open file larger than the RAM cache needs its disk blocks
-//! until final close. The on-disk chain is the same legacy orphan format
+//! An unlinked open regular file keeps its disk blocks until final close.
+//! The on-disk chain uses the same legacy orphan format
 //! that Linux and Keruba recover after an interrupted journaled mount.
 use super::*;
 

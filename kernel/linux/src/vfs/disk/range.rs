@@ -20,15 +20,22 @@ impl Vfs<'_> {
         self.inode(node).is_ok_and(Inode::unloaded)
     }
 
-    // Reserve a slot for a still-open file whose data cannot be detached
-    // into RAM. The writer and recovery code support the same chain limit.
+    // Admit the last unlink before changing the namespace. Even a new,
+    // resident file may need disk backing on a later sync or range edit.
     pub(in crate::vfs) fn check_last_link(&self, node: Node) -> Result<()> {
         let inode = self.inode(node)?;
         if inode.refs != 0
             && inode.metadata.nlink == 1
-            && inode.needs_mapping()
-            && self.inodes.iter().filter(|i| i.held_on_disk()).count() >= ext4::MAX_ORPHANS
+            && inode.kind() == S_IFREG
+            && inode.backing.is_some()
         {
+            self.check_orphan_slot()?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::vfs) fn check_orphan_slot(&self) -> Result<()> {
+        if self.inodes.iter().filter(|i| i.held_on_disk()).count() >= ext4::MAX_ORPHANS {
             return Err(ENOSPC);
         }
         Ok(())
@@ -228,9 +235,6 @@ impl Vfs<'_> {
                 stat.size = request.size(stat.size);
                 volume.reserve_range(&mut batch, ino, stat.ext4_metadata()?, request)?;
             }
-        }
-        if volume.free_blocks() < self.unlinked_blocks(None, None) {
-            return Err(ENOSPC);
         }
         let sectors = volume.allocated_sectors(&mut batch, ino)?;
         let mut placements = Placements::EMPTY;

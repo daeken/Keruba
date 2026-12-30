@@ -13,8 +13,10 @@ Each range edit then stages its changed blocks, new extent map and inode
 using the same writeback and journal protocol as cached writes. A failed
 staging attempt leaves the old bytes and allocation state available for
 retry. A device failure during publication marks the mount failed.
-An open file keeps its data after its last name disappears. Keruba puts
-uncached files on the [legacy orphan list](HELD.md) until final close.
+An open regular file keeps its data after its last name disappears.
+Keruba keeps both resident and uncached files on the
+[legacy orphan list](HELD.md) at sync until final close. An open
+descriptor can still reserve blocks or grow beyond the cache after unlink.
 The list holds up to 32 entries. If it is full, attempting to remove
 another such file returns `ENOSPC` and leaves the name in place.
 

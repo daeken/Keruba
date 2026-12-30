@@ -159,28 +159,6 @@ impl Vfs<'_> {
         layout
     }
 
-    // The directory deletion can be committed immediately. The open
-    // description still owns storage until its last reference goes away.
-    // Count only detached RAM copies here. Open on-disk orphans are
-    // charged by the volume bitmap until their final close.
-    pub(super) fn unlinked_blocks(&self, observe: Option<usize>, edit: Option<Layout>) -> u32 {
-        self.inodes[..MAX_INODES]
-            .iter()
-            .enumerate()
-            .filter_map(|(i, inode)| {
-                let b = inode.backing?;
-                if inode.needs_disk_entry() || inode.kind() != S_IFREG {
-                    return None;
-                }
-                let blocks = match edit.filter(|_| Some(i) == observe) {
-                    Some(layout) => layout.footprint(b.layout),
-                    None => self.charged_blocks(i),
-                };
-                Some(blocks)
-            })
-            .sum()
-    }
-
     /// Predict physical placement after all pending changes. A pair of
     /// counts describes remaining space and the observed inode's footprint.
     fn project(
@@ -232,9 +210,7 @@ impl Vfs<'_> {
                 }
             }
         }
-        let held = self.unlinked_blocks(observe, proposed);
-        let free = preview.free().checked_sub(held).ok_or(ENOSPC)?;
-        Ok((free, footprint))
+        Ok((preview.free(), footprint))
     }
 
     pub(in crate::vfs) fn data_blocks(&self, index: usize) -> u32 {
@@ -253,8 +229,7 @@ impl Vfs<'_> {
     }
 
     fn estimated_free(&self, mount: &Mount) -> i64 {
-        let mut free =
-            i64::from(mount.volume.free_blocks()) - i64::from(self.unlinked_blocks(None, None));
+        let mut free = i64::from(mount.volume.free_blocks());
         for (_, sectors) in mount.deletes.iter().flatten() {
             free += i64::from(sectors / SECTORS_PER_BLOCK);
         }

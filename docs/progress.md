@@ -179,6 +179,14 @@ and [open work](#boundaries-and-next-work).
   All six offline checks passed. The read-only boots preserved both
   disk hashes. All five host checks for the installer passed.
 
+- Removing the last name of a small resident file used to detach it
+  from the disk. A test reproduced `EOPNOTSUPP` on a later reservation
+  through the open descriptor. Both resident and uncached regular files
+  now share the orphan list. The test reserved another page after
+  unlink, grew the file to a sparse 64 MiB and checked all space was
+  returned on close, with and without an initial sync. All 243 ordinary
+  disk tests passed.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **23 verified claims,
