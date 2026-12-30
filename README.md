@@ -87,8 +87,20 @@ exchanges one journaled image between Keruba and Linux over four boots.
 
 Keruba can **boot directly from read-write ext4** over VirtIO. BusyBox
 `/sbin/init`, its shell, applets and configuration all come from the disk.
-Use a new filename and the [offline fixture tools](compat/ext4/README.md).
-QEMU writes the image in place. Use only disposable, trusted test disks.
+QEMU writes the image in place. Use only disposable, trusted test disks
+and the [offline fixture tools](compat/ext4/README.md).
+
+To [install from a running Keruba guest](compat/ext4/INSTALL.md), give
+the installer a new directory. It copies BusyBox to a blank journaled
+disk, installs all 402 applet links and boots the result without an
+initrd. The second command opens an interactive shell on that disk.
+
+```sh
+python3 -B scripts/linux_install.py --cpus 4 --out ~/keruba-oracle/installed
+python3 -B scripts/linux_disk.py --root --cpus 4 ~/keruba-oracle/installed/root.img
+```
+
+For a smaller prepopulated test image, use a new filename.
 
 ```sh
 python3 -B scripts/linux_disk.py --root --create --cpus 4 ~/keruba-oracle/root.img

@@ -1,0 +1,65 @@
+# Install BusyBox from a running Keruba guest
+
+Start with the [pinned BusyBox and QEMU](../../README.md#run-busybox-on-keruba)
+and [offline formatter](README.md). Use a **new directory**. The installer
+writes a disposable raw disk under it. No host mount or physical drive
+is involved.
+
+```sh
+python3 -B scripts/linux_install.py --cpus 4 --out ~/keruba-oracle/installed
+python3 -B scripts/linux_disk.py --root --cpus 4 ~/keruba-oracle/installed/root.img
+```
+
+The first command builds a disk kernel, installs BusyBox, boots the
+result and exits. The second starts an interactive login shell on the
+installed system. Try `echo saved >/root/note`, `sync` and `exit`. Run the
+second command again and use `cat /root/note`. File changes persist in
+`root.img`. To check the disk with all guests stopped, run
+
+```sh
+python3 -B compat/ext4/fixture.py check ~/keruba-oracle/installed/root.img
+```
+
+## What the installer does
+
+1. Format a 16 MiB journaled ext4 image with 4,096 inode slots. The
+   disk starts with just `lost+found`. Boot Keruba from its RAM archive
+   and mount the disk at `/mnt`. Inside the guest, create the directory
+   tree, copy BusyBox and four files from `/etc`, compare the copies,
+   install all 402 applet links in `/bin`, link `/sbin/init`, sync and
+   unmount.
+2. Boot Keruba again on the same disk, this time with
+   `root=/dev/vda rootfstype=ext4 rw init=/sbin/init` and no initrd.
+   Verify PID 1, the ext4 filesystem type, the BusyBox digest, modes,
+   applet names, every link target and the CPU count. Write, sync, rename,
+   read and remove a file in `/tmp`.
+3. With `--linux-image`, boot the pinned Linux Image from the same root
+   with the drive read-only. Repeat the installation checks, confirm the
+   temporary files are gone, require a failed write and verify that the
+   image hash stays identical.
+
+Every stage requires a clean shutdown and a strict offline `e2fsck -fn`
+on a copy. The runner saves `install.cpio`, QEMU commands, guest input,
+serial and stderr logs, checker reports and `manifest.json` alongside
+the disk. The manifest records each transition between disk hashes.
+Check for `"result": "pass"` before using a disk. Failure preserves
+the directory for diagnosis. Use a fresh path for another attempt.
+
+For a larger volume and the extra Linux check, run
+
+```sh
+python3 -B scripts/linux_install.py --cpus 1 --size-mib 32 \
+  --linux-image ~/keruba-oracle/6.12.121/out/Image \
+  --out ~/keruba-oracle/checked-install
+```
+
+`--size-mib` accepts 16 through 512. `--kernel` selects a prebuilt
+Keruba disk Image. `--timeout` sets a per-boot limit in seconds
+(default 600). As in the [disk checks](CHECK.md), test guests use a
+fixed starting clock. Subsequent interactive boots use the host clock.
+Use only trusted local images. This is a serial BusyBox environment.
+It does not configure networking or install a distribution.
+
+Run `python3 -B scripts/linux_install_test.py` for the host checks.
+See the separate [applet test](APPLETS.md) for a directory rename
+across writable Keruba and Linux boots.

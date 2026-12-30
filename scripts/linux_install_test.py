@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: MIT
+"""Host-only guard and command checks for the BusyBox disk installer."""
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).with_name('linux_install.py')
+INSTALLER = runpy.run_path(str(SCRIPT))
+MAIN = INSTALLER['main']
+BOOT = INSTALLER['boot']
+DRIVER = INSTALLER['DRIVER']
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.out = self.root / 'installed'
+        self.args = ['--out', str(self.out)]
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(redirect_stderr(StringIO()))
+        stack.enter_context(redirect_stdout(StringIO()))
+
+    def test_never_reuses_output(self):
+        self.out.mkdir()
+        disk = self.out / 'root.img'
+        disk.write_bytes(b'existing')
+        with self.assertRaises(SystemExit):
+            MAIN(self.args)
+        self.assertEqual(disk.read_bytes(), b'existing')
+        self.assertEqual(list(self.out.iterdir()), [disk])
+
+    def test_limits_before_creating_output(self):
+        for key, value in [('--cpus', '0'), ('--cpus', '5'), ('--timeout', '0'),
+                           ('--size-mib', '15'), ('--size-mib', '513')]:
+            with self.subTest(key=key, value=value), self.assertRaises(SystemExit):
+                MAIN(self.args + [key, value])
+            self.assertFalse(self.out.exists())
+
+    def test_rejects_wrong_busybox_before_build_or_format(self):
+        binary = self.root / 'busybox'
+        binary.write_bytes(b'wrong build')
+        version = 'QEMU emulator version ' + INSTALLER['REF'].QEMU_VERSION
+        with (patch.object(INSTALLER['shutil'], 'which', return_value='qemu'),
+              patch.object(subprocess, 'check_output', return_value=version),
+              patch.object(subprocess, 'run') as run):
+            self.assertEqual(MAIN(self.args + ['--busybox', str(binary)]), 1)
+            run.assert_not_called()
+        manifest = json.loads((self.out / 'manifest.json').read_text())
+        self.assertEqual(manifest['result'], 'failed')
+        self.assertIn('BusyBox', manifest['detail'])
+        self.assertFalse((self.out / 'root.img').exists())
+
+    def test_only_installer_receives_an_initramfs(self):
+        kernel = self.root / 'Image'
+        disk = self.root / 'data, disk.img'
+        for install, readonly in [(True, False), (False, False), (False, True)]:
+            initrd = self.root / 'install.cpio' if install else None
+            command = DRIVER['fixture_command']('qemu', kernel, initrd, disk, cpus=4,
+                                                root=not install, readonly=readonly)
+            self.assertEqual('-initrd' in command, install)
+            args = command[command.index('-append') + 1].split()
+            self.assertEqual('root=/dev/vda' in args, not install)
+            if not install:
+                self.assertIn('ro' if readonly else 'rw', args)
+                self.assertIn('init=/sbin/init', args)
+            device = json.loads(command[command.index('-blockdev') + 1])
+            self.assertEqual(device['read-only'], readonly)
+            self.assertEqual(device['file']['read-only'], readonly)
+            self.assertEqual(device['file']['filename'], str(disk.resolve()))
+
+    def test_does_not_accept_changed_read_only_disk(self):
+        disk = self.root / 'root.img'
+        disk.write_bytes(b'original')
+        args = SimpleNamespace(out=self.root, cpus=4, qemu='qemu', timeout=1)
+
+        def changed(command, steps, serial, stderr, timeout):
+            serial.write_bytes(b'INSTALL-OK-linux\r\n')
+            disk.write_bytes(b'changed')
+
+        with (patch.object(INSTALLER['test_root'], 'boot', side_effect=changed),
+              patch.object(INSTALLER['fixture'], 'check', return_value='checked'),
+              self.assertRaisesRegex(RuntimeError, 'read-only boot changed')):
+            BOOT(args, self.root / 'Image', 'linux', [], readonly=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

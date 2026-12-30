@@ -170,6 +170,15 @@ and [open work](#boundaries-and-next-work).
   end. The integrated host tests passed 242 cases with disk support
   and 129 without it.
 
+- The [guest installer](../compat/ext4/INSTALL.md) populated blank
+  journaled disks from the running Keruba RAM root. The `899ce1c`
+  disk kernel passed with one CPU and 32 MiB, then four CPUs and
+  16 MiB. Each run left 436 of 4,096 inodes allocated. Keruba and
+  read-only Linux booted the installed disks without initrds, verified
+  all 402 BusyBox applet names and link targets and agreed on PID 1.
+  All six offline checks passed. The read-only boots preserved both
+  disk hashes. All five host checks for the installer passed.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **23 verified claims,

@@ -47,6 +47,10 @@ than host directory traversal. Reproducibility is defined for the pinned
 container and BusyBox bytes. Two default builds were checked byte-for-byte;
 their SHA-256 is `a5bd9044879a9d59808d0b088cdff9e145f6fcd2270bf6a7135c970c2f0b55ca`.
 
+To build a root inside Keruba on an empty journaled disk, use the
+[BusyBox installer](INSTALL.md). It boots the resulting disk without
+an initramfs and can run the same check with Linux.
+
 For a directly bootable root filesystem, pass `--boot` (or `boot=True` to
 `create`). This retains the default contents and adds the exact `inittab` and
 `profile` from `compat/shell`, root entries in `/etc/passwd` and `/etc/group`,
