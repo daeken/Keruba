@@ -141,6 +141,13 @@ and [open work](#boundaries-and-next-work).
   passed 235 ordinary tests, including a write to a preallocated block
   on a full disk and the 32,767-block unwritten extent limit.
 
+- The clean `c113726` run passed all 36 applicable disk checks.
+  Independent review counted 80 Keruba boots, 74 Linux boots, 150
+  clean offline reports and four intentionally dirty interruptions.
+  The Linux orphan specimen retained pre-transaction free counts in
+  its superblock. Its group descriptor showed three allocated blocks
+  and inodes. After recovery both kernels retained only the marker
+  and agreed with the updated group counts.
 - With the `5d80509` kernel, the [SSH disk check](../compat/dropbear/README.md#shared-ext4-data-disk)
   passed at both one and four CPUs. Two writable and two read-only boots
   agreed on data, permissions and link counts at each step. The disk was

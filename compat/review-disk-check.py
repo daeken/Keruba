@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import runpy
 import shlex
+import struct
 import subprocess
 import tomllib
 
@@ -224,6 +225,19 @@ def review_volume(image, name, dirty=False):
     return {'size_mib': size_mib, 'inodes': inodes, 'blocks_per_group': group}
 
 
+def orphan_counts(image):
+    # Linux can leave the dirty superblock counters at their pre-transaction
+    # values. These one-group fixtures have checkpointed bitmap changes.
+    with image.open('rb') as f:
+        f.seek(1024 + 4)
+        blocks, = struct.unpack('<I', f.read(4))
+        f.seek(1024 + 32)
+        width, = struct.unpack('<I', f.read(4))
+        require(0 < blocks <= width, 'expected a single orphan group')
+        f.seek(4096 + 12)
+        return struct.unpack('<HH', f.read(4))
+
+
 def review_effects(directory, suite, busybox_size, cpus=1):
     facts = {}
     if suite in ('root', 'groups', 'cache', 'xattr', 'fileio', 'range', 'fallocate', 'capacity'):
@@ -300,17 +314,22 @@ def review_effects(directory, suite, busybox_size, cpus=1):
                 require(not result['needs_recovery'] and not result['last_orphan'], 'orphan cleanup')
                 counters.append((result['free_blocks'], result['free_inodes']))
         require(counters[0] == counters[1], 'orphan recovery space counts')
-        facts.update(reclaimed_blocks=counters[0][0] - state['free_blocks'],
-                     reclaimed_inodes=counters[0][1] - state['free_inodes'])
+        clean = inspect(directory / 'clean.img')
+        require(SHA(directory / 'clean.img') == (directory / 'clean.sha256').read_text().strip()
+                and counters[0] == (clean['free_blocks'] - 1, clean['free_inodes'] - 1),
+                'expected only the marker to remain')
+        used = orphan_counts(directory / 'forced.img')
+        for label in ('recovered-linux', 'recovered-keruba'):
+            require(orphan_counts(directory / (label + '.img')) == counters[0],
+                    'group and superblock free counts disagree after recovery')
+        released = tuple(end - before for end, before in zip(counters[0], used, strict=True))
+        require(released == (2, 2), 'expected two orphan blocks and inodes reclaimed')
+        facts.update(reclaimed_blocks=released[0], reclaimed_inodes=released[1])
         require((directory / 'readback.sha256').read_bytes() == (directory / 'recovered-keruba.sha256').read_bytes(),
                 'orphan readback changed the disk')
         if suite == 'held':
             serial = (directory / 'forced.serial.log').read_bytes().replace(b'\r', b'')
             one, two = re.findall(rb'^HELD-INODES:(\d+):(\d+)$', serial, re.M)[0]
-            clean = inspect(directory / 'clean.img')
-            require(SHA(directory / 'clean.img') == (directory / 'clean.sha256').read_text().strip()
-                    and counters[0] == (clean['free_blocks'] - 1, clean['free_inodes'] - 1),
-                    'expected only the marker to remain')
             records = [state['inodes'][n.decode()] for n in (one, two)]
             require([(v['size'], v['sectors']) for v in records] == [(24 << 20, 8), (32 << 20, 8)]
                     and counters[0] == (state['free_blocks'] + 2, state['free_inodes'] + 2),
@@ -460,5 +479,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         print(json.dumps(review(args.directory), indent=2, sort_keys=True))
-    except (OSError, KeyError, ValueError, RuntimeError, IndexError, TypeError, subprocess.SubprocessError) as exc:
+    except (OSError, KeyError, ValueError, RuntimeError, IndexError, TypeError,
+            struct.error, subprocess.SubprocessError) as exc:
         parser.exit(1, f'Incomplete or inconsistent disk evidence: {exc}\n')

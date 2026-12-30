@@ -169,6 +169,21 @@ class DiskReviewTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check(image, name, dirty)
 
+    def test_orphan_counts_use_the_single_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / 'forced.img'
+            data = bytearray(8192)
+            struct.pack_into('<I', data, 1024 + 4, 4096)
+            struct.pack_into('<I', data, 1024 + 32, 32768)
+            struct.pack_into('<II', data, 1024 + 12, 2472, 3996)
+            struct.pack_into('<HH', data, 4096 + 12, 2469, 3993)
+            image.write_bytes(data)
+            self.assertEqual(REVIEW['orphan_counts'](image), (2469, 3993))
+            struct.pack_into('<I', data, 1024 + 32, 1024)
+            image.write_bytes(data)
+            with self.assertRaises(ValueError):
+                REVIEW['orphan_counts'](image)
+
     def test_readonly_remount_matches_base(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
