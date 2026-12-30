@@ -17,7 +17,8 @@ returned `-ENOSYS` without changing the destination.
 Three further [initrd comparisons](../compat/shell/README.md) use the same
 two boots per kernel. The first runs a shebang script in a system-packed
 CPIO. The second follows `/init` to BusyBox, runs the init applet and
-checks the PID 1 name, rewritten argv, serial terminal and login shell.
+checks the PID 1 name, rewritten argv, `/proc/1/exe` link, serial terminal
+and login shell.
 The third runs the same freestanding task-name and executable descriptor
 tests on both kernels as children of BusyBox ash. They check the fixed
 name buffer, fork, group state, close-on-exec and the distinct sources
@@ -28,11 +29,16 @@ Another four boots use the direct login archive to compare the filesystem
 transcript. The comparison checks file and directory metadata, hard-link
 identity, two independent open descriptions, removal and replacement of
 the file and its parent, and the path reported by the `readlink` applet.
+A shell runs through a second hard link to BusyBox, renames and unlinks
+it, and replaces it with a text file. Its children still resolve the
+running executable through the shell's process directory and compare
+the complete binary with `/bin/busybox`.
 
 The [SSH comparison](../compat/dropbear/README.md) has a separate device
 profile with a restricted loopback forward. All four boots shared one
 temporary key-bearing archive. Only the kernel, host serial log and
-ephemeral loopback port varied. No general socket, networking or
+ephemeral loopback port varied. The PTY shell saw `/sbin/dropbear`
+for both PID 1 and its parent on all four boots. No general socket, networking or
 authentication conformance follows from those cases. The x86-64 Linux
 guest and broader Linux interfaces remain unmeasured.
 

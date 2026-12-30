@@ -6,7 +6,8 @@ stream bytes in hex for small cases, EOF, wait results, declared file
 effects, seeds, tool versions, image and input digests and the hashes of
 the external manifests. For SSH it gives byte counts and SHA-256 digests
 of the matched streams. `ssh.pty_transcript` contains the complete ASCII
-terminal exchange with CRLF preserved, including both Dropbear names.
+terminal exchange with CRLF preserved, including both Dropbear names
+and executable paths.
 Key-bearing archives and private keys are excluded.
 
 With [the pinned inputs](../../docs/linux-initramfs.md) installed locally,
@@ -32,10 +33,10 @@ host, system cpio metadata, ephemeral credentials and fresh run paths can
 change digests between experiments. Use one archive
 within each comparison. Keep the original run directory outside Git.
 
-The last command checks the original run before and after trying fifteen
+The last command checks the original run before and after trying seventeen
 altered observations in memory. These include a missing boot, a wrong
-guest result with a matching checksum and a wrong terminal path shared
-by all four SSH boots. All alterations must be rejected.
+guest result with a matching checksum and wrong terminal and executable
+paths shared by all four SSH boots. All alterations must be rejected.
 
 With `--stress`, the reviewer also requires the 25-login series and both
 500-iteration immediate-interrupt tests. Without that flag these metrics

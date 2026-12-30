@@ -572,8 +572,8 @@
     {
       "id": "PO-M4-PERSONALITY",
       "state": "open",
-      "scope": "kernel/linux/src and compat/m4",
-      "detail": "Relate Linux-facing results to total range checks, loader validation, process scopes, descriptor ownership, VFS and proc generations, PTYs and the failure paths. Differential tests cover only the explicitly listed programs."
+      "scope": "kernel/linux/src and compat/{m4,shell,smoke,dropbear}",
+      "detail": "Relate Linux-facing results to total range checks, loader validation, process scopes, descriptor ownership, VFS and proc generations, PTYs and the failure paths. Show that executable links select the current task and retained directory entry through rename, unlink, exec, exit and slot reuse. The measured profile assumes one trusted root identity. Differential tests cover only the explicitly listed programs."
     },
     {
       "id": "PO-M4-DMA",
@@ -736,7 +736,7 @@
     },
     {
       "id": "TRUST-M4-EVIDENCE",
-      "scope": "scripts/linux_*.py, compat/{m4,shell,smoke,dropbear} and compat/run-busybox-reference.py",
+      "scope": "scripts/linux_*.py, compat/{m4,shell,smoke,dropbear}, compat/run-busybox-reference.py and compat/review-linux-check.py",
       "detail": "Trust host tools, snapshots, artifact hashes, QEMU launch, guest collectors and result parsers for finite observations. Paired SSH also relies on the disposable key setup, local Docker and OpenSSH."
     },
     {

@@ -74,9 +74,10 @@ class ReviewTests(unittest.TestCase):
     def test_serial_transcripts(self):
         for kind, old, new, reason in (
             ("busybox-init", b"init\x00\x00", b"/init\x00", "identity"),
+            ("busybox-init", b"/bin/busybox\r\n", b"/init\r\n", "identity"),
             ("shell-metadata", b"renamed-alias-over-fifteen (deleted)", b"other", "metadata transcript differs"),
         ):
-            with self.subTest(kind=kind):
+            with self.subTest(kind=kind, output=old):
                 path = self.run_dir / kind / "manifest.json"
                 serial = path.parent / "keruba-2/serial.bin"
                 changed = serial.read_bytes().replace(old, new)
@@ -118,14 +119,17 @@ class ReviewTests(unittest.TestCase):
     def test_ssh_terminal_bytes(self):
         path = self.run_dir / "ssh/manifest.json"
         root = REVIEW["read"](self.run_dir / "manifest.json")
-        pair = REVIEW["read"](path)
-        changes = {path: pair}
-        for boot in pair["boots"]:
-            transcript = path.parent / boot["boot"] / "ssh-pty-transcript.bin"
-            changes[transcript] = transcript.read_bytes().replace(b"/dev/pts/0", b"/dev/pts/1")
-            boot["evidence_sha256"][transcript.name] = hashlib.sha256(changes[transcript]).hexdigest()
-        with self.reject("PTY output", changes):
-            REVIEW["dropbear"](self.run_dir, root, self.original["corpus"])
+        for old, new in ((b"/dev/pts/0", b"/dev/pts/1"), (b"/sbin/dropbear", b"/bin/busybox")):
+            with self.subTest(output=old):
+                pair = REVIEW["read"](path)
+                changes = {path: pair}
+                for boot in pair["boots"]:
+                    transcript = path.parent / boot["boot"] / "ssh-pty-transcript.bin"
+                    data = transcript.read_bytes().replace(old, new, 1)
+                    changes[transcript] = data
+                    boot["evidence_sha256"][transcript.name] = hashlib.sha256(data).hexdigest()
+                with self.reject("PTY output", changes):
+                    REVIEW["dropbear"](self.run_dir, root, self.original["corpus"])
 
 
 if __name__ == "__main__":

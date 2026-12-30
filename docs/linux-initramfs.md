@@ -307,7 +307,8 @@ through that task's checked mappings. This observes in-place rewrites by
 into the environment. A proc read sees the latest sample. CPU times count
 EL0 execution and syscall service, with untracked fault and child counters
 left at zero. Reads can observe changes between calls. Final-component
-`fd/N`, `cwd`, `exe` and `root` links resolve for the calling process.
+`fd/N`, `cwd` and `root` links resolve for the caller. The `exe` link
+also resolves in other live tasks' numbered process directories.
 There is no arbitrary access to another process's memory or descriptors.
 The devpts mount accepts only the documented guest setup. These are small
 views for the measured programs, with no general mount or unmount service.
