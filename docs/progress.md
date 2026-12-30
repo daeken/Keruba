@@ -50,7 +50,7 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
 
 ## Integration evidence
 
-`~/keruba-oracle/check-20261230-15` passed the 29 checks in `--network`.
+`~/keruba-oracle/check-20261230-17` passed the 29 checks in `--network`.
 The [observations](../compat/results/arm64-2026-12-30.json) identify the
 inputs, kernels, tools and manifests. Corpus `bf9c49191d2fae52…` ran twice
 per kernel. Twenty batch results and the raw serial session matched. Linux
@@ -61,7 +61,10 @@ archive agreed on the RAM metadata and proc transcript. Both profiles
 passed 26 guest probes.
 SSH passed four boots with key rejection, status 37, a 139,264-byte echo,
 `/dev/pts/0`, both Dropbear names, status 23 and poweroff. Overlapping
-logins passed on both kernels. All 12 earlier checks passed including
+logins passed on both kernels. The reviewer rejected 15 altered observations
+including the same wrong SSH terminal path on all four boots. Both images
+and the serial CPIO reproduced with a different checkout and Cargo cache.
+All 12 earlier checks passed including
 Verus, 25 direct-parent tests, 37 legacy reference tests and x86-64 boot.
 
 Failed runs remain on disk. In `-08` Linux reordered the Ctrl-C echo after
@@ -84,7 +87,7 @@ byte checks strict. After a host storage interruption the fresh
 kernel, 450 records in total.
 
 In `check-20261230-16` Linux echoed part of a later command on the same
-line as `CP_OK`. The burst now preserves all 1,287 command bytes inside
+line as `CP_OK`. In `1e978bf` the burst preserves all 1,287 command bytes inside
 one subshell. Ash reads the block before printing results. The exact
 nine-line comparison and exit check passed on 15 fresh boots per kernel
 in `bulk-20261230-02`. Seven altered transcripts failed the host test.

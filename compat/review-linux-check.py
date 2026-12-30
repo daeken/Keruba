@@ -110,18 +110,62 @@ def concurrent(out, kernels):
     return {"command_exit": session["status"], "pty_exit": evidence["pty_status"]}
 
 
+def ssh_inputs(out, root, pair):
+    """Bind the paired runs to the tools and artifacts used by linux_check."""
+    driver = SSH["DRIVER"]
+    require(pair["schema"] == "keruba-dropbear-pair/1"
+            and pair["source_sha256"] == SHA(HERE / "dropbear/run-ssh-pair.py")
+            and pair["driver_sha256"] == SHA(SSH["REFERENCE"])
+            and pair["init_sha256"] == SHA(HERE / "dropbear/init.sh")
+            and pair["newc_builder_sha256"] == SHA(driver["M4_RUNNER"])
+            and pair["linux_release"] == M4["LINUX_VERSION"]
+            and pair["linux_commit"] == M4["LINUX_COMMIT"], "SSH inputs")
+    parser = argparse.ArgumentParser(add_help=False)
+    driver["add_tool_args"](parser)
+    tools = parser.parse_args([])
+    for name in ("busybox", "dropbear", "dropbearkey"):
+        setattr(tools, name, getattr(tools, name).resolve())
+    require(pair["binaries"] == driver["checked_artifacts"](tools), "SSH binaries")
+    reference = read(out / "linux/manifest.json")
+    require(pair["kernels"] == {
+        "linux": {"path": reference["linux"]["image"], "sha256": reference["linux"]["image_sha256"]},
+        "keruba": {"path": str(out / "network.Image"), "sha256": root["kernels"]["network.Image"]},
+    }, "different SSH kernel")
+    control = pair["boots"][0]
+    client = driver["tool"](tools.ssh)
+    require(control["qemu"] == reference["qemu"] and control["dropbearkey_container"] == driver["CONTAINER"]
+            and control["ssh"]["path"] == client and control["ssh"]["sha256"] == SHA(Path(client)),
+            "SSH tools")
+
+
+def ssh_launch(boot, folder, kernel):
+    """Check the absolute launch profile even when all four commands agree."""
+    driver = SSH["DRIVER"]
+    argv = boot["qemu_argv"]
+    forward = SSH["FORWARD"].fullmatch(argv[argv.index("-netdev") + 1])
+    require(forward and 1 <= int(forward[1]) <= 65535, "SSH loopback forward")
+    port = int(forward[1])
+    require(argv == driver["qemu_command"](boot["qemu"]["path"], kernel, "<private-temp>/initramfs.cpio",
+                                           folder / "serial.log", port), "SSH QEMU command")
+    require(boot["ssh_argv"] == driver["ssh_command"](boot["ssh"]["path"], port, "<private-temp>/client",
+                                                      f"<private-temp>/known_hosts-{port}"), "SSH client command")
+    expected = {*SSH["COMPARE_FILES"], "qemu-stderr.log", "serial.log",
+                "ssh-poweroff-stdout.bin", "ssh-poweroff-stderr.bin"}
+    require(set(boot["evidence_sha256"]) == expected and not (folder / "qemu-stderr.log").read_bytes()
+            and boot["ssh_status"] == driver["EXIT"] and boot["qemu_exit"] == 0, "SSH boot evidence")
+
+
 def dropbear(out, root, corpus):
     pair = read(out / "ssh/manifest.json")
-    require(pair["result"] == "pass", "SSH result")
-    for guest, digest in (("linux", corpus["linux"]["image_sha256"]), ("keruba", root["kernels"]["network.Image"])):
-        require(pair["kernels"][guest]["sha256"] == digest, "different SSH kernel")
+    require(pair["result"] == "pass" and len(pair["boots"]) == 4, "SSH result")
+    ssh_inputs(out, root, pair)
     control = pair["boots"][0]
     driver = SSH["DRIVER"]
     for boot, name in zip(pair["boots"], ("linux-1", "linux-2", "keruba-1", "keruba-2"), strict=True):
         guest, folder = name.split("-")[0], out / "ssh" / name
         require(boot["guest"] == guest and boot["boot"] == name and boot["result"] == "pass", name)
+        ssh_launch(boot, folder, pair["kernels"][guest]["path"])
         argv = boot["qemu_argv"]
-        require(argv[argv.index("-kernel") + 1] == pair["kernels"][guest]["path"], "SSH -kernel")
         SSH["launch_differences"](control["qemu_argv"], argv)
         for key in ("archive", "qemu", "ssh", "dropbearkey_container"):
             require(boot[key] == control[key], f"SSH {key}")
@@ -151,6 +195,7 @@ def dropbear(out, root, corpus):
             "binaries": {k: v["sha256"] for k, v in pair["binaries"].items()},
             "client": control["ssh"]["version"], "statuses": dict(SSH["SESSION_STATUS"]),
             "matched_streams": {k: observed(v) for k, v in reference.items()},
+            "pty_transcript": reference["ssh-pty-transcript.bin"].decode("ascii"),
             "consecutive_logins": 25 if root["stress"] else None,
             "concurrent_sessions": concurrent(out, pair["kernels"])}
 

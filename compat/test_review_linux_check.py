@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Check the reviewer against an existing successful --network run, read-only."""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+REVIEW = runpy.run_path(str(Path(__file__).with_name("review-linux-check.py")))
+ERRORS = (ValueError, REVIEW["SMOKE"]["SmokeError"], REVIEW["SSH"]["RunError"])
+
+
+class ReviewTests(unittest.TestCase):
+    run_dir = None
+
+    @classmethod
+    def setUpClass(cls):
+        if cls.run_dir is None:
+            raise unittest.SkipTest("supply a completed --network directory to this script")
+        cls.original = REVIEW["review"](cls.run_dir)
+
+    @classmethod
+    def tearDownClass(cls):
+        if REVIEW["review"](cls.run_dir) != cls.original:
+            raise AssertionError("the original observations changed during the tests")
+
+    @contextmanager
+    def reject(self, reason, changes):
+        # Only intercept reads of the named evidence. Never edit the run on disk.
+        read = Path.read_bytes
+        files = {}
+        for path, data in changes.items():
+            files[path] = data if isinstance(data, bytes) else json.dumps(data).encode()
+            self.assertNotEqual(read(path), files[path])
+
+        def observed(path):
+            return files[path] if path in files else read(path)
+
+        with patch.object(Path, "read_bytes", observed), self.assertRaisesRegex(ERRORS, reason):
+            yield
+
+    def test_incomplete_report(self):
+        path = self.run_dir / "manifest.json"
+        root = REVIEW["read"](path)
+        root["checks"].pop()
+        with self.reject("incomplete run", {path: root}):
+            REVIEW["review"](self.run_dir)
+
+    def test_guest_results(self):
+        folder = self.run_dir / "guest"
+        path = folder / "results.json"
+        digest = self.original["kernels"]["image.Image"]
+        record = REVIEW["read"](path)
+        del record["cases"]["vm"]
+        with self.reject("different guest cases", {path: record}):
+            REVIEW["guest_probes"](folder, digest, False)
+        for case, old, new, reason in (
+            ("exec-rollback", b"drained=298", b"drained=297", "memory audit"),
+            ("file-io", b"file-io-ok", b"file-io-no", "serial mismatch"),
+            ("wrong-ram", b"boot layout", b"boot sector", "unexpected refusal"),
+        ):
+            with self.subTest(case=case):
+                serial = folder / case / "serial.bin"
+                changed = serial.read_bytes().replace(old, new)
+                record = REVIEW["read"](path)
+                record["cases"][case]["serial_sha256"] = hashlib.sha256(changed).hexdigest()
+                with self.reject(reason, {path: record, serial: changed}):
+                    REVIEW["guest_probes"](folder, digest, False)
+
+    def test_serial_transcripts(self):
+        for kind, old, new, reason in (
+            ("busybox-init", b"init\x00\x00", b"/init\x00", "identity"),
+            ("shell-metadata", b"renamed-alias-over-fifteen (deleted)", b"other", "metadata transcript differs"),
+        ):
+            with self.subTest(kind=kind):
+                path = self.run_dir / kind / "manifest.json"
+                serial = path.parent / "keruba-2/serial.bin"
+                changed = serial.read_bytes().replace(old, new)
+                record = REVIEW["read"](path)
+                record["boots"][-1]["serial_sha256"] = hashlib.sha256(changed).hexdigest()
+                with self.reject(reason, {path: record, serial: changed}):
+                    REVIEW["shell_boots"](self.run_dir, self.original["corpus"], kind)
+
+    def test_metadata_inputs(self):
+        path = self.run_dir / "shell-metadata/manifest.json"
+        record = REVIEW["read"](path)
+        record["boots"].pop()
+        with self.reject("incomplete shell-metadata boots", {path: record}):
+            REVIEW["shell_boots"](self.run_dir, self.original["corpus"], "shell-metadata")
+        for name in ("commands.ash", "expected.bin"):
+            with self.subTest(name=name), self.reject("BusyBox PID 1 inputs", {path.parent / name: b"other"}):
+                REVIEW["shell_boots"](self.run_dir, self.original["corpus"], "shell-metadata")
+
+    def test_ssh_inputs_and_launch(self):
+        path = self.run_dir / "ssh/manifest.json"
+        root = REVIEW["read"](self.run_dir / "manifest.json")
+        for reason in ("SSH binaries", "SSH QEMU command", "SSH client command", "SSH boot evidence"):
+            with self.subTest(reason=reason):
+                pair = REVIEW["read"](path)
+                if reason == "SSH binaries":
+                    pair["binaries"]["dropbear"]["sha256"] = "0" * 64
+                elif reason == "SSH QEMU command":
+                    # All four commands agree with each other but use the wrong RAM size.
+                    for boot in pair["boots"]:
+                        args = boot["qemu_argv"]
+                        args[args.index("-m") + 1] = "256M"
+                elif reason == "SSH client command":
+                    pair["boots"][0]["ssh_argv"][-1] = "true"
+                else:
+                    del pair["boots"][0]["evidence_sha256"]["ssh-pty-transcript.bin"]
+                with self.reject(reason, {path: pair}):
+                    REVIEW["dropbear"](self.run_dir, root, self.original["corpus"])
+
+    def test_ssh_terminal_bytes(self):
+        path = self.run_dir / "ssh/manifest.json"
+        root = REVIEW["read"](self.run_dir / "manifest.json")
+        pair = REVIEW["read"](path)
+        changes = {path: pair}
+        for boot in pair["boots"]:
+            transcript = path.parent / boot["boot"] / "ssh-pty-transcript.bin"
+            changes[transcript] = transcript.read_bytes().replace(b"/dev/pts/0", b"/dev/pts/1")
+            boot["evidence_sha256"][transcript.name] = hashlib.sha256(changes[transcript]).hexdigest()
+        with self.reject("PTY output", changes):
+            REVIEW["dropbear"](self.run_dir, root, self.original["corpus"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path, help="original --network evidence, with or without --stress")
+    ReviewTests.run_dir = parser.parse_args().run.resolve()
+    unittest.main(argv=[__file__])

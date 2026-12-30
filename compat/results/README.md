@@ -5,15 +5,18 @@ JSON Pointers. Each row covers the named cases only. The record contains
 stream bytes in hex for small cases, EOF, wait results, declared file
 effects, seeds, tool versions, image and input digests and the hashes of
 the external manifests. For SSH it gives byte counts and SHA-256 digests
-of the matched streams. Key-bearing archives and private keys are excluded.
+of the matched streams. `ssh.pty_transcript` contains the complete ASCII
+terminal exchange with CRLF preserved, including both Dropbear names.
+Key-bearing archives and private keys are excluded.
 
 With [the pinned inputs](../../docs/linux-initramfs.md) installed locally,
 choose a fresh directory and run the following from the checkout root.
 
 ```sh
 run="$HOME/keruba-oracle/paired-review"
-python3 -B scripts/linux_check.py --network --stress --out "$run"
+python3 -B scripts/linux_check.py --network --out "$run"
 python3 -B compat/review-linux-check.py "$run" > "$run/observations.json"
+python3 -B compat/test_review_linux_check.py "$run"
 ```
 
 The reviewer requires a successful complete run and the original sources,
@@ -23,10 +26,16 @@ checks. It rebuilds the expected serial initrd, each probe archive and
 the separate paired task-name archive from the retained executables.
 For both the PID 1 and filesystem transcripts it checks the saved input
 script and expected bytes, each of the four QEMU commands, raw serial
-output, exit status and poweroff. A different host, system
+output, exit status and poweroff. For SSH it checks the pinned binaries
+and reconstructs the QEMU and client commands for each boot. A different host, system
 cpio metadata, ephemeral credentials and
 fresh run paths can change digests between experiments. Use one archive
 within each comparison. Keep the original run directory outside Git.
+
+The last command checks the original run before and after trying fifteen
+altered observations in memory. These include a missing boot, a wrong
+guest result with a matching checksum and a wrong terminal path shared
+by all four SSH boots. All alterations must be rejected.
 
 With `--stress`, the reviewer also requires the 25-login series and both
 500-iteration immediate-interrupt tests. Without that flag these metrics

@@ -38,10 +38,20 @@ connects through a restricted QEMU network forwarded to IPv4 loopback.
 python3 -B scripts/linux_ssh.py
 ```
 
-In that shell, try `tty` and `ps -o pid,comm`. The terminal is
-`/dev/pts/0`. Dropbear runs as PID 1 and starts another Dropbear
-process for the connection. `exit` closes the shell and the launcher
-requests guest poweroff.
+Dropbear runs as PID 1 and starts another Dropbear process for the
+connection. The [recorded SSH session](compat/results/arm64-2026-12-30.json)
+shows the terminal and both process names.
+
+```text
+keruba-ssh$ /bin/busybox tty
+/dev/pts/0
+keruba-ssh$ /bin/busybox cat /proc/1/comm /proc/$PPID/comm
+dropbear
+dropbear
+```
+
+In the interactive launcher, `exit` closes the shell and requests guest
+poweroff.
 
 A new checkout needs Rust 1.100.1, Python 3.10+, QEMU 11.1.4 and the
 [pinned BusyBox artifact](compat/m4/README.md). Packaging alone needs
