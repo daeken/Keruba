@@ -368,11 +368,14 @@ uncatchable termination remain outside cleanup guarantees.
 ## Evidence
 
 - [BusyBox acceptance](../compat/m4/README.md) specifies exact streams,
-  EOF, status, filesystem effects, the separate policy case and the raw
+  EOF, status, filesystem effects, `getcpu` behavior and the raw
   serial transcript. [Direct shell tests](../compat/shell/README.md)
   exercise job control and immediate interrupts separately.
 - [Guest probes](../compat/smoke/README.md) cover actual faults, teardown,
   signal return, preemption, terminal I/O and boot refusals.
+- [Multicore workloads](smp.md) compare affinity, integer and SIMD state,
+  private page lifetime, job control, CPU time and shutdown with live
+  workers on both device profiles.
 - [SSH comparison](../compat/dropbear/README.md) covers an unrecognized
   key, authenticated commands, binary transfer, PTY and shutdown.
 - [Verification](verification.md) scopes the software proofs. The

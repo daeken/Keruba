@@ -180,8 +180,10 @@ check the CPU and node values themselves.
 `python3 -B scripts/linux_check.py --paired` rebuilds the current image,
 produces a fresh full-corpus CPIO and runs both pairs. The
 [reviewed result](../results/arm64-2026-12-30.json) identifies the exact
-artifacts and records the observed cases. Add `--stress` for a separate
-500 immediate Ctrl-C iterations on each direct shell.
+artifacts and records the observed cases. Add `--smp` to repeat the
+comparison with two, three and four CPUs, or `--stress` for 500 immediate
+Ctrl-C iterations on each direct shell. With both flags, the immediate
+interrupt tests run on four CPUs.
 
 ## Earlier captures
 

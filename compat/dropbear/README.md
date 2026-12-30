@@ -211,8 +211,10 @@ Complete raw logs and the first differing byte of any mismatched stream
 are retained in the private evidence directory.
 
 The [integrated comparison](../results/arm64-2026-12-30.json) records the
-latest measured pair. Run `python3 -B scripts/linux_check.py --network --stress`
-to repeat it together with the serial corpus and sequential logins.
+latest measured pair. Run `python3 -B scripts/linux_check.py --network --smp`
+to repeat it together with the serial corpus and overlapping sessions.
+Add `--stress` for 25 sequential four-CPU logins and the separate
+immediate Ctrl-C checks on both serial shells.
 Credentials are regenerated for each comparison, so the SSH archive hash
 only identifies the four boots of its own run.
 

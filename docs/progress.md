@@ -131,6 +131,37 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   and exchange suites verified 23 and 17 checks respectively, rejected
   21 and 17 edits, and passed all 27 native memory tests including the
   three exchange tests.
+- `check-smp-07` at `7b4a692` ran all 43 checks with stress enabled.
+  The 16 frozen corpus boots matched, including the 174-byte terminal
+  session and 21 batch cases. Both four-CPU device profiles collected
+  three active workers and retired 8,487 frames. The overlapping logins
+  and 25 consecutive Keruba logins passed. Keruba matched all 500
+  immediate Ctrl-C trials. Linux matched 498, emitting `\r\n^Ckeruba$ `
+  at indices 316 and 447. The raw streams agree with the event logs.
+  The combined run failed and the reviewer rejected it.
+- `3f6d3d4` derives CPU availability from live reservations. Its proof
+  relates each worker bit to issue on the same snapshot. Verus checked
+  35 obligations in that suite and rejected 25 altered versions. The
+  28 native memory tests include every possible online count and busy
+  set. Rebuilt four-CPU serial and VirtIO images each passed 26 boots
+  with the standalone runner in `d237ee1`. `cb8bd32` adds
+  `python3 -B verification/verify.py --status` to read the claim inventory.
+- `check-smp-08` at `cb8bd32` passed 40 checks, failed the four-CPU
+  Linux baseline and skipped that dependent Keruba pair. Both fresh
+  Linux shells printed the newline before `^C` and still exited 7.
+  Their 21 batch cases matched. A separate comparison in
+  `smp-compare-four-cb8bd32` used the accepted four-CPU Linux baseline
+  and unchanged checker at `7b4a692` from `check-smp-07`. Both new
+  Keruba boots matched every byte including the original Ctrl-C order.
+  This comparison leaves both failed integrated runs failed.
+- Both images reproduced byte for byte in the clean `cb8bd32` checkout.
+  The serial build passed 125 host tests, the network build 135. Each
+  passed 26 standalone probes at both one and four CPUs. All 12 boots
+  of the six-program SMP archive `37a69137a992b8b3…` passed. The serial
+  and VirtIO four-CPU guests reported 137 and 136 migrations respectively.
+  Every CPU handled timer returns and both kernels parked all three
+  workers before reuse. The three linked SMP proof suites checked 35,
+  17 and 22 obligations and rejected 57 altered versions in total.
 
 ## Integration evidence
 
