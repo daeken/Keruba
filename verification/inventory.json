@@ -417,6 +417,16 @@
       ]
     },
     {
+      "id": "M4-JOURNAL-PLAN",
+      "scope": "kernel/linux/src/ext4/journal/plan.rs, one synchronous transaction in a 4 KiB JBD2 log",
+      "status": "verified",
+      "claim": "The shared planner accepts exactly the supported log sizes and tag counts whose descriptors, payload blocks, commit and zero terminator fit after the header. It places each batch and tag at its specified block and byte offset, including the first UUID gap and the final-tag decision. Device mapping, block contents, submission, replay and ordering across failures are outside this claim.",
+      "check": "python3 -B verification/journal-plan/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-BLOCK-RANGE",
       "scope": "kernel/linux/src/virtio_block_range.rs, sector capacity, transfer spans and chunk cursors",
       "status": "verified",

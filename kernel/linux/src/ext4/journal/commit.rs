@@ -4,7 +4,7 @@
 use super::*;
 use crate::ext4::{Block, MAX_BLOCKS, PublishError, bit_set};
 
-const TAGS: usize = (BLOCK_SIZE - HEADER - UUID_SIZE - 4) / TAG_SIZE;
+const _: () = assert!(plan::TAGS == (BLOCK_SIZE - HEADER - UUID_SIZE - 4) / TAG_SIZE);
 
 fn record(kind: u32, sequence: u32) -> Block {
     let mut data = [0; BLOCK_SIZE];
@@ -15,12 +15,6 @@ fn record(kind: u32, sequence: u32) -> Block {
 }
 
 impl Journal {
-    fn fits(&self, count: usize) -> bool {
-        // Block zero is the journal header. Reserve a commit and an empty
-        // block after it, so a stale record cannot extend this transaction.
-        count + count.div_ceil(TAGS) + 3 <= self.len as usize
-    }
-
     pub(in crate::ext4) fn publish(
         &mut self,
         dev: &mut dyn Device,
@@ -38,7 +32,7 @@ impl Journal {
         // Normally journal everything. When the cache exceeds log capacity,
         // write new allocations and retained regular data in ordered mode.
         // All blocks reachable as metadata in the old tree stay in the log.
-        let full = self.fits(keys.len());
+        let full = plan::layout(self.len, keys.len()).is_some();
         let mut index = [0_u16; MAX_BLOCKS as usize];
         let mut count = 0;
         for (i, &block) in keys.iter().enumerate() {
@@ -50,9 +44,9 @@ impl Journal {
                 count += 1;
             }
         }
-        if !self.fits(count) {
-            return Err(PublishError::LogFull);
-        }
+        // Reserve both the commit and a zero terminator. A stale record
+        // following the transaction must not extend this log generation.
+        let layout = plan::layout(self.len, count).ok_or(PublishError::LogFull)?;
         if !full {
             for (&block, bytes) in keys.iter().zip(data) {
                 if bit_set(ordered, block) {
@@ -66,13 +60,13 @@ impl Journal {
 
         let seed = self.seed();
         let data_seed = crc32c(seed, &self.sequence.to_be_bytes());
-        let mut cursor = 1;
-        for chunk in index[..count].chunks(TAGS) {
+        for (n, chunk) in index[..count].chunks(plan::TAGS).enumerate() {
+            let batch = plan::batch(layout, n).ok_or(EIO)?;
             let mut desc = record(DESCRIPTOR, self.sequence);
-            let desc_block = self.block(cursor)?;
-            cursor += 1;
-            let mut offset = HEADER;
+            let desc_block = self.block(batch.descriptor())?;
             for (i, &slot) in chunk.iter().enumerate() {
+                let tag = plan::tag(batch, i).ok_or(EIO)?;
+                let offset = tag.offset;
                 let bytes = &data[usize::from(slot)];
                 let mut escaped;
                 let mut flags = 0;
@@ -87,27 +81,25 @@ impl Journal {
                 if i != 0 {
                     flags |= SAME_UUID;
                 }
-                if i + 1 == chunk.len() {
+                if tag.last {
                     flags |= LAST;
                 }
                 set(&mut desc, offset, keys[usize::from(slot)]);
                 set(&mut desc, offset + 4, flags);
                 set(&mut desc, offset + 12, crc32c(data_seed, payload));
-                offset += TAG_SIZE;
                 if i == 0 {
-                    desc[offset..offset + UUID_SIZE].copy_from_slice(&self.uuid);
-                    offset += UUID_SIZE;
+                    let uuid = offset + TAG_SIZE;
+                    desc[uuid..uuid + UUID_SIZE].copy_from_slice(&self.uuid);
                 }
-                dev.write(self.block(cursor)?, payload)?;
-                cursor += 1;
+                dev.write(self.block(tag.block)?, payload)?;
             }
             let sum = crc32c(seed, &desc);
             set(&mut desc, BLOCK_SIZE - 4, sum);
             dev.write(desc_block, &desc)?;
         }
-        let commit = self.block(cursor)?;
+        let commit = self.block(layout.commit())?;
         dev.write(commit, &[0; BLOCK_SIZE])?;
-        dev.write(self.block(cursor + 1)?, &[0; BLOCK_SIZE])?;
+        dev.write(self.block(layout.terminator())?, &[0; BLOCK_SIZE])?;
         dev.flush()?;
 
         // Only advertise the complete descriptor/payload prefix. Until the

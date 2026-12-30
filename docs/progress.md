@@ -47,12 +47,16 @@ and [open work](#boundaries-and-next-work).
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **16 verified claims,
+The [inventory](../verification/inventory.json) has **17 verified claims,
 two conditional claims and 18 specified without proof**. Of 32 open
 obligations, nine concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [journal planner](../verification/journal-plan/README.md) passed
+  17 Verus checks and rejected twelve altered implementations. Its
+  arithmetic leaves space for both a commit and a terminator. A
+  1,024-block log accepts up to 1,016 payload blocks.
 - The [block transfer proof](../verification/block-range/README.md) checks
   device capacity, sector bounds and transfer cursor arithmetic. It passed
   nine checks and rejected eleven altered implementations. Actual DMA and

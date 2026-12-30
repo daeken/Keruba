@@ -11,6 +11,7 @@ use super::{
 };
 
 mod commit;
+mod plan;
 mod recovery;
 #[cfg(test)]
 mod tests;
