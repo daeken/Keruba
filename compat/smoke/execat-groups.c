@@ -52,8 +52,17 @@ long guest_main(long argc, char **argv) {
     }
     CHECK(wait_child(pid), 8);
     CHECK(groups_ok(), 9);
-    long fd = call(56, -100, (long)"/helper", 0x80000, 0, 0, 0);
+    /* Resolve a symlink to the second hard link. Keep the descriptor while
+     * renaming and unlinking that entry, then reuse its directory slot. */
+    CHECK(call(37, -100, (long)"/helper", -100, (long)"/alias", 0, 0) == 0, 23);
+    CHECK(call(36, (long)"alias", -100, (long)"/via", 0, 0, 0) == 0, 24);
+    long fd = call(56, -100, (long)"/via", 0x80000, 0, 0, 0);
     CHECK(fd == 3, 10);
+    CHECK(call(38, -100, (long)"/alias", -100, (long)"/renamed", 0, 0) == 0, 25);
+    CHECK(call(35, -100, (long)"/renamed", 0, 0, 0, 0) == 0, 26);
+    CHECK(call(37, -100, (long)"/helper", -100, (long)"/alias", 0, 0) == 0, 27);
+    CHECK(call(38, -100, (long)"/alias", -100, (long)"/other", 0, 0) == 0, 28);
+    CHECK(call(35, -100, (long)"/other", 0, 0, 0, 0) == 0, 29);
     CHECK(call(35, -100, (long)"/helper", 0, 0, 0, 0) == 0, 11); /* unlinkat */
     CHECK(call(281, fd, (long)"", (long)argv_closed, (long)env, 0, 0) == -2, 12);
     CHECK(call(25, fd, 1, 0, 0, 0, 0) == 1, 13);

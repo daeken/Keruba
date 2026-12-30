@@ -148,6 +148,7 @@ impl Kernel<'_> {
         let mut path = [0u8; 4096];
         let mut len = self.cstr(name, &mut path)?;
         let cwd = self.task().cwd;
+        let mut fd_name = None;
         let file = if len == 0 {
             if flags & EMPTY_PATH == 0 {
                 return Err(2);
@@ -158,6 +159,7 @@ impl Kernel<'_> {
             let Target::File(node) = self.fd_target(dirfd)? else {
                 return Err(13);
             };
+            fd_name = self.files.exec_name(&self.task().fds, dirfd)?;
             node
         } else {
             let path = &path[..len];
@@ -207,9 +209,12 @@ impl Kernel<'_> {
         let image = exec::load_node(
             &mut self.memory,
             &self.fs,
-            file,
+            exec::Program {
+                file,
+                path: &path[..len],
+                fd_name,
+            },
             cwd,
-            &path[..len],
             &args,
             self.net.seed()?,
         )?;

@@ -2,6 +2,9 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+/// Linux includes the terminating NUL in the task name limit.
+pub const TASK_COMM_LEN: usize = 16;
+
 pub mod elf;
 pub mod fd;
 pub mod fdt;

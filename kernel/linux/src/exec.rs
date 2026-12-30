@@ -6,7 +6,7 @@ use crate::memory::{Memory, Perm, Registers, Space};
 use keruba_linux::{
     elf,
     layout::PAGE,
-    vfs::{Node, Result, Vfs},
+    vfs::{ExecName, Node, Result, Vfs},
 };
 
 pub const TRAMPOLINE: usize = 0x3fff_f000;
@@ -195,18 +195,41 @@ pub fn load(
     seed: Option<[u8; 16]>,
 ) -> Result<Image> {
     let file = fs.lookup(cwd, path, true)?;
-    load_node(mem, fs, file, cwd, path, args, seed)
+    load_node(
+        mem,
+        fs,
+        Program {
+            file,
+            path,
+            fd_name: None,
+        },
+        cwd,
+        args,
+        seed,
+    )
+}
+
+pub struct Program<'a> {
+    pub file: Node,
+    pub path: &'a [u8],
+    // Empty-path exec uses the file's directory entry for comm, while
+    // AT_EXECFN and a script's interpreter argument keep /dev/fd/N.
+    pub fd_name: Option<ExecName>,
 }
 
 pub fn load_node(
     mem: &mut Memory,
     fs: &Vfs<'_>,
-    mut file: Node,
+    program: Program<'_>,
     cwd: Node,
-    path: &[u8],
     args: &Arguments,
     seed: Option<[u8; 16]>,
 ) -> Result<Image> {
+    let Program {
+        mut file,
+        path,
+        mut fd_name,
+    } = program;
     let mut data = executable(fs, file)?;
     let rewritten;
     let args = if data.starts_with(b"#!") {
@@ -222,7 +245,11 @@ pub fn load_node(
             return Err(ENOEXEC);
         }
         rewritten = args.script(interp, line[k..].trim_ascii(), path)?;
-        file = fs.lookup(cwd, interp, true)?;
+        let (interpreter, name) = fs.lookup_named(cwd, interp, true)?;
+        file = interpreter;
+        if fd_name.is_some() {
+            fd_name = name;
+        }
         data = executable(fs, file)?;
         &rewritten
     } else {
@@ -285,7 +312,7 @@ pub fn load_node(
         brk: plan.brk,
         file,
         command: crate::procfs::Command::new(
-            path,
+            fd_name.as_ref().map_or(path, ExecName::bytes),
             arg_start,
             &args.data[..if args.argc < args.count {
                 args.offsets[args.argc]

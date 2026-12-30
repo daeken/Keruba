@@ -30,7 +30,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "kernel/linux/tests"
 EXTRA_TESTS = ROOT / "compat/smoke"
-C_PROBES = ("pty-guest", "execat-groups", "execat-helper", "file-io", "exec-rollback")
+C_PROBES = ("pty-guest", "execat-groups", "execat-helper", "file-io", "exec-rollback", "task-name")
 MODULE_PATH = ROOT / "compat/run-busybox-reference.py"
 spec = importlib.util.spec_from_file_location("keruba_busybox_reference", MODULE_PATH)
 reference = importlib.util.module_from_spec(spec)

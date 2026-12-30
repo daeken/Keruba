@@ -152,6 +152,9 @@ class LauncherTests(unittest.TestCase):
             os.write(master, b"stty size; id -u; ls /bin/ls\n")
             wait_for(b"\r\n24 80\r\n0\r\n/bin/ls\r\n")
             wait_for(PROMPT)
+            os.write(master, b"tty; cat /proc/1/comm /proc/$PPID/comm\n")
+            wait_for(b"\r\n/dev/pts/0\r\ndropbear\r\ndropbear\r\n")
+            wait_for(PROMPT)
             if hangup:
                 processes = subprocess.check_output(
                     ["/bin/ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="], text=True,

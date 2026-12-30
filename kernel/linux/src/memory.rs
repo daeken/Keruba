@@ -260,7 +260,13 @@ impl Memory {
         self.mmu.write(addr, data);
         Ok(())
     }
-    pub fn string(&self, s: &Space, mut addr: usize, out: &mut [u8]) -> Result<usize> {
+    pub fn string(&self, s: &Space, addr: usize, out: &mut [u8]) -> Result<usize> {
+        let n = self.string_prefix(s, addr, out)?;
+        if n == out.len() { Err(36) } else { Ok(n) }
+    }
+    /// Read through NUL or the requested limit, whichever comes first.
+    /// Callers that allow truncation never need to probe the next page.
+    pub fn string_prefix(&self, s: &Space, mut addr: usize, out: &mut [u8]) -> Result<usize> {
         let mut pos = 0;
         while pos < out.len() {
             let n = (out.len() - pos).min(PAGE - addr % PAGE);
@@ -271,7 +277,7 @@ impl Memory {
             pos += n;
             addr = addr.checked_add(n).ok_or(BAD_ADDRESS)?;
         }
-        Err(36)
+        Ok(pos)
     }
     fn valid(start: usize, end: usize) -> bool {
         start >= 0x10000

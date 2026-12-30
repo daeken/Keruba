@@ -1,8 +1,8 @@
 # Opt-in AArch64 guest probes
 
 `scripts/linux_smoke.py` compiles these freestanding probes and boots them as
-`/init`. Add `--pty-exec` for the PTY, executable-fd, group, file I/O
-and exec rollback probes. The full set runs 25 fresh boots.
+`/init`. Add `--pty-exec` for the PTY, executable-fd, group, file I/O,
+task-name and exec rollback probes. The full set runs 26 fresh boots.
 
 ```sh
 python3 -B scripts/linux_smoke.py --pty-exec --kernel /absolute/path/to/Image \
@@ -45,9 +45,16 @@ and the newline, followed by a separate intact record.
 
 `execat-groups` verifies supplementary groups across fork and exec, failed
 `setgroups` without state change, `execveat(AT_EMPTY_PATH)` through a retained
-fd after unlink, and both close-on-exec and non-close-on-exec cases. Its
-`execat-helper` is installed in the test archive and is not run as its own
-case. Failures emit stage numbers before exiting nonzero.
+fd after unlink, and both close-on-exec and non-close-on-exec cases.
+It opens a symlink to a second hard link, renames and removes that link,
+reuses the directory slot and finally removes the original. The child
+`execat-helper` requires `renamed` for its task name, `helper` as argv[0]
+and `/dev/fd/3` for `AT_EXECFN`.
+
+`task-name` checks the initial name, 15-byte truncation, 16-byte padded
+reads, failed copies, inheritance and the parent's unchanged name after
+the child renames itself. [The four-boot comparison](../shell/README.md)
+runs these same ELF files as children of BusyBox on both kernels.
 
 The other probes cover clock and interval timer behavior, anonymous mappings,
 permission changes and reuse, actual access faults at the code and stack

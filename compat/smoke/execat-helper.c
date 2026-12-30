@@ -2,6 +2,14 @@
 #include "raw-call.h"
 
 static unsigned groups[4];
+static char name[16];
+static int same(const char *a, const char *b) {
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
 long guest_main(long argc, char **argv) {
     if (argc != 2)
         return 10;
@@ -16,5 +24,15 @@ long guest_main(long argc, char **argv) {
         return 13;
     if (call(158, 4, (long)groups, 0, 0, 0, 0) != 2 || groups[0] != 7 || groups[1] != 42)
         return 14;
+    if (call(167, 16, (long)name, 0, 0, 0, 0) != 0 || !same(name, "renamed"))
+        return 15;
+    /* argv[0], comm and AT_EXECFN have three different sources. */
+    if (!same(argv[0], "helper") || argv[2] || argv[3])
+        return 16;
+    const usize *aux = (const usize *)&argv[4]; /* argc 2, empty envp */
+    while (aux[0] && aux[0] != 31)
+        aux += 2;
+    if (aux[0] != 31 || !same((const char *)aux[1], "/dev/fd/3"))
+        return 17;
     return 0;
 }

@@ -58,6 +58,8 @@ AUTH_DENIAL = re.compile(rb"root@127\.0\.0\.1: Permission denied \(publickey\)\.
 PTY_PROMPT = b"keruba-ssh$ "
 PTY_DRIVE = (
     (b"/bin/busybox stty rows 24 cols 80; /bin/busybox stty size\n", b"24 80\n"),
+    (b"/bin/busybox tty\n", b"/dev/pts/0\n"),
+    (b"/bin/busybox cat /proc/1/comm /proc/$PPID/comm\n", b"dropbear\ndropbear\n"),
     (b"/bin/busybox echo PTY_OK\n", b"PTY_OK\n"),
     (b"exit 23\n", b""),
 )

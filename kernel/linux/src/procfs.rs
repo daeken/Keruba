@@ -4,6 +4,7 @@
 use crate::{Kernel, State, Task, memory};
 use core::fmt::{self, Write};
 use keruba_linux::{
+    TASK_COMM_LEN,
     layout::PAGE,
     vfs::{Result, info::Info},
 };
@@ -13,14 +14,14 @@ const TICK_NS: u64 = 10_000_000; // AT_CLKTCK = 100
 
 #[derive(Clone, Copy)]
 pub struct Command {
-    name: [u8; 16],
+    name: [u8; TASK_COMM_LEN],
     start: usize,
     argv: [u8; MAX_ARGV],
     len: usize,
 }
 impl Command {
     pub const EMPTY: Self = Self {
-        name: [0; 16],
+        name: [0; TASK_COMM_LEN],
         start: 0,
         argv: [0; MAX_ARGV],
         len: 0,
@@ -28,12 +29,19 @@ impl Command {
     pub fn new(path: &[u8], start: usize, argv: &[u8]) -> Self {
         let mut command = Self::EMPTY;
         let name = path.rsplit(|&b| b == b'/').next().unwrap_or_default();
-        let n = name.len().min(15);
-        command.name[..n].copy_from_slice(&name[..n]);
+        command.set_name(name);
         command.start = start;
         command.len = argv.len().min(MAX_ARGV);
         command.argv[..command.len].copy_from_slice(&argv[..command.len]);
         command
+    }
+    pub(crate) fn set_name(&mut self, name: &[u8]) {
+        let n = name.len().min(TASK_COMM_LEN - 1);
+        self.name = [0; TASK_COMM_LEN];
+        self.name[..n].copy_from_slice(&name[..n]);
+    }
+    pub(crate) fn comm(&self) -> [u8; TASK_COMM_LEN] {
+        self.name
     }
     // Use only the bounds recorded by the loader, even if the program
     // rewrites the argv vector itself. Never extend a scan into the envp
@@ -237,6 +245,20 @@ impl Kernel<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renaming_a_task_keeps_argv_and_clears_the_old_suffix() {
+        let mut cmd = Command::new(b"/bin/busybox", 4096, b"sh\0-i\0");
+        cmd.set_name(b"/long/new/name/with/slashes");
+        assert_eq!(cmd.name(), b"/long/new/name/");
+        cmd.set_name(b"x");
+        assert_eq!(cmd.comm()[0], b'x');
+        assert_eq!(cmd.comm()[1..], [0; 15]);
+        cmd.set_name(b"");
+        assert_eq!(cmd.comm(), [0; 16]);
+        assert_eq!(cmd.start, 4096);
+        assert_eq!(&cmd.argv[..cmd.len], b"sh\0-i\0");
+    }
 
     #[test]
     fn cmdline_prefix_is_nul_separated_and_never_includes_environment() {

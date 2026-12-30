@@ -1,5 +1,5 @@
 //! Bounded descriptor tables, shared open descriptions, and pipe FIFOs.
-use super::vfs::{Node, Vfs};
+use super::vfs::{ExecName, Node, Vfs};
 
 pub type Result<T> = core::result::Result<T, i32>;
 pub const O_ACCMODE: u32 = 3;
@@ -39,6 +39,7 @@ struct Descriptor {
 #[derive(Clone, Copy)]
 struct Ofd {
     target: Target,
+    exec_name: Option<ExecName>,
     flags: u32,
     offset: u64,
     refs: u32,
@@ -145,6 +146,17 @@ impl Files {
         flags: u32,
         cloexec: bool,
     ) -> Result<i32> {
+        self.install_named(fds, target, flags, cloexec, None)
+    }
+
+    pub fn install_named(
+        &mut self,
+        fds: &mut Fds,
+        target: Target,
+        flags: u32,
+        cloexec: bool,
+        exec_name: Option<ExecName>,
+    ) -> Result<i32> {
         if matches!(target, Target::PipeRead(_) | Target::PipeWrite(_)) {
             return Err(EINVAL);
         }
@@ -161,6 +173,7 @@ impl Files {
         let ofd = self.free_ofd()?;
         self.ofds[ofd] = Some(Ofd {
             target,
+            exec_name,
             flags: flags & !O_CLOEXEC,
             offset: 0,
             refs: 1,
@@ -170,6 +183,18 @@ impl Files {
     }
     pub fn target(&self, fds: &Fds, fd: i32) -> Result<Target> {
         Ok(self.entry(fds, fd)?.target)
+    }
+    pub fn exec_name(&self, fds: &Fds, fd: i32) -> Result<Option<ExecName>> {
+        Ok(self.entry(fds, fd)?.exec_name)
+    }
+    /// A rename follows the entry across all opens, dup and fork. Unlink
+    /// leaves the cached basename intact, even if its old slot is reused.
+    pub fn renamed(&mut self, new: ExecName) {
+        for ofd in self.ofds.iter_mut().flatten() {
+            if ofd.exec_name.is_some_and(|old| old.same_entry(new)) {
+                ofd.exec_name = Some(new);
+            }
+        }
     }
     pub fn offset(&self, fds: &Fds, fd: i32) -> Result<u64> {
         Ok(self.entry(fds, fd)?.offset)
@@ -362,12 +387,14 @@ impl Files {
         };
         self.ofds[ro] = Some(Ofd {
             target: Target::PipeRead(id),
+            exec_name: None,
             flags: flags & O_NONBLOCK,
             offset: 0,
             refs: 1,
         });
         self.ofds[wo] = Some(Ofd {
             target: Target::PipeWrite(id),
+            exec_name: None,
             flags: (flags & O_NONBLOCK) | 1,
             offset: 0,
             refs: 1,
@@ -450,6 +477,76 @@ impl Default for Files {
 mod tests {
     use super::super::vfs::{OpenOptions, ROOT};
     use super::*;
+
+    #[test]
+    fn exec_name_tracks_only_the_opened_link_and_survives_replacement() {
+        let mut memory = [0; 4096];
+        let mut fs = Vfs::new(&mut memory);
+        let mut files = Files::new();
+        let mut parent = Fds::new();
+        let options = OpenOptions {
+            create: true,
+            mode: 0o755,
+            ..OpenOptions::default()
+        };
+        let (node, source) = fs.open_named(ROOT, b"source", options).unwrap();
+        let source = files
+            .install_named(&mut parent, Target::File(node), 0, false, source)
+            .unwrap();
+        fs.link(node, ROOT, b"second").unwrap();
+        fs.symlink(b"second", ROOT, b"via").unwrap();
+        let path = OpenOptions {
+            path_only: true,
+            ..OpenOptions::default()
+        };
+        let (same, second) = fs.open_named(ROOT, b"via", path).unwrap();
+        assert_eq!(same, node);
+        let second = files
+            .install_named(&mut parent, Target::File(same), 0, false, second)
+            .unwrap();
+        let dup = files.dup_min(&mut parent, second, 0, false).unwrap();
+        let mut child = files.fork(&parent).unwrap();
+
+        // A same-inode destination leaves both hard links unchanged.
+        assert_eq!(fs.rename(ROOT, b"source", ROOT, b"second"), Ok(None));
+        let read = |files: &Files, fds: &Fds, fd| {
+            files.exec_name(fds, fd).unwrap().unwrap().bytes().to_vec()
+        };
+        assert_eq!(read(&files, &child, second), b"second");
+        let update = fs
+            .rename(ROOT, b"second", ROOT, b"a-long-executable")
+            .unwrap()
+            .unwrap();
+        files.renamed(update);
+        assert_eq!(read(&files, &parent, source), b"source");
+        assert_eq!(read(&files, &parent, dup), b"a-long-executab");
+        assert_eq!(read(&files, &child, second), b"a-long-executab");
+
+        // The replaced descriptor must not follow the new occupant.
+        let (other, name) = fs.open_named(ROOT, b"other", options).unwrap();
+        let fd = files
+            .install_named(&mut parent, Target::File(other), 0, false, name)
+            .unwrap();
+        for (old, new) in [
+            ("other", "a-long-executable"),
+            ("a-long-executable", "next"),
+        ] {
+            files.renamed(
+                fs.rename(ROOT, old.as_bytes(), ROOT, new.as_bytes())
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        assert_eq!(read(&files, &parent, fd), b"next");
+        assert_eq!(read(&files, &child, second), b"a-long-executab");
+        files
+            .close_all(&mut child, &mut fs, |_| unreachable!())
+            .unwrap();
+        files
+            .close_all(&mut parent, &mut fs, |_| unreachable!())
+            .unwrap();
+    }
+
     #[test]
     fn pipe_lifetime_fork_dup_and_eof() {
         let mut memory = [0; 4096];

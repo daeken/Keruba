@@ -44,12 +44,35 @@ impl Kernel<'_> {
             160 => self.uname(a[0]),
             163 => self.prlimit(0, a[0] as u32, 0, a[1]),
             164 => self.prlimit(0, a[0] as u32, a[1], 0),
-            167 => prctl(a[0] as i32, a[1]),
+            167 => self.prctl(a[0] as i32, a[1]),
             169 => self.gettimeofday(a[0], a[1]),
             174..=177 => Ok(0),
             179 => self.sysinfo(a[0]),
             261 => self.prlimit(a[0] as i32, a[1] as u32, a[2], a[3]),
             _ => Err(ENOSYS),
+        }
+    }
+
+    fn prctl(&mut self, option: i32, arg: usize) -> Result<usize, i32> {
+        const PR_SET_NAME: i32 = 15;
+        const PR_GET_NAME: i32 = 16;
+        match (option, arg) {
+            (3, _) | (4, 0) => Ok(0), // PR_GET_DUMPABLE / PR_SET_DUMPABLE
+            (4, 1) => Err(EOPNOTSUPP),
+            (PR_SET_NAME, _) => {
+                let mut name = [0; keruba_linux::TASK_COMM_LEN - 1];
+                let n = self
+                    .memory
+                    .string_prefix(&self.task().ctx().space, arg, &mut name)?;
+                self.task_mut().command.set_name(&name[..n]);
+                Ok(0)
+            }
+            (PR_GET_NAME, _) => {
+                let name = self.task().command.comm();
+                self.copyout(arg, &name)?;
+                Ok(0)
+            }
+            _ => Err(EINVAL),
         }
     }
 
@@ -399,14 +422,6 @@ fn resource_limit(resource: u32) -> Result<u64, i32> {
         7 => Ok(fd::MAX_FDS as u64),         // RLIMIT_NOFILE
         9 => Ok(layout::POOL.len() as u64),  // RLIMIT_AS, all pages are resident
         0..16 => Err(EOPNOTSUPP),
-        _ => Err(EINVAL),
-    }
-}
-
-fn prctl(option: i32, arg: usize) -> Result<usize, i32> {
-    match (option, arg) {
-        (3, _) | (4, 0) => Ok(0), // PR_GET_DUMPABLE / PR_SET_DUMPABLE
-        (4, 1) => Err(EOPNOTSUPP),
         _ => Err(EINVAL),
     }
 }

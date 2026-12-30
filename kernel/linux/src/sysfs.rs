@@ -195,8 +195,8 @@ impl Kernel<'_> {
         } else {
             path
         };
-        let node = self.fs.open(base, path, options)?;
-        let result = self.install_open_node(node, flags, saved_flags, options.path_only);
+        let (node, name) = self.fs.open_named(base, path, options)?;
+        let result = self.install_open_node(node, name, flags, saved_flags, options.path_only);
         match result {
             Ok(fd) => Ok(fd as usize),
             Err(err) => {
@@ -211,6 +211,7 @@ impl Kernel<'_> {
     fn install_open_node(
         &mut self,
         node: vfs::Node,
+        name: Option<vfs::ExecName>,
         flags: u32,
         saved_flags: u32,
         path_only: bool,
@@ -254,11 +255,12 @@ impl Kernel<'_> {
                 _ => return Err(ENXIO),
             }
         }
-        let installed = self.files.install(
+        let installed = self.files.install_named(
             &mut self.tasks[self.current].fds,
             target,
             saved_flags,
             flags & fd::O_CLOEXEC != 0,
+            name,
         );
         if let fd::Target::Pty { master, id, .. } = target {
             if installed.is_err() {
@@ -288,7 +290,7 @@ impl Kernel<'_> {
         self.files.check_install(&self.task().fds)?;
         let node = self.files.ptys.slave_node(id)?;
         self.fs.retain(node)?;
-        match self.install_open_node(node, flags, (flags & !OPEN_ONLY) | O_LARGEFILE, false) {
+        match self.install_open_node(node, None, flags, (flags & !OPEN_ONLY) | O_LARGEFILE, false) {
             Ok(fd) => Ok(fd as usize),
             Err(e) => {
                 self.fs.release(node)?;
@@ -395,7 +397,9 @@ impl Kernel<'_> {
             }
         }
         self.fs.set_now(self.now());
-        self.fs.rename(old_base, source, new_base, dest)?;
+        if let Some(name) = self.fs.rename(old_base, source, new_base, dest)? {
+            self.files.renamed(name);
+        }
         Ok(0)
     }
 

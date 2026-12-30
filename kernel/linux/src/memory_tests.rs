@@ -19,6 +19,22 @@ fn mapped(pages: usize) -> (Memory, Space) {
 }
 
 #[test]
+fn string_prefix_stops_at_the_count_or_nul_before_an_unmapped_page() {
+    let (mut m, s) = mapped(1);
+    let addr = VA + PAGE - 15;
+    let mut buf = [0; 16];
+    m.write(&s, addr, b"abcdefghijklmno").unwrap();
+    assert_eq!(m.string_prefix(&s, addr, &mut buf[..15]), Ok(15));
+    assert_eq!(&buf[..15], b"abcdefghijklmno");
+    assert_eq!(m.string(&s, addr, &mut buf[..15]), Err(36));
+    assert_eq!(m.string_prefix(&s, addr, &mut buf), Err(BAD_ADDRESS));
+    m.write(&s, addr + 14, &[0]).unwrap();
+    assert_eq!(m.string_prefix(&s, addr, &mut buf), Ok(14));
+    assert_eq!(m.string(&s, addr, &mut buf), Ok(14));
+    m.destroy(s);
+}
+
+#[test]
 fn disjoint_frame_replacement_and_exclusive_scrub() {
     let mut m = bank();
     assert_eq!(m.exercise(), (0, 1, 0));

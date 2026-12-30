@@ -160,6 +160,7 @@ impl Vfs<'_> {
             ..Inode::EMPTY
         };
         self.entries[MAX_DIRENTS + slot] = Some(DirectoryEntry {
+            serial: 0, // synthetic proc nodes cannot be executed or renamed
             parent,
             node,
             name: Name::new(name).expect("short internal name"),

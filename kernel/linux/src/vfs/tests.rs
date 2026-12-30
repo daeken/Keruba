@@ -1,5 +1,22 @@
 use super::*;
 
+#[test]
+fn entry_identity_exhaustion_leaves_namespace_and_link_counts_intact() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    fs.last_entry = u64::MAX - 1;
+    let file = create(&mut fs, ROOT, b"last", 0o755);
+    let before = fs.stat(file).unwrap();
+    assert_eq!(fs.link(file, ROOT, b"aliased"), Err(EOVERFLOW));
+    assert_eq!(fs.mkdir(ROOT, b"new", 0o755, 0), Err(EOVERFLOW));
+    assert_eq!(fs.stat(file).unwrap(), before);
+    assert_eq!(fs.lookup(ROOT, b"aliased", true), Err(ENOENT));
+    assert_eq!(fs.lookup(ROOT, b"new", true), Err(ENOENT));
+    let name = fs.rename(ROOT, b"last", ROOT, b"moved").unwrap().unwrap();
+    assert_eq!(name.bytes(), b"moved");
+    fs.release(file).unwrap();
+}
+
 fn create(fs: &mut Vfs<'_>, base: Node, path: &[u8], mode: u32) -> Node {
     fs.open(
         base,
