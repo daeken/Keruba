@@ -127,6 +127,10 @@ obligations, nine concern the Linux personality and platform. User copies need s
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [cache rotation](../verification/ext4-packing/README.md) suite
+  verified six obligations and rejected five changed implementations.
+  It assumes packed input extents and Rust slice rotation semantics.
+  Within that scope it checks byte destinations, bounds and disjointness.
 - The [free-block search](../verification/ext4-search/README.md) passed
   seven Verus checks and rejected seven altered implementations. It
   selects the first clear bit in circular order, changes just that bit

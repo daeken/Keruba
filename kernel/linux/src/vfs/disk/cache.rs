@@ -3,6 +3,8 @@
 //! The disk owner passes the device for each fill. No I/O reference escapes.
 use super::*;
 
+mod packing;
+
 #[cfg(test)]
 mod tests;
 
@@ -153,14 +155,14 @@ impl Vfs<'_> {
             used += old.capacity;
         }
         let old = self.inodes[target].data;
-        if old.capacity != 0 && old.start + old.capacity < used {
+        if packing::needs_rotation(old.start, old.capacity, used) {
             self.ram[old.start..used].rotate_left(old.capacity);
             for inode in &mut self.inodes {
-                if inode.data.capacity != 0 && inode.data.start > old.start {
-                    inode.data.start -= old.capacity;
+                if inode.data.capacity != 0 {
+                    inode.data.start =
+                        packing::rotated_start(inode.data.start, old.start, old.capacity, used);
                 }
             }
-            self.inodes[target].data.start = used - old.capacity;
         }
     }
 }
