@@ -1,5 +1,6 @@
-//! Render the supported proc records from the serialized task table. Cmdline
-//! is the initial argv snapshot. No cross-process reads of user mappings.
+//! Render proc records from the serialized task table. Sample the original
+//! argument region while the task's own user root is active. Reading proc
+//! later does not require borrowing another task's mappings.
 use crate::{Kernel, State, Task, memory};
 use core::fmt::{self, Write};
 use keruba_linux::{
@@ -13,23 +14,35 @@ const TICK_NS: u64 = 10_000_000; // AT_CLKTCK = 100
 #[derive(Clone, Copy)]
 pub struct Command {
     name: [u8; 16],
+    start: usize,
     argv: [u8; MAX_ARGV],
     len: usize,
 }
 impl Command {
     pub const EMPTY: Self = Self {
         name: [0; 16],
+        start: 0,
         argv: [0; MAX_ARGV],
         len: 0,
     };
-    pub fn new(path: &[u8], argv: &[u8]) -> Self {
+    pub fn new(path: &[u8], start: usize, argv: &[u8]) -> Self {
         let mut command = Self::EMPTY;
         let name = path.rsplit(|&b| b == b'/').next().unwrap_or_default();
         let n = name.len().min(15);
         command.name[..n].copy_from_slice(&name[..n]);
+        command.start = start;
         command.len = argv.len().min(MAX_ARGV);
         command.argv[..command.len].copy_from_slice(&argv[..command.len]);
         command
+    }
+    // Use only the bounds recorded by the loader, even if the program
+    // rewrites the argv vector itself. Never extend a scan into the envp
+    // strings or retain inaccessible bytes after a failed sample.
+    fn sample(&mut self, read: impl FnOnce(usize, &mut [u8]) -> Result<()>) {
+        if self.len != 0 && read(self.start, &mut self.argv[..self.len]).is_err() {
+            self.argv[..self.len].fill(0);
+            self.len = 0;
+        }
     }
     fn name(&self) -> &[u8] {
         &self.name[..self.name.iter().position(|&b| b == 0).unwrap()]
@@ -101,6 +114,11 @@ fn slice_at(data: &[u8], offset: u64, out: &mut [u8]) -> usize {
 }
 
 impl Task {
+    pub(crate) fn sample_command(&mut self, memory: &memory::Memory) {
+        let space = &self.context.as_ref().expect("returning EL0 task").space;
+        self.command
+            .sample(|addr, out| memory.read(space, addr, out));
+    }
     fn state_name(&self) -> &'static str {
         match self.state {
             State::Live if self.pending.is_none() => "R (running)",
@@ -222,7 +240,11 @@ mod tests {
 
     #[test]
     fn cmdline_prefix_is_nul_separated_and_never_includes_environment() {
-        let cmd = Command::new(b"/tmp/my-executable-long", b"prog\0one argument\0\0");
+        let cmd = Command::new(
+            b"/tmp/my-executable-long",
+            0x2000,
+            b"prog\0one argument\0\0",
+        );
         assert_eq!(cmd.name(), b"my-executable-l");
         let mut out = [0; 14];
         let argv = &cmd.argv[..cmd.len];
@@ -233,13 +255,35 @@ mod tests {
     }
 
     #[test]
+    fn command_sample_observes_rewrites_without_following_user_pointers() {
+        let mut c = Command::new(b"/bin/app", 0x2ffe, b"prog\0x\0");
+        c.sample(|addr, out| {
+            assert_eq!(addr, 0x2ffe);
+            assert_eq!(out.len(), 7);
+            out.copy_from_slice(b"other\0\0");
+            Ok(())
+        });
+        assert_eq!(&c.argv[..c.len], b"other\0\0");
+        assert_eq!(c.name(), b"app");
+        c.sample(|_, _| Err(14));
+        assert_eq!(c.len, 0);
+        assert!(c.argv.iter().all(|&v| v == 0));
+
+        let mut long = Command::new(b"/bin/b", 0x3000, &[5; MAX_ARGV + 1]);
+        long.sample(|_, out| {
+            assert_eq!(out.len(), MAX_ARGV);
+            Ok(())
+        });
+    }
+
+    #[test]
     fn stat_uses_100hz_ticks_and_reports_live_stopped_and_zombie() {
         let mut task = Task::empty();
         task.pid = 45;
         task.ppid = 21;
         task.sid = 6;
         task.pgid = 36;
-        task.command = Command::new(b"/bin/real", b"custom\0");
+        task.command = Command::new(b"/bin/real", 0x3000, b"custom\0");
         task.usage = Usage {
             start: 4 * TICK_NS,
             user: 7 * TICK_NS + 500,

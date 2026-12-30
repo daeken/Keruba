@@ -8,8 +8,8 @@ own profiles and acceptance criteria.
 
 ## Reproduce a boot
 
-From the checkout root on the development Mac, Rust 1.100.1 with its locked
-components, QEMU 11.1.4, Clang and Python 3.10+ are required. Inputs and raw
+The serial shell uses Rust 1.100.1 with its locked components, QEMU 11.1.4
+and Python 3.10+. The guest probes also need Clang. Inputs and raw
 evidence stay outside Git. A cold checkout can reproduce the
 [BusyBox binary](../compat/m4/README.md) in
 `~/keruba-oracle/m4-busybox/build/busybox`. Linux itself is needed only for
@@ -22,11 +22,14 @@ bash scripts/linux_build.sh
 python3 -B scripts/linux_shell.py --kernel target/linux/image/Image
 ```
 
-The serial launcher builds its [PID 1](../compat/shell/init.c) and packs a
-new external CPIO. To retain the exact archive add `--archive-out` with a
-new filename outside the checkout. With no `--kernel` it builds the current
-source. The shell has its own session and controlling terminal. `exit` or
-Ctrl-D lets its waiting parent request poweroff. Try the following in ash.
+The serial launcher packs one executable into a new external CPIO.
+`/init` points to `bin/busybox`. The [inittab](../compat/shell/inittab)
+starts a proc mount, a login shell with its own session and controlling
+terminal, and finally a poweroff command after the shell exits. The
+[profile](../compat/shell/profile) sets the prompt and environment.
+With no `--kernel` the launcher builds the current source. To retain the
+archive add `--archive-out` with a new filename. Add `--pack-only` to
+generate it without a compiler or emulator. Try the following in ash.
 
 ```sh
 tty
@@ -38,7 +41,7 @@ sleep 1 & wait
 exit
 ```
 
-For a separate boot with no C collector, use a host `cpio` to package
+For a separate boot, use a host `cpio` to package
 the [shell script](../compat/shell/simple-init.sh) as PID 1. This test
 runs the same archive twice per kernel. Its manifest records the exact
 QEMU commands, including `-kernel`, `-initrd` and the console arguments.
@@ -222,6 +225,10 @@ bounded output queue. Before filling the last slot in the 4096-byte
 canonical input queue, the driver gives readers a turn if a complete line
 is present. An overlong line keeps 4095 data bytes and its delimiter.
 The next record remains readable on both the console and a PTY.
+When `IXOFF` is set, the PL011 sends the configured stop character with
+fewer than 128 slots free and data available to a reader. It sends the
+paired start character once at most 128 completed bytes remain. A lone
+unfinished canonical line must still be able to receive its delimiter.
 Committing a console write precedes service of the
 queued bytes at the next trap. This ordering lets the writer advance before
 a host reacts to the last byte. PTYs support the master and slave operations
@@ -232,7 +239,11 @@ A proc mount publishes read-only per-task entries in 98 dedicated metadata
 slots. The PID is also the generation. Reaping drops those entries, so an
 old descriptor cannot read a new task in the same slot. The view includes
 `self`, `uptime`, `comm`, `status`, the first 24 fields of `stat` and up
-to 4096 bytes of the exec-time argv block in `cmdline`. CPU times count
+to 4096 bytes of the original argv region in `cmdline`. The loader saves
+its bounds. On each return from EL0 the dispatcher samples the bytes
+through that task's checked mappings. This observes in-place rewrites by
+`init` without following guest-supplied pointers or extending the read
+into the environment. A proc read sees the latest sample. CPU times count
 EL0 execution and syscall service, with untracked fault and child counters
 left at zero. Reads can observe changes between calls. Final-component
 `fd/N`, `cwd`, `exe` and `root` links resolve for the calling process.

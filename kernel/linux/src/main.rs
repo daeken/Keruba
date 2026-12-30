@@ -357,6 +357,7 @@ impl Kernel<'_> {
                 let start = memory::nanos();
                 let irq = self.memory.enter(self.tasks[i].ctx_mut());
                 self.tasks[i].usage.charge_user(start);
+                self.tasks[i].sample_command(&self.memory);
                 self.flush_serial();
                 if irq {
                     self.tick.acknowledge();

@@ -113,7 +113,7 @@ impl Arguments {
         filename: &[u8],
         buf: &mut [u8],
         seed: Option<[u8; 16]>,
-    ) -> Result<usize> {
+    ) -> Result<(usize, usize)> {
         let name = buf.len().checked_sub(filename.len() + 1).ok_or(E2BIG)?;
         buf[name..name + filename.len()].copy_from_slice(filename);
         let base = STACK_TOP - buf.len();
@@ -170,7 +170,7 @@ impl Arguments {
         }
         word(0);
         word(0);
-        Ok(base + sp)
+        Ok((base + sp, base + strings))
     }
 }
 
@@ -230,7 +230,7 @@ pub fn load_node(
     };
     let plan = elf::parse(data).map_err(|_| ENOEXEC)?;
     let mut tail = [0u8; STRINGS + 8192];
-    let sp = args.stack(&plan, path, &mut tail, seed)?;
+    let (sp, arg_start) = args.stack(&plan, path, &mut tail, seed)?;
     let mut space = mem.space()?;
     let populate = (|| {
         for seg in plan.segments() {
@@ -286,6 +286,7 @@ pub fn load_node(
         file,
         command: crate::procfs::Command::new(
             path,
+            arg_start,
             &args.data[..if args.argc < args.count {
                 args.offsets[args.argc]
             } else {

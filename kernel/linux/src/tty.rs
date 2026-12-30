@@ -8,6 +8,8 @@ const IGNCR: u32 = 0x80;
 const ICRNL: u32 = 0x100;
 const INLCR: u32 = 0x40;
 const ISTRIP: u32 = 0x20;
+const IXOFF: u32 = 0x1000;
+const FLOW_THRESHOLD: usize = 128;
 const OPOST: u32 = 1;
 const ONLCR: u32 = 4;
 const OCRNL: u32 = 8;
@@ -27,6 +29,8 @@ const VKILL: usize = 3;
 const VEOF: usize = 4;
 const VTIME: usize = 5;
 const VMIN: usize = 6;
+const VSTART: usize = 8;
+const VSTOP: usize = 9;
 const VSUSP: usize = 10;
 const VEOL: usize = 11;
 const VWERASE: usize = 14;
@@ -45,6 +49,7 @@ pub struct Tty {
     len: usize,
     line_len: usize,
     literal: bool,
+    resume_byte: Option<u8>,
 }
 impl Tty {
     /// Initial termios for the directly attached PL011 console, selected
@@ -78,6 +83,7 @@ impl Tty {
             len: 0,
             line_len: 0,
             literal: false,
+            resume_byte: None,
         }
     }
     fn word(&self, p: usize) -> u32 {
@@ -172,6 +178,34 @@ impl Tty {
     pub fn can_receive(&self) -> bool {
         !self.full()
             && (self.len != CAP - 1 || self.word(12) & ICANON == 0 || self.line_len == self.len)
+    }
+
+    /// PL011 input flow control. A single unfinished canonical line must
+    /// still be able to receive its delimiter, even if the buffer is full
+    /// of data. A PTY uses direct backpressure instead of serial bytes.
+    pub fn throttle_serial(&mut self) -> Option<u8> {
+        let stop = self.cc(VSTOP);
+        let start = self.cc(VSTART);
+        if self.word(0) & IXOFF != 0
+            && self.resume_byte.is_none()
+            && stop != 0
+            && start != 0
+            && CAP - self.len < FLOW_THRESHOLD
+            && self.len != self.line_len
+        {
+            self.resume_byte = Some(start);
+            return Some(stop);
+        }
+        None
+    }
+    /// Use the character paired with the original stop even if termios
+    /// changed. In canonical mode only completed records are drainable.
+    pub fn resume_serial(&mut self) -> Option<u8> {
+        if self.word(0) & IXOFF == 0 || self.len - self.line_len <= FLOW_THRESHOLD {
+            self.resume_byte.take()
+        } else {
+            None
+        }
     }
     /// At most one full line can be erased by one control character. A
     /// two-column control echo can generate two backspace-space-backspace
@@ -463,6 +497,49 @@ impl Default for Tty {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn serial_flow_waits_for_a_complete_record_and_resumes_once() {
+        let mut tty = Tty::serial();
+        let mut settings = tty.termios();
+        settings[..4].copy_from_slice(&IXOFF.to_le_bytes());
+        settings[17 + VSTOP] = 9;
+        settings[17 + VSTART] = 7;
+        tty.set_termios(settings, false);
+        for _ in 0..CAP - 1 {
+            tty.input(b'a', |_| {});
+            assert_eq!(tty.throttle_serial(), None);
+        }
+        tty.input(b'\n', |_| {});
+        assert_eq!(tty.throttle_serial(), Some(9));
+        assert_eq!(tty.throttle_serial(), None);
+        let mut out = [0; CAP - 129];
+        assert_eq!(tty.read(&mut out), Some(CAP - 129));
+        assert_eq!(tty.resume_serial(), None);
+        assert_eq!(tty.read(&mut out[..1]), Some(1));
+        assert_eq!(tty.resume_serial(), Some(7));
+        assert_eq!(tty.resume_serial(), None);
+    }
+
+    #[test]
+    fn serial_flow_honors_ixoff_and_flushes() {
+        let mut tty = Tty::serial();
+        for _ in 0..CAP - 128 {
+            tty.input(b'\n', |_| {});
+        }
+        let mut settings = tty.termios();
+        settings[..4].copy_from_slice(&IXOFF.to_le_bytes());
+        tty.set_termios(settings, false);
+        assert_eq!(tty.throttle_serial(), None);
+        tty.input(b'\n', |_| {});
+        assert_eq!(tty.throttle_serial(), Some(19));
+        tty.set_termios(Tty::serial().termios(), false);
+        assert_eq!(tty.resume_serial(), Some(17));
+        assert_eq!(tty.throttle_serial(), None);
+        tty.set_termios(settings, false);
+        assert_eq!(tty.throttle_serial(), Some(19));
+        tty.set_termios(settings, true);
+        assert_eq!(tty.resume_serial(), Some(17));
+    }
     #[test]
     fn canonical_edit_echo_and_partial_reads() {
         let mut t = Tty::new();

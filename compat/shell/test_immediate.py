@@ -108,11 +108,9 @@ def run(args, out):
             if b"RACE_READY" in tail:
                 duplicates.append(i)
         os.write(master, b"exit\n")
-        wait(b"shell-init: shell exited; powering off")
         wait(b"reboot: Power down\r\n" if args.linux_image else b"Keruba power down\n")
         metadata["launcher_status"] = process.wait(timeout=10)
-        # Collect bytes emitted after the shell-exit message, including the
-        # final guest powerdown line, before closing the master PTY.
+        # Collect remaining bytes after guest shutdown before closing the PTY.
         os.set_blocking(master, False)
         while True:
             try:

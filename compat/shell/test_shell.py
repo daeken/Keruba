@@ -17,6 +17,10 @@ ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "scripts/linux_shell.py"
 
 
+def poweroff(args):
+    return b"reboot: Power down\r\n" if "--linux-image" in args else b"Keruba power down\n"
+
+
 def normalize(attrs):
     attrs = list(attrs)
     # macOS may set this transient when canonical mode is restored.
@@ -70,8 +74,8 @@ def run_pty(args, end_with_eof=False, terminate=False):
             wait(b"keruba$ ")
             os.write(master, b"ps\n")
             wait(b"COMMAND\r\n")
-            wait(b"/init\r\n")
-            wait(b"sh -i\r\n")
+            wait(b" init\r\n")
+            wait(b" -/bin/sh\r\n")
             wait(b"ps\r\n")
             wait(b"keruba$ ")
             # Start a foreground job, suspend it, continue it in the
@@ -102,7 +106,7 @@ def run_pty(args, end_with_eof=False, terminate=False):
             wait(b"ALIVE\r\n1\r\n")
             wait(b"keruba$ ")
             os.write(master, b"\x04" if end_with_eof else b"exit\n")
-            wait(b"shell-init: shell exited; powering off")
+            wait(poweroff(args))
             if process.wait(timeout=10) != 0:
                 raise AssertionError("launcher failed after shell exit")
         if before != normalize(termios.tcgetattr(slave)):
@@ -170,15 +174,20 @@ def run_pipe(args):
         if result.returncode or b"\r\nPIPE_OK\r\n" not in result.stdout or b"\r\nfile\r\n" not in result.stdout:
             raise AssertionError(f"piped shell failed: {result.returncode} {result.stdout!r} {result.stderr!r}")
         entries = unpack_newc(saved.read_bytes())
-        if len(entries) + 1 != 81:
+        if len(entries) + 1 != 83:
             raise AssertionError(f"unexpected initial inode count: {len(entries) + 1}")
+        if entries.get("init") != (0o120777, 0, 0, b"bin/busybox"):
+            raise AssertionError("PID 1 is not BusyBox")
+        programs = [name for name, (mode, _, _, _) in entries.items() if mode & 0o170000 == 0o100000 and mode & 0o111]
+        if programs != ["bin/busybox"]:
+            raise AssertionError(f"unexpected executable set: {programs}")
         for name, minor in (("dev/zero", 5), ("dev/full", 7)):
             if entries.get(name) != (0o20666, 1, minor, b""):
                 raise AssertionError(f"wrong device node: {name}")
         for name in ("cmp", "truncate", "awk", "uniq", "diff", "gzip", "gunzip"):
             if entries.get("bin/" + name) != (0o120777, 0, 0, b"busybox"):
                 raise AssertionError(f"missing applet symlink: {name}")
-        if b"shell-init: shell exited; powering off" not in result.stdout:
+        if not result.stdout.endswith(poweroff(args)):
             raise AssertionError("EOF did not shut down the shell")
 
 
@@ -247,23 +256,25 @@ def run_tools(args):
                     raise AssertionError(f"{marker!r} missing for {line!r}: {output!r}")
                 if b"_FAIL\r\n" in output:
                     raise AssertionError(f"explicit failure for {line!r}: {output!r}")
-            # Force canonical mode with echo off. Measure one complete record
-            # through the real terminal, including the terminating newline.
-            for length in (1024, 4094, 4095, 4096, 5000, 1):
-                process.stdin.write(b"stty -echo icanon; echo SEND; head -n1 | wc -c; stty echo\n")
+            # Check both sides of the IXOFF threshold, record truncation
+            # including the newline, and a subsequent independent record.
+            for length, ixoff in [(n, True) for n in (1024, 3967, 3968, 4094, 4095, 4096, 5000, 1)] + [(5000, False)]:
+                mode = b"ixoff" if ixoff else b"-ixoff"
+                process.stdin.write(b"stty -echo icanon " + mode + b"; echo SEND; head -n1 | wc -c; stty echo ixoff\n")
                 process.stdin.flush()
                 prompt(needle=b"\r\nSEND\r\n")
                 process.stdin.write(b"x" * length + b"\n")
                 process.stdin.flush()
                 output = prompt()
-                expected = f"{min(length + 1, 4096)}\r\nkeruba$ ".encode()
+                flow = b"\x13\x11" if ixoff and length + 1 > 3968 else b""
+                expected = flow + f"{min(length + 1, 4096)}\r\nkeruba$ ".encode()
                 if output != expected:
                     raise AssertionError(f"canonical input of {length} bytes: {output!r}")
             process.stdin.close()
             process.stdin = None
             remaining, _ = process.communicate(timeout=15)
             data.extend(remaining)
-            if process.returncode or b"shell-init: shell exited; powering off" not in data:
+            if process.returncode or not data.endswith(poweroff(args)):
                 raise AssertionError(f"shell did not shut down cleanly: {process.returncode} {bytes(data)!r}")
         finally:
             selector.close()
@@ -286,9 +297,7 @@ def run_bulk(args):
                and result.stdout.count(b"\r\n" + marker + b"\r\n") != 1]
     if result.returncode or missing or b"_FAIL\r\n" in result.stdout:
         raise AssertionError(f"bulk shell input failed, missing {missing}: {result.returncode} {result.stdout!r} {result.stderr!r}")
-    if result.stdout.count(b"shell-init: shell exited; powering off") != 1:
-        raise AssertionError("bulk shell did not exit exactly once")
-    powerdown = b"reboot: Power down\r\n" if "--linux-image" in args else b"Keruba power down\n"
+    powerdown = poweroff(args)
     if result.stdout.count(powerdown) != 1 or not result.stdout.endswith(powerdown):
         raise AssertionError(f"bulk shell did not power off cleanly: {result.stdout[-500:]!r}")
 

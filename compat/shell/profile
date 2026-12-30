@@ -1,0 +1,2 @@
+export HOME=/root PATH=/bin TERM=dumb LC_ALL=C TZ=UTC0 HISTFILE=/dev/null
+export PS1='keruba$ ' PS2='keruba> '

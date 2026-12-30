@@ -3,6 +3,7 @@
 """Boot directly to the pinned BusyBox shell on the QEMU serial console."""
 from __future__ import annotations
 import argparse
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -32,52 +33,18 @@ class LauncherError(Exception):
     pass
 
 
-def tool(name):
-    path = shutil.which(name)
-    if not path and name == "rustc":
-        candidate = Path.home() / ".cargo/bin/rustc"
-        if candidate.is_file():
-            path = str(candidate)
-    if not path:
-        raise LauncherError(f"missing executable: {name}")
-    # Keep the rustup shim's basename in argv[0].
-    return os.path.abspath(path)
-
-
-def rust_lld():
-    rustc = tool("rustc")
-    root = subprocess.check_output([rustc, "--print", "sysroot"], text=True).strip()
-    info = subprocess.check_output([rustc, "-vV"], text=True)
-    host = next((s[6:] for s in info.splitlines() if s.startswith("host: ")), None)
-    if not host:
-        raise LauncherError("rustc did not report its host")
-    linker = Path(root) / "lib/rustlib" / host / "bin/rust-lld"
-    if not linker.is_file():
-        raise LauncherError(f"missing linker: {linker}")
-    return str(linker)
-
-
-def build_init(directory):
-    clang = tool("clang")
-    objs = []
-    for name in ("start.S", "init.c"):
-        obj = directory / (name + ".o")
-        command = [clang, *reference.COMPILE, "-c", str(SOURCE / name), "-o", str(obj)]
-        subprocess.run(command, check=True)
-        objs.append(obj)
-    image = directory / "init"
-    subprocess.run([rust_lld(), *reference.LINK, *(str(o) for o in objs), "-o", str(image)], check=True)
-    reference.elf_inventory(image)
-    return image.read_bytes()
-
-
-def archive(init, busybox):
+def archive(busybox):
+    """One unmodified executable supplies init, the login shell and all applets."""
+    if hashlib.sha256(busybox).hexdigest() != reference.BUSYBOX_SHA:
+        raise LauncherError("unexpected BusyBox SHA-256")
     e = reference.Entry
     entries = [
         e("bin", stat.S_IFDIR | 0o755), e("dev", stat.S_IFDIR | 0o755),
         e("etc", stat.S_IFDIR | 0o755), e("root", stat.S_IFDIR | 0o700),
         e("tmp", stat.S_IFDIR | 0o1777), e("proc", stat.S_IFDIR | 0o555),
-        e("init", stat.S_IFREG | 0o755, init),
+        e("init", stat.S_IFLNK | 0o777, b"bin/busybox"),
+        e("etc/inittab", stat.S_IFREG | 0o644, (SOURCE / "inittab").read_bytes()),
+        e("etc/profile", stat.S_IFREG | 0o644, (SOURCE / "profile").read_bytes()),
         e("bin/busybox", stat.S_IFREG | 0o755, busybox),
         e("etc/passwd", stat.S_IFREG | 0o644, b"root:x:0:0:root:/root:/bin/sh\n"),
         e("etc/group", stat.S_IFREG | 0o644, b"root:x:0:\n"),
@@ -207,13 +174,21 @@ def bridge(command):
 
 
 def run(args):
-    qemu = tool(args.qemu)
+    data = archive(args.busybox.expanduser().read_bytes())
+    if args.archive_out:
+        destination = args.archive_out.expanduser()
+        with destination.open("xb") as f:
+            f.write(data)
+        print(f"Archive saved to {destination}", file=sys.stderr)
+    if args.pack_only:
+        return 0
+    qemu = shutil.which(args.qemu)
+    if not qemu:
+        raise LauncherError(f"missing executable: {args.qemu}")
     version = subprocess.check_output([qemu, "--version"], text=True).splitlines()[0]
     expected = "QEMU emulator version " + reference.QEMU_VERSION
     if version != expected and not version.startswith(expected + " "):
         raise LauncherError(f"QEMU {reference.QEMU_VERSION} required; got {version}")
-    busybox = args.busybox.expanduser().resolve(strict=True)
-    reference.require_digest(busybox, reference.BUSYBOX_SHA)
     if args.kernel:
         kernel = args.kernel.expanduser().resolve(strict=True)
     elif args.linux_image:
@@ -224,15 +199,8 @@ def run(args):
         kernel = Path(os.fsdecode(build.stdout.splitlines()[-1])).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="keruba-shell-") as name:
         work = Path(name)
-        init = build_init(work)
-        data = archive(init, busybox.read_bytes())
         image = work / "initramfs.cpio"
         image.write_bytes(data)
-        if args.archive_out:
-            destination = args.archive_out.expanduser()
-            with destination.open("xb") as f:
-                f.write(data)
-            print(f"Archive saved to {destination}", file=sys.stderr)
         command = reference.qemu_command(qemu, kernel, image)
         print("Serial shell: type 'exit' or Ctrl-D to shut down; Ctrl-C interrupts the guest command.", file=sys.stderr, flush=True)
         if not os.isatty(sys.stdin.fileno()):
@@ -246,10 +214,13 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--kernel", type=Path, help="use an existing Keruba raw Image")
     group.add_argument("--linux-image", type=Path, help="boot an existing Linux Image with the same archive")
+    group.add_argument("--pack-only", action="store_true", help="write --archive-out without building or booting a kernel")
     parser.add_argument("--busybox", type=Path, default=DEFAULT_BUSYBOX, help="pinned BusyBox binary")
     parser.add_argument("--archive-out", type=Path, help="save the generated initramfs to a new file")
     parser.add_argument("--qemu", default="qemu-system-aarch64")
     args = parser.parse_args()
+    if args.pack_only and not args.archive_out:
+        parser.error("--pack-only requires --archive-out FILE")
     try:
         return run(args)
     except (LauncherError, reference.RunError, OSError, subprocess.SubprocessError) as error:

@@ -46,11 +46,16 @@ impl Kernel<'_> {
         self.tx.len = 0;
     }
     pub(crate) fn poll_input(&mut self) {
+        if let Some(b) = self.tty.resume_serial() {
+            self.uart.transmit(b);
+        }
+        let mut received = false;
         while self.tty.can_receive() {
             let Some(byte) = self.uart.receive() else {
                 break;
             };
             let sig = self.tty.input(byte, |b| self.uart.transmit(b));
+            received = true;
             if let Some(sig) = sig
                 && self.tty.fg > 0
             {
@@ -65,6 +70,9 @@ impl Kernel<'_> {
                     }
                 }
             }
+        }
+        if received && let Some(b) = self.tty.throttle_serial() {
+            self.uart.transmit(b);
         }
     }
     fn device(&self, target: Target) -> Result<Option<(u32, u32)>> {

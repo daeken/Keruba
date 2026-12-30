@@ -1,83 +1,101 @@
 # Direct serial shell
 
-`scripts/linux_shell.py` builds a small freestanding PID 1, packs it with the
-pinned unmodified BusyBox, and boots directly to `ash -i` on `/dev/ttyAMA0`.
-The shell runs in its own session with a controlling terminal. PID 1 waits for
-it and powers the guest off when it exits. There is no acceptance collector.
+The [serial launcher](../../scripts/linux_shell.py) makes a deterministic
+external `newc` archive with one executable, the pinned upstream BusyBox.
+The kernel follows `/init -> bin/busybox`. BusyBox runs its own init
+applet as PID 1 and reads [inittab](inittab). It mounts a process view
+at `/proc`, waits for a login ash session on `/dev/ttyAMA0`, then runs
+`poweroff -f`. The shell reads [profile](profile) and owns its controlling
+terminal. The [comparison collector](../m4/README.md) uses its own archive.
 
 ```sh
 python3 -B scripts/linux_shell.py
 python3 -B scripts/linux_shell.py --kernel /absolute/path/to/Image
 python3 -B scripts/linux_shell.py --linux-image /absolute/path/to/linux/Image
+python3 -B scripts/linux_shell.py --pack-only --archive-out /tmp/keruba-shell.cpio
 ```
 
-The default builds the current Keruba image. `--kernel` selects an existing
-non-trace Keruba image; `--linux-image` boots Linux with the same kind of
-archive. `--busybox` can select another copy of the pinned binary (its SHA-256
-must match the reference). `--archive-out` saves the generated archive to a
-new file. QEMU 11.1.4, clang, the Rust toolchain's `rust-lld`, and the local
-BusyBox artifact are required; none is downloaded.
+The default builds the current Keruba image. Use an existing non-trace
+image with either kernel option. `--busybox` selects a different copy of
+the [pinned binary](../m4/README.md). The SHA-256 must match. Use
+`--archive-out` with a new filename to keep the CPIO, with or without
+launching a guest. Packaging needs Python 3.10+ and the BusyBox binary.
+Booting needs QEMU 11.1.4. A kernel build needs the pinned Rust toolchain.
 
-Type `exit` or Ctrl-D to leave; Ctrl-C is sent to the guest. When stdin is a
-pipe or regular file, input is held until the first prompt and EOF sends an
-`exit` command. The launcher puts a terminal into raw mode and restores its
-settings on normal exit and handled termination signals. `SIGKILL` and host
-failure cannot be caught. For a piped command that intentionally keeps running,
-EOF does not forcibly interrupt that command.
+Type `exit` or Ctrl-D to leave. Ctrl-C goes to the guest. When stdin is a
+pipe or regular file, input waits for the first prompt and EOF sends an
+`exit` command. A foreground program must return before the shell can act
+on that command. The launcher restores the host terminal on normal exit
+and handled termination signals. A host crash or SIGKILL prevents cleanup.
 
-The archive has 81 inodes including root, leaving 47 of the VFS's 128 inode
-slots free. The SSH interactive archive with the same applets and its PTY
-marker uses 95 inodes including root, leaving 33 slots free; the frozen SSH
-reference and paired archives do not gain these nodes. The serial archive
-includes `/dev/zero` (1:5), `/dev/full` (1:7), and 64 BusyBox applet links, including `cmp`, `truncate`, `awk`, `uniq`, `diff`, `gzip`, and
-`gunzip`. PID 1 mounts a read-only process view at `/proc` before entering the
-shell; the additional per-task records use a separate fixed quota. `tty`, `ps`
-and `readlink /proc/self/fd/0` are checked on Linux and Keruba.
-The selected applets are enabled in the pinned BusyBox configuration, but an
-applet's presence does not guarantee its required kernel operations are
-implemented. The filesystem is in RAM and changes disappear on shutdown.
+The serial archive uses 83 of the VFS's 128 inodes including root. It
+includes 64 applet links and character devices such as `/dev/zero` and
+`/dev/full`. The separate SSH interactive archive uses 95 inodes. Proc
+records use another fixed quota. The filesystem lives in RAM and changes
+disappear on shutdown. Some applets require Linux interfaces outside
+[the supported profile](../../docs/linux-initramfs.md).
 
-A noninteractive regression exercises the prompt, interrupt, later command,
-Ctrl-D, exit, short piped EOF and host terminal restoration. It also drives
-commands one prompt at a time to check `cp`, a `tar` round trip, `cmp`, `/dev/zero`,
-`/dev/full`, and the new applet pipelines on each kernel. A separate test sends
-the same 1,287 bytes in one burst, checks all nine outcome lines and requires a
-clean shutdown. That burst exposed lost input on the earlier frozen image; it
-passes on the revised image. The check does not establish that arbitrary bulk
-input is lossless:
+## Two ways to boot an initrd
+
+The following tests each use one archive and four boots. Only the kernel
+changes. Use fresh output directories outside the repository.
 
 ```sh
-python3 -B compat/shell/test_shell.py --kernel /absolute/path/to/Image
-python3 -B compat/shell/test_shell.py --linux-image /absolute/path/to/linux/Image
+linux="$HOME/keruba-oracle/6.12.121/out/Image"
+image=target/linux/image/Image
+python3 -B compat/shell/test_cpio.py --busybox-init --linux-image "$linux" \
+  --kernel "$image" --out /tmp/keruba-init
+python3 -B compat/shell/test_cpio.py --linux-image "$linux" \
+  --kernel "$image" --out /tmp/keruba-script
 ```
 
-The paired [metadata regression](test_metadata.py) compares directory, file,
-hard-link, symlink, sparse-file, truncate and `du` observations on Linux and
-Keruba with the same generated archive. It retains the commands, exact output,
-image and archive hashes, and logs in a new directory outside the repository:
+The first uses the direct login archive. It checks the exact prompt, echoed
+input, PID 1 name and rewritten command line including both NULs, terminal
+name, login shell identity and shutdown. The second uses the host's
+`cpio -o -H newc` and [a shebang script](simple-init.sh) as PID 1. It
+checks the redirected count from `seq 1 10000 | wc -l`, file readback and
+poweroff. Host inode and timestamp metadata may change the latter archive
+between experiments. Each run retains the exact CPIO, hashes, QEMU arguments
+and serial streams.
+
+## Terminal and filesystem checks
 
 ```sh
-python3 -B compat/shell/test_metadata.py \
-  --linux-image /absolute/path/to/linux/Image --kernel /absolute/path/to/Image \
-  --out /tmp/keruba-shell-metadata
+python3 -B compat/shell/test_shell.py --kernel "$image"
+python3 -B compat/shell/test_shell.py --linux-image "$linux"
+python3 -B compat/shell/test_metadata.py --linux-image "$linux" \
+  --kernel "$image" --out /tmp/keruba-shell-metadata
 ```
 
-The optional immediate-interrupt stress check sends Ctrl-C as soon as it sees
-the complete `RACE_READY` line, without a built-in delay. It checks the exact
-bytes through the next prompt and fails on duplicate output or another
-unexpected tail. Each run saves the raw terminal transcript, generated archive,
-per-iteration marker/send times, and hashes in a new directory outside the repo.
-An image must be selected explicitly; the test makes a hash-checked snapshot so
-all iterations use the same kernel bytes.
+The launcher tests exercise job control, terminal restoration, Ctrl-C,
+Ctrl-D, piped EOF, `ps`, device files, archive round trips and applet
+pipelines. They check `dd conv=fsync`, `sync -f` and a copy and pipe of
+all 1,312,536 BusyBox bytes. A 1,287-byte burst exercises a previous
+input loss. Canonical lines cross the software flow-control boundary
+and the 4096-byte record limit. The exact stop and start bytes are
+checked with `IXOFF` enabled and their absence is checked with it disabled.
+The metadata comparison records exact directory sizes, links, holes,
+truncation, block counts and `du` on both kernels.
+
+## Immediate-interrupt stress
 
 ```sh
-python3 -B compat/shell/test_immediate.py --kernel /absolute/path/to/Image \
+python3 -B compat/shell/test_immediate.py --kernel "$image" \
   --iterations 500 --out /tmp/keruba-ctrlc-evidence
-python3 -B compat/shell/test_immediate.py --linux-image /absolute/path/to/linux/Image \
-  --iterations 500
+python3 -B compat/shell/test_immediate.py --linux-image "$linux" \
+  --iterations 500 --out /tmp/linux-ctrlc-evidence
 ```
 
-`--pause-ms` is available for an explicitly delayed comparison; its default is
-zero. Different runs should compare their recorded archive hashes before being
-interpreted as using identical inputs. A passing finite stress run is evidence
-for those runs, not proof that an intermittent race is absent.
+The stress test sends Ctrl-C as soon as it sees a complete `RACE_READY`
+line. It checks every byte through the next prompt. The default writer is
+the ash builtin `printf`. Use `--writer echo` for a separate comparison.
+The default pause is zero. `--pause-ms` is explicit in the result, as are
+the image and archive hashes, raw serial bytes and per-iteration timings.
+
+An earlier Keruba build duplicated output when interrupted during a write.
+The driver now commits each write to a transmit queue before servicing it.
+The Linux control also produced duplicate markers in some earlier runs
+with the development init. Two separate 500-trial runs saw two duplicates
+each. Matching a finite run cannot rule out this timing effect. The
+frozen interactive comparison uses a recorded 100 ms pause after its
+ready marker. The stress test remains strict and reports any deviation.

@@ -1,0 +1,3 @@
+::sysinit:/bin/busybox mount -t proc proc /proc
+ttyAMA0::wait:-/bin/sh
+::once:/bin/busybox poweroff -f

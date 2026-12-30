@@ -68,14 +68,15 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def check(raw):
+def check(raw, guest):
+    poweroff = b"reboot: Power down\r\n" if guest == "linux" else b"Keruba power down\n"
     marker = b"\r\nMETA_BEGIN\r\n"
     if raw.count(marker) != 1 or raw.count(b"\r\nMETA_END\r\n") != 1:
         raise ValueError("missing or duplicated transcript boundary")
     start = raw.index(marker) + 2
     if raw[start:start + len(EXPECTED)] != EXPECTED:
         raise ValueError(f"metadata transcript differs: {raw[start:start + len(EXPECTED)]!r}")
-    if raw.count(b"\r\nMETA_EXIT=0\r\n") != 1 or b"shell-init: shell exited; powering off" not in raw:
+    if raw.count(b"\r\nMETA_EXIT=0\r\n") != 1 or not raw.endswith(poweroff):
         raise ValueError("missing successful child status or shell shutdown")
 
 
@@ -107,7 +108,7 @@ def main():
             item.update(launcher_status=result.returncode, serial_sha256=sha(log), archive_sha256=sha(archive))
             if result.returncode or sha(kernel) != item["kernel_sha256"]:
                 raise ValueError(f"{name} launch failed or image changed")
-            check(log.read_bytes())
+            check(log.read_bytes(), name)
             if item["archive_sha256"] != record["boots"][0]["archive_sha256"]:
                 raise ValueError("shell archives differ")
         record["result"] = "pass"

@@ -9,9 +9,11 @@ run on Keruba. Linux kernel modules and internal kernel APIs are not targets.
 
 ## Run BusyBox on Keruba
 
-The AArch64 userspace image boots an **external initramfs** in QEMU, loads
-a real `/init` at EL0 and runs unmodified, statically linked BusyBox 1.37.0
-with musl. For an interactive serial shell on the development Mac, run
+The AArch64 image boots an **external initramfs** in QEMU. Unmodified
+BusyBox 1.37.0 with static musl is the only executable in the serial
+archive. Its `init` applet runs as PID 1 at EL0, reads
+[`/etc/inittab`](compat/shell/inittab), mounts `/proc` and starts an
+interactive ash login shell on `/dev/ttyAMA0`. On the development Mac, run
 
 ```sh
 python3 -B scripts/linux_shell.py
@@ -19,8 +21,14 @@ python3 -B scripts/linux_shell.py
 
 Try `ps`, `tty`, `echo hello >/tmp/message` or `seq 1 50000 | wc -l`. Ctrl-C
 interrupts the foreground command. Type `exit` or Ctrl-D to shut down. Files
-live in guest RAM. The launcher builds the kernel and PID 1, checks the
-external BusyBox digest and passes a fresh CPIO archive to QEMU.
+live in guest RAM. The launcher builds the kernel, checks the BusyBox
+digest and passes the archive to QEMU with `-initrd`.
+
+To make just the bootable `newc` archive, choose a new filename and run
+
+```sh
+python3 -B scripts/linux_shell.py --pack-only --archive-out /tmp/keruba-initramfs.cpio
+```
 
 For a **local SSH shell**, use the optional network image and Dropbear
 2026.95. The launcher creates temporary keys, pins the guest host key and
@@ -30,8 +38,9 @@ connects through a restricted QEMU network forwarded to IPv4 loopback.
 python3 -B scripts/linux_ssh.py
 ```
 
-A new checkout needs Rust 1.100.1, Clang, Python 3.10+, QEMU 11.1.4 and the
-[pinned BusyBox artifact](compat/m4/README.md). SSH also needs OpenSSH,
+A new checkout needs Rust 1.100.1, Python 3.10+, QEMU 11.1.4 and the
+[pinned BusyBox artifact](compat/m4/README.md). Packaging alone needs
+only Python and the BusyBox binary. SSH also needs OpenSSH,
 local Docker for offline key generation,
 [Dropbear and dropbearkey](compat/dropbear/README.md) and the separate
 network dependency cache. Populate that cache once with
@@ -48,11 +57,12 @@ python3 -B scripts/linux_check.py --paired
 python3 -B scripts/linux_check.py --network
 ```
 
-The first command runs host checks and standalone QEMU probes. The second
-adds the pinned Linux 6.12.121 reference and two boots per kernel with one
-shared archive. It uses the pinned collector build (LLVM 21.1.6 on this
-Mac) and also checks a separate shell-script initrd packed by system
-`cpio`. The third includes both sets and a four-boot SSH comparison.
+The first command runs host checks and standalone QEMU probes built with
+Clang. The second adds the pinned Linux 6.12.121 reference and boots each
+shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
+(LLVM 21.1.6 on this Mac), the direct BusyBox login, and a separate
+shell-script initrd packed by system `cpio`. The third includes both sets
+and a four-boot SSH comparison.
 
 The [recorded run](compat/results/arm64-2026-12-30.json) has **20 matching
 batch cases and an exact interactive transcript**. A separate `getcpu`
