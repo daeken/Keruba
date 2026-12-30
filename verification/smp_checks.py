@@ -17,9 +17,10 @@ CONTRACT_FAILURE = re.compile(
 def check_mutations(command, env, scratch, inputs, mutations):
     for path in inputs:
         (scratch / path.parent).mkdir(parents=True)
-    for path, name, original, change in mutations:
+    for path, name, original, _ in mutations:
         if inputs[path].count(original) != 1:
             raise ValueError(f"mutation must match exactly once: {name}")
+    for path, name, original, change in mutations:
         for file, body in inputs.items():
             (scratch / file).write_text(body.replace(original, change) if file == path else body)
         result = subprocess.run(command, cwd=scratch, env=env, text=True, timeout=60,

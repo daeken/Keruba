@@ -273,5 +273,81 @@ mod checked {
         }
     }
 
+    spec fn returned<C>(s: &Outstanding<C>, replies: &[Option<Ticket>; CPUS], i: int) -> bool {
+        match s.active@[i] {
+            Some(run) => replies@[i] == Some(run.ticket),
+            None => false,
+        }
+    }
+
+    // A pass can consume just the matching receipts in its visited prefix.
+    // No assumption that a worker replied or that a reply was well formed.
+    spec fn collected<C>(before: &Outstanding<C>, after: &Outstanding<C>,
+                         replies: &[Option<Ticket>; CPUS], contexts: &[Option<C>; CPUS],
+                         end: int) -> bool {
+        &&& before.epoch == after.epoch
+        &&& forall |i: int| #![trigger before.active@[i]] #![trigger after.active@[i]]
+            #![trigger contexts@[i]]
+            0 <= i < CPUS ==> {
+            let taken = 0 < i < end && returned(before, replies, i);
+            &&& after.active@[i] == if taken { None } else { before.active@[i] }
+            &&& contexts@[i] == if taken {
+                Some(before.active@[i].unwrap().context)
+            } else { None }
+        }
+    }
+
+    // Exercise the linked busy, acceptance and final task queries as a
+    // finite client. A missing receipt models a still outstanding worker.
+    // This says nothing about how long the dispatcher waits for a reply.
+    fn drain_pass<C>(s: &mut Outstanding<C>, count: usize, replies: [Option<Ticket>; CPUS])
+        -> (out: ([Option<C>; CPUS], bool))
+        requires valid(old(s)), 1 <= count <= CPUS,
+        ensures
+            valid(final(s)),
+            collected(old(s), final(s), &replies, &out.0, count as int),
+            out.1 == (forall |i: int| 0 <= i < CPUS ==> match #[trigger] old(s).active@[i] {
+                Some(run) => 0 < i < count && replies@[i] == Some(run.ticket),
+                None => true,
+            }),
+            out.1 == (forall |slot: usize| #[trigger] unreserved(final(s), slot)),
+    {
+        let mut contexts: [Option<C>; CPUS] = [None, None, None, None];
+        let mut cpu = 1usize;
+        while cpu < count
+            invariant
+                1 <= cpu <= count <= CPUS, valid(s),
+                collected(old(s), s, &replies, &contexts, cpu as int),
+            decreases count - cpu,
+        {
+            if s.sent(cpu).is_some() {
+                if let Some(t) = replies[cpu] {
+                    contexts[cpu] = s.accept(cpu, t);
+                }
+            }
+            cpu += 1;
+        }
+        // Like Memory::no_flights, check all slots, including offline ones.
+        let mut i = 0usize;
+        while i < CPUS
+            invariant
+                i <= CPUS, valid(s),
+                collected(old(s), s, &replies, &contexts, count as int),
+                forall |j: int| 0 <= j < i ==> #[trigger] s.active@[j] == None::<Run<C>>,
+            decreases CPUS - i,
+        {
+            if s.task(i).is_some() {
+                proof {
+                    assert(old(s).active@[i as int].is_some());
+                    let slot = s.active@[i as int].unwrap().ticket.slot;
+                    assert(!unreserved(s, slot));
+                }
+                return (contexts, false);
+            }
+            i += 1;
+        }
+        (contexts, true)
+    }
+
     }
 }

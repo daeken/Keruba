@@ -142,7 +142,8 @@ authority, per-frame retirement, [user page descriptors](verification/retirement
 frame index accounting and the VirtIO ring cursor. The
 [SMP handoff proof](verification/handoff/README.md) checks the free CPU
 mask and rejection of duplicate assignments and stale returns. A matching
-receipt recovers the exact saved context. The
+receipt recovers the exact saved context. The [shutdown model](verification/handoff/README.md#shutdown)
+checks which receipts are needed to clear the table. The
 [mailbox proof](verification/exchange/README.md) checks exclusive ownership
 and the value carried by each transfer given the atomic and cell contracts. The
 [scheduler proof](verification/selection/README.md) checks CPU placement

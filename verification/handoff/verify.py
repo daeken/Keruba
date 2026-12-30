@@ -38,7 +38,14 @@ MUTATIONS = (
     (SOURCE, "read a different CPU's timestamp",
      "match &self.active[cpu] {\n                        Some(run) => Some(run.sent),",
      "match &self.active[0] {\n                        Some(run) => Some(run.sent),"),
+    (SOURCE, "hide a reserved CPU from the shutdown check",
+     "match &self.active[cpu] {\n                        Some(run) => Some(run.ticket.task),",
+     "match &self.active[cpu] {\n                        Some(run) => if cpu == 3 { None } else { Some(run.ticket.task) },"),
     (PROOF, "exchange the two recovered contexts", "Some((a, b))", "Some((b, a))"),
+    (PROOF, "collect the previous CPU's reply", "Some(t) = replies[cpu]", "Some(t) = replies[cpu - 1]"),
+    (PROOF, "misplace a returned context", "contexts[cpu] = s.accept", "contexts[0] = s.accept"),
+    (PROOF, "only check online workers for outstanding work", "while i < CPUS", "while i < count"),
+    (PROOF, "declare a partial drain complete", "return (contexts, false);", "return (contexts, true);"),
 )
 
 

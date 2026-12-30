@@ -167,10 +167,13 @@ exactly the online workers with no outstanding reservation, even if a
 worker has already published a response. The proof also establishes
 that an unrelated transition cannot release a reserved space,
 a matching return recovers exactly the dispatched context and an old
-receipt cannot become current again. The
+receipt cannot become current again. A [shutdown model](../verification/handoff/README.md#shutdown)
+checks that a pass without new dispatches clears the table exactly when
+all occupied workers are online and supply matching replies. The
 [mailbox proof](../verification/exchange/README.md) checks exclusive
 ownership, initialization and the value carried on each transfer. It
 assumes the raw atomic and cell operations implement their adapters.
-It leaves the work done between the two transfers unproved. Connecting the software decisions to the
-assembly and memory ordering remains open. See `PO-M4-SMP` in the
+It leaves the work done between the two transfers unproved. Connecting
+the software decisions to the assembly and memory ordering remains open.
+See `PO-M4-SMP` in the
 [inventory](../verification/inventory.json).

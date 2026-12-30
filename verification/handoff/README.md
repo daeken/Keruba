@@ -17,7 +17,7 @@ The proof and the image expand the same executable bodies. All three array
 scans share their initialization, loop condition, body, increment and
 result. The proof expansion adds contracts and loop invariants. The runner
 uses `--no-cheating`, checks the Verus and Rust versions, challenges the
-contracts with 25 changes in private copies and runs the host memory tests.
+contracts with 30 changes in private copies and runs the host memory tests.
 
 ## What the contracts establish
 
@@ -57,6 +57,25 @@ contracts with 25 changes in private copies and runs the host memory tests.
   the same request and rejects the first receipt during the second run.
   It recovers both original contexts in order. A native test also collects
   two processors out of order using noncopyable values.
+
+## Shutdown
+
+The [drain pass](proof.rs) is a finite client of the linked `sent`,
+`accept` and `task` methods. It starts from any valid table and takes an
+optional receipt per CPU. It allows missing, duplicated, misplaced and
+stale receipts. It issues no work. For each worker with a matching receipt,
+the output at that CPU is the original context. Every other reservation
+survives unchanged, including any outside the reported online set.
+
+The final scan of **all four** task entries reports empty exactly when
+every initially occupied worker was online and supplied its matching
+receipt. This is equivalent to every address-space slot being unreserved.
+The check would fail if it inspected only the reported online set.
+
+The [dispatcher](../../kernel/linux/src/scheduler.rs) waits for each
+outstanding worker and treats a mismatched receipt as a terminal error.
+The proof models one collection pass. It leaves the wait, the connection
+to the worker mailboxes and the hardware park operation open.
 
 ## Limits
 
