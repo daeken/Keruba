@@ -70,6 +70,10 @@ readlink /proc/self/fd/5
 cat /proc/self/fd/4; echo
 cat /proc/self/fd/5; echo
 exec 3<&- 4<&- 5<&-
+ln /bin/busybox old-dir/readlink
+old-dir/readlink /proc/self/exe
+ln -s old-dir/readlink readlink
+./readlink /proc/self/exe
 printf 'META_%s\\n' END
 )
 printf 'META_%s=%s\\n' EXIT "$?"
@@ -106,6 +110,8 @@ new
 /tmp/work/old-dir/renamed-alias-over-fifteen (deleted)
 x
 new
+/tmp/work/old-dir/readlink
+/tmp/work/old-dir/readlink
 META_END
 """.replace(b"\n", b"\r\n")
 FINISH = (b"keruba$ printf 'META_%s=%s\\n' EXIT \"$?\"\r\n"

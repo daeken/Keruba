@@ -72,7 +72,9 @@ impl Kernel<'_> {
             };
             self.memory.bind(space, parent.ctx().regs)
         };
-        self.fs.retain(parent.exe).expect("live executable");
+        self.fs
+            .retain_executable(parent.exe.as_ref().expect("live executable"))
+            .unwrap();
         self.next_pid = next;
         ctx.regs.x[0] = 0;
         if sp != 0 {
@@ -148,8 +150,8 @@ impl Kernel<'_> {
         let mut path = [0u8; 4096];
         let mut len = self.cstr(name, &mut path)?;
         let cwd = self.task().cwd;
-        let mut fd_name = None;
-        let file = if len == 0 {
+        let empty_path = len == 0;
+        let (file, entry) = if empty_path {
             if flags & EMPTY_PATH == 0 {
                 return Err(2);
             }
@@ -159,12 +161,19 @@ impl Kernel<'_> {
             let Target::File(node) = self.fd_target(dirfd)? else {
                 return Err(13);
             };
-            fd_name = self.files.opened_link(&self.task().fds, dirfd)?;
-            node
+            (node, self.files.opened_link(&self.task().fds, dirfd)?)
         } else {
             let path = &path[..len];
-            self.fs
-                .lookup(self.at(dirfd, path)?, path, flags & NOFOLLOW == 0)?
+            let base = self.at(dirfd, path)?;
+            if let Some(link) = self.proc_link(base, path)? {
+                if flags & NOFOLLOW != 0 {
+                    return Err(40);
+                }
+                let entry = link.entry.ok_or(13)?;
+                (entry.node(), Some(entry))
+            } else {
+                self.fs.lookup_named(base, path, flags & NOFOLLOW == 0)?
+            }
         };
         if self.fs.stat(file)?.mode & vfs::S_IFMT == vfs::S_IFLNK {
             return Err(40);
@@ -210,17 +219,23 @@ impl Kernel<'_> {
             &mut self.memory,
             &self.fs,
             exec::Program {
-                file,
+                file: entry.ok_or(13)?,
                 path: &path[..len],
-                fd_name,
+                empty_path,
             },
             cwd,
             &args,
             self.net.seed()?,
         )?;
-        self.fs.retain(image.file).expect("loaded executable");
-        self.fs.release(self.task().exe).unwrap();
-        self.task_mut().exe = image.file;
+        self.fs
+            .retain_executable(&image.file)
+            .expect("loaded executable");
+        let old = self
+            .task_mut()
+            .exe
+            .replace(image.file)
+            .expect("live executable");
+        self.fs.release_executable(&old).unwrap();
         self.task_mut().command = image.command;
         if self.release_vfork() {
             self.tasks[self.current].context = Some(self.memory.bind(image.space, image.regs));
@@ -245,7 +260,9 @@ impl Kernel<'_> {
             .close_all(&mut task.fds, &mut self.fs, |id| self.net.close(id))
             .unwrap();
         self.fs.release(task.cwd).unwrap();
-        self.fs.release(task.exe).unwrap();
+        self.fs
+            .release_executable(&task.exe.take().expect("live executable"))
+            .unwrap();
         if let Some(ctx) = task.context.take() {
             self.memory.destroy(ctx.space)
         }
@@ -262,6 +279,7 @@ impl Kernel<'_> {
                 self.tasks[i].state = State::Free;
             }
         }
+        self.fs.assert_drained();
         self.memory.assert_drained();
         if self.audit {
             let (retired, frame, old, fresh) = self.memory.check_reuse();

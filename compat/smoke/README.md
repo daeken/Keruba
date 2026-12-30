@@ -53,6 +53,13 @@ and `/dev/fd/3` for `AT_EXECFN`.
 The script case checks refusal when the interpreter would lose its
 descriptor on exec. With the descriptor available, the task takes the
 resolved interpreter's name and sees the script's descriptor path.
+The parent mounts proc. The interpreter checks that `/proc/self/exe`
+tracks a rename while its task name remains fixed. Both fd-exec cases
+read the full `/renamed (deleted)` link and the executable's ELF header.
+The close-on-exec case runs it again through `/proc/self/exe`. The other
+uses `/proc/self/fd/3`. Both first require `AT_SYMLINK_NOFOLLOW` to fail
+with `ELOOP`. A distinct argv makes an unexpected successful exec fail
+the child check.
 
 `task-name` checks the initial name, 15-byte truncation, 16-byte padded
 reads, failed copies, inheritance and the parent's unchanged name after

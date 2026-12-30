@@ -410,6 +410,9 @@ impl Kernel<'_> {
         self.fs.set_now(self.now());
         if let Some(name) = self.fs.rename(old_base, source, new_base, dest)? {
             self.files.renamed(&mut self.fs, name);
+            for entry in self.tasks.iter_mut().filter_map(|task| task.exe.as_mut()) {
+                self.fs.follow_rename(entry, &name);
+            }
         }
         Ok(0)
     }

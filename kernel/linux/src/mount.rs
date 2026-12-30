@@ -110,15 +110,18 @@ impl Kernel<'_> {
         };
         let info = self.fs.info(parent)?;
         if info == Some(Info::Process(self.current)) {
-            let node = match name {
-                b"exe" => self.task().exe,
-                b"cwd" => self.task().cwd,
-                b"root" => ROOT,
+            let (node, entry) = match name {
+                b"exe" => {
+                    let entry = self.task().exe.ok_or(2)?;
+                    (entry.node(), Some(entry))
+                }
+                b"cwd" => (self.task().cwd, None),
+                b"root" => (ROOT, None),
                 _ => return Ok(None),
             };
             return Ok(Some(ProcLink {
                 target: Target::File(node),
-                entry: None,
+                entry,
             }));
         }
         if info != Some(Info::Descriptors(self.current)) {

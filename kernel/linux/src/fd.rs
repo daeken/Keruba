@@ -209,14 +209,8 @@ impl Files {
     /// leaves the cached basename intact, even if its old slot is reused.
     pub fn renamed(&mut self, fs: &mut Vfs<'_>, new: DirectoryEntry) {
         for ofd in self.ofds.iter_mut().flatten() {
-            if let Some(old) = &mut ofd.opened_link
-                && old.same_entry(&new)
-            {
-                if old.parent != new.parent {
-                    fs.retain(new.parent).expect("live rename destination");
-                    fs.release(old.parent).expect("retained rename source");
-                }
-                *old = new;
+            if let Some(old) = &mut ofd.opened_link {
+                fs.follow_rename(old, &new);
             }
         }
     }
@@ -651,6 +645,7 @@ mod tests {
             assert_eq!(fs.stat(old), Err(2));
         }
         assert_eq!(fs.lookup(ROOT, b"renamed", true), Ok(replacement));
+        fs.assert_drained();
     }
 
     #[test]

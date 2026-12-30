@@ -188,8 +188,12 @@ full basename, parent and entry's distinct serial number. Renaming
 that link updates every matching open description. Unlinking it preserves
 the last name. Opening a different hard link or reusing the vacated slot
 cannot redirect the update. An ordinary pathname exec uses its basename.
-The task name keeps at most 15 bytes. The executable proc link still
-selects the first live name by inode.
+The task name keeps at most 15 bytes. The task separately holds the
+resolved executable's full directory entry. Fork retains that entry.
+Exec replaces it only after loading the new image. A later rename
+changes the path reported by `/proc/self/exe` and leaves the task name
+alone. A running binary can be reopened and executed again through that
+link after all its names disappear.
 
 The initial 16-byte-aligned stack has argc, argv, environment, auxiliary
 vector and the executable name. Argument and environment storage together
@@ -238,6 +242,8 @@ table stores up to one such basename per RAM inode. These names are
 invisible to lookup, readdir and directory size accounting. Reopening
 through proc uses the retained inode, applies the requested flags and
 starts with a fresh file offset, even when all its names have gone.
+On normal shutdown the kernel checks that the last task and descriptor
+have released every inode reference and every retained directory name.
 
 File accounting tracks 4 KiB pages written, including writes of zeros.
 Growing a file by truncation creates holes. Reads return zeros there and

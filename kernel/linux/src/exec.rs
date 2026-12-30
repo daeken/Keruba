@@ -178,7 +178,7 @@ pub struct Image {
     pub regs: Registers,
     pub space: Space,
     pub brk: usize,
-    pub file: Node,
+    pub file: DirectoryEntry,
     pub command: crate::procfs::Command,
 }
 fn executable<'a>(fs: &'a Vfs<'_>, node: Node) -> Result<&'a [u8]> {
@@ -194,14 +194,15 @@ pub fn load(
     args: &Arguments,
     seed: Option<[u8; 16]>,
 ) -> Result<Image> {
-    let file = fs.lookup(cwd, path, true)?;
+    let (_, entry) = fs.lookup_named(cwd, path, true)?;
+    let file = entry.ok_or(13)?;
     load_node(
         mem,
         fs,
         Program {
             file,
             path,
-            fd_name: None,
+            empty_path: false,
         },
         cwd,
         args,
@@ -210,11 +211,11 @@ pub fn load(
 }
 
 pub struct Program<'a> {
-    pub file: Node,
+    pub file: DirectoryEntry,
     pub path: &'a [u8],
     // Empty-path exec uses the file's directory entry for comm, while
     // AT_EXECFN and a script's interpreter argument keep /dev/fd/N.
-    pub fd_name: Option<DirectoryEntry>,
+    pub empty_path: bool,
 }
 
 pub fn load_node(
@@ -228,9 +229,9 @@ pub fn load_node(
     let Program {
         mut file,
         path,
-        mut fd_name,
+        empty_path,
     } = program;
-    let mut data = executable(fs, file)?;
+    let mut data = executable(fs, file.node())?;
     let rewritten;
     let args = if data.starts_with(b"#!") {
         let line = &data[2..data.len().min(256)];
@@ -245,12 +246,9 @@ pub fn load_node(
             return Err(ENOEXEC);
         }
         rewritten = args.script(interp, line[k..].trim_ascii(), path)?;
-        let (interpreter, name) = fs.lookup_named(cwd, interp, true)?;
-        file = interpreter;
-        if fd_name.is_some() {
-            fd_name = name;
-        }
-        data = executable(fs, file)?;
+        let (_, interpreter) = fs.lookup_named(cwd, interp, true)?;
+        file = interpreter.ok_or(13)?;
+        data = executable(fs, file.node())?;
         &rewritten
     } else {
         args
@@ -312,7 +310,7 @@ pub fn load_node(
         brk: plan.brk,
         file,
         command: crate::procfs::Command::new(
-            fd_name.as_ref().map_or(path, DirectoryEntry::bytes),
+            if empty_path { file.bytes() } else { path },
             arg_start,
             &args.data[..if args.argc < args.count {
                 args.offsets[args.argc]

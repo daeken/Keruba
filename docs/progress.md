@@ -38,6 +38,9 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   showed five wrong proc fd names. The extended transcript in `-03` matched
   Linux through alias replacement and parent removal. The host suite passed
   100 tests including final-close reclamation and reopen flags.
+- `6ece546` retains the selected hard link on open. Executables now keep
+  the same identity across fork and exec. `task-name-pair-05` passed four
+  boots including proc reads and re-exec of an unlinked program.
 
 ## Integration evidence
 
@@ -68,11 +71,13 @@ Linux returned 4096 bytes for a 5000-byte input without either IXOFF
 byte. The test now polls for the complete record and emits a marker
 before consuming it. A long single-boot experiment also caught Linux
 printing its random-initialization message inside a response. Keep the
-byte checks strict and repeat the nine cases on fresh boots.
+byte checks strict. After a host storage interruption the fresh
+`canonical-check-20261230-02` run passed all nine cases on 25 boots per
+kernel, 450 records in total.
 
 ## Boundaries and next work
 
 One QEMU CPU, trusted root programs, RAM storage and coherent DMA only.
 The memory owner can relate the MMU adapter to `PO-M4-COPY-VIEW`.
-The filesystem owner can extend the same alias handling to the executable.
-Running BusyBox as `/tmp/readlink` still reports `/bin/busybox` for its exe.
+The filesystem owner can model the parent references held by removed
+directories. Shutdown checks that all such references have drained.

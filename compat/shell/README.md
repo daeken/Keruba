@@ -91,9 +91,11 @@ Both descriptors must follow the new name. Unlink and replacement leave
 the original data readable. A replacement open keeps its own contents.
 The comparison checks independent offsets and the full ` (deleted)`
 paths after renaming, deleting and recreating the parent directory.
+It also starts the BusyBox `readlink` applet through a hard link and
+through a symlink to it. Both must report the selected executable path.
 
-During a paste the
-terminal can echo a suffix of the input while ash changes modes. In
+During a paste the terminal can echo a suffix of the input while ash
+changes modes. In
 `check-20261230-09` the echoed suffix began at `META_END` and produced
 an extra delimiter before the real results. The comparison failed.
 The commands now construct the delimiters with `printf` so the pasted

@@ -22,6 +22,7 @@ The third runs the same freestanding task-name and executable descriptor
 tests on both kernels as children of BusyBox ash. They check the fixed
 name buffer, fork, group state, close-on-exec and the distinct sources
 of the process name, argv[0] and `AT_EXECFN` after rename and unlink.
+The helper also reads and re-executes its deleted binary through proc.
 These archives have independent hashes and do not change the frozen corpus.
 
 The [SSH comparison](../compat/dropbear/README.md) has a separate device

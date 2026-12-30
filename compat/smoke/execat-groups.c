@@ -34,6 +34,8 @@ static long wait_child(long pid) {
 long guest_main(long argc, char **argv) {
     (void)argc;
     (void)argv;
+    CHECK(call(34, -100, (long)"/proc", 0555, 0, 0, 0) == 0, 39); /* mkdirat */
+    CHECK(call(40, (long)"proc", (long)"/proc", (long)"proc", 0, 0, 0) == 0, 40);
     CHECK(call(159, 2, (long)wanted, 0, 0, 0, 0) == 0, 1);
     CHECK(groups_ok(), 2);
     CHECK(call(158, 1, (long)observed, 0, 0, 0, 0) == -22, 21);

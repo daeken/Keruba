@@ -80,7 +80,7 @@ struct Task {
     saved_regs: Option<Registers>,
     fds: Fds,
     cwd: Node,
-    exe: Node,
+    exe: Option<vfs::DirectoryEntry>,
     command: procfs::Command,
     usage: procfs::Usage,
     umask: u32,
@@ -110,7 +110,7 @@ impl Task {
             saved_regs: None,
             fds: Fds::new(),
             cwd: ROOT,
-            exe: ROOT,
+            exe: None,
             command: procfs::Command::EMPTY,
             usage: procfs::Usage::EMPTY,
             umask: 0o022,
@@ -228,13 +228,13 @@ fn start(boot: memory::Boot) -> ! {
         context: Some(mem.bind(img.space, img.regs)),
         floor: img.brk,
         brk: img.brk,
-        exe: img.file,
+        exe: Some(img.file),
         command: img.command,
         usage: procfs::Usage::new(),
         ..Task::empty()
     };
     fs.retain(ROOT).unwrap();
-    fs.retain(img.file).unwrap();
+    fs.retain_executable(&img.file).unwrap();
     for fd in 0..3 {
         assert_eq!(
             files.install(&mut init.fds, Target::Console, 2, false),

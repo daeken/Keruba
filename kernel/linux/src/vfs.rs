@@ -149,6 +149,10 @@ pub struct DirectoryEntry {
 }
 
 impl DirectoryEntry {
+    pub fn node(&self) -> Node {
+        self.node
+    }
+
     pub fn bytes(&self) -> &[u8] {
         self.name.bytes()
     }
@@ -435,6 +439,41 @@ impl<'a> Vfs<'a> {
             S_IFLNK if self.inodes[i].data.len >= 128 => 8,
             _ => 0,
         })
+    }
+
+    /// A running executable pins both the inode and the parent needed
+    /// to render its selected name. An open file already holds its inode.
+    pub fn retain_executable(&mut self, entry: &DirectoryEntry) -> Result<()> {
+        self.retain(entry.node)?;
+        if let Err(error) = self.retain(entry.parent) {
+            self.release(entry.node)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn release_executable(&mut self, entry: &DirectoryEntry) -> Result<()> {
+        self.release(entry.node)?;
+        self.release(entry.parent)
+    }
+
+    /// Move the parent pin only for holders of the renamed link. Both
+    /// parents are live and references are bounded by the task and fd tables.
+    pub fn follow_rename(&mut self, old: &mut DirectoryEntry, new: &DirectoryEntry) {
+        if !old.same_entry(new) {
+            return;
+        }
+        if old.parent != new.parent {
+            self.retain(new.parent).expect("live rename destination");
+            self.release(old.parent).expect("retained rename source");
+        }
+        *old = *new;
+    }
+
+    /// Shutdown has closed all tasks, descriptions, and terminal endpoints.
+    pub fn assert_drained(&self) {
+        assert!(self.inodes.iter().all(|inode| inode.refs == 0));
+        assert!(self.detached.iter().all(|name| name.len == 0));
     }
 
     pub fn retain(&mut self, node: Node) -> Result<()> {
