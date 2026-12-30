@@ -46,9 +46,10 @@ the same Rust bodies as the corresponding images.
 | [Space authority](../verification/space/README.md) | Per-slot generation and cut, composition with a selected frame record and checked identity batch arithmetic |
 | [Boot geometry](../verification/geometry/README.md) | The 512 MiB profile's accepted scalar inputs, exact pool and page-rounded disjointness of the input reservations |
 | [User ranges](../verification/range/README.md) | Overflow-safe admission and exact page coverage of the 1 GiB user address range, including empty and unaligned requests |
+| [User copies](../verification/space/README.md#user-copies) | Exact acceptance and rejection by the permission loop, conditional on stable active-root and page observations from the memory service |
 | [VirtIO cursor](../verification/virtqueue/README.md) | Outstanding ring capacity, distinct heads, 16-bit index wrap, FIFO completion identity and counter exhaustion |
 
-Each link has an independent runner and limitations. All use the pinned
+The space runner also checks user copies. All suites use the pinned
 Verus with `--no-cheating`. Standalone suites repeat some definitions, so
 their counts cannot be added to obtain a count of distinct obligations.
 None proves caller authentication, physical memory ownership, isolation or

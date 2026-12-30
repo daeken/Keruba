@@ -134,9 +134,13 @@ suffix. The scratch mapping is retired before publishing the user mapping.
 Only the loader can create executable user pages. Reads and writes check
 the active space, overflow and the exact permissions of every covered
 page. The [range proof](../verification/range/README.md) covers arithmetic
-and iteration through each intersecting page. The service still has to
-select the right records and root. Copies take place with EL0 stopped and the ledger borrowed, with no
-borrow surviving a scheduling point.
+and iteration. The [copy proof](../verification/space/README.md#user-copies)
+checks the loop that selects the slot and frame records and accepts or
+rejects the whole request. It relies on the memory service to supply the
+current tables and a stable view of the active root and page mappings.
+Physical access and the adapter from the MMU to that view remain unproved.
+Copies take place with EL0 stopped and the ledger borrowed. No borrow
+survives a scheduling point.
 
 A space cut blocks new translations and selects the idle root if necessary.
 For each effect the software cut precedes the invalid store. The

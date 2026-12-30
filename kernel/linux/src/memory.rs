@@ -4,6 +4,8 @@
 //! Only the paired Context may start a user continuation. Retirement runs with
 //! EL0 stopped and interrupts masked, and all hardware failures are terminal.
 
+#[path = "access.rs"]
+mod access;
 #[path = "authority.rs"]
 mod authority;
 #[path = "frame_ids.rs"]
@@ -30,7 +32,7 @@ use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
 #[cfg(test)]
 pub use platform::{Tick, Uart};
 pub use platform::{counter_hz, nanos, poweroff};
-use range::{LIMIT, Plan};
+use range::LIMIT;
 pub use registers::Registers;
 pub(crate) use retirement::Perm;
 use retirement::{Effect, SpaceKey};
@@ -100,6 +102,21 @@ pub struct Memory {
     live: [Authority; SPACES],
     retired: u64,
     last: Option<Effect>,
+}
+
+struct CopyPages<'a> {
+    memory: &'a Memory,
+    space: &'a Space,
+}
+
+impl access::PageSource for CopyPages<'_> {
+    fn active(&self, slot: usize) -> bool {
+        slot == self.space.key.slot && self.memory.mmu.active(slot)
+    }
+
+    fn lookup(&self, page: usize) -> Option<Effect> {
+        self.memory.lookup(self.space, page)
+    }
 }
 
 type Ledger = FrameIds<FRAMES>;
@@ -203,10 +220,7 @@ impl Memory {
         Some(e)
     }
     fn allowed(&self, space: SpaceKey, e: Effect, write: bool) -> bool {
-        self.live
-            .get(space.slot)
-            .zip(self.ledger.records().get(e.frame))
-            .is_some_and(|(&slot, &record)| authority::allows_effect(slot, record, space, e, write))
+        access::selected(&self.live, self.ledger.records(), space, e, write)
     }
     pub fn mapped(&self, s: &Space, addr: usize) -> bool {
         self.lookup(s, addr).is_some()
@@ -215,25 +229,26 @@ impl Memory {
     /// Range arithmetic is always done before touching user memory. The bank
     /// borrow and masked single-CPU execution pin these mappings for the copy.
     pub fn check(&self, s: &Space, addr: usize, len: usize, write: bool) -> Result<()> {
-        let plan = range::plan(addr, len);
-        if matches!(plan, Plan::Empty) {
-            return Ok(());
+        if len != 0 {
+            self.authorize(s);
         }
-        self.authorize(s);
-        if !self.mmu.active(s.key.slot) {
-            return Err(BAD_ADDRESS);
-        }
-        let Plan::Pages(mut walk) = plan else {
-            return Err(BAD_ADDRESS);
+        let pages = CopyPages {
+            memory: self,
+            space: s,
         };
-        while let Some((page, next)) = range::next_page(walk) {
-            let e = self.lookup(s, page).ok_or(BAD_ADDRESS)?;
-            if !self.allowed(s.key, e, write) {
-                return Err(BAD_ADDRESS);
-            }
-            walk = next;
+        if access::permits(
+            &pages,
+            &self.live,
+            self.ledger.records(),
+            s.key,
+            addr,
+            len,
+            write,
+        ) {
+            Ok(())
+        } else {
+            Err(BAD_ADDRESS)
         }
-        Ok(())
     }
     pub fn read(&self, s: &Space, addr: usize, out: &mut [u8]) -> Result<()> {
         self.check(s, addr, out.len(), false)?;

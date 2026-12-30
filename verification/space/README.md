@@ -1,4 +1,4 @@
-# Space authority and identity preflight
+# Space authority, identity preflight and user copies
 
 Run from the repository root with the [pinned tools](../../docs/verification.md)
 installed and Rust on `PATH`.
@@ -8,8 +8,10 @@ VERUS=/absolute/path/to/verus python3 verification/space/verify.py
 ```
 
 The runner verifies the executable bodies from
-[`authority.rs`](../../kernel/linux/src/authority.rs) and
-[`retirement.rs`](../../kernel/linux/src/retirement.rs) together using
+[`authority.rs`](../../kernel/linux/src/authority.rs),
+[`retirement.rs`](../../kernel/linux/src/retirement.rs),
+[`range.rs`](../../kernel/linux/src/range.rs) and
+[`access.rs`](../../kernel/linux/src/access.rs) together using
 `--no-cheating`. The proof and kernel expand the same source. The host
 checks run the linked memory-service functions against the software table
 backend in an isolated build directory.
@@ -32,8 +34,28 @@ retains the context's existing principal. Tests exercise every operation at
 the serial limit, check that denials preserve ledger state, and check that a
 failed duplicate leaves the active CPU root alone.
 
-The proof covers one slot, a correctly selected frame record, and the
-actual conjunction used for software access. Slot and frame table
-selection, exact charge counts across a batch, one-owner sequencing,
-physical CPU withdrawal, and releasing a slot only after hardware and
-ledger drain remain obligations of the surrounding memory service.
+## User copies
+
+[`Memory::check`](../../kernel/linux/src/memory.rs) calls `permits` before
+the transfer. [The specification](copy.rs) characterizes both acceptance
+and rejection. An empty request succeeds at any address without querying
+the root or pages. A nonempty request must end at or below 1 GiB and name
+the exact live generation of the active slot. Every intersecting 4 KiB
+page must return an effect for that page and space. The frame index must
+select an active record containing that exact effect. Reads require a
+readable permission and writes require write permission.
+
+The loop uses the [range contract](../range/contract.rs) and maintains
+the condition for all pages preceding the cursor. A failed page witnesses
+rejection. Reaching the end establishes coverage of the whole request.
+The runner requires proof failures for eight separate changes to the
+executable logic, including testing a write as a read and stopping after
+one page. Host tests check actual mappings as well as the order of queries
+against a recorded view.
+
+The proof is conditional on the `PageSource` contract. The service must
+supply the authoritative slices and `CopyPages` must report the actual
+active slot and a stable page mapping for each query. Establishing those
+facts from hardware, maintaining them through the physical transfer and
+checking the caller's binding remain open. The service also owns exact ID
+charges, exclusive sequencing, CPU withdrawal and complete slot drain.

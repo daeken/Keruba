@@ -7,7 +7,13 @@
 mod retirement;
 #[macro_use]
 #[path = "../../kernel/linux/src/authority.rs"]
-mod production_authority;
+mod authority;
+#[macro_use]
+#[path = "../../kernel/linux/src/range.rs"]
+mod range;
+#[macro_use]
+#[path = "../../kernel/linux/src/access.rs"]
+mod access;
 
 mod checked {
     use vstd::prelude::*;
@@ -52,6 +58,9 @@ mod checked {
     retirement_source!(checked_data, checked_retirement);
     use self::allowed as record_allowed;
     authority_source!(checked_data, checked_authority);
+    range_source!(checked_data, checked_body);
+    include!("../range/contract.rs");
+    include!("copy.rs");
 
     verus! {
 

@@ -377,3 +377,102 @@ fn unaligned_range_checks_every_page_and_excludes_the_end_page() {
     assert_eq!(m.check(&s, start, PAGE + 2, true), Err(BAD_ADDRESS));
     m.destroy(s);
 }
+
+// Immutable translation snapshot with a log of pages requested by the range walk.
+struct Snapshot {
+    active: usize,
+    leaves: [Option<Effect>; 3],
+    looked_up: std::cell::RefCell<Vec<usize>>,
+    active_calls: std::cell::Cell<usize>,
+}
+impl access::PageSource for Snapshot {
+    fn active(&self, slot: usize) -> bool {
+        self.active_calls.set(self.active_calls.get() + 1);
+        slot == self.active
+    }
+    fn lookup(&self, page: usize) -> Option<Effect> {
+        self.looked_up.borrow_mut().push(page);
+        page.checked_sub(VA)
+            .filter(|offset| offset % PAGE == 0)
+            .and_then(|offset| self.leaves.get(offset / PAGE).copied().flatten())
+    }
+}
+
+#[test]
+fn access_walk_uses_real_authority_and_only_the_pages_in_range() {
+    let (mut m, mut s) = mapped(3);
+    m.protect(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::Read)
+        .unwrap();
+    let mut pages = Snapshot {
+        active: s.key.slot,
+        leaves: std::array::from_fn(|i| m.lookup(&s, VA + i * PAGE)),
+        looked_up: Default::default(),
+        active_calls: Default::default(),
+    };
+    let slots = m.live;
+    let records = m.ledger.records();
+    let key = s.key;
+    let check =
+        |p: &Snapshot, addr, len, write| access::permits(p, &slots, records, key, addr, len, write);
+
+    assert!(check(&pages, VA, PAGE, true));
+    assert_eq!(*pages.looked_up.borrow(), [VA]);
+    pages.looked_up.borrow_mut().clear();
+    assert!(check(&pages, VA + PAGE - 1, PAGE + 2, false));
+    assert_eq!(*pages.looked_up.borrow(), [VA, VA + PAGE, VA + 2 * PAGE]);
+    pages.looked_up.borrow_mut().clear();
+    assert!(!check(&pages, VA + PAGE - 1, PAGE + 2, true));
+    assert_eq!(*pages.looked_up.borrow(), [VA, VA + PAGE]);
+    pages.looked_up.borrow_mut().clear();
+    pages.leaves[0] = pages.leaves[1];
+    assert!(!check(&pages, VA, 1, false));
+    pages.leaves[0] = m.lookup(&s, VA);
+    pages.looked_up.borrow_mut().clear();
+    pages.leaves[2] = None;
+    assert!(!check(&pages, VA + PAGE - 1, PAGE + 2, false));
+    assert_eq!(*pages.looked_up.borrow(), [VA, VA + PAGE, VA + 2 * PAGE]);
+    pages.looked_up.borrow_mut().clear();
+    pages.active_calls.set(0);
+    assert!(check(&pages, usize::MAX, 0, true));
+    assert_eq!(pages.active_calls.get(), 0);
+    assert!(pages.looked_up.borrow().is_empty());
+    assert!(!check(&pages, usize::MAX, 2, false));
+    assert_eq!(pages.active_calls.get(), 0);
+    assert!(pages.looked_up.borrow().is_empty());
+    m.destroy(s);
+}
+
+#[test]
+fn access_rejects_inactive_wrong_space_and_out_of_range_records() {
+    let (mut m, s) = mapped(1);
+    let effect = m.lookup(&s, VA).unwrap();
+    let mut pages = Snapshot {
+        active: s.key.slot,
+        leaves: [Some(effect), None, None],
+        looked_up: Default::default(),
+        active_calls: Default::default(),
+    };
+    let key = s.key;
+    let slots = m.live;
+    let records = m.ledger.records();
+    let read = |pages: &Snapshot, slots: &[Authority], records: &[retirement::Record], key| {
+        access::permits(pages, slots, records, key, VA, 1, false)
+    };
+    assert!(access::permits(&pages, &slots, records, key, VA, 1, true));
+    pages.active = usize::MAX;
+    assert!(!read(&pages, &slots, records, key));
+    pages.active = key.slot;
+    assert!(!read(&pages, &slots[..key.slot], records, key));
+    let wrong = SpaceKey {
+        generation: key.generation + 1,
+        ..key
+    };
+    assert!(!read(&pages, &slots, records, wrong));
+    assert!(!read(&pages, &slots, &records[..effect.frame], key));
+    pages.leaves[0] = Some(Effect {
+        frame: records.len(),
+        ..effect
+    });
+    assert!(!read(&pages, &slots, records, key));
+    m.destroy(s);
+}

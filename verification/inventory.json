@@ -319,6 +319,20 @@
       ]
     },
     {
+      "id": "M4-COPY-ADMISSION",
+      "scope": "kernel/linux/src/access.rs, the permission loop used by Memory::check",
+      "status": "conditionally_verified",
+      "claim": "Given the current authority and frame slices and stable PageSource observations, permits accepts all empty requests. A nonempty request succeeds exactly for an in-bounds range on the matching live active space with the right virtual page, space, active frame record and permission at every intersecting page. The proof covers selection and both outcomes of the software check. It excludes the hardware adapter, caller binding and byte transfer.",
+      "check": "python3 -B verification/space/verify.py",
+      "depends_on": [
+        "TOOL-VERUS",
+        "M4-SPACE-AUTHORITY",
+        "M4-USER-RANGE",
+        "M4-RETIREMENT-RECORD",
+        "PO-M4-COPY-VIEW"
+      ]
+    },
+    {
       "id": "M4-EL0-RUNTIME",
       "scope": "kernel/linux, crates/arch-aarch64/src/runtime.rs, scripts/linux_build.sh and docs/linux-initramfs.md",
       "status": "specified_unverified",
@@ -330,6 +344,7 @@
         "M4-FRAME-INDICES",
         "M4-SPACE-AUTHORITY",
         "M4-USER-RANGE",
+        "M4-COPY-ADMISSION",
         "PO-M4-INGRESS",
         "PO-M4-MMU",
         "PO-M4-CONTEXT",
@@ -529,6 +544,12 @@
       "state": "open",
       "scope": "kernel/linux/src/{memory,platform}.rs",
       "detail": "Show the active root and table indices select the correct current records and effects, the serial batch size is sufficient, every withdrawal is unique and complete, scratch access is exclusive, and scrub readback precedes free publication. Verify all failure and final drain paths."
+    },
+    {
+      "id": "PO-M4-COPY-VIEW",
+      "state": "open",
+      "scope": "kernel/linux/src/memory.rs CopyPages and Memory::{check,lookup,effect}, kernel/linux/src/platform.rs",
+      "detail": "Prove the supplied slices are authoritative and CopyPages reports the actual active root and exact page effects throughout an immutable view. Relate these observations to the hardware translations, including invalidation, and keep the mapping and authority stable until the actual copy finishes."
     },
     {
       "id": "PO-M4-CONTEXT",

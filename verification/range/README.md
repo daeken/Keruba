@@ -22,10 +22,10 @@ the half-open range. Every successful step advances one page and decreases
 the remaining distance to the limit. The composed proof derives the exact
 step count and termination for every accepted nonempty range.
 
-The linked loop still checks the selected space and CPU root, looks up
-each yielded page, and checks its exact active authority before a copy.
+The [space suite](../space/README.md#user-copies) reuses the
+[iterator contract](contract.rs) to check the linked permission loop,
+including slot and frame selection and the access required for each page.
 The integrated host tests fetch real ledger entries through the software
 backend and cover the final address at 1 GiB, an end exactly on a page
-boundary, and an inaccessible middle page. The numeric proof supplies the
-iterator contract. Hardware roots, page-table lookup, and the copy itself
-remain separate linked obligations.
+boundary, and an inaccessible middle page. The hardware root, page-table
+lookup and the copy itself remain separate obligations.
