@@ -27,7 +27,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 smoke = SimpleNamespace(**runpy.run_path(str(ROOT / "scripts/linux_smoke.py")))
 ref = smoke.reference
-PROBES = ("smp", "smp-context", "smp-lifetime", "smp-times", "smp-stop")
+PROBES = ("smp", "smp-context", "smp-lifetime", "smp-job-control", "smp-times", "smp-stop")
 COUNTS = (2, 3, 4)
 INIT = b"""#!/bin/sh
 /smp
@@ -36,6 +36,8 @@ echo smp-status=$?
 echo smp-context-status=$?
 /smp-lifetime
 echo smp-lifetime-status=$?
+/smp-job-control
+echo smp-job-control-status=$?
 /smp-times
 echo smp-times-status=$?
 /smp-stop
@@ -43,8 +45,11 @@ echo smp-poweroff-failed
 /bin/busybox poweroff -f
 exit 1
 """
-MARKERS = (b"smp-ok", b"smp-status=0", b"smp-context-ok", b"smp-context-status=0", b"smp-lifetime-ok",
-           b"smp-lifetime-status=0", b"smp-times-ok", b"smp-times-status=0", b"smp-stop-ready")
+MARKERS = (
+    b"smp-ok", b"smp-status=0", b"smp-context-ok", b"smp-context-status=0",
+    b"smp-lifetime-ok", b"smp-lifetime-status=0", b"smp-job-control-ok", b"smp-job-control-status=0",
+    b"smp-times-ok", b"smp-times-status=0", b"smp-stop-ready",
+)
 
 
 def check_result(raw: bytes, stderr: bytes, status: int, cpus: int, linux: bool):
@@ -114,6 +119,7 @@ def selftest():
         (b"new=3", b"new=2"), (b"reissued=0", b"reissued=1"),
         (b"smp-status=0", b"smp-status=1"), (b"smp-lifetime-ok\r\n", b""),
         (b"smp-context-status=0", b"smp-context-status=17"), (b"smp-context-ok\r\n", b""),
+        (b"smp-job-control-status=0", b"smp-job-control-status=1"), (b"smp-job-control-ok\r\n", b""),
         (b"smp-times-status=0", b"smp-times-status=1"), (b"smp-times-ok\r\n", b""),
         (b"smp-stop-ready", b"smp-stop-ready\r\nsmp-stop-ready"),
         (b"Keruba power down", b"smp-poweroff-failed"),

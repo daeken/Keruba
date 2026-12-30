@@ -98,6 +98,7 @@ class ReviewTests(unittest.TestCase):
             (rb"overlap_ns=\d+", b"overlap_ns=0"), (rb"parked=3", b"parked=2"),
             (rb"smp-lifetime-status=0", b"smp-lifetime-status=1"),
             (rb"smp-context-status=0", b"smp-context-status=17"),
+            (rb"smp-job-control-status=0", b"smp-job-control-status=1"),
             (rb"smp-times-status=0", b"smp-times-status=1"),
             (rb"new=\d+", b"new=1"),
         ):

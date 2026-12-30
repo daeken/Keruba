@@ -42,7 +42,7 @@ One archive boots on Linux and Keruba with two, three and four CPUs.
 Add `--network-kernel target/linux/network/Image` after building the
 network image to repeat all six boots with VirtIO. The runner enables
 the memory audit and retains the raw serial and QEMU error streams.
-The archive runs five programs.
+The archive runs six programs.
 
 1. The [affinity probe](../compat/smoke/smp.c) forks two processes per
    CPU, checks inherited and narrowed masks, rejects an empty mask, spins
@@ -59,12 +59,17 @@ The archive runs five programs.
    16 children in succession. The parent changes each child's affinity.
    Pipes order the observations. Each child protects and unmaps a private
    page, maps a new page at the same address and checks every word for zero.
-4. The [CPU time probe](../compat/smoke/smp-times.c) checks the aggregate
+4. The [job control probe](../compat/smoke/smp-job-control.c) starts a
+   child on each secondary in turn. Its parent observes a stop with
+   `wait4`, changes the child's CPU affinity while stopped, then checks
+   the continue event. The child verifies its actual CPU and computation
+   after resuming. Pipes order the checks independently of timer timing.
+5. The [CPU time probe](../compat/smoke/smp-times.c) checks the aggregate
    and per-CPU records in `/proc/stat` before and after a sleep. It checks
    that at least two CPUs accrue idle time, that user and idle times never
    regress and that total idle time advances faster than wall time in an
    otherwise quiet guest.
-5. The [poweroff probe](../compat/smoke/smp-stop.c) pins one child to each
+6. The [poweroff probe](../compat/smoke/smp-stop.c) pins one child to each
    secondary. Every child reports its actual CPU before continuously
    updating its stack. The parent on CPU 0 requests shutdown with all
    children live. Keruba records outstanding work, collects the contexts,
