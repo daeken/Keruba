@@ -11,9 +11,15 @@ initializes their checksums and flags in the same writeback batch.
 
 The VFS spreads new directories across groups and prefers each file's
 parent group. Block allocation starts in the inode's group, skips occupied
-regions and wraps around the disk. RAM and disk together have 256 live
-inodes and 384 names for the entire namespace. The [16 MiB data
-arena](CACHE.md) holds RAM files and currently resident disk data.
+regions and wraps around the disk. Inode allocation uses a copy of the
+on-disk bitmap with pending deletions cleared and live numbers marked
+occupied. This lets a replacement keep a number freed in the same batch.
+
+RAM and disk together have 1,024 live inode slots and 1,536 names.
+The kernel reserves less than 1 MiB of BSS for these tables, including
+detached directory names and small inline attributes. The [16 MiB data
+arena](CACHE.md) holds RAM files and currently resident disk data. The
+[applet test](APPLETS.md) uses 402 symlinks in one directory.
 
 ## Create a fixture
 

@@ -857,7 +857,7 @@
     {
       "id": "TRUST-M4-PLATFORM",
       "scope": "kernel/linux/src/entry.S, platform.rs, workers.rs, exchange.rs, registers.rs, linker.ld and crates/arch-aarch64",
-      "detail": "Trust the one-shot boot and secondary entry, masked exceptions, page-table storage and assembly, register layout, copy pointers, mailbox raw atomics and cell operations, panic path, timer and GIC, UART, PL031 and PSCI. Source-level software proofs do not cover these operations."
+      "detail": "Trust the one-shot boot and secondary entry, exclusive handoff of the file arena, disk namespace arrays and staging blocks in BSS, masked exceptions, page-table storage and assembly, register layout, copy pointers, mailbox raw atomics and cell operations, panic path, timer and GIC, UART, PL031 and PSCI. Source-level software proofs do not cover these operations."
     },
     {
       "id": "TRUST-M4-SERVICES",

@@ -73,10 +73,14 @@ def digest(path):
     return result.hexdigest()
 
 
+def shell_input(steps):
+    script = 'set -e; ' + '; '.join(steps) + '; echo ROOT-TEST-PASS'
+    return ('/bin/sh -c ' + shlex.quote(script) + '\necho ROOT-STATUS:$?\nexit\n').encode()
+
+
 def boot(command, steps, log, err, timeout):
     """Wait for the login shell prompt before feeding commands and require shutdown."""
-    script = 'set -e; ' + '; '.join(steps) + '; echo ROOT-TEST-PASS'
-    inputs = ('/bin/sh -c ' + shlex.quote(script) + '\necho ROOT-STATUS:$?\nexit\n').encode()
+    inputs = shell_input(steps)
     raw = bytearray()
     sent = False
     deadline = time.monotonic() + timeout

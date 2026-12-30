@@ -57,6 +57,10 @@ mutually exclusive and `--boot` requires the pinned BusyBox. Two builds of the
 boot profile produced SHA-256
 `a3cc5a23bac7d4d950bd8090a83eb6c8b79039b5df709121ce098032a1fc3d6c`.
 
+The disk-enabled VFS holds 1,024 live inodes and 1,536 directory entries
+across RAM and disk. On a journaled boot fixture with at least 512 inodes
+you can [install all 402 BusyBox applets](APPLETS.md) in one directory.
+
 For example, after creating a new boot fixture, Linux can boot it directly via
 `scripts/linux_disk.py --root --linux-image ~/keruba-oracle/6.12.121/out/Image IMAGE`.
 This attaches the image read-write; use only a disposable image.

@@ -389,37 +389,40 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
     fs.write(file, 0, b"x", false).unwrap();
     fs.read(file, 0, &mut [0u8; 1]).unwrap();
     assert_eq!(fs.stat(file).unwrap().atime, t2);
-    // The disk profile doubles the inode, name and detached quotas. It
-    // includes an allocation map, pending deletes and per-inode dirty bits.
-    if cfg!(feature = "disk") {
-        #[cfg(feature = "disk")]
-        {
-            let attributes = core::mem::size_of_val(&fs.disk_attrs);
-            assert!(attributes <= 97 * MAX_INODES);
-            // Two 4 KiB bitmaps for each of three additional groups.
-            let added_groups = 2 * (core::mem::size_of::<crate::ext4::AllocationMap>() - 4096);
-            assert_eq!(added_groups, 24 * 1024);
-            let placements = core::mem::size_of::<disk::Placements>();
-            assert!(placements <= 28 * 1024);
-            assert!(
-                core::mem::size_of::<Vfs<'static>>() - attributes - added_groups - placements
-                    <= 272 * 1024
-            );
-        }
-        return;
+    // Disk builds give the fixed namespace arrays a separate 1 MiB
+    // budget. The mount, placement preview and page maps stay in Vfs.
+    #[cfg(feature = "disk")]
+    {
+        let attributes = core::mem::size_of_val(&*fs.disk_attrs);
+        assert!(attributes <= 97 * MAX_INODES);
+        let tables = core::mem::size_of_val(&*fs.inodes)
+            + core::mem::size_of_val(&*fs.entries)
+            + core::mem::size_of_val(&*fs.detached)
+            + attributes;
+        assert!(tables <= 1024 * 1024);
+        assert_eq!(
+            core::mem::size_of::<crate::ext4::AllocationMap>(),
+            16 * 1024
+        );
+        assert!(core::mem::size_of::<disk::Placements>() <= 37 * 1024);
+        assert!(core::mem::size_of::<Vfs<'static>>() <= 96 * 1024);
     }
-    // Keep the original 72 KiB RAM namespace budget. Reserve an additional
-    // 40 KiB for process entries, independent of file and directory quotas.
-    let views = (core::mem::size_of::<Option<DirectoryEntry>>() + core::mem::size_of::<Inode>())
-        * info::SLOTS;
-    assert!(views <= 40 * 1024);
-    let maps = core::mem::size_of::<Pages>();
-    assert!(maps <= 2 * 1024);
-    // Detached ancestors have their own bounded cache, one basename per
-    // RAM inode. They do not occupy the slots used by live directory entries.
-    let names = core::mem::size_of_val(&fs.detached);
-    assert!(names <= 32 * 1024);
-    assert!(core::mem::size_of::<Vfs<'static>>() - views - maps - names < 72 * 1024);
+    #[cfg(not(feature = "disk"))]
+    {
+        // Keep the original 72 KiB RAM namespace budget. Reserve an additional
+        // 40 KiB for process entries, independent of file and directory quotas.
+        let views = (core::mem::size_of::<Option<DirectoryEntry>>()
+            + core::mem::size_of::<Inode>())
+            * info::SLOTS;
+        assert!(views <= 40 * 1024);
+        let maps = core::mem::size_of::<Pages>();
+        assert!(maps <= 2 * 1024);
+        // Detached ancestors have their own bounded cache, one basename per
+        // RAM inode. They do not occupy the slots used by live directory entries.
+        let names = core::mem::size_of_val(&fs.detached);
+        assert!(names <= 32 * 1024);
+        assert!(core::mem::size_of::<Vfs<'static>>() - views - maps - names < 72 * 1024);
+    }
 }
 
 #[test]
@@ -443,6 +446,31 @@ fn arena_truncate_releases_a_nonempty_files_tail() {
     fs.truncate(reuse, 0).unwrap();
     fs.truncate(file, 8).unwrap();
     assert_eq!(fs.regular(file).unwrap(), b"abc\0\0\0\0\0");
+}
+
+#[test]
+fn gap_selection_uses_physical_order_and_prefers_the_first_largest_tie() {
+    let mut ram = [0; 32];
+    let mut fs = Vfs::new(&mut ram);
+    // The four holes in address order are 3, 6, 6 and 4 bytes long.
+    for (index, start, capacity) in [(1, 22, 6), (3, 3, 4), (8, 13, 3)] {
+        fs.inodes[index].data = Extent {
+            start,
+            len: 1,
+            capacity,
+        };
+    }
+    assert_eq!(fs.find_gap(0, None), Ok(0));
+    assert_eq!(fs.find_gap(3, None), Ok(0));
+    assert_eq!(fs.find_gap(4, None), Ok(7));
+    assert_eq!(fs.find_gap(6, None), Ok(7));
+    assert_eq!(fs.find_gap(7, None), Err(ENOSPC));
+    assert_eq!(fs.gap_for(usize::MAX, None), (7, 6));
+    // Ignoring a moving inode joins its two neighbours' gaps.
+    assert_eq!(fs.gap_for(15, Some(8)), (7, 15));
+    assert_eq!(fs.gap_for(16, Some(1)), (16, 16));
+    assert_eq!(fs.growth_space(8, 6), (13, 6));
+    assert_eq!(fs.growth_space(8, 20), (7, 15));
 }
 
 #[test]

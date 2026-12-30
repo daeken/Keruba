@@ -22,6 +22,40 @@ impl Prior for Map {
 }
 
 impl Volume {
+    /// Find an inode in the prospective namespace. Clear removals first:
+    /// a live replacement can already be using the same number. Working on
+    /// a copy avoids rescanning all live inodes for every candidate.
+    pub(crate) fn preview_inode(
+        &self,
+        first: u32,
+        deleted: impl Iterator<Item = u32>,
+        live: impl Iterator<Item = u32>,
+    ) -> Result<u32, i32> {
+        let eligible = FIRST_INO..=self.inodes;
+        if !eligible.contains(&first) {
+            return Err(EIO);
+        }
+        let mut occupied = self.inode_bitmap;
+        for ino in deleted {
+            if !eligible.contains(&ino) {
+                return Err(EIO);
+            }
+            set_bit(&mut occupied, ino - 1, false);
+        }
+        for ino in live {
+            if ino != ROOT_INO && !eligible.contains(&ino) {
+                return Err(EIO);
+            }
+            set_bit(&mut occupied, ino - 1, true);
+        }
+        // Mount validation requires every bit below FIRST_INO to be set.
+        // The circular bitmap search can wrap without entering that prefix.
+        let mut next = first - 1;
+        free_search::claim(&mut occupied, self.inodes, &mut next)
+            .map(|index| index + 1)
+            .ok_or(ENOSPC)
+    }
+
     pub(super) fn assign(
         &self,
         bitmap: &mut AllocationMap,

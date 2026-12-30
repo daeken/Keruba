@@ -155,6 +155,21 @@ and [open work](#boundaries-and-next-work).
   The serial build passed 128 host tests. The combined network and disk
   build passed 242 ordinary host tests and Clippy with warnings denied.
 
+- Disk builds now keep 1,024 inode slots and 1,536 names in fixed boot
+  storage. A native test filled the last inode and last name, reopened
+  the disk and checked link counts and reuse. Processing a large batch
+  of symlinks exposed repeated scans of the entire file arena. Sorting
+  the occupied slots once per placement lowered the debug library suite
+  from 81.95 seconds to 2.70 seconds in two local trials.
+- The journaled [BusyBox installation](../compat/ext4/APPLETS.md)
+  passed four direct boots each with one and four CPUs. Linux verified
+  all 402 links and renamed the directory. Keruba read the marker with
+  the installed `cat` and changed two names. The final read-only Linux
+  boot preserved the disk. A separate four-CPU run with a 512-inode
+  image passed all four boots with just five free inode slots at the
+  end. The integrated host tests passed 242 cases with disk support
+  and 129 without it.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **23 verified claims,

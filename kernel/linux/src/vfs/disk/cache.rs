@@ -189,7 +189,7 @@ impl Vfs<'_> {
         let old = self.inodes[target].data;
         if packing::needs_rotation(old.start, old.capacity, used) {
             self.ram[old.start..used].rotate_left(old.capacity);
-            for inode in &mut self.inodes {
+            for inode in self.inodes.iter_mut() {
                 if inode.data.capacity != 0 {
                     inode.data.start =
                         packing::rotated_start(inode.data.start, old.start, old.capacity, used);

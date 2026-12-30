@@ -169,7 +169,11 @@ struct Kernel<'a> {
 }
 #[cfg(not(test))]
 fn start(boot: memory::Boot) -> ! {
-    let mut fs = Vfs::new(boot.files);
+    let mut fs = Vfs::new(
+        boot.files,
+        #[cfg(feature = "disk")]
+        boot.disk_tables,
+    );
     #[cfg(feature = "disk")]
     let mut block = boot.block;
     #[cfg(feature = "disk")]

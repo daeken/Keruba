@@ -182,15 +182,12 @@ impl Vfs<'_> {
                 .unwrap_or(home);
         }
         let first = (preferred * per_group + 1).max(FIRST_INO);
-        (first..=mount.volume.inodes())
-            .chain(FIRST_INO..first)
-            .find(|&ino| {
-                (!mount.volume.inode_allocated(ino)
-                    || mount.deletes.iter().flatten().any(|&(old, _)| old == ino))
-                    && self.by_number(ino).is_none()
-            })
-            .map(Some)
-            .ok_or(ENOSPC)
+        let deleted = mount.deletes.iter().flatten().map(|&(ino, _)| ino);
+        let live = self.inodes[..MAX_INODES]
+            .iter()
+            .filter(|inode| inode.backing.is_some())
+            .map(|inode| inode.metadata.ino as u32);
+        mount.volume.preview_inode(first, deleted, live).map(Some)
     }
 
     pub(super) fn removed_link(&mut self, i: usize) {

@@ -13,8 +13,11 @@ pub mod disk;
 pub mod info;
 #[path = "vfs/pages.rs"]
 mod pages;
+mod tables;
 use core::num::NonZeroU32;
 use pages::Pages;
+#[cfg(all(feature = "disk", target_os = "none"))]
+pub use tables::DiskTables;
 
 pub type Result<T> = core::result::Result<T, i32>;
 
@@ -48,8 +51,11 @@ const S_ISUID: u32 = 0o4000;
 const NAME_MAX: usize = 255;
 const PATH_MAX: usize = 4096;
 const MAX_SYMLINKS: usize = 40;
-const MAX_INODES: usize = if cfg!(feature = "disk") { 256 } else { 128 };
-const MAX_DIRENTS: usize = if cfg!(feature = "disk") { 384 } else { 192 };
+// The disk profile admits a complete BusyBox applet installation plus
+// other userspace. Synthetic /proc entries have their own slots.
+const MAX_INODES: usize = if cfg!(feature = "disk") { 1024 } else { 128 };
+const MAX_DIRENTS: usize = if cfg!(feature = "disk") { 1536 } else { 192 };
+const _: () = assert!(MAX_INODES + info::SLOTS <= u16::MAX as usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Node {
@@ -247,11 +253,11 @@ enum Walk<'a> {
 pub struct Vfs<'a> {
     ram: &'a mut [u8],
     pages: Pages,
-    inodes: [Inode; MAX_INODES + info::SLOTS],
-    entries: [Option<DirectoryEntry>; MAX_DIRENTS + info::SLOTS],
+    inodes: tables::Inodes<'a>,
+    entries: tables::Entries<'a>,
     // Only removed directories with outstanding references need a name.
     // Never charge them against the live directory entry quota.
-    detached: [Name; MAX_INODES],
+    detached: tables::Detached<'a>,
     last_entry: u64,
     now: Timespec,
     proc_root: Option<Node>,
@@ -261,18 +267,42 @@ pub struct Vfs<'a> {
     // One slot per live inode, shared by all hard links. Proc entries
     // never need slots, and no attributes occupy the file-data cache.
     #[cfg(feature = "disk")]
-    disk_attrs: [Option<crate::ext4::Attributes>; MAX_INODES],
+    disk_attrs: tables::Attributes<'a>,
 }
 
 impl<'a> Vfs<'a> {
-    pub fn new(ram: &'a mut [u8]) -> Self {
+    pub fn new(
+        ram: &'a mut [u8],
+        #[cfg(all(feature = "disk", target_os = "none"))] tables: &'a mut DiskTables,
+    ) -> Self {
+        #[cfg(all(feature = "disk", target_os = "none"))]
+        let (inodes, entries, detached, disk_attrs) = tables.reset();
+        #[cfg(all(feature = "disk", not(target_os = "none")))]
+        let (mut inodes, entries, detached, disk_attrs) = (
+            tables::filled(Inode::EMPTY),
+            tables::filled(None),
+            tables::filled(Name::EMPTY),
+            tables::filled(None),
+        );
+        #[cfg(not(feature = "disk"))]
+        let (mut inodes, entries, detached) = (
+            [Inode::EMPTY; MAX_INODES + info::SLOTS],
+            [None; MAX_DIRENTS + info::SLOTS],
+            [Name::EMPTY; MAX_INODES],
+        );
         let capacity = ram.len().min(crate::layout::MAX_ARCHIVE);
-        let mut fs = Self {
+        // tmpfs defaults until an explicit archive entry for "." or an
+        // ext4 root supplies its actual metadata.
+        inodes[0].generation = ROOT.generation.get();
+        inodes[0].metadata.ino = 1;
+        inodes[0].metadata.mode = S_IFDIR | 0o1777;
+        inodes[0].metadata.nlink = 2;
+        Self {
             ram: &mut ram[..capacity],
             pages: Pages::EMPTY,
-            inodes: [Inode::EMPTY; MAX_INODES + info::SLOTS],
-            entries: [None; MAX_DIRENTS + info::SLOTS],
-            detached: [Name::EMPTY; MAX_INODES],
+            inodes,
+            entries,
+            detached,
             last_entry: 0,
             now: Timespec::ZERO,
             proc_root: None,
@@ -280,15 +310,8 @@ impl<'a> Vfs<'a> {
             #[cfg(feature = "disk")]
             disk: None,
             #[cfg(feature = "disk")]
-            disk_attrs: [None; MAX_INODES],
-        };
-        fs.inodes[0].generation = ROOT.generation.get();
-        fs.inodes[0].metadata.ino = 1;
-        // The pinned initramfs root starts with tmpfs defaults. An explicit
-        // directory entry for "." can set the root's archive attributes.
-        fs.inodes[0].metadata.mode = S_IFDIR | 0o1777;
-        fs.inodes[0].metadata.nlink = 2;
-        fs
+            disk_attrs,
+        }
     }
 
     pub fn set_now(&mut self, now: Timespec) {
@@ -1323,28 +1346,18 @@ impl<'a> Vfs<'a> {
     // Truncate requires the requested length. A write can use a shorter gap
     // if it still reaches the first byte being written.
     fn grow_extent(&mut self, index: usize, requested: usize, minimum: usize) -> Result<usize> {
-        let old = self.inodes[index].data;
-        if old.capacity >= requested {
+        if self.inodes[index].data.capacity >= requested {
             return Ok(requested);
         }
+        let (start, capacity) = self.growth_space(index, requested);
         #[cfg(feature = "disk")]
-        let old = {
-            if !self.extent_fits(old.start, requested, Some(index))
-                && self.find_gap(requested, Some(index)).is_err()
-            {
-                self.reclaim_cache(index, requested);
-            }
-            self.inodes[index].data
-        };
-        let (start, capacity) = if self.extent_fits(old.start, requested, Some(index)) {
-            (old.start, requested)
-        } else if let Ok(start) = self.find_gap(requested, Some(index)) {
-            (start, requested)
-        } else if minimum < requested {
-            self.largest_gap(index)
+        let (start, capacity) = if capacity < requested {
+            self.reclaim_cache(index, requested);
+            self.growth_space(index, requested)
         } else {
-            return Err(ENOSPC);
+            (start, capacity)
         };
+        let old = self.inodes[index].data;
         if capacity < minimum {
             return Err(ENOSPC);
         }
@@ -1361,69 +1374,70 @@ impl<'a> Vfs<'a> {
         Ok(capacity)
     }
 
-    fn extent_fits(&self, start: usize, len: usize, ignore: Option<usize>) -> bool {
-        let Some(end) = start.checked_add(len).filter(|&end| end <= self.ram.len()) else {
-            return false;
-        };
-        self.overlap_end(start, end, ignore).is_none()
+    fn growth_space(&self, index: usize, requested: usize) -> (usize, usize) {
+        // Prefer to grow in place. Only sort the other extents when moving
+        // the contents might help.
+        let start = self.inodes[index].data.start;
+        if let Some(end) = start
+            .checked_add(requested)
+            .filter(|&n| n <= self.ram.len())
+        {
+            let overlaps = self.inodes.iter().enumerate().any(|(i, other)| {
+                let data = other.data;
+                i != index
+                    && data.capacity != 0
+                    && data.start < end
+                    && start < data.start + data.capacity
+            });
+            if !overlaps {
+                return (start, requested);
+            }
+        }
+        let (position, available) = self.gap_for(requested, Some(index));
+        (position, available.min(requested))
     }
 
     fn find_gap(&self, len: usize, ignore: Option<usize>) -> Result<usize> {
         if len == 0 {
             return Ok(0);
         }
-        let mut start: usize = 0;
-        loop {
-            let end = start
-                .checked_add(len)
-                .filter(|&end| end <= self.ram.len())
-                .ok_or(ENOSPC)?;
-            let Some(after) = self.overlap_end(start, end, ignore) else {
-                return Ok(start);
-            };
-            start = after;
+        if len > self.ram.len() {
+            return Err(ENOSPC);
         }
+        let (start, available) = self.gap_for(len, ignore);
+        (available >= len).then_some(start).ok_or(ENOSPC)
     }
 
-    fn largest_gap(&self, ignore: usize) -> (usize, usize) {
-        let mut start = 0;
-        let mut largest = (0, 0);
-        loop {
-            let next = self
-                .inodes
-                .iter()
-                .enumerate()
-                .filter_map(|(index, inode)| {
-                    let extent = inode.data;
-                    (index != ignore && extent.capacity != 0 && extent.start >= start)
-                        .then_some(extent)
-                })
-                .min_by_key(|extent| extent.start);
-            let end = next.map_or(self.ram.len(), |extent| extent.start);
-            if end - start > largest.1 {
-                largest = (start, end - start);
+    // Return the first full fit or the earliest largest gap for a short
+    // write. Sort only live indices, using 2 bytes per slot. Rechecking
+    // every inode at each extent made large symlink directories costly
+    // to build and reload even when all the data was packed in order.
+    fn gap_for(&self, requested: usize, ignore: Option<usize>) -> (usize, usize) {
+        let mut order = [0u16; MAX_INODES + info::SLOTS];
+        let mut count = 0;
+        for (i, inode) in self.inodes.iter().enumerate() {
+            if Some(i) != ignore && inode.data.capacity != 0 {
+                order[count] = i as u16;
+                count += 1;
             }
-            let Some(extent) = next else {
-                return largest;
-            };
+        }
+        let used = &mut order[..count];
+        used.sort_unstable_by_key(|&i| self.inodes[usize::from(i)].data.start);
+        let mut start = 0;
+        let mut best = (0, 0);
+        for &i in used.iter() {
+            let extent = self.inodes[usize::from(i)].data;
+            let available = extent.start - start;
+            if available >= requested {
+                return (start, available);
+            }
+            if available > best.1 {
+                best = (start, available);
+            }
             start = extent.start + extent.capacity;
         }
-    }
-
-    fn overlap_end(&self, start: usize, end: usize, ignore: Option<usize>) -> Option<usize> {
-        self.inodes
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, inode)| {
-                let extent = inode.data;
-                let extent_end = extent.start + extent.capacity;
-                (Some(idx) != ignore
-                    && extent.capacity != 0
-                    && start < extent_end
-                    && extent.start < end)
-                    .then_some(extent_end)
-            })
-            .max()
+        let tail = self.ram.len() - start;
+        if tail > best.1 { (start, tail) } else { best }
     }
 
     pub fn seek(&self, node: Node, offset: u64, delta: i64, whence: i32) -> Result<u64> {

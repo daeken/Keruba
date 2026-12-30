@@ -133,6 +133,8 @@ static mut LEDGER: Ledger = Ledger::EMPTY;
 #[cfg(feature = "disk")]
 static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_BLOCKS] =
     [[0; keruba_linux::ext4::BLOCK_SIZE]; keruba_linux::vfs::disk::STAGE_BLOCKS];
+#[cfg(feature = "disk")]
+static mut DISK_TABLES: keruba_linux::vfs::DiskTables = keruba_linux::vfs::DiskTables::EMPTY;
 static mut FILES: [u8; layout::MAX_ARCHIVE] = [0; layout::MAX_ARCHIVE];
 
 fn publish() {
@@ -269,6 +271,8 @@ pub struct Boot {
     pub staging: &'static mut [keruba_linux::ext4::Block],
     pub memory: Memory,
     pub archive: &'static [u8],
+    #[cfg(feature = "disk")]
+    pub disk_tables: &'static mut keruba_linux::vfs::DiskTables,
     pub files: &'static mut [u8],
 }
 
@@ -366,6 +370,9 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         memory,
         archive,
         files,
+        // SAFETY: the boot owner lends these distinct BSS arrays once to the VFS.
+        #[cfg(feature = "disk")]
+        disk_tables: unsafe { &mut *addr_of_mut!(DISK_TABLES) },
         #[cfg(feature = "disk")]
         disk_root: root,
         #[cfg(feature = "disk")]

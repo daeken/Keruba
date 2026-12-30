@@ -247,6 +247,45 @@ fn malformed_directory_rolls_back_partially_imported_cache() {
 }
 
 #[test]
+fn large_namespace_uses_its_last_inode_and_last_name_across_remount() {
+    let mut disk = image(4096);
+    let mut ram = vec![0; 32 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 256];
+    let root = mounted(&mut vfs, &mut disk);
+    // RAM root and mountpoint occupy two slots and one name.
+    let files = MAX_INODES - 2;
+    let aliases = MAX_DIRENTS - files - 1;
+    for i in 0..files {
+        vfs.symlink(b"/bin/busybox", root, format!("app{i}").as_bytes())
+            .unwrap();
+    }
+    assert!(vfs.ext4_space().unwrap().free_inodes > 0);
+    assert_eq!(vfs.symlink(b"x", root, b"no-slot"), Err(ENOSPC));
+    let last = format!("app{}", files - 1);
+    let high = vfs.lookup(root, last.as_bytes(), false).unwrap();
+    for i in 0..aliases {
+        vfs.link(high, root, format!("link{i}").as_bytes()).unwrap();
+    }
+    assert_eq!(vfs.link(high, root, b"no-name"), Err(ENOSPC));
+    let ino = vfs.stat(high).unwrap().ino;
+    assert!(ino > 1000);
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    vfs.mount_ext4_cached(root, &mut disk, false).unwrap();
+    let tail = format!("link{}", aliases - 1);
+    let high = vfs.lookup(root, tail.as_bytes(), false).unwrap();
+    let stat = vfs.stat(high).unwrap();
+    assert_eq!(stat.ino, ino);
+    assert_eq!(stat.nlink as usize, aliases + 1);
+    assert_eq!(vfs.readlink(high).unwrap(), b"/bin/busybox");
+    vfs.unlink(root, b"app0", false).unwrap();
+    vfs.symlink(b"replacement", root, b"reuse").unwrap();
+    let reuse = vfs.lookup(root, b"reuse", false).unwrap();
+    assert_eq!(vfs.stat(reuse).unwrap().ino, u64::from(FIRST_INO));
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+}
+
+#[test]
 fn inode_capacity_and_immediate_reuse_match_statfs() {
     let mut disk = image(256);
     let mut ram = vec![0; 16 * 1024];

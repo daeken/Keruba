@@ -139,7 +139,21 @@ For a root with an **internal ext4 journal**, metadata checksums and
 python3 -B scripts/linux_disk.py --root --create --journal --inodes 4096 --cpus 4 ~/keruba-oracle/journal.img
 ```
 
-On subsequent boots, omit the creation options. A writable mount
+Try installing all 402 applets on this fresh journaled root.
+
+```sh
+mkdir /root/applets
+/bin/busybox --install -s /root/applets
+/root/applets/echo saved >/root/message
+sync
+exit
+```
+
+On subsequent boots, omit the creation options. Run
+`/root/applets/cat /root/message` to use the installed link. The
+[applet test](compat/ext4/APPLETS.md) verifies every link from Linux.
+
+A writable mount
 [replays supported transactions](compat/ext4/RECOVERY.md) before exposing
 the filesystem. Keruba has recovered files from a forced Linux poweroff.
 Linux has also recovered Keruba writes interrupted after commit and during
@@ -161,8 +175,8 @@ Both modern formats also store small [`user.*` attributes](compat/ext4/XATTR.md)
 inside file and directory inodes. Deeper indexes, ACLs and external
 attribute blocks remain unsupported.
 The format allows up to 32,768 on-disk inode slots per group. The RAM
-root and the mounted namespace share 256 live inode slots and 384 directory
-entries. Regular file contents [load on demand](compat/ext4/CACHE.md).
+root and the mounted namespace share 1,024 live inode slots and 1,536
+directory entries in a disk build. Regular file contents [load on demand](compat/ext4/CACHE.md).
 The 16 MiB arena holds RAM files and cached data. Larger regular files
 support [range reads and writes](compat/ext4/RANGE.md), including sparse
 writes up to a logical size of 512 MiB. Programs can [reserve space,
