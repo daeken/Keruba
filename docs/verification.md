@@ -33,9 +33,29 @@ inputs, and guarantees the exact end on success. It also runs the
 proofs, tests over the same source, and external API probes. The
 [M2b interval planner](../crates/memory-plan/README.md) checks exact acceptance
 and output geometry for a bounded descriptor, using the same source for the
-proof and host tests. These targets are **unlinked** from the kernel. None proves
-kernel caller authentication, physical memory ownership, isolation, or hardware
-behavior. The offline XFS v5 superblock decoder in
+proof and host tests. Those standalone targets remain unlinked.
+
+The same command also checks the following executable decisions built from
+the same Rust bodies as the corresponding images.
+
+| Source and scope | What the proof establishes |
+| --- | --- |
+| [Shared window](../verification/frame-window/README.md) | One scratch window, exact publication or uncertainty, matching withdrawal and acknowledgement, and checked counter advancement |
+| [Retirement](../verification/retirement/README.md) | Exact effect matching in a single software record, revocation, acknowledgement, scrub, reissue and permission change |
+| [Frame indices](../verification/frame-ids/README.md) | Partition of unused, recycled and leased indices, exact accounting, issue order, local updates and release after reported scrub |
+| [Space authority](../verification/space/README.md) | Per-slot generation and cut, composition with a selected frame record and checked identity batch arithmetic |
+| [Boot geometry](../verification/geometry/README.md) | The 512 MiB profile's accepted scalar inputs, exact pool and page-rounded disjointness of the input reservations |
+| [User ranges](../verification/range/README.md) | Overflow-safe admission and exact page coverage of the 1 GiB user address range, including empty and unaligned requests |
+| [VirtIO cursor](../verification/virtqueue/README.md) | Outstanding ring capacity, distinct heads, 16-bit index wrap, FIFO completion identity and counter exhaustion |
+
+Each link has an independent runner and limitations. All use the pinned
+Verus with `--no-cheating`. Standalone suites repeat some definitions, so
+their counts cannot be added to obtain a count of distinct obligations.
+None proves caller authentication, physical memory ownership, isolation or
+hardware behavior. The [userspace image contract](linux-initramfs.md)
+identifies where linked tests and assumptions take over.
+
+The offline XFS v5 superblock decoder in
 [`crates/xfs-geometry`](../crates/xfs-geometry/README.md) is host-tested only:
 `bash crates/xfs-geometry/check.sh` runs its tests, a `no_std` build and a
 fixture check, and it carries no proof either.

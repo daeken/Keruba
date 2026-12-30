@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run Keruba's current proof targets with the pinned Verus release.
 
-The proof targets are the byte-end arithmetic, the claim checks below and the
-host tests of the compiler choice every smoke shares. Those tests decide which
-`rustc` the smokes use and refuse one they cannot attribute, so they run here
-rather than only when someone remembers them (`scripts/rust_tools_test.py`).
+Run the byte-end, authority, interval planner, scratch window, per-frame
+retirement, frame allocation, space authority, boot geometry, user page walks
+and VirtIO cursors. Also exercise compiler attribution for the smoke tests
+(scripts/rust_tools_test.py).
 """
 
 import json
@@ -47,6 +47,14 @@ def main():
         for script in ("scripts/authority-verify.sh", "crates/memory-plan/check.sh"):
             status = subprocess.run(
                 ["bash", script], cwd=ROOT, env=env, check=False,
+            ).returncode
+            if status:
+                return status
+        for suite in ("frame-window", "retirement", "frame-ids", "space", "geometry",
+                      "range", "virtqueue"):
+            status = subprocess.run(
+                [sys.executable, "-B", f"verification/{suite}/verify.py"],
+                cwd=ROOT, env=env, check=False,
             ).returncode
             if status:
                 return status
