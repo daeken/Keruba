@@ -38,7 +38,7 @@ macro_rules! geometry_source {
                 pub(super) image_end: usize,
                 pub(super) dtb: usize,
                 pub(super) dtb_len: usize,
-                pub(super) archive: Extent,
+                pub(super) archive: Option<Extent>,
             }
 
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +112,10 @@ macro_rules! geometry_source {
                 let Ok(dtb) = dtb_range(input.dtb, input.dtb_len) else {
                     return Err(Error::Dtb);
                 };
-                let archive = input.archive;
+                let pool = Extent { start: POOL_START, end: POOL_END };
+                let Some(archive) = input.archive else {
+                    return Ok(Accepted { pool, archive: Extent { start: 0, end: 0 } });
+                };
                 if archive.start < INPUTS_START || archive.end > INPUTS_END
                     || archive.end <= archive.start || archive.start % PAGE != 0
                     || archive.end - archive.start > MAX_ARCHIVE
@@ -124,10 +127,7 @@ macro_rules! geometry_source {
                 if dtb_pages.start < archive_pages.end && archive_pages.start < dtb_pages.end {
                     return Err(Error::Conflict);
                 }
-                Ok(Accepted {
-                    pool: Extent { start: POOL_START, end: POOL_END },
-                    archive,
-                })
+                Ok(Accepted { pool, archive })
             }
         }
     };

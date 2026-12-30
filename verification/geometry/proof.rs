@@ -58,10 +58,10 @@ mod checked {
         &&& archive.end as int - archive.start as int <= MAX_ARCHIVE as int
     }
 
-    spec fn input_pages_disjoint(input: Candidate) -> bool {
+    spec fn input_pages_disjoint(input: Candidate, archive: Extent) -> bool {
         let dtb_end = input.dtb as int + input.dtb_len as int;
-        ||| exclusive_page(dtb_end) <= first_page(input.archive.start as int)
-        ||| exclusive_page(input.archive.end as int) <= first_page(input.dtb as int)
+        ||| exclusive_page(dtb_end) <= first_page(archive.start as int)
+        ||| exclusive_page(archive.end as int) <= first_page(input.dtb as int)
     }
 
     spec fn acceptance(input: Candidate) -> Result<Accepted, Error> {
@@ -71,15 +71,20 @@ mod checked {
             Err(Error::Image)
         } else if !dtb_ok(input.dtb, input.dtb_len) {
             Err(Error::Dtb)
-        } else if !archive_ok(input.archive) {
-            Err(Error::Initrd)
-        } else if !input_pages_disjoint(input) {
-            Err(Error::Conflict)
         } else {
-            Ok(Accepted {
-                pool: Extent { start: POOL_START, end: POOL_END },
-                archive: input.archive,
-            })
+            let pool = Extent { start: POOL_START, end: POOL_END };
+            match input.archive {
+                None => Ok(Accepted { pool, archive: Extent { start: 0, end: 0 } }),
+                Some(archive) => {
+                    if !archive_ok(archive) {
+                        Err(Error::Initrd)
+                    } else if !input_pages_disjoint(input, archive) {
+                        Err(Error::Conflict)
+                    } else {
+                        Ok(Accepted { pool, archive })
+                    }
+                },
+            }
         }
     }
 
@@ -88,9 +93,6 @@ mod checked {
         &&& ram_ok(input)
         &&& image_ok(input.image_end)
         &&& dtb_ok(input.dtb, input.dtb_len)
-        &&& archive_ok(input.archive)
-        &&& input_pages_disjoint(input)
-        &&& plan.archive == input.archive
         &&& plan.pool.start == POOL_START
         &&& plan.pool.end == POOL_END
         &&& plan.pool.end as int - plan.pool.start as int == 64 * 1024 * 1024
@@ -99,9 +101,17 @@ mod checked {
         &&& RAM_START <= IMAGE_START < input.image_end <= plan.pool.start < plan.pool.end <= RAM_END
         &&& exclusive_page(input.image_end as int) <= first_page(plan.pool.start as int)
         &&& exclusive_page(plan.pool.end as int) <= first_page(input.dtb as int)
-        &&& exclusive_page(plan.pool.end as int) <= first_page(input.archive.start as int)
         &&& exclusive_page(dtb_end) <= first_page(RAM_END as int)
-        &&& exclusive_page(input.archive.end as int) <= first_page(RAM_END as int)
+        &&& match input.archive {
+            None => plan.archive == Extent { start: 0, end: 0 },
+            Some(archive) => {
+                &&& archive_ok(archive)
+                &&& input_pages_disjoint(input, archive)
+                &&& plan.archive == archive
+                &&& exclusive_page(plan.pool.end as int) <= first_page(archive.start as int)
+                &&& exclusive_page(archive.end as int) <= first_page(RAM_END as int)
+            },
+        }
     }
 
     } // verus!

@@ -37,8 +37,10 @@ def main():
     run(verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", f"{SUITE}/proof.rs")
     with TemporaryDirectory(prefix="keruba-geometry-") as directory:
         host_test = str(Path(directory) / "host")
-        run("rustc", "--edition=2024", "--test", "-D", "warnings", f"{SUITE}/host.rs", "-o", host_test)
-        run(host_test)
+        for cfg in ([], ["--cfg", 'feature="disk"']):
+            run("rustc", "--edition=2024", "--test", "-D", "warnings", *cfg,
+                f"{SUITE}/host.rs", "-o", host_test)
+            run(host_test)
 
 
 if __name__ == "__main__":

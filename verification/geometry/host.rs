@@ -79,11 +79,7 @@ fn errors_keep_the_original_early_rejection_order() {
 
 // The former public rule is a regression oracle independent of the
 // executable core's guarded addition and page-end calculation.
-fn prior_inputs(
-    addr: usize,
-    len: usize,
-    archive: Range<usize>,
-) -> Result<(Range<usize>, Range<usize>), Error> {
+fn prior_dtb_end(addr: usize, len: usize) -> Result<usize, Error> {
     let end = addr.checked_add(len).ok_or(Error::Dtb)?;
     if addr < INPUTS.start
         || !addr.is_multiple_of(8)
@@ -92,6 +88,15 @@ fn prior_inputs(
     {
         return Err(Error::Dtb);
     }
+    Ok(end)
+}
+
+fn prior_inputs(
+    addr: usize,
+    len: usize,
+    archive: Range<usize>,
+) -> Result<(Range<usize>, Range<usize>), Error> {
+    let end = prior_dtb_end(addr, len)?;
     if archive.start < INPUTS.start
         || archive.end > INPUTS.end
         || archive.is_empty()
@@ -104,6 +109,56 @@ fn prior_inputs(
         return Err(Error::Conflict);
     }
     Ok((POOL, archive))
+}
+
+#[test]
+fn disk_root_uses_the_common_geometry_and_requires_the_disk_feature() {
+    let mut input = boot(0, 0);
+    input.bootargs = b"root=/dev/vda rootfstype=ext4 rw init=/sbin/init";
+    for (ram_start, ram_size) in [
+        (RAM.start, RAM.len()),
+        (RAM.start - PAGE, RAM.len()),
+        (RAM.start, RAM.len() + PAGE),
+    ] {
+        input.ram_start = ram_start;
+        input.ram_size = ram_size;
+        for image_end in [
+            IMAGE.start,
+            IMAGE.start + PAGE,
+            IMAGE.end - 1,
+            IMAGE.end,
+            usize::MAX,
+        ] {
+            for addr in [
+                INPUTS.start - 8,
+                INPUTS.start,
+                INPUTS.start + 4,
+                INPUTS.end - 40,
+                usize::MAX - 7,
+            ] {
+                for len in [0, 39, 40, 41, MAX_DTB, MAX_DTB + 1, usize::MAX] {
+                    let expected = if (ram_start, ram_size) != (RAM.start, RAM.len()) {
+                        Err(Error::Ram)
+                    } else if !(IMAGE.start + PAGE..=IMAGE.end).contains(&image_end)
+                        || !image_end.is_multiple_of(PAGE)
+                    {
+                        Err(Error::Image)
+                    } else {
+                        prior_dtb_end(addr, len).and_then(|_| {
+                            if cfg!(feature = "disk") {
+                                Ok((POOL, 0..0))
+                            } else {
+                                Err(Error::Initrd)
+                            }
+                        })
+                    };
+                    let actual =
+                        admit(&input, image_end, addr, len).map(|plan| (plan.pool, plan.archive));
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+    }
 }
 
 #[test]

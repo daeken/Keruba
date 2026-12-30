@@ -270,7 +270,7 @@
       "id": "M4-BOOT-GEOMETRY",
       "scope": "kernel/linux/src/geometry.rs, fixed 512 MiB AArch64 profile",
       "status": "verified",
-      "claim": "For scalar inputs the executable plan checks exact bank, image, FDT and archive bounds, alignment and disjointness, returns the first specified error on rejection, and on success yields the exact 64 MiB pool and page-disjoint input reservations. It starts after parsing and excludes platform provenance.",
+      "claim": "For scalar inputs the executable plan checks bank, image, FDT and optional archive bounds and alignment, and returns the first specified error on rejection. Success yields the exact 64 MiB pool with page-disjoint input reservations. Disk root supplies no archive and receives an empty archive range. Parsing, profile selection and platform provenance are outside this proof.",
       "check": "python3 -B verification/geometry/verify.py",
       "depends_on": [
         "TOOL-VERUS"

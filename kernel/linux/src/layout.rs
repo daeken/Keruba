@@ -30,29 +30,19 @@ pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
 /// beyond the pool, even after the archive has been copied.
 pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Result<Plan, Error> {
     #[cfg(feature = "disk")]
-    if boot.disk_root().is_some() {
-        if boot.ram_start != RAM.start || boot.ram_size != RAM.len() {
-            return Err(Error::Ram);
-        }
-        if image_end <= IMAGE.start || image_end > IMAGE.end || !image_end.is_multiple_of(PAGE) {
-            return Err(Error::Image);
-        }
-        dtb_range(dtb, len)?;
-        return Ok(Plan {
-            pool: POOL,
-            archive: 0..0,
-        });
-    }
+    let disk_root = boot.disk_root().is_some();
+    #[cfg(not(feature = "disk"))]
+    let disk_root = false;
     let checked = geometry::admit(geometry::Candidate {
         ram_start: boot.ram_start,
         ram_size: boot.ram_size,
         image_end,
         dtb,
         dtb_len: len,
-        archive: geometry::Extent {
+        archive: (!disk_root).then_some(geometry::Extent {
             start: boot.initrd_start,
             end: boot.initrd_end,
-        },
+        }),
     })?;
     Ok(Plan {
         pool: checked.pool.start..checked.pool.end,
