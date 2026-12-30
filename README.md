@@ -149,6 +149,13 @@ There can be up to 32,768 inode slots on disk. The RAM root and mounted
 volume share a 16 MiB file cache, 256 live inode slots and 384 directory
 entries. Use `sync` to flush changes and `exit` to power down cleanly.
 
+Run the [disk checks](compat/ext4/CHECK.md) with the pinned inputs
+and a new output directory.
+
+```sh
+python3 -B scripts/linux_disk_check.py --all --cpus 4 --out target/integration/disks
+```
+
 ## Run on multiple CPUs
 
 The launchers default to one CPU. Add `--cpus 2`, `--cpus 3` or

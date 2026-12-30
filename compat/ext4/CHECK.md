@@ -1,0 +1,46 @@
+# Check read-write ext4
+
+Use the [pinned inputs](README.md) and a new output directory.
+The default run builds Keruba from this checkout, tests the host code,
+then boots Keruba and Linux with journaled disks.
+
+```sh
+python3 -B scripts/linux_disk_check.py --selftest
+python3 -B scripts/linux_disk_check.py --cpus 4 --out /tmp/keruba-journal
+python3 -B scripts/linux_disk_check.py --all --cpus 1 --out target/integration/disks
+```
+
+- `--profile` selects `classic`, `modern` or `journal`. Use `--all` for
+  all three. Classic guest fixtures have 256 inodes. The others have 4,096.
+- `--cpus` accepts one through four. `--timeout` changes the per-boot
+  timeout. Each guest suite has its own default.
+- `--kernel PATH` uses an existing disk-enabled Image. The manifest
+  records its digest and identifies it as a supplied build.
+- Use `--out` outside the checkout or below `target/integration`.
+  Keep room for multiple 16 MiB raw images and temporary build outputs.
+- `--selftest` checks planning and result handling without running guests.
+
+The runner exercises the fixture and [host tests](HOST.md) once. For
+each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
+[mount lifecycle](MOUNT.md) and [remounts](REMOUNT.md). The journal
+profile adds [recovery](RECOVERY.md). The other profiles record a skip
+for recovery. These tests need no network or login.
+
+The runner checks the pinned local Rust, QEMU, Linux Image and configuration,
+BusyBox and cached Debian container. It records tool and reference hashes
+including Clang and Rust's LLVM tools. Run with the standard toolchain
+environment. Compiler wrappers and build-flag overrides can change the
+result and cause the preflight check to stop.
+
+## Reading the results
+
+`manifest.json` tracks the commit, worktree state, file digests, reference
+inputs, build origin, symbolic commands and per-step results. The runner
+checks the inputs before and after each step. An input change or a failed
+build stops dependent work. An independent test failure is recorded and
+other checks continue. Only an overall `pass` means all selected checks
+succeeded.
+
+Review `logs/` and the named run directories for commands, serial output,
+resulting disks, hashes and offline checker reports. Keep those artifacts
+local because the detailed logs can include paths on the build machine.
