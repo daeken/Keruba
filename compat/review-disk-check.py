@@ -113,6 +113,19 @@ def check_serial(data, boot, suite):
         require(b'recovery complete' in data, f'{boot.label}: Linux replay')
 
 
+def review_native(text):
+    rows = re.findall(r'^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored; '
+                      r'0 measured; 0 filtered out;', text, re.M)
+    require(len(rows) == 2 and text.count('test result:') == 2, 'expected library and image tests')
+    passed = sum(int(n) for n, _ in rows)
+    ignored = sum(int(n) for _, n in rows)
+    require(all(int(n) > 0 for n, _ in rows)
+            and len(re.findall(r'^test [^\n]+ \.\.\. ok$', text, re.M)) == passed
+            and len(re.findall(r'^test [^\n]+ \.\.\. ignored', text, re.M)) == ignored,
+            'native test counts')
+    return {'passed': passed, 'ignored': ignored}
+
+
 def check_fsck(text):
     lines = text.splitlines()
     require(len(lines) == 7 and lines[0].startswith('e2fsck ')
@@ -317,6 +330,8 @@ def review(out):
             digest = GATE['artifact_hash'](out / name)
             expected['artifacts_sha256'] = entry['artifacts_sha256'] = digest
         require(check == expected, f'{name}: status, command or digest mismatch')
+        if name == 'native-tests':
+            entry.update(review_native((out / expected['log']).read_text()))
         if '--kernel' in expected.get('command', []):
             counts = review_suite(out / name, cpus, (out / 'busybox').stat().st_size, origins)
             entry.update(counts)

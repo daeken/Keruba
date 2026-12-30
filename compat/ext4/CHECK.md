@@ -20,7 +20,10 @@ python3 -B scripts/linux_disk_check.py --all --cpus 1 --out target/integration/d
   Keep room for multiple raw images up to 64 MiB each and temporary build outputs.
 - `--selftest` checks planning and result handling without running guests.
 
-The runner exercises the fixture and [host tests](HOST.md) once. For
+The runner first runs the disk-enabled library and image unit tests on
+the host with the default thread stack. The reviewer checks their totals
+against the individual test results. The ignored cases need disk fixtures.
+The runner also exercises the fixture and [host tests](HOST.md) once. For
 each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
 [mount lifecycle](MOUNT.md), [remounts](REMOUNT.md), [file I/O](FILEIO.md),
 [large sparse files](RANGE.md), [space reservation](FALLOCATE.md)

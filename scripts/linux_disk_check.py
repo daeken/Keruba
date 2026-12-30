@@ -84,7 +84,9 @@ def plan(profiles, cpus, timeout=None, build=False):
     checks = [step('preflight')]
     if build:
         checks.append(step('build-kernel', ['bash', 'scripts/linux_build.sh', '--disk']))
-    checks += [step('fixture-tests', ['$PYTHON', '-B', '-m', 'unittest', 'discover',
+    checks += [step('native-tests', ['$CARGO', 'test', '--locked', '--offline', '-p', 'keruba-linux',
+                                    '--features', 'disk,image', '--lib', '--bins', '--target', '$HOST']),
+               step('fixture-tests', ['$PYTHON', '-B', '-m', 'unittest', 'discover',
                                      '-s', 'compat/ext4', '-p', 'test_fixture.py', '-v']),
                step('host', ['$PYTHON', '-B', 'compat/ext4/test_host.py',
                              '--out', '$OUT/host', '--busybox', '$BUSYBOX'])]
@@ -147,7 +149,7 @@ def selftest():
     for profile in PROFILES:
         checks = plan((profile,), 3, 37)
         assert checks[0]['name'] == 'preflight'
-        expected = {'preflight', 'fixture-tests', 'host',
+        expected = {'preflight', 'native-tests', 'fixture-tests', 'host',
                     *(f'{profile}-{name}' for name in (*BOOT_TESTS, 'recovery'))}
         if profile == 'journal':
             expected.update(('journal-group-recovery', 'journal-orphan', 'journal-cache', 'journal-held'))
@@ -173,6 +175,8 @@ def selftest():
         assert checks[-1]['status'] == ('planned' if profile == 'journal' else 'skipped')
         assert all(not arg.startswith('/') for item in checks for arg in item.get('command', []))
     all_checks = plan(PROFILES, 4, build=True)
+    assert all_checks[2]['name'] == 'native-tests'
+    assert all_checks[2]['command'][-1] == '$HOST'
     assert sum(x['name'] == 'fixture-tests' for x in all_checks) == 1
     assert sum(x['name'] == 'host' for x in all_checks) == 1
     assert all_checks[1]['name'] == 'build-kernel'
@@ -201,7 +205,8 @@ def selftest():
         args = SimpleNamespace(all=False, profile='journal', cpus=1, timeout=None, kernel=kernel)
         def fake_inputs(_args, _out, manifest, _env):
             manifest['provenance'] = {'kernel_origin': 'supplied'}
-            return {'qemu': Path('/placeholder/qemu'), 'clang': Path('/placeholder/clang'), 'guards': {}}
+            return {'qemu': Path('/placeholder/qemu'), 'clang': Path('/placeholder/clang'),
+                    'cargo': Path('/placeholder/cargo'), 'host': 'test-host', 'guards': {}}
         for name, integrity in (('ok', None), ('child-fail', None), ('preflight-fail', None),
                                 ('changed', [None, None, RuntimeError('changed')])):
             evidence = path / name
@@ -209,6 +214,8 @@ def selftest():
             calls = []
             def fake_run(command, **kwargs):
                 calls.append(command)
+                if command[0] == '/placeholder/cargo':
+                    assert command[-1] == 'test-host' and 'RUST_MIN_STACK' not in kwargs['env']
                 if '--out' in command:
                     step_out = Path(command[command.index('--out') + 1])
                     step_out.mkdir()
@@ -362,6 +369,7 @@ def inspect_inputs(args, out, manifest, env):
               **{f'ref_snapshot_{name}': (dest, ref_hashes[name]) for name, (_, _, dest) in refs.items()},
               **{f'tool_{name}': (path, hashes[name]) for name, path in tools.items()}}
     return {'qemu': qemu, 'clang': clang, 'git': git, 'commit': git_commit,
+            'cargo': cargo, 'host': host,
             'sources': sources, 'harness': harness, 'guards': guards,
             'cargo_configs': {name: (path, config_hashes[name]) for name, path in config_files.items()}}
 
@@ -430,7 +438,8 @@ def execute(args, out):
         save(out, manifest)
         paths = {'$PYTHON': Path(sys.executable), '$OUT': out, '$KERNEL': out / 'kernel.Image',
                  '$LINUX_IMAGE': out / 'linux.Image', '$BUSYBOX': out / 'busybox',
-                 '$QEMU': context['qemu'], '$CLANG': context['clang']}
+                 '$QEMU': context['qemu'], '$CLANG': context['clang'],
+                 '$CARGO': context['cargo'], '$HOST': context['host']}
         for active in checks[1:]:
             if active['status'] == 'skipped':
                 continue
@@ -441,7 +450,11 @@ def execute(args, out):
             log_path = out / active['log']
             with log_path.open('xb') as log:
                 try:
-                    result = subprocess.run(expand(active['command'], paths), cwd=ROOT, env=env,
+                    step_env = env.copy()
+                    if active['name'] == 'native-tests':
+                        # Only fixture-backed tests require a larger thread stack.
+                        step_env.pop('RUST_MIN_STACK', None)
+                    result = subprocess.run(expand(active['command'], paths), cwd=ROOT, env=step_env,
                                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
                     code = result.returncode
                 except OSError as error:

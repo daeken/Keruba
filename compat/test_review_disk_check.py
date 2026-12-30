@@ -70,6 +70,17 @@ class DiskReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(bad, boot, 'cache')
 
+    def test_native_results(self):
+        first = ('test a ... ok\ntest b ... ignored, needs a fixture\n'
+                 'test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out;\n')
+        second = ('test c ... ok\n'
+                  'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n')
+        self.assertEqual(REVIEW['review_native'](first + second), {'passed': 2, 'ignored': 1})
+        for bad in (first, first + second + second, first.replace('1 passed', '2 passed') + second,
+                    first + second.replace('0 filtered', '1 filtered')):
+            with self.assertRaises(ValueError):
+                REVIEW['review_native'](bad)
+
     def test_offline_reports(self):
         check = REVIEW['check_fsck']
         check(REPORT)
