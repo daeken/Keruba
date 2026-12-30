@@ -114,7 +114,8 @@ Each live process has one execution context. Fork eagerly copies pages,
 and vfork transfers the context while its parent is suspended. CPU 0
 may run a context directly, or move it out of its task and reserve a
 secondary. The reservation identifies the CPU, task, principal, exact
-space generation and dispatch sequence. No other CPU can receive that
+space generation and dispatch sequence. The same record owns the suspended
+context and its dispatch time. No other CPU can receive that
 task or space until return. Each mailbox has two channels. Boot and park
 use release and acquire operations on the control word. A separate
 sequentially consistent exchange carries the packet. A successful claim
@@ -154,8 +155,9 @@ gives no wall-clock bound.
 
 The [execution reservation proof](../verification/handoff/README.md)
 covers issue, local admission, lookup, return and the edit guard. It
-proves that an unrelated transition cannot release a reserved space
-and an old receipt cannot become current again. The
+proves that an unrelated transition cannot release a reserved space,
+a matching return recovers exactly the dispatched context and an old
+receipt cannot become current again. The
 [mailbox proof](../verification/exchange/README.md) checks exclusive
 ownership, initialization and the value carried on each transfer. It
 assumes the raw atomic and cell operations implement their adapters.

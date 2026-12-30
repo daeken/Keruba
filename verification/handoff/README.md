@@ -17,7 +17,7 @@ The proof and the image expand the same executable bodies. Both array
 scans share their initialization, loop condition, body, increment and
 result. The proof expansion adds contracts and loop invariants. The runner
 uses `--no-cheating`, checks the Verus and Rust versions, challenges the
-contracts with 16 changes in private copies and runs the host memory tests.
+contracts with 21 changes in private copies and runs the host memory tests.
 
 ## What the contracts establish
 
@@ -30,9 +30,15 @@ contracts with 16 changes in private copies and runs the host memory tests.
   nonzero generation and principal, and room to advance the sequence.
   It changes one slot, preserves all other reservations and advances the
   sequence exactly once. The sequence never wraps.
-- Return requires the exact ticket in the reporting CPU's slot. Rejection
-  of either operation preserves the entire table. Successful return clears
-  just the selected slot and leaves its space unreserved.
+- Each reservation holds its ticket, dispatch time and suspended context
+  in the same record. Issue stores the supplied context or returns it
+  unchanged on failure. A successful completion returns exactly the
+  stored context and clears just that reservation. It requires the
+  matching ticket on the reporting CPU. Rejection preserves the entire
+  table. The task and timestamp queries observe that same record.
+- These properties hold for arbitrary context values. The image instantiates
+  the table with the memory service's noncopyable `Context`. The dispatcher
+  updates the register frame only after recovering that context.
 - The idle scan is exact for every slot. The memory service checks it
   on authorization, withdrawal and recycling. The local admission scan
   additionally checks task, principal and CPU. These are decisions on the
@@ -42,13 +48,16 @@ contracts with 16 changes in private copies and runs the host memory tests.
   at or below the sequence already issued stays stale, including when the
   slot is reused. The executable round trip issues, consumes and reissues
   the same request and rejects the first receipt during the second run.
+  It recovers both original contexts in order. A native test also collects
+  two processors out of order using noncopyable values.
 
 ## Limits
 
 One table is assumed to be authoritative. A ticket carries identity and
 ordering information. The memory service must construct it from the
-correct live context, keep the context inaccessible during the run and
-take all relevant paths through the checks. A successful comparison
+correct live context and take all relevant paths through the checks.
+The contracts identify which context comes back from the table. They
+do not establish the provenance of the incoming register values. A successful comparison
 cannot establish that the hardware completed a TLB invalidation.
 Atomic publication, physical CPU identity, assembly, timer progress,
 frame ownership and the scheduler's use of the decisions remain separate

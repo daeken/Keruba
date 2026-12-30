@@ -17,16 +17,26 @@ MUTATIONS = (
     (SOURCE, "assign the dispatcher", " || ticket.cpu == 0", ""),
     (SOURCE, "allow offline CPUs", "ticket.cpu >= count", "ticket.cpu >= CPUS"),
     (SOURCE, "allow generation zero", "ticket.generation == 0 || ", ""),
-    (SOURCE, "wrap the sequence", "self.epoch.checked_add(1)?", "self.epoch.wrapping_add(1)"),
+    (SOURCE, "wrap the sequence", "self.epoch.checked_add(1)", "Some(self.epoch.wrapping_add(1))"),
     (SOURCE, "ignore receipt CPU", "t.cpu != receipt.cpu || ", ""),
     (SOURCE, "ignore receipt task", " || t.task != receipt.task", ""),
     (SOURCE, "ignore receipt principal", "t.principal != receipt.principal || ", ""),
     (SOURCE, "ignore receipt slot", " || t.slot != receipt.slot", ""),
     (SOURCE, "ignore receipt generation", "t.generation != receipt.generation || ", ""),
     (SOURCE, "replay an old receipt", " || t.epoch != receipt.epoch", ""),
-    (SOURCE, "leave the reservation active", "self.active[source] = None;", ""),
+    (SOURCE, "leave the reservation active",
+     "let run = self.active[source].take()?;\n                    Some(run.context)", "None"),
+    (SOURCE, "return a different CPU's context", "self.active[source].take()?",
+     "self.active[(source + 1) % CPUS].take()?"),
+    (SOURCE, "lose the returned context", "Some(run.context)", "None"),
+    (SOURCE, "replace the dispatch timestamp", "Some(Run { ticket: signed, sent, context });",
+     "Some(Run { ticket: signed, sent: 0, context });"),
+    (SOURCE, "read a different CPU's timestamp",
+     "match &self.active[cpu] {\n                        Some(run) => Some(run.sent),",
+     "match &self.active[0] {\n                        Some(run) => Some(run.sent),"),
+    (PROOF, "exchange the two recovered contexts", "Some((a, b))", "Some((b, a))"),
 )
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "memory::", 23)
+    verify(SOURCE, PROOF, MUTATIONS, "memory::", 27)

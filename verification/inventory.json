@@ -347,7 +347,7 @@
       "id": "M4-EXECUTION-RESERVATIONS",
       "scope": "kernel/linux/src/handoff.rs, the single dispatcher's table of outstanding user executions",
       "status": "verified",
-      "claim": "Issue requires a free online secondary, a distinct task, principal and space slot, nonzero principal and generation, and a fresh nonwrapping sequence. The local admission and idle scans are exact. Only the exact outstanding receipt on the correct CPU releases a reservation. Every other transition retains it. Stale receipts stay stale through subsequent steps. Refusals preserve state.",
+      "claim": "Issue requires a free online secondary, a distinct task, principal and space slot, nonzero principal and generation, and a fresh nonwrapping sequence. Local admission, idle, task and timestamp queries are exact. Each reservation retains the supplied context and dispatch time. Only the exact outstanding receipt on the correct CPU releases it and returns that context. Every other transition preserves the record. Stale receipts stay stale through subsequent steps. Refusals preserve state and a denied issue returns the input context unchanged.",
       "check": "python3 -B verification/handoff/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -595,7 +595,7 @@
       "id": "PO-M4-SMP",
       "state": "open",
       "scope": "kernel/linux/src/{entry.S,workers.rs,exchange.rs,scheduler.rs,selection.rs,platform.rs,memory.rs} and crates/arch-aarch64",
-      "detail": "Show that the live task table and its linear contexts refine one reservation table. Link the selection inputs and cursor to actual service state through signal delivery, retries and slot reuse. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Relate actual packet publication and acquisition to the checked value transfers. Link the request to the response across worker execution, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
+      "detail": "Show that the dispatcher moves the right live context into the verified reservation table and restores it to the same task when applying the returned register frame. Link the selection inputs and cursor to actual service state through signal delivery, retries and slot reuse. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Relate actual packet publication and acquisition to the checked value transfers. Link the request to the response across worker execution, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
     },
     {
       "id": "PO-M4-CONTEXT",

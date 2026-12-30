@@ -15,10 +15,18 @@ macro_rules! handoff_source {
                 pub epoch: u64,
             }
 
-            #[derive(Debug, PartialEq, Eq)]
-            pub(super) struct Outstanding {
+            // A live reservation owns the suspended context. Keeping these
+            // together rules out an occupied CPU with no context to return.
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            struct Run<C> {
+                ticket: Ticket,
+                sent: u64,
+                context: C,
+            }
+
+            pub(super) struct Outstanding<C> {
                 epoch: u64,
-                active: [Option<Ticket>; CPUS],
+                active: [Option<Run<C>>; CPUS],
             }
         }
 
@@ -29,7 +37,8 @@ macro_rules! handoff_source {
             while [i < CPUS]
             [invariant i <= CPUS, clear_prefix(self, slot, i as int), decreases CPUS - i,]
             {
-                if let Some(t) = self.active[i] {
+                if let Some(run) = &self.active[i] {
+                    let t = run.ticket;
                     if t.slot == slot {
                         return false;
                     }
@@ -46,7 +55,8 @@ macro_rules! handoff_source {
             while [i < CPUS]
             [invariant i <= CPUS, compatible(self, ticket, i as int), decreases CPUS - i,]
             {
-                if let Some(t) = self.active[i] {
+                if let Some(run) = &self.active[i] {
+                    let t = run.ticket;
                     if ticket.cpu == t.cpu || ticket.task == t.task
                         || ticket.slot == t.slot || ticket.principal == t.principal
                     {
@@ -59,21 +69,21 @@ macro_rules! handoff_source {
         }
 
         $methods! {
-            impl Outstanding {
+            impl<C> Outstanding<C> {
                 pub fn new() -> (out: Self)
                 [
                     ensures valid(&out), out.epoch == 0,
-                        forall |i:int| 0 <= i < CPUS ==> #[trigger] out.active@[i] == None::<Ticket>,
+                        forall |i:int| 0 <= i < CPUS ==> #[trigger] out.active@[i] == None::<Run<C>>,
                 ]
                 {
-                    Self { epoch: 0, active: [None; CPUS] }
+                    Self { epoch: 0, active: [None, None, None, None] }
                 }
 
                 pub fn task(&self, cpu: usize) -> (out: Option<usize>)
                 [
                     ensures out == if cpu < CPUS {
                         match self.active@[cpu as int] {
-                            Some(t) => Some(t.task),
+                            Some(run) => Some(run.ticket.task),
                             None => None,
                         }
                     } else { None },
@@ -82,26 +92,48 @@ macro_rules! handoff_source {
                     if cpu >= CPUS {
                         return None;
                     }
-                    match self.active[cpu] {
-                        Some(t) => Some(t.task),
+                    match &self.active[cpu] {
+                        Some(run) => Some(run.ticket.task),
                         None => None,
                     }
                 }
 
-                pub fn issue(&mut self, ticket: Ticket, count: usize) -> (out: Option<Ticket>)
+                pub fn sent(&self, cpu: usize) -> (out: Option<u64>)
+                [
+                    ensures out == if cpu < CPUS {
+                        match self.active@[cpu as int] {
+                            Some(run) => Some(run.sent),
+                            None => None,
+                        }
+                    } else { None },
+                ]
+                {
+                    if cpu >= CPUS {
+                        return None;
+                    }
+                    match &self.active[cpu] {
+                        Some(run) => Some(run.sent),
+                        None => None,
+                    }
+                }
+
+                pub fn issue(&mut self, ticket: Ticket, count: usize, sent: u64, context: C)
+                    -> (out: Result<Ticket, C>)
                 [
                     requires valid(old(self)),
                     ensures
                         valid(final(self)),
                         step(old(self), final(self), None),
-                        out.is_some() == admissible(old(self), ticket, count),
+                        out.is_ok() == admissible(old(self), ticket, count),
                         match out {
-                            None => *final(self) == *old(self),
-                            Some(signed) => {
+                            Err(c) => *final(self) == *old(self) && c == context,
+                            Ok(signed) => {
                                 &&& signed == stamped(ticket, final(self).epoch)
                                 &&& final(self).epoch as int == old(self).epoch as int + 1
-                                &&& final(self).active@ == old(self).active@.update(ticket.cpu as int, Some(signed))
-                                &&& final(self).active@[ticket.cpu as int] == Some(signed)
+                                &&& old(self).active@[ticket.cpu as int].is_none()
+                                &&& final(self).active@ == old(self).active@.update(ticket.cpu as int,
+                                    Some(Run { ticket: signed, sent, context }))
+                                &&& final(self).active@[ticket.cpu as int] == Some(Run { ticket: signed, sent, context })
                                 &&& !unreserved(final(self), ticket.slot)
                             },
                         },
@@ -111,40 +143,46 @@ macro_rules! handoff_source {
                         || ticket.generation == 0 || ticket.principal == 0
                         || !self.available(ticket)
                     {
-                        return None;
+                        return Err(context);
                     }
-                    let epoch = self.epoch.checked_add(1)?;
+                    let Some(epoch) = self.epoch.checked_add(1) else { return Err(context); };
                     let signed = Ticket { epoch, ..ticket };
                     self.epoch = epoch;
-                    self.active[ticket.cpu] = Some(signed);
-                    Some(signed)
+                    self.active[ticket.cpu] = Some(Run { ticket: signed, sent, context });
+                    Ok(signed)
                 }
 
-                pub fn accept(&mut self, source: usize, receipt: Ticket) -> (out: bool)
+                pub fn accept(&mut self, source: usize, receipt: Ticket) -> (out: Option<C>)
                 [
                     requires valid(old(self)),
                     ensures
                         valid(final(self)),
-                        step(old(self), final(self), if out { Some(receipt) } else { None }),
-                        out == exact(old(self), source, receipt),
+                        step(old(self), final(self), if out.is_some() { Some(receipt) } else { None }),
+                        out.is_some() == exact(old(self), source, receipt),
                         final(self).epoch == old(self).epoch,
-                        !out ==> *final(self) == *old(self),
-                        out ==> final(self).active@ == old(self).active@.update(source as int, None::<Ticket>),
-                        out ==> unreserved(final(self), receipt.slot),
+                        match out {
+                            None => *final(self) == *old(self),
+                            Some(context) => {
+                                &&& old(self).active@[source as int].unwrap().context == context
+                                &&& final(self).active@ == old(self).active@.update(source as int, None::<Run<C>>)
+                                &&& unreserved(final(self), receipt.slot)
+                            },
+                        },
                 ]
                 {
                     if source == 0 || source >= CPUS {
-                        return false;
+                        return None;
                     }
-                    let Some(t) = self.active[source] else { return false; };
+                    let Some(run) = &self.active[source] else { return None; };
+                    let t = run.ticket;
                     if t.cpu != receipt.cpu || t.task != receipt.task
                         || t.principal != receipt.principal || t.slot != receipt.slot
                         || t.generation != receipt.generation || t.epoch != receipt.epoch
                     {
-                        return false;
+                        return None;
                     }
-                    self.active[source] = None;
-                    true
+                    let run = self.active[source].take()?;
+                    Some(run.context)
                 }
             }
         }
@@ -156,11 +194,11 @@ macro_rules! data {
 }
 
 macro_rules! methods {
-    (impl $ty:ident {
+    (impl<$param:ident> $ty:ident<$arg:ident> {
         $($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
         [$($contracts:tt)*] $body:block)*
     }) => {
-        impl $ty {
+        impl<$param> $ty<$arg> {
             $($vis fn $name($($args)*) -> $ret $body)*
         }
     };
@@ -170,7 +208,7 @@ macro_rules! scan {
     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
         [$($contracts:tt)*] { $($start:tt)* }
         while [$($condition:tt)*] [$($invariants:tt)*] $body:block { $($end:tt)* }) => {
-        impl Outstanding {
+        impl<C> Outstanding<C> {
             $vis fn $name($($args)*) -> $ret {
                 $($start)*
                 while $($condition)* $body
@@ -181,6 +219,13 @@ macro_rules! scan {
 }
 
 handoff_source!(data, methods, scan);
+
+#[cfg(test)]
+impl<C> Outstanding<C> {
+    pub(super) fn held_for_test(&self, cpu: usize) -> &C {
+        &self.active[cpu].as_ref().unwrap().context
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -205,7 +250,7 @@ mod tests {
     #[test]
     fn exclusivity_and_completion_are_bound_to_the_exact_dispatch() {
         let mut runs = Outstanding::new();
-        let one = runs.issue(T, 4).unwrap();
+        let one = runs.issue(T, 4, 100, 17).unwrap();
         for bad in [
             Ticket { cpu: 1, ..U },
             Ticket { task: 2, ..U },
@@ -215,10 +260,10 @@ mod tests {
             Ticket { cpu: 4, ..U },
         ] {
             let before = (runs.epoch, runs.active);
-            assert_eq!(runs.issue(bad, 4), None);
+            assert_eq!(runs.issue(bad, 4, 101, 19), Err(19));
             assert_eq!((runs.epoch, runs.active), before);
         }
-        let two = runs.issue(U, 4).unwrap();
+        let two = runs.issue(U, 4, 102, 29).unwrap();
         assert!(!runs.idle(4) && !runs.idle(5));
         for bad in [
             Ticket { cpu: 2, ..one },
@@ -235,31 +280,51 @@ mod tests {
             Ticket { epoch: 2, ..one },
         ] {
             let before = (runs.epoch, runs.active);
-            assert!(!runs.accept(1, bad));
-            assert!(!runs.accept(2, one));
+            assert_eq!(runs.accept(1, bad), None);
+            assert_eq!(runs.accept(2, one), None);
             assert_eq!((runs.epoch, runs.active), before);
         }
-        assert!(runs.accept(1, one));
+        assert_eq!(runs.accept(1, one), Some(17));
         assert!(runs.idle(4) && !runs.idle(5));
-        let later = runs.issue(T, 4).unwrap();
-        assert!(!runs.accept(1, one));
+        let later = runs.issue(T, 4, 303, 31).unwrap();
+        assert_eq!(runs.accept(1, one), None);
         assert!(!runs.idle(4));
-        assert!(runs.accept(1, later));
-        assert!(!runs.accept(1, later));
-        assert!(runs.accept(2, two));
+        assert_eq!(runs.accept(1, later), Some(31));
+        assert_eq!(runs.accept(1, later), None);
+        assert_eq!(runs.accept(2, two), Some(29));
         assert!(runs.idle(4) && runs.idle(5));
+    }
+
+    #[test]
+    fn rejected_issue_and_out_of_order_returns_preserve_noncopy_contexts() {
+        let mut runs = Outstanding::new();
+        let one = runs.issue(T, 4, 101, String::from("first")).unwrap();
+        let two = runs.issue(U, 4, 202, String::from("second")).unwrap();
+        let refused = runs.issue(T, 4, 303, String::from("refused")).unwrap_err();
+        assert_eq!(refused, "refused");
+        assert_eq!(runs.sent(1), Some(101));
+        assert_eq!(runs.sent(2), Some(202));
+        assert_eq!(runs.sent(CPUS), None);
+        assert_eq!(runs.accept(2, one), None);
+        assert_eq!(runs.accept(2, two).as_deref(), Some("second"));
+        assert_eq!(runs.sent(2), None);
+        assert_eq!(runs.task(2), None);
+        assert_eq!(runs.sent(1), Some(101));
+        assert_eq!(runs.task(1), Some(T.task));
+        assert_eq!(runs.accept(1, one).as_deref(), Some("first"));
+        assert_eq!(runs.sent(1), None);
     }
 
     #[test]
     fn no_wrap_or_offline_issue() {
         let mut runs = Outstanding::new();
-        assert!(runs.issue(U, 2).is_none());
+        assert!(runs.issue(U, 2, 103, 23).is_err());
         runs.epoch = u64::MAX - 1;
-        let one = runs.issue(T, 3).unwrap();
+        let one = runs.issue(T, 3, 104, 17).unwrap();
         let before = (runs.epoch, runs.active);
-        assert!(runs.issue(U, 3).is_none());
+        assert!(runs.issue(U, 3, 105, 47).is_err());
         assert_eq!((runs.epoch, runs.active), before);
-        assert!(runs.accept(1, one));
-        assert!(runs.issue(T, 3).is_none());
+        assert_eq!(runs.accept(1, one), Some(17));
+        assert_eq!(runs.issue(T, 3, 106, 53), Err(53));
     }
 }

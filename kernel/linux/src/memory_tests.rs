@@ -26,7 +26,7 @@ fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
     assert!(!m.mmu.active(key.slot));
     assert!(
         catch_unwind(AssertUnwindSafe(|| {
-            m.authorize(&m.flights[1].as_ref().unwrap().context.space);
+            m.authorize(&m.runs.held_for_test(1).space);
         }))
         .is_err()
     );

@@ -126,11 +126,6 @@ pub struct Slice {
     pub irq: bool,
 }
 
-struct Flight {
-    context: Context,
-    sent: u64,
-}
-
 pub struct Memory {
     mmu: Mmu,
     ledger: &'static mut Ledger,
@@ -139,8 +134,7 @@ pub struct Memory {
     retired: u64,
     last: Option<Effect>,
     cpus: usize,
-    runs: Outstanding,
-    flights: [Option<Flight>; MAX_CPUS],
+    runs: Outstanding<Context>,
 }
 
 struct CopyPages<'a> {
@@ -171,7 +165,6 @@ impl Memory {
             last: None,
             cpus: 1,
             runs: Outstanding::new(),
-            flights: [const { None }; MAX_CPUS],
         }
     }
     fn reserve_ids(&mut self, needed: u64) -> Result<IdBatch> {
@@ -252,7 +245,7 @@ impl Memory {
         self.cpus = count;
     }
     pub fn busy(&self, cpu: usize) -> bool {
-        self.flights[cpu].is_some()
+        self.runs.sent(cpu).is_some()
     }
     pub fn await_trap(&self, cpu: usize, task: usize) {
         assert_eq!(self.runs.task(cpu), Some(task));
@@ -268,29 +261,28 @@ impl Memory {
             self.mmu.switch(None);
         }
         let table = self.mmu.user_table(slot);
-        let ticket = self
-            .runs
-            .issue(request, self.cpus)
-            .expect("exclusive execution reservation");
         let regs = context.regs;
-        assert!(!self.busy(cpu));
         let sent = nanos();
-        self.flights[cpu] = Some(Flight { context, sent });
+        let Ok(ticket) = self.runs.issue(request, self.cpus, sent, context) else {
+            panic!("exclusive execution reservation");
+        };
         platform::post(ticket, table, regs);
         sent
     }
     pub fn collect(&mut self, cpu: usize) -> Option<(usize, Context, Slice)> {
         platform::healthy();
-        let flight = self.flights[cpu].as_ref()?;
+        let sent = self.runs.sent(cpu)?;
         let Some((ticket, regs, slice)) = platform::complete(cpu) else {
             assert!(
-                nanos().saturating_sub(flight.sent) < 10_000_000_000,
+                nanos().saturating_sub(sent) < 10_000_000_000,
                 "EL0 quantum failed to return"
             );
             return None;
         };
-        assert!(self.runs.accept(cpu, ticket), "unmatched execution receipt");
-        let mut ctx = self.flights[cpu].take().unwrap().context;
+        let mut ctx = self
+            .runs
+            .accept(cpu, ticket)
+            .expect("unmatched execution receipt");
         assert_eq!(ticket.principal, ctx.principal);
         assert_eq!(ticket.slot, ctx.binding.slot);
         assert_eq!(ticket.generation, ctx.binding.generation);
@@ -305,7 +297,6 @@ impl Memory {
     }
     fn no_flights(&self) {
         assert!((0..MAX_CPUS).all(|cpu| self.runs.task(cpu).is_none()));
-        assert!(self.flights.iter().all(Option::is_none));
     }
     fn available(&self) -> usize {
         self.ledger.available()
