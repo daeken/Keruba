@@ -77,12 +77,13 @@ altered observations including the same wrong executable on all four SSH
 boots. Both images and the serial CPIO reproduced with a different checkout
 and Cargo cache.
 
-`check-clean-1e978bf` passed 31 of 32 checks with `--network --stress`.
-The 25 SSH sessions passed on one Keruba boot. Keruba matched all 500
-immediate interrupts. Linux matched 499. On trial 440 (index 439) it
-returned `\r\nkeruba$ ` with no `^C`. The reviewer declined the combined
-run. Its raw corpus and SSH streams matched `check-20261230-17` before
-the two new executable link checks.
+`check-clean-fdd5b2b` passed 31 of 32 checks with `--network --stress`.
+Both images reproduced byte for byte. All 25 SSH sessions passed on
+one Keruba boot. Keruba matched all 500 immediate interrupts. Linux
+matched 498. At indices 265 and 327 it returned `\r\n^Ckeruba$ ` instead
+of `^C\r\nkeruba$ `. In `check-clean-1e978bf` Linux omitted the echo at
+index 439. Both runs remain failed. The [published result](../compat/results/README.md)
+in `eac25cf` is the separate standard comparison.
 
 Failed runs remain on disk. In `-08` Linux reordered the Ctrl-C echo after
 the standard 100 ms pause. In `-09` pasted input echoed a metadata marker.

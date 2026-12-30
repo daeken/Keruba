@@ -52,8 +52,10 @@ dropbear
 ```
 
 Run `readlink /proc/1/exe` and `readlink /proc/$PPID/exe` to see the
-executable for both processes. Each prints `/sbin/dropbear`. In the
-interactive launcher, `exit` closes the shell and requests guest poweroff.
+executable for both processes. Each prints `/sbin/dropbear`. To see the
+shell itself, run `readlink /proc/$$/exe`. It prints `/bin/busybox`.
+In the interactive launcher, `exit` closes the shell and requests guest
+poweroff.
 
 A new checkout needs Rust 1.100.1, Python 3.10+, QEMU 11.1.4 and the
 [pinned BusyBox artifact](compat/m4/README.md). Packaging alone needs
@@ -95,8 +97,8 @@ probe records Keruba's deliberate `-ENOSYS`.
 
 Add `--stress` for 500 immediate interrupts per kernel and, with networking,
 25 consecutive logins. In a [separate clean checkout](docs/progress.md#integration-evidence),
-Keruba passed all 25 logins and 500 interrupts. Linux returned to the
-prompt without echoing `^C` once, so the combined stress run failed.
+Keruba passed all 25 logins and 500 interrupts. Linux echoed `^C` after
+the newline twice, so the combined stress run failed one of 32 checks.
 The standard interactive case uses a 100 ms pause. See the
 [measured scope](docs/linux-compatibility.md) and
 [image contract](docs/linux-initramfs.md).
