@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Bounded, no-initrd, direct-root ext4 interoperability test."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import runpy
+import selectors
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fixture
+
+LINUX = Path('~/keruba-oracle/6.12.121/out/Image').expanduser()
+ORACLE = Path('~/keruba-oracle').expanduser().resolve()
+COMMON = [
+    '[ "$(/bin/busybox echo root-exec)" = root-exec ]',
+    "printf 'KERUBA-EXT4-RW\\n' | cmp - /hello",
+    '[ "$(id -u)" = 0 ]', 'umask 022',
+    '[ -d /proc ]',
+]
+VERIFY_K = [
+    "printf 'keruba-created\\n' | cmp - /root/interop/one",
+    "printf 'keruba-created\\n' | cmp - /root/interop/one-link",
+    '[ "$(stat -c %a /root/interop/one)" = 640 ]',
+    '[ "$(stat -c %h /root/interop/one)" = 2 ]',
+    '[ "$(stat -c %i /root/interop/one)" = "$(stat -c %i /root/interop/one-link)" ]',
+    '[ "$(readlink /root/interop/one-sym)" = one ]',
+]
+VERIFY_L = [
+    "printf 'linux-created\\n' | cmp - /root/interop/two",
+    '[ "$(stat -c %a /root/interop/two)" = 600 ]',
+]
+STAGES = [
+    COMMON + [
+        'umask 022', 'mkdir /root/interop',
+        "printf 'keruba-created\\n' > /root/interop/one",
+        'chmod 640 /root/interop/one',
+        'ln /root/interop/one /root/interop/one-link',
+        'ln -s one /root/interop/one-sym',
+        'sync /root/interop/one',
+    ] + VERIFY_K,
+    COMMON + VERIFY_K + [
+        "printf 'linux-created\\n' > /root/interop/two",
+        'chmod 600 /root/interop/two', 'sync /root/interop/two',
+    ] + VERIFY_L,
+    COMMON + VERIFY_K + VERIFY_L + [
+        "printf 'keruba-again\\n' > /root/interop/final",
+        'sync /root/interop/final',
+        "printf 'keruba-again\\n' | cmp - /root/interop/final",
+    ],
+    COMMON + VERIFY_K + VERIFY_L + [
+        "printf 'keruba-again\\n' | cmp - /root/interop/final",
+        'if (printf forbidden > /root/interop/readonly-write) 2>/dev/null; then exit 77; fi',
+        '[ ! -e /root/interop/readonly-write ]',
+    ],
+]
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def boot(command, steps, log, err, timeout):
+    """Wait for the login shell prompt before feeding commands and require shutdown."""
+    script = 'set -e; ' + '; '.join(steps) + '; echo ROOT-TEST-PASS'
+    inputs = ('/bin/sh -c ' + shlex.quote(script) + '\necho ROOT-STATUS:$?\nexit\n').encode()
+    raw = bytearray()
+    sent = False
+    deadline = time.monotonic() + timeout
+    with err.open('wb') as stderr, subprocess.Popen(command, stdin=subprocess.PIPE,
+                                                     stdout=subprocess.PIPE, stderr=stderr) as proc:
+        try:
+            with selectors.DefaultSelector() as watch:
+                watch.register(proc.stdout, selectors.EVENT_READ)
+                while watch.get_map():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError('guest did not finish before timeout')
+                    events = watch.select(remaining)
+                    if not events:
+                        raise TimeoutError('guest did not finish before timeout')
+                    for key, _ in events:
+                        chunk = os.read(key.fd, 65536)
+                        if not chunk:
+                            watch.unregister(proc.stdout)
+                            continue
+                        raw.extend(chunk)
+                        if len(raw) > 4 * 1024 * 1024:
+                            raise RuntimeError('guest serial output exceeded 4 MiB')
+                        if not sent and b'keruba$ ' in raw:
+                            proc.stdin.write(inputs)
+                            proc.stdin.flush()
+                            sent = True
+            status = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            log.write_bytes(raw)
+    lines = bytes(raw).replace(b'\r', b'').splitlines()
+    if (not sent or status != 0 or lines.count(b'ROOT-TEST-PASS') != 1
+            or lines.count(b'ROOT-STATUS:0') != 1
+            or not any(b'Power down' in line or b'Keruba power down' in line for line in lines)
+            or any(bad in raw for bad in (b'Kernel panic', b'Oops:', b'BUG:'))):
+        raise RuntimeError(f'guest failed (QEMU status {status}); see {log}')
+
+
+def run(args):
+    out = args.out.expanduser().resolve()
+    if out == ORACLE or not out.is_relative_to(ORACLE):
+        raise ValueError('--out must name a new directory below ~/keruba-oracle')
+    out.mkdir(parents=True, exist_ok=False)
+    qemu = shutil.which(args.qemu)
+    if not qemu:
+        raise ValueError('QEMU executable not found')
+    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
+    linux = args.linux_image.expanduser().resolve(strict=True)
+    other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
+    disk = out / 'root.img'
+    print('creating bootable fixture', flush=True)
+    (out / 'initial.sha256').write_text(fixture.create(disk, boot=True) + '\n')
+    for index, kernel in enumerate((other, linux, other, other)):
+        readonly = index == 3
+        before = digest(disk)
+        command = driver['qemu_command'](qemu, kernel, None, disk, cpus=args.cpus,
+                                         readonly=readonly, root=True)
+        if '-initrd' in command:
+            raise RuntimeError('direct-root boot unexpectedly includes an initrd')
+        (out / f'boot-{index}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
+        print(f'boot {index}: {kernel}' + (' (read-only)' if readonly else ''), flush=True)
+        # BusyBox poweroff -f skips Linux's userspace shutdown sequence.
+        # End the Linux write mount before that forced poweroff. Keruba
+        # drains tasks and finishes the volume in its own shutdown path.
+        steps = STAGES[index]
+        if kernel == linux and not readonly:
+            steps = steps + ['sync', 'mount -n -t ext4 -o remount,ro /dev/vda /']
+        boot(command, steps, out / f'boot-{index}.serial.log',
+             out / f'boot-{index}.stderr.log', args.timeout)
+        after = digest(disk)
+        if readonly and before != after:
+            raise RuntimeError('read-only guest changed the image')
+        report = fixture.check(disk)
+        (out / f'boot-{index}.e2fsck.log').write_text(report)
+        (out / f'boot-{index}.sha256').write_text(after + '\n')
+        print(f'boot {index}: passed, e2fsck clean', flush=True)
+    print(f'direct-root interoperability passed: {out}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out', type=Path, required=True, help='new directory under ~/keruba-oracle')
+    parser.add_argument('--linux-image', type=Path, default=LINUX)
+    parser.add_argument('--kernel', type=Path, help='Keruba Image with disk support')
+    parser.add_argument('--linux-only', action='store_true')
+    parser.add_argument('--qemu', default='qemu-system-aarch64')
+    parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
+    parser.add_argument('--timeout', type=int, default=120, help='seconds per boot')
+    args = parser.parse_args()
+    if args.linux_only == bool(args.kernel):
+        parser.error('choose exactly one of --linux-only or --kernel')
+    if args.timeout <= 0:
+        parser.error('--timeout must be positive')
+    try:
+        run(args)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f'root interop: {exc}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

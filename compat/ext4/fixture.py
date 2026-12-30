@@ -33,7 +33,7 @@ cat image
 '''
 _CHECK = r'''set -eu
 cat > /tmp/image
-e2fsck -fn /tmp/image
+LC_ALL=C e2fsck -fn /tmp/image
 '''
 _COMMANDS = '''cd /
 write /work/hello hello
@@ -123,11 +123,22 @@ def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=F
 def check(image):
     """Run e2fsck -fn against a container-side copy; return its output or raise."""
     with Path(image).open('rb') as source:
+        source.seek(1024 + 0x3a)
+        state = source.read(2)
+        source.seek(0)
         proc = subprocess.run(_docker(_CHECK), stdin=source, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT)
     output = proc.stdout.decode(errors='replace')
     if proc.returncode:
         raise RuntimeError(f'e2fsck failed (exit {proc.returncode}):\n{output}')
+    # e2fsck -fn can exit zero while reporting stale counters after a
+    # forced reboot. Require a clean superblock and the complete five
+    # passes with no additional diagnostics in this pinned C locale.
+    lines = output.strip().splitlines()
+    if (state != b'\x01\x00' or len(lines) != 7 or not lines[0].startswith('e2fsck ')
+            or not all(lines[n].startswith(f'Pass {n}: ') for n in range(1, 6))
+            or not lines[-1].startswith('/tmp/image: ') or not lines[-1].endswith(' blocks')):
+        raise RuntimeError(f'unclean ext4 image or unexpected e2fsck output (s_state={state.hex()}):\n{output}')
     return output
 
 

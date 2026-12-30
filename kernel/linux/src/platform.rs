@@ -262,6 +262,8 @@ pub struct Boot {
     #[cfg(keruba_network)]
     pub devices: (crate::virtio::Nic, crate::virtio::Rng),
     #[cfg(feature = "disk")]
+    pub disk_root: Option<bool>,
+    #[cfg(feature = "disk")]
     pub block: crate::virtio::Block,
     #[cfg(feature = "disk")]
     pub staging: &'static mut [keruba_linux::ext4::Block],
@@ -289,10 +291,15 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         if plan.pool != POOL {
             return Err("pool mismatch");
         }
-        if !info
-            .bootargs
-            .split(|b| *b == b' ')
-            .any(|s| s == b"rdinit=/init")
+        #[cfg(feature = "disk")]
+        let root = info.disk_root();
+        #[cfg(not(feature = "disk"))]
+        let root = None::<bool>;
+        if root.is_none()
+            && !info
+                .bootargs
+                .split(|b| *b == b' ')
+                .any(|s| s == b"rdinit=/init")
         {
             return Err("rdinit");
         }
@@ -300,23 +307,30 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
             .bootargs
             .split(|b| *b == b' ')
             .any(|s| s == b"keruba.audit=memory");
-        Ok((plan, audit, cpus))
+        Ok((plan, audit, cpus, root))
     })();
-    let (plan, audit, cpus) = match result {
+    let (plan, audit, cpus, root) = match result {
         Ok(value) => value,
         Err(msg) => {
             uart.write_args(format_args!("Keruba boot refused {msg}\n"));
             poweroff()
         }
     };
-    uart.write_args(format_args!(
-        "Keruba initrd {:#x}..{:#x}, {} frames\n",
-        plan.archive.start, plan.archive.end, FRAMES
-    ));
-    // SAFETY: archive is inside the read-only input reservation. The FS arena
-    // is separately linked in BSS and passed on exactly once.
-    let archive =
-        unsafe { core::slice::from_raw_parts(plan.archive.start as *const u8, plan.archive.len()) };
+    let archive = if let Some(ro) = root {
+        uart.write_args(format_args!(
+            "Keruba root /dev/vda ext4 read_only={ro}, {} frames\n",
+            FRAMES
+        ));
+        &[][..]
+    } else {
+        uart.write_args(format_args!(
+            "Keruba initrd {:#x}..{:#x}, {} frames\n",
+            plan.archive.start, plan.archive.end, FRAMES
+        ));
+        // SAFETY: validated nonempty input inside the read-only reservation.
+        unsafe { core::slice::from_raw_parts(plan.archive.start as *const u8, plan.archive.len()) }
+    };
+    // SAFETY: the FS arena is separately linked in BSS and passed on once.
     let files = unsafe { &mut *addr_of_mut!(FILES) };
     let ledger = unsafe { &mut *addr_of_mut!(LEDGER) };
     let memory = Memory::new(
@@ -352,6 +366,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         memory,
         archive,
         files,
+        #[cfg(feature = "disk")]
+        disk_root: root,
         #[cfg(feature = "disk")]
         block,
         // SAFETY: the unique mutable borrow lasts for this boot.

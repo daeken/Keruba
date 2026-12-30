@@ -1,4 +1,4 @@
-//! Composition root for the external-initramfs image. All traps return to one
+//! Boot a static Linux userspace from newc or ext4. All traps return to one
 //! serialized dispatcher. A blocked syscall retains scalars, never a reference
 //! into a user address space or a borrowed descriptor.
 #![cfg_attr(not(test), no_std, no_main)]
@@ -177,18 +177,36 @@ fn start(boot: memory::Boot) -> ! {
         media: &mut block,
         staging: boot.staging,
     };
-    let result = newc::unpack(boot.archive, |e| {
-        fs.insert_newc(vfs::NewcEntry {
-            path: e.path,
-            data: e.data,
-            mode: e.mode,
-            uid: e.uid,
-            gid: e.gid,
-            major: e.major,
-            minor: e.minor,
+    let load_archive = |fs: &mut Vfs<'_>| {
+        newc::unpack(boot.archive, |e| {
+            fs.insert_newc(vfs::NewcEntry {
+                path: e.path,
+                data: e.data,
+                mode: e.mode,
+                uid: e.uid,
+                gid: e.gid,
+                major: e.major,
+                minor: e.minor,
+            })
+            .is_ok()
         })
-        .is_ok()
-    });
+    };
+    let init_path = "/init";
+    #[cfg(not(feature = "disk"))]
+    let result = load_archive(&mut fs);
+    #[cfg(feature = "disk")]
+    let (result, init_path) = if let Some(ro) = boot.disk_root {
+        let result = disk
+            .mount(&mut fs, ROOT, ro)
+            .and_then(|()| fs.install_root_devices());
+        if let Err(e) = result {
+            boot.uart
+                .write_args(format_args!("Keruba boot refused ext4 errno {e}\n"));
+        }
+        (result.map_err(|_| newc::Error::Rejected), "/sbin/init")
+    } else {
+        (load_archive(&mut fs), init_path)
+    };
     if let Err(e) = result {
         // The device owner already posted RX buffers during bootstrap.
         // Refusing the archive must stop those queues too.
@@ -199,10 +217,15 @@ fn start(boot: memory::Boot) -> ! {
             rng.stop();
         }
         #[cfg(feature = "disk")]
-        disk.media.stop();
+        if let Err(err) = disk.shutdown(&mut fs) {
+            boot.uart
+                .write_args(format_args!("Keruba disk shutdown errno {err}\n"));
+        }
         boot.memory.assert_drained();
-        boot.uart
-            .write_args(format_args!("Keruba boot refused newc {e:?}\n"));
+        if init_path == "/init" {
+            boot.uart
+                .write_args(format_args!("Keruba boot refused newc {e:?}\n"));
+        }
         memory::poweroff()
     }
     let mut mem = boot.memory;
@@ -220,7 +243,7 @@ fn start(boot: memory::Boot) -> ! {
     #[cfg(not(keruba_network))]
     let mut net = net::Offline;
     let mut args = exec::Arguments::new();
-    args.push(b"/init").unwrap();
+    args.push(init_path.as_bytes()).unwrap();
     args.finish_args();
     args.push(b"HOME=/").unwrap();
     args.push(b"TERM=linux").unwrap();
@@ -228,7 +251,7 @@ fn start(boot: memory::Boot) -> ! {
         &mut mem,
         &fs,
         ROOT,
-        b"/init",
+        init_path.as_bytes(),
         &args,
         net.seed().expect("process entropy"),
     ) {
@@ -243,7 +266,7 @@ fn start(boot: memory::Boot) -> ! {
             }
             mem.assert_drained();
             boot.uart
-                .write_args(format_args!("Keruba boot refused /init errno {e}\n"));
+                .write_args(format_args!("Keruba boot refused {init_path} errno {e}\n"));
             memory::poweroff()
         }
     };
@@ -271,7 +294,7 @@ fn start(boot: memory::Boot) -> ! {
         )
     }
     boot.uart.write_args(format_args!(
-        "Keruba EL0 /init entry={:#x} sp={:#x}\n",
+        "Keruba EL0 {init_path} entry={:#x} sp={:#x}\n",
         img.regs.pc, img.regs.sp
     ));
     mem.start_workers(boot.cpus);

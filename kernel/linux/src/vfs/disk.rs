@@ -5,6 +5,7 @@ use super::*;
 use crate::ext4::{self, BLOCK_SIZE, Block, Device, FIRST_INO, Metadata, ROOT_INO, Volume};
 
 mod batch;
+mod devices;
 mod dir;
 mod import;
 #[cfg(test)]

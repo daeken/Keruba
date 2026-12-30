@@ -70,9 +70,22 @@ test environment only with trusted inputs.
 
 ## Save files on an ext4 disk
 
-The optional disk image mounts a **read-write ext4 filesystem** over
-VirtIO. Use a new filename and the [offline fixture tools](compat/ext4/README.md).
+Keruba can **boot directly from read-write ext4** over VirtIO. BusyBox
+`/sbin/init`, its shell, applets and configuration all come from the disk.
+Use a new filename and the [offline fixture tools](compat/ext4/README.md).
 QEMU writes the image in place. Use only disposable, trusted test disks.
+
+```sh
+python3 -B scripts/linux_disk.py --root --create --cpus 4 ~/keruba-oracle/root.img
+```
+
+In ash, try `echo hello >/root/message` and `exit`. Boot again with
+`python3 -B scripts/linux_disk.py --root ~/keruba-oracle/root.img` and
+run `cat /root/message`. Add `--read-only` to inspect the same disk
+without changing any bytes. The [direct-root test](compat/ext4/ROOT.md)
+boots Keruba and Linux from one image without an initramfs.
+
+To keep the RAM root and mount a separate data disk, run
 
 ```sh
 python3 -B scripts/linux_disk.py --create ~/keruba-oracle/data.img

@@ -14,7 +14,8 @@ python3 -m unittest discover -s compat/ext4 -v
 ```
 
 Creation refuses to overwrite an existing output. `check` invokes `e2fsck -fn`
-on a copy, and raises an error on nonzero status; it never writes to the source,
+on a copy. It requires a clean superblock, status zero and exactly the five
+passes with a summary and no extra diagnostics. It never writes to the source,
 even if it is corrupt. The `create` and `check` functions are also available
 as a Python API. `create` returns the image SHA-256, and `check` returns the
 checker output or raises `RuntimeError`. Tests use temporary files under

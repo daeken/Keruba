@@ -29,6 +29,20 @@ pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
 /// and kernel stack, is withheld. So are the loader prefix and every byte
 /// beyond the pool, even after the archive has been copied.
 pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Result<Plan, Error> {
+    #[cfg(feature = "disk")]
+    if boot.disk_root().is_some() {
+        if boot.ram_start != RAM.start || boot.ram_size != RAM.len() {
+            return Err(Error::Ram);
+        }
+        if image_end <= IMAGE.start || image_end > IMAGE.end || !image_end.is_multiple_of(PAGE) {
+            return Err(Error::Image);
+        }
+        dtb_range(dtb, len)?;
+        return Ok(Plan {
+            pool: POOL,
+            archive: 0..0,
+        });
+    }
     let checked = geometry::admit(geometry::Candidate {
         ram_start: boot.ram_start,
         ram_size: boot.ram_size,
@@ -49,6 +63,40 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "disk")]
+    #[test]
+    fn disk_boot_retains_the_whole_input_reservation() {
+        let mut boot = Boot {
+            ram_start: RAM.start,
+            ram_size: RAM.len(),
+            initrd_start: 0,
+            initrd_end: 0,
+            bootargs: b"root=/dev/vda rootfstype=ext4 rw init=/sbin/init",
+        };
+        let plan = admit(&boot, IMAGE.end, POOL.end, 40).unwrap();
+        assert_eq!(plan.pool, POOL);
+        assert!(plan.archive.is_empty());
+        assert_eq!(
+            admit(&boot, IMAGE.end + PAGE, POOL.end, 40).unwrap_err(),
+            Error::Image
+        );
+        assert_eq!(
+            admit(&boot, IMAGE.end, POOL.end - 8, 40).unwrap_err(),
+            Error::Dtb
+        );
+        boot.ram_size -= PAGE;
+        assert_eq!(
+            admit(&boot, IMAGE.end, POOL.end, 40).unwrap_err(),
+            Error::Ram
+        );
+        boot.ram_size += PAGE;
+        boot.initrd_end = INPUTS.start + PAGE;
+        assert_eq!(
+            admit(&boot, IMAGE.end, POOL.end, 40).unwrap_err(),
+            Error::Initrd
+        );
+    }
 
     #[test]
     fn pool_never_clips_boot_inputs() {

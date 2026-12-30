@@ -27,6 +27,44 @@ pub struct Boot<'a> {
     pub bootargs: &'a [u8],
 }
 
+#[cfg(feature = "disk")]
+impl Boot<'_> {
+    /// A missing initramfs is accepted only with an explicit, unambiguous
+    /// raw ext4 root, init path and access mode.
+    pub fn disk_root(&self) -> Option<bool> {
+        if (self.initrd_start, self.initrd_end) != (0, 0) {
+            return None;
+        }
+        disk_args(self.bootargs)
+    }
+}
+
+#[cfg(feature = "disk")]
+fn disk_args(args: &[u8]) -> Option<bool> {
+    let mut root = None;
+    let mut kind = None;
+    let mut init = None;
+    let mut readonly = None;
+    for arg in args.split(u8::is_ascii_whitespace) {
+        if let Some(v) = arg.strip_prefix(b"root=") {
+            set(&mut root, v).ok()?;
+        } else if let Some(v) = arg.strip_prefix(b"rootfstype=") {
+            set(&mut kind, v).ok()?;
+        } else if let Some(v) = arg.strip_prefix(b"init=") {
+            set(&mut init, v).ok()?;
+        } else if matches!(arg, b"ro" | b"rw") {
+            set(&mut readonly, arg == b"ro").ok()?;
+        } else if arg.starts_with(b"rdinit=") || arg.starts_with(b"rootflags=") {
+            return None;
+        }
+    }
+    if root? == b"/dev/vda" && kind? == b"ext4" && init? == b"/sbin/init" {
+        readonly
+    } else {
+        None
+    }
+}
+
 fn u32be(data: &[u8], off: usize) -> Result<u32, Error> {
     let b = data
         .get(off..off.checked_add(4).ok_or(Error::Truncated)?)
@@ -300,9 +338,15 @@ fn parse_boot<'a>(
     }
     let ram_start = number(&reg[..ac * 4])?;
     let ram_size = number(&reg[ac * 4..])?;
-    let initrd_start = init_start.ok_or(Error::Missing)?;
-    let initrd_end = init_end.ok_or(Error::Missing)?;
-    if ram_size == 0 || ram_start.checked_add(ram_size).is_none() || initrd_start >= initrd_end {
+    let bootargs = bootargs.unwrap_or(b"");
+    let (initrd_start, initrd_end) = match (init_start, init_end) {
+        (Some(start), Some(end)) if start < end => (start, end),
+        (Some(_), Some(_)) => return Err(Error::Structure),
+        #[cfg(feature = "disk")]
+        (None, None) if disk_args(bootargs).is_some() => (0, 0),
+        _ => return Err(Error::Missing),
+    };
+    if ram_size == 0 || ram_start.checked_add(ram_size).is_none() {
         return Err(Error::Structure);
     }
     Ok(Boot {
@@ -310,7 +354,7 @@ fn parse_boot<'a>(
         initrd_end,
         ram_start,
         ram_size,
-        bootargs: bootargs.unwrap_or(b""),
+        bootargs,
     })
 }
 
@@ -411,6 +455,32 @@ mod tests {
         b.extend(NAMES);
         b
     }
+    #[cfg(feature = "disk")]
+    #[test]
+    fn disk_root_needs_explicit_unique_kernel_arguments() {
+        let args = b"console=ttyAMA0 root=/dev/vda rootwait rootfstype=ext4 init=/sbin/init ro";
+        assert_eq!(disk_args(args), Some(true));
+        assert_eq!(
+            disk_args(b"root=/dev/vda rootfstype=ext4 rw init=/sbin/init"),
+            Some(false)
+        );
+        for suffix in [
+            " root=/dev/vda",
+            " init=/sbin/init",
+            " rdinit=/init",
+            " rw",
+            " ro",
+            " rootflags=sync",
+        ] {
+            assert_eq!(disk_args(&[&args[..], suffix.as_bytes()].concat()), None);
+        }
+        assert_eq!(
+            disk_args(b"root=/dev/vdb rootfstype=ext4 rw init=/sbin/init"),
+            None
+        );
+        assert_eq!(disk_args(b"root=/dev/vda rw init=/sbin/init"), None);
+    }
+
     #[test]
     fn valid_tree() {
         let b = tree(false);

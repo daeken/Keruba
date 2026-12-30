@@ -47,6 +47,13 @@ done'''
             self.assertEqual(output.count('Links: 2'), 2)
             fixture.create(empty, size_mib=8, inodes=512, empty=True)
             self.assertIn('Pass 5', fixture.check(empty))
+            # A forced poweroff can leave a dirty root that e2fsck -fn
+            # accepts with status zero. It is not a clean interoperability result.
+            with b.open('r+b') as f:
+                f.seek(1024 + 0x3a)
+                f.write(b'\x00\x00')
+            with self.assertRaisesRegex(RuntimeError, 'unclean ext4 image'):
+                fixture.check(b)
             # Destroy the superblock in a disposable image, and verify failed check
             # does not alter even a byte of the source image.
             with empty.open('r+b') as f:
