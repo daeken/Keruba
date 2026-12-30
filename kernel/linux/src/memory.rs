@@ -2,7 +2,8 @@
 //! or raw pointers here. A Space is a linear edit entitlement issued only by
 //! this boot's bank. Its private dependencies are checked on every translation.
 //! Only the paired Context may start a user continuation. Retirement runs with
-//! EL0 stopped and interrupts masked, and all hardware failures are terminal.
+//! the affected space stopped and interrupts masked. Hardware failures are
+//! terminal. An assigned space returns only through a matched completion.
 
 #[path = "access.rs"]
 mod access;
@@ -10,6 +11,8 @@ mod access;
 mod authority;
 #[path = "frame_ids.rs"]
 mod frame_ids;
+#[path = "handoff.rs"]
+mod handoff;
 #[cfg(not(test))]
 #[path = "platform.rs"]
 mod platform;
@@ -27,6 +30,7 @@ mod user_leaf;
 
 use authority::Authority;
 use frame_ids::{FrameIds, Step};
+use handoff::{Outstanding, Ticket};
 use keruba_linux::layout::PAGE;
 #[cfg(not(test))]
 pub use platform::{Boot, realtime_seconds};
@@ -40,6 +44,7 @@ pub(crate) use retirement::Perm;
 use retirement::{Effect, SpaceKey};
 
 const REGION: usize = 2 << 20;
+pub(crate) const MAX_CPUS: usize = handoff::CPUS;
 const _: () = assert!(PAGE == range::PAGE_SIZE);
 const _: () = assert!(FRAMES <= u16::MAX as usize + 1);
 const EMPTY: usize = usize::MAX;
@@ -97,6 +102,18 @@ pub struct Context {
     pub regs: Registers,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Slice {
+    pub start: u64,
+    pub end: u64,
+    pub irq: bool,
+}
+
+struct Flight {
+    context: Context,
+    sent: u64,
+}
+
 pub struct Memory {
     mmu: Mmu,
     ledger: &'static mut Ledger,
@@ -104,6 +121,9 @@ pub struct Memory {
     live: [Authority; SPACES],
     retired: u64,
     last: Option<Effect>,
+    cpus: usize,
+    runs: Outstanding,
+    flights: [Option<Flight>; MAX_CPUS],
 }
 
 struct CopyPages<'a> {
@@ -132,6 +152,9 @@ impl Memory {
             live: [Authority::EMPTY; SPACES],
             retired: 0,
             last: None,
+            cpus: 1,
+            runs: Outstanding::EMPTY,
+            flights: [const { None }; MAX_CPUS],
         }
     }
     fn reserve_ids(&mut self, needed: u64) -> Result<IdBatch> {
@@ -171,6 +194,7 @@ impl Memory {
         }
     }
     fn authorize(&self, space: &Space) {
+        assert!(self.runs.idle(space.key.slot), "space executing remotely");
         assert!(
             authority::live(self.live[space.key.slot], space.key),
             "stale address space"
@@ -202,6 +226,79 @@ impl Memory {
     pub fn activate(&mut self, space: &Space) {
         self.authorize(space);
         self.mmu.switch(Some(space.key.slot));
+    }
+    pub fn start_workers(&mut self, count: usize) {
+        assert_eq!(self.cpus, 1);
+        assert!((1..=MAX_CPUS).contains(&count));
+        self.mmu.start_workers(count);
+        self.cpus = count;
+    }
+    pub fn busy(&self, cpu: usize) -> bool {
+        self.flights[cpu].is_some()
+    }
+    pub fn await_trap(&self, cpu: usize, task: usize) {
+        assert_eq!(self.runs.active[cpu].unwrap().task, task);
+        platform::await_trap(cpu);
+    }
+    pub fn assign(&mut self, cpu: usize, task: usize, context: Context) {
+        self.authorize(&context.space);
+        assert_eq!(context.binding, context.space.key);
+        let SpaceKey { slot, generation } = context.binding;
+        // CPU 0 must give up its own translations before another CPU can
+        // acquire the context. No user mapping is shared across roots.
+        if self.mmu.active(slot) {
+            self.mmu.switch(None);
+        }
+        let table = self.mmu.user_table(slot);
+        let ticket = self
+            .runs
+            .issue(
+                Ticket {
+                    cpu,
+                    task,
+                    principal: context.principal,
+                    slot,
+                    generation,
+                    epoch: 0,
+                },
+                self.cpus,
+            )
+            .expect("exclusive execution reservation");
+        let regs = context.regs;
+        assert!(!self.busy(cpu));
+        self.flights[cpu] = Some(Flight {
+            context,
+            sent: nanos(),
+        });
+        platform::post(ticket, table, regs);
+    }
+    pub fn collect(&mut self, cpu: usize) -> Option<(usize, Context, Slice)> {
+        platform::healthy();
+        let flight = self.flights[cpu].as_ref()?;
+        let Some((ticket, regs, slice)) = platform::complete(cpu) else {
+            assert!(
+                nanos().saturating_sub(flight.sent) < 10_000_000_000,
+                "EL0 quantum failed to return"
+            );
+            return None;
+        };
+        assert!(self.runs.accept(cpu, ticket), "unmatched execution receipt");
+        let mut ctx = self.flights[cpu].take().unwrap().context;
+        assert_eq!(ticket.principal, ctx.principal);
+        assert_eq!(ticket.slot, ctx.binding.slot);
+        assert_eq!(ticket.generation, ctx.binding.generation);
+        self.authorize(&ctx.space);
+        ctx.regs = regs;
+        Some((ticket.task, ctx, slice))
+    }
+    pub fn park(&mut self) {
+        self.no_flights();
+        platform::park(self.cpus);
+        self.cpus = 1;
+    }
+    fn no_flights(&self) {
+        assert!(self.runs.active.iter().all(Option::is_none));
+        assert!(self.flights.iter().all(Option::is_none));
     }
     fn available(&self) -> usize {
         self.ledger.available()
@@ -480,6 +577,7 @@ impl Memory {
         Ok(child)
     }
     fn revoke_space(&mut self, s: &Space) {
+        self.authorize(s);
         let slot = &mut self.live[s.key.slot];
         *slot = authority::cut_space(*slot, s.key).expect("stale address space");
         if self.mmu.active(s.key.slot) {
@@ -524,6 +622,7 @@ impl Memory {
 }
 impl Memory {
     pub fn assert_drained(&self) {
+        self.no_flights();
         assert!(self.live.iter().copied().all(authority::vacant));
         assert!(self.ledger.records().iter().copied().all(retirement::free));
         assert_eq!(self.available(), FRAMES);

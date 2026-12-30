@@ -104,6 +104,8 @@ impl Kernel<'_> {
             pgid: parent.pgid,
             sid: parent.sid,
             context: Some(ctx),
+            affinity: parent.affinity,
+            last_cpu: parent.last_cpu,
             fds,
             cwd,
             exe: parent.exe,
@@ -270,6 +272,7 @@ impl Kernel<'_> {
     }
     pub(crate) fn shutdown(&mut self) -> ! {
         self.flush_serial();
+        self.drain_workers();
         for i in 0..self.tasks.len() {
             if matches!(
                 self.tasks[i].state,

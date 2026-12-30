@@ -881,9 +881,9 @@ def paired(args):
             actual = parse_serial(raw, initial)
             check_keruba_transport(raw, status)
             record_json(boot / "result.json", actual)
-            policy = compare(linux_result, actual, allow_deferred_policy=True)
-            if policy != ["m3-deferred-call"]:
-                raise RunError("expected the deferred getcpu call to report its explicit policy rejection")
+            # The historical m3-deferred-call name stays in the frozen CPIO.
+            # The image now implements getcpu, including on a single CPU.
+            policy = compare(linux_result, actual)
             if keruba_results:
                 compare(keruba_results[0], actual)
             keruba_results.append(actual)
@@ -896,9 +896,8 @@ def paired(args):
             finish_evidence(out, manifest, boot, evidence)
     if failures:
         raise RunError("\n".join(failures))
-    count = len(linux_results[0]["cases"]) - 1
+    count = len(linux_results[0]["cases"])
     print(f"Matched {count} batch cases and interactive shell on 2 fresh Keruba boots")
-    print("Policy rejection: m3-deferred-call")
     print(out / "manifest.json")
 
 

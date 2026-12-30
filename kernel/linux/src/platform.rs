@@ -1,4 +1,4 @@
-//! Trusted single-PE boundary. All hardware table writes and user-pointer
+//! Trusted CPU boundary. All hardware table writes and user-pointer
 //! dereferences stay here. The Linux personality only receives checked copies.
 #![allow(unsafe_code)]
 use super::{Effect, Ledger, Memory, Perm, Registers, user_leaf};
@@ -19,16 +19,25 @@ use keruba_linux::{
 
 global_asm!(include_str!("entry.S"));
 
+#[path = "workers.rs"]
+mod workers;
+pub(super) use workers::{await_trap, complete, healthy, park, post};
+
 unsafe extern "C" {
     static __image_end: u8;
     static __ro_start: u8;
     static __rw_start: u8;
     static __stack_bottom: u8;
+    static __secondary_stacks: u8;
+    static __emergency_stacks: u8;
     fn enter_user(regs: &mut Registers) -> u64;
 }
 
 #[panic_handler]
 fn panic(info: &PanicInfo<'_>) -> ! {
+    if cpu::mpidr_aff0() != 0 {
+        workers::fail()
+    }
     emergency::report("Keruba", info)
 }
 
@@ -98,6 +107,7 @@ struct Tables {
     root: Table,
     idle: Table,
     ram: Table,
+    worker_ram: Table,
     image: [Table; 32],
     scratch: Table,
     #[cfg(keruba_network)]
@@ -108,6 +118,7 @@ static mut TABLES: Tables = Tables {
     root: ZERO,
     idle: ZERO,
     ram: ZERO,
+    worker_ram: ZERO,
     image: [ZERO; 32],
     scratch: ZERO,
     #[cfg(keruba_network)]
@@ -121,12 +132,12 @@ static mut LEDGER: Ledger = Ledger::EMPTY;
 static mut FILES: [u8; layout::MAX_ARCHIVE] = [0; layout::MAX_ARCHIVE];
 
 fn publish() {
-    // SAFETY: complete single-PE descriptor stores before possible use.
+    // SAFETY: complete the owner's descriptor stores before possible use.
     unsafe { asm!("dsb ishst", "isb", options(nostack)) }
 }
 fn invalidate() {
-    // SAFETY: exact one-PE profile uses ASID zero. Completion includes old
-    // walk state. Never make a replacement until this function has returned.
+    // SAFETY: this CPU owns the root. Any previous CPU has already
+    // invalidated its local translations before returning the context.
     unsafe {
         asm!(
             "dsb ishst",
@@ -146,8 +157,15 @@ impl Tables {
         let rw = (&raw const __rw_start) as usize;
         let end = (&raw const __image_end) as usize;
         let guard = (&raw const __stack_bottom) as usize - PAGE;
+        let secondary = (&raw const __secondary_stacks) as usize;
+        let emergency = (&raw const __emergency_stacks) as usize;
+        assert_eq!(emergency, secondary + 3 * 0x21000);
+        assert_eq!(end, emergency + 4 * 0x9000);
         for pa in (layout::IMAGE.start..end).step_by(PAGE) {
-            if pa == guard {
+            if pa == guard
+                || (secondary..emergency).contains(&pa) && (pa - secondary).is_multiple_of(0x21000)
+                || pa >= emergency && (pa - emergency).is_multiple_of(0x9000)
+            {
                 continue;
             }
             let flags = if pa < ro {
@@ -161,6 +179,9 @@ impl Tables {
             self.image[b].set((pa / PAGE) % 512, pa as u64 | flags | 3);
             self.ram.set(b, self.image[b].descriptor());
         }
+        // This immutable view stops at the linked image. The input
+        // reservation and transient scratch alias belong only to CPU 0.
+        self.worker_ram = self.ram;
         for pa in (INPUTS.start..INPUTS.end).step_by(BLOCK) {
             self.ram
                 .set((pa / BLOCK) % 512, pa as u64 | KERNEL | RO | 1);
@@ -188,34 +209,38 @@ impl Tables {
         }
         self.root.set(0, self.idle.descriptor());
         self.root.set(1, self.ram.descriptor());
+        // SAFETY: the identity mappings cover all CPU 0 bootstrap state.
+        unsafe { enable_mmu(self.root.descriptor() & !3) }
+    }
+}
 
-        let mut sctlr: u64;
-        let granule: u64;
-        unsafe {
-            asm!("mrs {}, sctlr_el1", "mrs {}, id_aa64mmfr0_el1",
+/// Entered once per CPU with its private root and an identity-mapped stack.
+unsafe fn enable_mmu(base: u64) {
+    let mut sctlr: u64;
+    let granule: u64;
+    unsafe {
+        asm!("mrs {}, sctlr_el1", "mrs {}, id_aa64mmfr0_el1",
                       out(reg) sctlr, out(reg) granule)
-        };
-        assert_eq!(sctlr & 0x1005, 0);
-        assert_eq!((granule >> 28) & 15, 0);
-        sctlr = (sctlr & !0x0700001a) | 0x81005;
-        let base = self.root.descriptor() & !3;
-        // SAFETY: one boot PE, no prior translation or cached data. The
-        // executable, live stack and all table pages have identity mappings.
-        unsafe {
-            asm!("dsb sy", "msr mair_el1, {mair}", "msr tcr_el1, {tcr}",
+    };
+    assert_eq!(sctlr & 0x1005, 0);
+    assert_eq!((granule >> 28) & 15, 0);
+    sctlr = (sctlr & !0x0700001a) | 0x81005;
+    // SAFETY: initial entry, no prior translation or cached data. The
+    // executable, live stack and all table pages have identity mappings.
+    unsafe {
+        asm!("dsb sy", "msr mair_el1, {mair}", "msr tcr_el1, {tcr}",
                  "msr ttbr0_el1, {ttbr}", "msr ttbr1_el1, xzr",
                  "msr cpacr_el1, {fp}", "isb", "tlbi vmalle1", "ic iallu",
                  "dsb sy", "isb", "msr sctlr_el1, {ctl}", "isb",
                  mair=in(reg) 0xffu64, tcr=in(reg) 0xb5903519u64,
                  ttbr=in(reg) base, fp=in(reg) 3u64<<20, ctl=in(reg) sctlr,
                  options(nostack));
-        }
-        let ctl: u64;
-        let root: u64;
-        unsafe { asm!("mrs {}, sctlr_el1","mrs {}, ttbr0_el1",out(reg) ctl, out(reg) root) };
-        assert_eq!(ctl & 0x81005, 0x81005);
-        assert_eq!(root, base);
     }
+    let ctl: u64;
+    let root: u64;
+    unsafe { asm!("mrs {}, sctlr_el1","mrs {}, ttbr0_el1",out(reg) ctl, out(reg) root) };
+    assert_eq!(ctl & 0x81005, 0x81005);
+    assert_eq!(root, base);
 }
 
 /// The only handle to this boot's table storage. It never escapes the memory
@@ -226,6 +251,7 @@ pub(super) struct Mmu {
 }
 
 pub struct Boot {
+    pub cpus: usize,
     pub audit: bool,
     pub uart: Uart,
     pub tick: Tick,
@@ -250,7 +276,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         let size = unsafe { u32::from_be(read_volatile((dtb + 4) as *const u32)) } as usize;
         layout::dtb_range(dtb, size).map_err(|_| "DTB length")?;
         let tree = unsafe { core::slice::from_raw_parts(dtb as *const u8, size) };
-        let info = fdt::parse(tree).map_err(|_| "DTB or missing initrd")?;
+        let (info, cpus) = fdt::parse_platform(tree).map_err(|_| "DTB or missing initrd")?;
         let plan = layout::admit(&info, image_end, dtb, size).map_err(|_| "boot layout")?;
         if plan.pool != POOL {
             return Err("pool mismatch");
@@ -266,9 +292,9 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
             .bootargs
             .split(|b| *b == b' ')
             .any(|s| s == b"keruba.audit=memory");
-        Ok((plan, audit))
+        Ok((plan, audit, cpus))
     })();
-    let (plan, audit) = match result {
+    let (plan, audit, cpus) = match result {
         Ok(value) => value,
         Err(msg) => {
             uart.write_args(format_args!("Keruba boot refused {msg}\n"));
@@ -297,6 +323,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     #[cfg(keruba_network)]
     let devices = unsafe { crate::virtio::claim() };
     crate::start(Boot {
+        cpus,
         uart,
         tick,
         memory,
@@ -337,6 +364,21 @@ fn clear(table: &mut Table, i: usize) {
     assert_eq!(table.get(i), 0);
 }
 impl Mmu {
+    pub(super) fn start_workers(&self, count: usize) {
+        // SAFETY: boot CPU only, after one-time GIC setup and layout
+        // validation. Both idle and worker_ram are immutable from here.
+        unsafe {
+            workers::start(
+                count,
+                self.tables.idle.descriptor(),
+                self.tables.worker_ram.descriptor(),
+            )
+        }
+    }
+    pub(super) fn user_table(&self, slot: usize) -> u64 {
+        assert!(!self.active(slot));
+        self.tables.users[slot].l2.descriptor()
+    }
     pub(super) fn active(&self, slot: usize) -> bool {
         self.active == Some(slot)
     }
@@ -418,7 +460,7 @@ impl Mmu {
         }
         if e.perm == Perm::Execute {
             // QEMU TCG has coherent RAM and no modeled dirty D-cache.
-            unsafe { asm!("dsb sy", "ic iallu", "dsb sy", "isb", options(nostack)) };
+            unsafe { asm!("dsb sy", "ic ialluis", "dsb sy", "isb", options(nostack)) };
         }
     }
     pub(super) fn scrub(&mut self, withdrawn: Withdrawal) {
@@ -454,15 +496,20 @@ impl Mmu {
     }
     pub(super) fn enter(&mut self, regs: &mut Registers) -> bool {
         assert!(self.active.is_some());
-        // Only user NZCV flags may survive into the return state. EL0t,
-        // AArch64, IRQ enabled. EL1 always runs with all interrupts masked.
-        regs.pstate = (regs.pstate & 0xf0000000) | 0x340;
-        // SAFETY: matching live context and space, EL1 stack and vectors
-        // installed. The leaf returns only after saving that context.
-        let irq = unsafe { enter_user(regs) };
-        assert_eq!(regs.pstate & 0x1f, 0);
-        irq != 0
+        // SAFETY: CPU 0 holds the context and has activated its private root.
+        unsafe { run_user(regs) }
     }
+}
+
+unsafe fn run_user(regs: &mut Registers) -> bool {
+    // Only user NZCV flags may survive into the return state. EL0t,
+    // AArch64, IRQ enabled. EL1 always runs with all interrupts masked.
+    regs.pstate = (regs.pstate & 0xf0000000) | 0x340;
+    // SAFETY: matching live context and space, EL1 stack and vectors
+    // installed. The leaf returns only after saving that context.
+    let irq = unsafe { enter_user(regs) };
+    assert_eq!(regs.pstate & 0x1f, 0);
+    irq != 0
 }
 
 /// Whole seconds since the epoch from the virt board's PL031. Read at boot

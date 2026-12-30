@@ -31,6 +31,9 @@ impl Kernel<'_> {
             113 => self.clock_gettime(a[0] as i32, a[1]),
             114 => self.clock_getres(a[0] as i32, a[1]),
             115 => self.nanosleep(a[0] as i32, a[1] as u32, a[2]),
+            122 | 123 => self.affinity(num == 122, a[0] as i32, a[1] as u32 as usize, a[2]),
+            // Every syscall returns through the round-robin dispatcher.
+            124 => Ok(0),
             142 => self.reboot(a[0] as u32, a[1] as u32, a[2] as u32),
             143 | 145 => keep_ids(&a[..2], true),
             144 | 146 => keep_ids(&a[..1], false),
@@ -45,12 +48,66 @@ impl Kernel<'_> {
             163 => self.prlimit(0, a[0] as u32, 0, a[1]),
             164 => self.prlimit(0, a[0] as u32, a[1], 0),
             167 => self.prctl(a[0] as i32, a[1]),
+            168 => self.getcpu(a[0], a[1]),
             169 => self.gettimeofday(a[0], a[1]),
             174..=177 => Ok(0),
             179 => self.sysinfo(a[0]),
             261 => self.prlimit(a[0] as i32, a[1] as u32, a[2], a[3]),
             _ => Err(ENOSYS),
         }
+    }
+
+    fn getcpu(&mut self, cpu: usize, node: usize) -> Result<usize, i32> {
+        if cpu != 0 {
+            self.check_write(cpu, 4)?;
+        }
+        if node != 0 {
+            self.check_write(node, 4)?;
+        }
+        if cpu != 0 {
+            self.copyout(cpu, &(self.task().last_cpu as u32).to_le_bytes())?;
+        }
+        if node != 0 {
+            self.copyout(node, &0u32.to_le_bytes())?;
+        }
+        Ok(0)
+    }
+
+    fn affinity(&mut self, set: bool, pid: i32, len: usize, addr: usize) -> Result<usize, i32> {
+        // The raw AArch64 ABI returns the number of bytes in the kernel
+        // mask. The pinned topology fits in one unsigned long.
+        const WORD: usize = size_of::<usize>();
+        if !set && (len < WORD || !len.is_multiple_of(WORD)) {
+            return Err(EINVAL);
+        }
+        let mut bytes = [0; WORD];
+        if set {
+            self.copyin(addr, &mut bytes[..len.min(WORD)])?;
+        }
+        let i = if pid == 0 {
+            self.current
+        } else {
+            self.tasks
+                .iter()
+                .position(|t| t.state != State::Free && t.pid == pid)
+                .ok_or(ESRCH)?
+        };
+        if !set {
+            self.copyout(addr, &self.tasks[i].affinity.to_le_bytes())?;
+            return Ok(WORD);
+        }
+        let mask = usize::from_le_bytes(bytes) & ((1 << self.cpus) - 1);
+        if mask == 0 {
+            return Err(EINVAL);
+        }
+        let task = &mut self.tasks[i];
+        // A peer may still be executing under its old mask. The worker
+        // never calls back into the dispatcher. Its timer bounds this wait.
+        if task.state == State::Live && task.context.is_none() && mask & (1 << task.last_cpu) == 0 {
+            self.memory.await_trap(task.last_cpu, i);
+        }
+        task.affinity = mask;
+        Ok(0)
     }
 
     fn prctl(&mut self, option: i32, arg: usize) -> Result<usize, i32> {
@@ -91,7 +148,7 @@ impl Kernel<'_> {
         match clock {
             CLOCK_REALTIME => Ok(self.realtime_offset),
             // No frequency correction and no suspend are available in this
-            // one-PE profile, so all three use the physical counter.
+            // profile, so all three use the shared physical counter.
             CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_BOOTTIME => Ok(0),
             _ => Err(EINVAL),
         }
@@ -305,13 +362,8 @@ impl Kernel<'_> {
 
     fn sysinfo(&mut self, out: usize) -> Result<usize, i32> {
         let total = layout::POOL.len() as u64;
-        let resident = self
-            .tasks
-            .iter()
-            .filter_map(|task| task.context.as_ref())
-            .map(|ctx| ctx.space.resident() as u64)
-            .sum::<u64>()
-            * layout::PAGE as u64;
+        let resident =
+            self.tasks.iter().map(|task| task.rss() as u64).sum::<u64>() * layout::PAGE as u64;
         let procs = self
             .tasks
             .iter()

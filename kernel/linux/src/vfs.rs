@@ -9,6 +9,7 @@
 pub mod info;
 #[path = "vfs/pages.rs"]
 mod pages;
+use core::num::NonZeroU32;
 use pages::Pages;
 
 pub type Result<T> = core::result::Result<T, i32>;
@@ -47,13 +48,21 @@ const MAX_DIRENTS: usize = 192;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Node {
     index: u16,
-    generation: u32,
+    // A published node always has a generation. Retaining that invariant in
+    // its type lets the directory table store empty slots without a tag.
+    generation: NonZeroU32,
 }
 
-pub const ROOT: Node = Node {
-    index: 0,
-    generation: 1,
-};
+impl Node {
+    const fn new(index: u16, generation: u32) -> Self {
+        Self {
+            index,
+            generation: NonZeroU32::new(generation).expect("published inode generation"),
+        }
+    }
+}
+
+pub const ROOT: Node = Node::new(0, 1);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Timespec {
@@ -245,7 +254,7 @@ impl<'a> Vfs<'a> {
             proc_root: None,
             proc_alias: Name::EMPTY,
         };
-        fs.inodes[0].generation = ROOT.generation;
+        fs.inodes[0].generation = ROOT.generation.get();
         fs.inodes[0].metadata.ino = 1;
         // The pinned initramfs root starts with tmpfs defaults. An explicit
         // directory entry for "." can set the root's archive attributes.
@@ -261,7 +270,7 @@ impl<'a> Vfs<'a> {
     fn inode_index(&self, node: Node) -> Result<usize> {
         let index = usize::from(node.index);
         let inode = self.inodes.get(index).ok_or(ENOENT)?;
-        if inode.metadata.mode == 0 || inode.generation != node.generation {
+        if inode.metadata.mode == 0 || inode.generation != node.generation.get() {
             return Err(ENOENT);
         }
         Ok(index)
@@ -642,10 +651,7 @@ impl<'a> Vfs<'a> {
             .position(|inode| inode.metadata.mode == 0 && inode.generation < u32::MAX)
             .ok_or(ENOSPC)?;
         let generation = self.inodes[index].generation + 1;
-        let node = Node {
-            index: index as u16,
-            generation,
-        };
+        let node = Node::new(index as u16, generation);
         let start = self.find_gap(data.len(), None)?;
         self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
         self.ram[start..start + data.len()].copy_from_slice(data);

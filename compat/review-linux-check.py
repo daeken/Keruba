@@ -21,7 +21,6 @@ SHELL = runpy.run_path(str(HERE.parent / "scripts/linux_shell.py"))
 CONCURRENT = runpy.run_path(str(HERE / "dropbear/test_concurrent.py"))
 IMMEDIATE = runpy.run_path(str(HERE / "shell/test_immediate.py"))
 SHA = CHECK["sha"]
-POLICY = "m3-deferred-call"
 
 
 def read(path):
@@ -73,10 +72,9 @@ def busybox(out, root):
         require(read(directory / "serial-input.json") == [cmd.hex() for _, cmd in M4["DRIVE"]], "different drive")
         actual = M4["parse_serial"](raw)
         require(actual == read(directory / "result.json"), "Keruba transcript disagrees with result")
-        policy = M4["compare"](oracle, actual, allow_deferred_policy=True)
-        require(policy == boot["policy_rejections"] == [POLICY], "wrong policy result")
+        policy = M4["compare"](oracle, actual)
+        require(policy == boot["policy_rejections"] == [], "unexpected policy rejection")
     common = expected[0]["cases"].copy()
-    rejection = {"linux": common.pop(POLICY), "keruba": actual["cases"][POLICY]}
     return {
         "linux": {k: v for k, v in linux["linux"].items() if k not in ("image", "config")},
         "qemu": {k: linux["qemu"][k] for k in ("version", "sha256")},
@@ -84,7 +82,7 @@ def busybox(out, root):
         "binaries": {k: v["sha256"] for k, v in archive["binaries"].items()},
         "tools": {k: v["version"] for k, v in archive["toolchain"].items()}, "seeds": archive["seeds"],
         "runner_sha256": linux["runner_sha256"], "interrupt_pause_ns": linux["interrupt_pause_ns"],
-        "matched_cases": common, "policy": {POLICY: rejection}, "interactive": expected[0]["interactive"],
+        "matched_cases": common, "policy": {}, "interactive": expected[0]["interactive"],
     }
 
 

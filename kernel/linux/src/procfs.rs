@@ -75,10 +75,8 @@ impl Usage {
             ..Self::EMPTY
         }
     }
-    pub fn charge_user(&mut self, start: u64) {
-        self.user = self
-            .user
-            .saturating_add(memory::nanos().saturating_sub(start))
+    pub fn charge_user(&mut self, start: u64, end: u64) {
+        self.user = self.user.saturating_add(end.saturating_sub(start))
     }
     pub fn charge_kernel(&mut self, start: u64) {
         self.kernel = self
@@ -121,6 +119,33 @@ fn slice_at(data: &[u8], offset: u64, out: &mut [u8]) -> usize {
     n
 }
 
+fn cpuinfo(text: &mut Text, cpus: usize) -> fmt::Result {
+    for cpu in 0..cpus {
+        writeln!(text, "processor\t: {cpu}\n")?;
+    }
+    Ok(())
+}
+
+fn affinity_list(text: &mut Text, affinity: usize) -> fmt::Result {
+    let mut cpus = (0..usize::BITS)
+        .filter(|&cpu| affinity & (1 << cpu) != 0)
+        .peekable();
+    while let Some(first) = cpus.next() {
+        let mut last = first;
+        while cpus.next_if_eq(&(last + 1)).is_some() {
+            last += 1;
+        }
+        write!(text, "{first}")?;
+        if first != last {
+            write!(text, "-{last}")?;
+        }
+        if cpus.peek().is_some() {
+            text.push(b",")?;
+        }
+    }
+    text.push(b"\n")
+}
+
 impl Task {
     pub(crate) fn sample_command(&mut self, memory: &memory::Memory) {
         let space = &self.context.as_ref().expect("returning EL0 task").space;
@@ -136,8 +161,10 @@ impl Task {
             State::Free => unreachable!("unpublished task"),
         }
     }
-    fn rss(&self) -> usize {
-        self.context.as_ref().map_or(0, |ctx| ctx.space.resident())
+    pub(crate) fn rss(&self) -> usize {
+        self.context
+            .as_ref()
+            .map_or(self.remote_pages, |ctx| ctx.space.resident())
     }
     fn status(&self, text: &mut Text) -> fmt::Result {
         text.push(b"Name:\t")?;
@@ -164,13 +191,16 @@ impl Task {
         writeln!(text, "\nVmSize:\t{kb} kB\nVmRSS:\t{kb} kB\nThreads:\t1")?;
         writeln!(
             text,
-            "SigPnd:\t{:016x}\nSigBlk:\t{:016x}",
+            "SigPnd:\t{:016x}\nSigBlk:\t{:016x}\nCpus_allowed:\t{:08x}",
             self.signals.pending(),
-            self.signals.mask()
-        )
+            self.signals.mask(),
+            self.affinity
+        )?;
+        text.push(b"Cpus_allowed_list:\t")?;
+        affinity_list(text, self.affinity)
     }
     fn stat(&self, text: &mut Text, tty: usize, fg: i32) -> fmt::Result {
-        // Through field 24. All mappings are eager, so VSZ and RSS agree.
+        // All mappings are eager, so VSZ and RSS agree.
         write!(text, "{} (", self.pid)?;
         text.push(self.command.name())?;
         write!(
@@ -181,15 +211,22 @@ impl Task {
             self.pgid,
             self.sid
         )?;
-        writeln!(
+        let rss = self.rss();
+        write!(
             text,
             "{} {} 0 0 20 0 1 0 {} {} {}",
             self.usage.user / TICK_NS,
             self.usage.kernel / TICK_NS,
             self.usage.start / TICK_NS,
-            self.rss() * PAGE,
-            self.rss()
-        )
+            rss * PAGE,
+            rss
+        )?;
+        // Keep the Linux field positions for the unreported fields before
+        // processor (field 39).
+        for _ in 25..39 {
+            text.push(b" 0")?;
+        }
+        writeln!(text, " {}", self.last_cpu)
     }
 }
 
@@ -207,6 +244,7 @@ impl Kernel<'_> {
         let mut text = Text::new();
         match info {
             Info::Process(_) | Info::Descriptors(_) => return Err(21),
+            Info::CpuInfo => cpuinfo(&mut text, self.cpus),
             Info::Uptime => {
                 let now = memory::nanos() / TICK_NS;
                 let idle = self.idle_ns / TICK_NS;
@@ -311,19 +349,75 @@ mod tests {
             user: 7 * TICK_NS + 500,
             kernel: 11 * TICK_NS,
         };
-        for (state, flag) in [
-            (State::Live, "R"),
-            (State::Stopped, "T"),
-            (State::Zombie(0), "Z"),
+        for (state, flag, cpu) in [
+            (State::Live, "R", 0),
+            (State::Stopped, "T", 3),
+            (State::Zombie(0), "Z", 3),
         ] {
             task.state = state;
+            task.last_cpu = cpu;
             let mut text = Text::new();
             task.stat(&mut text, 0, -1).unwrap();
             let record = std::str::from_utf8(&text.bytes[..text.len]).unwrap();
-            assert_eq!(
-                record,
-                format!("45 (real) {flag} 21 36 6 0 -1 0 0 0 0 0 7 11 0 0 20 0 1 0 4 0 0\n")
-            );
+            let prefix =
+                format!("45 (real) {flag} 21 36 6 0 -1 0 0 0 0 0 7 11 0 0 20 0 1 0 4 0 0 ");
+            let processor_fields = record.strip_prefix(&prefix).unwrap();
+            let expected = format!("{}{cpu}\n", "0 ".repeat(14));
+            assert_eq!(processor_fields, expected);
         }
+    }
+
+    #[test]
+    fn remote_task_rss_and_user_time_are_reported_without_a_local_context() {
+        let mut task = Task::empty();
+        task.state = State::Live;
+        task.remote_pages = 5;
+        task.usage.charge_user(3 * TICK_NS, 6 * TICK_NS);
+        task.usage.charge_user(8 * TICK_NS, 7 * TICK_NS);
+        assert_eq!(task.usage.user, 3 * TICK_NS);
+        assert_eq!(task.rss(), 5);
+        let mut text = Text::new();
+        task.status(&mut text).unwrap();
+        let record = std::str::from_utf8(&text.bytes[..text.len]).unwrap();
+        let kb = 5 * (PAGE / 1024);
+        assert!(record.contains(&format!("VmSize:\t{kb} kB\nVmRSS:\t{kb} kB\n")));
+    }
+
+    #[test]
+    fn status_reports_contiguous_and_sparse_cpu_affinity() {
+        let mut task = Task::empty();
+        task.state = State::Live;
+        for (affinity, expected) in [
+            (0b0001, "Cpus_allowed:\t00000001\nCpus_allowed_list:\t0\n"),
+            (0b1111, "Cpus_allowed:\t0000000f\nCpus_allowed_list:\t0-3\n"),
+            (
+                0b1101,
+                "Cpus_allowed:\t0000000d\nCpus_allowed_list:\t0,2-3\n",
+            ),
+        ] {
+            task.affinity = affinity;
+            let mut text = Text::new();
+            task.status(&mut text).unwrap();
+            assert!(text.bytes[..text.len].ends_with(expected.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn cpuinfo_lists_processors_and_supports_partial_reads() {
+        let mut text = Text::new();
+        cpuinfo(&mut text, 1).unwrap();
+        assert_eq!(&text.bytes[..text.len], b"processor\t: 0\n\n");
+
+        let mut text = Text::new();
+        cpuinfo(&mut text, 4).unwrap();
+        let data = &text.bytes[..text.len];
+        assert_eq!(
+            data,
+            b"processor\t: 0\n\nprocessor\t: 1\n\nprocessor\t: 2\n\nprocessor\t: 3\n\n"
+        );
+        let mut tail = [0; 8];
+        assert_eq!(slice_at(data, (data.len() - 3) as u64, &mut tail), 3);
+        assert_eq!(&tail[..3], b"3\n\n");
+        assert_eq!(slice_at(data, data.len() as u64, &mut tail), 0);
     }
 }

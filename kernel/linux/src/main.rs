@@ -13,6 +13,7 @@ mod mount;
 mod net;
 mod process;
 mod procfs;
+mod scheduler;
 #[cfg(keruba_network)]
 mod socket;
 mod sysfs;
@@ -41,7 +42,7 @@ use arch_aarch64::{console::Uart, runtime::Tick};
 use keruba_linux::{
     fd::{Fds, Files, Target},
     newc,
-    signal::{SignalInfo, Signals},
+    signal::Signals,
     tty::Tty,
     vfs::{self, Node, ROOT, Result, Vfs},
 };
@@ -75,6 +76,10 @@ struct Task {
     sid: i32,
     pgid: i32,
     context: Option<Context>,
+    affinity: usize,
+    last_cpu: usize,
+    has_run: bool,
+    remote_pages: usize,
     pending: Option<Call>,
     vfork_parent: Option<usize>,
     saved_regs: Option<Registers>,
@@ -105,6 +110,10 @@ impl Task {
             sid: 0,
             pgid: 0,
             context: None,
+            affinity: 1,
+            last_cpu: 0,
+            has_run: false,
+            remote_pages: 0,
             pending: None,
             vfork_parent: None,
             saved_regs: None,
@@ -137,6 +146,8 @@ impl Task {
 
 struct Kernel<'a> {
     memory: Memory,
+    cpus: usize,
+    stats: scheduler::Stats,
     audit: bool,
     net: net::Network<'a>,
     uart: Uart,
@@ -226,6 +237,7 @@ fn start(boot: memory::Boot) -> ! {
         pgid: 1,
         sid: 1,
         context: Some(mem.bind(img.space, img.regs)),
+        affinity: (1 << boot.cpus) - 1,
         floor: img.brk,
         brk: img.brk,
         exe: Some(img.file),
@@ -245,7 +257,14 @@ fn start(boot: memory::Boot) -> ! {
         "Keruba EL0 /init entry={:#x} sp={:#x}\n",
         img.regs.pc, img.regs.sp
     ));
+    mem.start_workers(boot.cpus);
+    if boot.cpus > 1 {
+        boot.uart
+            .write_args(format_args!("Keruba SMP online={}\n", boot.cpus));
+    }
     let mut kernel = Kernel {
+        cpus: boot.cpus,
+        stats: scheduler::Stats::default(),
         memory: mem,
         audit: boot.audit,
         net,
@@ -310,129 +329,6 @@ impl Kernel<'_> {
         self.memory.executable(&self.task().ctx().space, addr)
     }
 
-    fn run(&mut self) -> ! {
-        let mut cursor = 0;
-        // Only pause when every live task since the last completed syscall
-        // or trip to EL0 has tried, and failed, to make progress.
-        let mut blocked = [false; TASKS];
-        loop {
-            self.poll_input();
-            let now = memory::nanos();
-            self.sample_load(now);
-            #[cfg(keruba_network)]
-            self.net.poll(now);
-            let mut next = None;
-            for _ in 0..TASKS {
-                let slot = cursor;
-                cursor = (slot + 1) % TASKS;
-                if self.tasks[slot].state == State::Live {
-                    next = Some(slot);
-                    break;
-                }
-            }
-            if next.is_none_or(|i| blocked[i]) {
-                self.flush_serial();
-                let start = memory::nanos();
-                self.tick.idle();
-                self.idle_ns = self
-                    .idle_ns
-                    .saturating_add(memory::nanos().saturating_sub(start));
-                blocked.fill(false);
-                continue;
-            }
-            let i = next.unwrap();
-            self.current = i;
-            self.expire_alarm(i, now);
-            let task = &mut self.tasks[i];
-            self.memory.activate(&task.ctx().space);
-            self.deliver();
-            if self.task().state != State::Live {
-                continue;
-            }
-            let pending = self.task_mut().pending.take();
-            let call = if let Some(call) = pending {
-                call
-            } else {
-                blocked.fill(false);
-                let start = memory::nanos();
-                let irq = self.memory.enter(self.tasks[i].ctx_mut());
-                self.tasks[i].usage.charge_user(start);
-                self.tasks[i].sample_command(&self.memory);
-                self.flush_serial();
-                if irq {
-                    self.tick.acknowledge();
-                    continue;
-                }
-                let r = &self.task().ctx().regs;
-                if r.esr >> 26 != 0x15 {
-                    let signal = match r.esr >> 26 {
-                        0x20 | 0x24 => 11,
-                        0x22 | 0x26 => 7,
-                        0x3c => 5,
-                        _ => 4,
-                    };
-                    let address = if signal == 11 { r.far } else { r.pc };
-                    #[cfg(feature = "trace")]
-                    self.uart.write_args(format_args!(
-                        "Keruba fault pid={} esr={:#x} pc={:#x} far={:#x}\n",
-                        self.task().pid,
-                        r.esr,
-                        r.pc,
-                        r.far
-                    ));
-                    let info = SignalInfo::fault(signal, 1, address);
-                    let task = self.task_mut();
-                    if task.signals.mask() & (1 << (signal - 1)) != 0
-                        || task.signals.action(signal).unwrap().handler == 1
-                        || task.signals.queue(info).is_err()
-                    {
-                        self.exit_current(signal as u32);
-                    }
-                    continue;
-                }
-                Call {
-                    num: r.x[8] as u32 as usize,
-                    args: r.x[..6].try_into().unwrap(),
-                }
-            };
-            #[cfg(feature = "trace")]
-            if pending.is_none() {
-                self.uart.write_args(format_args!(
-                    "\n[{}] syscall {} ",
-                    self.task().pid,
-                    call.num
-                ));
-            }
-            self.fs.set_now(self.now());
-            self.fs.set_caller(i);
-            let start = memory::nanos();
-            let result = self.dispatch(call.num, call.args);
-            self.tasks[i].usage.charge_kernel(start);
-            if result == Err(RETRY) {
-                blocked[i] = true;
-            } else {
-                blocked.fill(false);
-            }
-            #[cfg(feature = "trace")]
-            if pending.is_none() || result != Err(RETRY) {
-                self.uart.write_args(format_args!("{result:?}\n"));
-            }
-            match result {
-                Err(RETRY) => self.task_mut().pending = Some(call),
-                Err(RESUME) => {}
-                result => {
-                    let task = self.task_mut();
-                    task.deadline = None;
-                    let value = result.unwrap_or_else(|errno| (-(errno as isize)) as usize);
-                    if task.state == State::Vfork {
-                        task.saved_regs.as_mut().unwrap().x[0] = value;
-                    } else {
-                        task.ctx_mut().regs.x[0] = value
-                    }
-                }
-            }
-        }
-    }
     fn dispatch(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
         match num {
             40 => self.mount(a),

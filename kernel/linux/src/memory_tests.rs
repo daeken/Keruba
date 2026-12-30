@@ -19,6 +19,44 @@ fn mapped(pages: usize) -> (Memory, Space) {
 }
 
 #[test]
+fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
+    let (mut m, a) = mapped(1);
+    m.start_workers(4);
+    let b = m.duplicate(&a).unwrap();
+    let mut ctx = m.bind(a, Registers::default());
+    ctx.regs.x[1] = 472;
+    let key = ctx.binding;
+    m.assign(1, 3, ctx);
+    assert!(!m.mmu.active(key.slot));
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| {
+            m.authorize(&m.flights[1].as_ref().unwrap().context.space);
+        }))
+        .is_err()
+    );
+    assert!(catch_unwind(AssertUnwindSafe(|| m.park())).is_err());
+    m.activate(&b);
+    let ctx = m.bind(b, Registers::default());
+    m.assign(3, 2, ctx);
+    assert!(m.collect(2).is_none());
+    let (task, b, _) = m.collect(3).unwrap();
+    assert_eq!(task, 2);
+    m.destroy(b.space);
+    assert_eq!(m.available(), FRAMES - 1);
+    let (task, a, _) = m.collect(1).unwrap();
+    assert_eq!(task, 3);
+    m.assign(2, task, a);
+    assert!(m.collect(1).is_none());
+    let (task, a, _) = m.collect(2).unwrap();
+    assert_eq!(task, 3);
+    assert_eq!(a.regs.x[1], 472);
+    assert_eq!(a.binding, key);
+    m.park();
+    m.destroy(a.space);
+    m.assert_drained();
+}
+
+#[test]
 fn string_prefix_stops_at_the_count_or_nul_before_an_unmapped_page() {
     let (mut m, s) = mapped(1);
     let addr = VA + PAGE - 15;

@@ -75,13 +75,50 @@ linux_vectors:
     .balign 128
 
 .section .text
+// PSCI CPU_ON passes the requested affinity in x0. Reject a different
+// physical CPU before touching a stack, the BSS, or any mailbox.
+.balign 16
+.global linux_secondary_start
+linux_secondary_start:
+    msr daifset, #15
+    mrs x1, CurrentEL
+    cmp x1, #4
+    b.ne 9f
+    mrs x1, mpidr_el1
+    ubfx x2, x1, #32, #8
+    cbnz x2, 9f
+    and x1, x1, #0xffffff
+    cmp x1, x0
+    b.ne 9f
+    cbz x0, 9f
+    cmp x0, #3
+    b.hi 9f
+    msr spsel, #1
+    ldr x1, =__secondary_stacks
+    mov x2, #0x21
+    lsl x2, x2, #12
+    madd x1, x0, x2, x1
+    mov sp, x1
+    ldr x1, =linux_vectors
+    msr vbar_el1, x1
+    isb
+    bl linux_secondary
+9:
+    wfe
+    b 9b
+
 fatal_exception:
     mrs x1, esr_el1
     mrs x2, elr_el1
     mrs x3, far_el1
     // A current-EL stack fault may have used up the kernel stack. Execution
     // is terminal, so restart on the reserved emergency top before reporting.
-    ldr x4, =__stack_top
+    mrs x4, mpidr_el1
+    and x4, x4, #3
+    add x4, x4, #1
+    ldr x5, =__emergency_stacks
+    mov x6, #0x9000
+    madd x4, x4, x6, x5
     mov sp, x4
     b linux_fatal
 

@@ -1,6 +1,9 @@
 //! Host-only backend. Model table contents and physical bytes independently
 //! of the ledger. Never infer CPU, DMA or TLB guarantees from this model.
-use super::{Effect, Perm, Registers};
+use super::{
+    Effect, Perm, Registers, Slice,
+    handoff::{CPUS, Ticket},
+};
 use keruba_linux::layout::PAGE;
 use std::collections::BTreeMap;
 
@@ -23,6 +26,11 @@ pub(super) struct Mmu {
     pub(super) dirty: Option<usize>,
 }
 impl Mmu {
+    pub(super) fn start_workers(&self, _: usize) {}
+    pub(super) fn user_table(&self, slot: usize) -> u64 {
+        assert!(!self.active(slot));
+        slot as u64
+    }
     pub(super) fn switch(&mut self, slot: Option<usize>) {
         self.active = slot
     }
@@ -133,10 +141,37 @@ impl Uart {
 }
 pub struct Tick;
 impl Tick {
+    pub fn arm_quantum(&mut self) {
+        panic!("no timer on host")
+    }
     pub fn idle(&mut self) {
         panic!("no timer on host")
     }
     pub fn acknowledge(&mut self) {
         panic!("no GIC on host")
     }
+}
+
+// One synchronous stand-in per test thread. Registers and source CPU round
+// trip, but all completion and ownership decisions remain in the real code.
+type Slot = Option<(Ticket, Registers)>;
+thread_local! {
+    static MAIL: std::cell::RefCell<[Slot; CPUS]> = const {
+        std::cell::RefCell::new([None; CPUS])
+    };
+}
+pub(super) fn healthy() {}
+pub(super) fn await_trap(cpu: usize) {
+    MAIL.with_borrow(|m| assert!(m[cpu].is_some()));
+}
+pub(super) fn post(ticket: Ticket, table: u64, regs: Registers) {
+    assert_eq!(table, ticket.slot as u64);
+    MAIL.with_borrow_mut(|m| assert!(m[ticket.cpu].replace((ticket, regs)).is_none()));
+}
+pub(super) fn complete(cpu: usize) -> Option<(Ticket, Registers, Slice)> {
+    let (ticket, regs) = MAIL.with_borrow_mut(|m| m[cpu].take())?;
+    Some((ticket, regs, Slice::default()))
+}
+pub(super) fn park(_: usize) {
+    MAIL.with_borrow(|m| assert!(m.iter().all(Option::is_none)));
 }
