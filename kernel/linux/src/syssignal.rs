@@ -268,7 +268,8 @@ impl Kernel<'_> {
         }
     }
     /// Queue to a PID, caller's process group (0), all permitted (-1), or a
-    /// negative process-group ID. One CPU, one thread per process, root profile.
+    /// negative process-group ID. Only CPU 0 updates signal queues. For a
+    /// running worker, delivery waits until it returns the task's context.
     pub(crate) fn send(&mut self, pid: i32, info: SignalInfo) -> Result<(), i32> {
         sig(info.signal as usize, true)?;
         let caller = self.task().pid;

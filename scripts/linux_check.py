@@ -117,11 +117,14 @@ def run_checks(opts, out, manifest):
     run("archive", *PYTHON, BUSYBOX, "build", "--clang", opts.clang, "--linker", lld,
         "--busybox", m4 / "build/busybox", "--busybox-config", m4 / "build/.config",
         "--busybox-source", m4 / "inputs/busybox-1.37.0.tar.bz2", "--out", out / "archive")
-    run("linux", *PYTHON, BUSYBOX, "linux", "--image", linux / "Image", "--config", linux / "config",
-        "--archive", out / "archive/initramfs.cpio", "--out", out / "linux")
-    run("paired", *PYTHON, BUSYBOX, "paired", "--baseline", out / "linux/manifest.json",
-        "--kernel", image, "--keruba-revision", "source-" + manifest["inputs_sha256"],
-        "--out", out / "paired")
+    for cpus in (range(1, 5) if opts.smp else (1,)):
+        suffix = f"-{cpus}cpu" if cpus > 1 else ""
+        baseline, paired = "linux" + suffix, "paired" + suffix
+        run(baseline, *PYTHON, BUSYBOX, "linux", "--image", linux / "Image", "--config", linux / "config",
+            "--archive", out / "archive/initramfs.cpio", "--cpus", str(cpus), "--out", out / baseline)
+        run(paired, *PYTHON, BUSYBOX, "paired", "--baseline", out / baseline / "manifest.json",
+            "--kernel", image, "--keruba-revision", "source-" + manifest["inputs_sha256"],
+            "--cpus", str(cpus), "--out", out / paired)
     run("system-cpio", *PYTHON, "compat/shell/test_cpio.py", "--linux-image", linux / "Image",
         "--kernel", image, "--out", out / "system-cpio")
     run("busybox-init", *PYTHON, "compat/shell/test_cpio.py", "--busybox-init", "--linux-image", linux / "Image",

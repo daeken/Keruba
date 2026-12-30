@@ -62,11 +62,7 @@ def archive(busybox):
 
 
 def qemu_command(qemu, kernel, image, *, cpus=1):
-    command = reference.qemu_command(qemu, kernel, image)
-    if cpus > 1:
-        command[command.index("-smp", 1) + 1] = str(cpus)
-        command[command.index("-accel", 1) + 1] = "tcg,thread=multi"
-    return command
+    return reference.qemu_command(qemu, kernel, image, cpus=cpus)
 
 
 def bridge(command):

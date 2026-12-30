@@ -38,10 +38,14 @@ class CpuOptionsTests(unittest.TestCase):
                     self.assertEqual(launch(*arguments, cpus=count), expected)
 
     def test_supported_cpu_counts_on_cli(self):
-        for launcher in (SHELL, SSH, REFERENCE, REFERENCE.with_name("test_concurrent.py"),
-                         REFERENCE.with_name("run-ssh-series.py"), ROOT / "compat/shell/test_immediate.py"):
-            with self.subTest(launcher=launcher.name):
-                command = [sys.executable, "-B", str(launcher)]
+        corpus = ROOT / "compat/run-busybox-reference.py"
+        for launcher, *args in (
+            (SHELL,), (SSH,), (REFERENCE,), (REFERENCE.with_name("test_concurrent.py"),),
+            (REFERENCE.with_name("run-ssh-series.py"),), (ROOT / "compat/shell/test_immediate.py",),
+            (corpus, "linux"), (corpus, "paired"),
+        ):
+            with self.subTest(launcher=launcher.name, args=args):
+                command = [sys.executable, "-B", str(launcher), *args]
                 help_text = subprocess.check_output([*command, "--help"], text=True)
                 self.assertIn("--cpus {1,2,3,4}", help_text)
                 for count in ("0", "5"):

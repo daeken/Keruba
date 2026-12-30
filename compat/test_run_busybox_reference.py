@@ -263,6 +263,42 @@ class ObservationTests(unittest.TestCase):
         with self.assertRaisesRegex(OBS_ERROR, "Keruba error"):
             check(raw + b"Keruba fault ESR 0x123\nKeruba power down\n", 0)
 
+    def test_linux_cpu_count_must_match_the_command_exactly_once(self):
+        check = RUNNER["check_linux_transport"]
+        cpu = b"[    0.2] SMP: Total of 2 processors activated.\r\n"
+        raw = (
+            b"[    0.0] Linux version " + RUNNER["LINUX_VERSION"].encode() + b" (test)\r\n"
+            + cpu + frames_for_observation(EXPECTED) + b"[    1.0] reboot: Power down\r\n"
+        )
+        check(raw, 0, cpus=2)
+        for count in (1, 3, 4):
+            with self.assertRaisesRegex(OBS_ERROR, "CPU count"):
+                check(raw, 0, cpus=count)
+        for invalid in (b"", cpu * 2, cpu.split(b"] ")[1]):
+            with self.assertRaisesRegex(OBS_ERROR, "CPU count"):
+                check(raw.replace(cpu, invalid), 0, cpus=2)
+
+    def test_smp_requires_exact_cpu_diagnostics_outside_the_frozen_corpus(self):
+        raw = (
+            b"Keruba arm64 / FDT 0x1234\nKeruba initrd 0x12..0x34, 512 frames\n"
+            b"Keruba EL0 /init entry=0x10 sp=0x20\nKeruba SMP online=2\n"
+            + frames_for_observation(EXPECTED) +
+            b"Keruba SMP outstanding_at_stop=0\n"
+            b"Keruba SMP cpu=0 runs=10 timer=1\nKeruba SMP cpu=1 runs=2 timer=0\n"
+            b"Keruba SMP parked=1 migrations=4 overlap_ns=42\nKeruba power down\n"
+        )
+        check = RUNNER["check_keruba_transport"]
+        check(raw, 0, cpus=2)
+        self.assertEqual(RUNNER["parse_serial"](raw), EXPECTED)
+        for count in (1, 3, 4):
+            with self.assertRaises(OBS_ERROR):
+                check(raw, 0, cpus=count)
+        for old, new in ((b"online=2", b"online=1"), (b"parked=1", b"parked=0"),
+                         (b"cpu=1", b"cpu=0"), (b"timer=0", b"timer=3"),
+                         (b"at_stop=0", b"at_stop=1"), (b"cpu=1", b"extra\ncpu=1")):
+            with self.subTest(field=old), self.assertRaises(OBS_ERROR):
+                check(raw.replace(old, new), 0, cpus=2)
+
 
 class ArchiveTests(unittest.TestCase):
     def test_archive_expectation_metadata_has_explicit_exact_formats(self):

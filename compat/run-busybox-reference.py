@@ -540,11 +540,14 @@ def compare(expected, actual, allow_deferred_policy=False):
     return policy
 
 
-def qemu_command(qemu, kernel, archive):
+def qemu_command(qemu, kernel, archive, *, cpus=1):
+    if type(cpus) is not int or not 1 <= cpus <= 4:
+        raise RunError("the pinned profile supports one to four CPUs")
+    thread = "single" if cpus == 1 else "multi"
     return [
         qemu, "-machine", MACHINE, "-global", "fw_cfg_mem.dma_enabled=off",
-        "-no-user-config", "-cpu", "cortex-a72", "-accel", "tcg,thread=single",
-        "-smp", "1", "-m", "512M", "-nodefaults", "-nic", "none",
+        "-no-user-config", "-cpu", "cortex-a72", "-accel", f"tcg,thread={thread}",
+        "-smp", str(cpus), "-m", "512M", "-nodefaults", "-nic", "none",
         "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
         "-kernel", str(kernel), "-initrd", str(archive), "-append", CMDLINE,
     ]
@@ -637,7 +640,7 @@ def validate_timings(timings):
         previous = sent
 
 
-def check_linux_transport(raw, status):
+def check_linux_transport(raw, status, *, cpus=1):
     if status != 0:
         raise ObservationError(f"QEMU exited with status {status}")
     lines = raw.replace(b"\r\n", b"\n").split(b"\n")
@@ -646,6 +649,9 @@ def check_linux_transport(raw, status):
     powerdown = boot + rb"reboot: Power down"
     if sum(bool(re.fullmatch(banner, line)) for line in lines) != 1:
         raise ObservationError("missing or duplicate pinned Linux version banner")
+    count = boot + rb"SMP: Total of (\d+) processors activated\."
+    if [m[1] for line in lines if (m := re.fullmatch(count, line))] != [str(cpus).encode()]:
+        raise ObservationError("Linux CPU count differs from launch")
     if sum(bool(re.fullmatch(powerdown, line)) for line in lines) != 1:
         raise ObservationError("missing or duplicate Linux powerdown message")
     errors = rb"Kernel panic|Attempted to kill init|Unable to handle kernel|Internal error|Call trace:|\bOops\b|BUG:"
@@ -655,7 +661,7 @@ def check_linux_transport(raw, status):
         raise ObservationError("Linux powerdown before end of collection")
 
 
-def check_keruba_transport(raw, status):
+def check_keruba_transport(raw, status, *, cpus=1):
     if status != 0:
         raise ObservationError(f"QEMU exited with status {status}")
     lines = raw.replace(b"\r\n", b"\n").split(b"\n")
@@ -676,9 +682,23 @@ def check_keruba_transport(raw, status):
         if len(matching) != 1:
             raise ObservationError(f"missing or duplicate Keruba transport marker {marker!r}")
         positions.append(matching[0])
-    if (positions[:4] != [0, 1, 2, 3] or positions[-1] != positions[-2] + 1
+    if (positions[:4] != [0, 1, 2, 3 + int(cpus > 1)] or not positions[3] < positions[4] < positions[5]
             or any(lines[positions[-1] + 1:])):
         raise ObservationError("Keruba transport markers out of order or unexpected data outside collection")
+    shutdown = lines[positions[4] + 1:positions[5]]
+    if cpus == 1:
+        if shutdown:
+            raise ObservationError("unexpected data after collection")
+        return
+    if (lines[3] != f"Keruba SMP online={cpus}".encode() or len(shutdown) != cpus + 2
+            or shutdown[0] != b"Keruba SMP outstanding_at_stop=0"
+            or not re.fullmatch(f"Keruba SMP parked={cpus-1} ".encode()
+                                + rb"migrations=\d+ overlap_ns=\d+", shutdown[-1])):
+        raise ObservationError("Keruba SMP startup or shutdown mismatch")
+    for cpu in range(cpus):
+        counters = re.fullmatch(f"Keruba SMP cpu={cpu} ".encode() + rb"runs=(\d+) timer=(\d+)", shutdown[cpu+1])
+        if not counters or int(counters[2]) > int(counters[1]):
+            raise ObservationError("invalid Keruba CPU counters")
 
 
 def boot_evidence(out, manifest):
@@ -726,9 +746,10 @@ def linux(args):
         raise RunError(f"QEMU is not the pinned {QEMU_VERSION}: {qemu['version']}")
     out = args.out.resolve()
     out.mkdir()
-    command = qemu_command(qemu["path"], image, archive)
+    command = qemu_command(qemu["path"], image, archive, cpus=args.cpus)
     manifest = {
         "schema": "keruba-m4-linux-observation/1",
+        "cpus": args.cpus,
         "linux": {
             "release": LINUX_VERSION, "commit": LINUX_COMMIT, "image": str(image),
             "image_sha256": LINUX_IMAGE_SHA, "config": str(config), "config_sha256": LINUX_CONFIG_SHA,
@@ -758,7 +779,7 @@ def linux(args):
                 raise ObservationError("unexpected QEMU stderr")
             validate_timings(json.loads((boot / "serial-timing.json").read_text(encoding="utf-8")))
             actual = parse_serial(raw, initial)
-            check_linux_transport(raw, status)
+            check_linux_transport(raw, status, cpus=args.cpus)
             record_json(boot / "result.json", actual)
             compare(expected, actual)
             if baseline is None:
@@ -778,7 +799,7 @@ def linux(args):
     print(out / "manifest.json")
 
 
-def reviewed_baseline(path):
+def reviewed_baseline(path, *, cpus=1):
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if manifest["schema"] != "keruba-m4-linux-observation/1":
         raise RunError("unsupported Linux observation manifest schema")
@@ -801,9 +822,9 @@ def reviewed_baseline(path):
     version = re.fullmatch(r"QEMU emulator version ([^ ]+)(?: .*)?", current["version"])
     if current != qemu or version is None or version[1] != QEMU_VERSION:
         raise RunError("Linux baseline QEMU differs from the current pinned executable")
-    command = qemu_command(qemu["path"], image, archive)
+    command = qemu_command(qemu["path"], image, archive, cpus=cpus)
     if (
-        manifest["qemu_argv"] != command or manifest["host_env"] != ENV
+        manifest["cpus"] != cpus or manifest["qemu_argv"] != command or manifest["host_env"] != ENV
         or manifest["deadline_seconds"] != OUTPUT_TIMEOUT
         or manifest.get("interrupt_pause_ns") != INTERRUPT_PAUSE_NS
         or manifest.get("comparison_scope") != "raw interactive serial; framed raw stdout/stderr and declared effects; boot logs retained separately"
@@ -834,7 +855,7 @@ def reviewed_baseline(path):
             raise RunError(f"{run['run']} has unexpected QEMU stderr")
         if json.loads((dirpath / "result.json").read_text(encoding="utf-8")) != observed:
             raise RunError(f"{run['run']} result differs from its serial log")
-        check_linux_transport(raw, run["qemu_status"])
+        check_linux_transport(raw, run["qemu_status"], cpus=cpus)
         serial_input = json.loads((dirpath / "serial-input.json").read_text(encoding="utf-8"))
         if serial_input != [command_bytes.hex() for _, command_bytes in DRIVE]:
             raise RunError(f"{run['run']} did not send the pinned interactive input")
@@ -848,7 +869,7 @@ def reviewed_baseline(path):
 
 def paired(args):
     reference_path = args.baseline.resolve()
-    baseline, linux_results, initial = reviewed_baseline(reference_path)
+    baseline, linux_results, initial = reviewed_baseline(reference_path, cpus=args.cpus)
     kernel = args.kernel.resolve()
     kernel_sha = digest(kernel)
     command = list(baseline["qemu_argv"])
@@ -857,6 +878,7 @@ def paired(args):
     out.mkdir()
     manifest = {
         "schema": "keruba-m4-paired-observation/1",
+        "cpus": args.cpus,
         "linux_manifest": {"path": str(reference_path), "sha256": digest(reference_path)},
         "linux_qemu_argv": baseline["qemu_argv"],
         "keruba": {"image": str(kernel), "sha256": kernel_sha, "revision": args.keruba_revision},
@@ -879,7 +901,7 @@ def paired(args):
                 raise ObservationError("unexpected QEMU stderr")
             validate_timings(json.loads((boot / "serial-timing.json").read_text(encoding="utf-8")))
             actual = parse_serial(raw, initial)
-            check_keruba_transport(raw, status)
+            check_keruba_transport(raw, status, cpus=args.cpus)
             record_json(boot / "result.json", actual)
             # The historical m3-deferred-call name stays in the frozen CPIO.
             # The image now implements getcpu, including on a single CPU.
@@ -930,12 +952,14 @@ def main(argv=None):
     command.add_argument("--archive", required=True, type=Path)
     command.add_argument("--out", required=True, type=Path, help="fresh output directory")
     command.add_argument("--qemu", default="qemu-system-aarch64")
+    command.add_argument("--cpus", type=int, choices=range(1, 5), default=1)
 
     command = sub.add_parser("paired", help="fresh-boot Keruba twice with the accepted Linux archive/profile")
     command.set_defaults(action=paired)
     command.add_argument("--baseline", required=True, type=Path, help="Linux runner manifest.json")
     command.add_argument("--kernel", required=True, type=Path, help="Keruba arm64 boot artifact")
     command.add_argument("--keruba-revision", required=True, help="Keruba build revision or working-tree ID")
+    command.add_argument("--cpus", type=int, choices=range(1, 5), default=1)
     command.add_argument("--out", required=True, type=Path, help="fresh output directory")
 
     command = sub.add_parser("compare", help="compare raw Linux and candidate serial logs")

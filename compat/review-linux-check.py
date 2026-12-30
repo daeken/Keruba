@@ -43,17 +43,20 @@ def observed(data):
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
-def busybox(out, root):
-    baseline = out / "linux/manifest.json"
+def busybox(out, root, cpus=1):
+    suffix = f"-{cpus}cpu" if cpus > 1 else ""
+    baseline = out / ("linux" + suffix) / "manifest.json"
+    paired = out / ("paired" + suffix)
     # The baseline reader invokes QEMU --version. Only use our installed emulator.
     installed = shutil.which("qemu-system-aarch64")
     require(installed and read(baseline)["qemu"]["path"] == str(Path(installed).resolve()), "unexpected QEMU path")
-    linux, expected, initial = M4["reviewed_baseline"](baseline)
+    linux, expected, initial = M4["reviewed_baseline"](baseline, cpus=cpus)
     archive = read(out / "archive/archive.json")
     require(not initial and linux["archive"]["expectation_format"] == "raw-crlf", "need full raw corpus")
     require(linux["archive"]["path"] == str(out / "archive/initramfs.cpio")
             and archive["archive"] == observed((out / "archive/initramfs.cpio").read_bytes()), "different CPIO")
-    pair = read(out / "paired/manifest.json")
+    pair = read(paired / "manifest.json")
+    require(pair["cpus"] == cpus, "wrong BusyBox CPU count")
     require(pair["linux_manifest"] == {"path": str(baseline), "sha256": SHA(baseline)}, "wrong Linux baseline")
     require(pair["keruba"] == {"image": str(out / "image.Image"), "sha256": root["kernels"]["image.Image"],
                                "revision": "source-" + root["inputs_sha256"]}, "wrong image")
@@ -63,13 +66,13 @@ def busybox(out, root):
     for key in ("archive", "qemu", "host_env", "runner_sha256", "interrupt_pause_ns"):
         require(pair[key] == linux[key], f"different {key}")
     for index, (boot, oracle) in enumerate(zip(pair["observations"], expected, strict=True), 1):
-        directory = out / "paired" / f"boot-{index}"
+        directory = paired / f"boot-{index}"
         require(boot["run"] == directory.name and boot["result"] == "pass", "unaccepted Keruba boot")
         require(set(boot["logs"]) == set(linux["observations"][index-1]["logs"]), "missing logs")
         check_files(directory, boot["logs"])
         require(not (directory / "qemu-stderr.log").read_bytes(), "unexpected guest transport error")
         raw = (directory / "serial.log").read_bytes()
-        M4["check_keruba_transport"](raw, boot["qemu_status"])
+        M4["check_keruba_transport"](raw, boot["qemu_status"], cpus=cpus)
         M4["validate_timings"](read(directory / "serial-timing.json"))
         require(read(directory / "serial-input.json") == [cmd.hex() for _, cmd in M4["DRIVE"]], "different drive")
         actual = M4["parse_serial"](raw)
@@ -410,7 +413,10 @@ def review(out):
             and hashlib.sha256(json.dumps(root["inputs"], sort_keys=True).encode()).hexdigest()
             == root["inputs_sha256"], "sources changed")
     checks = """format image-tests image-lint image-guest-lint image-build smoke-oracles smoke
-                collector-tests archive linux paired system-cpio busybox-init task-names shell-linux shell-keruba shell-metadata
+                collector-tests archive linux paired""".split()
+    if root["smp"]:
+        checks += ["linux-2cpu", "paired-2cpu", "linux-3cpu", "paired-3cpu", "linux-4cpu", "paired-4cpu"]
+    checks += """system-cpio busybox-init task-names shell-linux shell-keruba shell-metadata
                 network-tests network-lint network-guest-lint network-build network-smoke
                 ssh-reference-tests ssh-pair-tests ssh-series-tests ssh-pair ssh-shell
                 concurrent-linux concurrent-keruba""".split()
@@ -436,6 +442,10 @@ def review(out):
     if root["smp"]:
         manifests += ["smp/results.json", "concurrent-smp-linux/manifest.json",
                       "concurrent-smp-keruba/manifest.json"]
+        for n in (2, 3, 4):
+            require(busybox(out, root, n) == corpus, "BusyBox observations changed with CPU count")
+            manifests += [f"linux-{n}cpu/manifest.json", f"paired-{n}cpu/manifest.json"]
+    corpus["cpu_counts"] = [1, 2, 3, 4] if root["smp"] else [1]
     return {"schema": "keruba-arm64-observations/1", "local_run": out.name,
             "manifests_sha256": {k: SHA(out / k) for k in manifests}, "rust": root["rust"].splitlines()[0],
             "inputs_sha256": root["inputs_sha256"], "kernels": root["kernels"], "corpus": corpus,

@@ -76,6 +76,11 @@ class ReviewTests(unittest.TestCase):
         if "smp" not in self.original:
             self.skipTest("supply --network --smp evidence")
         folder = self.run_dir / "smp"
+        profile = self.run_dir / "paired-4cpu/manifest.json"
+        mismatched = REVIEW["read"](profile)
+        mismatched["cpus"] = 2
+        with self.reject("wrong BusyBox CPU count", {profile: mismatched}):
+            REVIEW["busybox"](self.run_dir, self.original, 4)
         path = folder / "results.json"
         check = REVIEW["smp_boots"]
         args = self.run_dir, self.original, self.original["corpus"]
