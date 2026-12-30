@@ -32,10 +32,11 @@ each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
 and [full-disk writes](CAPACITY.md). The modern and
 journal profiles also exercise [indexed directories](INDEXED.md),
 [inline user attributes](XATTR.md) and [multi-group allocation](GROUPS.md).
-The journal profile adds [cache pressure](CACHE.md), [orphan
+The journal profile adds [a complete BusyBox installation](APPLETS.md),
+[cache pressure](CACHE.md), [orphan
 cleanup](ORPHAN.md), [open sparse files across power loss](HELD.md)
 and [recovery](RECOVERY.md) on both one and four groups.
-A complete run uses 86 Keruba boots and 80 Linux boots. The manifest marks
+A complete run uses 88 Keruba boots and 82 Linux boots. The manifest marks
 inapplicable checks as skipped. These tests need no network or login.
 
 The runner checks the pinned local Rust, QEMU, Linux Image and configuration,

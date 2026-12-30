@@ -110,6 +110,7 @@ def plan(profiles, cpus, timeout=None, build=False):
             checks.append(step(f'{profile}-{name}', argv))
         if profile == 'journal':
             for label, suite, geometry in (
+                    ('journal-applets', 'applets', []),
                     ('journal-cache', 'cache', []),
                     ('journal-held', 'held', []),
                     ('journal-orphan', 'orphan', []),
@@ -152,7 +153,9 @@ def selftest():
         expected = {'preflight', 'native-tests', 'fixture-tests', 'host',
                     *(f'{profile}-{name}' for name in (*BOOT_TESTS, 'recovery'))}
         if profile == 'journal':
-            expected.update(('journal-group-recovery', 'journal-orphan', 'journal-cache', 'journal-held'))
+            expected.update(('journal-group-recovery', 'journal-orphan', 'journal-cache',
+                             'journal-held', 'journal-applets'))
+            assert 'compat/ext4/test_applets.py' in checks[-6]['command']
             assert 'compat/ext4/test_cache.py' in checks[-5]['command']
             assert 'compat/ext4/test_held.py' in checks[-4]['command']
             assert 'compat/ext4/test_orphan.py' in checks[-3]['command']

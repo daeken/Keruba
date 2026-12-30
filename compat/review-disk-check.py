@@ -43,6 +43,9 @@ def expected_boots(suite, cpus):
                   else (KERUBA, LINUX, KERUBA, KERUBA))
         for phase, guest in enumerate(guests):
             yield Boot(f'boot-{phase}', guest, 'root.img', readonly=phase == 3)
+    elif suite == 'applets':
+        for phase, guest in enumerate((KERUBA, LINUX, KERUBA, LINUX)):
+            yield Boot(f'boot-{phase}', guest, 'applets.img', readonly=phase == 3)
     elif suite == 'capacity':
         yield Boot('phase-0', KERUBA, 'capacity.img', root=False)
         yield Boot('phase-1', LINUX, 'capacity.img', root=False, readonly=True)
@@ -98,6 +101,8 @@ def check_serial(data, boot, suite):
     markers = [b'INTEROP-PASS'] if suite == 'interop' else [b'ROOT-TEST-PASS', b'ROOT-STATUS:0']
     if suite in ('xattr', 'capacity', 'fileio', 'range', 'fallocate'):
         markers.append(suite.encode() + b'-ok')
+    if suite == 'applets':
+        markers.append(b'applets-ok-402')
     if suite == 'cache' and boot.label == 'boot-1':
         expected = (b'read-a read-renamed read-c read-d read-d read-c read-renamed read-a '
                     b'write-e write-f write-g write-h').split()
@@ -240,12 +245,20 @@ def orphan_counts(image):
 
 def review_effects(directory, suite, busybox_size, cpus=1):
     facts = {}
-    if suite in ('root', 'groups', 'cache', 'xattr', 'fileio', 'range', 'fallocate', 'capacity'):
-        label, disk = ('boot', 'root.img') if suite in ('root', 'groups', 'cache') else ('phase', suite + '.img')
+    if suite in ('root', 'groups', 'cache', 'applets', 'xattr', 'fileio', 'range', 'fallocate', 'capacity'):
+        label = 'boot' if suite in ('root', 'groups', 'cache', 'applets') else 'phase'
+        disk = 'root.img' if suite in ('root', 'groups', 'cache') else suite + '.img'
         phases = (0, 1) if suite == 'capacity' else (2, 3)
         after = [(directory / f'{label}-{n}.sha256').read_text().strip() for n in phases]
         require(after[0] == after[1] == SHA(directory / disk), 'read-only disk changed')
         facts['readonly_sha256'] = after[0]
+    if suite == 'applets':
+        applets = runpy.run_path(str(ROOT / 'compat/ext4/test_applets.py'))
+        for phase in range(4):
+            steps = applets['steps_for'](phase, phase in (1, 3))
+            require((directory / f'boot-{phase}.guest.txt').read_bytes() == applets['test_root'].shell_input(steps),
+                    f'boot-{phase}: applet script changed')
+        facts['applet_count'] = 402
     if suite in ('mount', 'remount'):
         mount = suite == 'mount'
         base = SHA(directory / ('original.img' if mount else 'remount-base.img'))
