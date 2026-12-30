@@ -598,25 +598,51 @@ fn mke2fs_fixture_survives_vfs_writeback() {
     let suite = vfs.mkdir(root, b"host-vfs-test", 0o700, 0).unwrap();
     let file = create(&mut vfs, suite, b"file").unwrap();
     let payload = b"VFS writes ext4\n";
-    let offset = (2 * BLOCK_SIZE) as u64;
-    vfs.write(file, offset, payload, false).unwrap();
+    let pages = [2, 4, 6, 8, 10, 12];
+    for page in pages {
+        let offset = (page * BLOCK_SIZE) as u64;
+        assert_eq!(
+            vfs.write(file, offset, payload, false),
+            Ok((payload.len(), offset + payload.len() as u64))
+        );
+    }
     vfs.chown(file, Some(70_001), Some(70_002)).unwrap();
     vfs.link(file, suite, b"hardlink").unwrap();
+    let long_links = 18;
+    for suffix in 0..long_links {
+        vfs.link(file, suite, &long_name(suffix)).unwrap();
+    }
     vfs.release(file).unwrap();
     vfs.rename(suite, b"file", suite, b"renamed").unwrap();
     vfs.symlink(b"renamed", suite, b"symlink").unwrap();
+    assert_eq!(vfs.stat(suite).unwrap().size, (2 * BLOCK_SIZE) as u64);
     vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
     vfs.mount_ext4(root, &mut disk, true).unwrap();
     let suite = vfs.lookup(root, b"host-vfs-test", true).unwrap();
     let file = vfs.lookup(suite, b"renamed", true).unwrap();
     assert_eq!(vfs.lookup(suite, b"hardlink", true), Ok(file));
     assert_eq!(vfs.lookup(suite, b"symlink", true), Ok(file));
-    assert_eq!(vfs.seek(file, 0, 0, 3), Ok(offset));
-    assert_eq!(&vfs.regular(file).unwrap()[offset as usize..], payload);
+    assert_eq!(vfs.stat(suite).unwrap().size, (2 * BLOCK_SIZE) as u64);
+    for suffix in 0..long_links {
+        assert_eq!(vfs.lookup(suite, &long_name(suffix), true), Ok(file));
+    }
+    let data = vfs.regular(file).unwrap();
+    for page in pages {
+        let offset = page * BLOCK_SIZE;
+        let preceding_hole = offset - BLOCK_SIZE;
+        assert_eq!(
+            vfs.seek(file, 0, preceding_hole as i64, 3),
+            Ok(offset as u64)
+        );
+        assert!(data[preceding_hole..offset].iter().all(|&byte| byte == 0));
+        assert_eq!(&data[offset..offset + payload.len()], payload);
+    }
+    let data_and_leaf_sectors = ((pages.len() + 1) * BLOCK_SIZE / 512) as u64;
+    assert_eq!(vfs.blocks(file), Ok(data_and_leaf_sectors));
     let metadata = vfs.stat(file).unwrap();
     assert_eq!(
         (metadata.uid, metadata.gid, metadata.nlink),
-        (70_001, 70_002, 2)
+        (70_001, 70_002, 2 + u32::from(long_links))
     );
     vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
     fs::OpenOptions::new()
