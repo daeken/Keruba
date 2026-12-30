@@ -37,7 +37,7 @@ One archive boots on Linux and Keruba with two, three and four CPUs.
 Add `--network-kernel target/linux/network/Image` after building the
 network image to repeat all six boots with VirtIO. The runner enables
 the memory audit and retains the raw serial and QEMU error streams.
-The archive runs three programs.
+The archive runs four programs.
 
 1. The [affinity probe](../compat/smoke/smp.c) forks two processes per
    CPU, checks inherited and narrowed masks, rejects an empty mask, spins
@@ -48,7 +48,12 @@ The archive runs three programs.
    16 children in succession. The parent changes each child's affinity.
    Pipes order the observations. Each child protects and unmaps a private
    page, maps a new page at the same address and checks every word for zero.
-3. The [poweroff probe](../compat/smoke/smp-stop.c) pins one child to each
+3. The [CPU time probe](../compat/smoke/smp-times.c) checks the aggregate
+   and per-CPU records in `/proc/stat` before and after a sleep. It checks
+   that at least two CPUs accrue idle time, that user and idle times never
+   regress and that total idle time advances faster than wall time in an
+   otherwise quiet guest.
+4. The [poweroff probe](../compat/smoke/smp-stop.c) pins one child to each
    secondary. Every child reports its actual CPU before continuously
    updating its stack. The parent on CPU 0 requests shutdown with all
    children live. Keruba records outstanding work, collects the contexts,
@@ -62,6 +67,23 @@ of two distinct processes' entry-to-trap intervals on different CPUs.
 It samples the physical counter around the assembly boundary and includes
 emulator scheduling delays. It measures overlap only. Every CPU must see a timer interrupt in
 the probe. Ordinary shell sessions need not use every CPU.
+
+## CPU time
+
+The [Linux CPU records](https://github.com/gregkh/linux/blob/v6.12.121/fs/proc/stat.c)
+use 100 ticks per second on this ABI. Keruba sums nanoseconds before
+rounding the aggregate row. The second value in
+[`/proc/uptime`](https://github.com/gregkh/linux/blob/v6.12.121/fs/proc/uptime.c)
+uses the same aggregate idle counter in seconds with two decimal places.
+
+User time covers the entry-to-trap intervals. CPU 0 counts its waits as
+idle and all remaining time as system time. For workers, accounting starts
+when all CPUs are online. Idle lasts from restoration of the idle root to
+the next dispatch. Setup and return count as system time. While a packet
+is outstanding, a read reports totals through dispatch. Completion adds
+the measured intervals without estimating the split while a worker runs.
+Untracked categories such as nice and iowait read as zero. Only the CPU
+rows of `/proc/stat` are implemented.
 
 ## Ownership and ordering
 

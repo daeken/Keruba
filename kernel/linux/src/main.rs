@@ -162,7 +162,6 @@ struct Kernel<'a> {
     next_pid: i32,
     realtime_offset: u64,
     load: system::LoadAverage,
-    idle_ns: u64,
 }
 #[cfg(not(test))]
 fn start(boot: memory::Boot) -> ! {
@@ -264,7 +263,7 @@ fn start(boot: memory::Boot) -> ! {
     }
     let mut kernel = Kernel {
         cpus: boot.cpus,
-        stats: scheduler::Stats::default(),
+        stats: scheduler::Stats::new(memory::nanos()),
         memory: mem,
         audit: boot.audit,
         net,
@@ -281,7 +280,6 @@ fn start(boot: memory::Boot) -> ! {
         realtime_offset: (memory::realtime_seconds() * 1_000_000_000)
             .saturating_sub(memory::nanos()),
         load: system::LoadAverage::new(memory::nanos()),
-        idle_ns: 0,
     };
     kernel.tasks[0] = init;
     kernel.run()

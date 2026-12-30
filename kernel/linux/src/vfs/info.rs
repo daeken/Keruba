@@ -9,12 +9,14 @@ const START: usize = 2;
 const FIELDS: [&[u8]; 5] = [b"fd", b"stat", b"status", b"cmdline", b"comm"];
 const WIDTH: usize = 1 + FIELDS.len();
 const CPUINFO: usize = START + WIDTH * TASKS;
-pub(super) const SLOTS: usize = CPUINFO + 1;
+const CPUSTAT: usize = CPUINFO + 1;
+pub(super) const SLOTS: usize = CPUSTAT + 1;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Info {
     Uptime,
     CpuInfo,
+    CpuStat,
     Process(usize),
     Descriptors(usize),
     Stat(usize),
@@ -48,6 +50,7 @@ impl Vfs<'_> {
             SELF => Ok(None),
             UPTIME => Ok(Some(Info::Uptime)),
             CPUINFO => Ok(Some(Info::CpuInfo)),
+            CPUSTAT => Ok(Some(Info::CpuStat)),
             _ => {
                 let task = (i - START) / WIDTH;
                 Ok(Some(match (i - START) % WIDTH {
@@ -76,6 +79,7 @@ impl Vfs<'_> {
         self.publish(SELF, 1, root, b"self", S_IFLNK | 0o777);
         self.publish(UPTIME, 1, root, b"uptime", S_IFREG | 0o444);
         self.publish(CPUINFO, 1, root, b"cpuinfo", S_IFREG | 0o444);
+        self.publish(CPUSTAT, 1, root, b"stat", S_IFREG | 0o444);
         Ok(())
     }
 
@@ -232,10 +236,16 @@ mod tests {
             fs.publish_task(slot, slot as i32 + 1);
         }
         fs.set_caller(0);
-        let cpuinfo = fs.lookup(root, b"cpuinfo", true).unwrap();
-        assert_eq!(fs.info(cpuinfo), Ok(Some(Info::CpuInfo)));
-        assert_eq!(fs.stat(cpuinfo).unwrap().mode, S_IFREG | 0o444);
-        assert_eq!(fs.write(cpuinfo, 0, b"x", false), Err(30));
+        for (name, kind) in [
+            (b"cpuinfo".as_slice(), Info::CpuInfo),
+            (b"stat", Info::CpuStat),
+            (b"uptime", Info::Uptime),
+        ] {
+            let record = fs.lookup(root, name, true).unwrap();
+            assert_eq!(fs.info(record), Ok(Some(kind)));
+            assert_eq!(fs.stat(record).unwrap().mode, S_IFREG | 0o444);
+            assert_eq!(fs.write(record, 0, b"x", false), Err(30));
+        }
         let node = fs.lookup(root, b"self/status", true).unwrap();
         assert_eq!(fs.write(node, 0, b"x", false), Err(30));
         assert_eq!(fs.truncate(node, 0), Err(30));

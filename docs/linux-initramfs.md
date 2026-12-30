@@ -308,11 +308,12 @@ Each single-threaded task has a 16-byte name, including the terminator.
 copies the entire zero-padded field. Changing the name leaves argv alone.
 Fork copies the name and exec replaces it on success.
 
-A proc mount publishes read-only entries in 99 dedicated metadata
+A proc mount publishes read-only entries in 100 dedicated metadata
 slots. The PID is also the generation. Reaping drops those entries, so an
 old descriptor cannot read a new task in the same slot. The view includes
-`self`, `uptime`, processor numbers in `cpuinfo`, `comm`, affinity in
-`status`, the first 24 fields of `stat` and the processor in field 39
+`self`, `uptime`, [CPU times in the global stat file](smp.md#cpu-time),
+processor numbers in `cpuinfo`, `comm`, affinity in
+`status`, the first 24 fields of per-process `stat` and the processor in field 39
 (zeros in fields 25–38). It shows up to 4096 bytes of the original argv
 region in `cmdline`. The loader saves
 its bounds. On each return from EL0 the dispatcher samples the bytes

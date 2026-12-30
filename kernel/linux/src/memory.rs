@@ -121,6 +121,8 @@ impl Context {
 pub struct Slice {
     pub start: u64,
     pub end: u64,
+    /// A worker is idle again once it has restored its idle root.
+    pub released: u64,
     pub irq: bool,
 }
 
@@ -256,7 +258,7 @@ impl Memory {
         assert_eq!(self.runs.task(cpu), Some(task));
         platform::await_trap(cpu);
     }
-    pub fn assign(&mut self, cpu: usize, task: usize, context: Context) {
+    pub fn assign(&mut self, cpu: usize, task: usize, context: Context) -> u64 {
         self.authorize(&context.space);
         let request = context.request(cpu, task);
         let slot = request.slot;
@@ -272,11 +274,10 @@ impl Memory {
             .expect("exclusive execution reservation");
         let regs = context.regs;
         assert!(!self.busy(cpu));
-        self.flights[cpu] = Some(Flight {
-            context,
-            sent: nanos(),
-        });
+        let sent = nanos();
+        self.flights[cpu] = Some(Flight { context, sent });
         platform::post(ticket, table, regs);
+        sent
     }
     pub fn collect(&mut self, cpu: usize) -> Option<(usize, Context, Slice)> {
         platform::healthy();

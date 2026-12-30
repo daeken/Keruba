@@ -1,7 +1,10 @@
 //! Render proc records from the serialized task table. Sample the original
 //! argument region while the task's own user root is active. Reading proc
 //! later does not require borrowing another task's mappings.
-use crate::{Kernel, State, Task, memory};
+use crate::{
+    Kernel, State, Task, memory,
+    scheduler::{CpuTimes, Stats},
+};
 use core::fmt::{self, Write};
 use keruba_linux::{
     TASK_COMM_LEN,
@@ -126,6 +129,27 @@ fn cpuinfo(text: &mut Text, cpus: usize) -> fmt::Result {
     Ok(())
 }
 
+fn cpu_stat(text: &mut Text, stats: &Stats, cpus: usize, now: u64) -> fmt::Result {
+    // Sum nanoseconds before rounding to the ABI tick. Leave classes
+    // without separate accounting (nice, iowait, IRQs, guests) at zero.
+    fn fields(text: &mut Text, time: CpuTimes) -> fmt::Result {
+        writeln!(
+            text,
+            " {} 0 {} {} 0 0 0 0 0 0",
+            time.user / TICK_NS,
+            time.system / TICK_NS,
+            time.idle / TICK_NS
+        )
+    }
+    text.push(b"cpu ")?;
+    fields(text, stats.total(cpus, now))?;
+    for cpu in 0..cpus {
+        write!(text, "cpu{cpu}")?;
+        fields(text, stats.times(cpu, now))?;
+    }
+    Ok(())
+}
+
 fn affinity_list(text: &mut Text, affinity: usize) -> fmt::Result {
     let mut cpus = (0..usize::BITS)
         .filter(|&cpu| affinity & (1 << cpu) != 0)
@@ -245,9 +269,11 @@ impl Kernel<'_> {
         match info {
             Info::Process(_) | Info::Descriptors(_) => return Err(21),
             Info::CpuInfo => cpuinfo(&mut text, self.cpus),
+            Info::CpuStat => cpu_stat(&mut text, &self.stats, self.cpus, memory::nanos()),
             Info::Uptime => {
-                let now = memory::nanos() / TICK_NS;
-                let idle = self.idle_ns / TICK_NS;
+                let ns = memory::nanos();
+                let now = ns / TICK_NS;
+                let idle = self.stats.total(self.cpus, ns).idle / TICK_NS;
                 writeln!(
                     text,
                     "{}.{:02} {}.{:02}",
@@ -400,6 +426,18 @@ mod tests {
             task.status(&mut text).unwrap();
             assert!(text.bytes[..text.len].ends_with(expected.as_bytes()));
         }
+    }
+
+    #[test]
+    fn cpu_stat_sums_before_rounding_and_emits_only_online_rows() {
+        let mut text = Text::new();
+        let stats = Stats::new(TICK_NS);
+        cpu_stat(&mut text, &stats, 3, 2 * TICK_NS + TICK_NS / 2).unwrap();
+        assert_eq!(
+            &text.bytes[..text.len],
+            b"cpu  0 0 2 3 0 0 0 0 0 0\ncpu0 0 0 2 0 0 0 0 0 0 0\n\
+              cpu1 0 0 0 1 0 0 0 0 0 0\ncpu2 0 0 0 1 0 0 0 0 0 0\n"
+        );
     }
 
     #[test]

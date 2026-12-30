@@ -13,16 +13,69 @@ struct Core {
     timer: u64,
     pid: i32,
     last: Slice,
+    user_ns: u64,
+    idle_ns: u64,
+    dispatched: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct CpuTimes {
+    pub user: u64,
+    pub system: u64,
+    pub idle: u64,
 }
 
 #[derive(Default)]
 pub(super) struct Stats {
     cores: [Core; MAX_CPUS],
+    workers_online: u64,
     migrations: u64,
     overlap_ns: u64,
 }
 
 impl Stats {
+    pub(super) fn new(workers_online: u64) -> Self {
+        Self {
+            workers_online,
+            ..Self::default()
+        }
+    }
+
+    // A running worker can have already trapped. Freeze the observation
+    // at dispatch until we have its actual entry, trap and release times.
+    // This avoids speculatively charging idle or user time and later
+    // having to subtract it. CPU 0 is always in EL1 during a proc read.
+    pub(super) fn times(&self, cpu: usize, now: u64) -> CpuTimes {
+        let core = &self.cores[cpu];
+        let user = core.user_ns;
+        let (elapsed, idle) = if cpu == 0 {
+            (now, core.idle_ns)
+        } else {
+            let until = core.dispatched.unwrap_or(now);
+            let since = core.last.released.max(self.workers_online);
+            (
+                until.saturating_sub(self.workers_online),
+                core.idle_ns.saturating_add(until.saturating_sub(since)),
+            )
+        };
+        CpuTimes {
+            user,
+            system: elapsed.saturating_sub(user).saturating_sub(idle),
+            idle,
+        }
+    }
+
+    pub(super) fn total(&self, cpus: usize, now: u64) -> CpuTimes {
+        let mut total = CpuTimes::default();
+        for cpu in 0..cpus {
+            let time = self.times(cpu, now);
+            total.user = total.user.saturating_add(time.user);
+            total.system = total.system.saturating_add(time.system);
+            total.idle = total.idle.saturating_add(time.idle);
+        }
+        total
+    }
+
     fn enter(&mut self, task: &mut Task, cpu: usize) {
         assert_ne!(task.affinity & (1 << cpu), 0);
         if task.has_run && task.last_cpu != cpu {
@@ -43,6 +96,14 @@ impl Stats {
             }
         }
         let core = &mut self.cores[cpu];
+        if cpu != 0 {
+            let dispatch = core.dispatched.take().expect("worker dispatch");
+            let since = core.last.released.max(self.workers_online);
+            core.idle_ns = core.idle_ns.saturating_add(dispatch.saturating_sub(since));
+        }
+        core.user_ns = core
+            .user_ns
+            .saturating_add(slice.end.saturating_sub(slice.start));
         core.runs += 1;
         core.timer += u64::from(slice.irq);
         core.pid = pid;
@@ -167,9 +228,8 @@ impl Kernel<'_> {
                 } else {
                     self.tick.idle();
                 }
-                self.idle_ns = self
-                    .idle_ns
-                    .saturating_add(memory::nanos().saturating_sub(start));
+                let idle = &mut self.stats.cores[0].idle_ns;
+                *idle = idle.saturating_add(memory::nanos().saturating_sub(start));
                 blocked.fill(false);
                 continue;
             };
@@ -195,7 +255,8 @@ impl Kernel<'_> {
             if cpu != 0 {
                 let ctx = task.context.take().unwrap();
                 task.remote_pages = ctx.space.resident();
-                self.memory.assign(cpu, i, ctx);
+                let sent = self.memory.assign(cpu, i, ctx);
+                assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
                 continue;
             }
             if self.cpus > 1 {
@@ -207,7 +268,12 @@ impl Kernel<'_> {
             if irq {
                 self.tick.acknowledge();
             }
-            let slice = Slice { start, end, irq };
+            let slice = Slice {
+                start,
+                end,
+                released: end,
+                irq,
+            };
             self.stats.returned(cpu, task.pid, slice);
             self.trap(slice, &mut blocked);
         }
@@ -293,5 +359,52 @@ impl Kernel<'_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slice(start: u64, end: u64, released: u64) -> Slice {
+        Slice {
+            start,
+            end,
+            released,
+            irq: true,
+        }
+    }
+
+    fn time(user: u64, system: u64, idle: u64) -> CpuTimes {
+        CpuTimes { user, system, idle }
+    }
+
+    #[test]
+    fn a_worker_only_charges_an_interval_once_its_measurements_arrive() {
+        let mut stats = Stats::new(10);
+        assert_eq!(stats.times(1, 15), time(0, 0, 5));
+        stats.cores[1].dispatched = Some(20);
+        assert_eq!(stats.times(1, 25), time(0, 0, 10));
+        assert_eq!(stats.times(1, 34), time(0, 0, 10));
+        stats.returned(1, 42, slice(22, 29, 30));
+        assert_eq!(stats.times(1, 35), time(7, 3, 15));
+        stats.cores[1].dispatched = Some(36);
+        assert_eq!(stats.times(1, 39), time(7, 3, 16));
+        stats.returned(1, 6, slice(38, 43, 45));
+        assert_eq!(stats.times(1, 50), time(12, 7, 21));
+    }
+
+    #[test]
+    fn migrating_work_and_idle_time_belong_to_the_respective_cpus() {
+        let mut stats = Stats::new(10);
+        stats.cores[0].idle_ns = 11;
+        stats.returned(0, 7, slice(12, 18, 18));
+        stats.cores[1].dispatched = Some(21);
+        stats.returned(1, 7, slice(23, 28, 29));
+        assert_eq!(stats.times(0, 40), time(6, 23, 11));
+        assert_eq!(stats.times(1, 40), time(5, 3, 22));
+        assert_eq!(stats.total(1, 40), time(6, 23, 11));
+        assert_eq!(stats.total(2, 40), time(11, 26, 33));
+        assert_eq!(stats.total(4, 40), time(11, 26, 93));
     }
 }

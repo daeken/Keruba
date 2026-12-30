@@ -80,7 +80,9 @@ python3 -B scripts/linux_shell.py --cpus 4
 
 Inside ash, `nproc` prints `4`. Run `taskset 8 nproc` to restrict that
 command to CPU 3 and see `1`. Use `taskset -p $$` to check that the
-shell still has mask `f`. The SSH launcher takes the same option.
+shell still has mask `f`. Use `cat /proc/stat` to see CPU times and
+`cat /proc/uptime` to see elapsed time and total idle time across CPUs.
+The SSH launcher takes the same option.
 
 Each CPU can execute a different process at EL0. CPU 0 also handles
 syscalls, scheduling, memory changes and devices. Processes have private
@@ -103,7 +105,7 @@ shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
 packed by system `cpio` and process names across fork and descriptor-based
 exec. The third includes both sets and a four-boot SSH comparison.
 The fourth adds twelve SMP boots with one archive, interactive affinity
-tests and shutdown while children are still running.
+tests, per-CPU accounting and shutdown while children are still running.
 
 Four more boots run the [filesystem checks](compat/shell/README.md) in a BusyBox
 shell that opens a hard link, moves it between directories and deletes

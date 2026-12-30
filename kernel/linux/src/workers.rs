@@ -180,7 +180,12 @@ unsafe extern "C" fn linux_secondary(cpu: usize) -> ! {
         // Drain EL0 accesses and complete local invalidation before
         // making the context available for migration or revocation.
         switch(root, idle);
-        packet.slice = Slice { start, end, irq };
+        packet.slice = Slice {
+            start,
+            end,
+            released: nanos(),
+            irq,
+        };
         work.finish();
         notify();
     }
