@@ -292,19 +292,33 @@ def run_tools(args):
                     process.wait()
 
 
-def run_bulk(args):
-    # All bytes are supplied in one burst. This is distinct from the
-    # prompt-paced tool checks and catches lost serial input under load.
+def bulk_case():
+    # Keep the entire command burst. Have ash parse it as one compound
+    # command so input echo cannot interrupt an earlier applet's result.
     steps = tool_steps()
-    payload = b"".join(line + b"\n" for line, _ in steps)
+    commands = b"".join(line + b"\n" for line, _ in steps)
+    payload = (b"(\nset -e\nprintf 'BULK_%s\\n' BEGIN\n" + commands
+               + b"); printf 'BULK_%s=%s\\n' EXIT \"$?\"\n")
+    markers = b"".join(marker + b"\r\n" for _, marker in steps if marker is not None)
+    return payload, b"\r\nBULK_BEGIN\r\n" + markers + b"BULK_EXIT=0\r\nkeruba$ "
+
+
+def check_bulk(result, expected, powerdown):
+    raw = result.stdout
+    unexpected = [marker for _, marker in tool_steps() if marker is not None
+                  and raw.count(b"\r\n" + marker + b"\r\n") != 1]
+    if (result.returncode or raw.count(b"BULK_BEGIN") != 1 or raw.count(b"BULK_EXIT=") != 1
+            or unexpected or raw.count(expected) != 1 or b"_FAIL\r\n" in raw):
+        raise AssertionError(f"bulk shell input failed, missing or repeated {unexpected}: "
+                             f"{result.returncode} {raw!r} {result.stderr!r}")
+    if raw.count(powerdown) != 1 or not raw.endswith(powerdown):
+        raise AssertionError(f"bulk shell did not power off cleanly: {raw[-500:]!r}")
+
+
+def run_bulk(args):
+    payload, expected = bulk_case()
     result = run_bounded_pipe([sys.executable, "-B", str(LAUNCHER), *args], payload, 40)
-    missing = [marker for _, marker in steps if marker is not None
-               and result.stdout.count(b"\r\n" + marker + b"\r\n") != 1]
-    if result.returncode or missing or b"_FAIL\r\n" in result.stdout:
-        raise AssertionError(f"bulk shell input failed, missing {missing}: {result.returncode} {result.stdout!r} {result.stderr!r}")
-    powerdown = poweroff(args)
-    if result.stdout.count(powerdown) != 1 or not result.stdout.endswith(powerdown):
-        raise AssertionError(f"bulk shell did not power off cleanly: {result.stdout[-500:]!r}")
+    check_bulk(result, expected, poweroff(args))
 
 
 def main():

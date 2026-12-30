@@ -42,8 +42,8 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   the same identity across fork and exec in `73da8d1`. `task-name-pair-05`
   passed four boots including proc reads and re-exec of an unlinked program.
   `e5a6f19` uses this four-boot driver for the metadata comparison too.
-- The [user leaf rules](../verification/retirement/README.md#user-page-descriptors)
-  are linked into the hardware backend. The retirement suite verified
+- `8b54344` links the [user leaf rules](../verification/retirement/README.md#user-page-descriptors)
+  into the hardware backend. The retirement suite verified
   50 obligations and rejected six changes. Host tests enumerated all
   65,536 encodings. The 102 host tests, all 26 serial guest probes and
   the four-boot executable comparison passed on this change.
@@ -82,6 +82,12 @@ printing its random-initialization message inside a response. Keep the
 byte checks strict. After a host storage interruption the fresh
 `canonical-check-20261230-02` run passed all nine cases on 25 boots per
 kernel, 450 records in total.
+
+In `check-20261230-16` Linux echoed part of a later command on the same
+line as `CP_OK`. The burst now preserves all 1,287 command bytes inside
+one subshell. Ash reads the block before printing results. The exact
+nine-line comparison and exit check passed on 15 fresh boots per kernel
+in `bulk-20261230-02`. Seven altered transcripts failed the host test.
 
 ## Boundaries and next work
 

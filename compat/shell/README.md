@@ -75,8 +75,13 @@ python3 -B compat/shell/test_metadata.py --linux-image "$linux" \
 The launcher tests exercise job control, terminal restoration, Ctrl-C,
 Ctrl-D, piped EOF, `ps`, device files, archive round trips and applet
 pipelines. They check `dd conv=fsync`, `sync -f` and a copy and pipe of
-all 1,312,536 BusyBox bytes. A 1,287-byte burst exercises a previous
-input loss. Canonical lines cross the software flow-control boundary
+all 1,312,536 BusyBox bytes. To check for lost input, the launcher sends
+1,287 bytes of applet commands in a single 1,356-byte burst. A subshell
+groups them so ash reads the entire block before printing results.
+The test requires nine complete result lines in order, a successful
+subshell exit, a fresh prompt and clean poweroff.
+
+Canonical lines cross the software flow-control boundary
 and the 4096-byte record limit. BusyBox `read -t 0` polls for the complete
 record without consuming it. The shell prints `DRAIN` before starting
 the reader. When `IXOFF` is enabled and the record exceeds 3968 bytes,

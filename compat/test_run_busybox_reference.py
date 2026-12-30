@@ -4,11 +4,13 @@
 from copy import deepcopy
 from pathlib import Path
 import runpy
+from subprocess import CompletedProcess
 import unittest
 
 RUNNER = runpy.run_path(str(Path(__file__).with_name("run-busybox-reference.py")))
 METADATA = runpy.run_path(str(Path(__file__).parent / "shell/test_metadata.py"))
 CPIO = runpy.run_path(str(Path(__file__).parent / "shell/test_cpio.py"))
+SHELL = runpy.run_path(str(Path(__file__).parent / "shell/test_shell.py"))
 ENTRY = RUNNER["Entry"]
 PACK = RUNNER["pack_newc"]
 PARSE = RUNNER["parse_serial"]
@@ -46,6 +48,27 @@ def frames_for_observation(observation):
 
 
 class MetadataTests(unittest.TestCase):
+    def test_burst_checks_order_unique_lines_and_child_status(self):
+        commands, expected = SHELL["bulk_case"]()
+        old_burst = b"".join(line + b"\n" for line, _ in SHELL["tool_steps"]())
+        self.assertEqual(len(old_burst), 1287)
+        self.assertIn(old_burst, commands)
+        self.assertNotIn(b"BULK_BEGIN", commands)
+        self.assertNotIn(b"BULK_EXIT=", commands)
+        self.assertEqual(expected, b"\r\nBULK_BEGIN\r\nCP_OK\r\nTAR_OK\r\nZERO_OK\r\nFULL_OK\r\n"
+                         b"PIPE_OK\r\nGZIP_OK\r\nDIFF_EQUAL_OK\r\nTRUNCATE_OK\r\n"
+                         b"DIFF_CHANGE_OK\r\nBULK_EXIT=0\r\nkeruba$ ")
+        down = b"Keruba power down\n"
+        good = expected + b"exit\r\n" + down
+        check = SHELL["check_bulk"]
+        check(CompletedProcess([], 0, good, b""), expected, down)
+        for old, new in ((b"CP_OK", b"/dCP_OK"), (b"CP_OK", b"CP_FAIL"),
+                         (b"CP_OK\r\nTAR_OK", b"TAR_OK\r\nCP_OK"),
+                         (b"TRUNCATE_OK\r\n", b""), (b"BULK_EXIT=0", b"BULK_EXIT=1"),
+                         (b"exit\r\n", b"exit\r\nCP_OK\r\n"), (down, b"")):
+            with self.assertRaises(AssertionError):
+                check(CompletedProcess([], 0, good.replace(old, new), b""), expected, down)
+
     def test_task_probe_requires_outputs_both_statuses_and_shutdown(self):
         check = CPIO["check_names"]
         output = CPIO["NAME_EXPECTED"]
