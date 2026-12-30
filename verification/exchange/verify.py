@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path("kernel/linux/src/exchange.rs")
 PROOF = Path("verification/exchange/proof.rs")
 MUTATIONS = (
-    (SOURCE, "claim without holding", "self.acquire_if(expected, HELD)", "self.acquire_if(expected, expected)"),
+    (SOURCE, "claim a held cell", "self.acquire_if(expected)", "self.acquire_if(HELD)"),
     (SOURCE, "post over a response", "self.claim(EMPTY)", "self.claim(RESPONSE)"),
     (SOURCE, "begin a response", "self.claim(REQUEST)", "self.claim(RESPONSE)"),
     (SOURCE, "collect an empty slot", "self.claim(RESPONSE)", "self.claim(EMPTY)"),
@@ -23,7 +23,7 @@ MUTATIONS = (
     (SOURCE, "reissue a consumed response", "permit.publish(EMPTY)", "permit.publish(REQUEST)"),
     (SOURCE, "take twice", "Some(Work { permit, value })", "Some(Work { value: permit.take(), permit })"),
     (PROOF, "start with imaginary data", "Ghost(cell.id()), EMPTY,", "Ghost(cell.id()), REQUEST,"),
-    (PROOF, "leave the permission available on claim", "compare_exchange(expected, next)",
+    (PROOF, "leave the permission available on claim", "compare_exchange(expected, HELD)",
      "compare_exchange(expected, expected)"),
     (PROOF, "claim after failed compare", "if result.is_ok() {", "if result.is_err() {"),
     (PROOF, "release permission while held", "=> store(next)", "=> store(HELD)"),

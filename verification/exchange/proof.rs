@@ -78,8 +78,8 @@ mod checked {
             self.state.load()
         }
 
-        fn acquire_if(&self, expected: usize, next: usize) -> (out: Option<Permit<'_, T>>)
-            requires self.wf(), next == HELD, expected == EMPTY || expected == REQUEST || expected == RESPONSE,
+        fn acquire_if(&self, expected: usize) -> (out: Option<Permit<'_, T>>)
+            requires self.wf(), expected == EMPTY || expected == REQUEST || expected == RESPONSE,
             ensures match out {
                 Some(permit) => {
                     &&& permit.slot == self
@@ -90,8 +90,9 @@ mod checked {
                 None => true,
             },
         {
+            assert!(matches!(expected, EMPTY | REQUEST | RESPONSE));
             let tracked permission: Option<PointsTo<T>>;
-            let result = atomic_with_ghost!(&self.state => compare_exchange(expected, next);
+            let result = atomic_with_ghost!(&self.state => compare_exchange(expected, HELD);
                 returning ret;
                 ghost g => {
                     if ret.is_ok() {

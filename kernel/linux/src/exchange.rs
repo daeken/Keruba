@@ -46,7 +46,7 @@ macro_rules! exchange_source {
                     if self.phase() != expected {
                         return None;
                     }
-                    self.acquire_if(expected, HELD)
+                    self.acquire_if(expected)
                 }
 
                 pub fn empty(&self) -> (out: bool)
@@ -153,10 +153,11 @@ impl<T> Exchange<T> {
         self.state.load(SeqCst)
     }
 
-    fn acquire_if(&self, expected: usize, next: usize) -> Option<Permit<'_, T>> {
+    fn acquire_if(&self, expected: usize) -> Option<Permit<'_, T>> {
+        assert!(matches!(expected, EMPTY | REQUEST | RESPONSE));
         if self
             .state
-            .compare_exchange(expected, next, SeqCst, SeqCst)
+            .compare_exchange(expected, HELD, SeqCst, SeqCst)
             .is_ok()
         {
             Some(Permit { slot: self })

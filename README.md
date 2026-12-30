@@ -134,8 +134,8 @@ authority, per-frame retirement, [user page descriptors](verification/retirement
 frame index accounting and the VirtIO ring cursor. The
 [SMP handoff proof](verification/handoff/README.md) checks the table
 that prevents duplicate assignments and stale returns. The
-[mailbox proof](verification/exchange/README.md) checks exclusive access
-to a packet given the atomic and cell contracts. Hardware behavior,
+[mailbox proof](verification/exchange/README.md) checks exclusive ownership
+and initialization of the cell given the atomic and cell contracts. Hardware behavior,
 the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
 still has static evidence only. The x86-64 profile exercises boot and serial.
