@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Use system cpio and a plain /init script. No collector or custom packer."""
+"""Compare system cpio, direct BusyBox init or task-name probes on four fresh boots."""
 import argparse
 import json
 from pathlib import Path
 import re
 import runpy
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,24 @@ SMOKE = runpy.run_path(str(ROOT / "scripts/linux_smoke.py"))
 M4 = SMOKE["reference"]
 INIT = HERE / "simple-init.sh"
 EXPECTED = b"START_ASH\r\n10000\r\nLAST_ASH\r\n"
+NAME_SCRIPT = HERE / "task-names.sh"
+NAME_PROGRAMS = {"test/init": "task-name", "test/execat-groups": "execat-groups", "helper": "execat-helper"}
+NAME_EXPECTED = b"TASK_BEGIN\r\ntask-name-ok\r\nname=0\r\nexecat-groups-ok\r\nexec=0\r\nTASK_END\r\n"
+
+
+def task_archive(probes, busybox):
+    e = M4.Entry
+    entries = [e(name, stat.S_IFDIR | 0o755) for name in ("test", "dev", "bin")]
+    entries += [
+        e("dev/console", stat.S_IFCHR | 0o600, major=5, minor=1),
+        e("dev/null", stat.S_IFCHR | 0o666, major=1, minor=3),
+        e("bin/sh", stat.S_IFLNK | 0o777, b"busybox"),
+        e("bin/busybox", stat.S_IFREG | 0o755, busybox.read_bytes()),
+        e("init", stat.S_IFREG | 0o755, NAME_SCRIPT.read_bytes()),
+    ]
+    entries.extend(e(path, stat.S_IFREG | 0o755, (probes / (program + ".elf")).read_bytes())
+                   for path, program in NAME_PROGRAMS.items())
+    return M4.pack_newc(entries)
 
 
 def pack(archive, busybox, cpio):
@@ -36,20 +55,22 @@ def pack(archive, busybox, cpio):
                            env=M4.ENV, check=True, timeout=15)
 
 
-def check(guest, raw):
+def check(guest, raw, expected=EXPECTED):
     # Preserve bytes between the markers, including every CR and LF.
-    if raw.count(b"START_ASH") != 1 or raw.count(b"LAST_ASH") != 1 or raw.count(EXPECTED) != 1:
+    lines = expected.splitlines()
+    if raw.count(lines[0]) != 1 or raw.count(lines[-1]) != 1 or raw.count(expected) != 1:
         raise ValueError(f"{guest} script output differs")
-    before, _, tail = raw.partition(EXPECTED)
+    before, _, tail = raw.partition(expected)
     if guest == "keruba":
         if not re.fullmatch(SMOKE["BOOT"] + rb"Keruba EL0 /init entry=0x[0-9a-f]+ sp=0x[0-9a-f]+\n", before):
             raise ValueError("unexpected Keruba startup")
-        if tail != SMOKE["POST"]:
-            raise ValueError("missing Keruba poweroff")
-    elif (not re.search(rb"Run /init as init process\r\n$", before)
-          or not tail.endswith(b"reboot: Power down\r\n")
-          or re.search(rb"Kernel panic|Oops:|BUG:|Call trace:", raw)):
+    elif not re.search(rb"Run /init as init process\r\n$", before):
         raise ValueError("unexpected Linux transport")
+    check_poweroff(guest, raw, tail)
+
+
+def check_names(guest, raw):
+    check(guest, raw, NAME_EXPECTED)
 
 
 INIT_COMMAND = b"cat /proc/1/comm;cat /proc/1/cmdline;echo;tty;echo $0;exit\n"
@@ -73,8 +94,15 @@ def compare(args, out, record):
         record.update(inittab_sha256=M4.digest(HERE / "inittab"),
                       profile_sha256=M4.digest(HERE / "profile"),
                       command_hex=INIT_COMMAND.hex(), expected_hex=INIT_EXPECTED.hex())
+        validate = check_init
+    elif args.task_probes:
+        record.update(init_sha256=M4.digest(NAME_SCRIPT), expected_hex=NAME_EXPECTED.hex(),
+                      programs={name: M4.digest(args.task_probes / (name + ".elf"))
+                                for name in NAME_PROGRAMS.values()})
+        validate = check_names
     else:
         record["init_sha256"] = M4.digest(INIT)
+        validate = check
     qemu = M4.tool_record(M4.tool("qemu-system-aarch64"), ["--version"])
     if qemu["version"].split()[:4] != ["QEMU", "emulator", "version", M4.QEMU_VERSION]:
         raise ValueError("unexpected QEMU")
@@ -89,6 +117,8 @@ def compare(args, out, record):
         M4.require_digest(HERE / "inittab", record["inittab_sha256"])
         M4.require_digest(HERE / "profile", record["profile_sha256"])
         M4.require_digest(launcher, record["launcher_sha256"])
+    elif args.task_probes:
+        archive.write_bytes(task_archive(args.task_probes, busybox))
     else:
         cpio = M4.tool("cpio")
         record["cpio"] = M4.tool_record(cpio, ["--version"])
@@ -111,7 +141,7 @@ def compare(args, out, record):
                 raise ValueError(f"QEMU exit {status}, stderr {err[:128]!r}")
             M4.require_digest(archive, record["archive_sha256"])
             M4.require_digest(image, entry["kernel_sha256"])
-            (check_init if args.busybox_init else check)(guest, raw)
+            validate(guest, raw)
             entry["result"] = "pass"
 
 
@@ -120,19 +150,20 @@ def main():
     for name in ("--linux-image", "--kernel", "--out"):
         parser.add_argument(name, type=Path, required=True)
     parser.add_argument("--busybox", type=Path, default=Path.home() / "keruba-oracle/m4-busybox/build/busybox")
-    parser.add_argument("--busybox-init", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--busybox-init", action="store_true")
+    mode.add_argument("--task-probes", type=Path, help="reuse the ELF files from linux_smoke.py --pty-exec")
     args = parser.parse_args()
     out = args.out.resolve()
     if out.is_relative_to(ROOT):
         parser.error("choose a fresh directory outside the checkout")
     out.mkdir(mode=0o700)
-    record = {"schema": "keruba-busybox-init/1" if args.busybox_init else "keruba-system-cpio/1",
-              "boots": [], "result": "incomplete"}
+    kind = "busybox-init" if args.busybox_init else "task-names" if args.task_probes else "system-cpio"
+    record = {"schema": f"keruba-{kind}/1", "boots": [], "result": "incomplete"}
     try:
         compare(args, out, record)
         record["result"] = "pass"
-        print(("BusyBox init" if args.busybox_init else "System cpio /init script")
-              + " matched on two Linux and two Keruba boots.")
+        print(f"{kind} matched on two Linux and two Keruba boots.")
         return 0
     except (OSError, ValueError, RuntimeError, M4.RunError, SMOKE["SmokeError"], subprocess.SubprocessError) as error:
         record.update(result="failure", detail=str(error))

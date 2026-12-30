@@ -35,7 +35,7 @@ records use another fixed quota. The filesystem lives in RAM and changes
 disappear on shutdown. Some applets require Linux interfaces outside
 [the supported profile](../../docs/linux-initramfs.md).
 
-## Two ways to boot an initrd
+## Paired initrd checks
 
 The following tests each use one archive and four boots. Only the kernel
 changes. Use fresh output directories outside the repository.
@@ -47,6 +47,9 @@ python3 -B compat/shell/test_cpio.py --busybox-init --linux-image "$linux" \
   --kernel "$image" --out /tmp/keruba-init
 python3 -B compat/shell/test_cpio.py --linux-image "$linux" \
   --kernel "$image" --out /tmp/keruba-script
+python3 -B scripts/linux_smoke.py --pty-exec --kernel "$image" --out /tmp/keruba-probes
+python3 -B compat/shell/test_cpio.py --task-probes /tmp/keruba-probes \
+  --linux-image "$linux" --kernel "$image" --out /tmp/keruba-names
 ```
 
 The first uses the direct login archive. It checks the exact prompt, echoed
@@ -54,8 +57,10 @@ input, PID 1 name and rewritten command line including both NULs, terminal
 name, login shell identity and shutdown. The second uses the host's
 `cpio -o -H newc` and [a shebang script](simple-init.sh) as PID 1. It
 checks the redirected count from `seq 1 10000 | wc -l`, file readback and
-poweroff. Host inode and timestamp metadata may change the latter archive
-between experiments. Each run retains the exact CPIO, hashes, QEMU arguments
+poweroff. Host inode and timestamp metadata may change the system archive
+between experiments. The third archive uses [a separate init script](task-names.sh)
+to run the [task-name and descriptor exec probes](../smoke/README.md)
+and checks their printed results and exit statuses. Each run retains the exact CPIO, hashes, QEMU arguments
 and serial streams.
 
 ## Terminal and filesystem checks

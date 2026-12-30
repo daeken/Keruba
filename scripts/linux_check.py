@@ -30,7 +30,7 @@ def inputs(network):
              "kernel/linux/Cargo.toml", "kernel/linux/build.rs", "kernel/linux/linker.ld", "kernel/linux/src/**/*",
              "crates/arch-aarch64/Cargo.toml", "crates/arch-aarch64/src/**/*"]
     if network:
-        paths += [NETWORK, "kernel/linux-net/Cargo.lock"]
+        paths += [NETWORK, "kernel/linux-net/Cargo.lock", "kernel/linux-net/arch-aarch64/Cargo.toml"]
     return fingerprints(paths)
 
 
@@ -122,6 +122,8 @@ def run_checks(opts, out, manifest):
         "--kernel", image, "--out", out / "system-cpio")
     run("busybox-init", *PYTHON, "compat/shell/test_cpio.py", "--busybox-init", "--linux-image", linux / "Image",
         "--kernel", image, "--out", out / "busybox-init")
+    run("task-names", *PYTHON, "compat/shell/test_cpio.py", "--task-probes", out / "guest",
+        "--linux-image", linux / "Image", "--kernel", image, "--out", out / "task-names")
     for name, flag, kernel in (("linux", "--linux-image", linux / "Image"), ("keruba", "--kernel", image)):
         run(f"shell-{name}", *PYTHON, "compat/shell/test_shell.py", flag, kernel)
     run("shell-metadata", *PYTHON, "compat/shell/test_metadata.py", "--linux-image", linux / "Image",

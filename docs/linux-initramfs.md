@@ -66,6 +66,14 @@ produces `target/linux/network/Image`. Add `--trace` to either build for a
 separate diagnostic image that prints syscall numbers, returns and faults.
 Tracing changes the console stream and is excluded from byte comparisons.
 
+The [network manifest](../kernel/linux-net/Cargo.toml) points its library
+and binary at the same sources as the serial build. Its [platform manifest](../kernel/linux-net/arch-aarch64/Cargo.toml)
+compiles the shared architecture crate in that workspace. This keeps Cargo
+package identities relative to the workspace. The build script remaps the
+Cargo registry source path in network panic messages to `/cargo/registry/src`.
+Leave the target flags from `.cargo/config.toml` in effect to reproduce
+the recorded builds. The serial image still builds without registry crates.
+
 ## Ingress and physical ownership
 
 The boot input is a raw arm64 Image. Its 64-byte header describes the text
@@ -173,6 +181,15 @@ interpreter. A failed exec destroys any candidate mappings and leaves the
 calling image intact. A successful exec switches the bound context and
 closes close-on-exec descriptors.
 
+For `execveat` with an empty pathname, the loader keeps `/dev/fd/N` for
+`AT_EXECFN`. The task name comes from the selected directory entry or
+the resolved interpreter for a script. Each regular file open caches up
+to 15 bytes of the name and the entry's distinct serial number. Renaming
+that link updates every matching open description. Unlinking it preserves
+the last name. Opening a different hard link or reusing the vacated slot
+cannot redirect the update. An ordinary pathname exec uses its basename.
+Proc links reconstructed by inode still choose the first live hard link.
+
 The initial 16-byte-aligned stack has argc, argv, environment, auxiliary
 vector and the executable name. Argument and environment storage together
 fit in 32 KiB and 256 strings. The 512 KiB RW/NX stack ends at
@@ -239,6 +256,11 @@ queued bytes at the next trap. This ordering lets the writer advance before
 a host reacts to the last byte. PTYs support the master and slave operations
 needed by Dropbear. Unsupported line-discipline modes and general device
 discovery remain outside this contract.
+
+Each single-threaded task has a 16-byte name, including the terminator.
+`PR_SET_NAME` copies up to 15 bytes, stopping at NUL. `PR_GET_NAME`
+copies the entire zero-padded field. Changing the name leaves argv alone.
+Fork copies the name and exec replaces it on success.
 
 A proc mount publishes read-only per-task entries in 98 dedicated metadata
 slots. The PID is also the generation. Reaping drops those entries, so an

@@ -8,6 +8,7 @@ import unittest
 
 RUNNER = runpy.run_path(str(Path(__file__).with_name("run-busybox-reference.py")))
 METADATA = runpy.run_path(str(Path(__file__).parent / "shell/test_metadata.py"))
+CPIO = runpy.run_path(str(Path(__file__).parent / "shell/test_cpio.py"))
 ENTRY = RUNNER["Entry"]
 PACK = RUNNER["pack_newc"]
 PARSE = RUNNER["parse_serial"]
@@ -45,6 +46,18 @@ def frames_for_observation(observation):
 
 
 class MetadataTests(unittest.TestCase):
+    def test_task_probe_requires_outputs_both_statuses_and_shutdown(self):
+        check = CPIO["check_names"]
+        output = CPIO["NAME_EXPECTED"]
+        startup = b"[    0.9] Run /init as init process\r\n"
+        poweroff = b"[    1.0] reboot: Power down\r\n"
+        check("linux", startup + output + poweroff)
+        for old, new in ((b"name=0", b"name=1"), (b"exec=0", b"exec=1"),
+                         (b"task-name-ok\r\n", b""), (b"execat-groups-ok\r\n", b""),
+                         (b"TASK_END", b"TASK_END\r\nTASK_END"), (poweroff, b"")):
+            with self.assertRaises(ValueError):
+                check("linux", (startup + output + poweroff).replace(old, new))
+
     def test_pasted_commands_cannot_echo_an_output_marker(self):
         for marker in (b"META_BEGIN", b"META_END", b"META_EXIT="):
             self.assertNotIn(marker, METADATA["COMMANDS"])

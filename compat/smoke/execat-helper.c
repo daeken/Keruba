@@ -11,6 +11,13 @@ static int same(const char *a, const char *b) {
     return *a == *b;
 }
 long guest_main(long argc, char **argv) {
+    if (argc == 3) {
+        if (!same(argv[0], "/via") || !same(argv[1], "/dev/fd/3") || !same(argv[2], "s"))
+            return 18;
+        if (call(167, 16, (long)name, 0, 0, 0, 0) != 0 || !same(name, "alias"))
+            return 19;
+        return 0;
+    }
     if (argc != 2)
         return 10;
     long fd = call(25, 3, 1, 0, 0, 0, 0); /* fcntl(F_GETFD) */

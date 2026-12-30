@@ -155,15 +155,15 @@ def dropbear(out, root, corpus):
             "concurrent_sessions": concurrent(out, pair["kernels"])}
 
 
-def shell_boots(out, corpus, busybox_init):
-    folder = out / ("busybox-init" if busybox_init else "system-cpio")
+def shell_boots(out, corpus, kind):
+    folder = out / kind
     record = read(folder / "manifest.json")
     archive = folder / "initramfs.cpio"
     require(record["result"] == "pass" and record["archive_sha256"] == SHA(archive)
             and record["busybox_sha256"] == M4["BUSYBOX_SHA"]
             and record["qemu"]["sha256"] == corpus["qemu"]["sha256"], "shell boot inputs")
     summary = {"boots_per_kernel": 2, "archive_sha256": record["archive_sha256"]}
-    if busybox_init:
+    if kind == "busybox-init":
         require(record["schema"] == "keruba-busybox-init/1"
                 and record["launcher_sha256"] == SHA(HERE.parent / "scripts/linux_shell.py")
                 and record["command_hex"] == CPIO["INIT_COMMAND"].hex()
@@ -174,11 +174,25 @@ def shell_boots(out, corpus, busybox_init):
                 "BusyBox PID 1 inputs")
         summary.update(inittab_sha256=record["inittab_sha256"], profile_sha256=record["profile_sha256"],
                        command_hex=record["command_hex"], output_hex=record["expected_hex"])
+        validate = CPIO["check_init"]
+    elif kind == "task-names":
+        probes = out / "guest"
+        require(record["schema"] == "keruba-task-names/1"
+                and record["init_sha256"] == SHA(CPIO["NAME_SCRIPT"])
+                and record["expected_hex"] == CPIO["NAME_EXPECTED"].hex()
+                and record["programs"] == {k: SHA(probes / (k + ".elf"))
+                                            for k in CPIO["NAME_PROGRAMS"].values()}
+                and archive.read_bytes() == CPIO["task_archive"](probes, SHELL["DEFAULT_BUSYBOX"]),
+                "task name program inputs")
+        summary.update(init_sha256=record["init_sha256"], programs=record["programs"],
+                       output_hex=record["expected_hex"])
+        validate = CPIO["check_names"]
     else:
         require(record["schema"] == "keruba-system-cpio/1" and record["init_sha256"] == SHA(CPIO["INIT"]),
                 "system cpio inputs")
         summary.update(init_sha256=record["init_sha256"], packer=record["cpio"]["version"],
                        script_output_hex=CPIO["EXPECTED"].hex())
+        validate = CPIO["check"]
     reference = read(out / "linux/manifest.json")
     for boot, name in zip(record["boots"], ("linux-1", "linux-2", "keruba-1", "keruba-2"), strict=True):
         guest = name.split("-")[0]
@@ -188,7 +202,7 @@ def shell_boots(out, corpus, busybox_init):
                 and boot["serial_sha256"] == SHA(raw) and boot["kernel_sha256"] == SHA(kernel)
                 and boot["qemu_argv"] == M4["qemu_command"](reference["qemu"]["path"], kernel, archive)
                 and not (raw.parent / "qemu-stderr.bin").read_bytes(), name)
-        CPIO["check_init" if busybox_init else "check"](guest, raw.read_bytes())
+        validate(guest, raw.read_bytes())
     return summary
 
 
@@ -275,7 +289,7 @@ def review(out):
             and hashlib.sha256(json.dumps(root["inputs"], sort_keys=True).encode()).hexdigest()
             == root["inputs_sha256"], "sources changed")
     checks = """format image-tests image-lint image-guest-lint image-build smoke-oracles smoke
-                collector-tests archive linux paired system-cpio busybox-init shell-linux shell-keruba shell-metadata
+                collector-tests archive linux paired system-cpio busybox-init task-names shell-linux shell-keruba shell-metadata
                 network-tests network-lint network-guest-lint network-build network-smoke
                 ssh-reference-tests ssh-pair-tests ssh-series-tests ssh-pair ssh-shell
                 concurrent-linux concurrent-keruba""".split()
@@ -288,14 +302,16 @@ def review(out):
     corpus = busybox(out, root)
     manifests = ["manifest.json", "archive/archive.json", "linux/manifest.json", "paired/manifest.json",
                  "guest/results.json", "network-guest/results.json", "system-cpio/manifest.json", "busybox-init/manifest.json",
-                 "concurrent-linux/manifest.json", "concurrent-keruba/manifest.json",
+                 "task-names/manifest.json", "concurrent-linux/manifest.json", "concurrent-keruba/manifest.json",
                  "shell-metadata/manifest.json", "ssh/manifest.json"]
     if root["stress"]:
         manifests.extend(["immediate-linux/events.json", "immediate-keruba/events.json", "ssh-series/manifest.json"])
     return {"schema": "keruba-arm64-observations/1", "local_run": out.name,
             "manifests_sha256": {k: SHA(out / k) for k in manifests}, "rust": root["rust"].splitlines()[0],
             "inputs_sha256": root["inputs_sha256"], "kernels": root["kernels"], "corpus": corpus,
-            "system_cpio": shell_boots(out, corpus, False), "busybox_init": shell_boots(out, corpus, True),
+            "system_cpio": shell_boots(out, corpus, "system-cpio"),
+            "busybox_init": shell_boots(out, corpus, "busybox-init"),
+            "task_names": shell_boots(out, corpus, "task-names"),
             "ssh": dropbear(out, root, corpus),
             "additional_checks": extra(out, root, corpus)}
 

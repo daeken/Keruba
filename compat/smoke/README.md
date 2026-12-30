@@ -50,6 +50,9 @@ It opens a symlink to a second hard link, renames and removes that link,
 reuses the directory slot and finally removes the original. The child
 `execat-helper` requires `renamed` for its task name, `helper` as argv[0]
 and `/dev/fd/3` for `AT_EXECFN`.
+The script case checks refusal when the interpreter would lose its
+descriptor on exec. With the descriptor available, the task takes the
+resolved interpreter's name and sees the script's descriptor path.
 
 `task-name` checks the initial name, 15-byte truncation, 16-byte padded
 reads, failed copies, inheritance and the parent's unchanged name after

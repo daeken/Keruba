@@ -5,6 +5,7 @@
 static unsigned wanted[] = {42, 7}, observed[4], invalid[] = {~0u}, child_group[] = {9};
 static const char *const argv_closed[] = {"helper", "c", 0};
 static const char *const argv_open[] = {"helper", "o", 0};
+static const char *const argv_script[] = {"run", "s", 0};
 static const char *const env[] = {0};
 static int status;
 static long fail(int stage) {
@@ -56,6 +57,26 @@ long guest_main(long argc, char **argv) {
      * renaming and unlinking that entry, then reuse its directory slot. */
     CHECK(call(37, -100, (long)"/helper", -100, (long)"/alias", 0, 0) == 0, 23);
     CHECK(call(36, (long)"alias", -100, (long)"/via", 0, 0, 0) == 0, 24);
+
+    /* An fd script uses the resolved interpreter's entry name. A script
+     * descriptor that would close at exec must be refused before entry. */
+    long script = call(56, -100, (long)"/script", 0xc1, 0755, 0, 0);
+    CHECK(script == 3, 30);
+    CHECK(call(64, script, (long)"#!/via\n", 7, 0, 0, 0) == 7, 31);
+    CHECK(call(57, script, 0, 0, 0, 0, 0) == 0, 32);
+    script = call(56, -100, (long)"/script", 0x80000, 0, 0, 0);
+    CHECK(script == 3, 33);
+    CHECK(call(281, script, (long)"", (long)argv_script, (long)env, 0x1000, 0) == -2, 34);
+    CHECK(call(25, script, 2, 0, 0, 0, 0) == 0, 35);
+    pid = clone_child();
+    CHECK(pid >= 0, 36);
+    if (pid == 0) {
+        call(281, script, (long)"", (long)argv_script, (long)env, 0x1000, 0);
+        return 41;
+    }
+    CHECK(wait_child(pid), 37);
+    CHECK(call(57, script, 0, 0, 0, 0, 0) == 0, 38);
+
     long fd = call(56, -100, (long)"/via", 0x80000, 0, 0, 0);
     CHECK(fd == 3, 10);
     CHECK(call(38, -100, (long)"/alias", -100, (long)"/renamed", 0, 0) == 0, 25);
