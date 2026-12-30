@@ -24,6 +24,7 @@ LAUNCHER = ROOT / "scripts/linux_ssh.py"
 M = runpy.run_path(str(LAUNCHER))
 KERNEL = os.environ.get("KERUBA_SSH_TEST_KERNEL")
 SMP_CPUS = os.environ.get("KERUBA_SMP_CPUS")
+DISK_KERNEL = os.environ.get("KERUBA_SSH_DISK_KERNEL")
 PROMPT = b"keruba-ssh$ "
 
 
@@ -44,6 +45,9 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(M["build_kernel"](), kernel.resolve())
             command = mocked.call_args.args[0]
             self.assertEqual(command, ["bash", str(ROOT / "scripts/linux_build.sh"), "--network"])
+            with patch.object(subprocess, "run", return_value=build) as mocked:
+                self.assertEqual(M["build_kernel"](disk=True), kernel.resolve())
+            self.assertEqual(mocked.call_args.args[0], [*command, "--disk"])
 
     def test_stdio_is_inherited_and_terminal_mode_is_restored(self):
         master, slave = pty.openpty()
@@ -118,8 +122,21 @@ class LauncherTests(unittest.TestCase):
     def test_live_shell_smp_affinity(self):
         self.exercise_terminal(hangup=False, cpus=SMP_CPUS)
 
-    def exercise_terminal(self, *, hangup, cpus=None):
-        if cpus is not None:
+    @unittest.skipUnless(DISK_KERNEL, "set KERUBA_SSH_DISK_KERNEL to a network,disk Image or build")
+    def test_live_shell_journal_persists_on_a_readonly_reboot(self):
+        fixture = runpy.run_path(str(ROOT / "compat/ext4/fixture.py"))
+        with tempfile.TemporaryDirectory() as folder:
+            disk = Path(folder) / "data, volume.img"
+            fixture["create"](disk, journal=True, inodes=4096, empty=True)
+            self.exercise_terminal(hangup=False, cpus=SMP_CPUS, disk=disk)
+            fixture["check"](disk)
+            digest = M["DRIVER"]["sha"](disk)
+            self.exercise_terminal(hangup=False, cpus=SMP_CPUS, disk=disk, readonly=True)
+            self.assertEqual(M["DRIVER"]["sha"](disk), digest)
+            fixture["check"](disk)
+
+    def exercise_terminal(self, *, hangup, cpus=None, disk=None, readonly=False):
+        if cpus is not None and disk is None:
             steps = runpy.run_path(str(ROOT / "compat/shell/test_shell.py"))["smp_steps"](cpus)
         master, slave = pty.openpty()
         process = None
@@ -149,8 +166,13 @@ class LauncherTests(unittest.TestCase):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
             env = {**os.environ, "TERM": "dumb"}
             command = [sys.executable, "-B", str(LAUNCHER)]
-            if KERNEL != "build":
-                command.extend(("--kernel", KERNEL))
+            kernel = DISK_KERNEL if disk else KERNEL
+            if kernel != "build":
+                command.extend(("--kernel", kernel))
+            if disk:
+                command.extend(("--disk", str(disk)))
+                if readonly:
+                    command.append("--read-only")
             if cpus is not None:
                 command.extend(("--cpus", cpus))
             process = subprocess.Popen(
@@ -165,7 +187,20 @@ class LauncherTests(unittest.TestCase):
             os.write(master, b"tty; cat /proc/1/comm /proc/$PPID/comm\n")
             wait_for(b"\r\n/dev/pts/0\r\ndropbear\r\ndropbear\r\n")
             wait_for(PROMPT)
-            if cpus is not None:
+            if disk is not None:
+                os.write(master, b"cat /proc/mounts\n")
+                mode = b"ro" if readonly else b"rw"
+                wait_for(b"\r\n/dev/vda /mnt ext4 " + mode + b",relatime 0 0\r\n")
+                wait_for(PROMPT)
+                if not readonly:
+                    os.write(master, b"echo saved-over-ssh >/mnt/message && sync /mnt/message\n")
+                    wait_for(PROMPT)
+                os.write(master, b"cat /mnt/message\n")
+                wait_for(b"\r\nsaved-over-ssh\r\n")
+                wait_for(PROMPT)
+                os.write(master, b"exit\n")
+                expected = 0
+            elif cpus is not None:
                 for line, output in steps:
                     os.write(master, line + b"\n")
                     wait_for(output)

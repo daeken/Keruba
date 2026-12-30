@@ -29,9 +29,14 @@ def qemu_command(qemu, kernel, archive, disk, *, cpus=1, readonly=False, root=Fa
             "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 "
             + ("ro" if readonly else "rw") + " init=/sbin/init panic=1"
         )
+    return [*command, "-global", "virtio-mmio.force-legacy=false", *block_options(disk, readonly)]
+
+
+def block_options(disk, readonly):
+    """Attach one raw data file using the modern MMIO block transport."""
     device = {"driver": "raw", "node-name": "rootfs", "read-only": readonly,
               "file": {"driver": "file", "filename": str(Path(disk).resolve()), "read-only": readonly}}
-    return [*command, "-global", "virtio-mmio.force-legacy=false", "-blockdev", json.dumps(device),
+    return ["-blockdev", json.dumps(device),
             "-device", "virtio-blk-device,drive=rootfs"]
 
 

@@ -44,6 +44,20 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(launch[launch.index("-netdev") + 1], "user,id=net0,restrict=on,ipv6=off")
         self.assertNotIn("hostfwd", " ".join(launch))
 
+    def test_optional_data_disk_mounts_before_the_regular_init(self):
+        pack = DRIVER["make_archive"]
+        args = (b"busybox", b"server", b"fixture", b"fixture")
+        plain = unpack_newc(pack(*args))
+        self.assertNotIn("dev/vda", plain)
+        for mode in ("ro", "rw"):
+            mounted = unpack_newc(pack(*args, disk_mode=mode))
+            self.assertEqual(mounted["dev/vda"], (0o60600, 254, 0, b""))
+            self.assertEqual(mounted["mnt"][0], 0o40755)
+            self.assertIn(f"-o {mode} /dev/vda /mnt".encode(), mounted["init"][3])
+            self.assertEqual(mounted["sbin/network-init"], plain["init"])
+        with self.assertRaises(ValueError):
+            pack(*args, disk_mode="invalid")
+
     def test_determinism_and_protected_credentials(self):
         pack = DRIVER["make_archive"]
         args = (b"busybox fixture", b"server fixture", b"fake host fixture", b"fake auth fixture")

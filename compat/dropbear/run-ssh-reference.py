@@ -281,7 +281,7 @@ def generate_identity(args, path):
     return path
 
 
-def make_archive(busybox, server, host, authorized, pty=False, applets=()):
+def make_archive(busybox, server, host, authorized, pty=False, applets=(), *, disk_mode=None):
     directory = stat.S_IFDIR
     file = stat.S_IFREG
     device = stat.S_IFCHR
@@ -308,13 +308,26 @@ def make_archive(busybox, server, host, authorized, pty=False, applets=()):
         ENTRY("bin/sh", stat.S_IFLNK | 0o777, b"busybox"),
         ENTRY("bin/busybox", file | 0o755, busybox),
         ENTRY("sbin/dropbear", file | 0o755, server),
-        ENTRY("init", file | 0o755, (HERE / "init.sh").read_bytes()),
+        ENTRY("init" if disk_mode is None else "sbin/network-init",
+              file | 0o755, (HERE / "init.sh").read_bytes()),
         ENTRY("etc/passwd", file | 0o644, b"root:*:0:0:root:/root:/bin/sh\n"),
         ENTRY("etc/group", file | 0o644, b"root:x:0:\n"),
         ENTRY("etc/shells", file | 0o644, b"/bin/sh\n"),
         ENTRY("etc/dropbear/host_ed25519_key", file | 0o600, host),
         ENTRY("root/.ssh/authorized_keys", file | 0o600, authorized + b"\n"),
     ]
+    if disk_mode is not None:
+        if disk_mode not in ("ro", "rw"):
+            raise ValueError("expected ro or rw mount mode")
+        # The console keeps its temporary login material on the RAM root.
+        # Only /mnt is backed by the caller's persistent volume.
+        init = (f"#!/bin/sh\nset -eu\n/bin/busybox mount -n -t ext4 -o {disk_mode} "
+                "/dev/vda /mnt\nexec /sbin/network-init\n")
+        entries.extend([
+            ENTRY("mnt", directory | 0o755),
+            ENTRY("dev/vda", stat.S_IFBLK | 0o600, major=254, minor=0),
+            ENTRY("init", file | 0o755, init.encode("ascii")),
+        ])
     if pty:
         entries.append(ENTRY("etc/keruba-ssh-pty", file | 0o444))
     # Only interactive convenience archives gain these devices. The frozen
@@ -535,6 +548,7 @@ def prepare_fixture(args):
         archive = make_archive(
             args.busybox.read_bytes(), args.dropbear.read_bytes(), host, authorized, args.pty,
             args.applets,
+            disk_mode=("ro" if args.read_only else "rw") if getattr(args, "disk", None) else None,
         )
         archive_file = root / "initramfs.cpio"
         write_private(archive_file, archive)
@@ -570,6 +584,9 @@ def launch_guest(args, out, results, fixture=None, *, cpus=1):
         write_private(known, f"[127.0.0.1]:{port} ".encode("ascii") + secret.host_public + b"\n")
         results["archive"] = {"bytes": secret.archive_size, "sha256": secret.archive_sha256}
         command = qemu_command(qemu, args.kernel, str(secret.archive), out / "serial.log", port, cpus=cpus)
+        if getattr(args, "disk", None):
+            data = runpy.run_path(str(HERE.parents[1] / "scripts/linux_disk.py"))
+            command.extend(data["block_options"](args.disk, args.read_only))
         client_command = ssh_command(ssh, port, str(secret.identity), str(known))
         scratch = str(secret.root)
         results["qemu_argv"] = [part.replace(scratch, "<private-temp>") for part in command]

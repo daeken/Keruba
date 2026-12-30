@@ -44,6 +44,11 @@ and [open work](#boundaries-and-next-work).
   bytes after commit and during checkpoint. The host test also replayed
   all 24 individual write prefixes of the creation. These are runtime
   results under a complete-block, ordered-flush model.
+- `3dfc897` uses the linked transaction planner. The combined network
+  and disk image mounted a journaled data disk during Dropbear startup
+  on four CPUs. Linux read the file created through the local console
+  and appended a line. A read-only Keruba SSH boot saw both lines and
+  left the whole disk byte-identical.
 
 ## Proof status
 

@@ -68,6 +68,19 @@ Both launchers build offline and expect local inputs under
 `~/keruba-oracle/`. The guest runs trusted root programs. Use this private
 test environment only with trusted inputs.
 
+To keep files across local SSH boots, attach a [disposable ext4 disk](#save-files-on-an-ext4-disk).
+The launcher mounts it at `/mnt`. Dropbear and temporary login files stay
+on the RAM root.
+
+```sh
+python3 -B compat/ext4/fixture.py create --empty --journal ~/keruba-oracle/work.img
+python3 -B scripts/linux_ssh.py --cpus 4 --disk ~/keruba-oracle/work.img
+```
+
+Try `echo saved >/mnt/message`, `sync` and `exit`. Reopen with
+`python3 -B scripts/linux_ssh.py --disk ~/keruba-oracle/work.img --read-only`
+and run `cat /mnt/message`.
+
 ## Save files on an ext4 disk
 
 Keruba can **boot directly from read-write ext4** over VirtIO. BusyBox
