@@ -35,6 +35,9 @@ pinned Docker image and BusyBox used by `fixture.py`, QEMU, an offline Rust
 host toolchain with the repository's locked dependencies, and the pinned Linux
 Image at `~/keruba-oracle/6.12.121/out/Image` (override with `--linux-image`).
 `--timeout` bounds each guest boot and `--host-timeout` bounds host generation.
+Use `--blocks-per-group 1024` for four block groups on the same 16 MiB
+disk. Recovery sums all checksummed descriptors from the replay view
+before checking the resulting allocation maps and writing the checkpoint.
 The initial fixture is deterministic. Linux-written journal bytes can vary
 with commit timestamps and scheduling.
 

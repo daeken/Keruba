@@ -16,6 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fixture
+import group_checks
 
 LINUX = Path('~/keruba-oracle/6.12.121/out/Image').expanduser()
 COMMON = [
@@ -118,7 +119,7 @@ def boot(command, steps, log, err, timeout):
 
 
 def check_space(image, log):
-    """Compare the read-only view to the actual single-group superblock."""
+    """Compare the read-only view to the actual ext4 superblock."""
     with image.open('rb') as source:
         source.seek(1024)
         sb = source.read(1024)
@@ -153,7 +154,12 @@ def run(args):
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
     disk = out / 'root.img'
     print('creating bootable fixture', flush=True)
-    (out / 'initial.sha256').write_text(fixture.create(disk, boot=True, modern=args.modern, journal=args.journal, inodes=args.inodes) + '\n')
+    initial = fixture.create(disk, boot=True, modern=args.modern, journal=args.journal,
+                             size_mib=args.size_mib, inodes=args.inodes,
+                             blocks_per_group=args.blocks_per_group)
+    (out / 'initial.sha256').write_text(initial + '\n')
+    if args.cross_groups:
+        original = group_checks.counts(disk, out / 'groups-initial.json')
     for index, kernel in enumerate((other, linux, other, other)):
         readonly = index == 3
         before = digest(disk)
@@ -166,7 +172,7 @@ def run(args):
         # BusyBox poweroff -f skips Linux's userspace shutdown sequence.
         # End the Linux write mount before that forced poweroff. Keruba
         # drains tasks and finishes the volume in its own shutdown path.
-        steps = STAGES[index]
+        steps = group_checks.STAGES[index] if args.cross_groups else STAGES[index]
         if kernel == linux and not readonly:
             steps = steps + ['sync', 'mount -n -t ext4 -o remount,ro /dev/vda /']
         boot(command, steps, out / f'boot-{index}.serial.log',
@@ -179,6 +185,10 @@ def run(args):
         report = fixture.check(disk)
         (out / f'boot-{index}.e2fsck.log').write_text(report)
         (out / f'boot-{index}.sha256').write_text(after + '\n')
+        if args.cross_groups:
+            counts = group_checks.counts(disk, out / f'groups-{index}.json')
+            group_checks.check(original, counts, index, args.linux_only,
+                               fixture.BUSYBOX.stat().st_size, args.blocks_per_group)
         print(f'boot {index}: passed, e2fsck clean', flush=True)
     print(f'direct-root interoperability passed: {out}')
 
@@ -187,6 +197,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--modern', action='store_true', help='use modern ext4 feature defaults')
     parser.add_argument('--journal', action='store_true', help='use modern features with an internal journal')
+    parser.add_argument('--cross-groups', action='store_true',
+                        help='write, read and reclaim a file on a four-group volume')
+    parser.add_argument('--size-mib', type=int, default=16)
+    parser.add_argument('--blocks-per-group', type=int)
     parser.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     parser.add_argument('--out', type=Path, required=True, help='new local directory')
     parser.add_argument('--linux-image', type=Path, default=LINUX)
@@ -196,6 +210,13 @@ def main():
     parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     parser.add_argument('--timeout', type=int, default=120, help='seconds per boot')
     args = parser.parse_args()
+    if args.cross_groups:
+        if not (args.modern or args.journal) or args.size_mib not in (16, 512):
+            parser.error('--cross-groups requires a modern or journaled disk of 16 or 512 MiB')
+        blocks = args.size_mib * 64
+        if args.blocks_per_group not in (None, blocks):
+            parser.error('--cross-groups requires exactly four equal groups')
+        args.blocks_per_group = blocks
     if args.inodes == 4096 and not (args.modern or args.journal):
         parser.error('--inodes 4096 requires --modern or --journal')
     if args.linux_only == bool(args.kernel):

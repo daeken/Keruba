@@ -83,6 +83,8 @@ def run(args):
     cmd = [sys.executable, '-B', str(ROOT / 'compat/ext4/journal_specimen.py'),
            '--out', str(specimen), '--linux-image', str(linux), '--qemu', qemu,
            '--inodes', str(args.inodes), '--cpus', str(args.cpus), '--timeout', str(args.timeout)]
+    if args.blocks_per_group is not None:
+        cmd.extend(['--blocks-per-group', str(args.blocks_per_group)])
     (out / 'specimen.command.txt').write_text(shlex.join(cmd) + '\n')
     print('creating Linux forced and recovered specimens', flush=True)
     result = subprocess.run(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -163,6 +165,7 @@ def main():
     parser.add_argument('--kernel', type=Path, help='Keruba Image with journal support')
     parser.add_argument('--linux-image', type=Path, default=LINUX)
     parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
+    parser.add_argument('--blocks-per-group', type=int)
     parser.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--timeout', type=int, default=120, help='seconds per guest boot')

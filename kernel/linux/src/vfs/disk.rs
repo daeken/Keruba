@@ -134,7 +134,31 @@ impl Vfs<'_> {
         self.reserve_entry(parent, slot, name, blocks as u32)?;
         // An unlinked but open file must keep its number until last close.
         // A reclaimed inode number is reusable in the very same writeback.
-        (FIRST_INO..=mount.volume.inodes())
+        let per_group = mount.volume.inodes_per_group();
+        let groups = mount.volume.inodes() / per_group;
+        // Keep ordinary files near their parent. Spread new directories
+        // across groups by counting the current namespace, including
+        // changes that have not yet reached the disk.
+        let home = (self.inode(parent)?.metadata.ino as u32 - 1) / per_group;
+        let mut preferred = home;
+        if kind == S_IFDIR && groups > 1 {
+            preferred = (0..groups)
+                .map(|step| (home + step) % groups)
+                .min_by_key(|&g| {
+                    self.inodes[..MAX_INODES]
+                        .iter()
+                        .filter(|i| {
+                            i.backing.is_some()
+                                && i.kind() == S_IFDIR
+                                && (i.metadata.ino as u32 - 1) / per_group == g
+                        })
+                        .count()
+                })
+                .unwrap_or(home);
+        }
+        let first = (preferred * per_group + 1).max(FIRST_INO);
+        (first..=mount.volume.inodes())
+            .chain(FIRST_INO..first)
             .find(|&ino| {
                 (!mount.volume.inode_allocated(ino)
                     || mount.deletes.iter().flatten().any(|&(old, _)| old == ino))

@@ -87,8 +87,8 @@ pub(crate) fn image(inodes: u32) -> Disk {
         (0x10, free_inodes),
         (0x18, 2),
         (0x1c, 2),
-        (0x20, MAX_BLOCKS),
-        (0x24, MAX_BLOCKS),
+        (0x20, BITMAP_BITS),
+        (0x24, BITMAP_BITS),
         (0x28, inodes),
         (0x30, 1_700_000_000),
         (0x4c, 1),
@@ -115,10 +115,10 @@ pub(crate) fn image(inodes: u32) -> Disk {
     put16(group, 14, free_inodes as u16);
     put16(group, 16, 1);
     put16(group, 18, 4);
-    for block in (0..=root).chain(MIN_BLOCKS..MAX_BLOCKS) {
+    for block in (0..=root).chain(MIN_BLOCKS..BITMAP_BITS) {
         set_bit(dev.block(2), block, true);
     }
-    for ino in (0..10).chain(inodes..MAX_BLOCKS) {
+    for ino in (0..10).chain(inodes..BITMAP_BITS) {
         set_bit(dev.block(3), ino, true);
     }
     let root_record = meta(S_IFDIR | 0o755, BLOCK_SIZE, 2);
@@ -203,9 +203,9 @@ fn checks_bitmap_geometry_and_rejects_metadata_aliases() {
     put32(sb, 0x64, 0x463);
     assert!(matches!(Volume::open(&mut dev), Err(EOPNOTSUPP)));
     put32(dev.block(0), SUPER + 0x64, 0x63);
-    set_bit(dev.block(2), MAX_BLOCKS - 1, false);
+    set_bit(dev.block(2), BITMAP_BITS - 1, false);
     assert!(matches!(Volume::open(&mut dev), Err(EIO)));
-    set_bit(dev.block(2), MAX_BLOCKS - 1, true);
+    set_bit(dev.block(2), BITMAP_BITS - 1, true);
     put32(dev.block(4), INODE_SIZE + 0x28 + 12 + 8, 4);
     assert!(matches!(Volume::open(&mut dev), Err(EIO)));
     assert!(dev.writes.is_empty());

@@ -9,7 +9,8 @@ run on Keruba. Linux kernel modules and internal kernel APIs are not targets.
 
 ## Run BusyBox on Keruba
 
-The AArch64 image boots an **external initramfs** in QEMU. Unmodified
+The AArch64 image boots an **external initramfs** or a
+[read-write ext4 root](#save-files-on-an-ext4-disk) in QEMU. Unmodified
 BusyBox 1.37.0 with static musl is the only executable in the serial
 archive. Its `init` applet runs as PID 1 at EL0, reads
 [`/etc/inittab`](compat/shell/inittab), mounts `/proc` and starts an
@@ -140,8 +141,11 @@ the filesystem. Keruba has recovered files from a forced Linux poweroff.
 Linux has also recovered Keruba writes interrupted after commit and during
 checkpoint. A read-only mount refuses a disk needing recovery.
 
-All three [formats](compat/ext4/README.md) use a single group, 4 KiB
-blocks and extent-based allocation. The default and `--modern` variants have
+All three [formats](compat/ext4/README.md) use 4 KiB blocks and
+extent-based allocation. The default format supports one group up to
+128 MiB. Both modern formats allow [up to four groups](compat/ext4/GROUPS.md)
+and 512 MiB. Use `--size-mib` when creating a larger disk. The default
+and `--modern` variants have
 no journal and require clean shutdown. The [host tests](compat/ext4/HOST.md)
 exercise checksum updates, resize reservations and sparse extent trees.
 Keruba reads [Linux directory indexes](compat/ext4/INDEXED.md) with
@@ -150,7 +154,7 @@ index. Adding, removing or renaming entries writes a linear directory.
 Both modern formats also store small [`user.*` attributes](compat/ext4/XATTR.md)
 inside file and directory inodes. Deeper indexes, ACLs and external
 attribute blocks remain unsupported.
-There can be up to 32,768 inode slots on disk. The RAM root and mounted
+The format allows up to 32,768 on-disk inode slots per group. The RAM root and mounted
 volume share a 16 MiB file cache, 256 live inode slots and 384 directory
 entries. Use `sync` to flush changes and `exit` to power down cleanly.
 

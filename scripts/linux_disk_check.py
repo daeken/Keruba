@@ -19,8 +19,9 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 ORACLE = Path.home() / 'keruba-oracle'
 PROFILES = ('classic', 'modern', 'journal')
-BOOT_TESTS = ('root', 'interop', 'mount', 'remount', 'indexed', 'xattr')
-MODERN_FEATURES = {'indexed': 'directory indexes', 'xattr': 'extended attributes'}
+BOOT_TESTS = ('root', 'interop', 'mount', 'remount', 'indexed', 'xattr', 'groups')
+MODERN_FEATURES = {'indexed': 'directory indexes', 'xattr': 'extended attributes',
+                   'groups': 'multi-group allocation'}
 
 
 def sha(path):
@@ -85,21 +86,26 @@ def plan(profiles, cpus, timeout=None, build=False):
                 reason = f'classic disks have no {MODERN_FEATURES[name]}'
                 checks.append(step(f'{profile}-{name}', skip=reason))
                 continue
-            argv = ['$PYTHON', '-B', f'compat/ext4/test_{name}.py', '--kernel', '$KERNEL',
+            suite = 'root' if name == 'groups' else name
+            argv = ['$PYTHON', '-B', f'compat/ext4/test_{suite}.py', '--kernel', '$KERNEL',
                     '--linux-image', '$LINUX_IMAGE', '--qemu', '$QEMU', '--cpus', str(cpus),
                     '--out', f'$OUT/{profile}-{name}', *mode]
+            if name == 'groups':
+                argv.append('--cross-groups')
             if name in ('remount', 'xattr'):
                 argv += ['--clang', '$CLANG']
             if timeout is not None:
                 argv += ['--timeout', str(timeout)]
             checks.append(step(f'{profile}-{name}', argv))
         if profile == 'journal':
-            argv = ['$PYTHON', '-B', 'compat/ext4/test_recovery.py', '--kernel', '$KERNEL',
-                    '--linux-image', '$LINUX_IMAGE', '--qemu', '$QEMU', '--cpus', str(cpus),
-                    '--inodes', '4096', '--out', '$OUT/journal-recovery']
-            if timeout is not None:
-                argv += ['--timeout', str(timeout)]
-            checks.append(step('journal-recovery', argv))
+            for label, geometry in (('journal-recovery', []),
+                                    ('journal-group-recovery', ['--blocks-per-group', '1024'])):
+                argv = ['$PYTHON', '-B', 'compat/ext4/test_recovery.py', '--kernel', '$KERNEL',
+                        '--linux-image', '$LINUX_IMAGE', '--qemu', '$QEMU', '--cpus', str(cpus),
+                        '--inodes', '4096', '--out', f'$OUT/{label}', *geometry]
+                if timeout is not None:
+                    argv += ['--timeout', str(timeout)]
+                checks.append(step(label, argv))
         else:
             checks.append(step(f'{profile}-recovery', skip='recovery coverage requires a journal'))
     return checks
@@ -128,10 +134,15 @@ def selftest():
     for profile in PROFILES:
         checks = plan((profile,), 3, 37)
         assert checks[0]['name'] == 'preflight'
-        assert {x['name'] for x in checks} == {'preflight', 'fixture-tests', 'host',
-            *(f'{profile}-{name}' for name in (*BOOT_TESTS, 'recovery'))}
+        expected = {'preflight', 'fixture-tests', 'host',
+                    *(f'{profile}-{name}' for name in (*BOOT_TESTS, 'recovery'))}
+        if profile == 'journal':
+            expected.add('journal-group-recovery')
+            assert '--blocks-per-group' in checks[-1]['command']
+            assert '--blocks-per-group' not in checks[-2]['command']
+        assert len(checks) == len(expected) and {x['name'] for x in checks} == expected
         for entry in checks:
-            if entry['name'] in ('classic-indexed', 'classic-xattr'):
+            if entry['name'] in {f'classic-{feature}' for feature in MODERN_FEATURES}:
                 assert entry['status'] == 'skipped'
             elif entry['name'] in {f'{profile}-{name}' for name in BOOT_TESTS}:
                 assert entry['status'] == 'planned'
@@ -141,6 +152,7 @@ def selftest():
                 assert ('--journal' in command) == (profile == 'journal')
                 assert ('--modern' in command) == (profile == 'modern')
                 assert ('4096' in command) == (profile != 'classic')
+                assert ('--cross-groups' in command) == entry['name'].endswith('-groups')
                 assert ('--clang' in command) == entry['name'].endswith(('-remount', '-xattr'))
         assert checks[-1]['status'] == ('planned' if profile == 'journal' else 'skipped')
         assert all(not arg.startswith('/') for item in checks for arg in item.get('command', []))

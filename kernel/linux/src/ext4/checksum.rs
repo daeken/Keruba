@@ -118,21 +118,21 @@ impl Checksums {
             && read32(sb, 0x64) & METADATA_CSUM != 0
     }
 
-    fn group_checksum(self, desc: &[u8]) -> u16 {
-        let group_zero = crc32c(self.seed, &[0; 4]);
-        zeroed_u16_checksum(group_zero, desc, GROUP_CSUM) as u16
+    fn group_checksum(self, number: u32, desc: &[u8]) -> u16 {
+        let group_seed = crc32c(self.seed, &number.to_le_bytes());
+        zeroed_u16_checksum(group_seed, desc, GROUP_CSUM) as u16
     }
 
-    pub(super) fn verify_group(self, desc: &[u8]) -> bool {
-        desc.len() == GROUP_SIZE && self.group_checksum(desc) == read16(desc, GROUP_CSUM)
+    pub(super) fn verify_group(self, number: u32, desc: &[u8]) -> bool {
+        desc.len() == GROUP_SIZE && self.group_checksum(number, desc) == read16(desc, GROUP_CSUM)
     }
 
     /// Update the descriptor after writing both bitmap checksum fields.
-    pub(super) fn seal_group(self, desc: &mut [u8]) -> bool {
+    pub(super) fn seal_group(self, number: u32, desc: &mut [u8]) -> bool {
         if desc.len() != GROUP_SIZE {
             return false;
         }
-        let checksum = self.group_checksum(desc);
+        let checksum = self.group_checksum(number, desc);
         write16(desc, GROUP_CSUM, checksum);
         true
     }
@@ -153,6 +153,9 @@ impl Checksums {
         self.seal_bitmap(desc, bitmap, self.inode_bitmap_len, INODE_BITMAP)
     }
 
+    // Unlike the descriptor checksum, the bitmap checksum starts from the
+    // filesystem seed directly. Its width includes the group's padding bits
+    // when the last group is smaller than the usual group size.
     fn verify_bitmap(self, desc: &[u8], bitmap: &[u8], len: usize, fields: BitmapFields) -> bool {
         desc.len() == GROUP_SIZE
             && bitmap.len() == BLOCK_SIZE
@@ -357,15 +360,56 @@ mod tests {
         let mut bitmap = [0xab; BLOCK_SIZE];
         assert!(explicit.seal_block_bitmap(&mut group, &bitmap));
         assert!(explicit.seal_inode_bitmap(&mut group, &bitmap));
-        assert!(explicit.seal_group(&mut group));
-        assert!(explicit.verify_group(&group));
+        assert!(explicit.seal_group(0, &mut group));
+        assert!(explicit.verify_group(0, &group));
         bitmap[32] ^= 1;
         assert!(!explicit.verify_block_bitmap(&group, &bitmap));
         assert!(explicit.verify_inode_bitmap(&group, &bitmap));
         bitmap[31] ^= 1;
         assert!(!explicit.verify_inode_bitmap(&group, &bitmap));
         assert!(explicit.seal_inode_bitmap(&mut group, &bitmap));
-        assert!(!explicit.verify_group(&group));
+        assert!(!explicit.verify_group(0, &group));
+    }
+
+    #[test]
+    fn descriptor_checksums_bind_the_logical_group_number() {
+        let cs = Checksums {
+            seed: 0x1234_5678,
+            block_bitmap_len: BLOCK_SIZE,
+            inode_bitmap_len: 32,
+        };
+        let mut descriptor = [0; GROUP_SIZE];
+        for (group, checksum) in [(0, 0x8cb3), (1, 0xa888), (3, 0xe0fe)] {
+            assert!(cs.seal_group(group, &mut descriptor));
+            assert_eq!(read16(&descriptor, GROUP_CSUM), checksum);
+            assert!(cs.verify_group(group, &descriptor));
+            assert!(!cs.verify_group(group ^ 1, &descriptor));
+        }
+        descriptor[63] ^= 1;
+        assert!(!cs.verify_group(3, &descriptor));
+        assert!(!cs.seal_group(3, &mut descriptor[..GROUP_SIZE - 1]));
+    }
+
+    #[test]
+    fn bitmap_checksums_cover_only_the_configured_per_group_bytes() {
+        let mut sb = superblock();
+        write32(&mut sb, 0x24, 1024);
+        write32(&mut sb, 0x28, 128);
+        assert!(Checksums::seal_super(&mut sb));
+        let cs = Checksums::from_super(&sb).unwrap();
+        let mut descriptor = [0; GROUP_SIZE];
+        let mut bitmap = [0xff; BLOCK_SIZE];
+        assert!(cs.seal_block_bitmap(&mut descriptor, &bitmap));
+        assert!(cs.seal_inode_bitmap(&mut descriptor, &bitmap));
+        assert!(cs.seal_group(3, &mut descriptor));
+        bitmap[128] ^= 1;
+        assert!(cs.verify_block_bitmap(&descriptor, &bitmap));
+        bitmap[127] ^= 1;
+        assert!(!cs.verify_block_bitmap(&descriptor, &bitmap));
+        bitmap[16] ^= 1;
+        assert!(cs.verify_inode_bitmap(&descriptor, &bitmap));
+        bitmap[15] ^= 1;
+        assert!(!cs.verify_inode_bitmap(&descriptor, &bitmap));
     }
 
     #[test]
@@ -427,68 +471,92 @@ mod tests {
                 let start = n as usize * BLOCK_SIZE;
                 &image[start..start + BLOCK_SIZE]
             };
-            let group: &[u8; GROUP_SIZE] = block(1)[..GROUP_SIZE].try_into().unwrap();
-            let block_bitmap = block(read32(group, 0));
-            let inode_bitmap = block(read32(group, 4));
-            let inode_table = read32(group, 8) as usize * BLOCK_SIZE;
-            assert!(checksums.verify_group(group));
-            assert!(checksums.verify_block_bitmap(group, block_bitmap));
-            assert!(checksums.verify_inode_bitmap(group, inode_bitmap));
-            let mut sealed = *group;
-            assert!(checksums.seal_block_bitmap(&mut sealed, block_bitmap));
-            assert!(checksums.seal_inode_bitmap(&mut sealed, inode_bitmap));
-            assert!(checksums.seal_group(&mut sealed));
-            assert_eq!(&sealed, group);
-
+            let groups = read32(sb, 4).div_ceil(read32(sb, 0x20));
+            assert!((1..=4).contains(&groups));
+            let inodes_per_group = read32(sb, 0x28) as usize;
             let mut checked_dirs = 0;
-            for bit in 0..read32(sb, 0) as usize {
-                let start = inode_table + bit * INODE_SIZE;
-                let inode: &[u8; INODE_SIZE] = image[start..start + INODE_SIZE].try_into().unwrap();
-                let mode = read16(inode, 0);
-                if inode_bitmap[bit / 8] & (1 << (bit % 8)) == 0 || mode == 0 {
+            for number in 0..groups {
+                let offset = number as usize * GROUP_SIZE;
+                let group: &[u8; GROUP_SIZE] =
+                    block(1)[offset..offset + GROUP_SIZE].try_into().unwrap();
+                let group_flags = read16(group, 0x12);
+                let block_bitmap = block(read32(group, 0));
+                let inode_bitmap = block(read32(group, 4));
+                let inode_table = read32(group, 8) as usize * BLOCK_SIZE;
+                assert!(checksums.verify_group(number, group), "group {number}");
+                let mut sealed = *group;
+                if group_flags & 2 == 0 {
+                    assert!(
+                        checksums.verify_block_bitmap(group, block_bitmap),
+                        "group {number}"
+                    );
+                    assert!(checksums.seal_block_bitmap(&mut sealed, block_bitmap));
+                }
+                if group_flags & 1 == 0 {
+                    assert!(
+                        checksums.verify_inode_bitmap(group, inode_bitmap),
+                        "group {number}"
+                    );
+                    assert!(checksums.seal_inode_bitmap(&mut sealed, inode_bitmap));
+                }
+                assert!(checksums.seal_group(number, &mut sealed));
+                assert_eq!(&sealed, group);
+                if group_flags & 1 != 0 {
                     continue;
                 }
-                let ino = bit as u32 + 1;
-                assert!(checksums.verify_inode(ino, inode), "inode {ino}");
-                let mut sealed = *inode;
-                assert!(checksums.seal_inode(ino, &mut sealed));
-                assert_eq!(&sealed, inode);
-                if read32(inode, 0x20) & 0x80000 == 0 {
-                    continue;
-                }
-                let root = &inode[0x28..0x64];
-                let count = read16(root, 2) as usize;
-                let depth = read16(root, 6);
-                let seed = checksums.inode_seed(ino, read32(inode, 0x64));
-                let directory = mode & 0xf000 == 0x4000;
-                assert!(depth <= 1);
-                let mut check_directory = |extents: &[u8]| {
-                    for i in 0..read16(extents, 2) as usize {
-                        let record = 12 + 12 * i;
-                        let address = read32(extents, record + 8);
-                        let len = u32::from(read16(extents, record + 4));
-                        for n in address..address + len {
-                            assert!(seed.verify_dir(block(n)), "directory {ino} block {n}");
-                            let mut sealed: [u8; BLOCK_SIZE] = block(n).try_into().unwrap();
-                            assert!(seed.seal_dir(&mut sealed));
-                            assert_eq!(sealed, block(n));
-                            checked_dirs += 1;
-                        }
+                let first = number as usize * inodes_per_group;
+                let count = (read32(sb, 0) as usize - first).min(inodes_per_group);
+                for bit in 0..count {
+                    let start = inode_table + bit * INODE_SIZE;
+                    let inode: &[u8; INODE_SIZE] =
+                        image[start..start + INODE_SIZE].try_into().unwrap();
+                    let mode = read16(inode, 0);
+                    if inode_bitmap[bit / 8] & (1 << (bit % 8)) == 0 || mode == 0 {
+                        continue;
                     }
-                };
-                if depth == 0 && directory {
-                    check_directory(root);
-                }
-                if depth == 1 {
-                    for i in 0..count {
-                        let leaf = block(read32(root, 12 + 12 * i + 4));
-                        assert!(seed.verify_extent(leaf), "extent leaf of inode {ino}");
-                        let mut sealed: [u8; BLOCK_SIZE] = leaf.try_into().unwrap();
-                        assert!(seed.seal_extent(&mut sealed));
-                        assert_eq!(sealed, leaf);
-                        checked_leaves += 1;
-                        if directory {
-                            check_directory(leaf);
+                    let ino = (first + bit + 1) as u32;
+                    assert!(checksums.verify_inode(ino, inode), "inode {ino}");
+                    let mut sealed = *inode;
+                    assert!(checksums.seal_inode(ino, &mut sealed));
+                    assert_eq!(&sealed, inode);
+                    let flags = read32(inode, 0x20);
+                    if flags & 0x80000 == 0 {
+                        continue;
+                    }
+                    let root = &inode[0x28..0x64];
+                    let count = read16(root, 2) as usize;
+                    let depth = read16(root, 6);
+                    let seed = checksums.inode_seed(ino, read32(inode, 0x64));
+                    let linear_directory = mode & 0xf000 == 0x4000 && flags & 0x1000 == 0;
+                    assert!(depth <= 1);
+                    let mut check_directory = |extents: &[u8]| {
+                        for i in 0..read16(extents, 2) as usize {
+                            let record = 12 + 12 * i;
+                            let address = read32(extents, record + 8);
+                            let len = u32::from(read16(extents, record + 4));
+                            for n in address..address + len {
+                                assert!(seed.verify_dir(block(n)), "directory {ino} block {n}");
+                                let mut sealed: [u8; BLOCK_SIZE] = block(n).try_into().unwrap();
+                                assert!(seed.seal_dir(&mut sealed));
+                                assert_eq!(sealed, block(n));
+                                checked_dirs += 1;
+                            }
+                        }
+                    };
+                    if depth == 0 && linear_directory {
+                        check_directory(root);
+                    }
+                    if depth == 1 {
+                        for i in 0..count {
+                            let leaf = block(read32(root, 12 + 12 * i + 4));
+                            assert!(seed.verify_extent(leaf), "extent leaf of inode {ino}");
+                            let mut sealed: [u8; BLOCK_SIZE] = leaf.try_into().unwrap();
+                            assert!(seed.seal_extent(&mut sealed));
+                            assert_eq!(sealed, leaf);
+                            checked_leaves += 1;
+                            if linear_directory {
+                                check_directory(leaf);
+                            }
                         }
                     }
                 }

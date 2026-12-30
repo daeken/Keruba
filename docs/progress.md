@@ -61,6 +61,14 @@ and [open work](#boundaries-and-next-work).
   Keruba on a journaled disk for four boots. File and directory values,
   hard links, removals and mode changes survived. All four offline checks
   passed and the last read-only boot kept the same digest.
+- The [four-group run](../compat/ext4/GROUPS.md) on a 16 MiB journaled
+  root passed four boots at four CPUs. A 6,562,680-byte file crossed
+  three allocation groups. Linux verified the contents and moved a hard
+  link. Keruba checked the data after that move and removed the test
+  tree. Every group's free block, free inode and directory counts returned
+  to their initial values. The last read-only boot preserved the image.
+  All 195 ordinary disk-profile host tests passed on the default test
+  stack after moving the replay scratch arrays out of the clean mount.
 
 ## Proof status
 

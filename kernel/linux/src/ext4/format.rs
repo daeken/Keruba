@@ -2,7 +2,7 @@
 //! have a 64-byte descriptor, optional online-growth reservations and an
 //! optional internal journal. A checksummed directory can be linear or
 //! have a single HTree root pointing directly to its leaves.
-use super::{Block, EIO, EOPNOTSUPP, checksum::Checksums, get16, get32};
+use super::{EIO, EOPNOTSUPP, checksum::Checksums, get16, get32};
 
 #[derive(Clone, Copy)]
 pub(super) struct Format {
@@ -51,11 +51,11 @@ impl Format {
         })
     }
 
-    pub(super) fn check_group(self, desc: &[u8; 64], inodes: u32) -> Result<(), i32> {
+    pub(super) fn check_group(self, number: u32, desc: &[u8; 64], inodes: u32) -> Result<(), i32> {
         if let Some(cs) = self.checksums {
-            // Only the low words of the block numbers and counters are
-            // needed on a single group. Exclude snapshots and lazy bitmaps.
-            if !cs.verify_group(desc)
+            // High words are zero for this geometry. Lazy bitmap flags
+            // are handled separately while loading allocation maps.
+            if !cs.verify_group(number, desc)
                 || get32(desc, 20) != 0
                 || desc[32..56].iter().any(|&v| v != 0)
                 || get32(desc, 60) != 0
@@ -65,25 +65,6 @@ impl Format {
             }
         } else if desc[20..32].iter().any(|&v| v != 0) {
             return Err(EIO);
-        }
-        Ok(())
-    }
-
-    pub(super) fn check_bitmaps(
-        self,
-        desc: &[u8; 64],
-        blocks: &Block,
-        inodes: &Block,
-        count: u32,
-    ) -> Result<(), i32> {
-        if let Some(cs) = self.checksums {
-            let unused = u32::from(get16(desc, 28));
-            if !cs.verify_block_bitmap(desc, blocks)
-                || !cs.verify_inode_bitmap(desc, inodes)
-                || (count - unused..count).any(|bit| super::bit_set(inodes, bit))
-            {
-                return Err(EIO);
-            }
         }
         Ok(())
     }

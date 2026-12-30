@@ -1,4 +1,4 @@
-//! An internal JBD2 journal on a single-group ext4 filesystem.
+//! A bounded internal JBD2 journal on ext4.
 //!
 //! The superblock backup of inode 8's inline extent root gives us the log
 //! location even when other metadata needs replay. Check it against the live
@@ -18,6 +18,9 @@ mod tests;
 
 pub(super) const INO: u32 = 8;
 pub(super) const RECOVER: u32 = 4;
+// Recovery reserves one bit of a u16 journal offset for escaping. Keep
+// this limit in sync with the verified planner, independent of home blocks.
+const MAX_LOG_BLOCKS: u32 = 1 << 15;
 const MAGIC: u32 = 0xc03b_3998;
 const DESCRIPTOR: u32 = 1;
 const COMMIT: u32 = 2;
@@ -78,7 +81,10 @@ impl Journal {
         }
         let size = get32(sb, 0x14c);
         let len = size / BLOCK_SIZE as u32;
-        if !size.is_multiple_of(BLOCK_SIZE as u32) || !(1024..blocks).contains(&len) {
+        if !size.is_multiple_of(BLOCK_SIZE as u32)
+            || !(1024..blocks).contains(&len)
+            || len > MAX_LOG_BLOCKS
+        {
             return Err(EIO);
         }
         let root: [u8; 60] = sb[0x10c..0x148].try_into().unwrap();
@@ -225,5 +231,84 @@ impl Journal {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+    use crate::ext4::{Block, MAX_BLOCKS, put32};
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    pub(super) struct SparseDisk(BTreeMap<u32, Block>);
+
+    impl Device for SparseDisk {
+        fn blocks(&self) -> u64 {
+            u64::from(MAX_BLOCKS)
+        }
+
+        fn read(&mut self, block: u32, dst: &mut Block) -> Result<(), i32> {
+            if block >= MAX_BLOCKS {
+                return Err(EIO);
+            }
+            if let Some(bytes) = self.0.get(&block) {
+                dst.copy_from_slice(bytes);
+            } else {
+                dst.fill(0);
+            }
+            Ok(())
+        }
+
+        fn write(&mut self, block: u32, src: &Block) -> Result<(), i32> {
+            if block >= MAX_BLOCKS {
+                return Err(EIO);
+            }
+            self.0.insert(block, *src);
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), i32> {
+            Ok(())
+        }
+    }
+
+    pub(super) fn fixture(len: u32) -> (SparseDisk, [u8; SUPER_SIZE]) {
+        let mut disk = SparseDisk::default();
+        let mut sb = [0; SUPER_SIZE];
+        put32(&mut sb, 0xe0, INO);
+        sb[0xfd] = 1;
+        put32(&mut sb, 0x14c, len * BLOCK_SIZE as u32);
+        let mut map = Map::new();
+        for logical in 0..len {
+            map.add_block(logical, logical + 2).unwrap();
+        }
+        map.encode_root(&mut sb[0x10c..0x148]);
+
+        let mut header = [0; BLOCK_SIZE];
+        set(&mut header, 0, MAGIC);
+        set(&mut header, 4, SUPER_V2);
+        set(&mut header, 12, BLOCK_SIZE as u32);
+        set(&mut header, 16, len);
+        set(&mut header, 20, 1);
+        set(&mut header, 64, 1);
+        disk.write(2, &header).unwrap();
+        (disk, sb)
+    }
+
+    #[test]
+    fn journal_length_stays_bounded_on_a_large_volume() {
+        let (mut disk, sb) = fixture(MAX_LOG_BLOCKS);
+        let log = Journal::load(&mut disk, &sb, MAX_BLOCKS).unwrap();
+        assert_eq!(log.len, MAX_LOG_BLOCKS);
+        assert_eq!(log.block(MAX_LOG_BLOCKS - 1), Ok(MAX_LOG_BLOCKS + 1));
+        assert!(plan::layout(log.len, 1).is_some());
+
+        let (mut disk, sb) = fixture(MAX_LOG_BLOCKS + 1);
+        assert!(matches!(
+            Journal::load(&mut disk, &sb, MAX_BLOCKS),
+            Err(EIO)
+        ));
+        assert!(plan::layout(MAX_LOG_BLOCKS + 1, 1).is_none());
     }
 }

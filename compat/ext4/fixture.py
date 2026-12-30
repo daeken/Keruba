@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -26,7 +27,11 @@ mkdir /work
 cd /work
 tar xf -
 truncate -s "$1" image
-mke2fs -q -F -t ext4 -b 4096 -I 256 -N "$2" -m 0 -U "$3" -E "hash_seed=$3,root_owner=0:0,nodiscard,lazy_itable_init=0" -O "$4" image
+if [ "$6" = default ]; then
+  mke2fs -q -F -t ext4 -b 4096 -I 256 -N "$2" -m 0 -U "$3" -E "hash_seed=$3,root_owner=0:0,nodiscard,lazy_itable_init=0" -O "$4" image
+else
+  mke2fs -q -F -t ext4 -b 4096 -I 256 -N "$2" -m 0 -U "$3" -E "hash_seed=$3,root_owner=0:0,nodiscard,lazy_itable_init=0" -O "$4" -g "$6" image
+fi
 if [ "$5" = populated ]; then
   debugfs -w -f commands image >&2
 fi
@@ -96,10 +101,46 @@ def _tar_input(empty, busybox, boot=False):
     return data.getvalue()
 
 
-def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=False, modern=False, journal=False):
+def _geometry(size_mib, modern, journal, blocks_per_group):
+    """Validate the bounded fixture geometry and return blocks/group and groups."""
+    maximum = 512 if modern or journal else 128
+    if not isinstance(size_mib, int) or not 8 <= size_mib <= maximum:
+        raise ValueError(f'size_mib must be an integer from 8 through {maximum}')
+    if blocks_per_group is not None:
+        if not (modern or journal):
+            raise ValueError('blocks_per_group requires modern=True or journal=True')
+        if (type(blocks_per_group) is not int or not 1024 <= blocks_per_group <= 32768
+                or blocks_per_group % 8):
+            raise ValueError('blocks_per_group must be a multiple of 8 from 1024 through 32768')
+    group_blocks = blocks_per_group if blocks_per_group is not None else 32768
+    blocks = size_mib * 256
+    groups = (blocks + group_blocks - 1) // group_blocks
+    if groups > 4:
+        raise ValueError('fixture geometry must have at most four block groups')
+    return group_blocks, groups
+
+
+def _check_generated_geometry(source, size_mib, group_blocks, groups):
+    """Reject formatter geometry changes rather than silently producing a different image."""
+    source.seek(1024)
+    sb = source.read(1024)
+    if len(sb) != 1024 or struct.unpack_from('<H', sb, 0x38)[0] != 0xef53:
+        raise RuntimeError('formatter did not produce an ext4 superblock')
+    blocks = struct.unpack_from('<I', sb, 0x04)[0]
+    incompat = struct.unpack_from('<I', sb, 0x60)[0]
+    if incompat & 0x80:
+        blocks |= struct.unpack_from('<I', sb, 0x150)[0] << 32
+    first = struct.unpack_from('<I', sb, 0x14)[0]
+    log_block = struct.unpack_from('<I', sb, 0x18)[0]
+    actual_bpg = struct.unpack_from('<I', sb, 0x20)[0]
+    if (blocks != size_mib * 256 or first != 0 or log_block != 2 or actual_bpg != group_blocks
+            or (blocks - first + actual_bpg - 1) // actual_bpg != groups):
+        raise RuntimeError('formatter changed the requested filesystem geometry')
+
+
+def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=False, modern=False, journal=False, blocks_per_group=None):
     """Create a new image exclusively; return its SHA-256. Never overwrite a file."""
-    if not isinstance(size_mib, int) or not 8 <= size_mib <= 128:
-        raise ValueError('size_mib must be an integer from 8 through 128')
+    group_blocks, groups = _geometry(size_mib, modern, journal, blocks_per_group)
     if inodes not in ((256, 512, 4096) if modern or journal else (256, 512)):
         raise ValueError('inodes must be 256 or 512 (4096 also supported with modern=True or journal=True)')
     if empty and boot:
@@ -110,18 +151,27 @@ def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=F
     with tempfile.NamedTemporaryFile() as generated:
         proc = subprocess.run(_docker(_CREATE, size_mib * 1024 * 1024, inodes,
                                       UUID, JOURNAL_FEATURES if journal else MODERN_FEATURES if modern else FEATURES,
-                                      'empty' if empty else 'populated'),
+                                      'empty' if empty else 'populated',
+                                      blocks_per_group if blocks_per_group is not None else 'default'),
                               input=payload, stdout=generated, stderr=subprocess.PIPE)
         if proc.returncode:
             raise RuntimeError('fixture creation failed:\n' + proc.stderr.decode(errors='replace'))
         generated.flush()
+        _check_generated_geometry(generated, size_mib, group_blocks, groups)
         check(generated.name)
         generated.seek(0)
         digest = hashlib.sha256()
+        # Keep empty regions sparse on hosts that support file holes.
+        # The digest covers every logical byte, including skipped zeros.
+        zero = bytes(1024 * 1024)
         with output.open('xb') as target:
-            while chunk := generated.read(1024 * 1024):
+            while chunk := generated.read(len(zero)):
                 digest.update(chunk)
-                target.write(chunk)
+                if chunk == zero:
+                    target.seek(len(chunk), 1)
+                else:
+                    target.write(chunk)
+            target.truncate()
     return digest.hexdigest()
 
 
@@ -157,6 +207,7 @@ def main():
     gen = sub.add_parser('create')
     gen.add_argument('output', type=Path)
     gen.add_argument('--size-mib', type=int, default=16)
+    gen.add_argument('--blocks-per-group', type=int)
     gen.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     gen.add_argument('--modern', action='store_true')
     gen.add_argument('--journal', action='store_true', help='use modern features with an internal journal')
@@ -170,7 +221,11 @@ def main():
     if args.command == 'create':
         if args.inodes == 4096 and not (args.modern or args.journal):
             parser.error('--inodes 4096 requires --modern or --journal')
-        print(create(args.output, args.size_mib, args.inodes, args.empty, args.busybox, args.boot, modern=args.modern, journal=args.journal))
+        try:
+            _geometry(args.size_mib, args.modern, args.journal, args.blocks_per_group)
+        except ValueError as error:
+            parser.error(str(error))
+        print(create(args.output, args.size_mib, args.inodes, args.empty, args.busybox, args.boot, modern=args.modern, journal=args.journal, blocks_per_group=args.blocks_per_group))
     else:
         print(check(args.image), end='')
 

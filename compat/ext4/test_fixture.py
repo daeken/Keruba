@@ -1,5 +1,6 @@
 """Offline integration tests; run with python3 -m unittest discover -s compat/ext4."""
 import hashlib
+import io
 import runpy
 from pathlib import Path
 import struct
@@ -157,6 +158,80 @@ done'''
                 with self.assertRaisesRegex(RuntimeError, 'journal recovery required'):
                     fixture.check(b)
             self.assertEqual(hashlib.sha256(b.read_bytes()).digest(), before)
+
+    def test_group_geometry_validation(self):
+        self.assertEqual(fixture._geometry(16, False, False, None), (32768, 1))
+        self.assertEqual(fixture._geometry(16, True, False, 2048), (2048, 2))
+        self.assertEqual(fixture._geometry(16, True, False, 1536), (1536, 3))
+        self.assertEqual(fixture._geometry(16, False, True, 1024), (1024, 4))
+        self.assertEqual(fixture._geometry(129, True, False, None), (32768, 2))
+        self.assertEqual(fixture._geometry(384, False, True, None), (32768, 3))
+        self.assertEqual(fixture._geometry(512, True, False, None), (32768, 4))
+        for size, modern, journal, group in ((129, False, False, None), (513, True, False, None),
+                                             (16, False, False, 2048), (16, True, False, 1025),
+                                             (16, True, False, 1016), (16, True, False, 32776),
+                                             (20, True, False, 1024), (16, True, False, True)):
+            with self.subTest(size=size, modern=modern, journal=journal, group=group):
+                with self.assertRaises(ValueError):
+                    fixture._geometry(size, modern, journal, group)
+        # Verify formatter geometry validation independently of external tools.
+        image = bytearray(2048)
+        struct.pack_into('<I', image, 1024 + 4, 4096)
+        struct.pack_into('<I', image, 1024 + 0x18, 2)
+        struct.pack_into('<I', image, 1024 + 0x20, 1024)
+        struct.pack_into('<H', image, 1024 + 0x38, 0xef53)
+        fixture._check_generated_geometry(io.BytesIO(image), 16, 1024, 4)
+        with self.assertRaisesRegex(RuntimeError, 'geometry'):
+            fixture._check_generated_geometry(io.BytesIO(image), 16, 2048, 2)
+        struct.pack_into('<I', image, 1024 + 0x60, 0x80)
+        struct.pack_into('<I', image, 1024 + 0x150, 1)
+        with self.assertRaisesRegex(RuntimeError, 'geometry'):
+            fixture._check_generated_geometry(io.BytesIO(image), 16, 1024, 4)
+
+    def test_multigroup_images(self):
+        scratch = fixture.ROOT / 'target/integration'
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='ext4-groups-test-', dir=scratch) as directory:
+            directory = Path(directory)
+            cases = [
+                ('modern-two.img', 2048, 2, dict(modern=True, inodes=512)),
+                ('modern-three.img', 1536, 3, dict(modern=True, inodes=4096, empty=True)),
+                ('journal-four.img', 1024, 4, dict(journal=True, inodes=4096, boot=True)),
+            ]
+            for filename, bpg, groups, options in cases:
+                with self.subTest(image=filename):
+                    image = directory / filename
+                    digest = fixture.create(image, size_mib=16, blocks_per_group=bpg, **options)
+                    if groups == 4:
+                        self.assertEqual(digest, '259370cb9c6f52e35582ec936f32312ece02c87c253bb462fa4a00b10cab634d')
+                    self.assertIn('Pass 5', fixture.check(image))
+                    with image.open('rb') as source:
+                        source.seek(1024)
+                        sb = source.read(1024)
+                        self.assertEqual(struct.unpack_from('<I', sb, 4)[0], 4096)
+                        self.assertEqual(struct.unpack_from('<I', sb, 0x20)[0], bpg)
+                        self.assertEqual(struct.unpack_from('<H', sb, 0xfe)[0], 64)
+                        self.assertEqual(struct.unpack_from('<H', sb, 0x58)[0], 256)
+                        ipg = struct.unpack_from('<I', sb, 0x28)[0]
+                        self.assertEqual(struct.unpack_from('<I', sb)[0], ipg * groups)
+                        self.assertEqual(struct.unpack_from('<III', sb, 0x5c),
+                                         (0x3c if options.get('journal') else 0x38, 0x2c2, 0x46b))
+                        source.seek(4096)
+                        descriptors = source.read(groups * 64)
+                    total_free_blocks = total_free_inodes = 0
+                    for group in range(groups):
+                        desc = descriptors[group * 64:(group + 1) * 64]
+                        for lo, hi in ((0, 32), (4, 36), (8, 40)):
+                            block = struct.unpack_from('<I', desc, lo)[0] | struct.unpack_from('<I', desc, hi)[0] << 32
+                            self.assertLess(block, 4096)
+                        total_free_blocks += struct.unpack_from('<H', desc, 12)[0] | struct.unpack_from('<H', desc, 44)[0] << 16
+                        total_free_inodes += struct.unpack_from('<H', desc, 14)[0] | struct.unpack_from('<H', desc, 46)[0] << 16
+                    self.assertEqual(total_free_blocks, struct.unpack_from('<I', sb, 12)[0])
+                    self.assertEqual(total_free_inodes, struct.unpack_from('<I', sb, 16)[0])
+                    if groups == 4:
+                        self.assertEqual(struct.unpack_from('<H', sb, 0xce)[0], 63)
+                        self.assertEqual([struct.unpack_from('<I', descriptors, i * 64 + 8)[0]
+                                          for i in range(4)], [73, 137, 201, 265])
 
     def test_validation(self):
         for size in (7, 129):

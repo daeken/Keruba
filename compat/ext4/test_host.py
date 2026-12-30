@@ -94,20 +94,25 @@ def run(out, busybox):
     modern = out / 'modern.img'
     seeded = out / 'modern-explicit-seed.img'
     large_table = out / 'modern-4096-inodes.img'
+    grouped = out / 'modern-three-groups.img'
     fixture.create(classic, busybox=busybox)
     fixture.create(modern, busybox=busybox, modern=True)
     fixture.create(large_table, size_mib=8, inodes=4096, empty=True, modern=True)
+    # Exercise a short third block group as well as a full-sized second.
+    fixture.create(grouped, busybox=busybox, modern=True, inodes=4096, blocks_per_group=1536)
     explicit_seed(modern, seeded)
 
     writeback(out, cargo, 'volume-classic', VOLUME_TEST, 'KERUBA_EXT4_TEST', classic)
     vfs_modern = writeback(out, cargo, 'vfs-modern', VFS_TEST, 'KERUBA_EXT4_VFS_TEST', modern)
     vfs_seeded = writeback(out, cargo, 'vfs-explicit-seed', VFS_TEST, 'KERUBA_EXT4_VFS_TEST', seeded)
+    vfs_grouped = writeback(out, cargo, 'vfs-three-groups', VFS_TEST, 'KERUBA_EXT4_VFS_TEST', grouped)
     rust_test(out, cargo, 'checksum', CHECKSUM_TEST, {
-        'KERUBA_EXT4_CHECKSUM_IMAGES': os.pathsep.join(map(str, (modern, seeded, vfs_modern, vfs_seeded))),
+        'KERUBA_EXT4_CHECKSUM_IMAGES': os.pathsep.join(map(str, (modern, seeded, grouped,
+                                                                  vfs_modern, vfs_seeded, vfs_grouped))),
         'KERUBA_EXT4_CHECKSUM_REQUIRE_VARIANTS': '1',
     })
     rust_test(out, cargo, 'resize', RESIZE_TEST, {
-        'KERUBA_EXT4_RESIZE_IMAGES': os.pathsep.join(map(str, (modern, large_table, vfs_modern))),
+        'KERUBA_EXT4_RESIZE_IMAGES': os.pathsep.join(map(str, (modern, large_table, grouped, vfs_modern, vfs_grouped))),
     })
 
 

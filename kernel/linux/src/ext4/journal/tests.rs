@@ -18,7 +18,7 @@ fn super_checksum_zeroes_only_its_own_word() {
 }
 
 #[test]
-#[ignore = "requires clean single-group mke2fs or Linux journal images"]
+#[ignore = "requires clean mke2fs or Linux journal images"]
 fn clean_internal_journals() {
     let images = env::var_os("KERUBA_EXT4_JOURNAL_IMAGES").expect("colon-separated paths");
     for path in env::split_paths(&images) {

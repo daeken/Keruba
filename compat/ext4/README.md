@@ -69,9 +69,11 @@ compat `0x38`, incompat `0x2c2`, and ro-compat `0x46b`, including
 directories start as linear directories with checksum tails. A directory
 index is optional. The [indexed test](INDEXED.md) grows one
 on Linux and checks how Keruba reads and changes it. The resize inode uses
-indirect blocks and a reserved group-descriptor block. The image is still
-unpartitioned, single-group, 4 KiB-block, no-journal, and uses the same fixed
-UUID/time, root ownership, no reserved blocks, and deterministic population.
+indirect blocks and a reserved group-descriptor block. This default-size image uses one group of 4 KiB blocks and the same
+fixed UUID, clock, root ownership, zero reserved data blocks and
+deterministic population. Both modern formats also accept
+[multi-group disks](GROUPS.md) up to 512 MiB and support
+[inline user attributes](XATTR.md).
 The modern boot fixture's SHA-256 is
 `f27d8c7c7ad9ebb4539e5037b23e9c9372da31f8144736dc9182f3bc93f746a0`.
 

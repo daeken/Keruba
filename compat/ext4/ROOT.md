@@ -14,6 +14,10 @@ the image before and after that guest and requires identical bytes. It also chec
 `e2fsck -fn` again. `--linux-only` substitutes Linux for all four boots to
 exercise the reference independently.
 
+`--size-mib` and `--blocks-per-group` let the formatter build a different
+geometry. `--cross-groups` selects a separate [four-group workload](GROUPS.md)
+that stresses allocation, hard links and reclamation.
+
 ```sh
 python3 -B compat/ext4/test_root.py --linux-only \
   --out ~/keruba-oracle/root-linux-test

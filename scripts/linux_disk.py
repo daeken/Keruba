@@ -52,13 +52,15 @@ def archive(busybox):
 
 def run(args):
     disk = args.disk.expanduser()
-    if not args.create and (args.modern or args.journal or args.inodes != 256):
-        raise ValueError("--modern, --journal and --inodes select the format of a newly created disk")
+    if not args.create and (args.modern or args.journal or args.inodes != 256
+                            or args.size_mib != 16 or args.blocks_per_group is not None):
+        raise ValueError("disk format and geometry options require --create")
     if args.create:
         fixture = runpy.run_path(str(ROOT / "compat/ext4/fixture.py"))
         print(f"Creating {disk}", file=sys.stderr)
         fixture["create"](disk, busybox=args.busybox, boot=args.root,
-                          modern=args.modern, journal=args.journal, inodes=args.inodes)
+                          modern=args.modern, journal=args.journal, inodes=args.inodes,
+                          size_mib=args.size_mib, blocks_per_group=args.blocks_per_group)
     if not disk.is_file():
         raise ValueError("supply a raw ext4 image file or use --create with a new path")
     qemu = shutil.which(args.qemu)
@@ -95,6 +97,9 @@ def main():
                      help="create with mke2fs default features except the journal")
     cli.add_argument("--journal", action="store_true",
                      help="create with modern features and an internal journal")
+    cli.add_argument("--size-mib", type=int, default=16,
+                     help="new disk size in MiB (up to 512 on modern formats)")
+    cli.add_argument("--blocks-per-group", type=int, help="new modern disk group size in 4 KiB blocks")
     cli.add_argument("--inodes", type=int, choices=(256, 512, 4096), default=256,
                      help="new disk inode count (4096 requires --modern or --journal)")
     cli.add_argument("--read-only", action="store_true", help="expose a read-only block device")

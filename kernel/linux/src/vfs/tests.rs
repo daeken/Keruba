@@ -396,7 +396,10 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
         {
             let attributes = core::mem::size_of_val(&fs.disk_attrs);
             assert!(attributes <= 97 * MAX_INODES);
-            assert!(core::mem::size_of::<Vfs<'static>>() - attributes <= 272 * 1024);
+            // Two 4 KiB bitmaps for each of three additional groups.
+            let added_groups = 2 * (core::mem::size_of::<crate::ext4::AllocationMap>() - 4096);
+            assert_eq!(added_groups, 24 * 1024);
+            assert!(core::mem::size_of::<Vfs<'static>>() - attributes - added_groups <= 272 * 1024);
         }
         return;
     }

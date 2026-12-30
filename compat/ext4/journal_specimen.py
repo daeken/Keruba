@@ -29,7 +29,9 @@ def run(args):
     kernel = args.linux_image.expanduser().resolve(strict=True)
     driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
     clean, forced, recovered = (out / name for name in ('clean.img', 'forced.img', 'recovered.img'))
-    (out / 'clean.sha256').write_text(fixture.create(clean, boot=True, journal=True, inodes=args.inodes) + '\n')
+    digest = fixture.create(clean, boot=True, journal=True, inodes=args.inodes,
+                            blocks_per_group=args.blocks_per_group)
+    (out / 'clean.sha256').write_text(digest + '\n')
     with clean.open('rb') as source, forced.open('xb') as dest:
         shutil.copyfileobj(source, dest)
     steps = ['mkdir /root/journal', "printf 'journal-linux-write\\n' > /root/journal/content",
@@ -87,6 +89,7 @@ def main():
     p.add_argument('--out', type=Path, required=True, help='new disposable local output directory')
     p.add_argument('--linux-image', type=Path, default=LINUX)
     p.add_argument('--qemu', default='qemu-system-aarch64')
+    p.add_argument('--blocks-per-group', type=int)
     p.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     p.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     p.add_argument('--timeout', type=int, default=120)

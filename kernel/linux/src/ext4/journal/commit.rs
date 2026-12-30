@@ -2,9 +2,10 @@
 //! next one can begin. There can never be a need to revoke an earlier tag.
 
 use super::*;
-use crate::ext4::{Block, MAX_BLOCKS, PublishError, bit_set};
+use crate::ext4::{AllocationMap, Block, MAX_BLOCKS, PublishError, bit_set};
 
 const _: () = assert!(plan::TAGS == (BLOCK_SIZE - HEADER - UUID_SIZE - 4) / TAG_SIZE);
+const _: () = assert!(MAX_LOG_BLOCKS <= u16::MAX as u32 + 1);
 
 fn record(kind: u32, sequence: u32) -> Block {
     let mut data = [0; BLOCK_SIZE];
@@ -20,10 +21,10 @@ impl Journal {
         dev: &mut dyn Device,
         keys: &[u32],
         data: &[Block],
-        ordered: &Block,
+        ordered: &AllocationMap,
         time: u32,
     ) -> Result<(), PublishError> {
-        if !self.empty() || keys.len() != data.len() || keys.len() > MAX_BLOCKS as usize {
+        if !self.empty() || keys.len() != data.len() || keys.len() > MAX_LOG_BLOCKS as usize {
             return Err(EIO.into());
         }
         if keys.is_empty() {
@@ -33,10 +34,11 @@ impl Journal {
         // write new allocations and retained regular data in ordered mode.
         // All blocks reachable as metadata in the old tree stay in the log.
         let full = plan::layout(self.len, keys.len()).is_some();
-        let mut index = [0_u16; MAX_BLOCKS as usize];
+        let mut index = [0_u16; MAX_LOG_BLOCKS as usize];
         let mut count = 0;
+        let blocks = dev.blocks();
         for (i, &block) in keys.iter().enumerate() {
-            if block >= MAX_BLOCKS || self.contains(block) {
+            if block >= MAX_BLOCKS || u64::from(block) >= blocks || self.contains(block) {
                 return Err(EIO.into());
             }
             if full || !bit_set(ordered, block) {

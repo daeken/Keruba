@@ -7,9 +7,11 @@ use crate::ext4::{
 };
 
 // Journal block zero never holds a payload. The upper bit is available
-// because an internal log is smaller than the single 32,768-block volume.
+// because the log's offsets are strictly below 32,768 independent of home
+// block count. The table index is the full home block number.
 const ESCAPED: u16 = 1 << 15;
 const REVOKED: u16 = ESCAPED;
+const _: () = assert!(MAX_LOG_BLOCKS <= ESCAPED as u32);
 type Locations = [u16; MAX_BLOCKS as usize];
 
 struct Reader<'a> {
@@ -20,7 +22,7 @@ struct Reader<'a> {
     left: u32,
     sequence: u32,
     seed: u32,
-    pending: Locations,
+    pending: &'a mut Locations,
 }
 
 impl Reader<'_> {
@@ -29,6 +31,9 @@ impl Reader<'_> {
             return Err(EIO);
         }
         let logical = self.cursor;
+        if logical == 0 || logical >= MAX_LOG_BLOCKS {
+            return Err(EIO);
+        }
         self.device.read(self.journal.block(logical)?, buf)?;
         self.left -= 1;
         self.cursor += 1;
@@ -111,7 +116,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn scan(mut self, committed: &mut Locations) -> Result<u32, i32> {
+    fn scan(&mut self, committed: &mut Locations) -> Result<u32, i32> {
         let mut buf = [0; BLOCK_SIZE];
         let mut incomplete = false;
         loop {
@@ -136,7 +141,7 @@ impl Reader<'_> {
                     }
                     for (slot, pending) in committed
                         .iter_mut()
-                        .zip(&mut self.pending)
+                        .zip(self.pending.iter_mut())
                         .take(self.blocks as usize)
                     {
                         match *pending {
@@ -160,7 +165,7 @@ struct Overlay<'a> {
     log: Journal,
     blocks: u32,
     next: u32,
-    locations: Locations,
+    locations: &'a mut Locations,
     clean: Block,
 }
 
@@ -178,7 +183,11 @@ fn geometry(sb: &[u8], available: u64) -> Result<(Format, u32), i32> {
 }
 
 impl<'a> Overlay<'a> {
-    fn load(device: &'a mut dyn Device, sb: &[u8]) -> Result<Self, i32> {
+    fn load(
+        device: &'a mut dyn Device,
+        sb: &[u8],
+        locations: &'a mut Locations,
+    ) -> Result<Self, i32> {
         let (_, blocks) = geometry(sb, device.blocks())?;
         let log = Journal::load(device, sb, blocks)?;
         let mut view = Self {
@@ -186,7 +195,7 @@ impl<'a> Overlay<'a> {
             log,
             blocks,
             next: log.sequence,
-            locations: [0; MAX_BLOCKS as usize],
+            locations,
             clean: [0; BLOCK_SIZE],
         };
         if !log.empty() {
@@ -194,7 +203,7 @@ impl<'a> Overlay<'a> {
             if !log.checksummed {
                 return Err(EOPNOTSUPP);
             }
-            let scan = Reader {
+            let mut scan = Reader {
                 device: view.device,
                 journal: &log,
                 blocks,
@@ -202,12 +211,12 @@ impl<'a> Overlay<'a> {
                 left: log.len - 1,
                 sequence: log.sequence,
                 seed: log.seed(),
-                pending: [0; MAX_BLOCKS as usize],
+                pending: &mut [0; MAX_BLOCKS as usize],
             };
-            view.next = scan.scan(&mut view.locations)?;
+            view.next = scan.scan(view.locations)?;
         }
         // Linux need not journal global free counts on every allocation.
-        // Use the final, checksummed descriptor, then let Volume::open
+        // Use the final, checksummed descriptors, then let Volume::open
         // recount both bitmaps and validate every live allocation.
         let mut clean = [0; BLOCK_SIZE];
         let mut desc = [0; BLOCK_SIZE];
@@ -218,10 +227,9 @@ impl<'a> Overlay<'a> {
         if final_blocks != blocks || Journal::load(view.device, sb, blocks)? != log {
             return Err(EIO);
         }
-        let group: &[u8; 64] = desc[..64].try_into().unwrap();
-        format.check_group(group, get32(sb, 0))?;
-        put32(sb, 0x0c, u32::from(get16(group, 12)));
-        put32(sb, 0x10, u32::from(get16(group, 14)));
+        let (free_blocks, free_inodes) = format.free_counts(sb, &desc)?;
+        put32(sb, 0x0c, free_blocks);
+        put32(sb, 0x10, free_inodes);
         put32(sb, 0x60, get32(sb, 0x60) & !RECOVER);
         if !Checksums::seal_super(sb) {
             return Err(EIO);
@@ -246,7 +254,7 @@ impl<'a> Overlay<'a> {
         Ok(())
     }
 
-    fn checkpoint(mut self) -> Result<(), i32> {
+    fn checkpoint(&mut self) -> Result<(), i32> {
         let mut buf = [0; BLOCK_SIZE];
         for home in 1..self.blocks {
             if self.locations[home as usize] != 0 {
@@ -316,12 +324,70 @@ impl Volume {
         if readonly {
             return Err(EROFS);
         }
-        let mut view = Overlay::load(device, sb)?;
+        Self::recover_into(device, sb, import)
+    }
+
+    // Keep the two home-block arrays out of the ordinary mount stack and
+    // borrow them throughout the scan, validation and checkpoint.
+    #[inline(never)]
+    fn recover_into(
+        device: &mut dyn Device,
+        sb: &[u8],
+        import: impl FnOnce(&Self, &mut dyn Device) -> Result<(), i32>,
+    ) -> Result<Self, i32> {
+        let mut committed = [0; MAX_BLOCKS as usize];
+        let mut view = Overlay::load(device, sb, &mut committed)?;
         let mut volume = Self::open(&mut view)?;
         import(&volume, &mut view)?;
         view.checkpoint()?;
         // The checkpoint left NEEDS_RECOVERY set and the journal empty.
         volume.state = State::Dirty;
         Ok(volume)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::capacity_tests::fixture;
+    use super::*;
+    use crate::ext4::AllocationMap;
+
+    #[test]
+    fn published_redo_retains_home_blocks_above_the_u16_range() {
+        let (mut device, sb) = fixture(1024);
+        let mut log = Journal::load(&mut device, &sb, MAX_BLOCKS).unwrap();
+        let sequence = log.sequence;
+        let home = MAX_BLOCKS - 1;
+        let low_word = home & u32::from(u16::MAX);
+        assert_ne!(home, low_word);
+        let ordered: AllocationMap = [0; MAX_BLOCKS as usize / 8];
+        let mut payload = [0x5a; BLOCK_SIZE];
+        set(&mut payload, 0, MAGIC);
+        log.publish(&mut device, &[home], &[payload], &ordered, 1)
+            .unwrap();
+
+        // The synchronous writer leaves its completed records in the ring.
+        // Scan them from slot 1 to exercise the same home indexing as replay.
+        let mut committed = [0; MAX_BLOCKS as usize];
+        {
+            let mut reader = Reader {
+                device: &mut device,
+                journal: &log,
+                blocks: MAX_BLOCKS,
+                cursor: 1,
+                left: log.len - 1,
+                sequence,
+                seed: log.seed(),
+                pending: &mut [0; MAX_BLOCKS as usize],
+            };
+            assert_eq!(reader.scan(&mut committed), Ok(sequence.wrapping_add(1)));
+        }
+        assert_eq!(committed[home as usize], ESCAPED | 2);
+        assert_eq!(committed[low_word as usize], 0);
+        let mut actual = [0; BLOCK_SIZE];
+        device.read(home, &mut actual).unwrap();
+        assert_eq!(actual, payload);
+        device.read(low_word, &mut actual).unwrap();
+        assert_eq!(actual, [0; BLOCK_SIZE]);
     }
 }
