@@ -145,7 +145,9 @@ receipt recovers the exact saved context. The
 and the value carried by each transfer given the atomic and cell contracts. The
 [scheduler proof](verification/selection/README.md) checks CPU placement
 and selection of each continuously eligible slot within 16 decisions.
-With the [pinned verifier](docs/verification.md), run
+Run `python3 -B verification/verify.py --status` to see the recorded
+claims and remaining obligations. This only needs Python. With the
+[pinned verifier](docs/verification.md), run
 `python3 -B verification/verify.py --linked` for the ten kernel suites.
 Omit `--linked` to include the standalone proofs and tool checks.
 Hardware behavior, the full memory service and the Linux personality

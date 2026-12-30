@@ -8,6 +8,12 @@ those contracts.
 
 ## Running the proof and host checks
 
+For a quick status report, run `python3 -B verification/verify.py --status`.
+This reads the [claim inventory](../verification/inventory.json), checks
+for duplicate IDs and missing dependencies and lists the open M4 obligations.
+It reads recorded claims without invoking the solver or running tests.
+For fresh evidence, run the verifier as described below.
+
 Install Rust through rustup. The root `rust-toolchain.toml` selects the compiler
 and bare-metal target used for the kernel. For the verifier, also install the host
 components required by the pinned Verus distribution:

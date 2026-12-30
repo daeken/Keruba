@@ -14,11 +14,60 @@ LINKED = ("frame-window", "retirement", "frame-ids", "space", "geometry",
           "range", "virtqueue", "handoff", "exchange", "selection")
 
 
+def report(inventory):
+    """Summarize recorded contracts independently of solver obligation counts."""
+    if inventory["schema_version"] != 1:
+        raise ValueError("unknown inventory schema")
+    records = [row for rows in inventory.values() if isinstance(rows, list) for row in rows]
+    ids = {row["id"] for row in records}
+    if len(ids) != len(records):
+        raise ValueError("duplicate inventory ID")
+    missing = {dep for row in records for dep in row.get("depends_on", [])} - ids
+    if missing:
+        raise ValueError(f"unknown dependencies {sorted(missing)}")
+    labels = {
+        "verified": "verified",
+        "conditionally_verified": "conditional",
+        "specified_unverified": "specified but unproved",
+        "unspecified": "unspecified",
+    }
+    claims = inventory["claims"]
+    unknown = {c["status"] for c in claims} - labels.keys()
+    if unknown:
+        raise ValueError(f"unknown claim status {sorted(unknown)}")
+    obligations = [row["id"] for row in inventory["proof_obligations"] if row["state"] == "open"]
+    lines = ["Recorded proof inventory (no verifier run)", ""]
+    for state, label in labels.items():
+        group = [c for c in claims if c["status"] == state]
+        if not group:
+            continue
+        lines.append(f"{len(group)} {label}")
+        for c in group:
+            if state == "verified":
+                lines.append(f"  {c['id']}")
+            elif state == "conditionally_verified":
+                lines.append(f"  {c['id']} depends on {', '.join(c['depends_on'])}")
+    m4 = [name for name in obligations if name.startswith("PO-M4-")]
+    lines.append(f"{len(obligations)} open proof obligations, including {len(m4)} for M4")
+    lines.extend(f"  {name}" for name in m4)
+    lines.append("Full scope and assumptions in verification/inventory.json")
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--linked", action="store_true",
-                        help="run only contracts and tests for code linked into kernel images")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--linked", action="store_true",
+                      help="run only contracts and tests for code linked into kernel images")
+    mode.add_argument("--status", action="store_true",
+                      help="show recorded proof claims, conditions and open M4 obligations without running Verus")
     args = parser.parse_args()
+    if args.status:
+        try:
+            print(report(json.loads((ROOT / "verification/inventory.json").read_text())))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            sys.exit(f"cannot read proof inventory: {error}")
+        return 0
     lock = json.loads((ROOT / "verification/toolchain.lock.json").read_text())
     verus = os.environ.get("VERUS", "verus")
     env = os.environ.copy()
