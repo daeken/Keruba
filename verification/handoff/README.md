@@ -1,0 +1,55 @@
+# SMP execution reservations
+
+The [linked code](../../kernel/linux/src/handoff.rs) belongs to the sole
+dispatcher. A secondary holds one reservation from publication of an
+execution request through return of its register frame. CPU 0 checks its
+own admission against the same table. It cannot dispatch another process
+while it is in EL0. The [platform contract](../../docs/smp.md) describes
+the stack, mailbox and page-table boundary.
+
+Use the [pinned Verus setup](../../docs/verification.md) and run
+
+```sh
+VERUS=/absolute/path/to/verus python3 -B verification/handoff/verify.py
+```
+
+The proof and the image expand the same executable bodies. Both array
+scans share their initialization, loop condition, body, increment and
+result. The proof expansion adds contracts and loop invariants. The runner
+uses `--no-cheating`, checks the Verus and Rust versions, challenges the
+contracts with 16 changes in private copies and runs the host memory tests.
+
+## What the contracts establish
+
+- Construction gives an empty table with sequence zero. A valid entry
+  belongs to its own nonzero CPU index, with nonzero generation, principal
+  and sequence. Distinct entries have distinct CPU, task, principal, space
+  slot and sequence. A different generation of a busy slot is still busy.
+- The admission scan checks every entry. Issue succeeds exactly for a
+  compatible request, an online secondary within the four-CPU bound,
+  nonzero generation and principal, and room to advance the sequence.
+  It changes one slot, preserves all other reservations and advances the
+  sequence exactly once. The sequence never wraps.
+- Return requires the exact ticket in the reporting CPU's slot. Rejection
+  of either operation preserves the entire table. Successful return clears
+  just the selected slot and leaves its space unreserved.
+- The idle scan is exact for every slot. The memory service checks it
+  on authorization, withdrawal and recycling. The local admission scan
+  additionally checks task, principal and CPU. These are decisions on the
+  values supplied by the caller.
+- Each issue and return proves the same step relation. Induction over
+  steps keeps a live reservation until its matching return. A stale receipt
+  at or below the sequence already issued stays stale, including when the
+  slot is reused. The executable round trip issues, consumes and reissues
+  the same request and rejects the first receipt during the second run.
+
+## Limits
+
+One table is assumed to be authoritative. A ticket carries identity and
+ordering information. The memory service must construct it from the
+correct live context, keep the context inaccessible during the run and
+take all relevant paths through the checks. A successful comparison
+cannot establish that the hardware completed a TLB invalidation.
+Atomic publication, physical CPU identity, assembly, timer progress,
+frame ownership and the scheduler's use of the decisions remain separate
+obligations in the [inventory](../inventory.json).

@@ -154,18 +154,18 @@ impl Kernel<'_> {
             let free = self.available();
             let Some(i) = self.select(&mut cursor, &blocked, free) else {
                 self.flush_serial();
+                let start = memory::nanos();
                 if free != (1 << self.cpus) - 1 {
-                    // Wait for the next outstanding trap, without charging a
-                    // full polling tick to short remote syscalls.
-                    core::hint::spin_loop();
+                    // DONE is published before SEV. The event is a hint,
+                    // so collect again on every wake, including timer wakes.
+                    self.tick.wait_for_worker();
                 } else {
-                    let start = memory::nanos();
                     self.tick.idle();
-                    self.idle_ns = self
-                        .idle_ns
-                        .saturating_add(memory::nanos().saturating_sub(start));
-                    blocked.fill(false);
                 }
+                self.idle_ns = self
+                    .idle_ns
+                    .saturating_add(memory::nanos().saturating_sub(start));
+                blocked.fill(false);
                 continue;
             };
             self.current = i;
@@ -197,7 +197,7 @@ impl Kernel<'_> {
                 self.tick.arm_quantum()
             }
             let start = memory::nanos();
-            let irq = self.memory.enter(task.ctx_mut());
+            let irq = self.memory.enter(i, task.ctx_mut());
             let end = memory::nanos();
             if irq {
                 self.tick.acknowledge();

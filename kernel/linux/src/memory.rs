@@ -102,6 +102,21 @@ pub struct Context {
     pub regs: Registers,
 }
 
+impl Context {
+    fn request(&self, cpu: usize, task: usize) -> Ticket {
+        assert_ne!(self.principal, 0);
+        assert_eq!(self.binding, self.space.key);
+        Ticket {
+            cpu,
+            task,
+            principal: self.principal,
+            slot: self.binding.slot,
+            generation: self.binding.generation,
+            epoch: 0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Slice {
     pub start: u64,
@@ -153,7 +168,7 @@ impl Memory {
             retired: 0,
             last: None,
             cpus: 1,
-            runs: Outstanding::EMPTY,
+            runs: Outstanding::new(),
             flights: [const { None }; MAX_CPUS],
         }
     }
@@ -217,9 +232,10 @@ impl Memory {
         ctx.regs = regs;
         self.destroy(old);
     }
-    pub fn enter(&mut self, ctx: &mut Context) -> bool {
-        assert!(ctx.principal != 0);
-        assert_eq!(ctx.binding, ctx.space.key);
+    pub fn enter(&mut self, task: usize, ctx: &mut Context) -> bool {
+        // No other dispatch is possible until CPU 0 returns from EL0.
+        // Compare against all reservations already held by the workers.
+        assert!(self.runs.available(ctx.request(0, task)));
         self.activate(&ctx.space);
         self.mmu.enter(&mut ctx.regs)
     }
@@ -237,13 +253,13 @@ impl Memory {
         self.flights[cpu].is_some()
     }
     pub fn await_trap(&self, cpu: usize, task: usize) {
-        assert_eq!(self.runs.active[cpu].unwrap().task, task);
+        assert_eq!(self.runs.task(cpu), Some(task));
         platform::await_trap(cpu);
     }
     pub fn assign(&mut self, cpu: usize, task: usize, context: Context) {
         self.authorize(&context.space);
-        assert_eq!(context.binding, context.space.key);
-        let SpaceKey { slot, generation } = context.binding;
+        let request = context.request(cpu, task);
+        let slot = request.slot;
         // CPU 0 must give up its own translations before another CPU can
         // acquire the context. No user mapping is shared across roots.
         if self.mmu.active(slot) {
@@ -252,17 +268,7 @@ impl Memory {
         let table = self.mmu.user_table(slot);
         let ticket = self
             .runs
-            .issue(
-                Ticket {
-                    cpu,
-                    task,
-                    principal: context.principal,
-                    slot,
-                    generation,
-                    epoch: 0,
-                },
-                self.cpus,
-            )
+            .issue(request, self.cpus)
             .expect("exclusive execution reservation");
         let regs = context.regs;
         assert!(!self.busy(cpu));
@@ -297,7 +303,7 @@ impl Memory {
         self.cpus = 1;
     }
     fn no_flights(&self) {
-        assert!(self.runs.active.iter().all(Option::is_none));
+        assert!((0..MAX_CPUS).all(|cpu| self.runs.task(cpu).is_none()));
         assert!(self.flights.iter().all(Option::is_none));
     }
     fn available(&self) -> usize {
@@ -326,7 +332,7 @@ impl Memory {
     }
 
     /// Range arithmetic is always done before touching user memory. The bank
-    /// borrow and masked single-CPU execution pin these mappings for the copy.
+    /// borrow and exclusive context ownership pin these mappings for the copy.
     pub fn check(&self, s: &Space, addr: usize, len: usize, write: bool) -> Result<()> {
         if len != 0 {
             self.authorize(s);
@@ -456,6 +462,7 @@ impl Memory {
     /// A new caller can no longer obtain the frame effect after cut.
     /// A fatal hardware or receipt error cannot expose a reusable frame.
     fn withdraw(&mut self, e: Effect, region: usize) -> Withdrawal {
+        assert!(self.runs.idle(e.space.slot), "remote withdrawal");
         assert!(
             self.ledger.advance(e.frame, e, Step::Cut),
             "current frame authority"
@@ -482,6 +489,7 @@ impl Memory {
     }
     fn recycle(&mut self, receipt: Withdrawal) {
         let e = receipt.effect();
+        assert!(self.runs.idle(e.space.slot), "remote frame reuse");
         // The backend takes the linear acknowledgement. Publication of
         // FreeClean comes after exclusive scrub and scratch invalidation.
         self.mmu.scrub(receipt);

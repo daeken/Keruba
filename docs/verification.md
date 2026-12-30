@@ -49,6 +49,7 @@ the same Rust bodies as the corresponding images.
 | [User ranges](../verification/range/README.md) | Overflow-safe admission and exact page coverage of the 1 GiB user address range, including empty and unaligned requests |
 | [User copies](../verification/space/README.md#user-copies) | Exact acceptance and rejection by the permission loop, conditional on stable active-root and page observations from the memory service |
 | [VirtIO cursor](../verification/virtqueue/README.md) | Outstanding ring capacity, distinct heads, 16-bit index wrap, FIFO completion identity and counter exhaustion |
+| [SMP reservations](../verification/handoff/README.md) | Exclusive CPU, task, principal and space slot, exact return, persistence of outstanding reservations and rejection of stale receipts after reuse |
 
 The space runner also checks user copies. All suites use the pinned
 Verus with `--no-cheating`. Standalone suites repeat some definitions, so

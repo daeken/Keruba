@@ -344,11 +344,19 @@
       ]
     },
     {
+      "id": "M4-EXECUTION-RESERVATIONS",
+      "scope": "kernel/linux/src/handoff.rs, the single dispatcher's table of outstanding user executions",
+      "status": "verified",
+      "claim": "Issue requires a free online secondary, a distinct task, principal and space slot, nonzero principal and generation, and a fresh nonwrapping sequence. The local admission and idle scans are exact. Only the exact outstanding receipt on the correct CPU releases a reservation. Every other transition retains it. Stale receipts stay stale through subsequent steps. Refusals preserve state.",
+      "check": "python3 -B verification/handoff/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-EL0-RUNTIME",
       "scope": "kernel/linux, crates/arch-aarch64/src/runtime.rs, scripts/linux_build.sh and docs/linux-initramfs.md",
       "status": "specified_unverified",
-      "claim": "The AArch64 image loads an external newc initramfs, runs static Linux EL0 tasks, services checked syscall copies, delivers preemption and signals, and withdraws and scrubs owned pages before reuse. The scoped corpus checks child streams, EOF, wait status, file effects and interactive serial behavior. It records one explicit getcpu rejection. Whole-image composition remains unproved.",
-      "check": "python3 -B scripts/linux_check.py --paired",
+      "claim": "The AArch64 image loads an external newc initramfs, runs independent static Linux EL0 processes on one to four CPUs, services checked syscall copies, delivers preemption and signals, and withdraws and scrubs owned pages before reuse. The scoped corpus includes getcpu. Whole-image composition remains unproved.",
+      "check": "python3 -B scripts/linux_check.py --paired and the paired SMP check in docs/smp.md",
       "depends_on": [
         "M4-BOOT-GEOMETRY",
         "M4-RETIREMENT-RECORD",
@@ -357,6 +365,8 @@
         "M4-SPACE-AUTHORITY",
         "M4-USER-RANGE",
         "M4-COPY-ADMISSION",
+        "M4-EXECUTION-RESERVATIONS",
+        "PO-M4-SMP",
         "PO-M4-INGRESS",
         "PO-M4-MMU",
         "PO-M4-CONTEXT",
@@ -564,9 +574,15 @@
       "detail": "Prove the supplied slices are authoritative and CopyPages reports the actual active root and exact page effects throughout an immutable view. Relate these observations to the hardware translations, including invalidation, and keep the mapping and authority stable until the actual copy finishes."
     },
     {
+      "id": "PO-M4-SMP",
+      "state": "open",
+      "scope": "kernel/linux/src/{entry.S,workers.rs,scheduler.rs,platform.rs,memory.rs} and crates/arch-aarch64",
+      "detail": "Show that the live task table and its linear contexts refine one reservation table. Link the acquired mailbox values to exact publication, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
+    },
+    {
       "id": "PO-M4-CONTEXT",
       "state": "open",
-      "scope": "kernel/linux/src/{entry.S,main.rs,process.rs,syssignal.rs} and the architecture timer runtime",
+      "scope": "kernel/linux/src/{entry.S,main.rs,scheduler.rs,process.rs,syssignal.rs} and the architecture timer runtime",
       "detail": "Relate the stopped principal, live bindings, register frame, handler stack, return masks, scheduler retry and vfork transfer to every actual entry. Prove preemption progress, bounded stack use, retirement on exit and absence of subsequent execution."
     },
     {
@@ -726,8 +742,8 @@
     },
     {
       "id": "TRUST-M4-PLATFORM",
-      "scope": "kernel/linux/src/entry.S, platform.rs, registers.rs, linker.ld and crates/arch-aarch64",
-      "detail": "Trust the one-shot boot, masked entry, page-table storage and assembly, register layout, copy pointers, panic path, timer and GIC, UART, PL031 and PSCI. Source-level software proofs do not cover these operations."
+      "scope": "kernel/linux/src/entry.S, platform.rs, workers.rs, registers.rs, linker.ld and crates/arch-aarch64",
+      "detail": "Trust the one-shot boot and secondary entry, masked exceptions, page-table storage and assembly, register layout, copy pointers, mailbox ordering and ownership, panic path, timer and GIC, UART, PL031 and PSCI. Source-level software proofs do not cover these operations."
     },
     {
       "id": "TRUST-M4-SERVICES",
@@ -876,9 +892,9 @@
     },
     {
       "id": "HW-M4-VIRT",
-      "scope": "AArch64 virt-10.0 under QEMU 11.1.4 TCG with one Cortex-A72 and 512 MiB",
-      "reference": "docs/linux-initramfs.md and compat/run-busybox-reference.py",
-      "detail": "Trust the dedicated launch profile, EL1 state, PL011, GICv3, timer, PL031, PSCI, FDT and RAM ownership. Trust coherent cache behavior, masked WFI wakeup, exception transfer, translation effects and local invalidation. Baseline has no attached DMA devices."
+      "scope": "AArch64 virt-10.0 under QEMU 11.1.4 TCG with one to four Cortex-A72 CPUs and 512 MiB",
+      "reference": "docs/linux-initramfs.md, docs/smp.md and scripts/linux_smp.py",
+      "detail": "Trust the dedicated launch profile, EL1 state, PL011, per-CPU GICv3 and timers, PL031, PSCI over HVC, FDT and RAM ownership. Trust coherent cache behavior, masked WFI and WFE wakeup, SEV delivery, exception transfer, translation effects and local invalidation. Baseline has no attached DMA devices."
     },
     {
       "id": "HW-M4-NET",

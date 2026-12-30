@@ -82,3 +82,13 @@ local translation maintenance and the assembly boundary. They exclude
 shared mutable user mappings, multiple threads in one address space,
 and concurrent execution of kernel services. Extending any of those
 requires revisiting the [ownership and retirement contracts](contracts.md).
+
+## Verification boundary
+
+The [execution reservation proof](../verification/handoff/README.md)
+covers issue, local admission, lookup, return and the edit guard. It
+proves that an unrelated transition cannot release a reserved space
+and an old receipt cannot become current again. The assembly and memory
+ordering that make a worker's completion truthful are separate from
+the software decision to accept it. See `PO-M4-SMP` in the
+[inventory](../verification/inventory.json).

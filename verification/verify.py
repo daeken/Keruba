@@ -3,7 +3,7 @@
 
 Run the byte-end, authority, interval planner, scratch window, per-frame
 retirement, frame allocation, space authority, boot geometry, user page walks
-and VirtIO cursors. Also exercise compiler attribution for the smoke tests
+and VirtIO cursors, plus SMP execution reservations. Also exercise compiler attribution for the smoke tests
 (scripts/rust_tools_test.py).
 """
 
@@ -51,7 +51,7 @@ def main():
             if status:
                 return status
         for suite in ("frame-window", "retirement", "frame-ids", "space", "geometry",
-                      "range", "virtqueue"):
+                      "range", "virtqueue", "handoff"):
             status = subprocess.run(
                 [sys.executable, "-B", f"verification/{suite}/verify.py"],
                 cwd=ROOT, env=env, check=False,

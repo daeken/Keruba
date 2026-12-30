@@ -147,6 +147,9 @@ impl Tick {
     pub fn idle(&mut self) {
         panic!("no timer on host")
     }
+    pub fn wait_for_worker(&mut self) {
+        panic!("no workers on host")
+    }
     pub fn acknowledge(&mut self) {
         panic!("no GIC on host")
     }

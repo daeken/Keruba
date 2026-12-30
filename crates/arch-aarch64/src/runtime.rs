@@ -42,11 +42,27 @@ impl Tick {
     /// optional VirtIO queues are polled, so cap this pause at one short tick.
     /// A masked IRQ wakes WFI here without ever entering a kernel IRQ vector.
     pub fn idle(&mut self) {
+        self.wait(false);
+    }
+
+    /// A worker publishes its completion before SEV. Wake promptly for
+    /// that event while retaining a polling deadline for UART and VirtIO.
+    pub fn wait_for_worker(&mut self) {
+        self.wait(true);
+    }
+
+    fn wait(&mut self, event: bool) {
         self.0.arm_short();
         // SAFETY: claim established the local QEMU timer and GIC. The
-        // scheduler still holds the unique token with DAIF masked. WFI can
-        // also return early, so check the controller before issuing EOI.
-        unsafe { core::arch::asm!("dsb sy", "wfi", options(nostack, preserves_flags)) };
+        // scheduler still holds the unique token with DAIF masked. Either
+        // wait can return early, so check the controller before issuing EOI.
+        unsafe {
+            if event {
+                core::arch::asm!("dsb sy", "wfe", options(nostack, preserves_flags))
+            } else {
+                core::arch::asm!("dsb sy", "wfi", options(nostack, preserves_flags))
+            }
+        }
         let id = gic::acknowledge();
         self.0.arm();
         if id != 1023 {
@@ -71,5 +87,6 @@ impl Tick {
     /// Disable this CPU's physical timer before parking it.
     pub fn stop(&mut self) {
         crate::timer::disable();
+        assert_eq!(crate::timer::control() & crate::timer::CTL_ENABLE, 0);
     }
 }
