@@ -38,6 +38,11 @@ Image at `~/keruba-oracle/6.12.121/out/Image` (override with `--linux-image`).
 The initial fixture is deterministic. Linux-written journal bytes can vary
 with commit timestamps and scheduling.
 
+The host tests also build logs with more than one outstanding transaction.
+One crosses the physical end of the ring and the sequence counter rollover.
+Another uses a revoke record to suppress an old update while preserving a
+later committed write. An uncommitted revoke must have no effect.
+
 ## What the kernel implements
 
 The [writer](../../kernel/linux/src/ext4/journal/commit.rs) uses a

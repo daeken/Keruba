@@ -19,7 +19,9 @@ LINUX = Path('~/keruba-oracle/6.12.121/out/Image').expanduser()
 TEST = 'ext4::journal::tests::'
 HOST_CASES = ('checkpoint_images', 'clean_internal_journals', 'recover_every_write_prefix',
               'recover_linux_journal', 'recover_multiple_descriptors_and_ordered_data',
-              'recover_checkpoint_can_be_interrupted_again', 'recover_checks_before_checkpointing')
+              'recover_checkpoint_can_be_interrupted_again', 'recover_checks_before_checkpointing',
+              'replay::recover_wrapped_transactions_through_sequence_rollover',
+              'replay::recover_committed_revokes_without_discarding_later_redo')
 IMAGES = ('before-commit.img', 'after-commit.img', 'mid-checkpoint.img')
 
 

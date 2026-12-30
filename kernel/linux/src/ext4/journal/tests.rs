@@ -2,6 +2,8 @@ use super::*;
 use crate::ext4::{SUPER, Volume, tests::Disk};
 use std::{env, fs};
 
+mod replay;
+
 #[test]
 fn super_checksum_zeroes_only_its_own_word() {
     let mut header = [0x5a; SUPER_SIZE];
