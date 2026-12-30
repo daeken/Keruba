@@ -34,13 +34,17 @@ def inputs(network):
     return fingerprints(paths)
 
 
-def harness(network):
+def harness(network, smp=False):
     paths = ["scripts/linux_check.py", "scripts/linux_smoke.py", "scripts/linux_shell.py",
+             "scripts/linux_smp.py", "scripts/linux_cpus_test.py",
              "kernel/linux/tests/*", "kernel/m3-fixture-probe/fixture/fixture",
              BUSYBOX, "compat/test_run_busybox_reference.py", "compat/m4/**/*",
              "compat/shell/**/*", "compat/smoke/**/*"]
     if network:
         paths += ["scripts/linux_ssh.py", "compat/dropbear/**/*"]
+    elif smp:
+        # The CLI tests inspect the SSH launch flags offline as well.
+        paths += ["scripts/linux_ssh.py", "compat/dropbear/*.py"]
     return fingerprints(paths)
 
 
@@ -124,8 +128,12 @@ def run_checks(opts, out, manifest):
         "--kernel", image, "--out", out / "busybox-init")
     run("task-names", *PYTHON, "compat/shell/test_cpio.py", "--task-probes", out / "guest",
         "--linux-image", linux / "Image", "--kernel", image, "--out", out / "task-names")
+    terminal_env = os.environ.copy()
+    terminal_env.pop("KERUBA_SMP_CPUS", None)
+    if opts.smp:
+        terminal_env["KERUBA_SMP_CPUS"] = "4"
     for name, flag, kernel in (("linux", "--linux-image", linux / "Image"), ("keruba", "--kernel", image)):
-        run(f"shell-{name}", *PYTHON, "compat/shell/test_shell.py", flag, kernel)
+        run(f"shell-{name}", *PYTHON, "compat/shell/test_shell.py", flag, kernel, env=terminal_env)
     run("shell-metadata", *PYTHON, "compat/shell/test_metadata.py", "--linux-image", linux / "Image",
         "--kernel", image, "--out", out / "shell-metadata")
     if opts.network:
@@ -136,14 +144,21 @@ def run_checks(opts, out, manifest):
             run(f"ssh-{suite}-tests", *PYTHON, f"compat/dropbear/test_run_ssh_{suite}.py")
         run("ssh-pair", *PYTHON, "compat/dropbear/run-ssh-pair.py", "--keruba", net,
             "--out", out / "ssh")
-        run("ssh-shell", *PYTHON, "compat/dropbear/test_linux_ssh.py",
-            env={**os.environ, "KERUBA_SSH_TEST_KERNEL": str(net)})
+        run("ssh-shell", *PYTHON, "compat/dropbear/test_linux_ssh.py", "-v",
+            env={**terminal_env, "KERUBA_SSH_TEST_KERNEL": str(net)})
         for name, kernel in (("linux", linux / "Image"), ("keruba", net)):
             run(f"concurrent-{name}", *PYTHON, "compat/dropbear/test_concurrent.py",
                 "--kernel", kernel, "--out", out / f"concurrent-{name}")
         if opts.stress:
             run("ssh-series", *PYTHON, "compat/dropbear/run-ssh-series.py",
                 "--kernel", net, "--count", "25", "--out", out / "ssh-series")
+    if opts.smp:
+        run("smp-options", *PYTHON, "scripts/linux_cpus_test.py")
+        run("smp-oracles", *PYTHON, "scripts/linux_smp.py", "--selftest")
+        run("smp", *PYTHON, "scripts/linux_smp.py", "--image", linux / "Image",
+            "--busybox", m4 / "build/busybox", "--kernel", image,
+            "--clang", opts.clang, "--linker", lld, "--out", out / "smp",
+            *(["--network-kernel", net] if opts.network else []))
     if opts.stress:
         # Immediate Ctrl-C can interrupt an ash builtin during its own
         # output. Keep both raw diagnostics, even if one misses the strict
@@ -164,12 +179,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paired", action="store_true", help="include Linux and BusyBox and both direct shells")
     parser.add_argument("--network", action="store_true", help="also run both paired suites and the local SSH launcher")
+    parser.add_argument("--smp", action="store_true",
+                        help="include paired 2-4 CPU boots and interactive affinity checks")
     parser.add_argument("--stress", action="store_true", help="include paired checks and 500 immediate interrupts per kernel, plus 25 logins if --network")
     parser.add_argument("--clang", default=str(homebrew) if homebrew.is_file() else "clang",
                         help="compiler for BusyBox corpus collector (originally LLVM 21.1.6)")
     parser.add_argument("--out", type=Path, help="fresh external evidence directory")
     opts = parser.parse_args()
-    opts.paired |= opts.network or opts.stress
+    opts.paired |= opts.network or opts.stress or opts.smp
     os.environ["PATH"] = str(Path.home() / ".cargo/bin") + os.pathsep + os.environ["PATH"]
     os.environ["CARGO_TARGET_DIR"] = str(ROOT / "target")
     if opts.out:
@@ -182,16 +199,16 @@ def main():
         out = Path(tempfile.mkdtemp(dir=ORACLE, prefix="check-"))
     print(f"Evidence in {out}", flush=True)
     files = inputs(opts.network)
-    tests = harness(opts.network)
+    tests = harness(opts.network, opts.smp)
     digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
     manifest = {
         "schema": "keruba-initramfs-check/1", "result": "incomplete", "inputs": files,
         "inputs_sha256": digest, "harness": tests, "kernels": {}, "checks": [], "runner_sha256": sha(Path(__file__)),
-        "paired": opts.paired, "network": opts.network, "stress": opts.stress,
+        "paired": opts.paired, "network": opts.network, "stress": opts.stress, "smp": opts.smp,
     }
     try:
         run_checks(opts, out, manifest)
-        if (inputs(opts.network) != files or harness(opts.network) != tests
+        if (inputs(opts.network) != files or harness(opts.network, opts.smp) != tests
                 or any(sha(out / name) != expected for name, expected in manifest["kernels"].items())):
             raise RuntimeError("kernel sources, harness or image snapshots changed during the run")
         manifest["result"] = "pass"

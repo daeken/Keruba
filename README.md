@@ -93,6 +93,7 @@ this profile.
 python3 -B scripts/linux_check.py
 python3 -B scripts/linux_check.py --paired
 python3 -B scripts/linux_check.py --network
+python3 -B scripts/linux_check.py --network --smp
 ```
 
 The first command runs host checks and standalone QEMU probes built with
@@ -101,6 +102,8 @@ shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
 (LLVM 21.1.6 on this Mac), the direct BusyBox login, a shell-script initrd
 packed by system `cpio` and process names across fork and descriptor-based
 exec. The third includes both sets and a four-boot SSH comparison.
+The fourth adds twelve SMP boots with one archive, interactive affinity
+tests and shutdown while children are still running.
 
 Four more boots run the [filesystem checks](compat/shell/README.md) in a BusyBox
 shell that opens a hard link, moves it between directories and deletes

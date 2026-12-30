@@ -70,6 +70,13 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   1,287-byte burst. The affinity command now runs separately. Run `-22`
   passed all 29 checks and the evidence reviewer. The existing six M3
   and fifteen BusyBox batch cases all matched, including `getcpu`.
+- `5df3522` links the [handoff proof](../verification/handoff/README.md).
+  Verus verified 21 checks and rejected 16 altered implementations.
+  The host memory suite passed 23 tests. The four-CPU serial and SSH
+  consoles checked the inherited mask, a child pinned to CPU 3, the
+  unchanged shell mask and four processors in proc. The extended
+  shutdown workload passed 12 boots on both device profiles. Both
+  four-CPU Keruba boots collected three outstanding processes.
 
 ## Integration evidence
 

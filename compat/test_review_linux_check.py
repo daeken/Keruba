@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
+import re
 import runpy
 import unittest
 from unittest.mock import patch
@@ -70,6 +71,36 @@ class ReviewTests(unittest.TestCase):
                 record["cases"][case]["serial_sha256"] = hashlib.sha256(changed).hexdigest()
                 with self.reject(reason, {path: record, serial: changed}):
                     REVIEW["guest_probes"](folder, digest, False)
+
+    def test_smp_evidence(self):
+        if "smp" not in self.original:
+            self.skipTest("supply --network --smp evidence")
+        folder = self.run_dir / "smp"
+        path = folder / "results.json"
+        check = REVIEW["smp_boots"]
+        args = self.run_dir, self.original, self.original["corpus"]
+        data = REVIEW["read"](path)
+        del data["cases"]["linux-network-3"]
+        with self.reject("incomplete SMP boot set", {path: data}):
+            check(*args)
+        data = REVIEW["read"](path)
+        argv = data["cases"]["keruba-2"]["command"]
+        argv[argv.index("-smp") + 1] = "1"
+        with self.reject("wrong SMP boot command", {path: data}):
+            check(*args)
+        for pattern, replacement in (
+            (rb"timer=\d+", b"timer=0"), (rb"migrations=\d+", b"migrations=0"),
+            (rb"overlap_ns=\d+", b"overlap_ns=0"), (rb"parked=3", b"parked=2"),
+            (rb"smp-lifetime-status=0", b"smp-lifetime-status=1"),
+            (rb"new=\d+", b"new=1"),
+        ):
+            with self.subTest(pattern=pattern):
+                serial = folder / "keruba-network-4/serial.bin"
+                changed = re.sub(pattern, replacement, serial.read_bytes(), count=1)
+                data = REVIEW["read"](path)
+                data["cases"]["keruba-network-4"]["serial_sha256"] = hashlib.sha256(changed).hexdigest()
+                with self.reject("SMP transcript", {path: data, serial: changed}):
+                    check(*args)
 
     def test_serial_transcripts(self):
         for kind, old, new, reason in (

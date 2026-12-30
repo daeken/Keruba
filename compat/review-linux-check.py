@@ -5,12 +5,14 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import runpy
 import shutil
 from subprocess import CompletedProcess
 
 HERE = Path(__file__).resolve().parent
 CHECK = runpy.run_path(str(HERE.parent / "scripts/linux_check.py"))
+SMP = runpy.run_path(str(HERE.parent / "scripts/linux_smp.py"))
 M4 = runpy.run_path(str(HERE / "run-busybox-reference.py"))
 SSH = runpy.run_path(str(HERE / "dropbear/run-ssh-pair.py"))
 SERIES = runpy.run_path(str(HERE / "dropbear/run-ssh-series.py"))
@@ -296,6 +298,52 @@ def guest_probes(folder, digest, network):
     return list(guest["cases"])
 
 
+def smp_boots(out, root, corpus):
+    folder = out / "smp"
+    data = read(folder / "results.json")
+    kernels = {"keruba.Image": root["kernels"]["image.Image"],
+               "network.Image": root["kernels"]["network.Image"],
+               "linux.Image": corpus["linux"]["image_sha256"]}
+    require(data["kernels"] == kernels, "wrong SMP kernel")
+    check_files(folder, kernels)
+    qemu = SMOKE["executable"]("qemu-system-aarch64")
+    require(data["qemu_sha256"] == SHA(Path(qemu)) == corpus["qemu"]["sha256"]
+            and data["qemu"] == corpus["qemu"]["version"]
+            and data["runner_sha256"] == SHA(HERE.parent / "scripts/linux_smp.py"),
+            "wrong SMP launcher or emulator")
+    archive = folder / "initramfs.cpio"
+    require(SHA(folder / "busybox") == data["busybox_sha256"] == M4["BUSYBOX_SHA"]
+            and data["probes"] == {name: SHA(folder / (name + ".elf")) for name in SMP["PROBES"]}
+            and SHA(archive) == data["archive_sha256"] and archive.read_bytes() == SMP["archive"](folder),
+            "wrong SMP archive")
+    cases = list(SMP["cases"](True, True))
+    require(set(data["cases"]) == {c[0] for c in cases}, "incomplete SMP boot set")
+    observations = {}
+    for name, image, linux, net, cpus in cases:
+        evidence = data["cases"][name]
+        raw = (folder / name / "serial.bin").read_bytes()
+        err = (folder / name / "qemu-stderr.bin").read_bytes()
+        require(evidence["command"] == SMP["qemu_command"](qemu, folder / image, archive, cpus, net)
+                and evidence["result"] == "pass" and evidence["serial_sha256"] == observed(raw)["sha256"],
+                f"wrong SMP boot command or capture for {name}")
+        try:
+            parsed = SMP["check_result"](raw, err, evidence["qemu_status"], cpus, linux)
+        except SMP["smoke"].SmokeError as error:
+            raise ValueError(f"SMP transcript for {name}: {error}") from error
+        require(parsed == evidence["observed"], "wrong SMP observation")
+        observations[name] = parsed
+    for prefix in ("keruba", "keruba-network"):
+        require(any(observations[f"{prefix}-{n}"]["outstanding_at_stop"] for n in SMP["COUNTS"]),
+                "no in-flight shutdown observed")
+    for name in ("linux", "keruba"):
+        require(b"PASS 4-CPU serial shell affinity, CPU reporting, and shutdown" in
+                (out / f"shell-{name}.log").read_bytes().splitlines(), "missing SMP serial session")
+    require(re.search(rb"(?m)^test_live_shell_smp_affinity .* \.\.\. ok$",
+                      (out / "ssh-shell.log").read_bytes()), "missing SMP SSH session")
+    return {"archive_sha256": data["archive_sha256"], "probes": data["probes"],
+            "interactive_cpus": 4, "boots": observations}
+
+
 def extra(out, root, corpus):
     for network, path, kernel in ((False, "guest", "image.Image"), (True, "network-guest", "network.Image")):
         checked = guest_probes(out / path, root["kernels"][kernel], network)
@@ -336,7 +384,11 @@ def review(out):
                 ssh-reference-tests ssh-pair-tests ssh-series-tests ssh-pair ssh-shell
                 concurrent-linux concurrent-keruba""".split()
     if root["stress"]:
-        checks += ["ssh-series", "immediate-linux", "immediate-keruba"]
+        checks += ["ssh-series"]
+    if root["smp"]:
+        checks += ["smp-options", "smp-oracles", "smp"]
+    if root["stress"]:
+        checks += ["immediate-linux", "immediate-keruba"]
     require([c["name"] for c in root["checks"]] == checks and all(c["status"] == 0 for c in root["checks"]),
             "incomplete run")
     check_files(out, root["kernels"])
@@ -348,6 +400,8 @@ def review(out):
                  "shell-metadata/manifest.json", "ssh/manifest.json"]
     if root["stress"]:
         manifests.extend(["immediate-linux/events.json", "immediate-keruba/events.json", "ssh-series/manifest.json"])
+    if root["smp"]:
+        manifests.append("smp/results.json")
     return {"schema": "keruba-arm64-observations/1", "local_run": out.name,
             "manifests_sha256": {k: SHA(out / k) for k in manifests}, "rust": root["rust"].splitlines()[0],
             "inputs_sha256": root["inputs_sha256"], "kernels": root["kernels"], "corpus": corpus,
@@ -356,6 +410,7 @@ def review(out):
             "task_names": shell_boots(out, corpus, "task-names"),
             "shell_metadata": shell_boots(out, corpus, "shell-metadata"),
             "ssh": dropbear(out, root, corpus),
+            **({"smp": smp_boots(out, root, corpus)} if root["smp"] else {}),
             "additional_checks": extra(out, root, corpus)}
 
 

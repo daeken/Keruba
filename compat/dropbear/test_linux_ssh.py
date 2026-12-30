@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "scripts/linux_ssh.py"
 M = runpy.run_path(str(LAUNCHER))
 KERNEL = os.environ.get("KERUBA_SSH_TEST_KERNEL")
+SMP_CPUS = os.environ.get("KERUBA_SMP_CPUS")
 PROMPT = b"keruba-ssh$ "
 
 
@@ -112,7 +113,14 @@ class LauncherTests(unittest.TestCase):
     def test_live_shell_hangup_stops_the_guest_and_restores_terminal(self):
         self.exercise_terminal(hangup=True)
 
-    def exercise_terminal(self, *, hangup):
+    @unittest.skipUnless(KERNEL and SMP_CPUS is not None,
+                         "set KERUBA_SSH_TEST_KERNEL and KERUBA_SMP_CPUS to exercise SMP")
+    def test_live_shell_smp_affinity(self):
+        self.exercise_terminal(hangup=False, cpus=SMP_CPUS)
+
+    def exercise_terminal(self, *, hangup, cpus=None):
+        if cpus is not None:
+            steps = runpy.run_path(str(ROOT / "compat/shell/test_shell.py"))["smp_steps"](cpus)
         master, slave = pty.openpty()
         process = None
         transcript = bytearray()
@@ -143,6 +151,8 @@ class LauncherTests(unittest.TestCase):
             command = [sys.executable, "-B", str(LAUNCHER)]
             if KERNEL != "build":
                 command.extend(("--kernel", KERNEL))
+            if cpus is not None:
+                command.extend(("--cpus", cpus))
             process = subprocess.Popen(
                 command,
                 stdin=slave, stdout=slave, stderr=slave, env=env,
@@ -155,7 +165,14 @@ class LauncherTests(unittest.TestCase):
             os.write(master, b"tty; cat /proc/1/comm /proc/$PPID/comm\n")
             wait_for(b"\r\n/dev/pts/0\r\ndropbear\r\ndropbear\r\n")
             wait_for(PROMPT)
-            if hangup:
+            if cpus is not None:
+                for line, output in steps:
+                    os.write(master, line + b"\n")
+                    wait_for(output)
+                    wait_for(PROMPT)
+                os.write(master, b"exit\n")
+                expected = 0
+            elif hangup:
                 processes = subprocess.check_output(
                     ["/bin/ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="], text=True,
                 )

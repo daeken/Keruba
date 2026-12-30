@@ -111,14 +111,19 @@ impl Kernel<'_> {
     }
 
     pub(super) fn drain_workers(&mut self) {
+        let mut outstanding = 0;
         for cpu in 1..self.cpus {
             // No further syscalls or EL0 entries during shutdown.
+            outstanding += usize::from(self.memory.busy(cpu));
             while self.memory.busy(cpu) && self.collect(cpu).is_none() {
                 core::hint::spin_loop();
             }
         }
         self.memory.park();
         if self.cpus > 1 {
+            self.uart.write_args(format_args!(
+                "Keruba SMP outstanding_at_stop={outstanding}\n"
+            ));
             for cpu in 0..self.cpus {
                 let core = &self.stats.cores[cpu];
                 self.uart.write_args(format_args!(

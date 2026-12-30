@@ -16,7 +16,12 @@ Try `nproc`, `taskset -p $$`, `taskset 8 nproc` and `cat /proc/cpuinfo`.
 Each launcher defaults to the original one-CPU command. For two to four
 CPUs the launcher selects [multithreaded TCG](https://www.qemu.org/docs/master/devel/multi-thread-tcg.html).
 
-The [paired check](../scripts/linux_smp.py) requires QEMU 11.1.4, the
+For the full integration check, use `python3 -B scripts/linux_check.py --network --smp`.
+It includes the original one-CPU comparisons, interactive four-CPU
+serial sessions on both kernels, the four-CPU Dropbear console on Keruba
+and the paired workloads below. Omit `--network` to skip VirtIO and SSH.
+
+The [standalone paired check](../scripts/linux_smp.py) requires QEMU 11.1.4, the
 pinned Linux and BusyBox binaries, Clang and Rust's linker. Use an empty
 output path. On the development Mac, run
 
@@ -28,20 +33,34 @@ python3 -B scripts/linux_smp.py --kernel target/linux/image/Image \
   --clang /opt/homebrew/opt/llvm/bin/clang --out target/smp-run
 ```
 
-One archive boots on both kernels with two, three and four CPUs. Its
-[probe](../compat/smoke/smp.c) forks two processes per CPU, checks
-inherited and narrowed masks, rejects an empty mask, spins on each
-assigned CPU and migrates. All children write to the same virtual address
-and must retain distinct values. The parent checks every exit and its own
-unchanged value. The runner also checks the active CPU count and poweroff.
+One archive boots on Linux and Keruba with two, three and four CPUs.
+Add `--network-kernel target/linux/network/Image` after building the
+network image to repeat all six boots with VirtIO. The runner enables
+the memory audit and retains the raw serial and QEMU error streams.
+The archive runs three programs.
+
+1. The [affinity probe](../compat/smoke/smp.c) forks two processes per
+   CPU, checks inherited and narrowed masks, rejects an empty mask, spins
+   on each assigned CPU and migrates. All children write to the same
+   virtual address and must retain distinct values. The parent checks
+   every exit and its own unchanged value.
+2. The [lifetime probe](../compat/smoke/smp-lifetime.c) creates and reaps
+   16 children in succession. The parent changes each child's affinity.
+   Pipes order the observations. Each child protects and unmaps a private
+   page, maps a new page at the same address and checks every word for zero.
+3. The [poweroff probe](../compat/smoke/smp-stop.c) pins one child to each
+   secondary. Every child reports its actual CPU before continuously
+   updating its stack. The parent on CPU 0 requests shutdown with all
+   children live. Keruba records outstanding work, collects the contexts,
+   parks the secondaries, drains the frame pool and reissues the last
+   frame with a fresh lease. The runner checks all 4 KiB were zeroed.
 
 Keruba reports the number of user entries and timer returns on each CPU,
 changes of CPU between successive entries of the same process, and
 `overlap_ns`. This last counter records the largest observed intersection
 of two distinct processes' entry-to-trap intervals on different CPUs.
 It samples the physical counter around the assembly boundary and includes
-emulator scheduling delays. It is evidence of overlapping dispatches,
-not a throughput measurement. Every CPU must see a timer interrupt in
+emulator scheduling delays. It measures overlap only. Every CPU must see a timer interrupt in
 the probe. Ordinary shell sessions need not use every CPU.
 
 ## Ownership and ordering

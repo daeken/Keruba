@@ -28,7 +28,7 @@ def normalize(attrs):
     return attrs
 
 
-def run_pty(args, end_with_eof=False, terminate=False):
+def run_pty(args, end_with_eof=False, terminate=False, *, steps=None):
     master, slave = pty.openpty()
     before = normalize(termios.tcgetattr(slave))
     process = subprocess.Popen([sys.executable, "-B", str(LAUNCHER), *args],
@@ -62,6 +62,11 @@ def run_pty(args, end_with_eof=False, terminate=False):
             process.send_signal(signal.SIGTERM)
             if process.wait(timeout=10) == 0:
                 raise AssertionError("termination incorrectly returned success")
+        elif steps is not None:
+            for command, expected in steps:
+                os.write(master, command + b"\n")
+                wait(expected)
+                wait(b"keruba$ ")
         else:
             os.write(master, b"stty speed\n")
             wait(b"\r\n115200\r\n")
@@ -105,6 +110,7 @@ def run_pty(args, end_with_eof=False, terminate=False):
             os.write(master, b"printf 'ALIVE\\n'; /bin/false; echo $?\n")
             wait(b"ALIVE\r\n1\r\n")
             wait(b"keruba$ ")
+        if not terminate:
             os.write(master, b"\x04" if end_with_eof else b"exit\n")
             wait(poweroff(args))
             if process.wait(timeout=10) != 0:
@@ -324,6 +330,25 @@ def run_bulk(args):
     check_bulk(result, expected, poweroff(args))
 
 
+def smp_steps(cpu_option):
+    if cpu_option not in ("2", "3", "4"):
+        raise ValueError("KERUBA_SMP_CPUS must be 2, 3 or 4")
+    cpus = int(cpu_option)
+    last_cpu = 1 << (cpus - 1)
+    parent_mask = b'mask=$(taskset -p $$); printf "SMP_PARENT=%s\\n" "${mask##* }"'
+    parent_expected = f"\r\nSMP_PARENT={(1 << cpus) - 1:x}\r\n".encode()
+    return (
+        (b'printf "SMP_NPROC=%s\\n" "$(nproc)"', f"\r\nSMP_NPROC={cpus}\r\n".encode()),
+        (parent_mask, parent_expected),
+        (f"taskset {last_cpu:x} sh -c '".encode()
+         + b'mask=$(taskset -p $$); printf "SMP_BOUND=%s:%s\\n" "${mask##* }" "$(nproc)"' + b"'",
+         f"\r\nSMP_BOUND={last_cpu:x}:1\r\n".encode()),
+        (parent_mask, parent_expected),
+        (br'''printf "SMP_PROCESSORS=%s\n" "$(grep -c '^processor[[:space:]]*:' /proc/cpuinfo)"''',
+         f"\r\nSMP_PROCESSORS={cpus}\r\n".encode()),
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
@@ -331,6 +356,12 @@ def main():
     group.add_argument("--linux-image", type=Path)
     args = parser.parse_args()
     launch_args = ["--kernel", str(args.kernel)] if args.kernel else ["--linux-image", str(args.linux_image)]
+    smp_cpus = os.environ.get("KERUBA_SMP_CPUS")
+    if smp_cpus is not None:
+        try:
+            steps = smp_steps(smp_cpus)
+        except ValueError as error:
+            parser.error(str(error))
     run_pty(launch_args)
     run_pty(launch_args, end_with_eof=True)
     run_pty(launch_args, terminate=True)
@@ -338,6 +369,9 @@ def main():
     run_tools(launch_args)
     run_bulk(launch_args)
     print("PASS stty speed, tty, proc links, ps, job control, Ctrl-C, wait, exit, Ctrl-D, SIGTERM restoration, piped EOF, bulk and canonical input, cp/tar/cmp, zero/full, dd/sync, binary cat and applet pipelines")
+    if smp_cpus is not None:
+        run_pty([*launch_args, "--cpus", smp_cpus], steps=steps)
+        print(f"PASS {smp_cpus}-CPU serial shell affinity, CPU reporting, and shutdown")
 
 if __name__ == "__main__":
     main()

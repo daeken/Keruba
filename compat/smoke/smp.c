@@ -4,7 +4,8 @@
 
 enum {
     WRITE = 64, EXIT = 93, SETAFFINITY = 122, GETAFFINITY = 123,
-    GETCPU = 168, CLONE = 220, WAIT4 = 260, SIGCHLD = 17, EINVAL = 22,
+    YIELD = 124, GETCPU = 168, CLONE = 220, WAIT4 = 260, SIGCHLD = 17, EINVAL = 22,
+    ESRCH = 3,
     MAX_CPUS = 4, WORKERS_PER_CPU = 2, SPINS = 4000000,
 };
 
@@ -77,6 +78,16 @@ long guest_main(long argc, char **argv) {
         }
     }
     if (count < 2) return fail(3);
+    /* The raw ABI returns a whole kernel word on a get. A short set can
+     * supply the low bits, and unavailable CPUs are silently intersected. */
+    mask = ~0UL;
+    if (call(GETAFFINITY, 0, 1, (long)&mask, 0, 0, 0) != -EINVAL || mask != ~0UL) return fail(10);
+    if (call(GETAFFINITY, 0, 9, (long)&mask, 0, 0, 0) != -EINVAL || mask != ~0UL) return fail(11);
+    if (call(SETAFFINITY, 0, 1, (long)&mask, 0, 0, 0) != 0) return fail(12);
+    if (get_mask(&mask) != sizeof(mask) || mask != original) return fail(13);
+    if (set_mask(1UL << 63) != -EINVAL) return fail(14);
+    if (call(GETAFFINITY, 0x7ffffffe, sizeof(mask), (long)&mask, 0, 0, 0) != -ESRCH) return fail(15);
+    if (call(GETCPU, 0, 0, 0, 0, 0, 0) || call(YIELD, 0, 0, 0, 0, 0, 0)) return fail(16);
     for (unsigned i = 0; i < count * WORKERS_PER_CPU; ++i) {
         long pid = call(CLONE, SIGCHLD, 0, 0, 0, 0, 0);
         if (pid < 0) return fail(4);

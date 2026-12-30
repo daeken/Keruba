@@ -7,12 +7,12 @@
 The [recorded comparison](../compat/results/arm64-2026-12-30.json) maps to
 the finite rows in the [matrix](../compat/linux-matrix.json). The
 [BusyBox corpus](../compat/m4/README.md) used one external archive for
-two Linux boots and two Keruba boots. Only the kernel changed. Twenty
-batch cases agreed, including all five M3 matches, three selected upstream
+two Linux boots and two Keruba boots. Only the kernel changed. All 21
+batch cases agreed, including six M3 matches, three selected upstream
 tests and three generated scripts. The raw interactive session also agreed
-through Ctrl-C, a subsequent command and shell exit 7. The remaining batch
-case recorded an explicit difference. Linux accepted `getcpu`. Keruba
-returned `-ENOSYS` without changing the destination.
+through Ctrl-C, a subsequent command and shell exit 7. Both kernels
+accepted `getcpu`. The [multicore profile](smp.md) checks the results
+after affinity changes on two, three and four CPUs.
 
 Three further [initrd comparisons](../compat/shell/README.md) use the same
 two boots per kernel. The first runs a shebang script in a system-packed
@@ -180,7 +180,7 @@ both kernels. The probe selects the case with one digit in `argv[1]` and
 checks raw returns before exiting. The collector drains stdout and stderr
 through EOF and records the child's actual wait status separately from
 serial boot messages, guest shutdown and QEMU exit. The host checks
-bounded frames, raw interactive bytes and the exact policy direction.
+bounded frames, raw interactive bytes and each child's streams and status.
 
 | Matrix ID | Inputs and acceptance condition |
 | --- | --- |
