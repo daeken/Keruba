@@ -1,0 +1,32 @@
+# Keep the network profile's dependency graph outside the offline boot workspace.
+[workspace]
+resolver = "3"
+
+[package]
+name = "keruba-network"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+build = "../linux/build.rs"
+
+[[bin]]
+name = "keruba-linux"
+path = "../linux/src/main.rs"
+test = true
+bench = false
+
+[features]
+trace = []
+
+[dependencies]
+keruba-linux = { path = "../linux" }
+smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp"] }
+
+[target.'cfg(all(target_arch = "aarch64", target_os = "none"))'.dependencies]
+arch-aarch64 = { path = "../../crates/arch-aarch64", features = ["entry-probe"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+incremental = false

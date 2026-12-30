@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: MIT
+"""Host PTY regressions for the live SSH console."""
+
+import fcntl
+import os
+from pathlib import Path
+import pty
+import runpy
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+import tty
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+LAUNCHER = ROOT / "scripts/linux_ssh.py"
+M = runpy.run_path(str(LAUNCHER))
+KERNEL = os.environ.get("KERUBA_SSH_TEST_KERNEL")
+PROMPT = b"keruba-ssh$ "
+
+
+def terminal_config(fd):
+    config = termios.tcgetattr(fd)
+    # Darwin may leave a transient pending-input bit after ICANON changes.
+    config[3] &= ~getattr(termios, "PENDIN", 0)
+    return config
+
+
+class LauncherTests(unittest.TestCase):
+    def test_build_selects_network_profile(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            kernel = Path(scratch) / "Image"
+            kernel.touch()
+            build = subprocess.CompletedProcess([], 0, str(kernel) + "\n")
+            with patch.object(subprocess, "run", return_value=build) as mocked:
+                self.assertEqual(M["build_kernel"](), kernel.resolve())
+            command = mocked.call_args.args[0]
+            self.assertEqual(command, ["bash", str(ROOT / "scripts/linux_build.sh"), "--network"])
+
+    def test_stdio_is_inherited_and_terminal_mode_is_restored(self):
+        master, slave = pty.openpty()
+        prev = terminal_config(slave)
+
+        class FakeSSH:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def poll(self):
+                return 7
+
+            def wait(self):
+                tty.setraw(slave)
+                self.raw = termios.tcgetattr(slave)
+                return 7
+
+        try:
+            process = FakeSSH()
+            with patch.object(subprocess, "Popen", return_value=process) as mocked:
+                self.assertEqual(M["terminal_session"](["ssh", "-tt"], slave), 7)
+            self.assertNotEqual(prev, process.raw)
+            self.assertEqual(terminal_config(slave), prev)
+            self.assertNotIn("stdin", mocked.call_args.kwargs)
+            self.assertNotIn("stdout", mocked.call_args.kwargs)
+            self.assertNotIn("stderr", mocked.call_args.kwargs)
+            self.assertNotIn("SSH_AUTH_SOCK", mocked.call_args.kwargs["env"])
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    @unittest.skipUnless(KERNEL, "set KERUBA_SSH_TEST_KERNEL to an Image or build")
+    def test_live_shell_ctrl_c_and_local_terminal_restore(self):
+        master, slave = pty.openpty()
+        process = None
+        transcript = bytearray()
+        cursor = 0
+        deadline = time.monotonic() + 50
+
+        def wait_for(token):
+            nonlocal cursor
+            while True:
+                offset = transcript.find(token, cursor)
+                if offset >= 0:
+                    cursor = offset + len(token)
+                    return
+                delay = max(0, deadline - time.monotonic())
+                if not select.select([master], [], [], min(delay, 0.25))[0]:
+                    if delay == 0 or (process is not None and process.poll() is not None):
+                        self.fail(f"no {token!r} in transcript {bytes(transcript)!r}")
+                    continue
+                data = os.read(master, 4096)
+                if not data:
+                    self.fail(f"terminal ended before {token!r}: {bytes(transcript)!r}")
+                transcript.extend(data)
+
+        try:
+            prev = terminal_config(slave)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+            env = {**os.environ, "TERM": "dumb"}
+            command = [sys.executable, "-B", str(LAUNCHER)]
+            if KERNEL != "build":
+                command.extend(("--kernel", KERNEL))
+            process = subprocess.Popen(
+                command,
+                stdin=slave, stdout=slave, stderr=slave, env=env,
+                start_new_session=True,
+            )
+            wait_for(PROMPT)
+            os.write(master, b"stty size; id -u; ls /bin/ls\n")
+            wait_for(b"\r\n24 80\r\n0\r\n/bin/ls\r\n")
+            wait_for(PROMPT)
+            os.write(master, b"printf 'INT-READY\\n'; while :; do :; done\n")
+            wait_for(b"\r\nINT-READY\r\n")
+            os.write(master, b"\x03")
+            wait_for(PROMPT)
+            os.write(master, b"printf 'POST-INTERRUPT\\n'\n")
+            wait_for(b"\r\nPOST-INTERRUPT\r\n")
+            wait_for(PROMPT)
+            os.write(master, b"exit 7\n")
+            # OpenSSH drains terminal output while restoring canonical mode.
+            drain_deadline = time.monotonic() + 12
+            while process.poll() is None and time.monotonic() < drain_deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    transcript.extend(os.read(master, 4096))
+            self.assertEqual(process.poll(), 7, bytes(transcript))
+            self.assertEqual(terminal_config(slave), prev)
+        finally:
+            if process is not None and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            os.close(master)
+            os.close(slave)
+
+
+if __name__ == "__main__":
+    unittest.main()

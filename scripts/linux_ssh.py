@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Open an interactive BusyBox SSH console on a disposable local Keruba guest."""
+
+import argparse
+import os
+from pathlib import Path
+import runpy
+import signal
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVER = runpy.run_path(str(ROOT / "compat/dropbear/run-ssh-reference.py"))
+RunError = DRIVER["RunError"]
+READY = b"Not backgrounding"
+SHELL = "PS1='keruba-ssh$ ' exec /bin/sh -i"
+
+
+class LauncherSignal(Exception):
+    def __init__(self, signum):
+        self.signum = signum
+
+
+def interrupt(signum, _frame):
+    raise LauncherSignal(signum)
+
+
+def build_kernel():
+    build = subprocess.run(
+        ["bash", str(ROOT / "scripts/linux_build.sh"), "--network"], cwd=ROOT,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True,
+    )
+    paths = build.stdout.splitlines()
+    if not paths:
+        raise RunError("network build did not report a kernel Image")
+    kernel = Path(paths[-1]).resolve()
+    if not kernel.is_file():
+        raise RunError(f"network build did not produce {kernel}")
+    return kernel
+
+
+def wait_until_ready(guest, out):
+    serial = out / "serial.log"
+    deadline = time.monotonic() + DRIVER["TIMEOUT"]
+    while time.monotonic() < deadline:
+        if guest.process.poll() is not None:
+            raise RunError(f"QEMU exited before Dropbear was ready ({guest.process.returncode})")
+        DRIVER["discard_archive"](guest.archive, serial)
+        if serial.is_file() and READY in serial.read_bytes():
+            return
+        time.sleep(0.05)
+    raise RunError("timed out waiting for the guest SSH listener")
+
+
+def terminal_session(command, input_fd):
+    previous = termios.tcgetattr(input_fd)
+    env = {**DRIVER["HOST_ENV"], "TERM": os.environ.get("TERM") or "dumb"}
+    try:
+        with subprocess.Popen(command, env=env) as ssh:
+            try:
+                return ssh.wait()
+            finally:
+                if ssh.poll() is None:
+                    ssh.terminate()
+                    try:
+                        ssh.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        ssh.kill()
+                        ssh.wait()
+    finally:
+        termios.tcsetattr(input_fd, termios.TCSANOW, previous)
+
+
+def print_boot_tail(out):
+    serial = out / "serial.log"
+    if serial.is_file():
+        with serial.open("rb") as handle:
+            size = serial.stat().st_size
+            handle.seek(max(0, size - 4096))
+            lines = handle.read().decode("utf-8", errors="replace").splitlines()
+        print("\n".join(lines[-12:]), file=sys.stderr)
+    qemu = out / "qemu-stderr.log"
+    if qemu.is_file() and qemu.stat().st_size:
+        with qemu.open("rb") as handle:
+            handle.seek(max(0, qemu.stat().st_size - 4096))
+            print(handle.read().decode("utf-8", errors="replace").rstrip(), file=sys.stderr)
+
+
+def run(args, input_fd):
+    args.kernel = args.kernel.resolve() if args.kernel else build_kernel()
+    DRIVER["checked_artifacts"](args)
+    args.applets = runpy.run_path(str(ROOT / "scripts/linux_shell.py"))["APPLETS"]
+    results = {}
+    with tempfile.TemporaryDirectory(prefix="keruba-ssh-console-") as scratch:
+        out = Path(scratch)
+        try:
+            with DRIVER["launch_guest"](args, out, results) as guest:
+                wait_until_ready(guest, out)
+                argv = guest.command(SHELL, pty=True)
+                argv[1:1] = ["-e", "none"]
+                status = terminal_session(argv, input_fd)
+                if guest.process.poll() is None and status != 255:
+                    DRIVER["request_poweroff"](guest.command(DRIVER["POWEROFF"]), guest.process, out, results)
+                return status if status >= 0 else 128 - status
+        except (RunError, OSError, subprocess.SubprocessError):
+            print_boot_tail(out)
+            raise
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kernel", type=Path, help="use an existing AArch64 Image instead of building Keruba")
+    DRIVER["add_tool_args"](parser)
+    parser.set_defaults(extended=False, pty=True)
+    args = parser.parse_args(argv)
+    for attribute in ("busybox", "dropbear", "dropbearkey"):
+        setattr(args, attribute, getattr(args, attribute).resolve())
+    input_fd = sys.stdin.fileno()
+    if not os.isatty(input_fd):
+        print("Keruba SSH console requires terminal input.", file=sys.stderr)
+        return 2
+    old_handlers = {
+        number: signal.signal(number, interrupt)
+        for number in (signal.SIGHUP, signal.SIGTERM)
+    }
+    try:
+        return run(args, input_fd)
+    except LauncherSignal as error:
+        return 128 + error.signum
+    except KeyboardInterrupt:
+        return 130
+    except (RunError, OSError, subprocess.SubprocessError) as error:
+        print(f"Keruba SSH console: {error}", file=sys.stderr)
+        return 1
+    finally:
+        for number, previous in old_handlers.items():
+            signal.signal(number, previous)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

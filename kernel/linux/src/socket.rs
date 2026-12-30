@@ -1,0 +1,328 @@
+//! AArch64 Linux socket ABI. Only staged copies cross this boundary. A retry
+//! holds syscall scalars and is resolved against the caller's descriptors.
+
+use crate::{
+    Kernel, RETRY,
+    net::{self, Address},
+};
+use keruba_linux::{
+    fd::{O_CLOEXEC, O_NONBLOCK, Target},
+    signal::SignalInfo,
+    vfs::Result,
+};
+
+const AF_INET: u16 = 2;
+const AGAIN: i32 = 11;
+const INVALID: i32 = 22;
+const NOT_SUPPORTED: i32 = 95;
+const SOCK_FLAGS: u32 = O_NONBLOCK | O_CLOEXEC;
+const DONTWAIT: u32 = 0x40;
+const NOSIGNAL: u32 = 0x4000;
+const PEEK: u32 = 2;
+const MORE: u32 = 0x8000;
+const STAGE: usize = 16384;
+
+fn decode(data: &[u8]) -> Result<Address> {
+    if data.len() < 16 || data[..2] != AF_INET.to_le_bytes() {
+        return Err(97);
+    }
+    Ok(Address {
+        ip: data[4..8].try_into().unwrap(),
+        port: u16::from_be_bytes([data[2], data[3]]),
+    })
+}
+fn encode(addr: Address) -> [u8; 16] {
+    let mut data = [0; 16];
+    data[..2].copy_from_slice(&AF_INET.to_le_bytes());
+    data[2..4].copy_from_slice(&addr.port.to_be_bytes());
+    data[4..8].copy_from_slice(&addr.ip);
+    data
+}
+
+impl Kernel<'_> {
+    fn signed32(&self, ptr: usize) -> Result<i32> {
+        let mut data = [0; 4];
+        self.copyin(ptr, &mut data)?;
+        Ok(i32::from_le_bytes(data))
+    }
+    fn socket_address(&self, ptr: usize, len: usize) -> Result<Address> {
+        if (len as i32) < 16 || len as u32 > 128 {
+            return Err(INVALID);
+        }
+        let mut data = [0; 16];
+        self.copyin(ptr, &mut data)?;
+        decode(&data)
+    }
+    fn output_length(&self, ptr: usize, lenp: usize, max: usize) -> Result<usize> {
+        let n = usize::try_from(self.signed32(lenp)?)
+            .map_err(|_| INVALID)?
+            .min(max);
+        self.check_write(lenp, 4)?;
+        self.check_write(ptr, n)?;
+        Ok(n)
+    }
+    fn output_address(&mut self, ptr: usize, lenp: usize, n: usize, addr: Address) -> Result<()> {
+        self.copyout(ptr, &encode(addr)[..n])?;
+        self.copyout(lenp, &16i32.to_le_bytes())
+    }
+    fn install_socket(&mut self, id: usize, flags: u32) -> Result<usize> {
+        match self.files.install(
+            &mut self.tasks[self.current].fds,
+            Target::Socket(id),
+            2 | (flags & O_NONBLOCK),
+            flags & O_CLOEXEC != 0,
+        ) {
+            Ok(fd) => Ok(fd as usize),
+            Err(e) => {
+                self.net.close(id);
+                Err(e)
+            }
+        }
+    }
+    fn create_socket(&mut self, a: [usize; 6]) -> Result<usize> {
+        if a[0] as i32 != i32::from(AF_INET) {
+            return Err(97);
+        }
+        let flags = a[1] as u32;
+        if flags & !(SOCK_FLAGS | 15) != 0 {
+            return Err(INVALID);
+        }
+        let udp = match (flags & 15, a[2] as i32) {
+            (1, 0 | 6) => false,
+            (2, 0 | 17) => true,
+            (1 | 2, _) => return Err(93),
+            _ => return Err(94),
+        };
+        self.files.check_install(&self.task().fds)?;
+        let id = self.net.open(udp)?;
+        self.install_socket(id, flags)
+    }
+    fn accept_socket(&mut self, id: usize, addr: usize, lenp: usize, flags: u32) -> Result<usize> {
+        if flags & !SOCK_FLAGS != 0 {
+            return Err(INVALID);
+        }
+        self.files.check_install(&self.task().fds)?;
+        let len = if addr != 0 {
+            self.output_length(addr, lenp, 16)?
+        } else {
+            0
+        };
+        let (child, peer) = self.net.accept(id)?;
+        let fd = self.install_socket(child, flags)?;
+        if addr != 0 {
+            self.output_address(addr, lenp, len, peer)?
+        }
+        Ok(fd)
+    }
+    fn receive_from(&mut self, id: usize, a: [usize; 6]) -> Result<usize> {
+        let flags = a[3] as u32;
+        if flags & !(PEEK | DONTWAIT | NOSIGNAL) != 0 {
+            return Err(NOT_SUPPORTED);
+        }
+        let mut bytes = [0u8; STAGE];
+        let len = a[2].min(STAGE);
+        self.check_write(a[1], len)?;
+        let with_peer = a[4] != 0 && self.net.datagram(id);
+        let n = if with_peer {
+            self.output_length(a[4], a[5], 16)?
+        } else {
+            0
+        };
+        let (read, peer) = self.net.receive(id, &mut bytes[..len], flags & PEEK != 0)?;
+        self.copyout(a[1], &bytes[..read])?;
+        if with_peer {
+            self.output_address(a[4], a[5], n, peer)?
+        }
+        Ok(read)
+    }
+    fn send_to(&mut self, id: usize, a: [usize; 6]) -> Result<usize> {
+        let flags = a[3] as u32;
+        if flags & !(DONTWAIT | NOSIGNAL | MORE) != 0 {
+            return Err(NOT_SUPPORTED);
+        }
+        if self.net.datagram(id) && a[2] > 1472 {
+            return Err(90);
+        }
+        let dest = if a[4] == 0 {
+            None
+        } else {
+            Some(self.socket_address(a[4], a[5])?)
+        };
+        let mut bytes = [0u8; STAGE];
+        let data = &mut bytes[..a[2].min(STAGE)];
+        self.copyin(a[1], data)?;
+        let result = self.net.send(id, data, dest);
+        if result == Err(32) && flags & NOSIGNAL == 0 {
+            let _ = self.task_mut().signals.queue(SignalInfo::new(13, 128));
+        }
+        result
+    }
+    fn getrandom(&mut self, a: [usize; 6]) -> Result<usize> {
+        let flags = a[2] as u32;
+        if flags & !7 != 0 || flags & 6 == 6 {
+            return Err(INVALID);
+        }
+        // Linux allows a short result. Bound the time spent in the polling
+        // driver and never expose partially supplied or uninitialized bytes.
+        let mut data = [0u8; 512];
+        let n = a[1].min(data.len());
+        self.check_write(a[0], n)?;
+        self.net.entropy(&mut data[..n])?;
+        self.copyout(a[0], &data[..n])?;
+        Ok(n)
+    }
+    pub(crate) fn socket_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
+        match num {
+            198 => return self.create_socket(a),
+            199 => return Err(97),
+            278 => return self.getrandom(a),
+            _ => {}
+        }
+        let fd = a[0] as i32;
+        let Target::Socket(id) = self.fd_target(fd)? else {
+            return Err(88);
+        };
+        let nonblock = self.files.getfl(&self.task().fds, fd)? & O_NONBLOCK != 0
+            || matches!(num, 206 | 207) && a[3] as u32 & DONTWAIT != 0;
+        let result = match num {
+            200 => {
+                let addr = self.socket_address(a[1], a[2])?;
+                self.net.bind(id, addr).map(|_| 0)
+            }
+            201 => self.net.listen(id).map(|_| 0),
+            202 | 242 => {
+                self.accept_socket(id, a[1], a[2], if num == 242 { a[3] as u32 } else { 0 })
+            }
+            203 => Err(NOT_SUPPORTED), // No outbound connect in the restricted profile.
+            204 | 205 => {
+                let addr = self.net.address(id, num == 205)?;
+                let n = self.output_length(a[1], a[2], 16)?;
+                self.output_address(a[1], a[2], n, addr)?;
+                Ok(0)
+            }
+            206 => self.send_to(id, a),
+            207 => self.receive_from(id, a),
+            208 => {
+                if (a[4] as i32) < 4 {
+                    return Err(INVALID);
+                }
+                let value = self.signed32(a[3])?;
+                self.net
+                    .set_opt(id, a[1] as i32, a[2] as i32, value)
+                    .map(|_| 0)
+            }
+            209 => {
+                let value = self.net.get_opt(id, a[1] as i32, a[2] as i32)?;
+                let n = self.output_length(a[3], a[4], 4)?;
+                self.copyout(a[3], &value.to_le_bytes()[..n])?;
+                self.copyout(a[4], &(n as i32).to_le_bytes())?;
+                Ok(0)
+            }
+            210 => self.net.shutdown(id, a[1] as i32).map(|_| 0),
+            _ => Err(NOT_SUPPORTED),
+        };
+        if result == Err(AGAIN) && !nonblock {
+            Err(RETRY)
+        } else {
+            result
+        }
+    }
+
+    pub(crate) fn socket_ioctl(&mut self, id: usize, req: u32, ptr: usize) -> Result<usize> {
+        if req == 0x541b {
+            let n = self.net.queued(id)? as i32;
+            self.copyout(ptr, &n.to_le_bytes())?;
+            return Ok(0);
+        }
+        if !matches!(
+            req,
+            0x8913..=0x8916 | 0x8919 | 0x891b | 0x891c | 0x8921 | 0x8927 | 0x8933
+        ) {
+            return Err(25);
+        }
+        let mut ifreq = [0; 40];
+        self.copyin(ptr, &mut ifreq)?;
+        if ifreq.split(|b| *b == 0).next() != Some(b"eth0".as_slice()) {
+            return Err(19);
+        }
+        let ip = self.net.ip();
+        let mask = self.net.mask();
+        let up = self.net.up();
+        let data = &mut ifreq[16..];
+        match req {
+            0x8913 => {
+                let flags = 0x1002u16 | if up { 0x41 } else { 0 };
+                data[..2].copy_from_slice(&flags.to_le_bytes())
+            }
+            0x8914 => {
+                let flags = u16::from_le_bytes([data[0], data[1]]);
+                if flags & !(0x1002 | 0x41) != 0 {
+                    return Err(NOT_SUPPORTED);
+                }
+                self.net.configure(ip, mask, flags & 1 != 0)?;
+                return Ok(0);
+            }
+            0x8916 | 0x891c => {
+                let addr = decode(data)?.ip;
+                if req == 0x8916 {
+                    self.net.configure(addr, mask, up)?
+                } else {
+                    self.net.configure(ip, addr, up)?
+                }
+                return Ok(0);
+            }
+            0x8915 | 0x8919 | 0x891b => {
+                if ip == [0; 4] {
+                    return Err(99);
+                }
+                let addr = match req {
+                    0x8915 => ip,
+                    0x891b => mask,
+                    _ => (u32::from_be_bytes(ip) | !u32::from_be_bytes(mask)).to_be_bytes(),
+                };
+                data[..16].copy_from_slice(&encode(Address { ip: addr, port: 0 }));
+            }
+            0x8921 => data[..4].copy_from_slice(&1500i32.to_le_bytes()),
+            0x8927 => {
+                data[..16].fill(0);
+                data[..2].copy_from_slice(&1u16.to_le_bytes());
+                data[2..8].copy_from_slice(&net::MAC)
+            }
+            0x8933 => data[..4].copy_from_slice(&1i32.to_le_bytes()),
+            _ => unreachable!(),
+        }
+        self.copyout(ptr, &ifreq)?;
+        Ok(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_ipv4_sockaddr_preserves_family_byte_order_and_network_fields() {
+        let address = Address {
+            ip: [192, 0, 2, 15],
+            port: 0x1234,
+        };
+        let encoded = [2, 0, 0x12, 0x34, 192, 0, 2, 15, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(encode(address), encoded);
+        assert_eq!(decode(&encoded), Ok(address));
+
+        let mut padded = [0xff; 24];
+        padded[..8].copy_from_slice(&encoded[..8]);
+        assert_eq!(decode(&padded), Ok(address));
+    }
+
+    #[test]
+    fn malformed_sockaddrs_do_not_decode_as_ipv4() {
+        let ipv4 = encode(Address::default());
+        for size in 0..ipv4.len() {
+            assert_eq!(decode(&ipv4[..size]), Err(97));
+        }
+        let mut wrong_family = ipv4;
+        wrong_family[..2].copy_from_slice(&[0, 2]);
+        assert_eq!(decode(&wrong_family), Err(97));
+    }
+}
