@@ -19,7 +19,8 @@ interactive ash login shell on `/dev/ttyAMA0`. On the development Mac, run
 python3 -B scripts/linux_shell.py
 ```
 
-Try `ps`, `tty`, `echo hello >/tmp/message` or `seq 1 50000 | wc -l`. Ctrl-C
+Try `ps`, `tty`, `echo hello >/tmp/message` or `seq 1 50000 | wc -l`.
+`readlink /proc/1/exe` shows `/bin/busybox`. Ctrl-C
 interrupts the foreground command. Type `exit` or Ctrl-D to shut down. Files
 live in guest RAM. The launcher builds the kernel, checks the BusyBox
 digest and passes the archive to QEMU with `-initrd`.
@@ -50,8 +51,9 @@ dropbear
 dropbear
 ```
 
-In the interactive launcher, `exit` closes the shell and requests guest
-poweroff.
+Run `readlink /proc/1/exe` and `readlink /proc/$PPID/exe` to see the
+executable for both processes. Each prints `/sbin/dropbear`. In the
+interactive launcher, `exit` closes the shell and requests guest poweroff.
 
 A new checkout needs Rust 1.100.1, Python 3.10+, QEMU 11.1.4 and the
 [pinned BusyBox artifact](compat/m4/README.md). Packaging alone needs
@@ -89,12 +91,15 @@ executable tests also reopen and execute a deleted binary through
 The [recorded run](compat/results/arm64-2026-12-30.json) passed 29 checks,
 including **20 matching batch cases and an exact interactive transcript**,
 26 guest probes on each build and the SSH comparison. A separate `getcpu`
-probe records Keruba's deliberate `-ENOSYS`. Add `--stress` for 500
-immediate interrupts per kernel and, with networking, 25 consecutive
-logins. Linux has sometimes repeated output in that test and once
-reordered the Ctrl-C echo in the frozen case with its 100 ms pause.
-Both differences fail the comparison. See the [measured scope](docs/linux-compatibility.md)
-and [image contract](docs/linux-initramfs.md).
+probe records Keruba's deliberate `-ENOSYS`.
+
+Add `--stress` for 500 immediate interrupts per kernel and, with networking,
+25 consecutive logins. In a [separate clean checkout](docs/progress.md#integration-evidence),
+Keruba passed all 25 logins and 500 interrupts. Linux returned to the
+prompt without echoing `^C` once, so the combined stress run failed.
+The standard interactive case uses a 100 ms pause. See the
+[measured scope](docs/linux-compatibility.md) and
+[image contract](docs/linux-initramfs.md).
 
 Verus checks the [user-buffer permission loop](verification/space/README.md)
 for every page of a request given a stable view of the mappings. Other

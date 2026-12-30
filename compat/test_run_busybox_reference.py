@@ -85,6 +85,15 @@ class MetadataTests(unittest.TestCase):
         for marker in (b"META_BEGIN", b"META_END", b"META_EXIT="):
             self.assertNotIn(marker, METADATA["COMMANDS"])
 
+    def test_busybox_init_reports_the_resolved_executable(self):
+        shown = b"keruba$ " + CPIO["INIT_COMMAND"][:-1] + CPIO["INIT_EXPECTED"]
+        raw = shown + b"Keruba power down\n"
+        self.assertIn(b"\r\n/bin/busybox\r\n", raw)
+        CPIO["check_init"]("keruba", raw)
+        for wrong in (b"/init", b"/bin/sh", b""):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                CPIO["check_init"]("keruba", raw.replace(b"/bin/busybox", wrong))
+
     def test_metadata_still_requires_unique_markers_and_final_status(self):
         transcript = METADATA["EXPECTED"]
         status = METADATA["FINISH"]
@@ -94,6 +103,7 @@ class MetadataTests(unittest.TestCase):
         # check-20261230-09 echoed a suffix beginning exactly at META_END.
         for invalid in (transcript.replace(b" (deleted)", b"") + status,
                         transcript.replace(b"old-dir/readlink", b"/bin/busybox") + status,
+                        transcript.replace(b"moved-sh (deleted)", b"moved-sh") + status,
                         b"META_END\r\n" + transcript + status, status + transcript,
                         transcript + b"keruba$ META_EXIT=1\r\n" + status, transcript + status + status,
                         transcript + b"unexpected\r\n" + status, transcript + status + b"unexpected\r\n",

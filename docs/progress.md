@@ -47,6 +47,13 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   50 obligations and rejected six changes. Host tests enumerated all
   65,536 encodings. The 102 host tests, all 26 serial guest probes and
   the four-boot executable comparison passed on this change.
+- `check-clean-e99a912` passed 29 checks. All seven linked Verus suites
+  passed in that clean checkout. A manual shell check then found that
+  numbered executable links failed while `/proc/self/exe` worked.
+  `numeric-exe-20261230-01` recorded the difference. The fix uses the
+  live process directory and its retained executable. The PID 1, renamed
+  shell and SSH comparisons each passed four boots. The host tests now
+  cover stale process directories after task slot reuse.
 
 ## Integration evidence
 
@@ -58,14 +65,21 @@ accepted `getcpu`. Keruba preserved the sentinel and returned ENOSYS, so
 the probe exited 77. Direct login `4b1ece747ec36631…`, system cpio and the
 task probes each passed four boots. Four more boots of the direct login
 archive agreed on the RAM metadata and proc transcript. Both profiles
-passed 26 guest probes.
+passed 26 guest probes. All 12 earlier checks passed including Verus,
+25 direct-parent tests, 37 legacy reference tests and x86-64 boot.
+
 SSH passed four boots with key rejection, status 37, a 139,264-byte echo,
 `/dev/pts/0`, both Dropbear names, status 23 and poweroff. Overlapping
-logins passed on both kernels. The reviewer rejected 15 altered observations
-including the same wrong SSH terminal path on all four boots. Both images
-and the serial CPIO reproduced with a different checkout and Cargo cache.
-All 12 earlier checks passed including
-Verus, 25 direct-parent tests, 37 legacy reference tests and x86-64 boot.
+logins passed on both kernels. The reviewer in `e99a912` rejected 15
+altered observations including the same wrong SSH terminal path on all
+four boots. Both images and the serial CPIO reproduced with a different
+checkout and Cargo cache.
+
+`check-clean-1e978bf` passed 31 of 32 checks with `--network --stress`.
+The 25 SSH sessions passed on one Keruba boot. Keruba matched all 500
+immediate interrupts. Linux matched 499. On trial 440 (index 439) it
+returned `\r\nkeruba$ ` with no `^C`. The reviewer declined the combined
+run. Its raw corpus and SSH streams match the standard observations.
 
 Failed runs remain on disk. In `-08` Linux reordered the Ctrl-C echo after
 the standard 100 ms pause. In `-09` pasted input echoed a metadata marker.

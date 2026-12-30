@@ -73,8 +73,8 @@ def check_names(guest, raw):
     check(guest, raw, NAME_EXPECTED)
 
 
-INIT_COMMAND = b"cat /proc/1/comm;cat /proc/1/cmdline;echo;tty;echo $0;exit\n"
-INIT_EXPECTED = b"\r\ninit\r\ninit\x00\x00\r\n/dev/ttyAMA0\r\n-/bin/sh\r\n"
+INIT_COMMAND = b"cd /proc/1;cat comm cmdline;echo;readlink exe;tty;echo $0;exit\n"
+INIT_EXPECTED = b"\r\ninit\r\ninit\x00\x00\r\n/bin/busybox\r\n/dev/ttyAMA0\r\n-/bin/sh\r\n"
 
 
 def check_init(guest, raw):

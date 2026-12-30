@@ -68,6 +68,20 @@ ln /bin/busybox old-dir/readlink
 old-dir/readlink /proc/self/exe
 ln -s old-dir/readlink readlink
 ./readlink /proc/self/exe
+./readlink /proc/1/exe
+cmp /proc/1/exe /bin/busybox
+./readlink /proc/$$/exe
+ln /bin/busybox old-dir/sh
+old-dir/sh -ec '
+  readlink /proc/$$/exe
+  mv old-dir/sh old-dir/moved-sh
+  readlink /proc/$$/exe
+  rm old-dir/moved-sh
+  echo replacement > old-dir/moved-sh
+  readlink /proc/$$/exe
+  cmp /proc/$$/exe /bin/busybox
+  cat old-dir/moved-sh
+'
 printf 'META_%s\\n' END
 )
 printf 'META_%s=%s\\n' EXIT "$?"
@@ -106,6 +120,12 @@ x
 new
 /tmp/work/old-dir/readlink
 /tmp/work/old-dir/readlink
+/bin/busybox
+/bin/busybox
+/tmp/work/old-dir/sh
+/tmp/work/old-dir/moved-sh
+/tmp/work/old-dir/moved-sh (deleted)
+replacement
 META_END
 """.replace(b"\n", b"\r\n")
 FINISH = (b"keruba$ printf 'META_%s=%s\\n' EXIT \"$?\"\r\n"

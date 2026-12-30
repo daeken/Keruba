@@ -1,6 +1,5 @@
-//! Narrow, RAM-backed pseudo-filesystem mounts. Resolve live self links from
-//! the calling task's retained VFS nodes. An integer descriptor in a pathname
-//! never designates another task's open file table.
+//! Narrow, RAM-backed pseudo-filesystem mounts. Each task retains its own
+//! executable. Descriptor links always use the calling task's open file table.
 use crate::{Kernel, State};
 use keruba_linux::{
     fd::Target,
@@ -109,14 +108,17 @@ impl Kernel<'_> {
             None => (base, path),
         };
         let info = self.fs.info(parent)?;
-        if info == Some(Info::Process(self.current)) {
+        if let Some(Info::Process(slot)) = info {
             let (node, entry) = match name {
                 b"exe" => {
-                    let entry = self.task().exe.ok_or(2)?;
+                    // info() checked the directory's generation. All tasks in
+                    // this profile share the trusted root identity. Exit drops
+                    // the entry even while the zombie still has a directory.
+                    let entry = self.tasks[slot].exe.ok_or(2)?;
                     (entry.node(), Some(entry))
                 }
-                b"cwd" => (self.task().cwd, None),
-                b"root" => (ROOT, None),
+                b"cwd" if slot == self.current => (self.task().cwd, None),
+                b"root" if slot == self.current => (ROOT, None),
                 _ => return Ok(None),
             };
             return Ok(Some(ProcLink {

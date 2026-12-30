@@ -202,6 +202,27 @@ mod tests {
     }
 
     #[test]
+    fn a_numbered_process_directory_stays_gone_after_task_slot_reuse() {
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+        fs.mount_proc(root).unwrap();
+        fs.publish_task(0, 1);
+        fs.publish_task(1, 42);
+        fs.set_caller(0);
+        let parent = fs.open(root, b"42", OpenOptions::default()).unwrap();
+        assert_eq!(fs.info(parent), Ok(Some(Info::Process(1))));
+        fs.unpublish_task(1);
+        assert_eq!(fs.info(parent), Err(ENOENT));
+        fs.publish_task(1, 43);
+        let next = fs.lookup(root, b"43", true).unwrap();
+        assert_ne!(parent, next);
+        assert_eq!(fs.info(next), Ok(Some(Info::Process(1))));
+        assert_eq!(fs.info(parent), Err(ENOENT));
+        assert_eq!(fs.lookup(root, b"42", true), Err(ENOENT));
+        fs.release(parent).unwrap();
+    }
+
+    #[test]
     fn proc_nodes_and_parents_are_read_only_and_do_not_consume_ram_slots() {
         let mut fs = Vfs::new(&mut []);
         let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();

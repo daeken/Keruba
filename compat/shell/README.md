@@ -53,8 +53,9 @@ python3 -B compat/shell/test_cpio.py --task-probes /tmp/keruba-probes \
 ```
 
 The first uses the direct login archive. It checks the exact prompt, echoed
-input, PID 1 name and rewritten command line including both NULs, terminal
-name, login shell identity and shutdown. The second uses the host's
+input, PID 1 name and rewritten command line including both NULs, the
+resolved executable link in `/proc/1`, terminal name, login shell identity
+and shutdown. The second uses the host's
 `cpio -o -H newc` and [a shebang script](simple-init.sh) as PID 1. It
 checks the redirected count from `seq 1 10000 | wc -l`, file readback and
 poweroff. Host inode and timestamp metadata may change the system archive
@@ -101,6 +102,11 @@ The comparison checks independent offsets and the full ` (deleted)`
 paths after renaming, deleting and recreating the parent directory.
 It also starts the BusyBox `readlink` applet through a hard link and
 through a symlink to it. Both must report the selected executable path.
+From that alias, reading the executable of PID 1 or the login shell
+must return `/bin/busybox`. A second shell runs through a new hard link,
+renames and removes it and then creates a replacement. The `readlink`
+and `cmp` children must still see the running shell's original binary at
+`/proc/$$/exe` after expansion of the shell PID.
 
 During a paste the terminal can echo a suffix of the input while ash
 changes modes. In

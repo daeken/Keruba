@@ -202,6 +202,16 @@ changes the path reported by `/proc/self/exe` and leaves the task name
 alone. A running binary can be reopened and executed again through that
 link after all its names disappear.
 
+All processes in this profile share a single trusted root identity.
+The [proc resolver](../kernel/linux/src/mount.rs) also accepts a live
+process's numbered `/proc/PID/exe` as a final component for readlink,
+stat, open and exec. The process directory's generation must still
+match its published task. Exit releases the executable entry before
+the parent reaps the zombie. Reusing that slot leaves old directories
+invalid. Descriptor, working-directory and root links remain restricted
+to the caller. The profile has no general Linux credential or ptrace
+access policy.
+
 The initial 16-byte-aligned stack has argc, argv, environment, auxiliary
 vector and the executable name. Argument and environment storage together
 fit in 32 KiB and 256 strings. The 512 KiB RW/NX stack ends at

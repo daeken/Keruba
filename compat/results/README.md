@@ -27,9 +27,9 @@ the separate paired task-name archive from the retained executables.
 For both the PID 1 and filesystem transcripts it checks the saved input
 script and expected bytes, each of the four QEMU commands, raw serial
 output, exit status and poweroff. For SSH it checks the pinned binaries
-and reconstructs the QEMU and client commands for each boot. A different host, system
-cpio metadata, ephemeral credentials and
-fresh run paths can change digests between experiments. Use one archive
+and reconstructs the QEMU and client commands for each boot. A different
+host, system cpio metadata, ephemeral credentials and fresh run paths can
+change digests between experiments. Use one archive
 within each comparison. Keep the original run directory outside Git.
 
 The last command checks the original run before and after trying fifteen
