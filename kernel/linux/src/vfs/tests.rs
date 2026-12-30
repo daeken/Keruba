@@ -418,6 +418,83 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
 }
 
 #[test]
+fn arena_truncate_releases_a_nonempty_files_tail() {
+    let mut ram = [0xff; 12];
+    let mut fs = Vfs::new(&mut ram);
+    let file = create(&mut fs, ROOT, b"file", 0o644);
+    let right = create(&mut fs, ROOT, b"right", 0o644);
+    let reuse = create(&mut fs, ROOT, b"reuse", 0o644);
+    assert_eq!(fs.write(file, 0, b"abcdefgh", false), Ok((8, 8)));
+    assert_eq!(fs.write(right, 0, b"ijkl", false), Ok((4, 4)));
+    fs.truncate(file, 3).unwrap();
+
+    assert_eq!(fs.write(reuse, 0, b"mnopq", false), Ok((5, 5)));
+    assert_eq!(fs.regular(file).unwrap(), b"abc");
+    assert_eq!(fs.regular(right).unwrap(), b"ijkl");
+    assert_eq!(fs.regular(reuse).unwrap(), b"mnopq");
+    assert_eq!(fs.truncate(file, 4), Err(ENOSPC));
+    assert_eq!(fs.regular(file).unwrap(), b"abc");
+
+    fs.truncate(reuse, 0).unwrap();
+    fs.truncate(file, 8).unwrap();
+    assert_eq!(fs.regular(file).unwrap(), b"abc\0\0\0\0\0");
+}
+
+#[test]
+fn arena_oversized_write_moves_to_the_largest_gap_and_zeroes_the_hole() {
+    let mut ram = [0xff; 38];
+    let mut fs = Vfs::new(&mut ram);
+    for (name, data) in [
+        (&b"file"[..], &b"abcd"[..]),
+        (b"first", b"efgh"),
+        (b"smaller", b"ijklmn"),
+        (b"second", b"opqr"),
+        (b"larger", b"stuvwxyz"),
+        (b"last", b"unchanged!!!"),
+    ] {
+        insert(&mut fs, name, S_IFREG | 0o644, data).unwrap();
+    }
+    let file = fs.lookup(ROOT, b"file", true).unwrap();
+    for name in [b"smaller".as_slice(), b"larger"] {
+        fs.truncate(fs.lookup(ROOT, name, true).unwrap(), 0)
+            .unwrap();
+    }
+    assert_eq!(fs.write(file, 5, b"ABCDEFGH", false), Ok((3, 8)));
+    assert_eq!(fs.regular(file).unwrap(), b"abcd\0ABC");
+    let replacement = create(&mut fs, ROOT, b"replacement", 0o644);
+    assert_eq!(fs.write(replacement, 0, b"1234", false), Ok((4, 4)));
+    let last = fs.lookup(ROOT, b"last", true).unwrap();
+    assert_eq!(fs.regular(last).unwrap(), b"unchanged!!!");
+}
+
+#[test]
+fn arena_failed_growth_does_not_move_or_change_the_file() {
+    let mut ram = [0xff; 16];
+    let mut fs = Vfs::new(&mut ram);
+    let file = create(&mut fs, ROOT, b"file", 0o644);
+    let blocker = create(&mut fs, ROOT, b"blocker", 0o644);
+    fs.write(file, 0, b"old!", false).unwrap();
+    fs.write(blocker, 0, b"data", false).unwrap();
+    let index = fs.inode_index(file).unwrap();
+    let original = fs.inodes[index].data;
+    let stat = fs.stat(file).unwrap();
+    fs.set_now(Timespec { sec: 5, nsec: 0 });
+
+    // There is an eight-byte gap, but no space for a byte at offset eight.
+    assert_eq!(fs.write(file, 8, b"x", false), Err(ENOSPC));
+    assert_eq!(fs.truncate(file, 9), Err(ENOSPC));
+    assert_eq!(fs.stat(file).unwrap(), stat);
+    assert_eq!(fs.regular(file).unwrap(), b"old!");
+    assert_eq!(fs.inodes[index].data.start, original.start);
+    assert_eq!(fs.inodes[index].data.capacity, original.capacity);
+
+    assert_eq!(fs.write(file, 0, b"12345678", true), Ok((4, 8)));
+    assert_eq!(fs.regular(file).unwrap(), b"old!1234");
+    assert_eq!(fs.write(file, 7, b"XY", false), Ok((1, 8)));
+    assert_eq!(fs.regular(file).unwrap(), b"old!123X");
+}
+
+#[test]
 fn sparse_pages_are_counted_across_truncate_seek_and_reclaim() {
     let mut ram = [0xff; 5 * 4096];
     let mut fs = Vfs::new(&mut ram);

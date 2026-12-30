@@ -1255,11 +1255,8 @@ impl<'a> Vfs<'a> {
         #[cfg(feature = "disk")]
         let end = self.disk_write_limit(index, offset, end)?;
         let requested = inode.data.len.max(end);
-        let max_len = self.resize_for_write(index, requested)?;
+        let max_len = self.grow_extent(index, requested, offset + 1)?;
         let end = end.min(max_len);
-        if offset >= end {
-            return Err(ENOSPC);
-        }
         let count = end - offset;
         let start = self.inodes[index].data.start;
         let old_len = self.inodes[index].data.len;
@@ -1276,15 +1273,16 @@ impl<'a> Vfs<'a> {
         check_regular(&self.inodes[index])?;
         let len = usize::try_from(len).map_err(|_| ENOSPC)?;
         let old_len = self.inodes[index].data.len;
-        self.ensure_capacity(index, len)?;
         if len > old_len {
+            self.grow_extent(index, len, len)?;
             let start = self.inodes[index].data.start;
             self.ram[start + old_len..start + len].fill(0);
+        } else if len == 0 {
+            self.inodes[index].data = Extent::EMPTY;
+        } else if len < old_len {
+            self.inodes[index].data.capacity = len;
         }
         self.set_len(index, len);
-        if len == 0 {
-            self.inodes[index].data = Extent::EMPTY;
-        }
         Ok(())
     }
 
@@ -1298,46 +1296,36 @@ impl<'a> Vfs<'a> {
         inode.metadata.ctime = self.now;
     }
 
-    fn resize_for_write(&mut self, index: usize, requested: usize) -> Result<usize> {
-        match self.ensure_capacity(index, requested) {
-            Ok(()) => Ok(requested),
-            Err(ENOSPC) => Ok(self.inodes[index].data.capacity),
-            Err(err) => Err(err),
-        }
-    }
-
-    fn ensure_capacity(&mut self, index: usize, needed: usize) -> Result<()> {
+    // Truncate requires the requested length. A write can use a shorter gap
+    // if it still reaches the first byte being written.
+    fn grow_extent(&mut self, index: usize, requested: usize, minimum: usize) -> Result<usize> {
         let old = self.inodes[index].data;
-        if old.capacity >= needed {
-            return Ok(());
+        if old.capacity >= requested {
+            return Ok(requested);
         }
-        if needed > self.ram.len() {
+        let (start, capacity) = if self.extent_fits(old.start, requested, Some(index)) {
+            (old.start, requested)
+        } else if let Ok(start) = self.find_gap(requested, Some(index)) {
+            (start, requested)
+        } else if minimum < requested {
+            self.largest_gap(index)
+        } else {
+            return Err(ENOSPC);
+        };
+        if capacity < minimum {
             return Err(ENOSPC);
         }
-        let preferred = old
-            .capacity
-            .saturating_mul(2)
-            .max(128)
-            .max(needed)
-            .min(self.ram.len());
-        let (start, capacity) = if self.extent_fits(old.start, preferred, Some(index)) {
-            (old.start, preferred)
-        } else if self.extent_fits(old.start, needed, Some(index)) {
-            (old.start, needed)
-        } else if let Ok(start) = self.find_gap(preferred, Some(index)) {
-            (start, preferred)
-        } else {
-            (self.find_gap(needed, Some(index))?, needed)
-        };
-        if start != old.start {
-            self.ram.copy_within(old.start..old.start + old.len, start);
+        if capacity > old.capacity {
+            if start != old.start {
+                self.ram.copy_within(old.start..old.start + old.len, start);
+            }
+            self.inodes[index].data = Extent {
+                start,
+                len: old.len,
+                capacity,
+            };
         }
-        self.inodes[index].data = Extent {
-            start,
-            len: old.len,
-            capacity,
-        };
-        Ok(())
+        Ok(capacity)
     }
 
     fn extent_fits(&self, start: usize, len: usize, ignore: Option<usize>) -> bool {
@@ -1361,6 +1349,31 @@ impl<'a> Vfs<'a> {
                 return Ok(start);
             };
             start = after;
+        }
+    }
+
+    fn largest_gap(&self, ignore: usize) -> (usize, usize) {
+        let mut start = 0;
+        let mut largest = (0, 0);
+        loop {
+            let next = self
+                .inodes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, inode)| {
+                    let extent = inode.data;
+                    (index != ignore && extent.capacity != 0 && extent.start >= start)
+                        .then_some(extent)
+                })
+                .min_by_key(|extent| extent.start);
+            let end = next.map_or(self.ram.len(), |extent| extent.start);
+            if end - start > largest.1 {
+                largest = (start, end - start);
+            }
+            let Some(extent) = next else {
+                return largest;
+            };
+            start = extent.start + extent.capacity;
         }
     }
 
