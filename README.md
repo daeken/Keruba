@@ -69,7 +69,7 @@ shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
 packed by system `cpio` and process names across fork and descriptor-based
 exec. The third includes both sets and a four-boot SSH comparison.
 
-The [filesystem checks](compat/shell/README.md) also exercise a BusyBox
+Four more boots run the [filesystem checks](compat/shell/README.md) in a BusyBox
 shell that opens a hard link, moves it between directories and deletes
 it. `readlink /proc/self/fd/3` follows that alias. Reopening the descriptor
 still reads the original file after a replacement takes its name. The

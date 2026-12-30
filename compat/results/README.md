@@ -20,8 +20,10 @@ The reviewer requires a successful complete run and the original sources,
 tools and raw files in place. It rechecks the Linux and Keruba transcripts,
 the command lines and hashes, and the independent SSH, login and probe
 checks. It rebuilds the expected serial initrd, each probe archive and
-the separate paired task-name archive from the retained executables,
-then checks the raw bytes and exit results. A different host, system
+the separate paired task-name archive from the retained executables.
+For both the PID 1 and filesystem transcripts it checks the saved input
+script and expected bytes, each of the four QEMU commands, raw serial
+output, exit status and poweroff. A different host, system
 cpio metadata, ephemeral credentials and
 fresh run paths can change digests between experiments. Use one archive
 within each comparison. Keep the original run directory outside Git.

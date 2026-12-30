@@ -163,18 +163,27 @@ def shell_boots(out, corpus, kind):
             and record["busybox_sha256"] == M4["BUSYBOX_SHA"]
             and record["qemu"]["sha256"] == corpus["qemu"]["sha256"], "shell boot inputs")
     summary = {"boots_per_kernel": 2, "archive_sha256": record["archive_sha256"]}
-    if kind == "busybox-init":
-        require(record["schema"] == "keruba-busybox-init/1"
+    if kind in ("busybox-init", "shell-metadata"):
+        if kind == "busybox-init":
+            schema = "keruba-busybox-init/1"
+            commands, expected, validate = CPIO["INIT_COMMAND"], CPIO["INIT_EXPECTED"], CPIO["check_init"]
+        else:
+            schema = "keruba-shell-metadata/2"
+            commands, expected, validate = META["COMMANDS"], META["EXPECTED"], META["check"]
+        require(record["schema"] == schema
                 and record["launcher_sha256"] == SHA(HERE.parent / "scripts/linux_shell.py")
-                and record["command_hex"] == CPIO["INIT_COMMAND"].hex()
-                and record["expected_hex"] == CPIO["INIT_EXPECTED"].hex()
+                and record["command_hex"] == commands.hex() and (folder / "commands.ash").read_bytes() == commands
+                and record["expected_hex"] == expected.hex() and (folder / "expected.bin").read_bytes() == expected
                 and record["profile_sha256"] == SHA(HERE / "shell/profile")
                 and record["inittab_sha256"] == SHA(HERE / "shell/inittab")
                 and archive.read_bytes() == SHELL["archive"](SHELL["DEFAULT_BUSYBOX"].read_bytes()),
                 "BusyBox PID 1 inputs")
         summary.update(inittab_sha256=record["inittab_sha256"], profile_sha256=record["profile_sha256"],
-                       command_hex=record["command_hex"], output_hex=record["expected_hex"])
-        validate = CPIO["check_init"]
+                       output_hex=record["expected_hex"])
+        if kind == "busybox-init":
+            summary["command_hex"] = record["command_hex"]
+        else:
+            summary.update(commands_sha256=SHA(folder / "commands.ash"), exit_status=0)
     elif kind == "task-names":
         probes = out / "guest"
         require(record["schema"] == "keruba-task-names/1"
@@ -194,6 +203,7 @@ def shell_boots(out, corpus, kind):
                        script_output_hex=CPIO["EXPECTED"].hex())
         validate = CPIO["check"]
     reference = read(out / "linux/manifest.json")
+    require(len(record["boots"]) == 4, f"incomplete {kind} boots")
     for boot, name in zip(record["boots"], ("linux-1", "linux-2", "keruba-1", "keruba-2"), strict=True):
         guest = name.split("-")[0]
         raw = folder / name / "serial.bin"
@@ -249,24 +259,13 @@ def extra(out, root, corpus):
         if not network:
             cases = checked
         require(cases == checked, "different device profile probes")
-    folder = out / "shell-metadata"
-    meta = read(folder / "manifest.json")
-    require(meta["result"] == "pass" and (folder / "commands.ash").read_bytes() == META["COMMANDS"],
-            "metadata test")
-    for boot, (name, kernel) in zip(meta["boots"], (("linux", corpus["linux"]["image_sha256"]),
-                                                 ("keruba", root["kernels"]["image.Image"])), strict=True):
-        raw = folder / f"{name}.bin"
-        require(boot["guest"] == name and boot["kernel_sha256"] == kernel and boot["launcher_status"] == 0
-                and SHA(raw) == boot["serial_sha256"], "metadata guest")
-        META["check"](raw.read_bytes(), name)
-        require(SHA(folder / f"{name}.cpio") == boot["archive_sha256"] == meta["boots"][0]["archive_sha256"]
-                == SHA(out / "busybox-init/initramfs.cpio"),
-                "direct shell archives")
+    archive = SHA(out / "busybox-init/initramfs.cpio")
+    for name, kernel in (("linux", corpus["linux"]["image_sha256"]), ("keruba", root["kernels"]["image.Image"])):
         if not root["stress"]:
             continue
         direct = out / f"immediate-{name}"
         event = read(direct / "events.json")
-        require(boot["archive_sha256"] == SHA(direct / "initramfs.cpio") == event["archive_sha256"],
+        require(archive == SHA(direct / "initramfs.cpio") == event["archive_sha256"],
                 "immediate shell archive")
         require(event["kernel_sha256"] == kernel == SHA(direct / "kernel.Image") and event["launcher_status"] == 0
                 and event["requested_iterations"] == len(event["iterations"]) == 500 and event["pause_ms"] == 0
@@ -277,7 +276,7 @@ def extra(out, root, corpus):
         session = (direct / "serial.bin").read_bytes().partition(b"keruba$ ")[2]
         cycle = command[:-1] + IMMEDIATE["MARKER"] + IMMEDIATE["EXPECTED_TAIL"]
         require(session.startswith(cycle * 500 + b"exit\r\n"), "unexpected immediate interrupt stream")
-    return {"guest_probes_on_both_profiles": cases, "shell_archive_sha256": boot["archive_sha256"],
+    return {"guest_probes_on_both_profiles": cases, "shell_archive_sha256": archive,
             "metadata_transcript_sha256": observed(META["EXPECTED"])["sha256"],
             "immediate_interrupts_per_kernel": 500 if root["stress"] else None}
 
@@ -312,6 +311,7 @@ def review(out):
             "system_cpio": shell_boots(out, corpus, "system-cpio"),
             "busybox_init": shell_boots(out, corpus, "busybox-init"),
             "task_names": shell_boots(out, corpus, "task-names"),
+            "shell_metadata": shell_boots(out, corpus, "shell-metadata"),
             "ssh": dropbear(out, root, corpus),
             "additional_checks": extra(out, root, corpus)}
 

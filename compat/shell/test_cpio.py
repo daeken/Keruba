@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Compare system cpio, direct BusyBox init or task-name probes on four fresh boots."""
+"""Compare a single initramfs on two Linux boots and two Keruba boots."""
 import argparse
 import json
 from pathlib import Path
@@ -85,16 +85,20 @@ def check_init(guest, raw):
     check_poweroff(guest, raw, raw.split(observed, 1)[1])
 
 
-def compare(args, out, record):
+def compare(args, out, record, login):
     linux = args.linux_image.resolve()
     busybox = args.busybox.resolve()
     M4.require_digest(linux, M4.LINUX_IMAGE_SHA)
     record["busybox_sha256"] = M4.require_digest(busybox, M4.BUSYBOX_SHA)
-    if args.busybox_init:
+    drive = ()
+    if login is not None:
+        command, expected, validate = login
+        drive = ((b"keruba$ ", command),)
+        (out / "commands.ash").write_bytes(command)
+        (out / "expected.bin").write_bytes(expected)
         record.update(inittab_sha256=M4.digest(HERE / "inittab"),
                       profile_sha256=M4.digest(HERE / "profile"),
-                      command_hex=INIT_COMMAND.hex(), expected_hex=INIT_EXPECTED.hex())
-        validate = check_init
+                      command_hex=command.hex(), expected_hex=expected.hex())
     elif args.task_probes:
         record.update(init_sha256=M4.digest(NAME_SCRIPT), expected_hex=NAME_EXPECTED.hex(),
                       programs={name: M4.digest(args.task_probes / (name + ".elf"))
@@ -108,7 +112,7 @@ def compare(args, out, record):
         raise ValueError("unexpected QEMU")
     record["qemu"] = qemu
     archive = out / "initramfs.cpio"
-    if args.busybox_init:
+    if login is not None:
         launcher = ROOT / "scripts/linux_shell.py"
         record["launcher_sha256"] = M4.digest(launcher)
         subprocess.run([sys.executable, "-B", str(launcher), "--busybox", str(busybox),
@@ -133,7 +137,6 @@ def compare(args, out, record):
             command = M4.qemu_command(qemu["path"], image, archive)
             entry = {"name": folder.name, "kernel_sha256": hashes[guest], "qemu_argv": command}
             record["boots"].append(entry)
-            drive = ((b"keruba$ ", INIT_COMMAND),) if args.busybox_init else ()
             M4.require_digest(image, hashes[guest])
             raw, err, status = SMOKE["boot"](command, 25, folder, drive=drive)
             entry.update(qemu_status=status, serial_sha256=M4.digest(folder / "serial.bin"))
@@ -145,25 +148,31 @@ def compare(args, out, record):
             entry["result"] = "pass"
 
 
-def main():
+def main(*, metadata=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("--linux-image", "--kernel", "--out"):
         parser.add_argument(name, type=Path, required=True)
     parser.add_argument("--busybox", type=Path, default=Path.home() / "keruba-oracle/m4-busybox/build/busybox")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--busybox-init", action="store_true")
-    mode.add_argument("--task-probes", type=Path, help="reuse the ELF files from linux_smoke.py --pty-exec")
+    if metadata is None:
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--busybox-init", action="store_true")
+        mode.add_argument("--task-probes", type=Path, help="reuse the ELF files from linux_smoke.py --pty-exec")
     args = parser.parse_args()
     out = args.out.resolve()
     if out.is_relative_to(ROOT):
         parser.error("choose a fresh directory outside the checkout")
     out.mkdir(mode=0o700)
-    kind = "busybox-init" if args.busybox_init else "task-names" if args.task_probes else "system-cpio"
-    record = {"schema": f"keruba-{kind}/1", "boots": [], "result": "incomplete"}
+    if metadata is not None:
+        schema, login = "shell-metadata/2", metadata
+    elif args.busybox_init:
+        schema, login = "busybox-init/1", (INIT_COMMAND, INIT_EXPECTED, check_init)
+    else:
+        schema, login = ("task-names/1" if args.task_probes else "system-cpio/1"), None
+    record = {"schema": "keruba-" + schema, "boots": [], "result": "incomplete"}
     try:
-        compare(args, out, record)
+        compare(args, out, record, login)
         record["result"] = "pass"
-        print(f"{kind} matched on two Linux and two Keruba boots.")
+        print(schema.split("/")[0], "matched on two Linux and two Keruba boots.")
         return 0
     except (OSError, ValueError, RuntimeError, M4.RunError, SMOKE["SmokeError"], subprocess.SubprocessError) as error:
         record.update(result="failure", detail=str(error))

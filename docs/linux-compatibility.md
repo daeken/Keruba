@@ -24,6 +24,10 @@ name buffer, fork, group state, close-on-exec and the distinct sources
 of the process name, argv[0] and `AT_EXECFN` after rename and unlink.
 The helper also reads and re-executes its deleted binary through proc.
 These archives have independent hashes and do not change the frozen corpus.
+Another four boots use the direct login archive to compare the filesystem
+transcript. The comparison checks file and directory metadata, hard-link
+identity, two independent open descriptions, removal and replacement of
+the file and its parent, and the path reported by the `readlink` applet.
 
 The [SSH comparison](../compat/dropbear/README.md) has a separate device
 profile with a restricted loopback forward. All four boots shared one

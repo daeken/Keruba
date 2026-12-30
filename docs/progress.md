@@ -39,18 +39,20 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   Linux through alias replacement and parent removal. The host suite passed
   100 tests including final-close reclamation and reopen flags.
 - `6ece546` retains the selected hard link on open. Executables now keep
-  the same identity across fork and exec. `task-name-pair-05` passed four
+  the same identity across fork and exec in `73da8d1`. `task-name-pair-05` passed four
   boots including proc reads and re-exec of an unlinked program.
 
 ## Integration evidence
 
-`~/keruba-oracle/check-20261230-13` passed the 29 checks in `--network`.
+`~/keruba-oracle/check-20261230-15` passed the 29 checks in `--network`.
 The [observations](../compat/results/arm64-2026-12-30.json) identify the
 inputs, kernels, tools and manifests. Corpus `bf9c49191d2fae52…` ran twice
 per kernel. Twenty batch results and the raw serial session matched. Linux
 accepted `getcpu`. Keruba preserved the sentinel and returned ENOSYS, so
 the probe exited 77. Direct login `4b1ece747ec36631…`, system cpio and the
-task probes each passed four boots. Both profiles passed 26 guest probes.
+task probes each passed four boots. Four more boots of the direct login
+archive agreed on the RAM metadata and proc transcript. Both profiles
+passed 26 guest probes.
 SSH passed four boots with key rejection, status 37, a 139,264-byte echo,
 `/dev/pts/0`, both Dropbear names, status 23 and poweroff. Overlapping
 logins passed on both kernels. All 12 earlier checks passed including

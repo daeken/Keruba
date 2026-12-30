@@ -67,14 +67,16 @@ class MetadataTests(unittest.TestCase):
         status = METADATA["FINISH"]
         poweroff = b"Keruba power down\n"
         check = METADATA["check"]
-        check(b"\r\n" + transcript + status + poweroff, "keruba")
+        check("keruba", b"\r\n" + transcript + status + poweroff)
         # check-20261230-09 echoed a suffix beginning exactly at META_END.
-        for invalid in (b"META_END\r\n" + transcript + status, status + transcript,
+        for invalid in (transcript.replace(b" (deleted)", b"") + status,
+                        transcript.replace(b"old-dir/readlink", b"/bin/busybox") + status,
+                        b"META_END\r\n" + transcript + status, status + transcript,
                         transcript + b"keruba$ META_EXIT=1\r\n" + status, transcript + status + status,
                         transcript + b"unexpected\r\n" + status, transcript + status + b"unexpected\r\n",
                         transcript + status.replace(b"META_EXIT=0", b"META_EXIT=1")):
             with self.assertRaises(ValueError):
-                check(b"\r\n" + invalid + poweroff, "keruba")
+                check("keruba", b"\r\n" + invalid + poweroff)
 
 
 class ObservationTests(unittest.TestCase):

@@ -84,7 +84,10 @@ the stop byte must precede that marker and the start byte must follow it.
 Both bytes must be absent below the threshold and with `IXOFF` disabled.
 The test compares the entire response, including the count and next prompt.
 
-The metadata comparison records exact directory sizes, links, holes,
+The metadata comparison packs the login archive once and uses the
+same four-boot driver as the PID 1 comparison. It retains `commands.ash`,
+`expected.bin`, the archive and the raw streams for each boot. It
+records exact directory sizes, links, holes,
 truncation, block counts and `du` on both kernels. It opens the second
 of two hard links, reopens it through proc and moves it into a directory.
 Both descriptors must follow the new name. Unlink and replacement leave

@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Compare a bounded ash filesystem transcript using the two direct-shell images."""
-import argparse
-import hashlib
-import json
+"""Compare a bounded ash filesystem transcript on four boots of the direct login archive."""
 from pathlib import Path
 import runpy
-import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
-LAUNCHER = ROOT / "scripts/linux_shell.py"
 check_poweroff = runpy.run_path(str(Path(__file__).with_name("serial_check.py")))["check_poweroff"]
 # During a pasted script ash can briefly restore terminal echo between
 # reads. Keep the output delimiters out of every possible input suffix.
@@ -118,11 +112,7 @@ FINISH = (b"keruba$ printf 'META_%s=%s\\n' EXIT \"$?\"\r\n"
           b"META_EXIT=0\r\nkeruba$ exit\r\n")
 
 
-def sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def check(raw, guest):
+def check(guest, raw):
     marker = b"\r\nMETA_BEGIN\r\n"
     if marker not in raw or any(raw.count(m) != 1 for m in (b"META_BEGIN", b"META_END", b"META_EXIT=")):
         raise ValueError("missing or duplicated transcript boundary")
@@ -135,47 +125,6 @@ def check(raw, guest):
     check_poweroff(guest, raw, tail[len(FINISH):])
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--linux-image", type=Path, required=True)
-    parser.add_argument("--kernel", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    args = parser.parse_args()
-    out = args.out.resolve()
-    if out.is_relative_to(ROOT):
-        parser.error("use a fresh directory outside the checkout")
-    out.mkdir(mode=0o700)
-    (out / "commands.ash").write_bytes(COMMANDS)
-    (out / "expected.bin").write_bytes(EXPECTED)
-    record = {"schema": "keruba-shell-metadata/1", "result": "incomplete",
-              "test_sha256": sha(Path(__file__)), "launcher_sha256": sha(LAUNCHER), "boots": []}
-    try:
-        for name, flag, path in (("linux", "--linux-image", args.linux_image),
-                                 ("keruba", "--kernel", args.kernel)):
-            archive = out / (name + ".cpio")
-            kernel = path.resolve()
-            cmd = [sys.executable, "-B", str(LAUNCHER), flag, str(kernel), "--archive-out", str(archive)]
-            item = {"guest": name, "kernel_sha256": sha(kernel), "command": cmd}
-            record["boots"].append(item)
-            log = out / (name + ".bin")
-            with log.open("xb") as stdout, (out / (name + ".log")).open("xb") as stderr:
-                result = subprocess.run(cmd, cwd=ROOT, input=COMMANDS, stdout=stdout, stderr=stderr, timeout=45)
-            item.update(launcher_status=result.returncode, serial_sha256=sha(log), archive_sha256=sha(archive))
-            if result.returncode or sha(kernel) != item["kernel_sha256"]:
-                raise ValueError(f"{name} launch failed or image changed")
-            check(log.read_bytes(), name)
-            if item["archive_sha256"] != record["boots"][0]["archive_sha256"]:
-                raise ValueError("shell archives differ")
-        record["result"] = "pass"
-        print("Matched file metadata, sparse data, du, proc fd links and independent reopen after deletion.")
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        record.update(result="failure", detail=str(error))
-        print(error, file=sys.stderr)
-        return 1
-    finally:
-        (out / "manifest.json").write_text(json.dumps(record, indent=2) + "\n")
-    return 0
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    compare = runpy.run_path(str(Path(__file__).with_name("test_cpio.py")))["main"]
+    sys.exit(compare(metadata=(COMMANDS, EXPECTED, check)))
