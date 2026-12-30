@@ -5,15 +5,18 @@
 import argparse
 import base64
 from contextlib import contextmanager, nullcontext
+import ctypes
 from dataclasses import dataclass
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import resource
 import runpy
 import selectors
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -38,6 +41,7 @@ CMDLINE = M4["CMDLINE"]
 TIMEOUT = 35
 EXTENDED_TIMEOUT = 80
 HOST_ENV = {"PATH": os.defpath, "LC_ALL": "C", "TZ": "UTC", "SSH_ASKPASS_REQUIRE": "never"}
+SESSION_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 INPUT = b"keruba SSH stdin\x00bytes\n"
 STDOUT = b"keruba SSH stdout\n" + INPUT
 STDERR = b"keruba SSH stderr\n"
@@ -107,6 +111,65 @@ LARGE = BatchCase("bulk", "exec /bin/busybox cat", BULK, BULK, b"", 0)
 
 class RunError(Exception):
     """The isolated SSH test could not produce the declared observation."""
+
+
+class Interrupted(RunError):
+    def __init__(self, signum):
+        super().__init__(f"interrupted by signal {signum}")
+        self.signum = signum
+
+
+def disable_core_dumps():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if sys.platform == "linux":
+        # Linux may pipe dumps despite RLIMIT_CORE. Protect this process as
+        # well. A normal exec can reset dumpability in child programs.
+        pr_set_dumpable = 4
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+        prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+        prctl.restype = ctypes.c_int
+        if prctl(pr_set_dumpable, 0, 0, 0, 0) != 0:
+            errno = ctypes.get_errno()
+            raise OSError(errno, "could not disable launcher dumpability")
+
+
+@contextmanager
+def protected_session():
+    """Set the host dump policy before handling credentials and unwind on hangup."""
+    disable_core_dumps()
+    previous = {number: signal.getsignal(number) for number in SESSION_SIGNALS}
+
+    def interrupt(signum, _frame):
+        for number in SESSION_SIGNALS:
+            signal.signal(number, signal.SIG_IGN)
+        raise Interrupted(signum)
+
+    try:
+        for number in SESSION_SIGNALS:
+            signal.signal(number, interrupt)
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+@contextmanager
+def finish_cleanup():
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, SESSION_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@contextmanager
+def private_directory(**options):
+    temporary = tempfile.TemporaryDirectory(**options)
+    try:
+        yield Path(temporary.name)
+    finally:
+        with finish_cleanup():
+            temporary.cleanup()
 
 
 def sha(path):
@@ -185,6 +248,7 @@ def create_keys(args, root):
     isolated.mkdir(mode=0o700)
     host_public = quiet_key_command(
         [*docker, "run", "--rm", "--pull=never", "--network", "none", "--read-only",
+         "--ulimit", "core=0:0", "--log-driver", "none",
          "--platform", "linux/arm64", "--user", f"{os.getuid()}:{os.getgid()}",
          "-v", f"{isolated}:/keys", "-v", f"{args.dropbearkey}:/dropbearkey:ro",
          CONTAINER, "/dropbearkey", "-t", "ed25519", "-f", "/keys/host"],
@@ -456,8 +520,7 @@ def request_poweroff(command, guest, out, results):
 @contextmanager
 def prepare_fixture(args):
     """Create the keys and pack one archive in a private temporary directory."""
-    with tempfile.TemporaryDirectory(prefix=".keruba-ssh-", dir=Path.home()) as scratch:
-        root = Path(scratch)
+    with private_directory(prefix=".keruba-ssh-", dir=Path.home()) as root:
         root.chmod(0o700)
         identity, authorized, host, host_public = create_keys(args, root)
         denied_identity = None
@@ -507,22 +570,23 @@ def launch_guest(args, out, results, fixture=None):
         results["qemu_argv"] = [part.replace(scratch, "<private-temp>") for part in command]
         results["ssh_argv"] = [part.replace(scratch, "<private-temp>") for part in client_command]
         with subprocess.Popen(
-            command, env=HOST_ENV, cwd=out, stdin=subprocess.DEVNULL, stdout=qerr, stderr=qerr,
+            command, env=HOST_ENV, cwd=secret.root, stdin=subprocess.DEVNULL, stdout=qerr, stderr=qerr,
         ) as process:
             try:
                 yield Guest(process, ssh, port, secret.identity, known,
                             None if reuse else secret.archive, secret.unauthorized)
             finally:
-                results["qemu_exit_before_cleanup"] = process.poll()
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
-                results["qemu_exit"] = process.returncode
-                known.unlink()
+                with finish_cleanup():
+                    results["qemu_exit_before_cleanup"] = process.poll()
+                    if process.poll() is None:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=2)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                    results["qemu_exit"] = process.returncode
+                    known.unlink()
 
 
 def execute(args, out, results, fixture=None):
@@ -543,10 +607,6 @@ def execute(args, out, results, fixture=None):
             request_poweroff(guest.command(POWEROFF), guest.process, out, results)
 
 
-def interrupted(signum, _frame):
-    raise RunError(f"interrupted by signal {signum}")
-
-
 def add_tool_args(parser):
     parser.add_argument("--busybox", type=Path, default=ORACLE / "m4-busybox/build/busybox")
     parser.add_argument("--dropbear", type=Path, default=ORACLE / "dropbear/build-c/dropbear")
@@ -559,8 +619,6 @@ def add_tool_args(parser):
 
 
 def main(argv=None):
-    import signal
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", type=Path, required=True, help="Linux Image or raw Keruba boot artifact")
     parser.add_argument("--out", type=Path, required=True, help="fresh evidence directory")
@@ -578,7 +636,6 @@ def main(argv=None):
         print(error, file=sys.stderr)
         return 1
 
-    signal.signal(signal.SIGTERM, interrupted)
     results = {
         "schema": "keruba-dropbear-observation/1",
         "result": "incomplete",
@@ -590,9 +647,10 @@ def main(argv=None):
         "newc_builder_sha256": sha(M4_RUNNER),
     }
     try:
-        results["kernel"] = {"path": str(args.kernel), "sha256": sha(args.kernel)}
-        results["binaries"] = checked_artifacts(args)
-        execute(args, out, results)
+        with protected_session():
+            results["kernel"] = {"path": str(args.kernel), "sha256": sha(args.kernel)}
+            results["binaries"] = checked_artifacts(args)
+            execute(args, out, results)
         results["result"] = "pass"
         print(f"SSH public-key session matched stdout, stderr and exit {EXIT}.")
         if args.extended:

@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 import re
 import runpy
-import signal
 import subprocess
 import sys
 
@@ -139,6 +138,10 @@ def run(args, out, manifest):
                     if results["raw_differences"]:
                         raise RunError("raw SSH observations differ from the reference boot")
                     results["result"] = "pass"
+                except DRIVER["Interrupted"] as error:
+                    results["result"] = "failure"
+                    results["detail"] = str(error)
+                    raise
                 except (RunError, OSError, subprocess.SubprocessError) as error:
                     results["result"] = "failure"
                     results["detail"] = str(error)
@@ -170,7 +173,6 @@ def main(argv=None):
     except OSError as error:
         print(error, file=sys.stderr)
         return 1
-    old = signal.signal(signal.SIGTERM, DRIVER["interrupted"])
     manifest = {
         "schema": "keruba-dropbear-pair/1", "result": "incomplete", "boots": [],
         "source_sha256": DRIVER["sha"](Path(__file__)),
@@ -181,7 +183,8 @@ def main(argv=None):
         "linux_commit": DRIVER["M4"]["LINUX_COMMIT"],
     }
     try:
-        run(args, out, manifest)
+        with DRIVER["protected_session"]():
+            run(args, out, manifest)
         manifest["result"] = "pass"
         print("Two Linux and two Keruba boots matched SSH bytes, statuses and graceful poweroff.")
     except (RunError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
@@ -190,7 +193,6 @@ def main(argv=None):
         print(error, file=sys.stderr)
     finally:
         write_manifest(out / "manifest.json", manifest)
-        signal.signal(signal.SIGTERM, old)
     print(out / "manifest.json")
     return 0 if manifest["result"] == "pass" else 1
 

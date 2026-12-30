@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: MIT
 """Host checks for the SSH differential comparator."""
 
+from contextlib import nullcontext
 from pathlib import Path
 import runpy
+import signal
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 PAIR = runpy.run_path(str(Path(__file__).with_name("run-ssh-pair.py")))
 QEMU = PAIR["DRIVER"]["qemu_command"]
@@ -35,6 +40,26 @@ class PairedTests(unittest.TestCase):
         self.assertEqual(difference["first_difference"], 3)
         self.assertEqual(difference["reference_byte"], "0d")
         self.assertEqual(difference["candidate_byte"], "0a")
+
+    def test_hangup_does_not_start_another_boot(self):
+        driver = PAIR["DRIVER"]
+        pin = driver["M4"]["LINUX_IMAGE_SHA"]
+        fixture = SimpleNamespace(archive_sha256=pin, archive_size=11)
+        interrupt = driver["Interrupted"](signal.SIGHUP)
+        execute = Mock(side_effect=interrupt)
+        overrides = {
+            "sha": Mock(return_value=pin),
+            "checked_artifacts": Mock(return_value={}),
+            "prepare_fixture": Mock(return_value=nullcontext(fixture)),
+            "execute": execute,
+        }
+        manifest = {"boots": []}
+        args = SimpleNamespace(linux=Path("/linux"), keruba=Path("/keruba"))
+        with TemporaryDirectory() as out, patch.dict(driver, overrides):
+            with self.assertRaises(driver["Interrupted"]):
+                PAIR["run"](args, Path(out), manifest)
+        execute.assert_called_once()
+        self.assertEqual(manifest["boots"][0]["result"], "failure")
 
 
 if __name__ == "__main__":

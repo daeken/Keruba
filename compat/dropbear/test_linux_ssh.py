@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MIT
 """Host PTY regressions for the live SSH console."""
 
+import errno
 import fcntl
 import os
 from pathlib import Path
 import pty
 import runpy
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -75,8 +77,42 @@ class LauncherTests(unittest.TestCase):
             os.close(master)
             os.close(slave)
 
+    def test_closed_terminal_does_not_mask_hangup(self):
+        master, slave = pty.openpty()
+
+        class HungUpSSH:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def poll(self):
+                return 129
+
+            def wait(self):
+                raise M["Interrupted"](signal.SIGHUP)
+
+        try:
+            with (
+                patch.object(subprocess, "Popen", return_value=HungUpSSH()),
+                patch.object(termios, "tcsetattr", side_effect=OSError(errno.EIO, "terminal gone")),
+                self.assertRaises(M["Interrupted"]),
+            ):
+                M["terminal_session"](["ssh", "-tt"], slave)
+        finally:
+            os.close(master)
+            os.close(slave)
+
     @unittest.skipUnless(KERNEL, "set KERUBA_SSH_TEST_KERNEL to an Image or build")
     def test_live_shell_ctrl_c_and_local_terminal_restore(self):
+        self.exercise_terminal(hangup=False)
+
+    @unittest.skipUnless(KERNEL, "set KERUBA_SSH_TEST_KERNEL to an Image or build")
+    def test_live_shell_hangup_stops_the_guest_and_restores_terminal(self):
+        self.exercise_terminal(hangup=True)
+
+    def exercise_terminal(self, *, hangup):
         master, slave = pty.openpty()
         process = None
         transcript = bytearray()
@@ -116,21 +152,38 @@ class LauncherTests(unittest.TestCase):
             os.write(master, b"stty size; id -u; ls /bin/ls\n")
             wait_for(b"\r\n24 80\r\n0\r\n/bin/ls\r\n")
             wait_for(PROMPT)
-            os.write(master, b"printf 'INT-READY\\n'; while :; do :; done\n")
-            wait_for(b"\r\nINT-READY\r\n")
-            os.write(master, b"\x03")
-            wait_for(PROMPT)
-            os.write(master, b"printf 'POST-INTERRUPT\\n'\n")
-            wait_for(b"\r\nPOST-INTERRUPT\r\n")
-            wait_for(PROMPT)
-            os.write(master, b"exit 7\n")
+            if hangup:
+                processes = subprocess.check_output(
+                    ["/bin/ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="], text=True,
+                )
+                children = [line.split(maxsplit=2) for line in processes.splitlines()]
+                qemu = [
+                    int(pid) for pid, parent, binary in children
+                    if int(parent) == process.pid and Path(binary).name.startswith("qemu-system")
+                ]
+                self.assertEqual(len(qemu), 1)
+                process.send_signal(signal.SIGHUP)
+                expected = 128 + signal.SIGHUP
+            else:
+                os.write(master, b"printf 'INT-READY\\n'; while :; do :; done\n")
+                wait_for(b"\r\nINT-READY\r\n")
+                os.write(master, b"\x03")
+                wait_for(PROMPT)
+                os.write(master, b"printf 'POST-INTERRUPT\\n'\n")
+                wait_for(b"\r\nPOST-INTERRUPT\r\n")
+                wait_for(PROMPT)
+                os.write(master, b"exit 7\n")
+                expected = 7
             # OpenSSH drains terminal output while restoring canonical mode.
             drain_deadline = time.monotonic() + 12
             while process.poll() is None and time.monotonic() < drain_deadline:
                 if select.select([master], [], [], 0.1)[0]:
                     transcript.extend(os.read(master, 4096))
-            self.assertEqual(process.poll(), 7, bytes(transcript))
+            self.assertEqual(process.poll(), expected, bytes(transcript))
             self.assertEqual(terminal_config(slave), prev)
+            if hangup:
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(qemu[0], 0)
         finally:
             if process is not None and process.poll() is None:
                 process.terminate()

@@ -3,30 +3,21 @@
 """Open an interactive BusyBox SSH console on a disposable local Keruba guest."""
 
 import argparse
+import errno
 import os
 from pathlib import Path
 import runpy
-import signal
 import subprocess
 import sys
-import tempfile
 import termios
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = runpy.run_path(str(ROOT / "compat/dropbear/run-ssh-reference.py"))
 RunError = DRIVER["RunError"]
+Interrupted = DRIVER["Interrupted"]
 READY = b"Not backgrounding"
 SHELL = "PS1='keruba-ssh$ ' exec /bin/sh -i"
-
-
-class LauncherSignal(Exception):
-    def __init__(self, signum):
-        self.signum = signum
-
-
-def interrupt(signum, _frame):
-    raise LauncherSignal(signum)
 
 
 def build_kernel():
@@ -64,15 +55,22 @@ def terminal_session(command, input_fd):
             try:
                 return ssh.wait()
             finally:
-                if ssh.poll() is None:
-                    ssh.terminate()
-                    try:
-                        ssh.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        ssh.kill()
-                        ssh.wait()
+                with DRIVER["finish_cleanup"]():
+                    if ssh.poll() is None:
+                        ssh.terminate()
+                        try:
+                            ssh.wait(timeout=2)
+                        except subprocess.TimeoutExpired:
+                            ssh.kill()
+                            ssh.wait()
     finally:
-        termios.tcsetattr(input_fd, termios.TCSANOW, previous)
+        with DRIVER["finish_cleanup"]():
+            try:
+                termios.tcsetattr(input_fd, termios.TCSANOW, previous)
+            except OSError as error:
+                # A hangup can remove the terminal before it can be restored.
+                if error.errno not in (errno.EIO, errno.ENOTTY):
+                    raise
 
 
 def print_boot_tail(out):
@@ -95,8 +93,7 @@ def run(args, input_fd):
     DRIVER["checked_artifacts"](args)
     args.applets = runpy.run_path(str(ROOT / "scripts/linux_shell.py"))["APPLETS"]
     results = {}
-    with tempfile.TemporaryDirectory(prefix="keruba-ssh-console-") as scratch:
-        out = Path(scratch)
+    with DRIVER["private_directory"](prefix="keruba-ssh-console-") as out:
         try:
             with DRIVER["launch_guest"](args, out, results) as guest:
                 wait_until_ready(guest, out)
@@ -106,6 +103,8 @@ def run(args, input_fd):
                 if guest.process.poll() is None and status != 255:
                     DRIVER["request_poweroff"](guest.command(DRIVER["POWEROFF"]), guest.process, out, results)
                 return status if status >= 0 else 128 - status
+        except Interrupted:
+            raise
         except (RunError, OSError, subprocess.SubprocessError):
             print_boot_tail(out)
             raise
@@ -123,22 +122,16 @@ def main(argv=None):
     if not os.isatty(input_fd):
         print("Keruba SSH console requires terminal input.", file=sys.stderr)
         return 2
-    old_handlers = {
-        number: signal.signal(number, interrupt)
-        for number in (signal.SIGHUP, signal.SIGTERM)
-    }
     try:
-        return run(args, input_fd)
-    except LauncherSignal as error:
+        with DRIVER["protected_session"]():
+            return run(args, input_fd)
+    except Interrupted as error:
         return 128 + error.signum
     except KeyboardInterrupt:
         return 130
     except (RunError, OSError, subprocess.SubprocessError) as error:
         print(f"Keruba SSH console: {error}", file=sys.stderr)
         return 1
-    finally:
-        for number, previous in old_handlers.items():
-            signal.signal(number, previous)
 
 
 if __name__ == "__main__":

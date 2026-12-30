@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 import re
 import runpy
-import signal
 import subprocess
 import sys
 import time
@@ -125,7 +124,6 @@ def main(argv=None):
         print(error, file=sys.stderr)
         return 1
     out = args.out
-    previous = signal.signal(signal.SIGTERM, DRIVER["interrupted"])
     result = {
         "schema": "keruba-dropbear-series/1", "result": "incomplete",
         "source_sha256": DRIVER["sha"](Path(__file__)), "driver_sha256": DRIVER["sha"](REFERENCE),
@@ -134,8 +132,9 @@ def main(argv=None):
         "deadline_seconds": DRIVER["EXTENDED_TIMEOUT"],
     }
     try:
-        result["kernel"]["sha256"] = DRIVER["sha"](args.kernel)
-        run(args, out, result)
+        with DRIVER["protected_session"]():
+            result["kernel"]["sha256"] = DRIVER["sha"](args.kernel)
+            run(args, out, result)
         result["result"] = "pass"
         print(f"{args.count} command sessions matched on one boot in {result['duration_seconds']} s.")
     except (RunError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
@@ -147,7 +146,6 @@ def main(argv=None):
             item.name: DRIVER["sha"](item) for item in sorted(out.iterdir()) if item.is_file()
         }
         (out / "manifest.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        signal.signal(signal.SIGTERM, previous)
     print(out / "manifest.json")
     return 0 if result["result"] == "pass" else 1
 

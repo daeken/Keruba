@@ -6,6 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -82,6 +83,65 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             with self.assertRaises(FileExistsError):
                 DRIVER["write_private"](path, b"overwrite")
+
+
+class CleanupTests(unittest.TestCase):
+    def test_hangup_removes_scratch_and_core_limits_are_inherited(self):
+        driver = str(Path(__file__).with_name("run-ssh-reference.py"))
+        script = """
+import ctypes
+import os
+import resource
+import runpy
+import signal
+import subprocess
+import sys
+
+driver = runpy.run_path(sys.argv[1])
+previous = signal.getsignal(signal.SIGHUP)
+try:
+    with driver["protected_session"]():
+        assert resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)
+        if sys.platform == "linux":
+            assert ctypes.CDLL(None).prctl(3, 0, 0, 0, 0) == 0
+        code = "import resource; assert resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)"
+        subprocess.run([sys.executable, "-c", code], check=True)
+        with driver["private_directory"]() as scratch:
+            driver["write_private"](scratch / "fixture", b"synthetic")
+            os.kill(os.getpid(), signal.SIGHUP)
+except driver["Interrupted"] as error:
+    assert error.signum == signal.SIGHUP
+    assert not scratch.exists()
+    assert signal.getsignal(signal.SIGHUP) == previous
+else:
+    raise AssertionError("SIGHUP did not interrupt the session")
+"""
+        subprocess.run([sys.executable, "-B", "-c", script, driver], check=True, timeout=10)
+
+    def test_hangup_during_cleanup_is_delivered_after_unlink(self):
+        driver = str(Path(__file__).with_name("run-ssh-reference.py"))
+        script = """
+from pathlib import Path
+import os
+import runpy
+import signal
+import sys
+
+driver = runpy.run_path(sys.argv[1])
+try:
+    with driver["protected_session"]():
+        with driver["private_directory"]() as scratch:
+            (scratch / "fixture").touch()
+            with driver["finish_cleanup"]():
+                os.kill(os.getpid(), signal.SIGHUP)
+                (scratch / "fixture").unlink()
+except driver["Interrupted"] as error:
+    assert error.signum == signal.SIGHUP
+    assert not scratch.exists()
+else:
+    raise AssertionError("the pending SIGHUP was lost")
+"""
+        subprocess.run([sys.executable, "-B", "-c", script, driver], check=True, timeout=10)
 
 
 class LaunchTests(unittest.TestCase):

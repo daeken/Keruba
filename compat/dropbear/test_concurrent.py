@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import runpy
 import selectors
-import signal
 import subprocess
 import sys
 import time
@@ -134,12 +133,12 @@ def main():
               'source_sha256': DRIVER['sha'](Path(__file__)),
               'driver_sha256': DRIVER['sha'](REFERENCE),
               'kernel': {'path': str(args.kernel)}, 'sessions': [], 'ssh_attempts': 0}
-    previous = signal.signal(signal.SIGTERM, DRIVER['interrupted'])
     try:
-        result['kernel']['sha256'] = DRIVER['sha'](args.kernel)
-        run(args, args.out, result)
-        if DRIVER['sha'](args.kernel) != result['kernel']['sha256']:
-            raise RunError('kernel changed during concurrent sessions')
+        with DRIVER['protected_session']():
+            result['kernel']['sha256'] = DRIVER['sha'](args.kernel)
+            run(args, args.out, result)
+            if DRIVER['sha'](args.kernel) != result['kernel']['sha256']:
+                raise RunError('kernel changed during concurrent sessions')
         result['result'] = 'pass'
         print('Concurrent PTY and binary non-PTY sessions passed; guest powered down.')
     except (RunError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
@@ -149,7 +148,6 @@ def main():
     finally:
         result['evidence_sha256'] = {p.name: DRIVER['sha'](p) for p in sorted(args.out.iterdir()) if p.is_file()}
         (args.out / 'manifest.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
-        signal.signal(signal.SIGTERM, previous)
     print(args.out / 'manifest.json')
     return 0 if result['result'] == 'pass' else 1
 

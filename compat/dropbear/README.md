@@ -83,11 +83,20 @@ forwarding. No host user SSH files participate.
 The driver generates a new client and server key pair for each invocation, and
 an additional unauthorized client key in extended mode. It uses the local
 Docker engine only to execute the pinned AArch64 `dropbearkey` with networking
-disabled. The packer uses the same deterministic newc encoding as M4. The
+disabled, a zero core limit and Docker logging disabled for the helper.
+The packer uses the same deterministic newc encoding as M4. The
 credentials and key-bearing archive are temporary mode-0600 files in a private
 mode-0700 directory. The standalone server key is removed after reading,
 the archive is removed after QEMU starts serial output, and remaining temporary
-files are removed on completion or handled interruption.
+files are removed on completion or handled SIGHUP, SIGINT and SIGTERM.
+The paired run keeps its shared archive until all four boots finish.
+
+On macOS and Linux, the entry points set the soft and hard host core limits
+to zero before generating keys. Linux also marks the Python driver
+non-dumpable. Host child processes inherit the core limits, and QEMU uses
+the disposable directory as its working directory. System crash-reporting
+configuration and forcible termination remain outside these cleanup
+guarantees.
 
 The archive contains the BusyBox shell and a static root account with
 `root:*:0:0:root:/root:/bin/sh`, a root group and the shell list. The guest
@@ -157,7 +166,8 @@ ends. Use `--kernel /path/to/Image` for an existing Image.
 
 The launcher tests can drive a real local OpenSSH process through a synthetic
 host PTY. They check the terminal dimensions, applet links, Ctrl-C,
-continued command execution, exit status and terminal restoration.
+continued command execution, exit status and terminal restoration. A separate
+SIGHUP case checks terminal restoration and QEMU termination.
 
 ```sh
 KERUBA_SSH_TEST_KERNEL="$HOME/keruba-oracle/6.12.121/out/Image" \
