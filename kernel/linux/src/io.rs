@@ -200,7 +200,11 @@ impl Kernel<'_> {
         match target {
             Target::File(n) => {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
-                let (size, next) = self.fs.write(n, off, data, flags & O_APPEND != 0)?;
+                let append = flags & O_APPEND != 0;
+                #[cfg(feature = "disk")]
+                self.disk
+                    .make_room(&mut self.fs, n, (!append).then_some(off), data.len())?;
+                let (size, next) = self.fs.write(n, off, data, append)?;
                 #[cfg(feature = "disk")]
                 if flags & crate::sysfs::O_DSYNC != 0 && self.fs.on_ext4(n) {
                     self.disk.sync(&mut self.fs)?;

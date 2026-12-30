@@ -232,6 +232,8 @@ impl Kernel<'_> {
         saved_flags: u32,
         path_only: bool,
     ) -> Result<i32, i32> {
+        #[cfg(feature = "disk")]
+        self.disk.cache(&mut self.fs, node)?;
         if let Some(link) = name {
             return self.files.install_file(
                 &mut self.tasks[self.current].fds,
@@ -560,6 +562,12 @@ impl Kernel<'_> {
             vfs::S_IFDIR => return Err(EISDIR),
             _ => return Err(EINVAL),
         }
+        #[cfg(feature = "disk")]
+        if len != 0 {
+            self.disk.cache(&mut self.fs, node)?;
+            self.disk
+                .make_room(&mut self.fs, node, Some(len as u64), 0)?;
+        }
         self.fs.set_now(self.now());
         self.fs.truncate(node, len as u64)?;
         Ok(0)
@@ -575,6 +583,12 @@ impl Kernel<'_> {
             || self.fs.stat(node)?.mode & vfs::S_IFMT != vfs::S_IFREG
         {
             return Err(EINVAL);
+        }
+        #[cfg(feature = "disk")]
+        if len != 0 {
+            self.disk.cache(&mut self.fs, node)?;
+            self.disk
+                .make_room(&mut self.fs, node, Some(len as u64), 0)?;
         }
         self.fs.set_now(self.now());
         self.fs.truncate(node, len as u64)?;

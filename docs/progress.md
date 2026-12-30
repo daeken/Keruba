@@ -108,6 +108,17 @@ and [open work](#boundaries-and-next-work).
   four-CPU file I/O run. The default host stack passed all 206 ordinary
   tests, including a near-full disk with a held file.
 
+- Keruba booted a [48 MiB journaled root](../compat/ext4/CACHE.md) on
+  four CPUs with over 20 MiB of regular files. The guest compared the
+  data twice in opposite orders, executed a script, changed links and
+  permissions, appended and truncated. Linux checked the edits. The
+  read-only Keruba boot left the disk unchanged, and all four offline
+  checks passed. The disk profile passed 210 ordinary host tests.
+  A separate single-CPU 64 MiB run added four more files totaling over
+  20 MiB without intervening sync calls. Both kernels verified the
+  results, including all four clean offline checks and a stable final
+  read-only image hash.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **19 verified claims,

@@ -1167,6 +1167,10 @@ impl<'a> Vfs<'a> {
         if node.special() {
             return Err(ENXIO);
         }
+        #[cfg(feature = "disk")]
+        if inode.unloaded() {
+            return Err(ENOSPC);
+        }
         Ok(self.data(inode))
     }
 
@@ -1240,6 +1244,10 @@ impl<'a> Vfs<'a> {
         let index = self.inode_index(node)?;
         let inode = &self.inodes[index];
         check_regular(inode)?;
+        #[cfg(feature = "disk")]
+        if inode.unloaded() {
+            return Err(ENOSPC);
+        }
         let offset = if append { inode.metadata.size } else { offset };
         if buf.is_empty() {
             return Ok((0, offset));
@@ -1273,6 +1281,10 @@ impl<'a> Vfs<'a> {
         check_regular(&self.inodes[index])?;
         let len = usize::try_from(len).map_err(|_| ENOSPC)?;
         let old_len = self.inodes[index].data.len;
+        #[cfg(feature = "disk")]
+        if len != 0 && self.inodes[index].unloaded() {
+            return Err(ENOSPC);
+        }
         if len > old_len {
             self.grow_extent(index, len, len)?;
             let start = self.inodes[index].data.start;
@@ -1303,6 +1315,15 @@ impl<'a> Vfs<'a> {
         if old.capacity >= requested {
             return Ok(requested);
         }
+        #[cfg(feature = "disk")]
+        let old = {
+            if !self.extent_fits(old.start, requested, Some(index))
+                && self.find_gap(requested, Some(index)).is_err()
+            {
+                self.reclaim_cache(index, requested);
+            }
+            self.inodes[index].data
+        };
         let (start, capacity) = if self.extent_fits(old.start, requested, Some(index)) {
             (old.start, requested)
         } else if let Ok(start) = self.find_gap(requested, Some(index)) {
@@ -1408,6 +1429,10 @@ impl<'a> Vfs<'a> {
                 }
                 if delta as u64 >= inode.metadata.size {
                     return Err(ENXIO);
+                }
+                #[cfg(feature = "disk")]
+                if inode.unloaded() {
+                    return Err(ENOSPC);
                 }
                 return self.pages.seek(
                     usize::from(node.index),

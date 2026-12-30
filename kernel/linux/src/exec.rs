@@ -188,7 +188,8 @@ fn executable<'a>(fs: &'a Vfs<'_>, node: Node) -> Result<&'a [u8]> {
 
 pub fn load(
     mem: &mut Memory,
-    fs: &Vfs<'_>,
+    fs: &mut Vfs<'_>,
+    #[cfg(feature = "disk")] disk: &mut crate::disk::Disk<'_>,
     cwd: Node,
     path: &[u8],
     args: &Arguments,
@@ -199,6 +200,8 @@ pub fn load(
     load_node(
         mem,
         fs,
+        #[cfg(feature = "disk")]
+        disk,
         Program {
             file,
             path,
@@ -220,7 +223,8 @@ pub struct Program<'a> {
 
 pub fn load_node(
     mem: &mut Memory,
-    fs: &Vfs<'_>,
+    fs: &mut Vfs<'_>,
+    #[cfg(feature = "disk")] disk: &mut crate::disk::Disk<'_>,
     program: Program<'_>,
     cwd: Node,
     args: &Arguments,
@@ -231,6 +235,8 @@ pub fn load_node(
         path,
         empty_path,
     } = program;
+    #[cfg(feature = "disk")]
+    disk.cache(fs, file.node())?;
     let mut data = executable(fs, file.node())?;
     let rewritten;
     let args = if data.starts_with(b"#!") {
@@ -248,6 +254,8 @@ pub fn load_node(
         rewritten = args.script(interp, line[k..].trim_ascii(), path)?;
         let (_, interpreter) = fs.lookup_named(cwd, interp, true)?;
         file = interpreter.ok_or(13)?;
+        #[cfg(feature = "disk")]
+        disk.cache(fs, file.node())?;
         data = executable(fs, file.node())?;
         &rewritten
     } else {

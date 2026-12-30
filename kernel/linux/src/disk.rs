@@ -46,7 +46,26 @@ impl Disk<'_> {
         if !readonly && self.media.readonly() {
             return Err(30);
         }
-        fs.mount_ext4(root, self.media, readonly)
+        fs.mount_ext4_cached(root, self.media, readonly)
+    }
+
+    /// Reclaimable dirty contents must reach disk before cache eviction.
+    pub(crate) fn make_room(
+        &mut self,
+        fs: &mut Vfs<'_>,
+        node: Node,
+        offset: Option<u64>,
+        bytes: usize,
+    ) -> Result<()> {
+        if fs.cache_writeback_needed(node, offset, bytes) {
+            self.sync(fs)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn cache(&mut self, fs: &mut Vfs<'_>, node: Node) -> Result<()> {
+        self.make_room(fs, node, None, 0)?;
+        fs.cache_ext4_file(node, self.media)
     }
 
     pub(crate) fn sync(&mut self, fs: &mut Vfs<'_>) -> Result<()> {

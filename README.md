@@ -158,9 +158,13 @@ index. Adding, removing or renaming entries writes a linear directory.
 Both modern formats also store small [`user.*` attributes](compat/ext4/XATTR.md)
 inside file and directory inodes. Deeper indexes, ACLs and external
 attribute blocks remain unsupported.
-The format allows up to 32,768 on-disk inode slots per group. The RAM root and mounted
-volume share a 16 MiB file cache, 256 live inode slots and 384 directory
-entries. Use `sync` to flush changes and `exit` to power down cleanly.
+The format allows up to 32,768 on-disk inode slots per group. The RAM
+root and the mounted namespace share 256 live inode slots and 384 directory
+entries. Regular file contents [load on demand](compat/ext4/CACHE.md).
+The 16 MiB arena holds RAM files and the current working set. A disk can
+contain more data than this. Each open file still needs to fit in memory
+alongside the other pinned files. Use `sync` to flush changes and `exit`
+to power down cleanly.
 
 Run the [disk checks](compat/ext4/CHECK.md) with the pinned inputs
 and a new output directory.

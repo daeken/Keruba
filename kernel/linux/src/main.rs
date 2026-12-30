@@ -259,7 +259,9 @@ fn start(boot: memory::Boot) -> ! {
     args.push(b"TERM=linux").unwrap();
     let img = match exec::load(
         &mut mem,
-        &fs,
+        &mut fs,
+        #[cfg(feature = "disk")]
+        &mut disk,
         ROOT,
         init_path.as_bytes(),
         &args,

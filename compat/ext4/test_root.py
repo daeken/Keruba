@@ -80,7 +80,7 @@ def boot(command, steps, log, err, timeout):
     raw = bytearray()
     sent = False
     deadline = time.monotonic() + timeout
-    with err.open('wb') as stderr, subprocess.Popen(command, stdin=subprocess.PIPE,
+    with log.open('wb') as serial, err.open('wb') as stderr, subprocess.Popen(command, stdin=subprocess.PIPE,
                                                      stdout=subprocess.PIPE, stderr=stderr) as proc:
         try:
             with selectors.DefaultSelector() as watch:
@@ -98,6 +98,8 @@ def boot(command, steps, log, err, timeout):
                             watch.unregister(proc.stdout)
                             continue
                         raw.extend(chunk)
+                        serial.write(chunk)
+                        serial.flush()
                         if len(raw) > 4 * 1024 * 1024:
                             raise RuntimeError('guest serial output exceeded 4 MiB')
                         if not sent and b'keruba$ ' in raw:
@@ -109,7 +111,6 @@ def boot(command, steps, log, err, timeout):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
-            log.write_bytes(raw)
     lines = bytes(raw).replace(b'\r', b'').splitlines()
     if (not sent or status != 0 or lines.count(b'ROOT-TEST-PASS') != 1
             or lines.count(b'ROOT-STATUS:0') != 1

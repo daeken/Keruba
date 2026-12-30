@@ -5,6 +5,26 @@ use super::*;
 
 impl Vfs<'_> {
     pub fn mount_ext4(&mut self, root: Node, dev: &mut dyn Device, readonly: bool) -> Result<()> {
+        self.import_volume::<false>(root, dev, readonly)
+    }
+
+    /// Import names, symlinks and inode metadata. The guest loads ordinary
+    /// file bytes only when an operation actually needs them.
+    pub fn mount_ext4_cached(
+        &mut self,
+        root: Node,
+        dev: &mut dyn Device,
+        readonly: bool,
+    ) -> Result<()> {
+        self.import_volume::<true>(root, dev, readonly)
+    }
+
+    fn import_volume<const DEMAND: bool>(
+        &mut self,
+        root: Node,
+        dev: &mut dyn Device,
+        readonly: bool,
+    ) -> Result<()> {
         let covered = *self.dir(root)?;
         if self.disk.is_some()
             || root.special()
@@ -18,7 +38,7 @@ impl Vfs<'_> {
         let previous = self.last_entry;
         let mut placements = Placements::EMPTY;
         let volume = match Volume::mount_with(dev, readonly, |volume, source| {
-            self.import_tree(root, volume, source, &mut placements)
+            self.import_tree::<DEMAND>(root, volume, source, &mut placements)
         }) {
             Ok(volume) => volume,
             Err(e) => {
@@ -28,6 +48,7 @@ impl Vfs<'_> {
             }
         };
         self.disk = Some(Mount {
+            demand: DEMAND,
             placements,
             root,
             covered,
@@ -60,7 +81,7 @@ impl Vfs<'_> {
         self.inodes[usize::from(root.index)] = covered;
     }
 
-    fn import_tree(
+    fn import_tree<const DEMAND: bool>(
         &mut self,
         root: Node,
         vol: &Volume,
@@ -68,7 +89,7 @@ impl Vfs<'_> {
         placements: &mut Placements,
     ) -> Result<()> {
         let parent = self.dir(root)?.parent;
-        self.import_inode(vol, dev, placements, ROOT_INO, root, parent)?;
+        self.import_inode::<DEMAND>(vol, dev, placements, ROOT_INO, root, parent)?;
         let mut scanned = [false; MAX_INODES];
         let mut links = [0u32; MAX_INODES];
         while let Some(index) = self.inodes[..MAX_INODES]
@@ -126,7 +147,7 @@ impl Vfs<'_> {
                             .position(|x| x.metadata.mode == 0 && x.generation < u32::MAX)
                             .ok_or(ENOSPC)?;
                         let new = Node::new(i as u16, self.inodes[i].generation + 1);
-                        self.import_inode(vol, dev, placements, id, new, current)?;
+                        self.import_inode::<DEMAND>(vol, dev, placements, id, new, current)?;
                         new
                     };
                     let kind = self.inode(target)?.kind();
@@ -171,7 +192,7 @@ impl Vfs<'_> {
         Ok(())
     }
 
-    fn import_inode(
+    fn import_inode<const DEMAND: bool>(
         &mut self,
         vol: &Volume,
         dev: &mut dyn Device,
@@ -199,7 +220,7 @@ impl Vfs<'_> {
         };
         let i = usize::from(node.index);
         let kind = metadata.mode & S_IFMT;
-        let data = if kind == S_IFDIR {
+        let data = if kind == S_IFDIR || (DEMAND && kind == S_IFREG) {
             Extent::EMPTY
         } else {
             let len = usize::try_from(meta.size).map_err(|_| ENOSPC)?;

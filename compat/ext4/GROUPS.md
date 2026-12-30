@@ -11,10 +11,9 @@ initializes their checksums and flags in the same writeback batch.
 
 The VFS spreads new directories across groups and prefers each file's
 parent group. Block allocation starts in the inode's group, skips occupied
-regions and wraps around the disk. The entire mounted namespace must
-still fit the cache. RAM and disk together have 16 MiB for logical file
-contents, 256 live inodes and 384 names. A large disk does not increase
-these limits.
+regions and wraps around the disk. RAM and disk together have 256 live
+inodes and 384 names for the entire namespace. The [16 MiB data
+arena](CACHE.md) holds RAM files and currently resident disk data.
 
 ## Create a fixture
 

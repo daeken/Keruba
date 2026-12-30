@@ -180,6 +180,8 @@ impl Kernel<'_> {
         if self.fs.stat(file)?.mode & vfs::S_IFMT == vfs::S_IFLNK {
             return Err(40);
         }
+        #[cfg(feature = "disk")]
+        self.disk.cache(&mut self.fs, file)?;
         if dirfd != AT_FDCWD && !path[..len].starts_with(b"/") {
             // Linux exposes a dirfd-relative executable as /dev/fd/N[/name].
             // A script interpreter cannot re-open an already closed dirfd.
@@ -219,7 +221,9 @@ impl Kernel<'_> {
         let args = exec::Arguments::from_user(&self.memory, &self.task().ctx().space, argv, env)?;
         let image = exec::load_node(
             &mut self.memory,
-            &self.fs,
+            &mut self.fs,
+            #[cfg(feature = "disk")]
+            &mut self.disk,
             exec::Program {
                 file: entry.ok_or(13)?,
                 path: &path[..len],

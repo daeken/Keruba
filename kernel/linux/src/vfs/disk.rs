@@ -5,6 +5,7 @@ use super::*;
 use crate::ext4::{self, BLOCK_SIZE, Block, Device, FIRST_INO, Metadata, ROOT_INO, Volume};
 
 mod batch;
+mod cache;
 mod capacity;
 mod devices;
 mod dir;
@@ -60,6 +61,7 @@ impl Backing {
 pub(super) type Placements = ext4::Placements<MAX_INODES, 6144>;
 
 pub(super) struct Mount {
+    demand: bool,
     placements: Placements,
     root: Node,
     covered: Inode,
