@@ -224,6 +224,17 @@ impl Files {
     pub fn getfl(&self, fds: &Fds, fd: i32) -> Result<u32> {
         Ok(self.entry(fds, fd)?.flags)
     }
+
+    /// Every task and duplicate shares this description table. A writer
+    /// remains live until the last reference to its description is closed.
+    #[cfg(feature = "disk")]
+    pub fn has_ext4_writers(&self, fs: &Vfs<'_>) -> bool {
+        self.ofds.iter().flatten().any(|ofd| {
+            matches!(ofd.flags & O_ACCMODE, 1 | 2)
+                && matches!(ofd.target, Target::File(node) if fs.on_ext4(node))
+        })
+    }
+
     pub fn setfl(&mut self, fds: &Fds, fd: i32, flags: u32) -> Result<()> {
         let ofd = self.entry_mut(fds, fd)?;
         ofd.flags = (ofd.flags & !(O_APPEND | O_NONBLOCK)) | (flags & (O_APPEND | O_NONBLOCK));

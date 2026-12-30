@@ -10,6 +10,7 @@ mod devices;
 mod dir;
 mod import;
 mod record;
+mod remount;
 mod space;
 pub use space::FsStats;
 #[cfg(test)]

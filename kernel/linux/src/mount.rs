@@ -23,24 +23,34 @@ pub(crate) struct ProcLink {
 
 const BUSY: i32 = 16;
 const UNSUPPORTED: i32 = 95;
+const MS_RDONLY: usize = 1;
+const MS_REMOUNT: usize = 32;
+const MS_SILENT: usize = 1 << 15;
+#[cfg(feature = "disk")]
+const MS_RELATIME: usize = 1 << 21;
 
 impl Kernel<'_> {
     pub(crate) fn mount(&mut self, a: [usize; 6]) -> Result<usize> {
+        let flags = if a[3] & 0xffff0000 == 0xc0ed0000 {
+            a[3] & 0xffff
+        } else {
+            a[3]
+        };
+        if flags & MS_REMOUNT != 0 {
+            #[cfg(feature = "disk")]
+            return self.remount(a, flags);
+            #[cfg(not(feature = "disk"))]
+            return Err(UNSUPPORTED);
+        }
         let mut name = [0; 4096];
         let mut kind = [0; 32];
         let n = self.cstr(a[1], &mut name)?;
         let k = self.cstr(a[2], &mut kind)?;
         let root = self.fs.chdir(self.task().cwd, &name[..n])?;
-        let flags = a[3] as u32;
-        let flags = if flags & 0xffff0000 == 0xc0ed0000 {
-            flags & 0xffff
-        } else {
-            flags
-        };
         let allowed = if cfg!(feature = "disk") && &kind[..k] == b"ext4" {
-            0x8001
+            MS_SILENT | MS_RDONLY
         } else {
-            0x8000
+            MS_SILENT
         };
         if flags & !allowed != 0 {
             return Err(UNSUPPORTED);
@@ -74,7 +84,8 @@ impl Kernel<'_> {
                 if (stat.major, stat.minor) != (vfs::disk::VDA_MAJOR, 0) {
                     return Err(19);
                 }
-                self.disk.mount(&mut self.fs, root, flags & 1 != 0)?;
+                self.disk
+                    .mount(&mut self.fs, root, flags & MS_RDONLY != 0)?;
             }
             b"proc" => {
                 if !options.is_empty() {
@@ -121,6 +132,30 @@ impl Kernel<'_> {
         }
         Ok(0)
     }
+
+    #[cfg(feature = "disk")]
+    fn remount(&mut self, a: [usize; 6], flags: usize) -> Result<usize> {
+        const SUPPORTED: usize = MS_REMOUNT | MS_RDONLY | MS_SILENT | MS_RELATIME;
+        if flags & !SUPPORTED != 0 {
+            return Err(UNSUPPORTED);
+        }
+        let mut path = [0; 4096];
+        // Linux copies optional source and type strings, then reconfigures
+        // the filesystem already mounted at the target regardless of them.
+        for pointer in [a[0], a[2]].into_iter().filter(|&p| p != 0) {
+            self.cstr(pointer, &mut path)?;
+        }
+        if a[4] != 0 && self.cstr(a[4], &mut path)? != 0 {
+            return Err(UNSUPPORTED);
+        }
+        let len = self.cstr(a[1], &mut path)?;
+        let root = self.fs.lookup(self.task().cwd, &path[..len], true)?;
+        let readonly = flags & MS_RDONLY != 0;
+        let writers = readonly && self.files.has_ext4_writers(&self.fs);
+        self.disk.remount(&mut self.fs, root, readonly, writers)?;
+        Ok(0)
+    }
+
     #[cfg(feature = "disk")]
     pub(crate) fn umount(&mut self, a: [usize; 6]) -> Result<usize> {
         const UMOUNT_NOFOLLOW: usize = 8;

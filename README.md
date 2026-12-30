@@ -109,7 +109,10 @@ an offline `e2fsck -fn` on a copy. The [interoperability test](compat/ext4/INTER
 passed with one and four CPUs. Linux and Keruba alternated four times on
 one disk per run, with a clean check after every boot. The separate
 [mount tests](compat/ext4/MOUNT.md) cover open descriptors, working
-directories, replacement and read-only behavior.
+directories, replacement and read-only behavior. To [remount](compat/ext4/REMOUNT.md)
+a live disk, use `mount -n -o remount,ro /mnt` or
+`mount -n -o remount,rw /mnt`. Substitute `/` for a disk root. Close
+writers first. Readers keep their open files across the transition.
 
 For a root with metadata checksums and 4,096 on-disk inode slots, use
 
@@ -117,8 +120,9 @@ For a root with metadata checksums and 4,096 on-disk inode slots, use
 python3 -B scripts/linux_disk.py --root --create --modern --inodes 4096 --cpus 4 ~/keruba-oracle/modern.img
 ```
 
-Both [disk formats](compat/ext4/README.md) use a clean, single-group
-ext4 volume with 4 KiB blocks and the journal disabled. Keruba checks
+The two [writable formats](compat/ext4/README.md) use a clean, single-group
+ext4 volume with 4 KiB blocks and the journal disabled. A third profile
+opens clean internal journals read-only with `--create --journal --read-only`. Keruba checks
 and updates checksums on the modern format. It preserves the resize
 inode and supports linear directories. Indexed directories and extended
 attributes are outside this profile. Up to 32,768 inode slots may exist

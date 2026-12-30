@@ -53,6 +53,22 @@ impl Disk<'_> {
         fs.sync_ext4(self.media, self.staging)
     }
 
+    pub(crate) fn remount(
+        &mut self,
+        fs: &mut Vfs<'_>,
+        root: Node,
+        readonly: bool,
+        writers: bool,
+    ) -> Result<()> {
+        if fs.ext4_root() != Some(root) {
+            return Err(22); // EINVAL
+        }
+        if !readonly && self.media.readonly() {
+            return Err(13); // EACCES
+        }
+        fs.remount_ext4(root, self.media, self.staging, readonly, writers)
+    }
+
     pub(crate) fn umount(&mut self, fs: &mut Vfs<'_>, root: Node) -> Result<()> {
         fs.umount_ext4(root, self.media, self.staging)
     }

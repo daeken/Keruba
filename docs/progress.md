@@ -32,6 +32,11 @@ and [open work](#boundaries-and-next-work).
   Keruba mount-lifecycle boots. The checker accepted every saved disk.
   Host writeback also passed with a separate checksum seed and a
   depth-one extent tree.
+- `24a8d3c` boots a clean journaled root read-only and `bd4abc1` adds
+  reproducible journal fixtures. Keruba booted a fresh image on four
+  CPUs and a Linux-written image on one without changing either hash.
+  The [remount matrix](../compat/ext4/REMOUNT.md) passed twelve cases
+  across the two writable formats, both kernels and both CPU counts.
 
 ## Proof status
 
