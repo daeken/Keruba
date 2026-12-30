@@ -95,6 +95,13 @@ and [open work](#boundaries-and-next-work).
   then accepts the last page once another block is freed. The VFS keeps
   less than 28 KiB of optional placement data for this preview.
 
+- Linux and Keruba recovered separate copies of the same journaled
+  [orphan list](../compat/ext4/ORPHAN.md) in a four-CPU run. Both freed
+  the two unlinked inode slots and reported the same free blocks and
+  inodes. Linux then read the Keruba copy without changing its hash.
+  A separate host run remounted successfully after all 26 interruptions
+  of a single-CPU Linux specimen's cleanup, one per whole-block write.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **19 verified claims,

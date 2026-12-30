@@ -6,6 +6,8 @@ use crate::ext4::{
     Block, Checksums, EROFS, Format, MAX_BLOCKS, MIN_BLOCKS, SUPER, State, Volume, put32,
 };
 
+mod orphan;
+
 // Journal block zero never holds a payload. The upper bit is available
 // because the log's offsets are strictly below 32,768 independent of home
 // block count. The table index is the full home block number.
@@ -337,6 +339,10 @@ impl Volume {
     ) -> Result<Self, i32> {
         let mut committed = [0; MAX_BLOCKS as usize];
         let mut view = Overlay::load(device, sb, &mut committed)?;
+        let head = get32(&view.clean, SUPER + 0xe8);
+        if head != 0 {
+            return orphan::recover(&mut view, head, import);
+        }
         let mut volume = Self::open(&mut view)?;
         import(&volume, &mut view)?;
         view.checkpoint()?;

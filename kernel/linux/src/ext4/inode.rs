@@ -99,6 +99,18 @@ impl Inode {
         attrs.encode(&mut self.0[super::xattr::TAIL_OFFSET..])
     }
 
+    /// In-memory only, for validating a legacy orphan before final removal.
+    pub(super) fn prepare_unlinked(&mut self) -> Result<u32, i32> {
+        if get16(&self.0, 0x1a) != 0 || get16(&self.0, 0) & S_IFMT != S_IFREG {
+            return Err(EOPNOTSUPP);
+        }
+        let next = get32(&self.0, 0x14);
+        put32(&mut self.0, 0x14, 0);
+        put16(&mut self.0, 0x1a, 1);
+        self.metadata()?;
+        Ok(next)
+    }
+
     pub(super) fn metadata(&self) -> Result<Metadata, i32> {
         let raw = &self.0;
         let flags = get32(raw, 0x20);

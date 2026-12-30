@@ -73,8 +73,10 @@ most one circuit of the log, checks CRCs, honors revocations and ignores
 an uncommitted suffix. It validates allocation and imports the resulting
 namespace through a temporary overlay before writing any replayed block.
 The final group descriptor supplies free counts because the Linux
-superblock can lag the committed bitmaps. An unresolved orphan list,
-an unsupported log format or failed integrity checks can still require
+superblock can lag the committed bitmaps. Recovery also handles a
+[legacy orphan list](ORPHAN.md) of up to 32 unlinked regular files.
+Linked inodes left by incomplete truncation, the orphan-file feature,
+unsupported log formats and failed integrity checks can still require
 offline recovery.
 
 ## Limits of the evidence

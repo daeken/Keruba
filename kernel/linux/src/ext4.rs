@@ -163,6 +163,13 @@ pub struct Volume {
 impl Volume {
     /// Check the complete inode and block allocation map before allowing writes.
     pub fn open(dev: &mut dyn Device) -> Result<Self, i32> {
+        let (volume, claimed) = Self::load_layout(dev, 0)?;
+        volume.validate_allocations(dev, claimed)?;
+        Ok(volume)
+    }
+
+    // A nonzero orphan head is permitted only in the journal recovery view.
+    fn load_layout(dev: &mut dyn Device, orphan_head: u32) -> Result<(Self, AllocationMap), i32> {
         if dev.blocks() < MIN_BLOCKS as u64 {
             return Err(EINVAL);
         }
@@ -182,7 +189,7 @@ impl Volume {
             return Err(EOPNOTSUPP);
         }
         let format = Format::parse(sb)?;
-        if get16(sb, 0x3a) != 1 || get32(sb, 0xe8) != 0 {
+        if get16(sb, 0x3a) != 1 || get32(sb, 0xe8) != orphan_head {
             return Err(EIO);
         }
         let blocks = get32(sb, 0x4);
@@ -245,8 +252,7 @@ impl Volume {
             state: State::Clean,
         };
         let claimed = volume.load_maps(dev, &descriptors)?;
-        volume.validate_allocations(dev, claimed)?;
-        Ok(volume)
+        Ok((volume, claimed))
     }
 
     fn validate_allocations(

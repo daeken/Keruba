@@ -26,7 +26,8 @@ each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
 and [full-disk writes](CAPACITY.md). The modern and
 journal profiles also exercise [indexed directories](INDEXED.md),
 [inline user attributes](XATTR.md) and [multi-group allocation](GROUPS.md).
-The journal profile adds [recovery](RECOVERY.md) on both one and four groups. The manifest marks
+The journal profile adds [recovery](RECOVERY.md) on both one and four
+groups and [orphan cleanup](ORPHAN.md). The manifest marks
 inapplicable checks as skipped. These tests need no network or login.
 
 The runner checks the pinned local Rust, QEMU, Linux Image and configuration,

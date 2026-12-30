@@ -142,7 +142,8 @@ On subsequent boots, omit the creation options. A writable mount
 [replays supported transactions](compat/ext4/RECOVERY.md) before exposing
 the filesystem. Keruba has recovered files from a forced Linux poweroff.
 Linux has also recovered Keruba writes interrupted after commit and during
-checkpoint. A read-only mount refuses a disk needing recovery.
+checkpoint. Keruba can [reclaim up to 32 open, unlinked regular files](compat/ext4/ORPHAN.md)
+left on a legacy orphan list. A read-only mount refuses a disk needing recovery.
 
 All three [formats](compat/ext4/README.md) use 4 KiB blocks and
 extent-based allocation. The default format supports one group up to

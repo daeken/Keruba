@@ -107,9 +107,11 @@ def plan(profiles, cpus, timeout=None, build=False):
                 argv += ['--timeout', str(timeout)]
             checks.append(step(f'{profile}-{name}', argv))
         if profile == 'journal':
-            for label, geometry in (('journal-recovery', []),
-                                    ('journal-group-recovery', ['--blocks-per-group', '1024'])):
-                argv = ['$PYTHON', '-B', 'compat/ext4/test_recovery.py', '--kernel', '$KERNEL',
+            for label, suite, geometry in (
+                    ('journal-orphan', 'orphan', []),
+                    ('journal-recovery', 'recovery', []),
+                    ('journal-group-recovery', 'recovery', ['--blocks-per-group', '1024'])):
+                argv = ['$PYTHON', '-B', f'compat/ext4/test_{suite}.py', '--kernel', '$KERNEL',
                         '--linux-image', '$LINUX_IMAGE', '--qemu', '$QEMU', '--cpus', str(cpus),
                         '--inodes', '4096', '--out', f'$OUT/{label}', *geometry]
                 if timeout is not None:
@@ -146,7 +148,8 @@ def selftest():
         expected = {'preflight', 'fixture-tests', 'host',
                     *(f'{profile}-{name}' for name in (*BOOT_TESTS, 'recovery'))}
         if profile == 'journal':
-            expected.add('journal-group-recovery')
+            expected.update(('journal-group-recovery', 'journal-orphan'))
+            assert 'compat/ext4/test_orphan.py' in checks[-3]['command']
             assert '--blocks-per-group' in checks[-1]['command']
             assert '--blocks-per-group' not in checks[-2]['command']
         assert len(checks) == len(expected) and {x['name'] for x in checks} == expected
