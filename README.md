@@ -133,7 +133,9 @@ checks cover the shared scratch window, boot geometry, address-space
 authority, per-frame retirement, [user page descriptors](verification/retirement/README.md#user-page-descriptors),
 frame index accounting and the VirtIO ring cursor. The
 [SMP handoff proof](verification/handoff/README.md) checks the table
-that prevents duplicate assignments and stale returns. Hardware behavior,
+that prevents duplicate assignments and stale returns. The
+[mailbox proof](verification/exchange/README.md) checks exclusive access
+to a packet given the atomic and cell contracts. Hardware behavior,
 the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
 still has static evidence only. The x86-64 profile exercises boot and serial.

@@ -77,8 +77,12 @@ and vfork transfers the context while its parent is suspended. CPU 0
 may run a context directly, or move it out of its task and reserve a
 secondary. The reservation identifies the CPU, task, principal, exact
 space generation and dispatch sequence. No other CPU can receive that
-task or space until return. Release publication of the request precedes
-the secondary's acquire and access to registers. It can enter EL0 once.
+task or space until return. Each mailbox has two channels. Boot and park
+use release and acquire operations on the control word. A separate
+sequentially consistent exchange carries the packet. A successful claim
+takes exclusive ownership of the cell until publication. The worker
+moves the request out, holds the cell through one EL0 entry and moves
+the response back before notifying CPU 0.
 The timer bounds CPU-bound work. Trap delivery transfers no capability
 from user registers.
 
@@ -107,7 +111,9 @@ requires revisiting the [ownership and retirement contracts](contracts.md).
 The [execution reservation proof](../verification/handoff/README.md)
 covers issue, local admission, lookup, return and the edit guard. It
 proves that an unrelated transition cannot release a reserved space
-and an old receipt cannot become current again. The assembly and memory
-ordering that make a worker's completion truthful are separate from
-the software decision to accept it. See `PO-M4-SMP` in the
+and an old receipt cannot become current again. The
+[mailbox proof](../verification/exchange/README.md) checks exclusive
+ownership and initialization of the packet cell, conditional on the
+atomic and cell adapters. Connecting the software decisions to the
+assembly and memory ordering remains open. See `PO-M4-SMP` in the
 [inventory](../verification/inventory.json).

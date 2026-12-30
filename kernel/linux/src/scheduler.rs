@@ -161,7 +161,7 @@ impl Kernel<'_> {
                 self.flush_serial();
                 let start = memory::nanos();
                 if free != (1 << self.cpus) - 1 {
-                    // DONE is published before SEV. The event is a hint,
+                    // The response precedes SEV. The event is a hint,
                     // so collect again on every wake, including timer wakes.
                     self.tick.wait_for_worker();
                 } else {

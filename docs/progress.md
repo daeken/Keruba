@@ -82,6 +82,12 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   using archive `3d710e9453294dfd…`. All seven evidence review tests
   passed. The two-, three- and four-CPU runs drained 5,021, 5,417 and
   5,813 frames respectively on each device profile.
+- The [mailbox](../verification/exchange/README.md) now transfers an
+  exclusive cell permit. The pinned verifier passed 17 checks and
+  rejected 13 changes to the shared bodies and checked adapters. Three
+  host tests exercise the raw operations. Both device profiles passed
+  the paired SMP workloads. An additional four-CPU shell run interrupted
+  a busy process pinned to CPU 3, returned to ash and parked all workers.
 
 ## Integration evidence
 

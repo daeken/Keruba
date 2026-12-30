@@ -7,6 +7,11 @@ use super::{
 use keruba_linux::layout::PAGE;
 use std::collections::BTreeMap;
 
+// Exercise the same packet transport on host threads as well as in QEMU.
+#[allow(unsafe_code)]
+#[path = "exchange.rs"]
+mod exchange;
+
 pub const SPACES: usize = 24;
 pub const REGIONS: usize = 32;
 pub const FRAMES: usize = 512;
@@ -155,26 +160,28 @@ impl Tick {
     }
 }
 
-// One synchronous stand-in per test thread. Registers and source CPU round
-// trip, but all completion and ownership decisions remain in the real code.
-type Slot = Option<(Ticket, Registers)>;
+// Simulate only the EL0 interval. The real transport moves the packet
+// both ways, with one set of mailboxes per test thread.
+type Slot = exchange::Exchange<(Ticket, Registers)>;
 thread_local! {
-    static MAIL: std::cell::RefCell<[Slot; CPUS]> = const {
-        std::cell::RefCell::new([None; CPUS])
-    };
+    static MAIL: [Slot; CPUS] = const { [const { Slot::new() }; CPUS] };
 }
 pub(super) fn healthy() {}
 pub(super) fn await_trap(cpu: usize) {
-    MAIL.with_borrow(|m| assert!(m[cpu].is_some()));
+    MAIL.with(|m| assert!(m[cpu].returned()));
 }
 pub(super) fn post(ticket: Ticket, table: u64, regs: Registers) {
     assert_eq!(table, ticket.slot as u64);
-    MAIL.with_borrow_mut(|m| assert!(m[ticket.cpu].replace((ticket, regs)).is_none()));
+    MAIL.with(|m| {
+        let slot = &m[ticket.cpu];
+        assert!(slot.post((ticket, regs)));
+        slot.begin().unwrap().finish();
+    });
 }
 pub(super) fn complete(cpu: usize) -> Option<(Ticket, Registers, Slice)> {
-    let (ticket, regs) = MAIL.with_borrow_mut(|m| m[cpu].take())?;
+    let (ticket, regs) = MAIL.with(|m| m[cpu].collect())?;
     Some((ticket, regs, Slice::default()))
 }
 pub(super) fn park(_: usize) {
-    MAIL.with_borrow(|m| assert!(m.iter().all(Option::is_none)));
+    MAIL.with(|m| assert!(m.iter().all(Slot::empty)));
 }

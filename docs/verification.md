@@ -50,6 +50,7 @@ the same Rust bodies as the corresponding images.
 | [User copies](../verification/space/README.md#user-copies) | Exact acceptance and rejection by the permission loop, conditional on stable active-root and page observations from the memory service |
 | [VirtIO cursor](../verification/virtqueue/README.md) | Outstanding ring capacity, distinct heads, 16-bit index wrap, FIFO completion identity and counter exhaustion |
 | [SMP reservations](../verification/handoff/README.md) | Exclusive CPU, task, principal and space slot, exact return, persistence of outstanding reservations and rejection of stale receipts after reuse |
+| [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission and correct initialization at publication, conditional on the raw atomic and cell adapters |
 
 The space runner also checks user copies. All suites use the pinned
 Verus with `--no-cheating`. Standalone suites repeat some definitions, so
