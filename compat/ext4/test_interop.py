@@ -140,7 +140,7 @@ def run(args):
     for phase, kernel in enumerate(kernels):
         cpio = out / f'phase-{phase}.cpio'
         cpio.write_bytes(archive(phase))
-        command = driver['qemu_command'](qemu, kernel.expanduser().resolve(strict=True), cpio, disk, cpus=args.cpus)
+        command = driver['fixture_command'](qemu, kernel.expanduser().resolve(strict=True), cpio, disk, cpus=args.cpus)
         (out / f'phase-{phase}.command.txt').write_text('\n'.join(map(str, command)) + '\n')
         print(f'boot {phase}: {kernel}', flush=True)
         try:

@@ -130,7 +130,7 @@ def run(args):
                     initrd = out / f'{label}.cpio'
                     archive(initrd, driver, probe, steps)
                     steps = ['/bin/sh /remount-test']
-                command = driver['qemu_command'](args.qemu, kernel, initrd, image,
+                command = driver['fixture_command'](args.qemu, kernel, initrd, image,
                                                  cpus=cpus, readonly=readonly, root=root)
                 (out / f'{label}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
                 print(f'{label}: boot', flush=True)

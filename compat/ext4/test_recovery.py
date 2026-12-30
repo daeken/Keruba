@@ -98,7 +98,7 @@ def run(args):
         raise RuntimeError('Linux forced specimen does not request recovery')
 
     def boot(label, kernel, image, steps, require_linux_replay=False):
-        command = driver['qemu_command'](qemu, kernel, None, image, cpus=args.cpus, root=True)
+        command = driver['fixture_command'](qemu, kernel, None, image, cpus=args.cpus, root=True)
         if '-initrd' in command:
             raise RuntimeError('recovery guest unexpectedly has an initrd')
         (out / f'{label}.command.txt').write_text(shlex.join(map(str, command)) + '\n')

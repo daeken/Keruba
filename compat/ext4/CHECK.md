@@ -38,6 +38,12 @@ including Clang and Rust's LLVM tools. Run with the standard toolchain
 environment. Compiler wrappers and build-flag overrides can change the
 result and cause the preflight check to stop.
 
+All disk test guests start their real-time clock at 2025-01-01 UTC and
+advance with QEMU virtual time. This follows the fixture creation epoch.
+The guest clock and the container running the offline checks can otherwise
+differ enough to generate a future-mount warning. The checker still
+requires a strict clean report. The interactive launchers keep host time.
+
 ## Reading the results
 
 `manifest.json` tracks the commit, worktree state, file digests, reference

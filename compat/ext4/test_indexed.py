@@ -217,7 +217,7 @@ def run(args):
               'sync /root/index/added-$p', 'sync']
 
     def boot(label, kernel, disk, steps, readonly=False):
-        command = driver['qemu_command'](qemu, kernel, None, disk, cpus=args.cpus,
+        command = driver['fixture_command'](qemu, kernel, None, disk, cpus=args.cpus,
                                          readonly=readonly, root=True)
         if '-initrd' in command:
             raise RuntimeError('indexed root test unexpectedly has an initrd')

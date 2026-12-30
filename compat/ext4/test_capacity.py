@@ -61,7 +61,7 @@ def run(args):
         before = test_root.digest(disk)
         initrd = out / f'phase-{phase}.cpio'
         archive(initrd, driver, probe, phase)
-        command = driver['qemu_command'](qemu, kernel, initrd, disk, cpus=args.cpus,
+        command = driver['fixture_command'](qemu, kernel, initrd, disk, cpus=args.cpus,
                                          readonly=readonly, root=False)
         (out / f'phase-{phase}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
         serial = out / f'phase-{phase}.serial.log'

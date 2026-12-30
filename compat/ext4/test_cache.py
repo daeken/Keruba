@@ -80,7 +80,7 @@ def run(args):
     for index, kernel in enumerate((linux, other, linux, other)):
         readonly = index == 3
         before = test_root.digest(disk)
-        command = driver['qemu_command'](qemu, kernel, None, disk, cpus=args.cpus,
+        command = driver['fixture_command'](qemu, kernel, None, disk, cpus=args.cpus,
                                          root=True, readonly=readonly)
         if '-initrd' in command:
             raise RuntimeError('direct-root boot unexpectedly includes an initrd')

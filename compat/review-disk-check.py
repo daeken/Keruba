@@ -126,7 +126,7 @@ def review_boot(directory, suite, boot, cpus, origins):
     require(len(origins) == 1, f'{record}: inconsistent run or emulator')
     original = base / directory.name
     initrd = None if boot.root else original / (boot.label + '.cpio')
-    expected = DRIVER['qemu_command'](args[0], base / KERNELS[boot.guest], initrd,
+    expected = DRIVER['fixture_command'](args[0], base / KERNELS[boot.guest], initrd,
                                       original / boot.disk, cpus=cpus,
                                       readonly=boot.readonly, root=boot.root)
     require(args == list(map(str, expected)), f'{record}: QEMU command')

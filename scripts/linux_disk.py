@@ -32,6 +32,13 @@ def qemu_command(qemu, kernel, archive, disk, *, cpus=1, readonly=False, root=Fa
     return [*command, "-global", "virtio-mmio.force-legacy=false", *block_options(disk, readonly)]
 
 
+def fixture_command(*args, **kwargs):
+    """Start test guests on a common RTC, after the pinned filesystem epoch."""
+    # A wall-clock guest can run a second ahead of the separate offline
+    # checker and produce a spurious last-mount-in-the-future warning.
+    return [*qemu_command(*args, **kwargs), "-rtc", "base=2025-01-01T00:00:00,clock=vm"]
+
+
 def block_options(disk, readonly):
     """Attach one raw data file using the modern MMIO block transport."""
     device = {"driver": "raw", "node-name": "rootfs", "read-only": readonly,

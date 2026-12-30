@@ -69,6 +69,14 @@ class DiskReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(text)
 
+    def test_only_fixtures_use_a_fixed_clock(self):
+        args = ('qemu', 'Image', 'init.cpio', 'disk.img')
+        driver = REVIEW['DRIVER']
+        normal = driver['qemu_command'](*args)
+        self.assertNotIn('-rtc', normal)
+        tested = driver['fixture_command'](*args)
+        self.assertEqual(tested, normal + ['-rtc', 'base=2025-01-01T00:00:00,clock=vm'])
+
     def test_reconstruct_command_from_captured_boot(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
@@ -78,7 +86,7 @@ class DiskReviewTests(unittest.TestCase):
             record = directory / boot.label
             disk = directory / boot.disk
             disk.touch()
-            command = REVIEW['DRIVER']['qemu_command'](
+            command = REVIEW['DRIVER']['fixture_command'](
                 '/tools/qemu', base / 'kernel.Image', None, disk, cpus=4, readonly=True, root=True)
             cmd = record.with_suffix('.command.txt')
             cmd.write_text(shlex.join(map(str, command)))

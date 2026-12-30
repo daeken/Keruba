@@ -37,7 +37,7 @@ def run(args):
     steps = ['mkdir /root/journal', "printf 'journal-linux-write\\n' > /root/journal/content",
              'ln /root/journal/content /root/journal/hard', 'chmod 640 /root/journal/content',
              'sync', "printf 'journal-linux-write\\n' | cmp - /root/journal/content"]
-    command = driver['qemu_command'](qemu, kernel, None, forced, cpus=args.cpus, root=True)
+    command = driver['fixture_command'](qemu, kernel, None, forced, cpus=args.cpus, root=True)
     (out / 'forced.command.txt').write_text(shlex.join(map(str, command)) + '\n')
     print('Linux forced poweroff after sync', flush=True)
     test_root.boot(command, steps, out / 'forced.serial.log', out / 'forced.stderr.log', args.timeout)
@@ -71,7 +71,7 @@ def run(args):
               '[ "$(stat -c %h /root/journal/content)" = 2 ]',
               '[ "$(stat -c %i /root/journal/content)" = "$(stat -c %i /root/journal/hard)" ]',
               'sync', 'mount -n -t ext4 -o remount,ro /dev/vda /']
-    command = driver['qemu_command'](qemu, kernel, None, recovered, cpus=args.cpus, root=True)
+    command = driver['fixture_command'](qemu, kernel, None, recovered, cpus=args.cpus, root=True)
     (out / 'recovered.command.txt').write_text(shlex.join(map(str, command)) + '\n')
     print('Linux recovery and read-only remount', flush=True)
     test_root.boot(command, verify, out / 'recovered.serial.log', out / 'recovered.stderr.log', args.timeout)

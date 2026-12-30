@@ -97,7 +97,7 @@ def run(args):
     copy_new(clean, forced)
 
     def boot(label, kernel, image, steps, readonly=False):
-        command = driver['qemu_command'](qemu, kernel, None, image, cpus=args.cpus,
+        command = driver['fixture_command'](qemu, kernel, None, image, cpus=args.cpus,
                                          root=True, readonly=readonly)
         if '-initrd' in command:
             raise RuntimeError('direct-root boot unexpectedly includes an initrd')

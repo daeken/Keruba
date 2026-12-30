@@ -123,7 +123,7 @@ def run(args):
                     sublabel = f'{label}-{stage}'
                     initrd = out / f'{sublabel}.cpio'
                     make_archive(initrd, commands)
-                    command = driver['qemu_command'](qemu, kernel, initrd, image, cpus=cpus,
+                    command = driver['fixture_command'](qemu, kernel, initrd, image, cpus=cpus,
                                                      readonly=readonly, root=False)
                     (out / f'{sublabel}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
                     before = digest(image)
