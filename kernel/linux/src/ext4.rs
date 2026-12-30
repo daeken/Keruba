@@ -1,0 +1,769 @@
+//! Block and inode access for a clean, single-group, non-journaled ext4 volume.
+//!
+//! The caller serializes access, supplies directory contents, and manages name
+//! lookup and link counts. `begin` persists the dirty flag before mutation.
+//! `sync` persists pending inode and allocation changes. `finish` publishes
+//! the clean flag after the caller has written all directory and inode changes.
+
+mod extents;
+mod inode;
+#[cfg(test)]
+mod tests;
+
+use extents::{Map, block_count};
+use inode::Inode;
+
+pub const BLOCK_SIZE: usize = 4096;
+pub const ROOT_INO: u32 = 2;
+pub const FIRST_INO: u32 = 11;
+pub const MAX_INODES: u32 = 512;
+
+pub type Block = [u8; BLOCK_SIZE];
+
+pub trait Device {
+    fn blocks(&self) -> u64;
+    fn read(&mut self, block: u32, dst: &mut Block) -> Result<(), i32>;
+    fn write(&mut self, block: u32, src: &Block) -> Result<(), i32>;
+    fn flush(&mut self) -> Result<(), i32>;
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Metadata {
+    pub mode: u16,
+    pub uid: u32,
+    pub gid: u32,
+    pub links: u16,
+    pub size: u64,
+    pub atime: u32,
+    pub mtime: u32,
+    pub ctime: u32,
+}
+
+const ENOENT: i32 = 2;
+const EIO: i32 = 5;
+const EBUSY: i32 = 16;
+const EINVAL: i32 = 22;
+const EFBIG: i32 = 27;
+const ENOSPC: i32 = 28;
+const EROFS: i32 = 30;
+const EOPNOTSUPP: i32 = 95;
+
+const SUPER: usize = 1024;
+const INODE_SIZE: usize = 256;
+const INODES_PER_BLOCK: u32 = (BLOCK_SIZE / INODE_SIZE) as u32;
+const INODE_BITMAP_BYTES: usize = MAX_INODES as usize / 8;
+const MIN_BLOCKS: u32 = 8 * 1024 * 1024 / BLOCK_SIZE as u32;
+const MAX_BLOCKS: u32 = (BLOCK_SIZE * 8) as u32;
+const S_IFMT: u16 = 0xf000;
+const S_IFDIR: u16 = 0x4000;
+const S_IFREG: u16 = 0x8000;
+const S_IFLNK: u16 = 0xa000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum State {
+    Clean,
+    Dirty,
+    Failed,
+}
+
+struct Payload<'a> {
+    meta: Metadata,
+    bytes: &'a [u8],
+}
+
+impl<'a> Payload<'a> {
+    fn block(&self, logical: u32) -> Option<&'a [u8]> {
+        let start = u64::from(logical) * BLOCK_SIZE as u64;
+        if start >= self.meta.size {
+            return None;
+        }
+        let start = start as usize;
+        Some(&self.bytes[start..(start + BLOCK_SIZE).min(self.bytes.len())])
+    }
+}
+
+#[derive(Clone)]
+pub struct Volume {
+    blocks: u32,
+    reserved_blocks: u32,
+    inodes: u32,
+    block_bitmap_at: u32,
+    inode_bitmap_at: u32,
+    inode_table_at: u32,
+    block_bitmap: Block,
+    inode_bitmap: [u8; INODE_BITMAP_BYTES],
+    free_blocks: u32,
+    free_inodes: u32,
+    dirs: u16,
+    extra_isize: u16,
+    write_time: u32,
+    updated: bool,
+    state: State,
+}
+
+impl Volume {
+    /// Check the complete inode and block allocation map before allowing writes.
+    pub fn open(dev: &mut dyn Device) -> Result<Self, i32> {
+        if dev.blocks() < MIN_BLOCKS as u64 {
+            return Err(EINVAL);
+        }
+        let mut buf = [0; BLOCK_SIZE];
+        dev.read(0, &mut buf)?;
+        let sb = &buf[SUPER..SUPER * 2];
+        if get16(sb, 0x38) != 0xef53 {
+            return Err(EINVAL);
+        }
+        if get32(sb, 0x4c) != 1
+            || get32(sb, 0x48) != 0
+            || get32(sb, 0x18) != 2
+            || get32(sb, 0x1c) != 2
+            || get32(sb, 0x54) != FIRST_INO
+            || get16(sb, 0x58) != INODE_SIZE as u16
+            || get32(sb, 0x5c) != 0
+            || get32(sb, 0x60) != 0x42
+            || get32(sb, 0x64) != 0x63
+            || !matches!(get16(sb, 0xfe), 0 | 32)
+        {
+            return Err(EOPNOTSUPP);
+        }
+        if get16(sb, 0x3a) != 1 || get32(sb, 0xe8) != 0 {
+            return Err(EIO);
+        }
+        let blocks = get32(sb, 0x4);
+        let reserved_blocks = get32(sb, 0x8);
+        let free_blocks = get32(sb, 0xc);
+        let inodes = get32(sb, 0);
+        let free_inodes = get32(sb, 0x10);
+        let per_group = get32(sb, 0x20);
+        let min_extra = get16(sb, 0x15c);
+        let extra_isize = get16(sb, 0x15e);
+        let write_time = get32(sb, 0x30);
+        if !(MIN_BLOCKS..=MAX_BLOCKS).contains(&blocks)
+            || u64::from(blocks) > dev.blocks()
+            || blocks > per_group
+            || per_group > MAX_BLOCKS
+            || get32(sb, 0x24) != per_group
+            || reserved_blocks > blocks
+            || free_blocks > blocks
+            || !(256..=MAX_INODES).contains(&inodes)
+            || !inodes.is_multiple_of(INODES_PER_BLOCK)
+            || free_inodes > inodes - (FIRST_INO - 1)
+            || inodes != get32(sb, 0x28)
+            || get32(sb, 0x14) != 0
+            || get16(sb, 0x5a) != 0
+            || get16(sb, 0xce) != 0
+            || get32(sb, 0x150) != 0
+            || get32(sb, 0x154) != 0
+            || get32(sb, 0x158) != 0
+            || !(min_extra..=128).contains(&extra_isize)
+            || !min_extra.is_multiple_of(4)
+            || !extra_isize.is_multiple_of(4)
+        {
+            return Err(EIO);
+        }
+        dev.read(1, &mut buf)?;
+        let block_bitmap_at = get32(&buf, 0);
+        let inode_bitmap_at = get32(&buf, 4);
+        let inode_table_at = get32(&buf, 8);
+        let dirs = get16(&buf, 16);
+        let table_end = inode_table_at
+            .checked_add(inodes / INODES_PER_BLOCK)
+            .ok_or(EIO)?;
+        let table = inode_table_at..table_end;
+        if block_bitmap_at == inode_bitmap_at
+            || !(2..blocks).contains(&block_bitmap_at)
+            || !(2..blocks).contains(&inode_bitmap_at)
+            || inode_table_at < 2
+            || table_end > blocks
+            || table.contains(&block_bitmap_at)
+            || table.contains(&inode_bitmap_at)
+            || u32::from(get16(&buf, 12)) != free_blocks
+            || u32::from(get16(&buf, 14)) != free_inodes
+            || get16(&buf, 18) & !4 != 0
+            || buf[20..32].iter().any(|&byte| byte != 0)
+        {
+            return Err(EIO);
+        }
+        let mut block_bitmap = [0; BLOCK_SIZE];
+        dev.read(block_bitmap_at, &mut block_bitmap)?;
+        dev.read(inode_bitmap_at, &mut buf)?;
+        if (0..FIRST_INO - 1).any(|bit| !bit_set(&buf, bit))
+            || (inodes..MAX_BLOCKS).any(|bit| !bit_set(&buf, bit))
+            || (blocks..MAX_BLOCKS).any(|bit| !bit_set(&block_bitmap, bit))
+            || count_free(&buf, inodes) != free_inodes
+            || count_free(&block_bitmap, blocks) != free_blocks
+        {
+            return Err(EIO);
+        }
+        let mut inode_bitmap = [0; INODE_BITMAP_BYTES];
+        inode_bitmap.copy_from_slice(&buf[..INODE_BITMAP_BYTES]);
+        let volume = Self {
+            blocks,
+            reserved_blocks,
+            inodes,
+            block_bitmap_at,
+            inode_bitmap_at,
+            inode_table_at,
+            block_bitmap,
+            inode_bitmap,
+            free_blocks,
+            free_inodes,
+            dirs,
+            extra_isize,
+            write_time,
+            updated: false,
+            state: State::Clean,
+        };
+        volume.validate_allocations(dev)?;
+        Ok(volume)
+    }
+
+    fn validate_allocations(&self, dev: &mut dyn Device) -> Result<(), i32> {
+        let mut claimed = [0; BLOCK_SIZE];
+        for block in [0, 1, self.block_bitmap_at, self.inode_bitmap_at] {
+            set_bit(&mut claimed, block, true);
+        }
+        for block in self.inode_table_at..self.inode_table_end() {
+            set_bit(&mut claimed, block, true);
+        }
+        let mut dirs = 0;
+        let mut buf = [0; BLOCK_SIZE];
+        for table_index in 0..self.inodes / INODES_PER_BLOCK {
+            dev.read(self.inode_table_at + table_index, &mut buf)?;
+            for (slot, bytes) in buf.as_chunks::<INODE_SIZE>().0.iter().enumerate() {
+                let ino = table_index * INODES_PER_BLOCK + slot as u32 + 1;
+                if !bit_set(&self.inode_bitmap, ino - 1) {
+                    continue;
+                }
+                let inode = Inode::from_bytes(bytes);
+                if ino < FIRST_INO && ino != ROOT_INO {
+                    inode.check_reserved()?;
+                    continue;
+                }
+                let meta = inode.metadata()?;
+                let kind = meta.mode & S_IFMT;
+                if ino == ROOT_INO && kind != S_IFDIR {
+                    return Err(EIO);
+                }
+                dirs += u16::from(kind == S_IFDIR);
+                let map = self.map(dev, &inode, meta)?;
+                map.visit_blocks(|block| {
+                    if bit_set(&claimed, block) {
+                        return Err(EIO);
+                    }
+                    set_bit(&mut claimed, block, true);
+                    Ok(())
+                })?;
+            }
+        }
+        if dirs != self.dirs || count_free(&claimed, self.blocks) != self.free_blocks {
+            return Err(EIO);
+        }
+        for block in 0..self.blocks {
+            if bit_set(&claimed, block) != bit_set(&self.block_bitmap, block) {
+                return Err(EIO);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn blocks(&self) -> u32 {
+        self.blocks
+    }
+    pub fn free_blocks(&self) -> u32 {
+        self.free_blocks
+    }
+    pub fn reserved_blocks(&self) -> u32 {
+        self.reserved_blocks
+    }
+    pub fn inodes(&self) -> u32 {
+        self.inodes
+    }
+    pub fn free_inodes(&self) -> u32 {
+        self.free_inodes
+    }
+
+    pub fn inode_allocated(&self, ino: u32) -> bool {
+        (1..=self.inodes).contains(&ino) && bit_set(&self.inode_bitmap, ino - 1)
+    }
+
+    fn inode_table_end(&self) -> u32 {
+        self.inode_table_at + self.inodes / INODES_PER_BLOCK
+    }
+
+    fn is_data_block(&self, block: u32) -> bool {
+        (2..self.blocks).contains(&block)
+            && block != self.block_bitmap_at
+            && block != self.inode_bitmap_at
+            && !(self.inode_table_at..self.inode_table_end()).contains(&block)
+    }
+
+    fn is_allocated_data(&self, block: u32) -> bool {
+        self.is_data_block(block) && bit_set(&self.block_bitmap, block)
+    }
+
+    fn inode_address(&self, ino: u32) -> Result<(u32, usize), i32> {
+        if ino == 0 || ino > self.inodes {
+            return Err(ENOENT);
+        }
+        let slot = ino - 1;
+        Ok((
+            self.inode_table_at + slot / INODES_PER_BLOCK,
+            (slot % INODES_PER_BLOCK) as usize * INODE_SIZE,
+        ))
+    }
+
+    fn load_inode(&self, dev: &mut dyn Device, ino: u32) -> Result<Inode, i32> {
+        let (block, offset) = self.inode_address(ino)?;
+        let mut buf = [0; BLOCK_SIZE];
+        dev.read(block, &mut buf)?;
+        Ok(Inode::from_bytes(&buf[offset..offset + INODE_SIZE]))
+    }
+
+    fn inode(&self, dev: &mut dyn Device, ino: u32) -> Result<Inode, i32> {
+        if (ino < FIRST_INO && ino != ROOT_INO) || !self.inode_allocated(ino) {
+            return Err(ENOENT);
+        }
+        self.load_inode(dev, ino)
+    }
+
+    fn write_inode(&self, dev: &mut dyn Device, ino: u32, inode: &Inode) -> Result<(), i32> {
+        let (block, offset) = self.inode_address(ino)?;
+        let mut buf = [0; BLOCK_SIZE];
+        dev.read(block, &mut buf)?;
+        let slot = &mut buf[offset..offset + INODE_SIZE];
+        if slot != inode.bytes() {
+            slot.copy_from_slice(inode.bytes());
+            dev.write(block, &buf)?;
+        }
+        Ok(())
+    }
+
+    pub fn stat(&self, dev: &mut dyn Device, ino: u32) -> Result<Metadata, i32> {
+        self.inode(dev, ino)?.metadata()
+    }
+
+    pub fn allocated_sectors(&self, dev: &mut dyn Device, ino: u32) -> Result<u32, i32> {
+        let inode = self.inode(dev, ino)?;
+        inode.metadata()?;
+        Ok(inode.sectors())
+    }
+
+    /// Visit file block ranges with initialized on-disk data, in file order.
+    pub fn initialized_blocks(
+        &self,
+        dev: &mut dyn Device,
+        ino: u32,
+        visit: impl FnMut(u32, u32) -> Result<(), i32>,
+    ) -> Result<(), i32> {
+        let inode = self.inode(dev, ino)?;
+        self.map(dev, &inode, inode.metadata()?)?
+            .initialized_blocks(visit)
+    }
+
+    fn map(&self, dev: &mut dyn Device, inode: &Inode, meta: Metadata) -> Result<Map, i32> {
+        if inode.fast_symlink(meta) {
+            return Ok(Map::new());
+        }
+        let map = Map::load(dev, inode.payload(), |block| self.is_allocated_data(block))?;
+        map.check(meta, inode.sectors())?;
+        Ok(map)
+    }
+
+    /// Read at most `out.len()` bytes, with zeroes for holes and unwritten extents.
+    pub fn read(
+        &self,
+        dev: &mut dyn Device,
+        ino: u32,
+        offset: u64,
+        out: &mut [u8],
+    ) -> Result<usize, i32> {
+        let inode = self.inode(dev, ino)?;
+        let meta = inode.metadata()?;
+        let remaining = usize::try_from(meta.size.saturating_sub(offset)).unwrap_or(usize::MAX);
+        let len = out.len().min(remaining);
+        if len == 0 {
+            return Ok(0);
+        }
+        if inode.fast_symlink(meta) {
+            let offset = offset as usize;
+            out[..len].copy_from_slice(&inode.payload()[offset..offset + len]);
+            return Ok(len);
+        }
+        let map = self.map(dev, &inode, meta)?;
+        let mut buf = [0; BLOCK_SIZE];
+        let mut done = 0;
+        while done < len {
+            let pos = offset + done as u64;
+            let file_block = (pos / BLOCK_SIZE as u64) as u32;
+            let within = (pos % BLOCK_SIZE as u64) as usize;
+            let take = (len - done).min(BLOCK_SIZE - within);
+            let dst = &mut out[done..done + take];
+            match map.physical(file_block) {
+                Some((physical, false)) => {
+                    dev.read(physical, &mut buf)?;
+                    dst.copy_from_slice(&buf[within..within + take]);
+                }
+                _ => dst.fill(0),
+            }
+            done += take;
+        }
+        Ok(len)
+    }
+
+    pub fn begin(&mut self, dev: &mut dyn Device) -> Result<(), i32> {
+        match self.state {
+            State::Clean => {}
+            State::Dirty => return Ok(()),
+            State::Failed => return Err(EIO),
+        }
+        self.state = State::Failed;
+        self.write_super(dev, false)?;
+        dev.flush()?;
+        self.state = State::Dirty;
+        Ok(())
+    }
+
+    fn writable(&self) -> Result<(), i32> {
+        match self.state {
+            State::Dirty => Ok(()),
+            State::Clean => Err(EROFS),
+            State::Failed => Err(EIO),
+        }
+    }
+
+    pub fn create(
+        &mut self,
+        dev: &mut dyn Device,
+        meta: Metadata,
+        data: &[u8],
+    ) -> Result<u32, i32> {
+        self.writable()?;
+        let ino = (FIRST_INO..=self.inodes)
+            .find(|&ino| !self.inode_allocated(ino))
+            .ok_or(ENOSPC)?;
+        self.create_at(dev, ino, meta, data)?;
+        Ok(ino)
+    }
+
+    /// Allocate a caller-selected inode number at or above the first freeable inode.
+    pub fn create_at(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        meta: Metadata,
+        data: &[u8],
+    ) -> Result<(), i32> {
+        self.create_at_with_blocks(dev, ino, meta, data, |_| false)
+    }
+
+    /// Create an inode and store regular-file zero blocks selected by `is_initialized`.
+    pub fn create_at_with_blocks(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        meta: Metadata,
+        data: &[u8],
+        is_initialized: impl Fn(u32) -> bool,
+    ) -> Result<(), i32> {
+        self.writable()?;
+        Inode::check_data(meta, data)?;
+        if !(FIRST_INO..=self.inodes).contains(&ino) {
+            return Err(EINVAL);
+        }
+        if self.inode_allocated(ino) {
+            return Err(EBUSY);
+        }
+        let generation = self.load_inode(dev, ino)?.generation().wrapping_add(1);
+        let inode = Inode::new(meta, self.extra_isize, generation);
+        self.install(
+            dev,
+            ino,
+            inode,
+            Payload { meta, bytes: data },
+            &Map::new(),
+            |logical, _| is_initialized(logical),
+        )?;
+        set_bit(&mut self.inode_bitmap, ino - 1, true);
+        self.free_inodes -= 1;
+        if meta.mode & S_IFMT == S_IFDIR {
+            self.dirs += 1;
+        }
+        self.updated = true;
+        Ok(())
+    }
+
+    pub fn replace(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        meta: Metadata,
+        data: &[u8],
+    ) -> Result<(), i32> {
+        self.replace_payload(dev, ino, meta, data, |_, initialized| initialized)
+    }
+
+    /// Replace an inode's payload and the set of materialized regular-file zero blocks.
+    pub fn replace_with_blocks(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        meta: Metadata,
+        data: &[u8],
+        is_initialized: impl Fn(u32) -> bool,
+    ) -> Result<(), i32> {
+        self.replace_payload(dev, ino, meta, data, |logical, _| is_initialized(logical))
+    }
+
+    fn replace_payload(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        meta: Metadata,
+        data: &[u8],
+        is_initialized: impl Fn(u32, bool) -> bool,
+    ) -> Result<(), i32> {
+        self.writable()?;
+        Inode::check_data(meta, data)?;
+        let inode = self.inode(dev, ino)?;
+        let old = inode.metadata()?;
+        if old.mode & S_IFMT != meta.mode & S_IFMT {
+            return Err(EINVAL);
+        }
+        let map = self.map(dev, &inode, old)?;
+        self.install(
+            dev,
+            ino,
+            inode,
+            Payload { meta, bytes: data },
+            &map,
+            is_initialized,
+        )
+    }
+
+    pub fn set_metadata(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        meta: Metadata,
+    ) -> Result<(), i32> {
+        self.writable()?;
+        let mut inode = self.inode(dev, ino)?;
+        let old = inode.metadata()?;
+        if old.mode & S_IFMT != meta.mode & S_IFMT || old.size != meta.size || meta.links == 0 {
+            return Err(EINVAL);
+        }
+        inode.set_metadata(meta);
+        self.state = State::Failed;
+        self.write_inode(dev, ino, &inode)?;
+        self.state = State::Dirty;
+        Ok(())
+    }
+
+    fn install(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        mut inode: Inode,
+        payload: Payload<'_>,
+        old: &Map,
+        is_initialized: impl Fn(u32, bool) -> bool,
+    ) -> Result<(), i32> {
+        let mut bitmap = self.block_bitmap;
+        let mut map = Map::new();
+        let mut next_free = 2;
+        let kind = payload.meta.mode & S_IFMT;
+        let fast = kind == S_IFLNK && payload.bytes.len() < inode::PAYLOAD_SIZE;
+        let materialize = |logical: u32, already_initialized: bool| {
+            !fast
+                && payload.block(logical).is_some_and(|bytes| {
+                    kind != S_IFREG
+                        || is_initialized(logical, already_initialized)
+                        || bytes.iter().any(|&byte| byte != 0)
+                })
+        };
+        old.visit_data(|logical, physical| {
+            if !materialize(logical, matches!(old.physical(logical), Some((_, false)))) {
+                set_bit(&mut bitmap, physical, false);
+            }
+            Ok(())
+        })?;
+        for &physical in old.nodes() {
+            set_bit(&mut bitmap, physical, false);
+        }
+        let retained = bitmap;
+        for logical in 0..block_count(payload.meta.size) {
+            let logical = logical as u32;
+            let physical = match old.physical(logical) {
+                Some((physical, _)) if bit_set(&retained, physical) => physical,
+                None if materialize(logical, false) => {
+                    allocate(&mut bitmap, self.blocks, &mut next_free)?
+                }
+                _ => continue,
+            };
+            map.add_block(logical, physical)?;
+        }
+        for index in 0..map.node_count() {
+            let prior = old.nodes().get(index).copied();
+            let physical = match prior.filter(|&block| !bit_set(&bitmap, block)) {
+                Some(block) => {
+                    set_bit(&mut bitmap, block, true);
+                    block
+                }
+                None => allocate(&mut bitmap, self.blocks, &mut next_free)?,
+            };
+            map.set_node(index, physical);
+        }
+        inode.set_metadata(payload.meta);
+        if fast {
+            inode.set_fast_symlink(payload.bytes);
+        } else {
+            inode.set_extent_payload(&map);
+        }
+        self.state = State::Failed;
+        let mut old_block = [0; BLOCK_SIZE];
+        let mut next_block = [0; BLOCK_SIZE];
+        map.visit_data(|logical, physical| {
+            let data = payload.block(logical).ok_or(EIO)?;
+            next_block[..data.len()].copy_from_slice(data);
+            next_block[data.len()..].fill(0);
+            dev.read(physical, &mut old_block)?;
+            if old_block != next_block {
+                dev.write(physical, &next_block)?;
+            }
+            Ok(())
+        })?;
+        for (index, physical) in map.nodes().iter().copied().enumerate() {
+            map.encode_leaf(index, &mut next_block);
+            dev.read(physical, &mut old_block)?;
+            if old_block != next_block {
+                dev.write(physical, &next_block)?;
+            }
+        }
+        self.write_inode(dev, ino, &inode)?;
+        if self.block_bitmap != bitmap {
+            self.free_blocks = count_free(&bitmap, self.blocks);
+            self.block_bitmap = bitmap;
+            self.updated = true;
+        }
+        self.state = State::Dirty;
+        Ok(())
+    }
+
+    /// Release a final inode after the caller has removed its last directory entry.
+    pub fn remove(&mut self, dev: &mut dyn Device, ino: u32) -> Result<(), i32> {
+        self.writable()?;
+        if ino == ROOT_INO {
+            return Err(EBUSY);
+        }
+        let inode = self.inode(dev, ino)?;
+        let meta = inode.metadata()?;
+        let map = self.map(dev, &inode, meta)?;
+        let deleted = Inode::deleted(inode.generation(), self.write_time.max(1));
+        self.state = State::Failed;
+        self.write_inode(dev, ino, &deleted)?;
+        map.visit_blocks(|block| {
+            set_bit(&mut self.block_bitmap, block, false);
+            Ok(())
+        })?;
+        self.free_blocks += map.sectors() / (BLOCK_SIZE as u32 / 512);
+        self.free_inodes += 1;
+        if meta.mode & S_IFMT == S_IFDIR {
+            self.dirs -= 1;
+        }
+        set_bit(&mut self.inode_bitmap, ino - 1, false);
+        self.state = State::Dirty;
+        self.updated = true;
+        Ok(())
+    }
+
+    fn write_super(&self, dev: &mut dyn Device, clean: bool) -> Result<(), i32> {
+        let mut buf = [0; BLOCK_SIZE];
+        dev.read(0, &mut buf)?;
+        let sb = &mut buf[SUPER..SUPER * 2];
+        put32(sb, 0xc, self.free_blocks);
+        put32(sb, 0x10, self.free_inodes);
+        put16(sb, 0x3a, u16::from(clean));
+        dev.write(0, &buf)
+    }
+
+    pub fn sync(&mut self, dev: &mut dyn Device) -> Result<(), i32> {
+        if self.state == State::Clean {
+            return Ok(());
+        }
+        self.writable()?;
+        self.state = State::Failed;
+        dev.flush()?;
+        if self.updated {
+            dev.write(self.block_bitmap_at, &self.block_bitmap)?;
+            let mut buf = [0xff; BLOCK_SIZE];
+            buf[..INODE_BITMAP_BYTES].copy_from_slice(&self.inode_bitmap);
+            dev.write(self.inode_bitmap_at, &buf)?;
+            dev.read(1, &mut buf)?;
+            put16(&mut buf, 12, self.free_blocks as u16);
+            put16(&mut buf, 14, self.free_inodes as u16);
+            put16(&mut buf, 16, self.dirs);
+            dev.write(1, &buf)?;
+            self.write_super(dev, false)?;
+            dev.flush()?;
+            self.updated = false;
+        }
+        self.state = State::Dirty;
+        Ok(())
+    }
+
+    pub fn finish(&mut self, dev: &mut dyn Device) -> Result<(), i32> {
+        if self.state == State::Clean {
+            return Ok(());
+        }
+        self.sync(dev)?;
+        self.state = State::Failed;
+        self.write_super(dev, true)?;
+        dev.flush()?;
+        self.state = State::Clean;
+        Ok(())
+    }
+}
+
+fn allocate(bits: &mut Block, blocks: u32, next: &mut u32) -> Result<u32, i32> {
+    let block = (*next..blocks)
+        .find(|&block| !bit_set(bits, block))
+        .ok_or(ENOSPC)?;
+    set_bit(bits, block, true);
+    *next = block + 1;
+    Ok(block)
+}
+
+fn count_free(bits: &[u8], end: u32) -> u32 {
+    (0..end).filter(|&bit| !bit_set(bits, bit)).count() as u32
+}
+
+fn bit_set(bits: &[u8], bit: u32) -> bool {
+    bits[bit as usize / 8] & (1 << (bit % 8)) != 0
+}
+
+fn set_bit(bits: &mut [u8], bit: u32, value: bool) {
+    let byte = &mut bits[bit as usize / 8];
+    let mask = 1 << (bit % 8);
+    if value {
+        *byte |= mask;
+    } else {
+        *byte &= !mask;
+    }
+}
+
+fn get16(buf: &[u8], off: usize) -> u16 {
+    u16::from_le_bytes([buf[off], buf[off + 1]])
+}
+
+fn get32(buf: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+}
+
+fn put16(buf: &mut [u8], off: usize, val: u16) {
+    buf[off..off + 2].copy_from_slice(&val.to_le_bytes());
+}
+
+fn put32(buf: &mut [u8], off: usize, val: u32) {
+    buf[off..off + 4].copy_from_slice(&val.to_le_bytes());
+}

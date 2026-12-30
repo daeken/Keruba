@@ -1,0 +1,439 @@
+use super::*;
+use std::{env, fs, io::Write, vec, vec::Vec};
+
+struct Disk {
+    bytes: Vec<u8>,
+    writes: Vec<u32>,
+    flushes: usize,
+    fail_next_write: bool,
+    fail_next_flush: bool,
+}
+
+impl Disk {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            writes: Vec::new(),
+            flushes: 0,
+            fail_next_write: false,
+            fail_next_flush: false,
+        }
+    }
+
+    fn block(&mut self, block: u32) -> &mut [u8] {
+        let start = block as usize * BLOCK_SIZE;
+        &mut self.bytes[start..start + BLOCK_SIZE]
+    }
+
+    fn fs_state(&self) -> u16 {
+        get16(&self.bytes, SUPER + 0x3a)
+    }
+}
+
+impl Device for Disk {
+    fn blocks(&self) -> u64 {
+        (self.bytes.len() / BLOCK_SIZE) as u64
+    }
+
+    fn read(&mut self, block: u32, dst: &mut Block) -> Result<(), i32> {
+        dst.copy_from_slice(self.block(block));
+        Ok(())
+    }
+
+    fn write(&mut self, block: u32, src: &Block) -> Result<(), i32> {
+        if core::mem::take(&mut self.fail_next_write) {
+            return Err(EIO);
+        }
+        self.writes.push(block);
+        self.block(block).copy_from_slice(src);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), i32> {
+        if core::mem::take(&mut self.fail_next_flush) {
+            return Err(EIO);
+        }
+        self.flushes += 1;
+        Ok(())
+    }
+}
+
+fn meta(mode: u16, size: usize, links: u16) -> Metadata {
+    Metadata {
+        mode,
+        size: size as u64,
+        links,
+        atime: 1_700_000_000,
+        ctime: 1_700_000_000,
+        mtime: 1_700_000_000,
+        ..Metadata::default()
+    }
+}
+
+fn image(inodes: u32) -> Disk {
+    let mut dev = Disk::new(vec![0; MIN_BLOCKS as usize * BLOCK_SIZE]);
+    let root = 4 + inodes / INODES_PER_BLOCK;
+    let free_blocks = MIN_BLOCKS - (root + 1);
+    let free_inodes = inodes - 10;
+    let sb = &mut dev.block(0)[SUPER..SUPER * 2];
+    for (offset, value) in [
+        (0, inodes),
+        (4, MIN_BLOCKS),
+        (0xc, free_blocks),
+        (0x10, free_inodes),
+        (0x18, 2),
+        (0x1c, 2),
+        (0x20, MAX_BLOCKS),
+        (0x24, MAX_BLOCKS),
+        (0x28, inodes),
+        (0x30, 1_700_000_000),
+        (0x4c, 1),
+        (0x54, FIRST_INO),
+        (0x60, 0x42),
+        (0x64, 0x63),
+    ] {
+        put32(sb, offset, value);
+    }
+    for (offset, value) in [
+        (0x38, 0xef53),
+        (0x3a, 1),
+        (0x58, INODE_SIZE as u16),
+        (0x15c, 32),
+        (0x15e, 32),
+    ] {
+        put16(sb, offset, value);
+    }
+    let group = dev.block(1);
+    put32(group, 0, 2);
+    put32(group, 4, 3);
+    put32(group, 8, 4);
+    put16(group, 12, free_blocks as u16);
+    put16(group, 14, free_inodes as u16);
+    put16(group, 16, 1);
+    put16(group, 18, 4);
+    for block in (0..=root).chain(MIN_BLOCKS..MAX_BLOCKS) {
+        set_bit(dev.block(2), block, true);
+    }
+    for ino in (0..10).chain(inodes..MAX_BLOCKS) {
+        set_bit(dev.block(3), ino, true);
+    }
+    let root_record = meta(S_IFDIR | 0o755, BLOCK_SIZE, 2);
+    let mut inode = Inode::new(root_record, 32, 1);
+    inode.set_metadata(root_record);
+    let mut map = Map::new();
+    map.add_block(0, root).unwrap();
+    inode.set_extent_payload(&map);
+    dev.block(4)[INODE_SIZE..INODE_SIZE * 2].copy_from_slice(inode.bytes());
+    blank_dir(dev.block(root), ROOT_INO, ROOT_INO);
+    dev
+}
+
+fn blank_dir(dir: &mut [u8], ino: u32, parent: u32) {
+    dir.fill(0);
+    dir_entry(&mut dir[..12], ino, b".", 2);
+    dir_entry(&mut dir[12..], parent, b"..", 2);
+}
+
+fn dir_entry(record: &mut [u8], ino: u32, name: &[u8], kind: u8) {
+    put32(record, 0, ino);
+    put16(record, 4, record.len() as u16);
+    record[6] = name.len() as u8;
+    record[7] = kind;
+    record[8..8 + name.len()].copy_from_slice(name);
+}
+
+fn append_entry(dir: &mut [u8], ino: u32, name: &[u8], kind: u8) {
+    let mut offset = 0;
+    loop {
+        let end = offset + usize::from(get16(dir, offset + 4));
+        assert!(end > offset && end <= dir.len());
+        if end == dir.len() {
+            let used = (usize::from(dir[offset + 6]) + 8).next_multiple_of(4);
+            let next = offset + used;
+            put16(dir, offset + 4, used as u16);
+            dir_entry(&mut dir[next..], ino, name, kind);
+            break;
+        }
+        offset = end;
+    }
+}
+
+#[test]
+fn dirty_state_orders_writes_and_refuses_failed_mounts() {
+    let mut dev = image(256);
+    let mut volume = Volume::open(&mut dev).unwrap();
+    assert_eq!(
+        volume.create(&mut dev, meta(S_IFREG, 1, 1), b"a"),
+        Err(EROFS)
+    );
+    volume.begin(&mut dev).unwrap();
+    assert_eq!(dev.fs_state(), 0);
+    assert_eq!(dev.writes.as_slice(), &[0]);
+    assert_eq!(dev.flushes, 1);
+    assert!(matches!(Volume::open(&mut dev), Err(EIO)));
+    let ino = volume.create(&mut dev, meta(S_IFREG, 1, 1), b"a").unwrap();
+    assert!(volume.inode_allocated(ino));
+    assert_eq!(volume.free_inodes(), 245);
+    assert_ne!(dev.writes.last(), Some(&2));
+    volume.sync(&mut dev).unwrap();
+    assert_eq!(&dev.writes[dev.writes.len() - 4..], &[2, 3, 1, 0]);
+    assert_eq!(dev.fs_state(), 0);
+    volume.remove(&mut dev, ino).unwrap();
+    volume.finish(&mut dev).unwrap();
+    assert_eq!(dev.fs_state(), 1);
+    assert_eq!(Volume::open(&mut dev).unwrap().free_inodes(), 246);
+
+    volume.begin(&mut dev).unwrap();
+    dev.fail_next_write = true;
+    assert_eq!(volume.create(&mut dev, meta(S_IFREG, 1, 1), b"a"), Err(EIO));
+    assert_eq!(volume.finish(&mut dev), Err(EIO));
+    assert_eq!(dev.fs_state(), 0);
+    assert!(matches!(Volume::open(&mut dev), Err(EIO)));
+}
+
+#[test]
+fn checks_bitmap_geometry_and_rejects_metadata_aliases() {
+    let mut dev = image(512);
+    assert_eq!(Volume::open(&mut dev).unwrap().inodes(), 512);
+    let sb = &mut dev.block(0)[SUPER..SUPER * 2];
+    put32(sb, 0x64, 0x463);
+    assert!(matches!(Volume::open(&mut dev), Err(EOPNOTSUPP)));
+    put32(dev.block(0), SUPER + 0x64, 0x63);
+    set_bit(dev.block(2), MAX_BLOCKS - 1, false);
+    assert!(matches!(Volume::open(&mut dev), Err(EIO)));
+    set_bit(dev.block(2), MAX_BLOCKS - 1, true);
+    put32(dev.block(4), INODE_SIZE + 0x28 + 12 + 8, 4);
+    assert!(matches!(Volume::open(&mut dev), Err(EIO)));
+    assert!(dev.writes.is_empty());
+}
+
+#[test]
+fn sparse_data_and_index_blocks_are_reclaimed_on_shrink() {
+    let mut dev = image(256);
+    let mut volume = Volume::open(&mut dev).unwrap();
+    let free = volume.free_blocks();
+    volume.begin(&mut dev).unwrap();
+    let mut data = vec![0; 683 * BLOCK_SIZE + 5];
+    for block in (0..=682).step_by(2) {
+        data[block * BLOCK_SIZE] = 0xab;
+    }
+    let mut regular = meta(S_IFREG | 0o640, data.len(), 2);
+    regular.uid = 0x12_3456;
+    regular.gid = 0x89_abcd;
+    regular.mtime = 0x8000_0000;
+    volume.create_at(&mut dev, 255, regular, &data).unwrap();
+    assert_eq!(volume.allocated_sectors(&mut dev, 255).unwrap(), 344 * 8);
+    assert_eq!(volume.free_blocks(), free - 344);
+    assert_eq!(volume.stat(&mut dev, 255).unwrap(), regular);
+    let mut copied = vec![0x99; data.len()];
+    assert_eq!(
+        volume.read(&mut dev, 255, 0, &mut copied).unwrap(),
+        data.len()
+    );
+    assert_eq!(copied, data);
+    let mut ranges = Vec::new();
+    volume
+        .initialized_blocks(&mut dev, 255, |start, count| {
+            ranges.push((start, count));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(ranges.len(), 342);
+    assert_eq!(ranges[341], (682, 1));
+    regular.links = 1;
+    volume.set_metadata(&mut dev, 255, regular).unwrap();
+    assert_eq!(volume.stat(&mut dev, 255).unwrap().links, 1);
+    regular.size = 3;
+    volume.replace(&mut dev, 255, regular, b"abc").unwrap();
+    assert_eq!(volume.free_blocks(), free - 1);
+    volume.remove(&mut dev, 255).unwrap();
+    assert_eq!(volume.free_blocks(), free);
+    let ino = volume.create(&mut dev, meta(S_IFREG, 1, 1), b"x").unwrap();
+    assert_eq!(ino, FIRST_INO);
+    volume.remove(&mut dev, ino).unwrap();
+    volume.finish(&mut dev).unwrap();
+    assert_eq!(Volume::open(&mut dev).unwrap().free_blocks(), free);
+}
+
+#[test]
+fn materialized_zero_blocks_round_trip_and_can_be_punched() {
+    let mut dev = image(256);
+    let mut volume = Volume::open(&mut dev).unwrap();
+    let free = volume.free_blocks();
+    volume.begin(&mut dev).unwrap();
+    let zeroes = [0; 3 * BLOCK_SIZE];
+    let regular = meta(S_IFREG, zeroes.len(), 1);
+    volume
+        .create_at_with_blocks(&mut dev, FIRST_INO, regular, &zeroes, |block| block == 1)
+        .unwrap();
+    volume
+        .replace(&mut dev, FIRST_INO, regular, &zeroes)
+        .unwrap();
+    volume
+        .initialized_blocks(&mut dev, FIRST_INO, |block, len| {
+            assert_eq!((block, len), (1, 1));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(volume.free_blocks(), free - 1);
+    volume
+        .replace_with_blocks(&mut dev, FIRST_INO, regular, &zeroes, |_| false)
+        .unwrap();
+    volume
+        .initialized_blocks(&mut dev, FIRST_INO, |_, _| panic!("hole was materialized"))
+        .unwrap();
+    assert_eq!(volume.free_blocks(), free);
+}
+
+#[test]
+fn symlink_boundary_and_inode_exhaustion() {
+    let mut dev = image(256);
+    let mut volume = Volume::open(&mut dev).unwrap();
+    let free = volume.free_blocks();
+    volume.begin(&mut dev).unwrap();
+    let short = [b's'; 59];
+    let long = [b'l'; 60];
+    let ino = volume
+        .create(&mut dev, meta(S_IFLNK | 0o777, short.len(), 1), &short)
+        .unwrap();
+    assert_eq!(volume.allocated_sectors(&mut dev, ino).unwrap(), 0);
+    volume
+        .replace(&mut dev, ino, meta(S_IFLNK | 0o777, long.len(), 1), &long)
+        .unwrap();
+    let mut target = [0; 60];
+    assert_eq!(volume.read(&mut dev, ino, 0, &mut target).unwrap(), 60);
+    assert_eq!(target, long);
+    assert_eq!(volume.allocated_sectors(&mut dev, ino).unwrap(), 8);
+    volume
+        .replace(&mut dev, ino, meta(S_IFLNK | 0o777, short.len(), 1), &short)
+        .unwrap();
+    assert_eq!(volume.free_blocks(), free);
+    for expected in FIRST_INO + 1..=256 {
+        assert_eq!(
+            volume.create(&mut dev, meta(S_IFREG, 0, 1), &[]),
+            Ok(expected)
+        );
+    }
+    assert_eq!(
+        volume.create(&mut dev, meta(S_IFREG, 0, 1), &[]),
+        Err(ENOSPC)
+    );
+    volume.remove(&mut dev, 256).unwrap();
+    assert_eq!(volume.create(&mut dev, meta(S_IFREG, 0, 1), &[]), Ok(256));
+}
+
+#[test]
+fn block_exhaustion_keeps_old_data_and_can_be_retried() {
+    let mut dev = image(256);
+    let mut volume = Volume::open(&mut dev).unwrap();
+    volume.begin(&mut dev).unwrap();
+    let data = vec![0xa5; volume.free_blocks() as usize * BLOCK_SIZE];
+    let inode = volume
+        .create(&mut dev, meta(S_IFREG, data.len(), 1), &data)
+        .unwrap();
+    assert_eq!(volume.free_blocks(), 0);
+    let writes = dev.writes.len();
+    assert_eq!(
+        volume.create(&mut dev, meta(S_IFREG, 1, 1), b"x"),
+        Err(ENOSPC)
+    );
+    assert_eq!(dev.writes.len(), writes);
+    let data = &data[..data.len() - BLOCK_SIZE];
+    volume
+        .replace(&mut dev, inode, meta(S_IFREG, data.len(), 1), data)
+        .unwrap();
+    assert_eq!(volume.free_blocks(), 1);
+    assert_eq!(
+        volume.create(&mut dev, meta(S_IFREG, 1, 1), b"x"),
+        Ok(inode + 1)
+    );
+    let mut tail = [0; 4];
+    assert_eq!(
+        volume.read(&mut dev, inode, data.len() as u64 - 2, &mut tail),
+        Ok(2)
+    );
+    assert_eq!(tail, [0xa5, 0xa5, 0, 0]);
+}
+
+/// Run e2fsck -fn and debugfs against the resulting disposable image.
+#[test]
+#[ignore = "requires KERUBA_EXT4_TEST_SOURCE and a fresh KERUBA_EXT4_TEST_OUTPUT path"]
+fn e2fsprogs_image_round_trip() {
+    let source = env::var_os("KERUBA_EXT4_TEST_SOURCE").unwrap();
+    let output = env::var_os("KERUBA_EXT4_TEST_OUTPUT").unwrap();
+    let mut dev = Disk::new(fs::read(source).unwrap());
+    let mut volume = Volume::open(&mut dev).unwrap();
+    let root = volume.stat(&mut dev, ROOT_INO).unwrap();
+    let mut dir = vec![0; root.size as usize];
+    assert_eq!(volume.read(&mut dev, ROOT_INO, 0, &mut dir), Ok(dir.len()));
+    volume.begin(&mut dev).unwrap();
+    let child = volume
+        .create(
+            &mut dev,
+            meta(S_IFDIR | 0o700, BLOCK_SIZE, 2),
+            &[0; BLOCK_SIZE],
+        )
+        .unwrap();
+    append_entry(&mut dir, child, b"keruba-host-test", 2);
+    volume
+        .replace(
+            &mut dev,
+            ROOT_INO,
+            Metadata {
+                links: root.links + 1,
+                ..root
+            },
+            &dir,
+        )
+        .unwrap();
+    let mut dir = [0; BLOCK_SIZE];
+    blank_dir(&mut dir, child, ROOT_INO);
+    let mut payload = vec![0; 32 * BLOCK_SIZE + 9];
+    for block in (0..32).step_by(2) {
+        payload[block * BLOCK_SIZE] = b'a' + block as u8 % 26;
+    }
+    let mut regular = meta(S_IFREG | 0o640, payload.len(), 2);
+    regular.uid = 123_456;
+    regular.gid = 456_789;
+    let file = volume.create(&mut dev, regular, &payload).unwrap();
+    let reused = volume
+        .create(&mut dev, meta(S_IFREG | 0o600, 4, 1), b"gone")
+        .unwrap();
+    volume.remove(&mut dev, reused).unwrap();
+    let short = volume
+        .create(&mut dev, meta(S_IFLNK | 0o777, 4, 1), b"file")
+        .unwrap();
+    assert_eq!(short, reused);
+    let long_payload = [b'x'; 60];
+    let long = volume
+        .create(
+            &mut dev,
+            meta(S_IFLNK | 0o777, long_payload.len(), 1),
+            &long_payload,
+        )
+        .unwrap();
+    for (ino, name, kind) in [
+        (file, b"file".as_slice(), 1),
+        (file, b"hardlink", 1),
+        (short, b"short", 7),
+        (long, b"long", 7),
+    ] {
+        append_entry(&mut dir, ino, name, kind);
+    }
+    volume
+        .replace(&mut dev, child, meta(S_IFDIR | 0o700, BLOCK_SIZE, 2), &dir)
+        .unwrap();
+    volume.finish(&mut dev).unwrap();
+    let reopened = Volume::open(&mut dev).unwrap();
+    assert_eq!(reopened.stat(&mut dev, file).unwrap(), regular);
+    let mut read = vec![0xff; payload.len()];
+    assert_eq!(reopened.read(&mut dev, file, 0, &mut read), Ok(read.len()));
+    assert_eq!(read, payload);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)
+        .unwrap()
+        .write_all(&dev.bytes)
+        .unwrap();
+}

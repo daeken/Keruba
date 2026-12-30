@@ -6,6 +6,8 @@
 pub const TASK_COMM_LEN: usize = 16;
 
 pub mod elf;
+#[cfg(feature = "disk")]
+pub mod ext4;
 pub mod fd;
 pub mod fdt;
 pub mod layout;
