@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: MIT
 """Host checks for the Linux launchers' QEMU CPU options."""
 
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +21,36 @@ DIFFERENTIAL = REFERENCE.with_name("run-ssh-pair.py")
 
 
 class CpuOptionsTests(unittest.TestCase):
+    def test_failed_linux_boot_blocks_only_its_pair_and_still_fails_the_run(self):
+        check = runpy.run_path(str(ROOT / "scripts/linux_check.py"))["run_checks"]
+        opts = SimpleNamespace(network=True, smp=True, stress=True, paired=True, clang="clang")
+        record = {"checks": [], "kernels": {}, "inputs_sha256": "test"}
+
+        def finish(cmd, **kwargs):
+            name = Path(kwargs["stdout"].name).stem
+            return subprocess.CompletedProcess(cmd, int(name in {"linux-2cpu", "immediate-linux"}))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for profile in ("image", "network"):
+                target = root / "target/linux" / profile
+                target.mkdir(parents=True)
+                (target / "Image").write_bytes(b"fixture")
+            with (patch.dict(check.__globals__, ROOT=root),
+                  patch.object(subprocess, "run", side_effect=finish),
+                  patch.object(subprocess, "check_output", side_effect=["host: test", "/rust"]),
+                  redirect_stderr(StringIO()), redirect_stdout(StringIO()),
+                  self.assertRaises(RuntimeError) as failure):
+                check(opts, root, record)
+        statuses = {c["name"]: c["status"] for c in record["checks"]}
+        self.assertNotIn("paired-2cpu", statuses)
+        for name in ("linux-2cpu", "immediate-linux"):
+            self.assertEqual(statuses[name], 1)
+            self.assertIn(name + " failed", str(failure.exception))
+        for name in ("paired", "paired-3cpu", "paired-4cpu", "concurrent-smp-keruba",
+                     "ssh-series", "smp", "immediate-keruba"):
+            self.assertEqual(statuses[name], 0)
+
     def test_only_cpu_options_change_in_command(self):
         shell = runpy.run_path(str(SHELL))
         reference = runpy.run_path(str(REFERENCE))

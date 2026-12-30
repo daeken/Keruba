@@ -113,6 +113,24 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   CPUs and a pinned command reported one. A separate Keruba boot passed
   25 command sessions, all 25 disconnects and orderly poweroff. Each
   runner removed its temporary credentials.
+- `c4c9b8c` replays the original BusyBox corpus at all four CPU counts.
+  The first 12 additional boots matched the one-CPU baseline. The
+  integration runs also exposed variation in the Linux console.
+  In `check-smp-04` a Linux timer diagnostic appeared in the one-CPU
+  metadata transcript. In `check-smp-05` (four CPUs) and `check-smp-06`
+  (two CPUs), Linux moved the Ctrl-C echo past the newline despite the
+  100 ms pause. Those three runs failed. The runner now continues
+  independent comparisons after a failure and reports it at the end.
+  It still requires an accepted Linux baseline for each Keruba pair.
+- `1ed7fe7` stops a child on each secondary, changes its affinity while
+  stopped and checks the continue event, resumed CPU and exit. All six
+  programs ran on both kernels, at two to four CPUs, with and without
+  VirtIO. `9c27e26` tracks the exact value in each mailbox transfer.
+  `c37fe7f` moves the context into its execution reservation and proves
+  exact recovery. Both rebuilt images passed all 12 boots. The handoff
+  and exchange suites verified 23 and 17 checks respectively, rejected
+  21 and 17 edits, and passed all 27 native memory tests including the
+  three exchange tests.
 
 ## Integration evidence
 

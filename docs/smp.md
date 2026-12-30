@@ -26,6 +26,12 @@ the paired workloads below. Omit `--network` to skip VirtIO and SSH.
 With `--smp`, adding `--stress` runs the optional 500 immediate interrupts
 per kernel and 25 sequential Keruba SSH sessions on four CPUs.
 
+A Linux console message or a reordered Ctrl-C echo inside a transcript
+fails the comparison. A failed Linux baseline prevents its Keruba pair
+at that CPU count. The runner still collects independent comparisons
+and returns failure. See the [development log](progress.md#multi-cpu-execution)
+for observed variations.
+
 The [standalone paired check](../scripts/linux_smp.py) requires QEMU 11.1.4, the
 pinned Linux and BusyBox binaries, Clang and Rust's linker. Use an empty
 output path. On the development Mac, run

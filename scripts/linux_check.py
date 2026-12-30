@@ -81,6 +81,19 @@ def run_checks(opts, out, manifest):
             print(log.read_text(errors="replace")[-3000:], file=sys.stderr)
             raise RuntimeError(f"{name} failed, see {log}")
 
+    failures = []
+
+    def observe(name, *argv, env=None):
+        # Compare independent boots even after a transcript mismatch. Build
+        # steps and harness self-tests still fail immediately. An observation
+        # failure always fails the complete run, even if later guests pass.
+        try:
+            run(name, *argv, env=env)
+        except RuntimeError as error:
+            failures.append(str(error))
+            return False
+        return True
+
     def rustc(*args):
         return subprocess.check_output(["rustc", *args], cwd=ROOT, text=True).strip()
 
@@ -120,65 +133,61 @@ def run_checks(opts, out, manifest):
     for cpus in (range(1, 5) if opts.smp else (1,)):
         suffix = f"-{cpus}cpu" if cpus > 1 else ""
         baseline, paired = "linux" + suffix, "paired" + suffix
-        run(baseline, *PYTHON, BUSYBOX, "linux", "--image", linux / "Image", "--config", linux / "config",
-            "--archive", out / "archive/initramfs.cpio", "--cpus", str(cpus), "--out", out / baseline)
-        run(paired, *PYTHON, BUSYBOX, "paired", "--baseline", out / baseline / "manifest.json",
-            "--kernel", image, "--keruba-revision", "source-" + manifest["inputs_sha256"],
-            "--cpus", str(cpus), "--out", out / paired)
-    run("system-cpio", *PYTHON, "compat/shell/test_cpio.py", "--linux-image", linux / "Image",
-        "--kernel", image, "--out", out / "system-cpio")
-    run("busybox-init", *PYTHON, "compat/shell/test_cpio.py", "--busybox-init", "--linux-image", linux / "Image",
-        "--kernel", image, "--out", out / "busybox-init")
-    run("task-names", *PYTHON, "compat/shell/test_cpio.py", "--task-probes", out / "guest",
-        "--linux-image", linux / "Image", "--kernel", image, "--out", out / "task-names")
+        if not observe(baseline, *PYTHON, BUSYBOX, "linux", "--image", linux / "Image",
+                       "--config", linux / "config", "--archive", out / "archive/initramfs.cpio",
+                       "--cpus", str(cpus), "--out", out / baseline):
+            # The paired collector requires an accepted Linux baseline at this count.
+            continue
+        observe(paired, *PYTHON, BUSYBOX, "paired", "--baseline", out / baseline / "manifest.json",
+                "--kernel", image, "--keruba-revision", "source-" + manifest["inputs_sha256"],
+                "--cpus", str(cpus), "--out", out / paired)
+    observe("system-cpio", *PYTHON, "compat/shell/test_cpio.py", "--linux-image", linux / "Image",
+            "--kernel", image, "--out", out / "system-cpio")
+    observe("busybox-init", *PYTHON, "compat/shell/test_cpio.py", "--busybox-init", "--linux-image", linux / "Image",
+            "--kernel", image, "--out", out / "busybox-init")
+    observe("task-names", *PYTHON, "compat/shell/test_cpio.py", "--task-probes", out / "guest",
+            "--linux-image", linux / "Image", "--kernel", image, "--out", out / "task-names")
     terminal_env = os.environ.copy()
     terminal_env.pop("KERUBA_SMP_CPUS", None)
     stress_cpus = "4" if opts.smp else "1"
     if opts.smp:
         terminal_env["KERUBA_SMP_CPUS"] = "4"
     for name, flag, kernel in (("linux", "--linux-image", linux / "Image"), ("keruba", "--kernel", image)):
-        run(f"shell-{name}", *PYTHON, "compat/shell/test_shell.py", flag, kernel, env=terminal_env)
-    run("shell-metadata", *PYTHON, "compat/shell/test_metadata.py", "--linux-image", linux / "Image",
-        "--kernel", image, "--out", out / "shell-metadata")
+        observe(f"shell-{name}", *PYTHON, "compat/shell/test_shell.py", flag, kernel, env=terminal_env)
+    observe("shell-metadata", *PYTHON, "compat/shell/test_metadata.py", "--linux-image", linux / "Image",
+            "--kernel", image, "--out", out / "shell-metadata")
     if opts.network:
         net = profile(True)
         run("network-smoke", *PYTHON, "scripts/linux_smoke.py", "--network", "--pty-exec",
             "--kernel", net, "--out", out / "network-guest")
         for suite in ("reference", "pair", "series"):
             run(f"ssh-{suite}-tests", *PYTHON, f"compat/dropbear/test_run_ssh_{suite}.py")
-        run("ssh-pair", *PYTHON, "compat/dropbear/run-ssh-pair.py", "--keruba", net,
-            "--out", out / "ssh")
-        run("ssh-shell", *PYTHON, "compat/dropbear/test_linux_ssh.py", "-v",
-            env={**terminal_env, "KERUBA_SSH_TEST_KERNEL": str(net)})
+        observe("ssh-pair", *PYTHON, "compat/dropbear/run-ssh-pair.py", "--keruba", net,
+                "--out", out / "ssh")
+        observe("ssh-shell", *PYTHON, "compat/dropbear/test_linux_ssh.py", "-v",
+                env={**terminal_env, "KERUBA_SSH_TEST_KERNEL": str(net)})
         for cpus in ((1, 4) if opts.smp else (1,)):
             prefix = "concurrent" if cpus == 1 else "concurrent-smp"
             for name, kernel in (("linux", linux / "Image"), ("keruba", net)):
                 case = f"{prefix}-{name}"
-                run(case, *PYTHON, "compat/dropbear/test_concurrent.py",
-                    "--kernel", kernel, "--cpus", str(cpus), "--out", out / case)
+                observe(case, *PYTHON, "compat/dropbear/test_concurrent.py",
+                        "--kernel", kernel, "--cpus", str(cpus), "--out", out / case)
         if opts.stress:
-            run("ssh-series", *PYTHON, "compat/dropbear/run-ssh-series.py",
-                "--kernel", net, "--cpus", stress_cpus, "--count", "25", "--out", out / "ssh-series")
+            observe("ssh-series", *PYTHON, "compat/dropbear/run-ssh-series.py",
+                    "--kernel", net, "--cpus", stress_cpus, "--count", "25", "--out", out / "ssh-series")
     if opts.smp:
         run("smp-options", *PYTHON, "scripts/linux_cpus_test.py")
         run("smp-oracles", *PYTHON, "scripts/linux_smp.py", "--selftest")
-        run("smp", *PYTHON, "scripts/linux_smp.py", "--image", linux / "Image",
-            "--busybox", m4 / "build/busybox", "--kernel", image,
-            "--clang", opts.clang, "--linker", lld, "--out", out / "smp",
-            *(["--network-kernel", net] if opts.network else []))
+        observe("smp", *PYTHON, "scripts/linux_smp.py", "--image", linux / "Image",
+                "--busybox", m4 / "build/busybox", "--kernel", image,
+                "--clang", opts.clang, "--linker", lld, "--out", out / "smp",
+                *(["--network-kernel", net] if opts.network else []))
     if opts.stress:
-        # Immediate Ctrl-C can interrupt an ash builtin during its own
-        # output. Keep both raw diagnostics, even if one misses the strict
-        # expected tail. Neither failure can be masked by the other guest.
-        failures = []
         for name, flag, kernel in (("linux", "--linux-image", linux / "Image"), ("keruba", "--kernel", image)):
-            try:
-                run(f"immediate-{name}", *PYTHON, "compat/shell/test_immediate.py", flag, kernel,
+            observe(f"immediate-{name}", *PYTHON, "compat/shell/test_immediate.py", flag, kernel,
                     "--cpus", stress_cpus, "--iterations", "500", "--out", out / f"immediate-{name}")
-            except RuntimeError as error:
-                failures.append(str(error))
-        if failures:
-            raise RuntimeError("\n".join(failures))
+    if failures:
+        raise RuntimeError("\n".join(failures))
 
 
 def main():
