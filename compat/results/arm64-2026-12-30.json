@@ -1,26 +1,27 @@
 {
   "schema": "keruba-arm64-observations/1",
-  "local_run": "check-20261230-22",
+  "local_run": "check-smp-01",
   "manifests_sha256": {
-    "manifest.json": "ab24cdd9d748c7bdb98c801e536fc269b88b791f7cccc920ae1ec088192692b1",
-    "archive/archive.json": "f467a01dbc8a526afecd9b1b79a7909795965bc8cca61ff93e5c503d36c3cdb0",
-    "linux/manifest.json": "3538b29fc23559e2c9b246c26528190e1a5efc2ea18287d048236b50a273783d",
-    "paired/manifest.json": "88ae8065b625ed80488dcf53a5940fdd042c772e4c3187f9100c823af0833515",
-    "guest/results.json": "d77a32e681f6557519a1f58dbf3d93737980ab49f2718d22a99dc7e0cf19e1ce",
-    "network-guest/results.json": "4af703a3e36b84035aee7e4d0814a61f7ac5880a5c45289b5ab510a771a79df9",
-    "system-cpio/manifest.json": "3bd2aa7869c1cb1d86ed086addb5a07da0ce85989378c7369a6b1127da4f1ee4",
-    "busybox-init/manifest.json": "196a29513d2b092fc54593d02991b7e716a5c66e73078d86d90a4b0ccef17cf6",
-    "task-names/manifest.json": "f07a40362a61d2c34a4cff7c812530d920a955553f350db98269f24b4b57a6f7",
-    "concurrent-linux/manifest.json": "5d053c8e6927c6b6157c947bea28168e14df79d5ef88717f35e650bb79845b57",
-    "concurrent-keruba/manifest.json": "56c1f2926856fe21df3c1d55f578f57551f6313a5c8250b141100bd654eb8a5e",
-    "shell-metadata/manifest.json": "4b7ffc8151c4dbce6f152896d5f8c78333c912d0a5d6d16a0c73e7f3767add3d",
-    "ssh/manifest.json": "41c72f348120786fe98ef542582fce2bd44fac36de716c75a09c2a44ca3963ee"
+    "manifest.json": "84ed27861af2dacb59b3353645167544b096febd5ac535a528be2fd79484c257",
+    "archive/archive.json": "9f8bad2fd6683b517ec47335c44cdd73ef10a3b8f4b657c10dbb65941771bb6c",
+    "linux/manifest.json": "be0df1f7f494c788ac302486cca300c707626d635447adafd10af3dc8e80b76d",
+    "paired/manifest.json": "cf9c2186fca450186db3a7441616f3018590c6cd57895ded1c703b8d2a703fa3",
+    "guest/results.json": "9dc569b5dc94b794c90f9832161ce8d5ef4ba1318e7c9299840fde7e377cd8a7",
+    "network-guest/results.json": "d3b9191f457bfe95fa5d787575fbd86af91e70de0d892bc84ceebc83c5d9d6f5",
+    "system-cpio/manifest.json": "31a358082b1fc989b1881a51d1151d79bef96d80eb951242585233fd7e0b976e",
+    "busybox-init/manifest.json": "3e54f098718c1124e1435b77021437cc7f13ef7cc17c37262eb8cde147a8d7cd",
+    "task-names/manifest.json": "59db5f808b9819be6dd168dd9e276f14451edcba69f05889442408ef4c611ffb",
+    "concurrent-linux/manifest.json": "1bfad547c5f289ccb742d403104653738c79c24c03ed3e40278d450f8a59ac6f",
+    "concurrent-keruba/manifest.json": "5be6313c7c72fb80b486a221ccf7ed4c3e7bfca6241f7df085932f83dbecd074",
+    "shell-metadata/manifest.json": "d077124c1332a350a3dc3765411830481f8cd384c43b90e87f9301bbce8a056d",
+    "ssh/manifest.json": "9c512a587597dc32869ebef89a4357a613e91085fb4b92280fd7623d2ff654f3",
+    "smp/results.json": "83d72ff341a44f9ef3ecb6d3cfc8537dcc45c2c81eb1b55522977aef35f8e70d"
   },
   "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-  "inputs_sha256": "4013de9838fea20a3149e6849f8626a475d989508bdaa006ed6451ae7d79a4c9",
+  "inputs_sha256": "e594818eba46eff78dce567c57af90bf65d58f89ddb5861400e280cf9452e352",
   "kernels": {
-    "image.Image": "a6a929d6a23e4851d7921e901a53ac9c53831f7a8536905961a8381c1a8b538f",
-    "network.Image": "29fe3db622bf16675f3c86713b4946b390ca60d785469ac5d641dacbc1d472b7"
+    "image.Image": "22ce5072b5ba7daec0e6e20321e618d3eb096b2f7fc82ebf2c164955272fabbe",
+    "network.Image": "ebd618b479f70f10096492dc6023ce67711951dedc48c6038a6da1596391f73f"
   },
   "corpus": {
     "linux": {
@@ -328,7 +329,7 @@
   },
   "system_cpio": {
     "boots_per_kernel": 2,
-    "archive_sha256": "889aa331ad1d474475d4aa80a3fc4119e15b5823fc0e3bef4deec7bc5ac1d05e",
+    "archive_sha256": "1cb94c003d1718e44cf60beb8c42161217726145c79a5cb0f3e0ebcf597062a2",
     "init_sha256": "1b03abab79455a1855f1902e747371e05580d477fcfad7dd019a92ba48887e59",
     "packer": "bsdcpio 3.5.3 - libarchive 3.7.4 zlib/1.2.12 liblzma/5.4.3 bz2lib/1.0.8 ",
     "script_output_hex": "53544152545f4153480d0a31303030300d0a4c4153545f4153480d0a"
@@ -364,7 +365,7 @@
   "ssh": {
     "boots_per_kernel": 2,
     "archive": {
-      "sha256": "acb20adea1b8976e4522015f8102551c274de0e1c90dda9ae8f7de44353a8edf",
+      "sha256": "95d1731d767ed9cb900517caad85087dfc0af4008097ca6a7ee1aec0e2b05693",
       "bytes": 1713664
     },
     "binaries": {
@@ -418,6 +419,185 @@
     "concurrent_sessions": {
       "command_exit": 37,
       "pty_exit": 23
+    }
+  },
+  "smp": {
+    "archive_sha256": "3d710e9453294dfdd127501475a7acf4f9db67111df6d5f77fa138f333239ba5",
+    "probes": {
+      "smp": "8db53f83dea2d0ae613cdf84e1b2a3c529c82ffeca279c59c43d063207653237",
+      "smp-lifetime": "5546233c65c536da83d28f040ce7e0a676b7c521c6fd3f1bf687c21703d40328",
+      "smp-stop": "f7abb9ee70415d5d8172fd7b966ce568df8ead08a13169a789475059fb285bb8"
+    },
+    "interactive_cpus": 4,
+    "boots": {
+      "linux-2": {
+        "online": 2
+      },
+      "linux-3": {
+        "online": 3
+      },
+      "linux-4": {
+        "online": 4
+      },
+      "keruba-2": {
+        "online": 2,
+        "per_cpu": [
+          {
+            "runs": 488,
+            "timer": 78
+          },
+          {
+            "runs": 267,
+            "timer": 53
+          }
+        ],
+        "parked": 1,
+        "outstanding_at_stop": 1,
+        "migrations": 87,
+        "overlap_ns": 5770000,
+        "retired": 5021,
+        "frame": 505,
+        "old_lease": 10137,
+        "fresh_lease": 10141
+      },
+      "keruba-3": {
+        "online": 3,
+        "per_cpu": [
+          {
+            "runs": 462,
+            "timer": 57
+          },
+          {
+            "runs": 201,
+            "timer": 45
+          },
+          {
+            "runs": 149,
+            "timer": 52
+          }
+        ],
+        "parked": 2,
+        "outstanding_at_stop": 2,
+        "migrations": 79,
+        "overlap_ns": 7553008,
+        "retired": 5417,
+        "frame": 769,
+        "old_lease": 10935,
+        "fresh_lease": 10939
+      },
+      "keruba-4": {
+        "online": 4,
+        "per_cpu": [
+          {
+            "runs": 446,
+            "timer": 50
+          },
+          {
+            "runs": 175,
+            "timer": 47
+          },
+          {
+            "runs": 127,
+            "timer": 43
+          },
+          {
+            "runs": 128,
+            "timer": 43
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 3,
+        "migrations": 83,
+        "overlap_ns": 10058000,
+        "retired": 5813,
+        "frame": 1111,
+        "old_lease": 11733,
+        "fresh_lease": 11737
+      },
+      "linux-network-2": {
+        "online": 2
+      },
+      "linux-network-3": {
+        "online": 3
+      },
+      "linux-network-4": {
+        "online": 4
+      },
+      "keruba-network-2": {
+        "online": 2,
+        "per_cpu": [
+          {
+            "runs": 488,
+            "timer": 75
+          },
+          {
+            "runs": 273,
+            "timer": 63
+          }
+        ],
+        "parked": 1,
+        "outstanding_at_stop": 1,
+        "migrations": 85,
+        "overlap_ns": 4649008,
+        "retired": 5021,
+        "frame": 505,
+        "old_lease": 10137,
+        "fresh_lease": 10141
+      },
+      "keruba-network-3": {
+        "online": 3,
+        "per_cpu": [
+          {
+            "runs": 454,
+            "timer": 55
+          },
+          {
+            "runs": 213,
+            "timer": 53
+          },
+          {
+            "runs": 146,
+            "timer": 47
+          }
+        ],
+        "parked": 2,
+        "outstanding_at_stop": 2,
+        "migrations": 86,
+        "overlap_ns": 6776992,
+        "retired": 5417,
+        "frame": 769,
+        "old_lease": 10935,
+        "fresh_lease": 10939
+      },
+      "keruba-network-4": {
+        "online": 4,
+        "per_cpu": [
+          {
+            "runs": 446,
+            "timer": 51
+          },
+          {
+            "runs": 173,
+            "timer": 42
+          },
+          {
+            "runs": 123,
+            "timer": 39
+          },
+          {
+            "runs": 123,
+            "timer": 40
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 3,
+        "migrations": 84,
+        "overlap_ns": 7098992,
+        "retired": 5813,
+        "frame": 1111,
+        "old_lease": 11733,
+        "fresh_lease": 11737
+      }
     }
   },
   "additional_checks": {

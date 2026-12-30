@@ -77,6 +77,11 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   unchanged shell mask and four processors in proc. The extended
   shutdown workload passed 12 boots on both device profiles. Both
   four-CPU Keruba boots collected three outstanding processes.
+- `11b7f26` integrates `--network --smp`. Run `check-smp-01` passed 32
+  checks including both four-CPU consoles and a dozen paired boots
+  using archive `3d710e9453294dfd…`. All seven evidence review tests
+  passed. The two-, three- and four-CPU runs drained 5,021, 5,417 and
+  5,813 frames respectively on each device profile.
 
 ## Integration evidence
 
