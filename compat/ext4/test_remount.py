@@ -134,8 +134,9 @@ def run(args):
     mounted = out / 'remount-base.img'
     direct = out / 'remount-root.img'
     print('creating disposable ext4 fixtures', flush=True)
-    fixture.create(mounted, modern=args.modern)
-    fixture.create(direct, boot=True, modern=args.modern)
+    format_options = dict(modern=args.modern, journal=args.journal, inodes=args.inodes)
+    fixture.create(mounted, **format_options)
+    fixture.create(direct, boot=True, **format_options)
     for guest, kernel in [('linux', args.linux_image), ('keruba', args.kernel)]:
         kernel = kernel.expanduser().resolve(strict=True)
         for cpus in args.cpus:
@@ -172,8 +173,12 @@ def main():
     parser.add_argument('--clang', default='clang')
     parser.add_argument('--cpus', nargs='+', type=int, choices=range(1, 5), default=[1])
     parser.add_argument('--timeout', type=float, default=45)
-    parser.add_argument('--modern', action='store_true')
+    parser.add_argument('--modern', action='store_true', help='use modern ext4 feature defaults')
+    parser.add_argument('--journal', action='store_true', help='use modern features with an internal journal')
+    parser.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     args = parser.parse_args()
+    if args.inodes == 4096 and not (args.modern or args.journal):
+        parser.error('--inodes 4096 requires --modern or --journal')
     if args.timeout <= 0:
         parser.error('--timeout must be positive')
     try:

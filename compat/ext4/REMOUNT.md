@@ -28,9 +28,17 @@ and `e2fsck` results in the requested directory.
 ```sh
 bash scripts/linux_build.sh --disk
 python3 -B compat/ext4/test_remount.py --out target/integration/remount-legacy
-python3 -B compat/ext4/test_remount.py --modern --cpus 4 \
+python3 -B compat/ext4/test_remount.py --modern --inodes 4096 --cpus 4 \
   --out target/integration/remount-modern
+python3 -B compat/ext4/test_remount.py --journal --inodes 4096 --cpus 4 \
+  --out target/integration/remount-journal
 ```
+
+The fixture defaults to 256 inodes. `--inodes` also accepts 512, or 4096
+with `--modern` or `--journal`. `--journal` selects the modern format with
+an internal journal. A journaled volume can have `s_state=1` with
+`needs_recovery` set during a writable mount. The offline check after
+shutdown requires `s_state=1` and `needs_recovery` clear.
 
 The nested mount test checks descriptors held by a child process, unlinked
 open files, preserved reader state, and saved writes after another mount.

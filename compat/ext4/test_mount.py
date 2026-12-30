@@ -162,7 +162,7 @@ def main():
     parser.add_argument('--linux-image', type=Path, default=LINUX)
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--guest', choices=('all', 'linux', 'keruba'), default='all')
-    parser.add_argument('--cpus', type=int, nargs='+', choices=(1, 4), default=(1, 4))
+    parser.add_argument('--cpus', type=int, nargs='+', choices=range(1, 5), default=(1, 4))
     parser.add_argument('--timeout', type=int, default=45)
     args = parser.parse_args()
     if args.inodes == 4096 and not (args.modern or args.journal):
