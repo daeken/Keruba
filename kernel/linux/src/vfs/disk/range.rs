@@ -14,12 +14,16 @@ impl Vfs<'_> {
         self.inode(node).is_ok_and(Inode::unloaded)
     }
 
-    // A detached file is kept in RAM until its final close. Disallow
-    // dropping the last name if that would discard its only copy.
+    // Reserve a slot for a still-open file whose data cannot be detached
+    // into RAM. The writer and recovery code support the same chain limit.
     pub(in crate::vfs) fn check_last_link(&self, node: Node) -> Result<()> {
         let inode = self.inode(node)?;
-        if inode.refs != 0 && inode.metadata.nlink == 1 && inode.unloaded() {
-            return Err(EBUSY);
+        if inode.refs != 0
+            && inode.metadata.nlink == 1
+            && inode.unloaded()
+            && self.inodes.iter().filter(|i| i.held_on_disk()).count() >= ext4::MAX_ORPHANS
+        {
+            return Err(ENOSPC);
         }
         Ok(())
     }
@@ -95,7 +99,7 @@ impl Vfs<'_> {
         let index = self.inode_index(node)?;
         let inode = &self.inodes[index];
         check_regular(inode)?;
-        if inode.backing.is_none() || inode.metadata.nlink == 0 {
+        if inode.backing.is_none() || !inode.needs_disk_entry() {
             return Err(EINVAL);
         }
         let mount = self.disk.as_ref().ok_or(EIO)?;
@@ -106,7 +110,7 @@ impl Vfs<'_> {
             || self
                 .inodes
                 .iter()
-                .any(|i| i.metadata.nlink > 0 && i.backing.is_some_and(|b| b.dirty))
+                .any(|i| i.needs_disk_entry() && i.backing.is_some_and(|b| b.dirty))
         {
             self.sync_ext4(dev, staging)?;
         }
@@ -188,6 +192,7 @@ impl Vfs<'_> {
         };
         let (mut volume, ordered) = mount.volume.stage();
         let mut batch = Batch::new(dev, staging, ordered);
+        volume.unpack_held(&mut batch)?;
         volume.edit_range(&mut batch, ino, stat.ext4_metadata()?, offset, data)?;
         if volume.free_blocks() < self.unlinked_blocks(None, None) {
             return Err(ENOSPC);
@@ -204,6 +209,7 @@ impl Vfs<'_> {
             layout.add_extent(count);
             Ok(())
         })?;
+        self.stage_held(&mut volume, &mut batch)?;
         volume.sync(&mut batch)?;
         self.disk
             .as_mut()

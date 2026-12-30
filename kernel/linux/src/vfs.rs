@@ -544,6 +544,10 @@ impl<'a> Vfs<'a> {
         let index = self.inode_index(node)?;
         let refs = &mut self.inodes[index].refs;
         *refs = refs.checked_sub(1).ok_or(EINVAL)?;
+        #[cfg(feature = "disk")]
+        if *refs == 0 && self.inodes[index].metadata.nlink == 0 {
+            self.removed_link(index);
+        }
         self.reclaim(index);
         Ok(())
     }

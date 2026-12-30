@@ -2,15 +2,16 @@
 /* Sparse ext4 interoperability probe; all transfer sizes are bounded. */
 #include "raw-call.h"
 
-enum { LINKAT = 37, FTRUNCATE = 46, OPENAT = 56, CLOSE = 57, LSEEK = 62,
+enum { DUP = 23, UNLINKAT = 35, LINKAT = 37, FTRUNCATE = 46, OPENAT = 56, CLOSE = 57, LSEEK = 62,
        WRITE = 64, PREAD = 67, PWRITE = 68, SENDFILE = 71, FSTAT = 80, FSYNC = 82,
        MUNMAP = 215, MMAP = 222,
-       AT_FDCWD = -100, ENXIO = 6, SEEK_DATA = 3, SEEK_HOLE = 4,
+       AT_FDCWD = -100, ENOENT = 2, ENXIO = 6, SEEK_DATA = 3, SEEK_HOLE = 4,
        BLOCK = 4096, D32 = 32 * 1024 * 1024, D64 = 64 * 1024 * 1024,
        GROWN = D64 + 2 * BLOCK + 7, FINAL = GROWN + 3 };
 static const char primary[] = "/mnt/range-main";
 static const char hard[] = "/mnt/range-link";
 static const char second[] = "/mnt/range-second";
+static const char unlinked[] = "/mnt/range-unlinked";
 static unsigned char buf[128];
 
 static long fail(int stage) {
@@ -111,6 +112,23 @@ static int same_link(long fd) {
     return close_file(other) == 0 && ok;
 }
 
+static long unlinked_lifetime(void) {
+    unsigned long ino, links, size;
+    long fd = open_file(unlinked, 0302);
+    CHECK(fd >= 0 && put(fd, "sparse", 6, D32 + 17), 41);
+    long alias = call(DUP, fd, 0, 0, 0, 0, 0);
+    CHECK(alias >= 0 && call(UNLINKAT, AT_FDCWD, (long)unlinked, 0, 0, 0, 0) == 0, 42);
+    CHECK(sync_file(fd) == 0 && open_file(unlinked, 0) == -ENOENT, 43);
+    CHECK(metadata(alias, &ino, &links, &size) && links == 0 && size == D32 + 23, 44);
+    CHECK(zeros(alias, 10000000, 32) && at(alias, "sparse", 6, D32 + 17), 45);
+    CHECK(put(alias, "-tail", 5, D32 + 23) && close_file(fd) == 0, 46);
+    CHECK(sync_file(alias) == 0 && metadata(alias, &ino, &links, &size) &&
+          links == 0 && size == D32 + 28, 47);
+    CHECK(at(alias, "sparse-tail", 11, D32 + 17) && zeros(alias, D32, 17), 48);
+    CHECK(open_file(unlinked, 0) == -ENOENT && close_file(alias) == 0, 49);
+    return 0;
+}
+
 long guest_main(long argc, char **argv) {
     CHECK(argc == 2 && argv[1][1] == 0 && argv[1][0] >= '0' && argv[1][0] <= '3', 1);
     int phase = argv[1][0] - '0';
@@ -124,6 +142,7 @@ long guest_main(long argc, char **argv) {
         CHECK(verify_main(fd, phase == 1 ? 0 : phase == 2 ? 1 : 2), 6);
         CHECK(private_map(fd, phase == 1), 39);
         if (phase == 1) {
+            CHECK(unlinked_lifetime() == 0, 50);
             CHECK(copy_range(fd), 40);
             CHECK(seek(fd, 5000, SEEK_HOLE) == 5000, 7);
             CHECK(seek(fd, 5000, SEEK_DATA) == D64 - BLOCK, 8);
@@ -149,6 +168,7 @@ long guest_main(long argc, char **argv) {
             CHECK(seek(second_fd, 1, SEEK_HOLE) == 1 && seek(second_fd, 1, SEEK_DATA) == D32, 26);
             CHECK(close_file(second_fd) == 0, 27);
         } else {
+            CHECK(open_file(unlinked, 0) == -ENOENT, 51);
             CHECK(same_link(fd), 28);
             long second_fd = open_file(second, phase == 3 ? 0 : 2);
             CHECK(second_fd >= 0 && verify_second(second_fd, phase == 2 ? 1 : 2), 29);

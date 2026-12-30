@@ -13,7 +13,10 @@ Each range edit then stages its changed blocks, new extent map and inode
 using the same writeback and journal protocol as cached writes. A failed
 staging attempt leaves the old bytes and allocation state available for
 retry. A device failure during publication marks the mount failed.
-While an uncached file is open, removal of its last name returns `EBUSY`.
+An open file keeps its data after its last name disappears. Keruba puts
+uncached files on the [legacy orphan list](HELD.md) until final close.
+The list holds up to 32 entries. If it is full, attempting to remove
+another such file returns `ENOSPC` and leaves the name in place.
 
 ## Reproduce the workload
 
@@ -32,7 +35,9 @@ bytes, sparse allocation and link identity, edits both files and syncs.
 The read-only Keruba phase checks those edits. The guests map three pages
 across the 64 MiB boundary and check that edits to a private mapping stay
 private. Keruba also copies six bytes across that boundary with `sendfile`
-and checks the source descriptor offset. The probe checks exact logical
+and checks the source descriptor offset. A third file is opened, extended
+beyond 32 MiB and unlinked. The guest rewrites it, closes one reference,
+and checks the data through a duplicate before the final close. The probe checks exact logical
 lengths, a sensible nonzero bounded `st_blocks` sector count, EOF and several
 hole windows. It deliberately does not assert an exact physical block count.
 

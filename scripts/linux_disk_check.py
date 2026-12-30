@@ -109,6 +109,7 @@ def plan(profiles, cpus, timeout=None, build=False):
         if profile == 'journal':
             for label, suite, geometry in (
                     ('journal-cache', 'cache', []),
+                    ('journal-held', 'held', []),
                     ('journal-orphan', 'orphan', []),
                     ('journal-recovery', 'recovery', []),
                     ('journal-group-recovery', 'recovery', ['--blocks-per-group', '1024'])):
@@ -149,8 +150,9 @@ def selftest():
         expected = {'preflight', 'fixture-tests', 'host',
                     *(f'{profile}-{name}' for name in (*BOOT_TESTS, 'recovery'))}
         if profile == 'journal':
-            expected.update(('journal-group-recovery', 'journal-orphan', 'journal-cache'))
-            assert 'compat/ext4/test_cache.py' in checks[-4]['command']
+            expected.update(('journal-group-recovery', 'journal-orphan', 'journal-cache', 'journal-held'))
+            assert 'compat/ext4/test_cache.py' in checks[-5]['command']
+            assert 'compat/ext4/test_held.py' in checks[-4]['command']
             assert 'compat/ext4/test_orphan.py' in checks[-3]['command']
             assert '--blocks-per-group' in checks[-1]['command']
             assert '--blocks-per-group' not in checks[-2]['command']

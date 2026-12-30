@@ -99,7 +99,19 @@ impl Inode {
         attrs.encode(&mut self.0[super::xattr::TAIL_OFFSET..])
     }
 
-    /// In-memory only, for validating a legacy orphan before final removal.
+    /// Encode the next member of the legacy list in i_dtime. VFS holds
+    /// the final reference and the directory update is in the same batch.
+    pub(super) fn mark_unlinked(&mut self, next: u32) -> Result<(), i32> {
+        let meta = self.metadata()?;
+        if meta.mode & S_IFMT != S_IFREG || meta.links != 1 {
+            return Err(EIO);
+        }
+        put16(&mut self.0, 0x1a, 0);
+        put32(&mut self.0, 0x14, next);
+        Ok(())
+    }
+
+    /// Present a live in-memory view to file I/O and orphan recovery.
     pub(super) fn prepare_unlinked(&mut self) -> Result<u32, i32> {
         if get16(&self.0, 0x1a) != 0 || get16(&self.0, 0) & S_IFMT != S_IFREG {
             return Err(EOPNOTSUPP);

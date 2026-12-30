@@ -11,7 +11,7 @@ use crate::ext4::{
 #[cfg(test)]
 mod tests;
 
-const MAX_ORPHANS: usize = 32;
+use crate::ext4::MAX_ORPHANS;
 // One inode-table block per orphan, both maps per group, descriptor and super.
 const SLOTS: usize = MAX_ORPHANS + MAX_GROUPS * 2 + 2;
 

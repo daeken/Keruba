@@ -123,7 +123,7 @@ fn failed_range_staging_keeps_bytes_and_placement_until_retry() {
 }
 
 #[test]
-fn open_direct_file_keeps_a_name_until_its_last_reference_is_closed() {
+fn open_direct_file_survives_unlink_sync_write_and_final_close() {
     let mut dev = image(256);
     let mut ram = vec![0; BLOCK_SIZE];
     let mut fs = Vfs::new(&mut ram);
@@ -135,9 +135,69 @@ fn open_direct_file_keeps_a_name_until_its_last_reference_is_closed() {
         .unwrap();
     fs.link(n, root, b"other").unwrap();
     fs.unlink(root, b"large", false).unwrap();
-    assert_eq!(fs.unlink(root, b"other", false), Err(EBUSY));
-    assert_eq!(fs.lookup(root, b"other", true), Ok(n));
-    fs.release(n).unwrap();
+    let ino = fs.stat(n).unwrap().ino as u32;
+    let held = fs.statfs(root).unwrap();
+    fs.retain(n).unwrap();
     fs.unlink(root, b"other", false).unwrap();
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    assert_eq!(fs.stat(n).unwrap().nlink, 0);
+    assert_eq!(fs.statfs(root).unwrap(), held);
+    assert_eq!(
+        u32::from_le_bytes(dev.bytes[1256..1260].try_into().unwrap()),
+        ino
+    );
+    assert_eq!(fs.lookup(root, b"other", true), Err(ENOENT));
+    fs.release(n).unwrap();
+    fs.write_ext4_range(n, FAR + 2, b"ke", &mut dev, &mut staging)
+        .unwrap();
+    let mut bytes = [0; 4];
+    assert_eq!(fs.read_ext4_range(n, &mut dev, FAR, &mut bytes), Ok(4));
+    assert_eq!(&bytes, b"take");
+    assert_eq!(fs.stat(n).unwrap().nlink, 0);
+    fs.release(n).unwrap();
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    assert_eq!(fs.statfs(root).unwrap().free, held.free + 1);
+    assert_eq!(fs.statfs(root).unwrap().free_files, held.free_files + 1);
+    assert_eq!(&dev.bytes[1256..1260], &[0; 4]);
+    fs.umount_ext4(root, &mut dev, &mut staging).unwrap();
+}
+
+#[test]
+fn held_chain_limit_is_checked_before_unlink_and_closing_reuses_a_slot() {
+    let mut dev = image(256);
+    let mut ram = vec![0; BLOCK_SIZE];
+    let mut fs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 80];
+    let root = fs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
+    fs.mount_ext4_cached(root, &mut dev, false).unwrap();
+    let free = fs.statfs(root).unwrap();
+    let mut held = [ROOT; ext4::MAX_ORPHANS];
+    for n in &mut held {
+        *n = fs.open(root, b"same", CREATE).unwrap();
+        fs.truncate_ext4_range(*n, FAR, &mut dev, &mut staging)
+            .unwrap();
+        fs.unlink(root, b"same", false).unwrap();
+    }
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    let next = fs.open(root, b"same", CREATE).unwrap();
+    fs.truncate_ext4_range(next, FAR, &mut dev, &mut staging)
+        .unwrap();
+    assert_eq!(fs.unlink(root, b"same", false), Err(ENOSPC));
+    assert_eq!(fs.lookup(root, b"same", true), Ok(next));
+    assert_eq!(fs.stat(next).unwrap().nlink, 1);
+    fs.release(held[0]).unwrap();
+    fs.unlink(root, b"same", false).unwrap();
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    fs.write_ext4_range(next, FAR + 1, b"last", &mut dev, &mut staging)
+        .unwrap();
+    fs.release(next).unwrap();
+    for n in &held[1..] {
+        let mut byte = [1];
+        assert_eq!(fs.read_ext4_range(*n, &mut dev, FAR - 1, &mut byte), Ok(1));
+        assert_eq!(byte, [0]);
+        fs.release(*n).unwrap();
+    }
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    assert_eq!(fs.statfs(root).unwrap(), free);
     fs.umount_ext4(root, &mut dev, &mut staging).unwrap();
 }

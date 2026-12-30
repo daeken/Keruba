@@ -64,6 +64,9 @@ def disk_state(image, inodes=()):
                 raise RuntimeError('truncated inode or bitmap')
             return {'allocated': bool(bits[0] & (1 << (index % 8))),
                     'links': struct.unpack_from('<H', data, 0x1a)[0],
+                    'size': (struct.unpack_from('<I', data, 4)[0]
+                             | (struct.unpack_from('<I', data, 0x6c)[0] << 32)),
+                    'sectors': struct.unpack_from('<I', data, 0x1c)[0],
                     'next': struct.unpack_from('<I', data, 0x14)[0]}
 
         chain = []

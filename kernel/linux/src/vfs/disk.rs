@@ -84,6 +84,16 @@ pub struct Space {
     pub readonly: bool,
 }
 
+impl Inode {
+    fn held_on_disk(&self) -> bool {
+        self.metadata.nlink == 0 && self.backing.is_some_and(|b| b.on_disk)
+    }
+
+    fn needs_disk_entry(&self) -> bool {
+        self.metadata.nlink != 0 || self.held_on_disk()
+    }
+}
+
 impl Vfs<'_> {
     pub fn ext4_root(&self) -> Option<Node> {
         self.disk.as_ref().map(|m| m.root)
@@ -178,6 +188,12 @@ impl Vfs<'_> {
 
     pub(super) fn removed_link(&mut self, i: usize) {
         let inode = &mut self.inodes[i];
+        if inode.refs != 0 && inode.metadata.nlink == 0 && inode.unloaded() {
+            // Keep the disk allocation and add a legacy orphan record on
+            // sync. The descriptor remains readable past namespace removal.
+            inode.changed(false);
+            return;
+        }
         let Some(backing) = &mut inode.backing else {
             return;
         };

@@ -18,7 +18,9 @@ impl Stat {
             mode: self.mode as u16,
             uid: self.uid,
             gid: self.gid,
-            links: self.nlink.try_into().map_err(|_| EOVERFLOW)?,
+            // Zero-link inodes reaching writeback are held by a descriptor.
+            // The final step encodes them as members of the orphan chain.
+            links: self.nlink.max(1).try_into().map_err(|_| EOVERFLOW)?,
             size: self.size,
             atime: time(self.atime),
             mtime: time(self.mtime),
@@ -103,17 +105,31 @@ impl Vfs<'_> {
         Ok(())
     }
 
+    pub(super) fn stage_held(&self, volume: &mut Volume, dev: &mut dyn Device) -> Result<()> {
+        let mut live = [0; ext4::MAX_ORPHANS];
+        let mut count = 0;
+        for inode in self.inodes.iter().filter(|i| i.held_on_disk()) {
+            if inode.refs == 0 {
+                return Err(EIO);
+            }
+            *live.get_mut(count).ok_or(ENOSPC)? = inode.metadata.ino as u32;
+            count += 1;
+        }
+        volume.pack_held(dev, &live[..count])
+    }
+
     fn writeback(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
         let mount = self.disk.as_ref().ok_or(EIO)?;
         let (mut volume, ordered) = mount.volume.stage();
         let mut batch = Batch::new(dev, staging, ordered);
+        volume.unpack_held(&mut batch)?;
         for &(ino, _) in mount.deletes.iter().flatten() {
             volume.remove(&mut batch, ino)?;
         }
         let mut saved = [None; MAX_INODES];
         let mut placements = Placements::EMPTY;
         for inode in &self.inodes[..MAX_INODES] {
-            if inode.metadata.nlink != 0 && inode.backing.is_some_and(|b| !b.contents) {
+            if inode.needs_disk_entry() && inode.backing.is_some_and(|b| !b.contents) {
                 placements.retain(&mount.placements, inode.metadata.ino as u32);
             }
         }
@@ -122,7 +138,7 @@ impl Vfs<'_> {
         for pass in 0..3 {
             for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
                 let Some(b) = inode.backing else { continue };
-                if !b.dirty || inode.metadata.nlink == 0 {
+                if !b.dirty || !inode.needs_disk_entry() {
                     continue;
                 }
                 if pass != self.allocation_phase(i, b, None) {
@@ -146,6 +162,7 @@ impl Vfs<'_> {
                 saved[i] = Some((size, Backing::persisted(sectors, layout)));
             }
         }
+        self.stage_held(&mut volume, &mut batch)?;
         volume.sync(&mut batch)?;
         let mount = self.disk.as_mut().ok_or(EIO)?;
         mount.commit(batch, volume, placements)?;

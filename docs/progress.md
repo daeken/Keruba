@@ -127,6 +127,13 @@ and [open work](#boundaries-and-next-work).
   Linux verified the edits and made changes for a read-only Keruba boot.
   All twelve offline checks passed, as did 222 ordinary host tests.
 
+- Keruba created a [two-entry legacy orphan list](../compat/ext4/HELD.md)
+  for open files of 24 and 32 MiB. After simulated power loss Linux and
+  Keruba each freed two inodes and two blocks, retaining one marker.
+  Both the four-CPU single-group and one-CPU four-group runs passed.
+  The host suite passed 227 ordinary tests including the 32-entry limit
+  and reuse of a slot after close.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **19 verified claims,

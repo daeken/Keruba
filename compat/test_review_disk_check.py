@@ -27,7 +27,7 @@ class DiskReviewTests(unittest.TestCase):
             self.assertEqual(len(boots), len({b.label for b in boots}))
             counts.update(b.guest for b in boots)
             counts['forced'] += sum(b.label.endswith('forced') for b in boots)
-        self.assertEqual(counts, {'linux': 72, 'keruba': 78, 'forced': 3})
+        self.assertEqual(counts, {'linux': 74, 'keruba': 80, 'forced': 4})
 
     def test_serial_markers_and_shutdown(self):
         boot = BOOT('example', 'keruba', 'disk.img')
@@ -49,6 +49,15 @@ class DiskReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(readback, linux, 'recovery')
         check(b'EXT4-fs: recovery complete\n' + readback, linux, 'recovery')
+
+    def test_held_interruption(self):
+        boot = BOOT('forced', 'keruba', 'forced.img')
+        check = REVIEW['check_serial']
+        data = b'HELD-INODES:102:103\r\nHELD-CRASH-READY\r\n'
+        check(data, boot, 'held')
+        for bad in (data[:-2], data + GOOD, GOOD, data + data, b'Kernel panic\n' + data):
+            with self.assertRaises(ValueError):
+                check(bad, boot, 'held')
 
     def test_cache_workload(self):
         boot = BOOT('boot-1', 'keruba', 'root.img')

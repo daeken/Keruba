@@ -161,14 +161,15 @@ impl Vfs<'_> {
 
     // The directory deletion can be committed immediately. The open
     // description still owns storage until its last reference goes away.
-    // Remaining bytes are held in the arena and do not survive a reboot.
+    // Count only detached RAM copies here. Open on-disk orphans are
+    // charged by the volume bitmap until their final close.
     pub(super) fn unlinked_blocks(&self, observe: Option<usize>, edit: Option<Layout>) -> u32 {
         self.inodes[..MAX_INODES]
             .iter()
             .enumerate()
             .filter_map(|(i, inode)| {
                 let b = inode.backing?;
-                if inode.metadata.nlink != 0 || inode.kind() != S_IFREG {
+                if inode.needs_disk_entry() || inode.kind() != S_IFREG {
                     return None;
                 }
                 let blocks = match edit.filter(|_| Some(i) == observe) {
@@ -201,7 +202,7 @@ impl Vfs<'_> {
                 let Some(b) = inode.backing else { continue };
                 let selected = Some(i) == observe;
                 let modified = selected && !write.is_empty();
-                if (!b.contents && !modified) || inode.metadata.nlink == 0 {
+                if (!b.contents && !modified) || !inode.needs_disk_entry() {
                     continue;
                 }
                 let edit = proposed.filter(|_| selected);
@@ -237,7 +238,7 @@ impl Vfs<'_> {
     }
 
     pub(in crate::vfs) fn data_blocks(&self, index: usize) -> u32 {
-        if self.inodes[index].metadata.nlink != 0
+        if self.inodes[index].needs_disk_entry()
             && let Some(mount) = &self.disk
             && let Ok((_, footprint)) = self.project(mount, Some(index), 0..0)
         {
@@ -260,7 +261,7 @@ impl Vfs<'_> {
         for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
             if let Some(b) = inode.backing
                 && b.contents
-                && inode.metadata.nlink > 0
+                && inode.needs_disk_entry()
             {
                 free +=
                     i64::from(b.sectors / SECTORS_PER_BLOCK) - i64::from(self.estimated_blocks(i));

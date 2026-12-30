@@ -87,7 +87,7 @@ impl Vfs<'_> {
             return true;
         };
         let inode = &self.inodes[target];
-        if inode.backing.is_none() || inode.kind() != S_IFREG || inode.metadata.nlink == 0 {
+        if inode.backing.is_none() || inode.kind() != S_IFREG || !inode.needs_disk_entry() {
             return true;
         }
         let desired = end.unwrap_or(inode.metadata.size);

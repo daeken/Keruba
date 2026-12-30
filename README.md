@@ -143,7 +143,8 @@ On subsequent boots, omit the creation options. A writable mount
 the filesystem. Keruba has recovered files from a forced Linux poweroff.
 Linux has also recovered Keruba writes interrupted after commit and during
 checkpoint. Keruba can [reclaim up to 32 open, unlinked regular files](compat/ext4/ORPHAN.md)
-left on a legacy orphan list. A read-only mount refuses a disk needing recovery.
+left on a legacy orphan list. After a simulated power loss on Keruba,
+both kernels [reclaimed space from files held open at shutdown](compat/ext4/HELD.md). A read-only mount refuses a disk needing recovery.
 
 All three [formats](compat/ext4/README.md) use 4 KiB blocks and
 extent-based allocation. The default format supports one group up to
@@ -263,7 +264,7 @@ and selection of each continuously eligible slot within 16 decisions.
 Run `python3 -B verification/verify.py --status` to see the recorded
 claims and remaining obligations. This only needs Python. With the
 [pinned verifier](docs/verification.md), run
-`python3 -B verification/verify.py --linked` for the fifteen kernel suites.
+`python3 -B verification/verify.py --linked` for the seventeen kernel suites.
 The [block proof](verification/block-range/README.md) covers disk capacity,
 sector ranges and the progress of each transfer chunk.
 The ext4 proofs cover [directory record bounds and placement](verification/ext4-record/README.md)
@@ -272,7 +273,11 @@ inode lookup and disjoint bitmap slices. The [free-block search](verification/ex
 checks which bit the allocator selects and changes and when it reports
 exhaustion. The [journal proof](verification/journal-plan/README.md)
 checks the transaction footprint and the exact position of each record.
-Whole-file placement, persistence and replay have runtime tests and remain unproved.
+The [range proof](verification/ext4-window/README.md) checks which bytes
+to copy on a page and which bytes to keep before EOF. The [cache
+proof](verification/ext4-packing/README.md) checks the positions of live
+extents during rotation. Whole-file placement, persistence and replay
+have runtime tests and remain unproved.
 Omit `--linked` to include the standalone proofs and tool checks.
 Hardware behavior, the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)

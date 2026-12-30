@@ -11,6 +11,7 @@ mod extents;
 mod format;
 mod free_search;
 mod groups;
+mod held;
 mod index;
 mod inode;
 mod journal;
@@ -34,6 +35,7 @@ pub const BLOCK_SIZE: usize = 4096;
 pub const ROOT_INO: u32 = 2;
 pub const FIRST_INO: u32 = 11;
 const MAX_GROUPS: usize = 4;
+pub(crate) const MAX_ORPHANS: usize = 32;
 const BITMAP_BITS: u32 = BLOCK_SIZE as u32 * 8;
 pub const MAX_INODES: u32 = BITMAP_BITS * MAX_GROUPS as u32;
 
@@ -147,6 +149,7 @@ pub struct Volume {
     journal: Option<Journal>,
     // Only the VFS writeback copy may stage a journaled transaction.
     staged: bool,
+    held: [u32; MAX_ORPHANS],
     fsid: u64,
     blocks: u32,
     reserved_blocks: u32,
@@ -239,6 +242,7 @@ impl Volume {
             format,
             journal,
             staged: false,
+            held: [0; MAX_ORPHANS],
             fsid,
             blocks,
             reserved_blocks,
@@ -433,7 +437,9 @@ impl Volume {
         if (ino < FIRST_INO && ino != ROOT_INO) || !self.inode_allocated(ino) {
             return Err(ENOENT);
         }
-        self.load_inode(dev, ino)
+        let mut inode = self.load_inode(dev, ino)?;
+        self.restore_held(ino, &mut inode)?;
+        Ok(inode)
     }
 
     fn write_inode(&self, dev: &mut dyn Device, ino: u32, inode: &Inode) -> Result<(), i32> {
@@ -935,6 +941,7 @@ impl Volume {
         let sb = &mut buf[SUPER..SUPER * 2];
         put32(sb, 0xc, self.free_blocks);
         put32(sb, 0x10, self.free_inodes);
+        put32(sb, 0xe8, self.held[0]);
         if self.journal.is_some() {
             // Like ext4, leave VALID_FS set. NEEDS_RECOVERY, rather than
             // s_state alone, distinguishes a live journaled filesystem.
@@ -978,6 +985,9 @@ impl Volume {
     }
 
     pub fn finish(&mut self, dev: &mut dyn Device) -> Result<(), i32> {
+        if self.held[0] != 0 {
+            return Err(EBUSY);
+        }
         if self.state == State::Clean {
             return Ok(());
         }

@@ -28,8 +28,9 @@ and [full-disk writes](CAPACITY.md). The modern and
 journal profiles also exercise [indexed directories](INDEXED.md),
 [inline user attributes](XATTR.md) and [multi-group allocation](GROUPS.md).
 The journal profile adds [cache pressure](CACHE.md), [orphan
-cleanup](ORPHAN.md) and [recovery](RECOVERY.md) on both one and four
-groups. A complete run uses 78 Keruba boots and 72 Linux boots. The manifest marks
+cleanup](ORPHAN.md), [open sparse files across power loss](HELD.md)
+and [recovery](RECOVERY.md) on both one and four groups.
+A complete run uses 80 Keruba boots and 74 Linux boots. The manifest marks
 inapplicable checks as skipped. These tests need no network or login.
 
 The runner checks the pinned local Rust, QEMU, Linux Image and configuration,
@@ -73,5 +74,4 @@ python3 -B compat/review-disk-check.py "$run" > "$run/observations.json"
 ```
 
 The compact JSON contains counts and hashes. It omits host paths and raw
-disk contents. A forced Linux shutdown is counted separately from a clean
-offline check. The original dirty image must require recovery.
+disk contents. A forced interruption is counted separately from a clean offline check. The original dirty image must require recovery.

@@ -67,8 +67,8 @@ def expected_boots(suite, cpus):
         yield Boot('guest-metadata', KERUBA, 'writable-copy.img')
         yield Boot('guest-write', KERUBA, 'writable-copy.img')
         yield Boot('linux-readback', LINUX, 'writable-copy.img')
-    elif suite == 'orphan':
-        yield Boot('forced', LINUX, 'forced.img')
+    elif suite in ('orphan', 'held'):
+        yield Boot('forced', KERUBA if suite == 'held' else LINUX, 'forced.img')
         yield Boot('recovered-linux', LINUX, 'recovered-linux.img', replay=True)
         yield Boot('recovered-keruba', KERUBA, 'recovered-keruba.img')
         yield Boot('readback', LINUX, 'recovered-keruba.img', readonly=True)
@@ -87,6 +87,13 @@ def expected_boots(suite, cpus):
 
 def check_serial(data, boot, suite):
     lines = data.replace(b'\r', b'').splitlines()
+    if suite == 'held' and boot.label == 'forced':
+        require(boot.guest == KERUBA and lines.count(b'HELD-CRASH-READY') == 1
+                and data.replace(b'\r', b'').endswith(b'HELD-CRASH-READY\n')
+                and len(re.findall(rb'^HELD-INODES:\d+:\d+$', b'\n'.join(lines), re.M)) == 1
+                and not any(bad in data for bad in (b'Kernel panic', b'Oops:', b'BUG:', b'power down')),
+                'missing held-file interruption point')
+        return
     markers = [b'INTEROP-PASS'] if suite == 'interop' else [b'ROOT-TEST-PASS', b'ROOT-STATUS:0']
     if suite in ('xattr', 'capacity', 'fileio', 'range'):
         markers.append(suite.encode() + b'-ok')
@@ -135,14 +142,14 @@ def review_boot(directory, suite, boot, cpus, origins):
     check_serial(record.with_suffix('.serial.log').read_bytes(), boot, suite)
     require(record.with_suffix('.stderr.log').is_file(), f'{record}: missing stderr')
     if boot.label in ('linux-specimen/forced', 'forced'):
-        suffix = '.e2fsck.txt' if suite == 'orphan' else '.check.txt'
+        suffix = '.e2fsck.txt' if suite in ('orphan', 'held') else '.check.txt'
         require('journal recovery required' in record.with_suffix(suffix).read_text(),
                 'expected a dirty Linux specimen')
         dump = record.with_suffix('.logdump.txt').read_bytes()
         if suite == 'recovery':
             require(b'descriptor block' in dump and b'commit block' in dump, 'missing Linux commit')
         return 'recovery_required'
-    suffix = '.txt' if suite in ('indexed', 'recovery', 'orphan') else '.log'
+    suffix = '.txt' if suite in ('indexed', 'recovery', 'orphan', 'held') else '.log'
     check_fsck(record.with_suffix('.e2fsck' + suffix).read_text())
     return 'clean'
 
@@ -187,14 +194,17 @@ def review_effects(directory, suite, busybox_size):
                 'directory index preservation or conversion')
         require(SHA(directory / 'linux-indexed-source.img') == SHA(directory / 'readonly-copy.img')
                 == (directory / 'source.sha256').read_text().strip(), 'indexed source changed')
-    if suite == 'orphan':
+    if suite in ('orphan', 'held'):
         state = load(directory / 'forced.state.json')
+        inspect = runpy.run_path(str(ROOT / 'compat/ext4/test_orphan.py'))['disk_state']
         require(state['needs_recovery'] and len(set(state['chain'])) == 2, 'missing orphan list')
         counters = []
         for label in ('forced', 'recovered-linux', 'recovered-keruba'):
             require(SHA(directory / (label + '.img')) == (directory / (label + '.sha256')).read_text().strip(),
                     f'changed {label} image')
             result = load(directory / (label + '.state.json'))
+            require(result == inspect(directory / (label + '.img'), state['chain']),
+                    f'{label} inode or allocation report')
             for inode in state['chain']:
                 item = result['inodes'][str(inode)]
                 require(item['allocated'] == (label == 'forced') and item['links'] == 0,
@@ -205,8 +215,20 @@ def review_effects(directory, suite, busybox_size):
         require(counters[0] == counters[1], 'orphan recovery space counts')
         require((directory / 'readback.sha256').read_bytes() == (directory / 'recovered-keruba.sha256').read_bytes(),
                 'orphan readback changed the disk')
-        require('test result: ok. 1 passed; 0 failed;' in (directory / 'orphan-interruptions.cargo.log').read_text(),
-                'orphan interruption test')
+        if suite == 'held':
+            serial = (directory / 'forced.serial.log').read_bytes().replace(b'\r', b'')
+            one, two = re.findall(rb'^HELD-INODES:(\d+):(\d+)$', serial, re.M)[0]
+            clean = inspect(directory / 'clean.img')
+            require(SHA(directory / 'clean.img') == (directory / 'clean.sha256').read_text().strip()
+                    and counters[0] == (clean['free_blocks'] - 1, clean['free_inodes'] - 1),
+                    'expected only the marker to remain')
+            records = [state['inodes'][n.decode()] for n in (one, two)]
+            require([(v['size'], v['sectors']) for v in records] == [(24 << 20, 8), (32 << 20, 8)]
+                    and counters[0] == (state['free_blocks'] + 2, state['free_inodes'] + 2),
+                    'held sparse-file allocation')
+        else:
+            text = (directory / 'orphan-interruptions.cargo.log').read_text()
+            require('test result: ok. 1 passed; 0 failed;' in text, 'orphan interruption test')
     if suite == 'recovery':
         specimen = directory / 'linux-specimen'
         for tag in ('clean', 'forced', 'recovered'):
