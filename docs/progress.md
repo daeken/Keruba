@@ -80,6 +80,15 @@ and [open work](#boundaries-and-next-work).
   offsets and continued writes after unlink and replacement. The final
   read-only boot preserved the hash. Every offline check passed.
 
+- In the [capacity test](../compat/ext4/CAPACITY.md), Keruba wrote a
+  filler of 11,481,088 bytes to a 16 MiB journaled image. With one block
+  free it accepted 4,096 of 8,192 bytes and then reported `ENOSPC`.
+  After truncating the filler by 8,192 bytes, Keruba reused both blocks.
+  Linux verified all bytes and space accounting on read-only media.
+- `95cec0c` frees RAM on nonzero truncation and accepts the largest
+  fitting contiguous prefix when the full request exceeds the arena.
+  The 201 ordinary disk-profile host tests passed on the default stack.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **18 verified claims,
