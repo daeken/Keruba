@@ -121,7 +121,9 @@ run `cat /mnt/message` to read the saved file. After shutdown, use
 `python3 -B compat/ext4/fixture.py check ~/keruba-oracle/data.img` for
 an offline `e2fsck -fn` on a copy. The [interoperability test](compat/ext4/INTEROP.md)
 passed with one and four CPUs. Linux and Keruba alternated four times on
-one disk per run, with a clean check after every boot. The separate
+one disk per run, with a clean check after every boot. The
+[file I/O test](compat/ext4/FILEIO.md) checks partial writes, truncate and
+regrowth, shared offsets and open files after unlink or rename. The separate
 [mount tests](compat/ext4/MOUNT.md) cover open descriptors, working
 directories, replacement and read-only behavior. To [remount](compat/ext4/REMOUNT.md)
 a live disk, use `mount -n -o remount,ro /mnt` or

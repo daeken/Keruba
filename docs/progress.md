@@ -70,6 +70,16 @@ and [open work](#boundaries-and-next-work).
   All 195 ordinary disk-profile host tests passed on the default test
   stack after moving the replay scratch arrays out of the clean mount.
 
+- On the 512 MiB journaled root, the fourth group supplied 1,604 blocks
+  for a directory and its file. Linux compared all 6,562,680 bytes above
+  block 98,303. Four single-CPU boots passed, with clean checks and the
+  initial block, inode and directory counts restored after cleanup.
+- The [file I/O probe](../compat/ext4/FILEIO.md) passed on a journaled
+  disk across four single-CPU boots with the `cb22d37` kernel. It
+  exercised writes across a block boundary, shrink and regrowth, shared
+  offsets and continued writes after unlink and replacement. The final
+  read-only boot preserved the hash. Every offline check passed.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **18 verified claims,
@@ -79,7 +89,8 @@ mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
 - The [ext4 block group proof](../verification/ext4-groups/README.md)
-  passed 34 Verus checks. It covers accepted geometry, block coverage
+  passed 34 Verus checks and rejected nine altered implementations.
+  It covers accepted geometry, block coverage
   through a partial final group, bitmap bounds and inode lookup.
 - The [journal planner](../verification/journal-plan/README.md) passed
   17 Verus checks and rejected twelve altered implementations. Its
