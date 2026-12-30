@@ -162,6 +162,19 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   Every CPU handled timer returns and both kernels parked all three
   workers before reuse. The three linked SMP proof suites checked 35,
   17 and 22 obligations and rejected 57 altered versions in total.
+- In `check-smp-09` at `cb8bd32`, 43 checks passed. The first one-CPU
+  Linux boot omitted the Ctrl-C echo in the standard transcript. The
+  reference check failed and its dependent pair was skipped. All 12
+  BusyBox boots at two, three and four CPUs agreed on the 21 cases
+  and terminal bytes. So did a comparison against the accepted one-CPU
+  observations from `check-smp-08` and `check-smp-10`. The four-CPU stress tests passed
+  all 500 immediate interrupts on each kernel and 25 consecutive Keruba
+  SSH logins. Both four-CPU builds parked three workers after collecting
+  three contexts. The complete run remains failed.
+- `check-smp-10` at `804aaa5` passed all 29 default `--network` checks on
+  one CPU. Seven review tests passed and the SMP-only test was skipped.
+  Runs 08 through 10 reproduced the serial image `cbc7bf1a8090b8dc…`,
+  network image `120de75520164fdc…` and archive `bf9c49191d2fae52…`.
 
 ## Integration evidence
 

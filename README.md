@@ -126,10 +126,12 @@ including **21 matching batch cases and an exact interactive transcript**,
 processes, parked all workers and checked frame reuse after 6,397 retirements.
 
 Add `--stress` for 500 immediate interrupts per kernel and, with networking,
-25 consecutive logins. In a [separate clean checkout](docs/progress.md#integration-evidence),
-Keruba passed all 25 logins and 500 interrupts. Linux echoed `^C` after
-the newline twice, so the combined stress run failed one of 32 checks.
-The standard interactive case uses a 100 ms pause. See the
+25 consecutive logins. With `--smp` these run on four CPUs. In a
+[separate stress run](docs/progress.md#multi-cpu-execution) both kernels
+matched all 500 interrupts and Keruba passed all 25 logins. The combined
+run failed because a one-CPU Linux boot omitted the `^C` echo in the
+standard interactive case. Even with its 100 ms pause, Linux sometimes
+reorders or omits the echo. The comparison requires exact bytes. See the
 [measured scope](docs/linux-compatibility.md) and
 [image contract](docs/linux-initramfs.md).
 

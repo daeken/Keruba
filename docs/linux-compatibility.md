@@ -42,13 +42,14 @@ for both PID 1 and its parent on all four boots. No general socket, networking o
 authentication conformance follows from those cases. The x86-64 Linux
 guest and broader Linux interfaces remain unmeasured.
 
-Run `python3 -B scripts/linux_check.py --network` with the
-[local prerequisites](linux-initramfs.md) to regenerate both experiments
-and the additional direct-shell and guest checks. Add `--stress` for
-repeated logins and immediate Ctrl-C. The latter can catch intermittent
-duplicate output even on Linux. In a separate run the Linux reference
-also reordered the Ctrl-C echo after the standard pause. The raw-byte
-comparison rejected that run before the Keruba pair. The [reviewer](../compat/results/README.md)
+Run `python3 -B scripts/linux_check.py --network --smp` with the
+[local prerequisites](linux-initramfs.md) for the full set. Omit
+`--smp` to run just the one-CPU profile. Add `--stress` for repeated
+logins and immediate Ctrl-C. With `--smp` these extra trials use four
+CPUs. Linux has occasionally reordered or omitted the Ctrl-C echo even
+after the standard pause. Any difference fails the run. The runner
+skips a Keruba pair if its Linux reference failed and continues the
+independent checks. The [reviewer](../compat/results/README.md)
 requires the full requested set of checks to pass. The run manifest
 records the kernel source digests and copied images, including uncommitted
 sources. Changes to either kernel or oracle inputs require new comparisons.
@@ -64,6 +65,12 @@ The baseline profiles below cover the offline corpus. See the [separate Keruba b
 | CPU | `cortex-a72` | `qemu64-v1` |
 | Boot | Direct Linux `Image`, QEMU-supplied FDT; ACPI, TrustZone and guest EL2 off; no UEFI or external firmware | `bzImage` via QEMU Linux boot with bundled SeaBIOS `bios-256k.bin`; no UEFI |
 | Serial | PL011, `ttyAMA0`, 115200 8N1 | COM1/16550, `ttyS0`, 115200 8N1 |
+
+The AArch64 [multicore checks](smp.md) use `-smp 2`, `-smp 3` or `-smp 4`
+and `-accel tcg,thread=multi`. The board, CPU model, RAM and serial
+device stay fixed. Within each BusyBox pair the kernel is the only
+change. The [network profile](../compat/dropbear/README.md) adds VirtIO
+devices and retains its own boot commands.
 
 The [Keruba M1 smoke](boot-contract.md) uses `virt-10.0`, the same CPU, one core and PL011, but uses GICv2 (unused by the polled M1 serial path), 128 MiB and a bare-metal ELF. Its serial marker is not Linux userspace output. No change to the M1 smoke is implied by this reference. Confirm the Keruba M2b/M3 platform, closed DMA profile and C8 independently with [the foundational contracts](contracts.md); Linux's FDT or QEMU's board name is not authority provenance in Keruba.
 
