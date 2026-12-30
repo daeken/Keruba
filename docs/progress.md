@@ -36,7 +36,14 @@ and [open work](#boundaries-and-next-work).
   reproducible journal fixtures. Keruba booted a fresh image on four
   CPUs and a Linux-written image on one without changing either hash.
   The [remount matrix](../compat/ext4/REMOUNT.md) passed twelve cases
-  across the two writable formats, both kernels and both CPU counts.
+  on the two non-journaled formats, with one or four CPUs.
+- Journaled ext4 passed direct-root, mounted-disk and lifecycle runs on
+  four CPUs. The [recovery tests](../compat/ext4/RECOVERY.md) used an
+  interrupted Linux root and three captured Keruba disk states. Both
+  kernels discarded an uncommitted creation and recovered the exact
+  bytes after commit and during checkpoint. The host test also replayed
+  all 24 individual write prefixes of the creation. These are runtime
+  results under a complete-block, ordered-flush model.
 
 ## Proof status
 

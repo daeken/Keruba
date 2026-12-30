@@ -10,19 +10,36 @@ use super::{
     get32,
 };
 
+mod commit;
+mod recovery;
 #[cfg(test)]
 mod tests;
 
 pub(super) const INO: u32 = 8;
+pub(super) const RECOVER: u32 = 4;
 const MAGIC: u32 = 0xc03b_3998;
+const DESCRIPTOR: u32 = 1;
+const COMMIT: u32 = 2;
 const SUPER_V2: u32 = 4;
+const REVOKE: u32 = 5;
+const HEADER: usize = 12;
+const TAG_SIZE: usize = 16;
+const UUID_SIZE: usize = 16;
+const ESCAPE: u32 = 1;
+const SAME_UUID: u32 = 2;
+const LAST: u32 = 8;
 const CSUM_V3_64: u32 = 0x12;
+const CSUM_V3_64_REVOKE: u32 = 0x13;
 const CRC32C: u8 = 4;
 const SUPER_SIZE: usize = 1024;
 const SUPER_SUM: usize = 0xfc;
 
 fn be(buf: &[u8], offset: usize) -> u32 {
     u32::from_be_bytes(buf[offset..offset + 4].try_into().unwrap())
+}
+
+fn set(buf: &mut [u8], offset: usize, value: u32) {
+    buf[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
 }
 
 fn checksum(seed: u32, buf: &[u8], offset: usize) -> u32 {
@@ -121,7 +138,7 @@ impl Journal {
         }
         let checksummed = match be(h, 40) {
             0 if h[80] == 0 && be(h, SUPER_SUM) == 0 => false,
-            CSUM_V3_64 if h[80] == CRC32C => {
+            CSUM_V3_64 | CSUM_V3_64_REVOKE if h[80] == CRC32C => {
                 if checksum(!0, h, SUPER_SUM) != be(h, SUPER_SUM) {
                     return Err(EIO);
                 }
@@ -138,6 +155,49 @@ impl Journal {
             start: be(h, 28),
             checksummed,
         })
+    }
+
+    fn contains(&self, block: u32) -> bool {
+        self.runs
+            .iter()
+            .any(|r| (r.physical..r.physical + r.count).contains(&block))
+    }
+
+    fn block(&self, logical: u32) -> Result<u32, i32> {
+        self.runs
+            .iter()
+            .find(|r| (r.logical..r.logical + r.count).contains(&logical))
+            .map(|r| r.physical + (logical - r.logical))
+            .ok_or(EIO)
+    }
+
+    fn seed(&self) -> u32 {
+        crc32c(!0, &self.uuid)
+    }
+
+    fn update_header(buf: &mut super::Block, sequence: u32, start: u32) {
+        set(buf, 24, sequence);
+        set(buf, 28, start);
+        if be(buf, 40) == 0 {
+            set(buf, 40, CSUM_V3_64);
+        }
+        buf[80] = CRC32C;
+        set(buf, 88, u32::from(start == 0));
+        let sum = checksum(!0, &buf[..SUPER_SIZE], SUPER_SUM);
+        set(buf, SUPER_SUM, sum);
+    }
+
+    fn write_header(&mut self, dev: &mut dyn Device, sequence: u32, start: u32) -> Result<(), i32> {
+        let mut buf = [0; BLOCK_SIZE];
+        let block = self.block(0)?;
+        dev.read(block, &mut buf)?;
+        Self::update_header(&mut buf, sequence, start);
+        dev.write(block, &buf)?;
+        dev.flush()?;
+        self.sequence = sequence;
+        self.start = start;
+        self.checksummed = true;
+        Ok(())
     }
 
     pub(super) fn empty(&self) -> bool {

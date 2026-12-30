@@ -1,7 +1,8 @@
 //! Prepare a complete writeback before touching media. Reads see earlier
 //! writes to the same block. ENOSPC or a bad inode drops the whole batch.
-//! Submission itself is not atomic. A real I/O failure keeps the disk dirty.
-use super::{Block, Device, EINVAL, ENOSPC, Result};
+//! Journaled volumes use synchronous commit and checkpoint. A real I/O
+//! failure keeps the disk dirty.
+use super::{Block, Device, EINVAL, ENOSPC, Result, Volume};
 
 const GROUP: usize = 32768;
 
@@ -15,24 +16,35 @@ pub(super) struct Batch<'a> {
     locations: [u16; GROUP],
     keys: [u32; STAGE_BLOCKS],
     used: usize,
+    ordered: Block,
 }
 
 impl<'a> Batch<'a> {
-    pub(super) fn new(device: &'a mut dyn Device, storage: &'a mut [Block]) -> Self {
+    pub(super) fn new(
+        device: &'a mut dyn Device,
+        storage: &'a mut [Block],
+        ordered: Block,
+    ) -> Self {
         Self {
             device,
             storage,
             locations: [0; GROUP],
             keys: [0; STAGE_BLOCKS],
             used: 0,
+            ordered,
         }
     }
 
-    pub(super) fn publish(self) -> Result<()> {
-        for (&key, data) in self.keys[..self.used].iter().zip(self.storage.iter()) {
-            self.device.write(key, data)?;
-        }
-        self.device.flush()
+    pub(super) fn publish(
+        self,
+        volume: &mut Volume,
+    ) -> core::result::Result<(), crate::ext4::PublishError> {
+        volume.publish(
+            self.device,
+            &self.keys[..self.used],
+            &self.storage[..self.used],
+            &self.ordered,
+        )
     }
 }
 
@@ -65,6 +77,12 @@ impl Device for Batch<'_> {
             *location = self.used as u16;
         }
         self.storage[usize::from(*location - 1)].copy_from_slice(src);
+        Ok(())
+    }
+
+    fn overwrite_data(&mut self, block: u32, src: &Block) -> Result<()> {
+        self.write(block, src)?;
+        self.ordered[block as usize / 8] |= 1 << (block % 8);
         Ok(())
     }
 
@@ -108,14 +126,14 @@ mod tests {
         };
         let mut tmp = [[0; 4096]; 2];
         {
-            let mut batch = Batch::new(&mut fake, &mut tmp);
+            let mut batch = Batch::new(&mut fake, &mut tmp, [0; 4096]);
             batch.write(1, &[4; 4096]).unwrap();
             batch.write(3, &[5; 4096]).unwrap();
             assert_eq!(batch.write(4, &[0; 4096]), Err(EINVAL));
             assert_eq!(batch.write(2, &[0; 4096]), Err(ENOSPC));
         }
         assert!(fake.writes.is_empty());
-        let mut batch = Batch::new(&mut fake, &mut tmp);
+        let mut batch = Batch::new(&mut fake, &mut tmp, [0; 4096]);
         let mut data = [0; 4096];
         batch.read(1, &mut data).unwrap();
         assert_eq!(&data, &[1; 4096]);
@@ -124,7 +142,10 @@ mod tests {
         batch.write(1, &[8; 4096]).unwrap();
         batch.read(1, &mut data).unwrap();
         assert_eq!(&data, &[8; 4096]);
-        batch.publish().unwrap();
+        let (mut volume, _) = Volume::open(&mut crate::ext4::tests::image(256))
+            .unwrap()
+            .stage();
+        batch.publish(&mut volume).unwrap();
         assert_eq!(fake.writes, &[(1, 8), (3, 9)]);
         assert_eq!(fake.flushes, 1);
     }

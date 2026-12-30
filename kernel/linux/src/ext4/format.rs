@@ -1,7 +1,7 @@
-//! The two admitted 4 KiB formats share one allocation engine. Checksummed
-//! volumes have a 64-byte descriptor, optional online-growth reservations,
-//! and an optional internal journal. The feature enabling directory indexes is harmless for
-//! linear directories. The inode decoder rejects actual indexed directories.
+//! All 4 KiB formats share one allocation engine. Checksummed volumes
+//! have a 64-byte descriptor, optional online-growth reservations and an
+//! optional internal journal. The inode decoder rejects indexed directories
+//! even when the filesystem advertises support for them.
 use super::{Block, EIO, EOPNOTSUPP, checksum::Checksums, get16, get32};
 
 #[derive(Clone, Copy)]
@@ -14,8 +14,22 @@ pub(super) struct Format {
 
 impl Format {
     pub(super) fn parse(sb: &[u8]) -> Result<Self, i32> {
+        Self::profile(sb, 0)
+    }
+
+    pub(super) fn recovering(sb: &[u8]) -> Result<Self, i32> {
+        let format = Self::profile(sb, super::journal::RECOVER)?;
+        if !format.journal {
+            return Err(EIO);
+        }
+        Ok(format)
+    }
+
+    fn profile(sb: &[u8], expected: u32) -> Result<Self, i32> {
         let compat = get32(sb, 0x5c);
-        let incompat = get32(sb, 0x60);
+        // None of the clean profiles include the recovery bit. XOR tests
+        // its exact expected value without changing checksummed bytes.
+        let incompat = get32(sb, 0x60) ^ expected;
         let ro = get32(sb, 0x64);
         let reserved_gdt = get16(sb, 0xce);
         let resize = compat & 0x10 != 0;

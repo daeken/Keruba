@@ -114,22 +114,27 @@ a live disk, use `mount -n -o remount,ro /mnt` or
 `mount -n -o remount,rw /mnt`. Substitute `/` for a disk root. Close
 writers first. Readers keep their open files across the transition.
 
-For a root with metadata checksums and 4,096 on-disk inode slots, use
+For a root with an **internal ext4 journal**, metadata checksums and
+4,096 on-disk inode slots, use
 
 ```sh
-python3 -B scripts/linux_disk.py --root --create --modern --inodes 4096 --cpus 4 ~/keruba-oracle/modern.img
+python3 -B scripts/linux_disk.py --root --create --journal --inodes 4096 --cpus 4 ~/keruba-oracle/journal.img
 ```
 
-The two [writable formats](compat/ext4/README.md) use a clean, single-group
-ext4 volume with 4 KiB blocks and the journal disabled. A third profile
-opens clean internal journals read-only with `--create --journal --read-only`. Keruba checks
-and updates checksums on the modern format. It preserves the resize
-inode and supports linear directories. Indexed directories and extended
-attributes are outside this profile. Up to 32,768 inode slots may exist
-on disk. The RAM root and mounted volume share a 16 MiB file cache,
-256 live inode slots and 384 directory entries. A successful sync flushes
-writes to the device. Clean unmount or poweroff is required. There is
-no journal replay or guarantee of recovery after interrupted writes.
+On subsequent boots, omit the creation options. A writable mount
+[replays supported transactions](compat/ext4/RECOVERY.md) before exposing
+the filesystem. Keruba has recovered files from a forced Linux poweroff.
+Linux has also recovered Keruba writes interrupted after commit and during
+checkpoint. A read-only mount refuses a disk needing recovery.
+
+All three [formats](compat/ext4/README.md) use a single group, 4 KiB
+blocks and linear directories. The default and `--modern` variants have
+no journal and require clean shutdown. The [host tests](compat/ext4/HOST.md)
+exercise checksum updates, resize reservations and sparse extent trees.
+Indexed directories and extended attributes are outside this profile.
+There can be up to 32,768 inode slots on disk. The RAM root and mounted
+volume share a 16 MiB file cache, 256 live inode slots and 384 directory
+entries. Use `sync` to flush changes and `exit` to power down cleanly.
 
 ## Run on multiple CPUs
 

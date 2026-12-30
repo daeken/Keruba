@@ -15,16 +15,17 @@ impl Vfs<'_> {
         {
             return Err(EBUSY);
         }
-        let mut volume = Volume::open(dev)?;
         let previous = self.last_entry;
-        let result = self
-            .import_tree(root, &volume, dev)
-            .and_then(|()| if readonly { Ok(()) } else { volume.begin(dev) });
-        if let Err(e) = result {
-            self.drop_cached(root, covered);
-            self.last_entry = previous;
-            return Err(e);
-        }
+        let volume = match Volume::mount_with(dev, readonly, |volume, source| {
+            self.import_tree(root, volume, source)
+        }) {
+            Ok(volume) => volume,
+            Err(e) => {
+                self.drop_cached(root, covered);
+                self.last_entry = previous;
+                return Err(e);
+            }
+        };
         self.disk = Some(Mount {
             root,
             covered,

@@ -31,6 +31,10 @@ pub trait Device {
     fn blocks(&self) -> u64;
     fn read(&mut self, block: u32, dst: &mut Block) -> Result<(), i32>;
     fn write(&mut self, block: u32, src: &Block) -> Result<(), i32>;
+    /// A regular file retains the same physical block at the same offset.
+    fn overwrite_data(&mut self, block: u32, src: &Block) -> Result<(), i32> {
+        self.write(block, src)
+    }
     fn flush(&mut self) -> Result<(), i32>;
 }
 
@@ -108,10 +112,26 @@ impl<'a> Payload<'a> {
     }
 }
 
+/// Only a preflight capacity error is retryable. A device can itself
+/// return ENOSPC after writing part of a transaction.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum PublishError {
+    LogFull,
+    Failed(i32),
+}
+
+impl From<i32> for PublishError {
+    fn from(error: i32) -> Self {
+        Self::Failed(error)
+    }
+}
+
 #[derive(Clone)]
 pub struct Volume {
     format: Format,
     journal: Option<Journal>,
+    // Only the VFS writeback copy may stage a journaled transaction.
+    staged: bool,
     fsid: u64,
     blocks: u32,
     reserved_blocks: u32,
@@ -238,6 +258,7 @@ impl Volume {
         let volume = Self {
             format,
             journal,
+            staged: false,
             fsid,
             blocks,
             reserved_blocks,
@@ -531,9 +552,6 @@ impl Volume {
     }
 
     pub fn begin(&mut self, dev: &mut dyn Device) -> Result<(), i32> {
-        if self.journal.is_some() {
-            return Err(EROFS);
-        }
         match self.state {
             State::Clean => {}
             State::Dirty => return Ok(()),
@@ -546,8 +564,39 @@ impl Volume {
         Ok(())
     }
 
+    pub(crate) fn stage(&self) -> (Self, Block) {
+        let mut next = self.clone();
+        next.staged = true;
+        // Previously free blocks can be submitted ahead of the commit.
+        // Keep this scratch bitmap in the batch, outside the mounted VFS.
+        (next, self.block_bitmap.map(|byte| !byte))
+    }
+
+    pub(crate) fn publish(
+        &mut self,
+        dev: &mut dyn Device,
+        keys: &[u32],
+        data: &[Block],
+        ordered: &Block,
+    ) -> Result<(), PublishError> {
+        if !self.staged || keys.len() != data.len() {
+            return Err(EIO.into());
+        }
+        self.staged = false;
+        if let Some(log) = self.journal.as_mut() {
+            log.publish(dev, keys, data, ordered, self.write_time)?;
+        } else {
+            for (&key, bytes) in keys.iter().zip(data) {
+                dev.write(key, bytes)?;
+            }
+            dev.flush()?;
+        }
+        Ok(())
+    }
+
     fn writable(&self) -> Result<(), i32> {
         match self.state {
+            State::Dirty if self.journal.is_some() && !self.staged => Err(EROFS),
             State::Dirty => Ok(()),
             State::Clean => Err(EROFS),
             State::Failed => Err(EIO),
@@ -755,7 +804,11 @@ impl Volume {
             }
             dev.read(physical, &mut old_block)?;
             if old_block != next_block {
-                dev.write(physical, &next_block)?;
+                if kind == S_IFREG && old.physical(logical).is_some_and(|(at, _)| at == physical) {
+                    dev.overwrite_data(physical, &next_block)?;
+                } else {
+                    dev.write(physical, &next_block)?;
+                }
             }
             Ok(())
         })?;
@@ -812,7 +865,22 @@ impl Volume {
         let sb = &mut buf[SUPER..SUPER * 2];
         put32(sb, 0xc, self.free_blocks);
         put32(sb, 0x10, self.free_inodes);
-        put16(sb, 0x3a, u16::from(clean));
+        if self.journal.is_some() {
+            // Like ext4, leave VALID_FS set. NEEDS_RECOVERY, rather than
+            // s_state alone, distinguishes a live journaled filesystem.
+            let flags = get32(sb, 0x60);
+            put32(
+                sb,
+                0x60,
+                if clean {
+                    flags & !journal::RECOVER
+                } else {
+                    flags | journal::RECOVER
+                },
+            );
+        } else {
+            put16(sb, 0x3a, u16::from(clean));
+        }
         if self.format.checksums.is_some() && !Checksums::seal_super(sb) {
             return Err(EIO);
         }
@@ -822,6 +890,9 @@ impl Volume {
     pub fn sync(&mut self, dev: &mut dyn Device) -> Result<(), i32> {
         if self.state == State::Clean {
             return Ok(());
+        }
+        if self.journal.is_some() && !self.staged && self.state == State::Dirty {
+            return dev.flush();
         }
         self.writable()?;
         self.state = State::Failed;

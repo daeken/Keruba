@@ -1,0 +1,327 @@
+//! Read a bounded, checksummed JBD2 log into an overlay. Validate the whole
+//! resulting filesystem and import the namespace before performing any I/O
+//! that changes the disk. Keep the log intact throughout the checkpoint.
+use super::*;
+use crate::ext4::{
+    Block, Checksums, EROFS, Format, MAX_BLOCKS, MIN_BLOCKS, SUPER, State, Volume, put32,
+};
+
+// Journal block zero never holds a payload. The upper bit is available
+// because an internal log is smaller than the single 32,768-block volume.
+const ESCAPED: u16 = 1 << 15;
+const REVOKED: u16 = ESCAPED;
+type Locations = [u16; MAX_BLOCKS as usize];
+
+struct Reader<'a> {
+    device: &'a mut dyn Device,
+    journal: &'a Journal,
+    blocks: u32,
+    cursor: u32,
+    left: u32,
+    sequence: u32,
+    seed: u32,
+    pending: Locations,
+}
+
+impl Reader<'_> {
+    fn next(&mut self, buf: &mut Block) -> Result<u16, i32> {
+        if self.left == 0 {
+            return Err(EIO);
+        }
+        let logical = self.cursor;
+        self.device.read(self.journal.block(logical)?, buf)?;
+        self.left -= 1;
+        self.cursor += 1;
+        if self.cursor == self.journal.len {
+            self.cursor = 1;
+        }
+        Ok(logical as u16)
+    }
+
+    fn target(&self, block: u32) -> Result<usize, i32> {
+        if block >= self.blocks || self.journal.contains(block) {
+            return Err(EIO);
+        }
+        Ok(block as usize)
+    }
+
+    fn descriptor(&mut self, desc: &Block) -> Result<(), i32> {
+        let limit = BLOCK_SIZE - 4;
+        if checksum(self.seed, desc, limit) != be(desc, limit) {
+            return Err(EIO);
+        }
+        let seed = crc32c(self.seed, &self.sequence.to_be_bytes());
+        let mut offset = HEADER;
+        let mut payload = [0; BLOCK_SIZE];
+        while offset + TAG_SIZE <= limit {
+            let home = self.target(be(desc, offset))?;
+            let flags = be(desc, offset + 4);
+            if flags & !(SAME_UUID | LAST | ESCAPE) != 0 || be(desc, offset + 8) != 0 {
+                return Err(EOPNOTSUPP);
+            }
+            let expected = be(desc, offset + 12);
+            offset += TAG_SIZE;
+            if flags & SAME_UUID == 0 {
+                if offset + UUID_SIZE > limit {
+                    return Err(EIO);
+                }
+                // Linux's internal journal uses an all-zero owner field.
+                let owner = &desc[offset..offset + UUID_SIZE];
+                if owner != [0; UUID_SIZE] && owner != self.journal.uuid {
+                    return Err(EIO);
+                }
+                offset += UUID_SIZE;
+            }
+            let mut logical = self.next(&mut payload)?;
+            if crc32c(seed, &payload) != expected {
+                return Err(EIO);
+            }
+            if flags & ESCAPE != 0 {
+                if be(&payload, 0) != 0 {
+                    return Err(EIO);
+                }
+                logical |= ESCAPED;
+            }
+            if self.pending[home] != REVOKED {
+                self.pending[home] = logical;
+            }
+            if flags & LAST != 0 {
+                return Ok(());
+            }
+        }
+        Err(EIO)
+    }
+
+    fn revoke(&mut self, record: &Block) -> Result<(), i32> {
+        let limit = BLOCK_SIZE - 4;
+        let size = be(record, HEADER) as usize;
+        if checksum(self.seed, record, limit) != be(record, limit)
+            || !(16..=limit).contains(&size)
+            || !size.is_multiple_of(8)
+        {
+            return Err(EIO);
+        }
+        for item in record[16..size].as_chunks::<8>().0 {
+            if be(item, 0) != 0 {
+                return Err(EOPNOTSUPP);
+            }
+            let home = self.target(be(item, 4))?;
+            self.pending[home] = REVOKED;
+        }
+        Ok(())
+    }
+
+    fn scan(mut self, committed: &mut Locations) -> Result<u32, i32> {
+        let mut buf = [0; BLOCK_SIZE];
+        let mut incomplete = false;
+        loop {
+            self.next(&mut buf)?;
+            // A different transaction ID or a non-record is the end of
+            // this log generation. Ignore the whole uncommitted suffix.
+            if be(&buf, 0) != MAGIC || be(&buf, 8) != self.sequence {
+                return Ok(self.sequence.wrapping_add(u32::from(incomplete)));
+            }
+            match be(&buf, 4) {
+                DESCRIPTOR => {
+                    self.descriptor(&buf)?;
+                    incomplete = true;
+                }
+                REVOKE => {
+                    self.revoke(&buf)?;
+                    incomplete = true;
+                }
+                COMMIT => {
+                    if be(&buf, 12) != 0 || checksum(self.seed, &buf, 16) != be(&buf, 16) {
+                        return Err(EIO);
+                    }
+                    for (slot, pending) in committed
+                        .iter_mut()
+                        .zip(&mut self.pending)
+                        .take(self.blocks as usize)
+                    {
+                        match *pending {
+                            0 => continue,
+                            REVOKED => *slot = 0,
+                            location => *slot = location,
+                        }
+                        *pending = 0;
+                    }
+                    self.sequence = self.sequence.wrapping_add(1);
+                    incomplete = false;
+                }
+                _ => return Err(EOPNOTSUPP),
+            }
+        }
+    }
+}
+
+struct Overlay<'a> {
+    device: &'a mut dyn Device,
+    log: Journal,
+    blocks: u32,
+    next: u32,
+    locations: Locations,
+    clean: Block,
+}
+
+fn geometry(sb: &[u8], available: u64) -> Result<(Format, u32), i32> {
+    let blocks = get32(sb, 4);
+    if get16(sb, 0x38) != 0xef53
+        || get16(sb, 0x3a) != 1
+        || !(MIN_BLOCKS..=MAX_BLOCKS).contains(&blocks)
+        || u64::from(blocks) > available
+        || get32(sb, 0x150) != 0
+    {
+        return Err(EIO);
+    }
+    Ok((Format::recovering(sb)?, blocks))
+}
+
+impl<'a> Overlay<'a> {
+    fn load(device: &'a mut dyn Device, sb: &[u8]) -> Result<Self, i32> {
+        let (_, blocks) = geometry(sb, device.blocks())?;
+        let log = Journal::load(device, sb, blocks)?;
+        let mut view = Self {
+            device,
+            log,
+            blocks,
+            next: log.sequence,
+            locations: [0; MAX_BLOCKS as usize],
+            clean: [0; BLOCK_SIZE],
+        };
+        if !log.empty() {
+            // The featureless mke2fs header is accepted only for empty logs.
+            if !log.checksummed {
+                return Err(EOPNOTSUPP);
+            }
+            let scan = Reader {
+                device: view.device,
+                journal: &log,
+                blocks,
+                cursor: log.start,
+                left: log.len - 1,
+                sequence: log.sequence,
+                seed: log.seed(),
+                pending: [0; MAX_BLOCKS as usize],
+            };
+            view.next = scan.scan(&mut view.locations)?;
+        }
+        // Linux need not journal global free counts on every allocation.
+        // Use the final, checksummed descriptor, then let Volume::open
+        // recount both bitmaps and validate every live allocation.
+        let mut clean = [0; BLOCK_SIZE];
+        let mut desc = [0; BLOCK_SIZE];
+        view.materialize(0, &mut clean)?;
+        view.materialize(1, &mut desc)?;
+        let sb = &mut clean[SUPER..2 * SUPER];
+        let (format, final_blocks) = geometry(sb, view.device.blocks())?;
+        if final_blocks != blocks || Journal::load(view.device, sb, blocks)? != log {
+            return Err(EIO);
+        }
+        let group: &[u8; 64] = desc[..64].try_into().unwrap();
+        format.check_group(group, get32(sb, 0))?;
+        put32(sb, 0x0c, u32::from(get16(group, 12)));
+        put32(sb, 0x10, u32::from(get16(group, 14)));
+        put32(sb, 0x60, get32(sb, 0x60) & !RECOVER);
+        if !Checksums::seal_super(sb) {
+            return Err(EIO);
+        }
+        view.clean = clean;
+        Ok(view)
+    }
+
+    fn materialize(&mut self, home: u32, dst: &mut Block) -> Result<(), i32> {
+        if home >= self.blocks {
+            return Err(EIO);
+        }
+        let location = self.locations[home as usize];
+        if location == 0 {
+            return self.device.read(home, dst);
+        }
+        self.device
+            .read(self.log.block(u32::from(location & !ESCAPED))?, dst)?;
+        if location & ESCAPED != 0 {
+            set(dst, 0, MAGIC);
+        }
+        Ok(())
+    }
+
+    fn checkpoint(mut self) -> Result<(), i32> {
+        let mut buf = [0; BLOCK_SIZE];
+        for home in 1..self.blocks {
+            if self.locations[home as usize] != 0 {
+                self.materialize(home, &mut buf)?;
+                self.device.write(home, &buf)?;
+            }
+        }
+        let sb = &mut self.clean[SUPER..2 * SUPER];
+        put32(sb, 0x60, get32(sb, 0x60) | RECOVER);
+        if !Checksums::seal_super(sb) {
+            return Err(EIO);
+        }
+        self.device.write(0, &self.clean)?;
+        self.device.flush()?;
+        if !self.log.empty() {
+            self.log.write_header(self.device, self.next, 0)?;
+        }
+        Ok(())
+    }
+}
+
+impl Device for Overlay<'_> {
+    fn blocks(&self) -> u64 {
+        u64::from(self.blocks)
+    }
+
+    fn read(&mut self, home: u32, dst: &mut Block) -> Result<(), i32> {
+        if home == 0 {
+            dst.copy_from_slice(&self.clean);
+            return Ok(());
+        }
+        self.materialize(home, dst)?;
+        if !self.log.empty() && home == self.log.block(0)? {
+            Journal::update_header(dst, self.next, 0);
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, _: u32, _: &Block) -> Result<(), i32> {
+        Err(EROFS)
+    }
+
+    fn flush(&mut self) -> Result<(), i32> {
+        Err(EROFS)
+    }
+}
+
+impl Volume {
+    /// Validate and import the complete prospective mount before writing.
+    /// A read-only request never replays a log or changes any media bytes.
+    pub(crate) fn mount_with(
+        device: &mut dyn Device,
+        readonly: bool,
+        import: impl FnOnce(&Self, &mut dyn Device) -> Result<(), i32>,
+    ) -> Result<Self, i32> {
+        let mut block = [0; BLOCK_SIZE];
+        device.read(0, &mut block)?;
+        let sb = &block[SUPER..2 * SUPER];
+        if get32(sb, 0x60) & RECOVER == 0 {
+            let mut volume = Self::open(device)?;
+            import(&volume, device)?;
+            if !readonly {
+                volume.begin(device)?;
+            }
+            return Ok(volume);
+        }
+        if readonly {
+            return Err(EROFS);
+        }
+        let mut view = Overlay::load(device, sb)?;
+        let mut volume = Self::open(&mut view)?;
+        import(&volume, &mut view)?;
+        view.checkpoint()?;
+        // The checkpoint left NEEDS_RECOVERY set and the journal empty.
+        volume.state = State::Dirty;
+        Ok(volume)
+    }
+}

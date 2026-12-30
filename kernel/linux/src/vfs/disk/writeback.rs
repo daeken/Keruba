@@ -46,8 +46,9 @@ impl Vfs<'_> {
         Ok(())
     }
 
-    /// Call only after task teardown at shutdown or after checking mount
-    /// references on unmount. The clean flag is a separate durability step.
+    /// Call after task teardown at shutdown, reference checks on unmount,
+    /// or checks for writers and unlinked inodes on read-only remount.
+    /// The clean flag is a separate durability step.
     pub fn finish_ext4(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
         self.sync_ext4(dev, staging)?;
         if let Some(mount) = self.disk.as_mut()
@@ -64,8 +65,8 @@ impl Vfs<'_> {
 
     fn writeback(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
         let mount = self.disk.as_ref().ok_or(EIO)?;
-        let mut volume = mount.volume.clone();
-        let mut batch = Batch::new(dev, staging);
+        let (mut volume, ordered) = mount.volume.stage();
+        let mut batch = Batch::new(dev, staging, ordered);
         for &(ino, _) in mount.deletes.iter().flatten() {
             volume.remove(&mut batch, ino)?;
         }
@@ -104,9 +105,13 @@ impl Vfs<'_> {
         }
         volume.sync(&mut batch)?;
         let mount = self.disk.as_mut().ok_or(EIO)?;
-        if let Err(e) = batch.publish() {
-            mount.failed = true;
-            return Err(e);
+        match batch.publish(&mut volume) {
+            Ok(()) => {}
+            Err(ext4::PublishError::LogFull) => return Err(ENOSPC),
+            Err(ext4::PublishError::Failed(error)) => {
+                mount.failed = true;
+                return Err(error);
+            }
         }
         mount.volume = volume;
         mount.deletes.fill(None);
