@@ -102,6 +102,12 @@ and [open work](#boundaries-and-next-work).
   A separate host run remounted successfully after all 26 interruptions
   of a single-CPU Linux specimen's cleanup, one per whole-block write.
 
+- An open unlinked regular file now keeps its block and inode charges
+  through sync and descriptor duplication. Closing the last reference
+  releases both. Linux and Keruba agreed on both counters in the
+  four-CPU file I/O run. The default host stack passed all 206 ordinary
+  tests, including a near-full disk with a held file.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **19 verified claims,

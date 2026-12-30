@@ -159,6 +159,27 @@ impl Vfs<'_> {
         layout
     }
 
+    // The directory deletion can be committed immediately. The open
+    // description still owns storage until its last reference goes away.
+    // Remaining bytes are held in the arena and do not survive a reboot.
+    fn unlinked_blocks(&self, observe: Option<usize>, edit: Option<Layout>) -> u32 {
+        self.inodes[..MAX_INODES]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, inode)| {
+                let b = inode.backing?;
+                if inode.metadata.nlink != 0 || inode.kind() != S_IFREG {
+                    return None;
+                }
+                let blocks = match edit.filter(|_| Some(i) == observe) {
+                    Some(layout) => layout.footprint(b.layout),
+                    None => self.charged_blocks(i),
+                };
+                Some(blocks)
+            })
+            .sum()
+    }
+
     /// Predict physical placement after all pending changes. A pair of
     /// counts describes remaining space and the observed inode's footprint.
     fn project(
@@ -210,7 +231,9 @@ impl Vfs<'_> {
                 }
             }
         }
-        Ok((preview.free(), footprint))
+        let held = self.unlinked_blocks(observe, proposed);
+        let free = preview.free().checked_sub(held).ok_or(ENOSPC)?;
+        Ok((free, footprint))
     }
 
     pub(in crate::vfs) fn data_blocks(&self, index: usize) -> u32 {
@@ -229,7 +252,8 @@ impl Vfs<'_> {
     }
 
     fn estimated_free(&self, mount: &Mount) -> i64 {
-        let mut free = i64::from(mount.volume.free_blocks());
+        let mut free =
+            i64::from(mount.volume.free_blocks()) - i64::from(self.unlinked_blocks(None, None));
         for (_, sectors) in mount.deletes.iter().flatten() {
             free += i64::from(sectors / SECTORS_PER_BLOCK);
         }
@@ -307,7 +331,9 @@ impl Vfs<'_> {
         if let Some(entry) = replaced.and_then(|slot| self.entries[slot]) {
             let index = usize::from(entry.node.index);
             let inode = &self.inodes[index];
-            if inode.metadata.nlink == 1 || inode.kind() == S_IFDIR {
+            if (inode.metadata.nlink == 1 && (inode.refs == 0 || inode.kind() != S_IFREG))
+                || inode.kind() == S_IFDIR
+            {
                 delta -= i64::from(self.charged_blocks(index));
             }
         }
@@ -321,7 +347,7 @@ impl Vfs<'_> {
         end: usize,
     ) -> Result<usize> {
         let inode = &self.inodes[index];
-        let Some(backing) = inode.backing.filter(|_| inode.metadata.nlink != 0) else {
+        let Some(backing) = inode.backing else {
             return Ok(end);
         };
         let mount = self.disk.as_ref().ok_or(EIO)?;

@@ -3,7 +3,7 @@
 #include "raw-call.h"
 
 enum {
-    DUP = 23, UNLINKAT = 35, RENAMEAT = 38, FTRUNCATE = 46,
+    DUP = 23, UNLINKAT = 35, RENAMEAT = 38, FSTATFS = 44, FTRUNCATE = 46,
     OPENAT = 56, CLOSE = 57, LSEEK = 62, READ = 63, WRITE = 64,
     PREAD = 67, PWRITE = 68, FSTAT = 80, FSYNC = 82,
     AT_FDCWD = -100, ENOENT = 2, EBADF = 9,
@@ -140,11 +140,22 @@ static long shared_offsets(long fd, int phase) {
     return 0;
 }
 
+static int space(long fd, usize *blocks, usize *inodes) {
+    usize st[15];
+    if (call(FSTATFS, fd, (long)st, 0, 0, 0, 0) != 0 || st[0] != 0xef53 || st[1] != BLOCK)
+        return 0;
+    *blocks = st[3];
+    *inodes = st[6];
+    return 1;
+}
+
 static long lifetimes(const char *life, const char *target, const char *temp, int phase) {
     unsigned long old_ino, old_links, size, new_ino, new_links, new_size;
     long old = open_file(life, 0302, 0600); /* O_CREAT|O_EXCL|O_RDWR */
     CHECK(old >= 0, 300 + phase);
     CHECK(write_all(old, initial_life, sizeof(initial_life) - 1), 310 + phase);
+    usize baseline, slots, available, free_slots;
+    CHECK(sync_file(old) == 0 && space(old, &baseline, &slots), 315 + phase);
     long alias = call(DUP, old, 0, 0, 0, 0, 0);
     CHECK(alias >= 0 && seek(alias, 0, 0) == 0, 320 + phase);
     CHECK(call(UNLINKAT, AT_FDCWD, (long)life, 0, 0, 0, 0) == 0, 330 + phase);
@@ -155,6 +166,8 @@ static long lifetimes(const char *life, const char *target, const char *temp, in
     CHECK(seek(old, 0, 1) == (long)(sizeof(initial_life) - 1), 380 + phase);
     CHECK(write_all(old, appended_life, sizeof(appended_life) - 1), 390 + phase);
     CHECK(sync_file(old) == 0, 400 + phase);
+    CHECK(space(alias, &available, &free_slots) && available == baseline &&
+          free_slots == slots, 405 + phase);
     long replacement = open_file(life, 0302, 0600);
     CHECK(replacement >= 0, 410 + phase);
     CHECK(metadata(replacement, &new_ino, &new_links, &new_size) && new_ino != old_ino && new_links == 1, 420 + phase);
@@ -164,7 +177,11 @@ static long lifetimes(const char *life, const char *target, const char *temp, in
     CHECK(same(buffer, initial_life, sizeof(initial_life) - 1), 460 + phase);
     CHECK(read_exact_at(alias, buffer, sizeof(appended_life) - 1, sizeof(initial_life) - 1), 470 + phase);
     CHECK(same(buffer, appended_life, sizeof(appended_life) - 1), 480 + phase);
+    CHECK(space(replacement, &available, &free_slots) && available + 1 == baseline &&
+          free_slots + 1 == slots, 485 + phase);
     CHECK(close_file(alias) == 0, 490 + phase);
+    CHECK(space(replacement, &available, &free_slots) && available == baseline &&
+          free_slots == slots, 495 + phase);
     CHECK(call(READ, alias, (long)buffer, 1, 0, 0, 0) == -EBADF, 500 + phase);
     CHECK(close_file(replacement) == 0 && named_is(life, new_life, sizeof(new_life) - 1), 510 + phase);
 

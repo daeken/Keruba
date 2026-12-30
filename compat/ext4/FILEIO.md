@@ -2,7 +2,7 @@
 
 `test_fileio.py` runs the freestanding AArch64 probe in
 [fileio_guest.c](fileio_guest.c) against one disposable mounted ext4 image.
-Four independent boots run Linux, Keruba, Linux, then Keruba; the last boot
+Four boots alternate between Linux and Keruba. The final boot
 uses a read-only block device and must leave the image byte-identical.
 `--linux-only` substitutes Linux for Keruba. Each guest unmounts the disk
 before poweroff, and the runner attempts a strict read-only offline check after
@@ -20,12 +20,14 @@ The writable Keruba and Linux phases each also open and duplicate a file,
 unlink its last name, check that the still-open inode has zero links, read and
 write through its descriptors, and create a new file at the old pathname
 before closing the old inode. They verify independent inode identities and
-contents and fsync the files. A second case renames another file over an open
+contents and fsync the files. The original file keeps its block and inode
+charged until the final descriptor closes. Each guest verifies both
+counters before and after that close. A second case renames another file over an open
 target, verifies that the displaced descriptor still refers to the old inode,
 writes it without changing the replacement, then closes it. The replacement
 files are checked across subsequent boots. The probe fsyncs the parent
 directory after its changes. Failures print `fileio-fail-NNN` with a stage
-number from the source; success requires exactly one `fileio-ok` marker.
+number from the source. Success requires exactly one `fileio-ok` marker.
 
 ```sh
 python3 -B compat/ext4/test_fileio.py --linux-only --classic --cpus 1 \
@@ -44,5 +46,5 @@ The runner uses the shared [probe builder](probe.py), pinned BusyBox and cached
 Docker fixture image, Linux reference, QEMU, Clang and Rust linker. It stores
 the raw disk, compiled probe, initramfs images, build and QEMU commands, serial
 and checker logs, and per-phase hashes in the output. The host never mounts
-the filesystem. The probe checks ordinary clean-shutdown behavior; it does
-not simulate crashes or assert a particular physical allocation layout.
+the filesystem. The probe checks ordinary clean shutdowns. Crash recovery is covered
+[separately](RECOVERY.md).

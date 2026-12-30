@@ -315,6 +315,47 @@ fn full_disk_short_writes_and_truncate_reclaim_blocks() {
 }
 
 #[test]
+fn unlinked_file_reserves_space_through_sync_and_final_close() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 12 * 1024 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 2048];
+    let root = mounted(&mut vfs, &mut disk);
+    let file = create(&mut vfs, root, b"old").unwrap();
+    let filler = create(&mut vfs, root, b"fill").unwrap();
+    let free = vfs.ext4_space().unwrap().free_blocks as usize;
+    vfs.write(file, 0, b"still open", false).unwrap();
+    vfs.write(filler, 0, &vec![1; (free - 2) * BLOCK_SIZE], false)
+        .unwrap();
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    let old = vfs.ext4_space().unwrap();
+    assert_eq!(old.free_blocks, 1);
+    vfs.retain(file).unwrap();
+    vfs.unlink(root, b"old", false).unwrap();
+    assert_eq!(vfs.ext4_space(), Some(old));
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.ext4_space(), Some(old));
+    let page = BLOCK_SIZE as u64;
+    assert_eq!(
+        vfs.write(file, page, &vec![2; 2 * BLOCK_SIZE], false),
+        Ok((BLOCK_SIZE, 2 * page))
+    );
+    assert_eq!(vfs.write(file, 0, b"!", true), Err(ENOSPC));
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    vfs.release(file).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+    assert_eq!(vfs.write(filler, 0, b"!", true), Err(ENOSPC));
+    vfs.release(file).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 2);
+    assert_eq!(vfs.ext4_space().unwrap().free_inodes, old.free_inodes + 1);
+    vfs.write(filler, 0, &vec![3; 2 * BLOCK_SIZE], true)
+        .unwrap();
+    vfs.release(filler).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(Volume::open(&mut disk).unwrap().free_blocks(), 0);
+}
+
+#[test]
 fn fragmented_final_blocks_reserve_extent_leaves_before_writeback() {
     let mut disk = image(256);
     let mut ram = vec![0; 12 * 1024 * 1024];
@@ -433,7 +474,7 @@ fn directory_growth_reserves_packed_records_and_rename_can_reuse_source_space() 
 }
 
 #[test]
-fn rename_funds_directory_growth_only_when_the_replaced_inode_loses_its_last_link() {
+fn rename_can_reuse_blocks_only_after_the_last_link_and_reference() {
     let mut disk = image(256);
     let mut ram = vec![0; 12 * 1024 * 1024];
     let mut vfs = Vfs::new(&mut ram);
@@ -470,10 +511,11 @@ fn rename_funds_directory_growth_only_when_the_replaced_inode_loses_its_last_lin
     assert_eq!(vfs.lookup(from, b"source", true), Ok(source));
     assert_eq!(vfs.lookup(to, &victim_name, true), Ok(victim));
     vfs.unlink(root, b"victim-alias", false).unwrap();
-    vfs.rename(from, b"source", to, &victim_name).unwrap();
-    assert_eq!(vfs.lookup(to, &victim_name, true), Ok(source));
+    assert_eq!(vfs.rename(from, b"source", to, &victim_name), Err(ENOSPC));
     assert_eq!(vfs.regular(victim), Ok(b"old".as_slice()));
     vfs.release(victim).unwrap();
+    vfs.rename(from, b"source", to, &victim_name).unwrap();
+    assert_eq!(vfs.lookup(to, &victim_name, true), Ok(source));
     assert_eq!(vfs.stat(to).unwrap().size, 3 * BLOCK_SIZE as u64);
     vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
     assert_eq!(Volume::open(&mut disk).unwrap().free_blocks(), 0);
