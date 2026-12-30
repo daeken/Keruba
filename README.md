@@ -82,7 +82,8 @@ python3 -B scripts/linux_disk.py --root --create --cpus 4 ~/keruba-oracle/root.i
 In ash, try `echo hello >/root/message` and `exit`. Boot again with
 `python3 -B scripts/linux_disk.py --root ~/keruba-oracle/root.img` and
 run `cat /root/message`. Add `--read-only` to inspect the same disk
-without changing any bytes. The [direct-root test](compat/ext4/ROOT.md)
+without changing any bytes. Use `df -k /`, `df -ki /` and `cat /proc/mounts`
+to inspect the current filesystem. The [direct-root test](compat/ext4/ROOT.md)
 boots Keruba and Linux from one image without an initramfs.
 
 To keep the RAM root and mount a separate data disk, run
@@ -106,7 +107,9 @@ run `cat /mnt/message` to read the saved file. After shutdown, use
 `python3 -B compat/ext4/fixture.py check ~/keruba-oracle/data.img` for
 an offline `e2fsck -fn` on a copy. The [interoperability test](compat/ext4/INTEROP.md)
 passed with one and four CPUs. Linux and Keruba alternated four times on
-one disk per run, with a clean check after every boot.
+one disk per run, with a clean check after every boot. The separate
+[mount tests](compat/ext4/MOUNT.md) cover open descriptors, working
+directories, replacement and read-only behavior.
 
 This first profile accepts one clean, single-group, non-journaled ext4
 volume with 4 KiB blocks and a [specific feature set](compat/ext4/README.md).

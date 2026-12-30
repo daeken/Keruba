@@ -9,7 +9,8 @@ offline `e2fsck -fn` checks a container-side copy after each boot.
 
 A fourth, separate Keruba boot attaches the same image read-only, verifies
 persisted data and metadata, and requires a write to fail. The runner hashes
-the image before and after that guest and requires identical bytes, then runs
+the image before and after that guest and requires identical bytes. It also checks
+`stat -f`, `df -k` and `df -ki` against the raw superblock, then runs
 `e2fsck -fn` again. `--linux-only` substitutes Linux for all four boots to
 exercise the reference independently.
 
@@ -20,7 +21,7 @@ python3 -B compat/ext4/test_root.py --kernel target/linux/image,disk/Image \
   --out ~/keruba-oracle/root-paired-test --cpus 1
 ```
 
-`--out` must be a new directory below `~/keruba-oracle`. It contains the
+`--out` must be a new local directory. It contains the
 raw test disk, commands, serial and stderr logs, hashes, and checker reports.
 The runner requires the locally cached Docker image and pinned BusyBox from
 `fixture.py`, QEMU, and the pinned Linux Image at

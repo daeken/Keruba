@@ -59,13 +59,17 @@ impl Device for Disk {
 }
 
 fn meta(mode: u16, size: usize, links: u16) -> Metadata {
+    let time = Time {
+        sec: 1_700_000_000,
+        nsec: 0,
+    };
     Metadata {
         mode,
         size: size as u64,
         links,
-        atime: 1_700_000_000,
-        ctime: 1_700_000_000,
-        mtime: 1_700_000_000,
+        atime: time,
+        ctime: time,
+        mtime: time,
         ..Metadata::default()
     }
 }
@@ -118,8 +122,8 @@ pub(crate) fn image(inodes: u32) -> Disk {
         set_bit(dev.block(3), ino, true);
     }
     let root_record = meta(S_IFDIR | 0o755, BLOCK_SIZE, 2);
-    let mut inode = Inode::new(root_record, 32, 1);
-    inode.set_metadata(root_record);
+    let mut inode = Inode::new(root_record.ctime, 32, 1).unwrap();
+    inode.set_metadata(root_record).unwrap();
     let mut map = Map::new();
     map.add_block(0, root).unwrap();
     inode.set_extent_payload(&map);
@@ -208,6 +212,162 @@ fn checks_bitmap_geometry_and_rejects_metadata_aliases() {
 }
 
 #[test]
+fn timestamp_words_survive_a_metadata_update_and_reopen() {
+    let mut dev = image(256);
+    let slot = &mut dev.block(4)[INODE_SIZE..2 * INODE_SIZE];
+    for (offset, value) in [
+        (0x8, (-12i32) as u32),
+        (0x8c, 345_678_901 << 2),
+        (0xc, 0xffff_ffff),
+        (0x84, (999_999_999 << 2) | 3),
+        (0x10, 0x8000_0010),
+        (0x88, (123_456_789 << 2) | 1),
+        (0x24, 0x0102_0304),
+        (0x90, 0x6701_1234),
+        (0x94, (17 << 2) | 1),
+        (0x98, 0x1234_0000),
+    ] {
+        put32(slot, offset, value);
+    }
+    put16(slot, 0x78, 0x1234);
+    let mut expected = slot.to_vec();
+    let mut volume = Volume::open(&mut dev).unwrap();
+    let mut metadata = volume.stat(&mut dev, ROOT_INO).unwrap();
+    assert_eq!(metadata.uid, 0x1234_0000);
+    assert_eq!(
+        metadata.atime,
+        Time {
+            sec: -12,
+            nsec: 345_678_901
+        }
+    );
+    assert_eq!(
+        metadata.ctime,
+        Time {
+            sec: 0x2_ffff_ffff,
+            nsec: 999_999_999
+        }
+    );
+    assert_eq!(
+        metadata.mtime,
+        Time {
+            sec: 0x8000_0010,
+            nsec: 123_456_789
+        }
+    );
+    metadata.mtime.nsec = 1;
+    put32(&mut expected, 0x88, (1 << 2) | 1);
+
+    volume.begin(&mut dev).unwrap();
+    volume.set_metadata(&mut dev, ROOT_INO, metadata).unwrap();
+    volume.finish(&mut dev).unwrap();
+    let reopened = Volume::open(&mut dev).unwrap();
+    assert_eq!(reopened.stat(&mut dev, ROOT_INO), Ok(metadata));
+    assert_eq!(&dev.block(4)[INODE_SIZE..2 * INODE_SIZE], expected);
+}
+
+#[test]
+fn timestamp_encoding_handles_signed_seconds_and_all_epoch_bits() {
+    for (sec, base, epoch) in [
+        (-0x8000_0000, 0x8000_0000, 0),
+        (-1, 0xffff_ffff, 0),
+        (0, 0, 0),
+        (0x7fff_ffff, 0x7fff_ffff, 0),
+        (0x8000_0000, 0x8000_0000, 1),
+        (0x1_0000_0000, 0, 1),
+        (0x1_8000_0000, 0x8000_0000, 2),
+        (0x2_0000_0000, 0, 2),
+        (0x2_8000_0000, 0x8000_0000, 3),
+        (0x3_7fff_ffff, 0x7fff_ffff, 3),
+    ] {
+        let time = Time {
+            sec,
+            nsec: 999_999_999,
+        };
+        let metadata = Metadata {
+            atime: time,
+            mtime: time,
+            ctime: time,
+            ..meta(S_IFREG, 0, 1)
+        };
+        let mut inode = Inode::new(time, 32, 1).unwrap();
+        inode.set_metadata(metadata).unwrap();
+        inode.set_extent_payload(&Map::new());
+        for (offset, extra) in [(0x8, 0x8c), (0xc, 0x84), (0x10, 0x88), (0x90, 0x94)] {
+            assert_eq!(get32(inode.bytes(), offset), base);
+            assert_eq!(get32(inode.bytes(), extra), (999_999_999 << 2) | epoch);
+        }
+        assert_eq!(inode.metadata(), Ok(metadata));
+    }
+}
+
+#[test]
+fn a_short_inode_tail_grows_only_to_hold_a_changed_timestamp() {
+    let mut dev = image(256);
+    let slot = &mut dev.block(4)[INODE_SIZE..2 * INODE_SIZE];
+    slot[0x80..].fill(0);
+    put32(slot, 0x8, u32::MAX);
+    let mut inode = Inode::from_bytes(slot);
+    let mut metadata = inode.metadata().unwrap();
+    assert_eq!(metadata.atime, Time { sec: -1, nsec: 0 });
+    inode.set_metadata(metadata).unwrap();
+    assert_eq!(inode.bytes(), slot);
+
+    metadata.ctime.nsec = 1;
+    inode.set_metadata(metadata).unwrap();
+    assert_eq!(get16(inode.bytes(), 0x80), 8);
+    assert_eq!(get32(inode.bytes(), 0x84), 4);
+    assert_eq!(&inode.bytes()[0x88..], &slot[0x88..]);
+    assert_eq!(inode.metadata(), Ok(metadata));
+
+    metadata.atime.sec = 0x8000_0000;
+    inode.set_metadata(metadata).unwrap();
+    assert_eq!(get16(inode.bytes(), 0x80), 16);
+    assert_eq!(get32(inode.bytes(), 0x8c), 1);
+    assert_eq!(inode.metadata(), Ok(metadata));
+}
+
+#[test]
+fn invalid_timestamps_are_rejected_before_changing_inode_bytes() {
+    let mut dev = image(256);
+    let mut volume = Volume::open(&mut dev).unwrap();
+    volume.begin(&mut dev).unwrap();
+    let metadata = volume.stat(&mut dev, ROOT_INO).unwrap();
+    let writes = dev.writes.len();
+    for (atime, errno) in [
+        (
+            Time {
+                sec: -0x8000_0001,
+                nsec: 0,
+            },
+            EOVERFLOW,
+        ),
+        (
+            Time {
+                sec: 0x3_8000_0000,
+                nsec: 0,
+            },
+            EOVERFLOW,
+        ),
+        (
+            Time {
+                sec: 0,
+                nsec: 1_000_000_000,
+            },
+            EINVAL,
+        ),
+    ] {
+        let invalid = Metadata { atime, ..metadata };
+        assert_eq!(volume.set_metadata(&mut dev, ROOT_INO, invalid), Err(errno));
+        assert_eq!(volume.stat(&mut dev, ROOT_INO), Ok(metadata));
+        assert_eq!(dev.writes.len(), writes);
+    }
+    volume.finish(&mut dev).unwrap();
+    put32(dev.block(4), INODE_SIZE + 0x8c, 1_000_000_000 << 2);
+    assert!(matches!(Volume::open(&mut dev), Err(EIO)));
+}
+
+#[test]
 fn sparse_data_and_index_blocks_are_reclaimed_on_shrink() {
     let mut dev = image(256);
     let mut volume = Volume::open(&mut dev).unwrap();
@@ -220,7 +380,7 @@ fn sparse_data_and_index_blocks_are_reclaimed_on_shrink() {
     let mut regular = meta(S_IFREG | 0o640, data.len(), 2);
     regular.uid = 0x12_3456;
     regular.gid = 0x89_abcd;
-    regular.mtime = 0x8000_0000;
+    regular.mtime.sec = 0x8000_0000;
     volume.create_at(&mut dev, 255, regular, &data).unwrap();
     assert_eq!(volume.allocated_sectors(&mut dev, 255).unwrap(), 344 * 8);
     assert_eq!(volume.free_blocks(), free - 344);

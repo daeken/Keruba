@@ -375,6 +375,8 @@ impl Kernel<'_> {
             #[cfg(feature = "disk")]
             39 => self.umount(a),
             40 => self.mount(a),
+            #[cfg(feature = "disk")]
+            43 | 44 => self.fs_statfs(num, a),
             17
             | 34..=38
             | 45

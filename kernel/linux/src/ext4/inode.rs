@@ -1,6 +1,6 @@
 use super::{
     BLOCK_SIZE, EFBIG, EINVAL, EIO, EOPNOTSUPP, INODE_SIZE, Metadata, S_IFDIR, S_IFLNK, S_IFMT,
-    S_IFREG,
+    S_IFREG, Time,
     extents::{MAX_FILE_SIZE, Map},
     get16, get32, put16, put32,
 };
@@ -9,6 +9,9 @@ pub(super) const PAYLOAD_SIZE: usize = 60;
 const I_BLOCK: usize = 0x28;
 const EXTENTS: u32 = 0x0008_0000;
 const ADVISORY_FLAGS: u32 = 0x0000_0008 | 0x0000_0040 | 0x0000_0080 | 0x0001_0000 | 0x0002_0000;
+const EXTRA_ISIZE: usize = 0x80;
+const EPOCH_BITS: u32 = 2;
+const EPOCH_MASK: u32 = (1 << EPOCH_BITS) - 1;
 
 pub(super) struct Inode([u8; INODE_SIZE]);
 
@@ -19,12 +22,13 @@ impl Inode {
         Self(raw)
     }
 
-    pub(super) fn new(meta: Metadata, extra_isize: u16, generation: u32) -> Self {
+    pub(super) fn new(crtime: Time, extra_isize: u16, generation: u32) -> Result<Self, i32> {
+        crtime.validate()?;
         let mut inode = Self([0; INODE_SIZE]);
-        put16(&mut inode.0, 0x80, extra_isize.max(32));
+        put16(&mut inode.0, EXTRA_ISIZE, extra_isize.max(32));
         put32(&mut inode.0, 0x64, generation);
-        inode.set_time(0x90, 0x94, meta.ctime);
-        inode
+        inode.set_time(0x90, 0x94, crtime);
+        Ok(inode)
     }
 
     pub(super) fn deleted(generation: u32, time: u32) -> Self {
@@ -73,16 +77,16 @@ impl Inode {
     pub(super) fn metadata(&self) -> Result<Metadata, i32> {
         let raw = &self.0;
         let flags = get32(raw, 0x20);
-        let extra = get16(raw, 0x80) as usize;
+        let extra = get16(raw, EXTRA_ISIZE) as usize;
         if flags & !(EXTENTS | ADVISORY_FLAGS) != 0
             || get32(raw, 0x68) != 0
             || get32(raw, 0x74) != 0
-            || extra > INODE_SIZE - 0x80
+            || extra > INODE_SIZE - EXTRA_ISIZE
             || !extra.is_multiple_of(4)
         {
             return Err(EOPNOTSUPP);
         }
-        let inode_tail = if extra == 0 { 0x84 } else { 0x80 + extra };
+        let inode_tail = EXTRA_ISIZE + extra.max(4);
         if raw[inode_tail..].iter().any(|&byte| byte != 0) {
             return Err(EOPNOTSUPP);
         }
@@ -140,9 +144,9 @@ impl Inode {
         Ok(())
     }
 
-    pub(super) fn set_metadata(&mut self, meta: Metadata) {
-        if (meta.atime | meta.ctime | meta.mtime) > i32::MAX as u32 && !self.has_extra(0x8c) {
-            put16(&mut self.0, 0x80, 32);
+    pub(super) fn set_metadata(&mut self, meta: Metadata) -> Result<(), i32> {
+        for time in [meta.atime, meta.ctime, meta.mtime] {
+            time.validate()?;
         }
         self.set_time(0x8, 0x8c, meta.atime);
         self.set_time(0xc, 0x84, meta.ctime);
@@ -156,29 +160,44 @@ impl Inode {
         put32(raw, 0x6c, (meta.size >> 32) as u32);
         put16(raw, 0x78, (meta.uid >> 16) as u16);
         put16(raw, 0x7a, (meta.gid >> 16) as u16);
+        Ok(())
     }
 
     fn has_extra(&self, offset: usize) -> bool {
-        0x80 + usize::from(get16(&self.0, 0x80)) >= offset + 4
+        EXTRA_ISIZE + usize::from(get16(&self.0, EXTRA_ISIZE)) >= offset + 4
     }
 
-    fn time(&self, offset: usize, extra_offset: usize) -> Result<u32, i32> {
-        let raw = get32(&self.0, offset) as i32;
-        let epoch = if self.has_extra(extra_offset) {
-            get32(&self.0, extra_offset) & 3
+    fn time(&self, offset: usize, extra_offset: usize) -> Result<Time, i32> {
+        let base = i64::from(get32(&self.0, offset) as i32);
+        let extra = if self.has_extra(extra_offset) {
+            get32(&self.0, extra_offset)
         } else {
             0
         };
-        let full = i64::from(raw) + (i64::from(epoch) << 32);
-        u32::try_from(full).map_err(|_| EOPNOTSUPP)
+        let nsec = extra >> EPOCH_BITS;
+        if nsec >= 1_000_000_000 {
+            return Err(EIO);
+        }
+        let epoch = i64::from(extra & EPOCH_MASK);
+        Ok(Time {
+            sec: base + (epoch << 32),
+            nsec,
+        })
     }
 
-    fn set_time(&mut self, offset: usize, extra_offset: usize, time: u32) {
-        if self.time(offset, extra_offset) != Ok(time) {
-            put32(&mut self.0, offset, time);
-            if self.has_extra(extra_offset) {
-                put32(&mut self.0, extra_offset, time >> 31);
-            }
+    fn set_time(&mut self, offset: usize, extra_offset: usize, time: Time) {
+        let base = time.sec as i32;
+        // ext4 stores a signed base with a nonnegative epoch adjustment.
+        let epoch = ((time.sec - i64::from(base)) >> 32) as u32;
+        let extra = (time.nsec << EPOCH_BITS) | epoch;
+        if extra != 0 && !self.has_extra(extra_offset) {
+            // Admitted inodes have zero padding beyond i_extra_isize.
+            let needed = (extra_offset + 4 - EXTRA_ISIZE) as u16;
+            put16(&mut self.0, EXTRA_ISIZE, needed);
+        }
+        put32(&mut self.0, offset, base as u32);
+        if self.has_extra(extra_offset) {
+            put32(&mut self.0, extra_offset, extra);
         }
     }
 

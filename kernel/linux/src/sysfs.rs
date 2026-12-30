@@ -708,6 +708,20 @@ impl Kernel<'_> {
         Ok(stat)
     }
 
+    #[cfg(feature = "disk")]
+    pub(crate) fn fs_statfs(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
+        let node = if num == 44 {
+            self.fs_fd_node(a[0] as i32, EINVAL)?
+        } else {
+            let mut path = [0; PATH_MAX];
+            let len = self.cstr(a[0], &mut path)?;
+            self.fs.lookup(self.task().cwd, &path[..len], true)?
+        };
+        let stats = self.fs.statfs(node)?;
+        self.copyout(a[1], &statfs_bytes(stats))?;
+        Ok(0)
+    }
+
     fn fs_fd_stat(&self, fd: i32) -> Result<AbiStat, i32> {
         self.target_stat(self.fd_target(fd)?)
     }
@@ -866,6 +880,30 @@ fn encoded_device(major: u32, minor: u32) -> u64 {
     u64::from((minor & 0xff) | ((major & 0xfff) << 8) | ((minor & 0xfff00) << 12))
 }
 
+// arm64 uses 64-bit words and a pair of 32-bit integers for f_fsid.
+// Include ST_VALID and the readonly/relatime flags in f_flags.
+#[cfg(feature = "disk")]
+fn statfs_bytes(s: vfs::disk::FsStats) -> [u8; 120] {
+    let mut out = [0; 120];
+    let words = [
+        u64::from(s.magic),
+        4096,
+        s.blocks.into(),
+        s.free.into(),
+        s.available.into(),
+        s.files.into(),
+        s.free_files.into(),
+        s.id,
+        255,
+        4096,
+        0x1020 | u64::from(s.readonly),
+    ];
+    for (slot, value) in words.into_iter().enumerate() {
+        put(&mut out, 8 * slot, value.to_le_bytes());
+    }
+    out
+}
+
 // arm64 LP64 struct stat. Gaps and reserved words are always initialized.
 fn stat_bytes(stat: AbiStat) -> [u8; 128] {
     let mut out = [0; 128];
@@ -947,6 +985,41 @@ fn decode_time(bytes: &[u8], now: vfs::Timespec) -> Result<Option<vfs::Timespec>
 mod tests {
     use super::*;
 
+    #[cfg(feature = "disk")]
+    #[test]
+    fn statfs_has_arm64_word_order_and_zeroed_padding() {
+        let stats = vfs::disk::FsStats {
+            magic: 0xef53,
+            id: 0x1122334455667788,
+            blocks: 4076,
+            free: 3736,
+            available: 3655,
+            files: 256,
+            free_files: 154,
+            readonly: true,
+        };
+        let bytes = statfs_bytes(stats);
+        let expected = [
+            0xef53,
+            4096,
+            4076,
+            3736,
+            3655,
+            256,
+            154,
+            0x1122334455667788,
+            255,
+            4096,
+            0x1021,
+            0,
+            0,
+            0,
+            0,
+        ];
+        for (part, word) in bytes.as_chunks::<8>().0.iter().zip(expected) {
+            assert_eq!(u64::from_le_bytes(*part), word);
+        }
+    }
     fn sample_stat() -> AbiStat {
         AbiStat {
             metadata: vfs::Stat {

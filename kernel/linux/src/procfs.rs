@@ -12,6 +12,10 @@ use keruba_linux::{
     vfs::{Result, info::Info},
 };
 
+#[cfg(feature = "disk")]
+#[path = "proc_mounts.rs"]
+mod mounts;
+
 const MAX_ARGV: usize = 4096;
 const TICK_NS: u64 = 10_000_000; // AT_CLKTCK = 100
 
@@ -268,6 +272,8 @@ impl Kernel<'_> {
         let mut text = Text::new();
         match info {
             Info::Process(_) | Info::Descriptors(_) => return Err(21),
+            #[cfg(feature = "disk")]
+            Info::Mounts => return mounts::read(&self.fs, self.mounts.pts(), offset, out),
             Info::CpuInfo => cpuinfo(&mut text, self.cpus),
             Info::CpuStat => cpu_stat(&mut text, &self.stats, self.cpus, memory::nanos()),
             Info::Uptime => {

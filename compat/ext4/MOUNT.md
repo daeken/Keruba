@@ -12,10 +12,10 @@ python3 -B compat/ext4/test_mount.py \
 ```
 
 The output directory must be a new local directory. The Keruba kernel defaults
-to `target/linux/image,disk/Image`; the Linux image
-defaults to `~/keruba-oracle/6.12.121/out/Image`. `--guest linux` or `--guest
-keruba` and `--cpus 1` or `--cpus 4` narrow the default full matrix. `--timeout`
-sets the per-boot deadline. QEMU, the cached fixture container, and the pinned
+to `target/linux/image,disk/Image`. The Linux image
+defaults to `~/keruba-oracle/6.12.121/out/Image`. Use `--guest linux` or
+`--guest keruba`, and `--cpus 1` or `--cpus 4`, to narrow the default matrix.
+`--timeout` sets the per-boot deadline. QEMU, the cached fixture container, and the pinned
 BusyBox binary are required.
 
 For each guest and CPU count, two read-only mount boots use writable and
@@ -33,4 +33,4 @@ The output retains raw images, SHA-256 results, initramfs archives, exact QEMU
 commands, serial and stderr logs, and consistency reports. The guest does not
 rely on `/proc/mounts` or `/proc/self/mountinfo` to detect mounts. The runner
 continues through independent cases after a failure so that the logs show the
-full comparison; it exits nonzero if any case fails.
+full comparison. It exits nonzero if any case fails.

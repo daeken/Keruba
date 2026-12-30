@@ -10,6 +10,12 @@ use keruba_linux::{
 pub(crate) struct Mounts {
     pts: Option<Node>,
 }
+#[cfg(feature = "disk")]
+impl Mounts {
+    pub(crate) fn pts(&self) -> Option<Node> {
+        self.pts
+    }
+}
 pub(crate) struct ProcLink {
     pub target: Target,
     pub entry: Option<DirectoryEntry>,

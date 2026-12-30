@@ -173,9 +173,9 @@ impl Vfs<'_> {
     ) -> Result<()> {
         let meta = vol.stat(dev, ino)?;
         let sectors = vol.allocated_sectors(dev, ino)?;
-        let time = |sec: u32| Timespec {
-            sec: i64::from(sec),
-            nsec: 0,
+        let time = |ts: ext4::Time| Timespec {
+            sec: ts.sec,
+            nsec: ts.nsec,
         };
         let metadata = Stat {
             ino: u64::from(ino),
@@ -215,24 +215,24 @@ impl Vfs<'_> {
             metadata,
             refs: 0,
             data,
-            backing: Some(Backing {
-                on_disk: true,
-                dirty: false,
-                contents: false,
-                sectors,
-            }),
+            backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY)),
         };
         if kind == S_IFREG {
             self.pages.resize(i, data.len);
-            vol.initialized_blocks(dev, ino, |first, n| {
+        }
+        let mut layout = capacity::Layout::EMPTY;
+        vol.initialized_blocks(dev, ino, |first, n| {
+            layout.add_extent(n);
+            if kind == S_IFREG {
                 let start = first as usize * BLOCK_SIZE;
                 let end = (first as usize + n as usize) * BLOCK_SIZE;
                 if start < data.len {
                     self.pages.write(i, start, end.min(data.len))
                 }
-                Ok(())
-            })?;
-        }
+            }
+            Ok(())
+        })?;
+        self.inodes[i].backing = Some(Backing::persisted(sectors, layout));
         Ok(())
     }
 }

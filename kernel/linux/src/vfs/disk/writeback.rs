@@ -96,8 +96,17 @@ impl Vfs<'_> {
                     continue;
                 }
                 let size = self.write_inode(i, b, mount.root, &mut volume, &mut batch)?;
-                let sectors = volume.allocated_sectors(&mut batch, inode.metadata.ino as u32)?;
-                saved[i] = Some((size, sectors));
+                let ino = inode.metadata.ino as u32;
+                let sectors = volume.allocated_sectors(&mut batch, ino)?;
+                let mut layout = b.layout;
+                if b.contents {
+                    layout = capacity::Layout::EMPTY;
+                    volume.initialized_blocks(&mut batch, ino, |_, count| {
+                        layout.add_extent(count);
+                        Ok(())
+                    })?;
+                }
+                saved[i] = Some((size, Backing::persisted(sectors, layout)));
             }
         }
         volume.sync(&mut batch)?;
@@ -108,14 +117,9 @@ impl Vfs<'_> {
         mount.volume = volume;
         mount.deletes.fill(None);
         for (inode, update) in self.inodes.iter_mut().zip(saved) {
-            if let Some((size, sectors)) = update {
+            if let Some((size, backing)) = update {
                 inode.metadata.size = size;
-                inode.backing = Some(Backing {
-                    on_disk: true,
-                    dirty: false,
-                    contents: false,
-                    sectors,
-                });
+                inode.backing = Some(backing);
             }
         }
         Ok(())
@@ -132,16 +136,19 @@ impl Vfs<'_> {
         let inode = &self.inodes[i];
         let stat = inode.metadata;
         let ino = stat.ino as u32;
-        let time = |ts: Timespec| u32::try_from(ts.sec).map_err(|_| EOVERFLOW);
+        let time = |ts: Timespec| ext4::Time {
+            sec: ts.sec,
+            nsec: ts.nsec,
+        };
         let mut meta = Metadata {
             mode: stat.mode as u16,
             uid: stat.uid,
             gid: stat.gid,
             links: stat.nlink.try_into().map_err(|_| EOVERFLOW)?,
             size: stat.size,
-            atime: time(stat.atime)?,
-            mtime: time(stat.mtime)?,
-            ctime: time(stat.ctime)?,
+            atime: time(stat.atime),
+            mtime: time(stat.mtime),
+            ctime: time(stat.ctime),
         };
         if b.on_disk && !b.contents {
             volume.set_metadata(dev, ino, meta)?;

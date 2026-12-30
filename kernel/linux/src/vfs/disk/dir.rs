@@ -96,8 +96,8 @@ mod tests {
         );
         assert_eq!(encode(2, 2, entries(), &mut table), Ok(8192));
         let mut ids = Vec::new();
-        for b in table.chunks_exact(BLOCK_SIZE) {
-            decode(b.try_into().unwrap(), |ino, t, n| {
+        for b in table.as_chunks::<BLOCK_SIZE>().0 {
+            decode(b, |ino, t, n| {
                 ids.push(ino);
                 if ino > 2 {
                     assert_eq!((t, n), (1, &name[..]));

@@ -6,15 +6,27 @@ pub const TASKS: usize = 16;
 const SELF: usize = 0;
 const UPTIME: usize = 1;
 const START: usize = 2;
-const FIELDS: [&[u8]; 5] = [b"fd", b"stat", b"status", b"cmdline", b"comm"];
+const FIELDS: &[&[u8]] = &[
+    b"fd",
+    b"stat",
+    b"status",
+    b"cmdline",
+    b"comm",
+    #[cfg(feature = "disk")]
+    b"mounts",
+];
 const WIDTH: usize = 1 + FIELDS.len();
 const CPUINFO: usize = START + WIDTH * TASKS;
 const CPUSTAT: usize = CPUINFO + 1;
-pub(super) const SLOTS: usize = CPUSTAT + 1;
+#[cfg(feature = "disk")]
+const MOUNTS: usize = CPUSTAT + 1;
+pub(super) const SLOTS: usize = CPUSTAT + 1 + cfg!(feature = "disk") as usize;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Info {
     Uptime,
+    #[cfg(feature = "disk")]
+    Mounts,
     CpuInfo,
     CpuStat,
     Process(usize),
@@ -55,6 +67,8 @@ impl Vfs<'_> {
             UPTIME => Ok(Some(Info::Uptime)),
             CPUINFO => Ok(Some(Info::CpuInfo)),
             CPUSTAT => Ok(Some(Info::CpuStat)),
+            #[cfg(feature = "disk")]
+            MOUNTS => Ok(Some(Info::Mounts)),
             _ => {
                 let task = (i - START) / WIDTH;
                 Ok(Some(match (i - START) % WIDTH {
@@ -64,6 +78,8 @@ impl Vfs<'_> {
                     3 => Info::Status(task),
                     4 => Info::Cmdline(task),
                     5 => Info::Comm(task),
+                    #[cfg(feature = "disk")]
+                    6 => Info::Mounts,
                     _ => unreachable!(),
                 }))
             }
@@ -84,6 +100,8 @@ impl Vfs<'_> {
         self.publish(UPTIME, 1, root, b"uptime", S_IFREG | 0o444);
         self.publish(CPUINFO, 1, root, b"cpuinfo", S_IFREG | 0o444);
         self.publish(CPUSTAT, 1, root, b"stat", S_IFREG | 0o444);
+        #[cfg(feature = "disk")]
+        self.publish(MOUNTS, 1, root, b"mounts", S_IFREG | 0o444);
         Ok(())
     }
 

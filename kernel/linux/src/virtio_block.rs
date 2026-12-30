@@ -128,10 +128,7 @@ impl BlockQueue {
             Operation::Flush if sector == 0 && len == 0 => (),
             Operation::Read | Operation::Write
                 if (SECTOR_SIZE..=MAX_TRANSFER).contains(&len)
-                    && len.is_multiple_of(SECTOR_SIZE) =>
-            {
-                ()
-            }
+                    && len.is_multiple_of(SECTOR_SIZE) => {}
             _ => return Err(EINVAL),
         }
         let (head, index) = self.ring.reserve(1)?;

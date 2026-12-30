@@ -28,15 +28,34 @@ pub trait Device {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Time {
+    pub sec: i64,
+    pub nsec: u32,
+}
+
+impl Time {
+    pub(crate) fn validate(self) -> Result<(), i32> {
+        const MAX_SECONDS: i64 = i32::MAX as i64 + (3 << 32);
+        if self.nsec >= 1_000_000_000 {
+            return Err(EINVAL);
+        }
+        if !(i64::from(i32::MIN)..=MAX_SECONDS).contains(&self.sec) {
+            return Err(EOVERFLOW);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Metadata {
     pub mode: u16,
     pub uid: u32,
     pub gid: u32,
     pub links: u16,
     pub size: u64,
-    pub atime: u32,
-    pub mtime: u32,
-    pub ctime: u32,
+    pub atime: Time,
+    pub mtime: Time,
+    pub ctime: Time,
 }
 
 const ENOENT: i32 = 2;
@@ -46,6 +65,7 @@ const EINVAL: i32 = 22;
 const EFBIG: i32 = 27;
 const ENOSPC: i32 = 28;
 const EROFS: i32 = 30;
+const EOVERFLOW: i32 = 75;
 const EOPNOTSUPP: i32 = 95;
 
 const SUPER: usize = 1024;
@@ -84,6 +104,7 @@ impl<'a> Payload<'a> {
 
 #[derive(Clone)]
 pub struct Volume {
+    fsid: u64,
     blocks: u32,
     reserved_blocks: u32,
     inodes: u32,
@@ -138,6 +159,9 @@ impl Volume {
         let min_extra = get16(sb, 0x15c);
         let extra_isize = get16(sb, 0x15e);
         let write_time = get32(sb, 0x30);
+        // Linux folds the two little-endian halves of s_uuid for statfs.
+        let fsid = u64::from_le_bytes(sb[0x68..0x70].try_into().unwrap())
+            ^ u64::from_le_bytes(sb[0x70..0x78].try_into().unwrap());
         if !(MIN_BLOCKS..=MAX_BLOCKS).contains(&blocks)
             || u64::from(blocks) > dev.blocks()
             || blocks > per_group
@@ -198,6 +222,7 @@ impl Volume {
         let mut inode_bitmap = [0; INODE_BITMAP_BYTES];
         inode_bitmap.copy_from_slice(&buf[..INODE_BITMAP_BYTES]);
         let volume = Self {
+            fsid,
             blocks,
             reserved_blocks,
             inodes,
@@ -265,6 +290,15 @@ impl Volume {
             }
         }
         Ok(())
+    }
+
+    pub fn fsid(&self) -> u64 {
+        self.fsid
+    }
+
+    pub fn data_blocks(&self) -> u32 {
+        // Superblock, descriptors, two bitmaps, and the inode table.
+        self.blocks - 4 - self.inodes / INODES_PER_BLOCK
     }
 
     pub fn blocks(&self) -> u32 {
@@ -475,7 +509,7 @@ impl Volume {
             return Err(EBUSY);
         }
         let generation = self.load_inode(dev, ino)?.generation().wrapping_add(1);
-        let inode = Inode::new(meta, self.extra_isize, generation);
+        let inode = Inode::new(meta.ctime, self.extra_isize, generation)?;
         self.install(
             dev,
             ino,
@@ -553,7 +587,7 @@ impl Volume {
         if old.mode & S_IFMT != meta.mode & S_IFMT || old.size != meta.size || meta.links == 0 {
             return Err(EINVAL);
         }
-        inode.set_metadata(meta);
+        inode.set_metadata(meta)?;
         self.state = State::Failed;
         self.write_inode(dev, ino, &inode)?;
         self.state = State::Dirty;
@@ -569,6 +603,7 @@ impl Volume {
         old: &Map,
         is_initialized: impl Fn(u32, bool) -> bool,
     ) -> Result<(), i32> {
+        inode.set_metadata(payload.meta)?;
         let mut bitmap = self.block_bitmap;
         let mut map = Map::new();
         let mut next_free = 2;
@@ -614,7 +649,6 @@ impl Volume {
             };
             map.set_node(index, physical);
         }
-        inode.set_metadata(payload.meta);
         if fast {
             inode.set_fast_symlink(payload.bytes);
         } else {

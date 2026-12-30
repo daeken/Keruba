@@ -141,15 +141,27 @@ fn sparse_zero_blocks_inodes_and_metadata_round_trip() {
     vfs.chown(file, Some(0x12345), Some(0xabcde)).unwrap();
     vfs.chmod(file, 0o604).unwrap();
     let atime = Timespec {
-        sec: NOW.sec - 5,
-        nsec: 0,
+        sec: -1,
+        nsec: 999_999_999,
     };
     let mtime = Timespec {
-        sec: NOW.sec - 2,
-        nsec: 0,
+        sec: 0x8000_0000,
+        nsec: 123_456_789,
     };
     vfs.set_times(file, Some(atime), Some(mtime)).unwrap();
     let metadata = vfs.stat(file).unwrap();
+    assert_eq!(
+        vfs.set_times(
+            file,
+            Some(Timespec {
+                sec: 0x3_8000_0000,
+                nsec: 0
+            }),
+            None
+        ),
+        Err(EOVERFLOW)
+    );
+    assert_eq!(vfs.stat(file), Ok(metadata));
     vfs.release(file).unwrap();
     vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
     vfs.mount_ext4(root, &mut disk, false).unwrap();
@@ -299,6 +311,168 @@ fn full_disk_short_writes_and_truncate_reclaim_blocks() {
     vfs.release(filler).unwrap();
     vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
     assert_eq!(Volume::open(&mut disk).unwrap().free_blocks(), 0);
+}
+
+fn long_name(suffix: u8) -> [u8; NAME_MAX] {
+    let mut name = [b'x'; NAME_MAX];
+    name[0] = b'a' + suffix;
+    name
+}
+
+#[test]
+fn directory_growth_reserves_packed_records_and_rename_can_reuse_source_space() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 12 * 1024 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 2048];
+    let root = mounted(&mut vfs, &mut disk);
+    let from = vfs.mkdir(root, b"from", 0o755, 0).unwrap();
+    let to = vfs.mkdir(root, b"to", 0o755, 0).unwrap();
+    let anchor = create(&mut vfs, root, b"anchor").unwrap();
+    for i in 0..16 {
+        vfs.link(anchor, from, &long_name(i)).unwrap();
+        if i != 15 {
+            vfs.link(anchor, to, &long_name(i)).unwrap();
+        }
+    }
+    let short = create(&mut vfs, to, b"short").unwrap();
+    vfs.release(short).unwrap();
+    let filler = create(&mut vfs, root, b"filler").unwrap();
+    let free = vfs.ext4_space().unwrap().free_blocks as usize;
+    let data = vec![0xab; (free - 1) * BLOCK_SIZE];
+    vfs.write(filler, 0, &data, false).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 1);
+    // A child directory or long symlink consumes a block as well as its entry.
+    assert_eq!(vfs.mkdir(to, &long_name(20), 0o755, 0), Err(ENOSPC));
+    assert_eq!(vfs.symlink(&[b't'; 60], to, &long_name(20)), Err(ENOSPC));
+    assert_eq!(
+        vfs.write(filler, 0, &[b'e'; BLOCK_SIZE], true),
+        Ok((BLOCK_SIZE, (data.len() + BLOCK_SIZE) as u64))
+    );
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+    let before = vfs.stat(anchor).unwrap();
+    assert_eq!(create(&mut vfs, to, &long_name(20)), Err(ENOSPC));
+    assert_eq!(vfs.link(anchor, to, &long_name(20)), Err(ENOSPC));
+    assert_eq!(vfs.rename(to, b"short", to, &long_name(20)), Err(ENOSPC));
+    assert_eq!(vfs.stat(anchor), Ok(before));
+    assert_eq!(vfs.lookup(to, &long_name(20), true), Err(ENOENT));
+    assert_eq!(vfs.lookup(to, b"short", true), Ok(short));
+
+    // Moving the last record out of the source frees the block needed by the destination.
+    vfs.rename(from, &long_name(15), to, &long_name(20))
+        .unwrap();
+    assert_eq!(vfs.stat(from).unwrap().size, BLOCK_SIZE as u64);
+    assert_eq!(vfs.stat(to).unwrap().size, 2 * BLOCK_SIZE as u64);
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+    vfs.release(anchor).unwrap();
+    vfs.release(filler).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    let from = vfs.lookup(root, b"from", true).unwrap();
+    let to = vfs.lookup(root, b"to", true).unwrap();
+    let anchor = vfs.lookup(root, b"anchor", true).unwrap();
+    assert_eq!(vfs.lookup(from, &long_name(15), true), Err(ENOENT));
+    assert_eq!(vfs.lookup(to, &long_name(20), true), Ok(anchor));
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+}
+
+#[test]
+fn rename_funds_directory_growth_only_when_the_replaced_inode_loses_its_last_link() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 12 * 1024 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 2048];
+    let root = mounted(&mut vfs, &mut disk);
+    let to = vfs.mkdir(root, b"to", 0o755, 0).unwrap();
+    let from = vfs.mkdir(root, b"from", 0o755, 0).unwrap();
+    let anchor = create(&mut vfs, root, b"anchor").unwrap();
+    let victim_name = [b'v'; 104];
+    // These record sizes exactly fill two blocks. Moving the victim's name
+    // to the source's later slot leaves slack and requires a third block.
+    for i in 0..15 {
+        vfs.link(anchor, to, &long_name(i)).unwrap();
+    }
+    let victim = create(&mut vfs, to, &victim_name).unwrap();
+    vfs.write(victim, 0, b"old", false).unwrap();
+    vfs.link(victim, root, b"victim-alias").unwrap();
+    for i in 15..30 {
+        vfs.link(anchor, to, &long_name(i)).unwrap();
+    }
+    vfs.link(anchor, to, &[b'e'; 128]).unwrap();
+    vfs.release(anchor).unwrap();
+    let source = create(&mut vfs, from, b"source").unwrap();
+    vfs.release(source).unwrap();
+    let filler = create(&mut vfs, root, b"filler").unwrap();
+    let free = vfs.ext4_space().unwrap().free_blocks as usize;
+    let data = vec![0xab; free * BLOCK_SIZE];
+    vfs.write(filler, 0, &data, false).unwrap();
+    vfs.release(filler).unwrap();
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+    assert_eq!(vfs.stat(to).unwrap().size, 2 * BLOCK_SIZE as u64);
+    assert_eq!(vfs.rename(from, b"source", to, &victim_name), Err(ENOSPC));
+    assert_eq!(vfs.lookup(from, b"source", true), Ok(source));
+    assert_eq!(vfs.lookup(to, &victim_name, true), Ok(victim));
+    vfs.unlink(root, b"victim-alias", false).unwrap();
+    vfs.rename(from, b"source", to, &victim_name).unwrap();
+    assert_eq!(vfs.lookup(to, &victim_name, true), Ok(source));
+    assert_eq!(vfs.regular(victim), Ok(b"old".as_slice()));
+    vfs.release(victim).unwrap();
+    assert_eq!(vfs.stat(to).unwrap().size, 3 * BLOCK_SIZE as u64);
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(Volume::open(&mut disk).unwrap().free_blocks(), 0);
+}
+
+#[test]
+fn sparse_writes_budget_extent_leaves_and_stop_at_the_last_fitting_page() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 12 * 1024 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 2048];
+    let root = mounted(&mut vfs, &mut disk);
+    let file = create(&mut vfs, root, b"sparse").unwrap();
+    let block = BLOCK_SIZE as u64;
+    for page in [0, 2, 4, 6] {
+        vfs.write(file, page * block, b"x", false).unwrap();
+    }
+    let filler = create(&mut vfs, root, b"filler").unwrap();
+    let free = vfs.ext4_space().unwrap().free_blocks as usize;
+    let filler_len = (free - 1) * BLOCK_SIZE;
+    let data = vec![0xfa; filler_len];
+    assert_eq!(
+        vfs.write(filler, 0, &data, false),
+        Ok((filler_len, filler_len as u64))
+    );
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 1);
+    assert_eq!(vfs.write(file, 8 * block, b"x", false), Err(ENOSPC));
+    assert_eq!(vfs.stat(file).unwrap().size, 6 * block + 1);
+    assert_eq!(
+        vfs.write(file, 7 * block - 3, &[b'w'; BLOCK_SIZE + 8], false),
+        Ok((BLOCK_SIZE + 3, 8 * block))
+    );
+    assert_eq!(vfs.blocks(file), Ok(5 * 8));
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+
+    vfs.truncate(filler, filler_len as u64 - 2 * block).unwrap();
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 2);
+    assert_eq!(
+        vfs.write(file, 9 * block, b"x", false),
+        Ok((1, 9 * block + 1))
+    );
+    assert_eq!(vfs.blocks(file), Ok(7 * 8));
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+    vfs.sync_ext4(&mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.blocks(file), Ok(7 * 8));
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 0);
+    vfs.truncate(file, 3 * block).unwrap();
+    assert_eq!(vfs.blocks(file), Ok(2 * 8));
+    assert_eq!(vfs.ext4_space().unwrap().free_blocks, 5);
+    vfs.release(file).unwrap();
+    vfs.release(filler).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(Volume::open(&mut disk).unwrap().free_blocks(), 5);
 }
 
 #[test]

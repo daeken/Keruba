@@ -8,6 +8,7 @@ import runpy
 import selectors
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -17,7 +18,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fixture
 
 LINUX = Path('~/keruba-oracle/6.12.121/out/Image').expanduser()
-ORACLE = Path('~/keruba-oracle').expanduser().resolve()
 COMMON = [
     '[ "$(/bin/busybox echo root-exec)" = root-exec ]',
     "printf 'KERUBA-EXT4-RW\\n' | cmp - /hello",
@@ -58,6 +58,8 @@ STAGES = [
         "printf 'keruba-again\\n' | cmp - /root/interop/final",
         'if (printf forbidden > /root/interop/readonly-write) 2>/dev/null; then exit 77; fi',
         '[ ! -e /root/interop/readonly-write ]',
+        "stat -f -c '%i %l %t %s %S %b %f %a %c %d' /", 'df -k /', 'df -ki /',
+        'cmp /proc/mounts /proc/self/mounts',
     ],
 ]
 
@@ -111,14 +113,34 @@ def boot(command, steps, log, err, timeout):
     if (not sent or status != 0 or lines.count(b'ROOT-TEST-PASS') != 1
             or lines.count(b'ROOT-STATUS:0') != 1
             or not any(b'Power down' in line or b'Keruba power down' in line for line in lines)
-            or any(bad in raw for bad in (b'Kernel panic', b'Oops:', b'BUG:'))):
+            or any(bad in raw for bad in (b'Kernel panic', b'Oops:', b'BUG:', b'Keruba disk shutdown errno'))):
         raise RuntimeError(f'guest failed (QEMU status {status}); see {log}')
+
+
+def check_space(image, log):
+    """Compare the read-only view to the actual single-group superblock."""
+    with image.open('rb') as source:
+        source.seek(1024)
+        sb = source.read(1024)
+    inodes, total, reserved, free, unused = struct.unpack_from('<5I', sb)
+    left, right = struct.unpack_from('<QQ', sb, 0x68)
+    fsid = left ^ right
+    ident = f'{fsid & 0xffffffff:08x}{fsid >> 32:08x}'
+    blocks = total - 4 - inodes // 16
+    available = max(0, free - reserved - min(total // 50, 4096))
+    stat = f'{ident} 255 ef53 4096 4096 {blocks} {free} {available} {inodes} {unused}'.encode()
+    lines = log.read_bytes().replace(b'\r', b'').splitlines()
+    rows = [line.split() for line in lines if line.startswith(b'/dev/root ')]
+    if lines.count(stat) != 1 or len(rows) != 2:
+        raise RuntimeError(f'unexpected statfs or df output in {log}')
+    for row, counts in zip(rows, [(blocks * 4, (blocks - free) * 4, available * 4),
+                                  (inodes, inodes - unused, unused)]):
+        if len(row) != 6 or row[-1] != b'/' or tuple(map(int, row[1:4])) != counts:
+            raise RuntimeError(f'df counters differ from disk in {log}')
 
 
 def run(args):
     out = args.out.expanduser().resolve()
-    if out == ORACLE or not out.is_relative_to(ORACLE):
-        raise ValueError('--out must name a new directory below ~/keruba-oracle')
     out.mkdir(parents=True, exist_ok=False)
     qemu = shutil.which(args.qemu)
     if not qemu:
@@ -147,8 +169,10 @@ def run(args):
         boot(command, steps, out / f'boot-{index}.serial.log',
              out / f'boot-{index}.stderr.log', args.timeout)
         after = digest(disk)
-        if readonly and before != after:
-            raise RuntimeError('read-only guest changed the image')
+        if readonly:
+            if before != after:
+                raise RuntimeError('read-only guest changed the image')
+            check_space(disk, out / f'boot-{index}.serial.log')
         report = fixture.check(disk)
         (out / f'boot-{index}.e2fsck.log').write_text(report)
         (out / f'boot-{index}.sha256').write_text(after + '\n')
@@ -158,7 +182,7 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--out', type=Path, required=True, help='new directory under ~/keruba-oracle')
+    parser.add_argument('--out', type=Path, required=True, help='new local directory')
     parser.add_argument('--linux-image', type=Path, default=LINUX)
     parser.add_argument('--kernel', type=Path, help='Keruba Image with disk support')
     parser.add_argument('--linux-only', action='store_true')

@@ -476,11 +476,7 @@ impl<'a> Vfs<'a> {
             if !b.contents {
                 return Ok(b.sectors.into());
             }
-            match self.inodes[i].kind() {
-                S_IFDIR => return Ok(self.disk_directory_size(node) / 512),
-                S_IFLNK => return Ok(if self.inodes[i].data.len < 60 { 0 } else { 8 }),
-                _ => {}
-            }
+            return Ok(u64::from(self.data_blocks(i)) * (crate::ext4::BLOCK_SIZE as u64 / 512));
         }
         Ok(match self.inodes[i].kind() {
             S_IFREG if !node.special() => self.pages.blocks(i),
@@ -698,7 +694,8 @@ impl<'a> Vfs<'a> {
         let node = Node::new(index as u16, generation);
         let start = self.find_gap(data.len(), None)?;
         #[cfg(feature = "disk")]
-        let disk_ino = self.reserve_inode(parent, metadata.mode & S_IFMT, data.len())?;
+        let disk_ino =
+            self.reserve_inode(parent, slot, &name, metadata.mode & S_IFMT, data.len())?;
         self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
         self.ram[start..start + data.len()].copy_from_slice(data);
         let dir = metadata.mode & S_IFMT == S_IFDIR;
@@ -790,6 +787,8 @@ impl<'a> Vfs<'a> {
         #[cfg(feature = "disk")]
         self.same_mount(old_node, parent)?;
         let slot = self.entry_slot(parent, &name)?;
+        #[cfg(feature = "disk")]
+        self.reserve_entry(parent, slot, &name, 0)?;
         self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
         let metadata = &mut self.inodes[old_index].metadata;
         metadata.nlink += 1;
@@ -909,6 +908,9 @@ impl<'a> Vfs<'a> {
                 ancestor = self.dir(ancestor)?.parent;
             }
         }
+
+        #[cfg(feature = "disk")]
+        self.reserve_rename(old_slot, old_parent, new_parent, &new_name, dest)?;
 
         if let Some(dest) = dest {
             let replacement = self.entries[dest].ok_or(ENOENT)?;
@@ -1120,6 +1122,16 @@ impl<'a> Vfs<'a> {
         }
         self.writable(node)?;
         let index = self.inode_index(node)?;
+        #[cfg(feature = "disk")]
+        if self.inodes[index].backing.is_some() && (atime.is_some() || mtime.is_some()) {
+            for time in atime.into_iter().chain(mtime).chain([self.now]) {
+                crate::ext4::Time {
+                    sec: time.sec,
+                    nsec: time.nsec,
+                }
+                .validate()?;
+            }
+        }
         let metadata = &mut self.inodes[index].metadata;
         if let Some(atime) = atime {
             metadata.atime = atime;
@@ -1167,8 +1179,18 @@ impl<'a> Vfs<'a> {
     pub fn accessed(&mut self, node: Node) -> Result<()> {
         self.regular(node)?;
         #[cfg(feature = "disk")]
-        if self.readonly_ext4(node) {
-            return Ok(());
+        if self.on_ext4(node) {
+            if self.readonly_ext4(node) {
+                return Ok(());
+            }
+            // Relatime permits one update after a change and refreshes
+            // at least once a day when a file continues to be read.
+            let m = self.inode(node)?.metadata;
+            let newer = |x: Timespec| (m.atime.sec, m.atime.nsec) > (x.sec, x.nsec);
+            if newer(m.ctime) && newer(m.mtime) && self.now.sec.saturating_sub(m.atime.sec) < 86400
+            {
+                return Ok(());
+            }
         }
         let inode = &mut self.inodes[usize::from(node.index)];
         inode.metadata.atime = self.now;
