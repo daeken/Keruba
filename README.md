@@ -64,8 +64,9 @@ shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
 shell-script initrd packed by system `cpio`. The third includes both sets
 and a four-boot SSH comparison.
 
-The [recorded run](compat/results/arm64-2026-12-30.json) has **20 matching
-batch cases and an exact interactive transcript**. A separate `getcpu`
+The [recorded run](compat/results/arm64-2026-12-30.json) passed 31 checks,
+including **20 matching batch cases and an exact interactive transcript**,
+25 guest probes on each build and the SSH comparison. A separate `getcpu`
 probe records Keruba's deliberate `-ENOSYS`. Add `--stress` for 500
 immediate interrupts per kernel and, with networking, 25 consecutive
 logins. This stricter timing test sometimes sees repeated output on

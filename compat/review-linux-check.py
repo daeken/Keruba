@@ -16,6 +16,8 @@ SSH = runpy.run_path(str(HERE / "dropbear/run-ssh-pair.py"))
 SERIES = runpy.run_path(str(HERE / "dropbear/run-ssh-series.py"))
 META = runpy.run_path(str(HERE / "shell/test_metadata.py"))
 CPIO = runpy.run_path(str(HERE / "shell/test_cpio.py"))
+SMOKE = CPIO["SMOKE"]
+SHELL = runpy.run_path(str(HERE.parent / "scripts/linux_shell.py"))
 CONCURRENT = runpy.run_path(str(HERE / "dropbear/test_concurrent.py"))
 IMMEDIATE = runpy.run_path(str(HERE / "shell/test_immediate.py"))
 SHA = CHECK["sha"]
@@ -153,13 +155,30 @@ def dropbear(out, root, corpus):
             "concurrent_sessions": concurrent(out, pair["kernels"])}
 
 
-def system_cpio(out, root, corpus):
-    folder = out / "system-cpio"
+def shell_boots(out, corpus, busybox_init):
+    folder = out / ("busybox-init" if busybox_init else "system-cpio")
     record = read(folder / "manifest.json")
     archive = folder / "initramfs.cpio"
     require(record["result"] == "pass" and record["archive_sha256"] == SHA(archive)
-            and record["busybox_sha256"] == M4["BUSYBOX_SHA"] and record["init_sha256"] == SHA(CPIO["INIT"])
-            and record["qemu"]["sha256"] == corpus["qemu"]["sha256"], "system cpio inputs")
+            and record["busybox_sha256"] == M4["BUSYBOX_SHA"]
+            and record["qemu"]["sha256"] == corpus["qemu"]["sha256"], "shell boot inputs")
+    summary = {"boots_per_kernel": 2, "archive_sha256": record["archive_sha256"]}
+    if busybox_init:
+        require(record["schema"] == "keruba-busybox-init/1"
+                and record["launcher_sha256"] == SHA(HERE.parent / "scripts/linux_shell.py")
+                and record["command_hex"] == CPIO["INIT_COMMAND"].hex()
+                and record["expected_hex"] == CPIO["INIT_EXPECTED"].hex()
+                and record["profile_sha256"] == SHA(HERE / "shell/profile")
+                and record["inittab_sha256"] == SHA(HERE / "shell/inittab")
+                and archive.read_bytes() == SHELL["archive"](SHELL["DEFAULT_BUSYBOX"].read_bytes()),
+                "BusyBox PID 1 inputs")
+        summary.update(inittab_sha256=record["inittab_sha256"], profile_sha256=record["profile_sha256"],
+                       command_hex=record["command_hex"], output_hex=record["expected_hex"])
+    else:
+        require(record["schema"] == "keruba-system-cpio/1" and record["init_sha256"] == SHA(CPIO["INIT"]),
+                "system cpio inputs")
+        summary.update(init_sha256=record["init_sha256"], packer=record["cpio"]["version"],
+                       script_output_hex=CPIO["EXPECTED"].hex())
     reference = read(out / "linux/manifest.json")
     for boot, name in zip(record["boots"], ("linux-1", "linux-2", "keruba-1", "keruba-2"), strict=True):
         guest = name.split("-")[0]
@@ -169,23 +188,53 @@ def system_cpio(out, root, corpus):
                 and boot["serial_sha256"] == SHA(raw) and boot["kernel_sha256"] == SHA(kernel)
                 and boot["qemu_argv"] == M4["qemu_command"](reference["qemu"]["path"], kernel, archive)
                 and not (raw.parent / "qemu-stderr.bin").read_bytes(), name)
-        CPIO["check"](guest, raw.read_bytes())
-    return {"boots_per_kernel": 2, "archive_sha256": record["archive_sha256"], "init_sha256": record["init_sha256"],
-            "packer": record["cpio"]["version"], "script_output_hex": CPIO["EXPECTED"].hex()}
+        CPIO["check_init" if busybox_init else "check"](guest, raw.read_bytes())
+    return summary
+
+
+def guest_probes(folder, digest, network):
+    guest = read(folder / "results.json")
+    image = folder / "kernel.Image"
+    require(guest["kernel_sha256"] == digest == SHA(image) and guest["network"] is network, "guest profile")
+    programs = {}
+    for name, source, suffix in SMOKE["probe_sources"](True):
+        elf = folder / (name + ".elf")
+        meta = guest["probes"][name]
+        require(SHA(source / (name + suffix)) == meta["source_sha256"]
+                and SHA(elf) == meta["elf_sha256"], "guest probe inputs")
+        if suffix == ".c":
+            require(SHA(source / "guest-start.S") == meta["startup_sha256"]
+                    and SHA(source / "raw-call.h") == meta["raw_call_sha256"], "probe support inputs")
+        programs[name] = elf.read_bytes()
+    require(programs.keys() == guest["probes"].keys(), "extra guest probes")
+    cases = SMOKE["guest_cases"](programs)
+    require(list(guest["cases"]) == [c[0] for c in cases], "different guest cases")
+    qemu = SMOKE["executable"]("qemu-system-aarch64")
+    for name, archive, ram, expected in cases:
+        case = guest["cases"][name]
+        path = folder / name
+        cpio = path / "initramfs.cpio"
+        if archive is None:
+            require(not cpio.exists() and case["archive_sha256"] is None, "unexpected archive")
+        else:
+            require(archive == cpio.read_bytes() and SHA(cpio) == case["archive_sha256"], "changed initrd")
+        cmd, drive = SMOKE["guest_command"](SSH["DRIVER"] if network else None, qemu, image, name, cpio, archive, ram)
+        raw = (path / "serial.bin").read_bytes()
+        require(case["result"] == "pass" and case["command"] == cmd
+                and case.get("serial_input_hex", []) == [data.hex() for _, data in drive]
+                and case["stderr_bytes"] == 0 and not (path / "qemu-stderr.bin").read_bytes()
+                and case["serial_bytes"] == len(raw) and case["serial_sha256"] == observed(raw)["sha256"],
+                f"unexpected guest log or command for {name}")
+        SMOKE["check_guest"](folder, name, expected, raw, case["qemu_status"])
+    return list(guest["cases"])
 
 
 def extra(out, root, corpus):
     for network, path, kernel in ((False, "guest", "image.Image"), (True, "network-guest", "network.Image")):
-        folder = out / path
-        guest = read(folder / "results.json")
-        require(guest["kernel_sha256"] == root["kernels"][kernel] == SHA(folder / "kernel.Image")
-                and guest["network"] is network and len(guest["cases"]) == 24
-                and all(case["result"] == "pass" and case["qemu_status"] == 0 and case["stderr_bytes"] == 0
-                        for case in guest["cases"].values()), "guest probes")
-        CPIO["SMOKE"]["check_memory"]((folder / "memory-reuse/serial.bin").read_bytes(), 0)
+        checked = guest_probes(out / path, root["kernels"][kernel], network)
         if not network:
-            cases = list(guest["cases"])
-        require(cases == list(guest["cases"]), "different device profile probes")
+            cases = checked
+        require(cases == checked, "different device profile probes")
     folder = out / "shell-metadata"
     meta = read(folder / "manifest.json")
     require(meta["result"] == "pass" and (folder / "commands.ash").read_bytes() == META["COMMANDS"],
@@ -195,8 +244,9 @@ def extra(out, root, corpus):
         raw = folder / f"{name}.bin"
         require(boot["guest"] == name and boot["kernel_sha256"] == kernel and boot["launcher_status"] == 0
                 and SHA(raw) == boot["serial_sha256"], "metadata guest")
-        META["check"](raw.read_bytes())
-        require(SHA(folder / f"{name}.cpio") == boot["archive_sha256"] == meta["boots"][0]["archive_sha256"],
+        META["check"](raw.read_bytes(), name)
+        require(SHA(folder / f"{name}.cpio") == boot["archive_sha256"] == meta["boots"][0]["archive_sha256"]
+                == SHA(out / "busybox-init/initramfs.cpio"),
                 "direct shell archives")
         if not root["stress"]:
             continue
@@ -225,7 +275,7 @@ def review(out):
             and hashlib.sha256(json.dumps(root["inputs"], sort_keys=True).encode()).hexdigest()
             == root["inputs_sha256"], "sources changed")
     checks = """format image-tests image-lint image-guest-lint image-build smoke-oracles smoke
-                collector-tests archive linux paired system-cpio shell-linux shell-keruba shell-metadata
+                collector-tests archive linux paired system-cpio busybox-init shell-linux shell-keruba shell-metadata
                 network-tests network-lint network-guest-lint network-build network-smoke
                 ssh-reference-tests ssh-pair-tests ssh-series-tests ssh-pair ssh-shell
                 concurrent-linux concurrent-keruba""".split()
@@ -237,7 +287,7 @@ def review(out):
     check_files(out, {c["name"] + ".log": c["log_sha256"] for c in root["checks"]})
     corpus = busybox(out, root)
     manifests = ["manifest.json", "archive/archive.json", "linux/manifest.json", "paired/manifest.json",
-                 "guest/results.json", "network-guest/results.json", "system-cpio/manifest.json",
+                 "guest/results.json", "network-guest/results.json", "system-cpio/manifest.json", "busybox-init/manifest.json",
                  "concurrent-linux/manifest.json", "concurrent-keruba/manifest.json",
                  "shell-metadata/manifest.json", "ssh/manifest.json"]
     if root["stress"]:
@@ -245,7 +295,8 @@ def review(out):
     return {"schema": "keruba-arm64-observations/1", "local_run": out.name,
             "manifests_sha256": {k: SHA(out / k) for k in manifests}, "rust": root["rust"].splitlines()[0],
             "inputs_sha256": root["inputs_sha256"], "kernels": root["kernels"], "corpus": corpus,
-            "system_cpio": system_cpio(out, root, corpus), "ssh": dropbear(out, root, corpus),
+            "system_cpio": shell_boots(out, corpus, False), "busybox_init": shell_boots(out, corpus, True),
+            "ssh": dropbear(out, root, corpus),
             "additional_checks": extra(out, root, corpus)}
 
 

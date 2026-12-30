@@ -120,6 +120,8 @@ def run_checks(opts, out, manifest):
         "--out", out / "paired")
     run("system-cpio", *PYTHON, "compat/shell/test_cpio.py", "--linux-image", linux / "Image",
         "--kernel", image, "--out", out / "system-cpio")
+    run("busybox-init", *PYTHON, "compat/shell/test_cpio.py", "--busybox-init", "--linux-image", linux / "Image",
+        "--kernel", image, "--out", out / "busybox-init")
     for name, flag, kernel in (("linux", "--linux-image", linux / "Image"), ("keruba", "--kernel", image)):
         run(f"shell-{name}", *PYTHON, "compat/shell/test_shell.py", flag, kernel)
     run("shell-metadata", *PYTHON, "compat/shell/test_metadata.py", "--linux-image", linux / "Image",

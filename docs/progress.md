@@ -29,33 +29,43 @@ external sources and raw logs live under `~/keruba-oracle/`.
   authority, boot geometry, page walks and VirtIO cursor. See
   [verification](verification.md) for the exact limits. Physical effects,
   exclusive ownership, composition, Linux services and drivers remain open.
+- `85a37c0` replaces the direct serial shell's C bootstrap with BusyBox
+  as PID 1. The login test exposed stale argv in proc and missing IXOFF
+  bytes at the canonical buffer limit. Both now match Linux in the tests.
+- `9a5dba8` checks SSH terminal restoration and guest cleanup on hangup.
+- `88b7954` refuses unavailable memory banks. The live exec rollback test
+  checks 32 late ENOMEM results, successful replacement and 298 retired
+  pages for this build.
 
 ## Integration evidence
 
-`check-20261230-06` passed 27 checks with `--network`. See the [finite comparison](../compat/results/arm64-2026-12-30.json).
-One CPIO, digest prefix `bf9c49191d2fae52`, ran twice per kernel. Twenty
-batch results and the raw serial session matched. Linux accepted `getcpu`.
-Keruba preserved the output sentinel and returned ENOSYS. The probe exited
-77. A separate system-cpio shell script also passed four boots. Both device
-profiles passed 24 Keruba probes, including malformed input and file I/O.
-The SSH comparison passed four boots with rejection, command status 37,
-139,264-byte echo, PTY status 23 and poweroff. A separate pair exercised
-overlapping logins. All 12 earlier boot and verification commands passed,
-including the 25 direct-parent tests and x86-64 smoke.
+`~/keruba-oracle/check-20261230-07` passed all 31 checks with
+`--network --stress`. The [observations](../compat/results/arm64-2026-12-30.json)
+record the exact kernel inputs, binaries, toolchain and manifests.
+The corpus archive `bf9c49191d2fae52…` ran twice per kernel. Twenty batch
+results and raw serial matched. Linux accepted `getcpu`. Keruba preserved
+the output sentinel and returned ENOSYS. The probe exited 77. The direct
+login archive `4b1ece747ec36631…` and the system-cpio shebang script each
+passed four independent boots. Both profiles passed 25 guest probes.
+The SSH comparison passed four boots with key rejection, command status 37,
+139,264-byte echo, PTY status 23 and poweroff. Overlapping logins passed on
+both kernels, as did 25 consecutive SSH logins on one Keruba boot. All 12 earlier
+boot and verification commands passed, including pinned Verus, 25 direct
+parent tests, 37 legacy reference tests, x86-64 smoke and static activation.
 
-The earlier `-02` and `-04` runs passed 25 successive SSH sessions and 500
-immediate Ctrl-C trials per kernel. Strict Linux runs `-03` and `-05`
-each saw two duplicate READY markers in 500 trials. Those failures are
-retained. Keruba previously also duplicated output. Queuing the PL011
-transmit path fixed the reproducer in the observed runs. The frozen
-interactive check uses an explicit 100 ms pause. Independent regressions
-cover the former 1,287-byte input loss and sparse-file accounting errors.
+All 500 immediate Ctrl-C trials passed on each guest. Older Linux control
+runs `-03` and `-05` each saw two duplicate markers in 500 trials. Those
+failures are retained. Keruba previously duplicated output too. Queuing
+PL011 transmission fixed the reproducer in the observed runs. The frozen
+interactive test uses a recorded 100 ms pause. Other regressions cover
+a 1,287-byte input burst, long canonical lines and sparse-file accounting.
 
-## Next work
+## Boundaries and next work
 
-A scratch boot with the unmodified BusyBox init applet works on both
-kernels. Linux exposes its rewritten argv through proc. Keruba currently
-retains the exec-time value. The director will fix that discrepancy and
-switch the direct shell to BusyBox PID 1. The test owner will compare the
-four new boots. The network owner will check cleanup after host hangup.
-Rerun both profiles and refresh the evidence after those changes.
+This is a one-CPU QEMU profile for trusted root programs. The network
+variant relies on coherent DMA and restricted host forwarding. No claim
+covers arbitrary Linux programs, untrusted devices or hardware isolation.
+For further proof work, the memory owner can connect the checked page
+iterator to the actual lookup and lease selection. The ABI owner can
+extend the oracle for another applet or syscall after defining its inputs
+and outcomes. Keep unmeasured behavior unknown in the matrix.

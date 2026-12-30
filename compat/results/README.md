@@ -12,14 +12,15 @@ choose a fresh directory and run the following from the checkout root.
 
 ```sh
 run="$HOME/keruba-oracle/paired-review"
-python3 -B scripts/linux_check.py --network --out "$run"
+python3 -B scripts/linux_check.py --network --stress --out "$run"
 python3 -B compat/review-linux-check.py "$run" > "$run/observations.json"
 ```
 
 The reviewer requires a successful complete run and the original sources,
 tools and raw files in place. It rechecks the Linux and Keruba transcripts,
-the command lines and hashes, and the independent SSH, shell and probe
-checks. A different host, system cpio metadata, ephemeral credentials and
+the command lines and hashes, and the independent SSH, login and probe
+checks. It rebuilds the expected serial initrd and every probe archive
+from the retained executables, then checks the raw bytes and exit results. A different host, system cpio metadata, ephemeral credentials and
 fresh run paths can change digests between experiments. Use one archive
 within each comparison. Keep the original run directory outside Git.
 
