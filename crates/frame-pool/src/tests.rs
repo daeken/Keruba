@@ -645,10 +645,7 @@ fn the_pool_quarantines_an_uncertain_frame_that_cannot_be_resolved() {
     pool.quarantine(Frame::A).expect("not yet quarantined");
     assert_eq!(pool.withdraw(), Err(Refusal::NotMapped));
     assert_eq!(pool.grant(Frame::A), None);
-    assert_eq!(
-        pool.initialize_open(Frame::B).map(|pass| pass.frame),
-        Ok(Frame::B)
-    );
+    assert_eq!(pool.initialize_open(Frame::B), Err(Refusal::Busy));
 }
 
 #[test]
@@ -690,4 +687,218 @@ fn the_pages_are_independent() {
     assert!(pool.page(Frame::A).iter().all(|byte| *byte == 0x41));
     assert_eq!(pool.page(Frame::B)[..8], B_MARKER.to_le_bytes());
     assert!(pool.page(Frame::B)[8..].iter().all(|byte| *byte == 0));
+}
+
+// Each case constructs an independently eligible target before occupying the
+// shared window with the other frame. Separate tests expose every matrix cell
+// even when the baseline admits the first forbidden operation.
+#[derive(Clone, Copy)]
+enum WindowConsumer {
+    Reserve,
+    Initialize,
+    Scrub,
+}
+
+fn shared_window_retains_unresolved_effect(
+    source: Frame,
+    target: Frame,
+    uncertain: bool,
+    consumer: WindowConsumer,
+) {
+    let mut pool = pool();
+    let (target_grant, target_ack) = match consumer {
+        WindowConsumer::Initialize => (None, None),
+        WindowConsumer::Reserve => (Some(initialize(&mut pool, target)), None),
+        WindowConsumer::Scrub => {
+            let grant = initialize(&mut pool, target);
+            map(&mut pool, grant, Perms::ReadWrite);
+            let (_, ack) = withdraw_ack(&mut pool);
+            pool.revoke(grant).unwrap();
+            (None, Some(ack))
+        }
+    };
+    let grant = initialize(&mut pool, source);
+    let request = pool.reserve(grant, Perms::ReadWrite).unwrap();
+    let receipt = if uncertain {
+        pool.publish_uncertain(request).unwrap();
+        None
+    } else {
+        pool.publish(request).unwrap();
+        Some(pool.withdraw().unwrap())
+    };
+    let attempt = |pool: &mut Pool| match consumer {
+        WindowConsumer::Reserve => pool
+            .reserve(target_grant.unwrap(), Perms::ReadOnly)
+            .map(|_| ()),
+        WindowConsumer::Initialize => pool.initialize_open(target).map(|_| ()),
+        WindowConsumer::Scrub => pool.scrub_open(target_ack.unwrap(), target).map(|_| ()),
+    };
+    assert!(
+        attempt(&mut pool).is_err(),
+        "unresolved effect must retain the shared window"
+    );
+    let receipt = receipt.unwrap_or_else(|| pool.withdraw().unwrap());
+    assert_eq!(receipt.effect, request.effect);
+    assert_eq!(receipt.grant, request.grant);
+    assert_eq!(receipt.revision, request.revision);
+    assert_eq!(receipt.va, request.va);
+    assert_eq!(receipt.perms, request.perms);
+    assert_eq!(
+        receipt.op,
+        if uncertain {
+            Op::ClearAfterUnknown
+        } else {
+            Op::Clear
+        }
+    );
+    // Withdrawal itself is insufficient; the exact receipt must be acknowledged.
+    assert!(attempt(&mut pool).is_err());
+    let wrong = Receipt {
+        effect: Effect(receipt.effect.0 + 1),
+        ..receipt
+    };
+    assert_eq!(pool.acknowledge(wrong), Err(Refusal::WrongEffect));
+    assert!(attempt(&mut pool).is_err());
+    let ack = pool.acknowledge(receipt).unwrap();
+    assert_eq!(ack.receipt, receipt);
+    assert_eq!(pool.acknowledge(receipt), Err(Refusal::DuplicateReceipt));
+    assert!(
+        attempt(&mut pool).is_ok(),
+        "exact acknowledgement must restore progress"
+    );
+}
+
+macro_rules! shared_window_case {
+    ($name:ident, $source:ident, $target:ident, $uncertain:expr, $consumer:ident) => {
+        #[test]
+        fn $name() {
+            shared_window_retains_unresolved_effect(
+                Frame::$source,
+                Frame::$target,
+                $uncertain,
+                WindowConsumer::$consumer,
+            );
+        }
+    };
+}
+
+shared_window_case!(window_a_uncertain_b_reserve, A, B, true, Reserve);
+shared_window_case!(window_a_uncertain_b_initialize, A, B, true, Initialize);
+shared_window_case!(window_a_uncertain_b_scrub, A, B, true, Scrub);
+shared_window_case!(window_a_withdrawn_b_reserve, A, B, false, Reserve);
+shared_window_case!(window_a_withdrawn_b_initialize, A, B, false, Initialize);
+shared_window_case!(window_a_withdrawn_b_scrub, A, B, false, Scrub);
+shared_window_case!(window_b_uncertain_a_reserve, B, A, true, Reserve);
+shared_window_case!(window_b_uncertain_a_initialize, B, A, true, Initialize);
+shared_window_case!(window_b_uncertain_a_scrub, B, A, true, Scrub);
+shared_window_case!(window_b_withdrawn_a_reserve, B, A, false, Reserve);
+shared_window_case!(window_b_withdrawn_a_initialize, B, A, false, Initialize);
+shared_window_case!(window_b_withdrawn_a_scrub, B, A, false, Scrub);
+
+#[test]
+fn old_acknowledgement_cannot_release_a_newer_window_effect() {
+    for source in Frame::all() {
+        for uncertain in [false, true] {
+            let target = if source == Frame::A {
+                Frame::B
+            } else {
+                Frame::A
+            };
+            let mut pool = pool();
+            let other = initialize(&mut pool, target);
+            let grant = initialize(&mut pool, source);
+            map(&mut pool, grant, Perms::ReadWrite);
+            let (old_receipt, _) = withdraw_ack(&mut pool);
+            let request = pool.reserve(grant, Perms::ReadOnly).unwrap();
+            if uncertain {
+                pool.publish_uncertain(request).unwrap();
+                assert_eq!(
+                    pool.acknowledge(old_receipt),
+                    Err(Refusal::DuplicateReceipt)
+                );
+            } else {
+                pool.publish(request).unwrap();
+                let new_receipt = pool.withdraw().unwrap();
+                assert_eq!(pool.acknowledge(old_receipt), Err(Refusal::WrongEffect));
+                assert!(pool.reserve(other, Perms::ReadOnly).is_err());
+                pool.acknowledge(new_receipt).unwrap();
+                assert!(pool.reserve(other, Perms::ReadOnly).is_ok());
+                continue;
+            }
+            assert!(pool.reserve(other, Perms::ReadOnly).is_err());
+            let new_receipt = pool.withdraw().unwrap();
+            assert_eq!(new_receipt.op, Op::ClearAfterUnknown);
+            assert_eq!(pool.acknowledge(old_receipt), Err(Refusal::WrongEffect));
+            assert!(pool.reserve(other, Perms::ReadOnly).is_err());
+            pool.acknowledge(new_receipt).unwrap();
+            assert!(pool.reserve(other, Perms::ReadOnly).is_ok());
+        }
+    }
+}
+
+#[test]
+fn quarantine_keeps_an_unresolved_window_unavailable() {
+    for source in Frame::all() {
+        for uncertain in [false, true] {
+            let target = if source == Frame::A {
+                Frame::B
+            } else {
+                Frame::A
+            };
+            let mut pool = pool();
+            let other = initialize(&mut pool, target);
+            let grant = initialize(&mut pool, source);
+            let request = pool.reserve(grant, Perms::ReadWrite).unwrap();
+            let receipt = if uncertain {
+                pool.publish_uncertain(request).unwrap();
+                None
+            } else {
+                pool.publish(request).unwrap();
+                Some(pool.withdraw().unwrap())
+            };
+            pool.quarantine(source).unwrap();
+            if let Some(receipt) = receipt {
+                assert_eq!(pool.acknowledge(receipt), Err(Refusal::Quarantined));
+            }
+            assert!(pool.reserve(other, Perms::ReadOnly).is_err());
+        }
+    }
+}
+
+#[test]
+fn duplicate_other_frame_receipt_does_not_release_the_window() {
+    for source in Frame::all() {
+        for uncertain in [false, true] {
+            let target = if source == Frame::A {
+                Frame::B
+            } else {
+                Frame::A
+            };
+            let mut pool = pool();
+            let other = initialize(&mut pool, target);
+            map(&mut pool, other, Perms::ReadWrite);
+            let (old_receipt, _) = withdraw_ack(&mut pool);
+            let grant = initialize(&mut pool, source);
+            let request = pool.reserve(grant, Perms::ReadWrite).unwrap();
+            let receipt = if uncertain {
+                pool.publish_uncertain(request).unwrap();
+                assert_eq!(
+                    pool.acknowledge(old_receipt),
+                    Err(Refusal::DuplicateReceipt)
+                );
+                assert!(pool.reserve(other, Perms::ReadOnly).is_err());
+                pool.withdraw().unwrap()
+            } else {
+                pool.publish(request).unwrap();
+                pool.withdraw().unwrap()
+            };
+            assert_eq!(
+                pool.acknowledge(old_receipt),
+                Err(Refusal::DuplicateReceipt)
+            );
+            assert!(pool.reserve(other, Perms::ReadOnly).is_err());
+            pool.acknowledge(receipt).unwrap();
+            assert!(pool.reserve(other, Perms::ReadOnly).is_ok());
+        }
+    }
 }

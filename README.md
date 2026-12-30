@@ -109,8 +109,10 @@ terminal-slot panic image and fourteen builds of a vector-gate image that
 executes ten slots: four current-EL IRQ/FIQ ones against one armed GICv3
 group, and the six lower-EL ones - three AArch64 and three AArch32 - entered by
 an `eret` whose `SPSR_EL1` and `ELR_EL1` the row writes itself. See the
-[frame-pool contract](docs/m2b-frame-pool.md). Specification only: no proof, no
-C6 cut and no admission path.
+[frame-pool contract](docs/m2b-frame-pool.md). The
+[window proof](verification/frame-window/README.md) covers admission,
+withdrawal and exact receipt matching in software. The image and the
+hardware effects still require a refinement proof.
 
 ## Design and evidence
 

@@ -65,8 +65,10 @@ licenses an interrupt in an image that manages the pool.
 
 It does **not** claim, and must not be read as claiming:
 
-- any proof. Every table value, instruction, barrier, store and register access
-  is reviewed code; the inventory row is `specified_unverified`;
+- a proof of the full pool or the hardware. The
+  [shared window proof](../verification/frame-window/README.md) establishes
+  the executable software transitions in section 5. Table entries, barriers,
+  stores and register accesses remain trusted for this probe.
 - that the host model refines the hardware: the model is executed by the image
   and unit-tested on the host, and the two are kept in step by construction and
   review, not by a refinement proof;
@@ -207,8 +209,19 @@ by the handler through the record, not by a table readback (section 7, step
 
 States per frame: `Fresh` (bootstrap only) → `FreeClean` → `Reserved` →
 `Mapped` or `Uncertain` → `Withdrawn` → `Scrubbed` → `FreeClean`, plus
-`Quarantined` (terminal). The window is `reservation`/`leaf`/`pass`, so a scrub
-holds the window through a pass rather than a grant.
+`Quarantined` (terminal). The shared window holds at most one reservation, live leaf,
+scrub pass or unresolved effect. A possibly published install retains its exact
+request through `ClearAfterUnknown`. Either withdrawal retains the exact receipt
+until acknowledgement. While unresolved, neither frame can start a reservation,
+initialization or scrub. Quarantining the subject leaves this obligation in
+place permanently. This is an invariant of the whole pool, even when the
+other frame is independently eligible.
+
+Effect, revision, incarnation and lease counters never wrap. An operation
+that cannot advance a required counter returns `IdExhausted` before
+committing a new pass, reservation or allocation. The paired effect and
+revision counters are checked together. The public `Pool` assigns IDs and
+tracks quarantine. The verified helper checks the individual increment.
 
 Operations: `space`, `pe`, `grant`, `window_translates`, `revoke`, `reserve`,
 `publish`, `publish_uncertain`, `withdraw`, `acknowledge`, `initialize_open`,
@@ -330,7 +343,7 @@ What the runner also checks statically, independent of what the guest says:
   disassembler cannot decode must be named by an instruction of the same
   section (below);
 - the image's SHA-256 is exactly the reviewed artefact
-  `70deffeeecd0c3fcb712d56151cbabac3c27058e9d48dd65e2873054cf652666`, and the
+  `976abc677613628bbd27319f6eb4dd95233757b1a622513e9f57d96c3c82543d`, and the
   digest is compared before the gate boots anything (the `--run` path
   deliberately skips the image check and this pin). Any rebuilt or patched
   image fails the gate instead of quietly redefining what "the exact lines"
@@ -629,7 +642,7 @@ sequence is the compiled sequence the disassembly check reads.
 | Claim | `M2B-FRAME-POOL` (`specified_unverified`) |
 | --- | --- |
 | Check | `bash crates/frame-pool/check.sh` |
-| Host tests | 25, including the A/B discriminator witness, the quarantined-frame refusals and the full-page scrub |
+| Host tests | 43, including the cross-frame window matrix, the A/B discriminator witness, the quarantined-frame refusals and the full-page scrub |
 | Image check | the enforced SHA-256 of the reviewed artefact, checked before boot; exactly four PT_LOADs (count, no duplicate address), symbols including the record and probe symbols, the `.m2bf_rx` `(PROGBITS, 0x4008_0000, 0x8000)` tuple through the section table, NOBITS tables and record, marker, leaf instruction texts and encodings, all sixteen vector slots and their bodies, the 75-instruction linked handler sequence, and no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction over every 4-byte unit of the pinned executable section (8192 units: 7188 instructions and 1004 `.word`s decoded back to instructions), with no `.word` in the vector table, every undecodable `.word` named by an instruction of the section, every direct branch required to land on an instruction, and a rendered unit outside the section refused rather than dropped |
 | Object audit | `crates/frame-pool/handler_check.py --mutations`: the scratch `vectors.s` `ET_REL` object, its sections, symbols, relocations and exact 77-instruction handler sequence, plus 12 planted source mutations, each rejected for the stated reason. Twelve edits do not reach every branch: a check no listed mutation exercises is defensive, not demonstrated |
 | Boot evidence | one pinned boot, exactly the seventeen complete lines above once each (fifteen A/B, then two negative-phase carrying the observed `elr=`/`spsr=`), clean PSCI off |

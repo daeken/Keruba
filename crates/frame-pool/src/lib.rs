@@ -12,12 +12,13 @@
 //! host.
 //!
 //! Nothing here touches hardware: the "page" contents are modelled bytes, the
-//! "leaf" is an `Option` and the "invalidate" is an assignment. The QEMU probe
+//! leaf and pending effects share a single window state. The QEMU probe
 //! in `kernel/m2b-frame-probe` performs the real stores under the same
 //! decisions, and `docs/m2b-frame-pool.md` is the normative text. A `Grant`,
 //! `Mapping`, `Receipt`, `ScrubPass` or `Scrub` value is plain data and confers
-//! no authority: whoever holds the `Pool` decides. The crate proves nothing and
-//! claims no hardware behaviour; `check.sh` is the whole evidence.
+//! no authority: whoever holds the `Pool` decides. The window transition proof
+//! is scoped in `verification/frame-window/README.md`. The hardware evidence
+//! comes from the separate probe run by `check.sh`.
 //!
 //! # Where the hardware steps sit
 //!
@@ -45,12 +46,23 @@ pub const POOL_HI: u64 = 0x4400_2000;
 /// The pool holds exactly two frames.
 pub const POOL_FRAMES: usize = 2;
 
-/// One of the two pool frames. `A` is the lower physical page.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Frame {
-    A,
-    B,
+// The proof crate attaches contracts to these same executable bodies.
+// Production erases the contracts and needs no verifier dependency.
+macro_rules! frame_data {
+    ($($item:tt)*) => { $($item)* };
 }
+
+macro_rules! window_exec {
+    ($(#[$attr:meta])* $vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+        [$($contracts:tt)*] $body:block) => {
+        $(#[$attr])* $vis fn $name($($args)*) -> $ret $body
+    };
+}
+
+mod identity;
+mod window;
+pub use identity::*;
+pub(crate) use window::{Start, Window, WindowState};
 
 impl Frame {
     /// Both frames, in physical order.
@@ -74,183 +86,6 @@ impl Frame {
     }
 }
 
-/// One allocation lifetime of a frame. The allocation after a scrub is a new
-/// incarnation; every old handle names the previous one and is refused.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Incarnation(pub u64);
-
-/// One mapped revision of the scratch window. Every install is a new revision.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Revision(pub u64);
-
-/// One lease on a frame. The grant built from it is the caller's scoped witness.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Lease(pub u64);
-
-/// One reserved effect. The receipt binds it; nothing else may claim it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Effect(pub u64);
-
-/// Address-space instance the window belongs to.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Space(pub u64);
-
-/// The sole processing element.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Pe(pub u8);
-
-/// Scratch permissions. The provider never installs execute permission here and
-/// never anything wider than read-write.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Perms {
-    ReadOnly,
-    ReadWrite,
-}
-
-/// The caller's live frame-access grant, narrowed to one frame incarnation.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Grant {
-    pub frame: Frame,
-    pub incarnation: Incarnation,
-    pub lease: Lease,
-}
-
-/// One live mapping of the window. `effect` is the reservation it was published
-/// under, and `revision` identifies this install among all installs.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Mapping {
-    pub grant: Grant,
-    pub effect: Effect,
-    pub revision: Revision,
-    pub va: u64,
-    pub perms: Perms,
-}
-
-/// A reserved effect, before its single 64-bit leaf store is issued.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Request {
-    pub effect: Effect,
-    pub grant: Grant,
-    pub revision: Revision,
-    pub va: u64,
-    pub perms: Perms,
-}
-
-/// How the leaf became invalid again. `Clear` withdraws a known-published
-/// mapping; `ClearAfterUnknown` follows an install whose completion is unknown.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Op {
-    Clear,
-    ClearAfterUnknown,
-}
-
-/// Sealed withdrawal evidence returned by the provider. Plain data: constructing
-/// one by hand is exactly the forged-receipt case the ledger must refuse.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Receipt {
-    pub effect: Effect,
-    pub grant: Grant,
-    pub revision: Revision,
-    pub va: u64,
-    pub perms: Perms,
-    pub space: Space,
-    pub pe: Pe,
-    pub op: Op,
-}
-
-/// Ledger acknowledgement of exactly one receipt.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Ack {
-    pub receipt: Receipt,
-}
-
-/// The provider's reservation of the window for its own scrub mapping. It is
-/// not a grant and it authorizes no caller access; it only records that the one
-/// window and this frame are held by a scrub until `scrub_close`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ScrubPass {
-    pub frame: Frame,
-    pub incarnation: Incarnation,
-    pub effect: Effect,
-    pub initial: bool,
-}
-
-/// Single-use scrub completion, bound to one frame incarnation.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Scrub {
-    pub frame: Frame,
-    pub incarnation: Incarnation,
-    pub effect: Effect,
-}
-
-/// Why the pool refused a request. Closed on purpose: new behaviour needs a new
-/// variant and a new test, and no caller may branch on a subset and treat the
-/// rest as impossible. No priority is promised for multiply-wrong requests.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Refusal {
-    /// The grant is not the frame's current live grant (revoked, replaced by a
-    /// later allocation, or never issued).
-    StaleGrant,
-    /// The frame still holds a live lease, so its C4 cut has not happened.
-    StillLeased,
-    /// The frame already holds a live lease, so it cannot be handed out again.
-    AlreadyLeased,
-    /// The frame is held by an unknown or in-progress install.
-    FrameBusy,
-    /// The window already translates.
-    LeafValid,
-    /// Nothing was reserved for this publish, or nothing published (or
-    /// uncertain) backs this withdraw.
-    NoReservation,
-    /// A different effect is reserved for this publish.
-    WrongReservation,
-    /// The window does not translate, so there is no mapping to use or withdraw.
-    NotMapped,
-    /// The window translates under a different mapping than the one supplied.
-    WrongMapping,
-    /// A write was requested through a read-only mapping.
-    WrongPerms,
-    /// The access is not an aligned word inside the page.
-    WrongOffset,
-    /// The mapping was not withdrawn, so the frame cannot be scrubbed.
-    NotWithdrawn,
-    /// The receipt was not acknowledged, so the frame is not reusable.
-    NotAcknowledged,
-    /// The receipt was already acknowledged once.
-    DuplicateReceipt,
-    /// No withdrawal is pending for this frame.
-    UnknownReceipt,
-    /// The evidence names another frame incarnation.
-    WrongIncarnation,
-    /// The evidence names another virtual address.
-    WrongVa,
-    /// The evidence names another address space.
-    WrongSpace,
-    /// The evidence names another processing element.
-    WrongPe,
-    /// The evidence names another mapping revision.
-    WrongRevision,
-    /// The evidence names another effect.
-    WrongEffect,
-    /// No scrub pass is open, or the supplied pass is not the open one.
-    StalePass,
-    /// The frame was never initialized through the scrub path. Defensive: a
-    /// `Fresh` frame never holds a grant, so `reserve` is expected to refuse
-    /// such a request as `StaleGrant` before this is reached.
-    Uninitialized,
-    /// The frame was already initialized (or is past initialization).
-    AlreadyInitialized,
-    /// The scrub completion does not match the frame's latest scrub.
-    NotScrubbed,
-    /// More than one frame could be handed out: the request is ambiguous.
-    NotOnlyEligible,
-    /// The frame's obligations were not met and it is permanently withdrawn;
-    /// every entry point refuses it from then on.
-    Quarantined,
-    /// One action at a time: a reservation or pass already occupies the pool.
-    Busy,
-}
-
 /// The frame lifecycle states. `FreeClean` is reachable only from a scrub
 /// completion and `Scrubbed` only from a completed scrub, so a caller cannot
 /// step around either.
@@ -264,7 +99,7 @@ enum Phase {
     /// The window translates to this frame under `Mapping`.
     Mapped(Mapping),
     /// The leaf store was issued and its completion is unknown.
-    Uncertain(Request),
+    Uncertain,
     /// The mapping is gone and its receipt has been produced. The receipt, not
     /// this state, carries the mapping identity.
     Withdrawn,
@@ -280,12 +115,6 @@ struct FrameState {
     grant: Option<Grant>,
     withdrawal: Option<Receipt>,
     acknowledged: bool,
-}
-
-struct Window {
-    reservation: Option<Request>,
-    leaf: Option<Mapping>,
-    pass: Option<ScrubPass>,
 }
 
 /// The provider-side core: two frames, one window, one space, one PE.
@@ -320,11 +149,7 @@ impl Pool {
             next_effect: 1,
             next_revision: 1,
             frames,
-            window: Window {
-                reservation: None,
-                leaf: None,
-                pass: None,
-            },
+            window: window::empty(),
             pages: [[0; PAGE_BYTES]; POOL_FRAMES],
         }
     }
@@ -346,7 +171,10 @@ impl Pool {
     /// ledger's view; a real provider checks the published leaf's output PA
     /// against it on every install.
     pub fn window_translates(&self) -> Option<Mapping> {
-        self.window.leaf
+        match window::state(self.window) {
+            WindowState::Published(mapping) => Some(mapping),
+            _ => None,
+        }
     }
 
     /// Revoke a grant: the caller's C4 cut. It alone never frees storage, and a
@@ -363,10 +191,9 @@ impl Pool {
     /// Reserve one effect for the frame named by a live grant. This must happen
     /// before the first potentially visible leaf store.
     ///
-    /// A frame whose withdrawal has not been acknowledged is not available for
-    /// a replacement mapping (`docs/m2b-platform.md` section 3: a missing or
-    /// ambiguous acknowledgement keeps both the window and the frame
-    /// unavailable).
+    /// The shared window must be free of unresolved effects. An uncertain
+    /// install or an unacknowledged withdrawal keeps both the window and its
+    /// frame unavailable.
     pub fn reserve(&mut self, grant: Grant, perms: Perms) -> Result<Request, Refusal> {
         // The grant is checked before the window: a stale grant is refused as
         // such whatever the window is doing, so the refusal names the real
@@ -375,11 +202,10 @@ impl Pool {
         if state.grant != Some(grant) {
             return Err(Refusal::StaleGrant);
         }
-        if self.window.leaf.is_some() {
-            return Err(Refusal::LeafValid);
-        }
-        if self.window.pass.is_some() || self.window.reservation.is_some() {
-            return Err(Refusal::Busy);
+        match window::state(self.window) {
+            WindowState::Published(_) => return Err(Refusal::LeafValid),
+            WindowState::Reserved(_) | WindowState::Scrubbing(_) => return Err(Refusal::Busy),
+            _ => {}
         }
         match state.phase {
             // Unreachable through the public API: a `Fresh` frame never holds
@@ -393,7 +219,7 @@ impl Pool {
             }
             Phase::Reserved(_) => return Err(Refusal::Busy),
             Phase::Mapped(_) => return Err(Refusal::LeafValid),
-            Phase::Uncertain(_) => return Err(Refusal::FrameBusy),
+            Phase::Uncertain => return Err(Refusal::FrameBusy),
             Phase::Scrubbed(_) => return Err(Refusal::FrameBusy),
             Phase::Quarantined => return Err(Refusal::Quarantined),
         }
@@ -404,10 +230,13 @@ impl Pool {
             va: WINDOW_VA,
             perms,
         };
-        self.next_effect += 1;
-        self.next_revision += 1;
+        let next_window = window::enter(self.window, Start::Reserve(request))?;
+        let next_effect = window::advance_identity(self.next_effect)?;
+        let next_revision = window::advance_identity(self.next_revision)?;
         state.phase = Phase::Reserved(request);
-        self.window.reservation = Some(request);
+        self.next_effect = next_effect;
+        self.next_revision = next_revision;
+        self.window = next_window;
         Ok(request)
     }
 
@@ -415,49 +244,30 @@ impl Pool {
     /// its `DSB ISHST; ISB` completed. `request` is the reservation value; a
     /// forged one is refused.
     pub fn publish(&mut self, request: Request) -> Result<Mapping, Refusal> {
-        match self.window.reservation {
-            Some(reserved) if reserved == request => {}
-            Some(_) => return Err(Refusal::WrongReservation),
-            None => return Err(Refusal::NoReservation),
-        }
-        if self.window.leaf.is_some() {
-            return Err(Refusal::LeafValid);
-        }
+        let (next_window, mapping) = window::publish(self.window, request, true)?;
         let state = &mut self.frames[request.grant.frame.index()];
         match state.phase {
             Phase::Reserved(reserved) if reserved == request => {}
             _ => return Err(Refusal::WrongReservation),
         }
-        let mapping = Mapping {
-            grant: request.grant,
-            effect: request.effect,
-            revision: request.revision,
-            va: request.va,
-            perms: request.perms,
-        };
         state.phase = Phase::Mapped(mapping);
-        self.window.reservation = None;
-        self.window.leaf = Some(mapping);
+        self.window = next_window;
         Ok(mapping)
     }
 
     /// The install store was issued but its completion is unknown. The effect,
-    /// frame and window stay reserved: the only ways out are a matching
-    /// `withdraw` (reported as `ClearAfterUnknown`) and then the normal scrub
-    /// path, or `quarantine`.
+    /// frame and window stay reserved until a matching `withdraw` (reported
+    /// as `ClearAfterUnknown`) is acknowledged. Quarantine leaves the
+    /// unresolved window occupied.
     pub fn publish_uncertain(&mut self, request: Request) -> Result<(), Refusal> {
-        match self.window.reservation {
-            Some(reserved) if reserved == request => {}
-            Some(_) => return Err(Refusal::WrongReservation),
-            None => return Err(Refusal::NoReservation),
-        }
+        let (next_window, _) = window::publish(self.window, request, false)?;
         let state = &mut self.frames[request.grant.frame.index()];
         match state.phase {
             Phase::Reserved(reserved) if reserved == request => {}
             _ => return Err(Refusal::WrongReservation),
         }
-        state.phase = Phase::Uncertain(request);
-        self.window.reservation = None;
+        state.phase = Phase::Uncertain;
+        self.window = next_window;
         Ok(())
     }
 
@@ -465,52 +275,19 @@ impl Pool {
     /// provider's broad local invalidation, which the caller performs before
     /// this call. The frame and window stay retained.
     pub fn withdraw(&mut self) -> Result<Receipt, Refusal> {
-        if self.window.pass.is_some() {
-            return Err(Refusal::Busy);
+        let (next_window, receipt) = window::withdraw(self.window, self.space, self.pe)?;
+        let state = &mut self.frames[receipt.grant.frame.index()];
+        match (window::state(self.window), &state.phase) {
+            (WindowState::Published(mapping), Phase::Mapped(current)) if mapping == *current => {}
+            (WindowState::Published(_), Phase::Mapped(_)) => return Err(Refusal::WrongMapping),
+            (WindowState::Uncertain(_), Phase::Uncertain) => {}
+            _ => return Err(Refusal::NotMapped),
         }
-        let (mapping, op) = match self.window.leaf {
-            Some(mapping) => {
-                let state = &self.frames[mapping.grant.frame.index()];
-                match state.phase {
-                    Phase::Mapped(current) if current == mapping => (mapping, Op::Clear),
-                    Phase::Mapped(_) => return Err(Refusal::WrongMapping),
-                    _ => return Err(Refusal::NotMapped),
-                }
-            }
-            None => match self.window.reservation {
-                Some(_) => return Err(Refusal::NoReservation),
-                None => match self.uncertain() {
-                    Some(request) => (mapping_of(request), Op::ClearAfterUnknown),
-                    None => return Err(Refusal::NotMapped),
-                },
-            },
-        };
-        let receipt = Receipt {
-            effect: mapping.effect,
-            grant: mapping.grant,
-            revision: mapping.revision,
-            va: mapping.va,
-            perms: mapping.perms,
-            space: self.space,
-            pe: self.pe,
-            op,
-        };
-        let state = &mut self.frames[mapping.grant.frame.index()];
         state.phase = Phase::Withdrawn;
         state.withdrawal = Some(receipt);
         state.acknowledged = false;
-        self.window.leaf = None;
-        self.window.reservation = None;
+        self.window = next_window;
         Ok(receipt)
-    }
-
-    fn uncertain(&self) -> Option<Request> {
-        for state in &self.frames {
-            if let Phase::Uncertain(request) = state.phase {
-                return Some(request);
-            }
-        }
-        None
     }
 
     /// Ledger side: validate the receipt against the fenced effect and record it
@@ -562,7 +339,9 @@ impl Pool {
         if state.acknowledged {
             return Err(Refusal::DuplicateReceipt);
         }
+        let next_window = window::acknowledge(self.window, receipt)?;
         state.acknowledged = true;
+        self.window = next_window;
         Ok(Ack { receipt: expected })
     }
 
@@ -581,20 +360,15 @@ impl Pool {
             Phase::Scrubbed(_) => return Err(Refusal::Busy),
             _ => return Err(Refusal::AlreadyInitialized),
         }
-        if self.window.leaf.is_some() {
-            return Err(Refusal::LeafValid);
-        }
-        if self.window.pass.is_some() || self.window.reservation.is_some() {
-            return Err(Refusal::Busy);
-        }
         let pass = ScrubPass {
             frame,
             incarnation: state.incarnation,
             effect: Effect(self.next_effect),
             initial: true,
         };
-        self.next_effect += 1;
-        self.window.pass = Some(pass);
+        let next_window = window::enter(self.window, Start::Scrub(pass))?;
+        self.next_effect = window::advance_identity(self.next_effect)?;
+        self.window = next_window;
         Ok(pass)
     }
 
@@ -602,11 +376,10 @@ impl Pool {
     /// every mapping withdrawn, the exact receipt acknowledged, the caller's cut
     /// (`revoke`) already made, and no reuse.
     pub fn scrub_open(&mut self, ack: Ack, frame: Frame) -> Result<ScrubPass, Refusal> {
-        if self.window.leaf.is_some() {
-            return Err(Refusal::NotWithdrawn);
-        }
-        if self.window.pass.is_some() || self.window.reservation.is_some() {
-            return Err(Refusal::Busy);
+        match window::state(self.window) {
+            WindowState::Published(_) => return Err(Refusal::NotWithdrawn),
+            WindowState::Reserved(_) | WindowState::Scrubbing(_) => return Err(Refusal::Busy),
+            _ => {}
         }
         let state = &mut self.frames[frame.index()];
         let receipt = match state.withdrawal {
@@ -636,7 +409,7 @@ impl Pool {
             effect: receipt.effect,
             initial: false,
         };
-        self.window.pass = Some(pass);
+        self.window = window::enter(self.window, Start::Scrub(pass))?;
         Ok(pass)
     }
 
@@ -647,10 +420,7 @@ impl Pool {
     /// bound to this frame incarnation. The real page's zero-and-verify is the
     /// caller's step; the model cannot observe it and does not pretend to.
     pub fn scrub_close(&mut self, pass: ScrubPass) -> Result<Scrub, Refusal> {
-        match self.window.pass {
-            Some(open) if open == pass => {}
-            _ => return Err(Refusal::StalePass),
-        }
+        let next_window = window::scrub_close(self.window, pass)?;
         let state = &mut self.frames[pass.frame.index()];
         // No allocation can run while a pass holds the window, so this guard
         // only defends the invariant that a completion binds the incarnation the
@@ -673,7 +443,7 @@ impl Pool {
         state.phase = Phase::Scrubbed(completion);
         state.withdrawal = None;
         state.acknowledged = false;
-        self.window.pass = None;
+        self.window = next_window;
         Ok(completion)
     }
 
@@ -703,13 +473,14 @@ impl Pool {
             }
         }
         let state = &mut self.frames[completion.frame.index()];
-        let incarnation = Incarnation(state.incarnation.0 + 1);
+        let incarnation = Incarnation(window::advance_identity(state.incarnation.0)?);
+        let next_lease = window::advance_identity(self.next_lease)?;
         let grant = Grant {
             frame: completion.frame,
             incarnation,
             lease: Lease(self.next_lease),
         };
-        self.next_lease += 1;
+        self.next_lease = next_lease;
         state.incarnation = incarnation;
         state.grant = Some(grant);
         state.phase = Phase::FreeClean;
@@ -779,7 +550,7 @@ impl Pool {
         if offset.checked_add(len).is_none_or(|end| end > PAGE_BYTES) {
             return Err(Refusal::WrongOffset);
         }
-        if self.window.leaf != Some(mapping) {
+        if self.window_translates() != Some(mapping) {
             return Err(Refusal::NotMapped);
         }
         let state = &self.frames[mapping.grant.frame.index()];
@@ -798,16 +569,6 @@ impl Pool {
     }
 }
 
-fn mapping_of(request: Request) -> Mapping {
-    Mapping {
-        grant: request.grant,
-        effect: request.effect,
-        revision: request.revision,
-        va: request.va,
-        perms: request.perms,
-    }
-}
-
 fn scrub_page(page: &mut [u8; PAGE_BYTES]) {
     let mut index = 0;
     while index < PAGE_BYTES {
@@ -815,6 +576,9 @@ fn scrub_page(page: &mut [u8; PAGE_BYTES]) {
         index += 1;
     }
 }
+
+#[cfg(test)]
+mod identity_tests;
 
 #[cfg(test)]
 mod tests;

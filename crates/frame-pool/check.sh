@@ -108,15 +108,15 @@ printf '== structural probe\n'
 lib="$here/src/lib.rs"
 grep -q '#!\[forbid(unsafe_code)\]' "$lib"
 grep -q '#!\[cfg_attr(not(test), no_std)\]' "$lib"
-if grep -nE '\bunsafe\b' "$lib" "$here/src/tests.rs"; then
+if grep -nE '\bunsafe\b' "$here"/src/*.rs; then
     echo "the frame-pool core mentions unsafe" >&2
     exit 1
 fi
-if grep -nE '^(extern crate|use) ' "$lib" | grep -v '^.*use core::' ; then
+if grep -nE '^[[:space:]]*(extern crate|use) ' "$here"/src/*.rs | grep -vE 'use (core|super|crate)::' ; then
     echo "the frame-pool core depends on something outside core" >&2
     exit 1
 fi
-if grep -nE '\b(std|alloc)::|include_(bytes|str)!|#\[link' "$lib" "$here/src/tests.rs"; then
+if grep -nE '\b(std|alloc)::|include_(bytes|str)!|#\[link' "$here"/src/*.rs; then
     echo "the frame-pool core uses std/alloc, includes bytes or links a library" >&2
     exit 1
 fi

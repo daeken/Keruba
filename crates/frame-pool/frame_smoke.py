@@ -238,7 +238,7 @@ SPSR_AT_FAULT = 0x6000_03c5
 # code change that moves one byte of the image fails the gate instead of
 # quietly redefining what "the exact lines" mean. Update it only with review.
 EXPECTED_IMAGE_SHA256 = (
-    "70deffeeecd0c3fcb712d56151cbabac3c27058e9d48dd65e2873054cf652666"
+    "976abc677613628bbd27319f6eb4dd95233757b1a622513e9f57d96c3c82543d"
 )
 
 
