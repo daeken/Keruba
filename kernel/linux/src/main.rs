@@ -177,6 +177,12 @@ fn start(boot: memory::Boot) -> ! {
         media: &mut block,
         staging: boot.staging,
     };
+    enum RootError {
+        Archive(newc::Error),
+        #[cfg(feature = "disk")]
+        Disk(i32),
+    }
+
     let load_archive = |fs: &mut Vfs<'_>| {
         newc::unpack(boot.archive, |e| {
             fs.insert_newc(vfs::NewcEntry {
@@ -190,44 +196,48 @@ fn start(boot: memory::Boot) -> ! {
             })
             .is_ok()
         })
+        .map(|()| "/init")
+        .map_err(RootError::Archive)
     };
-    let init_path = "/init";
     #[cfg(not(feature = "disk"))]
-    let result = load_archive(&mut fs);
+    let root = load_archive(&mut fs);
     #[cfg(feature = "disk")]
-    let (result, init_path) = if let Some(ro) = boot.disk_root {
-        let result = disk
-            .mount(&mut fs, ROOT, ro)
-            .and_then(|()| fs.install_root_devices());
-        if let Err(e) = result {
-            boot.uart
-                .write_args(format_args!("Keruba boot refused ext4 errno {e}\n"));
-        }
-        (result.map_err(|_| newc::Error::Rejected), "/sbin/init")
+    let root = if let Some(readonly) = boot.disk_root {
+        disk.mount(&mut fs, ROOT, readonly)
+            .and_then(|()| fs.install_root_devices())
+            .map(|()| "/sbin/init")
+            .map_err(RootError::Disk)
     } else {
-        (load_archive(&mut fs), init_path)
+        load_archive(&mut fs)
     };
-    if let Err(e) = result {
-        // The device owner already posted RX buffers during bootstrap.
-        // Refusing the archive must stop those queues too.
-        #[cfg(keruba_network)]
-        {
-            let (mut nic, mut rng) = boot.devices;
-            nic.stop();
-            rng.stop();
+    let init_path = match root {
+        Ok(path) => path,
+        Err(error) => {
+            match error {
+                RootError::Archive(e) => boot
+                    .uart
+                    .write_args(format_args!("Keruba boot refused newc {e:?}\n")),
+                #[cfg(feature = "disk")]
+                RootError::Disk(e) => boot
+                    .uart
+                    .write_args(format_args!("Keruba boot refused ext4 errno {e}\n")),
+            }
+            // Bootstrap may already have posted network receive buffers.
+            #[cfg(keruba_network)]
+            {
+                let (mut nic, mut rng) = boot.devices;
+                nic.stop();
+                rng.stop();
+            }
+            #[cfg(feature = "disk")]
+            if let Err(err) = disk.shutdown(&mut fs) {
+                boot.uart
+                    .write_args(format_args!("Keruba disk shutdown errno {err}\n"));
+            }
+            boot.memory.assert_drained();
+            memory::poweroff()
         }
-        #[cfg(feature = "disk")]
-        if let Err(err) = disk.shutdown(&mut fs) {
-            boot.uart
-                .write_args(format_args!("Keruba disk shutdown errno {err}\n"));
-        }
-        boot.memory.assert_drained();
-        if init_path == "/init" {
-            boot.uart
-                .write_args(format_args!("Keruba boot refused newc {e:?}\n"));
-        }
-        memory::poweroff()
-    }
+    };
     let mut mem = boot.memory;
     if boot.audit {
         let (a, b, next) = mem.exercise();
