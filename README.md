@@ -119,7 +119,7 @@ including **21 matching batch cases and an exact interactive transcript**,
 26 guest probes on each build and the SSH comparison. The existing
 `getcpu` case now matches Linux. On both four-CPU builds the
 [SMP probes](docs/smp.md#run-and-measure) shut down with three outstanding
-processes, parked all workers and checked frame reuse after 5,813 retirements.
+processes, parked all workers and checked frame reuse after 6,397 retirements.
 
 Add `--stress` for 500 immediate interrupts per kernel and, with networking,
 25 consecutive logins. In a [separate clean checkout](docs/progress.md#integration-evidence),

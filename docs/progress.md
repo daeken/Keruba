@@ -88,6 +88,11 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   host tests exercise the raw operations. Both device profiles passed
   the paired SMP workloads. An additional four-CPU shell run interrupted
   a busy process pinned to CPU 3, returned to ash and parked all workers.
+- In `ee76457` the read-only proc view includes CPU time and aggregates
+  idle across processors. Run `check-smp-02` passed all 32 checks from a
+  clean clone and all seven reviewer tests. The fourth program compares
+  processor and idle time reporting. Both four-CPU kernels retired 6,397
+  frames and collected three outstanding contexts on shutdown.
 
 ## Integration evidence
 
