@@ -417,6 +417,16 @@
       ]
     },
     {
+      "id": "M4-EXT4-GROUPS",
+      "scope": "kernel/linux/src/ext4/groups/geometry.rs, up to four ext4 block groups",
+      "status": "verified",
+      "claim": "The shared geometry decision admits exactly the supported volume counts and group widths with the required alignment and inode total. The group count is the ceiling of the block count divided by the group width. Block intervals cover the volume through the short final group, each bitmap slice fits and is disjoint from its peers, and lookup maps valid one-based inode numbers to the corresponding group and slot. Decoding metadata, the calling code, bitmap contents, allocation and device I/O remain outside this claim.",
+      "check": "python3 -B verification/ext4-groups/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-JOURNAL-PLAN",
       "scope": "kernel/linux/src/ext4/journal/plan.rs, one synchronous transaction in a 4 KiB JBD2 log",
       "status": "verified",

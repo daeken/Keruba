@@ -1,7 +1,10 @@
 //! Block groups in one descriptor block. Bitmap and inode tables can
 //! reside outside their own groups (flex_bg). Only superblock copies,
 //! descriptor tables and growth reservations have fixed locations.
+mod geometry;
+
 use super::*;
+use geometry::Geometry;
 
 const DESC_BYTES: usize = 64;
 const INODE_UNINIT: u16 = 1;
@@ -19,9 +22,7 @@ struct Group {
 
 #[derive(Clone)]
 pub(super) struct Groups {
-    count: usize,
-    per_group: u32,
-    pub(super) ipg: u32,
+    shape: Geometry,
     entries: [Group; MAX_GROUPS],
     // sparse_super has copies at groups 1 and 3 in this profile.
     backups: [u32; 2],
@@ -36,26 +37,16 @@ impl Groups {
         let blocks = get32(sb, 4);
         let per_group = get32(sb, 0x20);
         let ipg = get32(sb, 0x28);
-        if !(MIN_BLOCKS..=MAX_BLOCKS).contains(&blocks)
-            || !(256..=BITMAP_BITS).contains(&per_group)
-            || !per_group.is_multiple_of(8)
-            || per_group != get32(sb, 0x24)
-            || !(INODES_PER_BLOCK..=BITMAP_BITS).contains(&ipg)
-            || !ipg.is_multiple_of(INODES_PER_BLOCK)
-        {
+        let shape = Geometry::new(blocks, per_group, get32(sb, 0), ipg)?;
+        if per_group != get32(sb, 0x24) {
             return Err(EIO);
         }
-        let count = blocks.div_ceil(per_group) as usize;
-        if count > MAX_GROUPS || (count > 1 && format.checksums.is_none()) {
+        let count = shape.count();
+        if count > 1 && format.checksums.is_none() {
             return Err(EOPNOTSUPP);
         }
-        if get32(sb, 0) != ipg * count as u32 {
-            return Err(EIO);
-        }
         let mut groups = Self {
-            count,
-            per_group,
-            ipg,
+            shape,
             entries: [Group::default(); MAX_GROUPS],
             backups: [per_group, per_group * 3],
         };
@@ -65,7 +56,7 @@ impl Groups {
             format.check_group(n as u32, desc, ipg)?;
             if flags & !(INODE_ZEROED | UNINIT) != 0
                 || (n == 0 && flags & UNINIT != 0)
-                || u32::from(get16(desc, 12)) > groups.block_count(n, blocks)
+                || u32::from(get16(desc, 12)) > groups.block_count(n)?
                 || u32::from(get16(desc, 14)) > ipg
                 || u32::from(get16(desc, 16)) > ipg - u32::from(get16(desc, 14))
                 || (flags & INODE_UNINIT != 0 && u32::from(get16(desc, 14)) != ipg)
@@ -82,34 +73,41 @@ impl Groups {
         Ok(groups)
     }
 
-    fn block_count(&self, n: usize, blocks: u32) -> u32 {
-        (blocks - n as u32 * self.per_group).min(self.per_group)
+    fn block_count(&self, n: usize) -> Result<u32, i32> {
+        let span = self.shape.block_range(n).ok_or(EIO)?;
+        Ok(span.end - span.start)
+    }
+
+    pub(super) fn inodes_per_group(&self) -> u32 {
+        self.shape.ipg()
     }
 
     pub(super) fn backup_starts(&self) -> &[u32] {
-        &self.backups[..self.count / 2]
+        &self.backups[..self.shape.count() / 2]
     }
 
     pub(super) fn overhead(&self, reserved: u16) -> u32 {
-        self.count as u32 * (2 + self.ipg / INODES_PER_BLOCK)
+        self.shape.count() as u32 * (2 + self.shape.ipg() / INODES_PER_BLOCK)
             + (1 + self.backup_starts().len() as u32) * (2 + u32::from(reserved))
     }
 
-    pub(super) fn inode_group(&self, ino: u32) -> usize {
-        ((ino - 1) / self.ipg) as usize
+    pub(super) fn inode_group(&self, ino: u32) -> Result<usize, i32> {
+        self.shape.inode_location(ino).map(|(n, _)| n).ok_or(EIO)
     }
 
-    pub(super) fn inode_block(&self, ino: u32) -> u32 {
-        self.entries[self.inode_group(ino)].table + ((ino - 1) % self.ipg) / INODES_PER_BLOCK
+    pub(super) fn inode_block(&self, ino: u32) -> Result<u32, i32> {
+        let (n, slot) = self.shape.inode_location(ino).ok_or(EIO)?;
+        Ok(self.entries[n].table + slot / INODES_PER_BLOCK)
     }
 
-    pub(super) fn data_hint(&self, ino: u32) -> u32 {
-        (self.inode_group(ino) as u32 * self.per_group).max(2)
+    pub(super) fn data_hint(&self, ino: u32) -> Result<u32, i32> {
+        let n = self.inode_group(ino)?;
+        Ok(self.shape.block_range(n).ok_or(EIO)?.start.max(2))
     }
 
-    pub(super) fn dirs_mut(&mut self, ino: u32) -> &mut u16 {
-        let n = self.inode_group(ino);
-        &mut self.entries[n].dirs
+    pub(super) fn dirs_mut(&mut self, ino: u32) -> Result<&mut u16, i32> {
+        let n = self.inode_group(ino)?;
+        Ok(&mut self.entries[n].dirs)
     }
 
     pub(super) fn check_dirs(&self, observed: &[u16; MAX_GROUPS]) -> bool {
@@ -125,10 +123,10 @@ impl Groups {
                 .backup_starts()
                 .iter()
                 .any(|&b| block == b || block == b + 1)
-            || self.entries[..self.count].iter().any(|g| {
+            || self.entries[..self.shape.count()].iter().any(|g| {
                 block == g.block_map
                     || block == g.inode_map
-                    || (g.table..g.table + self.ipg / INODES_PER_BLOCK).contains(&block)
+                    || (g.table..g.table + self.shape.ipg() / INODES_PER_BLOCK).contains(&block)
             })
     }
 
@@ -144,18 +142,18 @@ impl Groups {
             Ok(())
         };
         for first in core::iter::once(0).chain(self.backup_starts().iter().copied()) {
-            if blocks.saturating_sub(first).min(self.per_group) < 2 + u32::from(reserved) {
+            if blocks.saturating_sub(first).min(self.shape.per_group()) < 2 + u32::from(reserved) {
                 return Err(EIO);
             }
             claim(first)?;
             claim(first + 1)?;
         }
-        for g in &self.entries[..self.count] {
+        for g in &self.entries[..self.shape.count()] {
             claim(g.block_map)?;
             claim(g.inode_map)?;
             let end = g
                 .table
-                .checked_add(self.ipg / INODES_PER_BLOCK)
+                .checked_add(self.shape.ipg() / INODES_PER_BLOCK)
                 .ok_or(EIO)?;
             for block in g.table..end {
                 claim(block)?;
@@ -173,7 +171,7 @@ impl Format {
         let groups = Groups::read(self, sb, descriptors)?;
         let mut free_blocks = 0;
         let mut free_inodes = 0;
-        for n in 0..groups.count {
+        for n in 0..groups.shape.count() {
             let desc = descriptor(descriptors, n);
             free_blocks += u32::from(get16(desc, 12));
             free_inodes += u32::from(get16(desc, 14));
@@ -185,11 +183,6 @@ impl Format {
 // Group starts and per-group lengths are byte aligned, even when the last
 // group is short. Keep a flat cache for the allocator and reconstruct a
 // padded 4 KiB block for disk and checksum operations.
-fn slot(n: usize, per_group: u32) -> core::ops::Range<usize> {
-    let bytes = per_group as usize / 8;
-    n * bytes..(n + 1) * bytes
-}
-
 fn padded(map: &AllocationMap, range: core::ops::Range<usize>) -> Block {
     let mut block = [0xff; BLOCK_SIZE];
     block[..range.len()].copy_from_slice(&map[range]);
@@ -204,13 +197,13 @@ impl Volume {
     ) -> Result<AllocationMap, i32> {
         let groups = &self.groups;
         let claimed = groups.claims(self.blocks, self.format.reserved_gdt)?;
-        for n in 0..groups.count {
+        for n in 0..groups.shape.count() {
             let g = groups.entries[n];
             let desc = descriptor(descriptors, n);
             let flags = get16(desc, 18);
-            let count = groups.block_count(n, self.blocks);
-            let block_slot = slot(n, groups.per_group);
-            let inode_slot = slot(n, groups.ipg);
+            let count = groups.block_count(n)?;
+            let block_slot = groups.shape.block_slot(n).ok_or(EIO)?;
+            let inode_slot = groups.shape.inode_slot(n).ok_or(EIO)?;
             let mut blocks = [0; BLOCK_SIZE];
             let mut inodes = [0; BLOCK_SIZE];
             if flags & BLOCK_UNINIT != 0 {
@@ -219,13 +212,13 @@ impl Volume {
                 blocks = padded(&claimed, block_slot.clone());
                 if groups
                     .backup_starts()
-                    .contains(&(n as u32 * groups.per_group))
+                    .contains(&(n as u32 * groups.shape.per_group()))
                 {
                     for bit in 2..2 + u32::from(self.format.reserved_gdt) {
                         set_bit(&mut blocks, bit, true);
                     }
                 }
-                for bit in count..groups.per_group {
+                for bit in count..groups.shape.per_group() {
                     set_bit(&mut blocks, bit, true);
                 }
             } else {
@@ -240,15 +233,16 @@ impl Volume {
                 let unused = u32::from(get16(desc, 28));
                 if (flags & BLOCK_UNINIT == 0 && !cs.verify_block_bitmap(desc, &blocks))
                     || (flags & INODE_UNINIT == 0 && !cs.verify_inode_bitmap(desc, &inodes))
-                    || (groups.ipg - unused..groups.ipg).any(|bit| bit_set(&inodes, bit))
+                    || (groups.shape.ipg() - unused..groups.shape.ipg())
+                        .any(|bit| bit_set(&inodes, bit))
                 {
                     return Err(EIO);
                 }
             }
             if count_free(&blocks, count) != u32::from(get16(desc, 12))
-                || count_free(&inodes, groups.ipg) != u32::from(get16(desc, 14))
+                || count_free(&inodes, groups.shape.ipg()) != u32::from(get16(desc, 14))
                 || (count..BITMAP_BITS).any(|bit| !bit_set(&blocks, bit))
-                || (groups.ipg..BITMAP_BITS).any(|bit| !bit_set(&inodes, bit))
+                || (groups.shape.ipg()..BITMAP_BITS).any(|bit| !bit_set(&inodes, bit))
             {
                 return Err(EIO);
             }
@@ -269,13 +263,13 @@ impl Volume {
         dev.read(1, &mut table)?;
         let groups = &self.groups;
         let mut total = (0, 0);
-        for n in 0..groups.count {
+        for n in 0..groups.shape.count() {
             let g = groups.entries[n];
             let desc: &mut [u8] = &mut table.as_chunks_mut::<DESC_BYTES>().0[n];
-            let blocks = padded(&self.block_bitmap, slot(n, groups.per_group));
-            let inodes = padded(&self.inode_bitmap, slot(n, groups.ipg));
-            let free_blocks = count_free(&blocks, groups.block_count(n, self.blocks));
-            let free_inodes = count_free(&inodes, groups.ipg);
+            let blocks = padded(&self.block_bitmap, groups.shape.block_slot(n).ok_or(EIO)?);
+            let inodes = padded(&self.inode_bitmap, groups.shape.inode_slot(n).ok_or(EIO)?);
+            let free_blocks = count_free(&blocks, groups.block_count(n)?);
+            let free_inodes = count_free(&inodes, groups.shape.ipg());
             total.0 += free_blocks;
             total.1 += free_inodes;
             put16(desc, 12, free_blocks as u16);
@@ -285,7 +279,7 @@ impl Volume {
             // batch. Preserve the kernel's inode-table zeroing state.
             put16(desc, 18, get16(desc, 18) & !UNINIT);
             if let Some(cs) = self.format.checksums {
-                let unused = (0..groups.ipg)
+                let unused = (0..groups.shape.ipg())
                     .rev()
                     .take_while(|&i| !bit_set(&inodes, i))
                     .count() as u16;

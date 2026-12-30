@@ -255,11 +255,12 @@ and selection of each continuously eligible slot within 16 decisions.
 Run `python3 -B verification/verify.py --status` to see the recorded
 claims and remaining obligations. This only needs Python. With the
 [pinned verifier](docs/verification.md), run
-`python3 -B verification/verify.py --linked` for the thirteen kernel suites.
+`python3 -B verification/verify.py --linked` for the fourteen kernel suites.
 The [block proof](verification/block-range/README.md) covers disk capacity,
 sector ranges and the progress of each transfer chunk.
-The [ext4 proof](verification/ext4-record/README.md) covers individual
-directory record bounds and placement. The [journal proof](verification/journal-plan/README.md)
+The ext4 proofs cover [directory record bounds and placement](verification/ext4-record/README.md)
+and [block group geometry](verification/ext4-groups/README.md), including
+inode lookup and disjoint bitmap slices. The [journal proof](verification/journal-plan/README.md)
 checks the transaction footprint and the exact position of each record.
 Allocation, persistence and replay have runtime tests and remain unproved.
 Omit `--linked` to include the standalone proofs and tool checks.

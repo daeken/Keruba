@@ -258,7 +258,7 @@ impl Volume {
             if !(first..first + INODES_PER_BLOCK).any(|bit| bit_set(&self.inode_bitmap, bit)) {
                 continue;
             }
-            dev.read(self.groups.inode_block(first + 1), &mut buf)?;
+            dev.read(self.groups.inode_block(first + 1)?, &mut buf)?;
             for (slot, bytes) in buf.as_chunks::<INODE_SIZE>().0.iter().enumerate() {
                 let ino = table_index * INODES_PER_BLOCK + slot as u32 + 1;
                 if !bit_set(&self.inode_bitmap, ino - 1) {
@@ -299,7 +299,7 @@ impl Volume {
                 if ino == ROOT_INO && kind != S_IFDIR {
                     return Err(EIO);
                 }
-                dirs[self.groups.inode_group(ino)] += u16::from(kind == S_IFDIR);
+                dirs[self.groups.inode_group(ino)?] += u16::from(kind == S_IFDIR);
                 let map = self.map(dev, ino, &inode, meta)?;
                 if inode.indexed() {
                     let Some((root, false)) = map.physical(0) else {
@@ -360,7 +360,7 @@ impl Volume {
         self.inodes
     }
     pub(crate) fn inodes_per_group(&self) -> u32 {
-        self.groups.ipg
+        self.groups.inodes_per_group()
     }
 
     pub fn free_inodes(&self) -> u32 {
@@ -385,7 +385,7 @@ impl Volume {
         }
         let slot = ino - 1;
         Ok((
-            self.groups.inode_block(ino),
+            self.groups.inode_block(ino)?,
             (slot % INODES_PER_BLOCK) as usize * INODE_SIZE,
         ))
     }
@@ -704,7 +704,7 @@ impl Volume {
         set_bit(&mut self.inode_bitmap, ino - 1, true);
         self.free_inodes -= 1;
         if meta.mode & S_IFMT == S_IFDIR {
-            *self.groups.dirs_mut(ino) += 1;
+            *self.groups.dirs_mut(ino)? += 1;
         }
         self.updated = true;
         Ok(())
@@ -811,7 +811,7 @@ impl Volume {
         let mut map = Map::new();
         // Prefer the inode's group. Exhausting it must not hide free
         // space in earlier groups, including the tail of a short group.
-        let mut next_free = self.groups.data_hint(ino);
+        let mut next_free = self.groups.data_hint(ino)?;
         let kind = payload.meta.mode & S_IFMT;
         let fast = kind == S_IFLNK && payload.bytes.len() < inode::PAYLOAD_SIZE;
         let materialize = |logical: u32, already_initialized: bool| {
@@ -919,7 +919,7 @@ impl Volume {
         self.free_blocks += map.sectors() / (BLOCK_SIZE as u32 / 512);
         self.free_inodes += 1;
         if meta.mode & S_IFMT == S_IFDIR {
-            *self.groups.dirs_mut(ino) -= 1;
+            *self.groups.dirs_mut(ino)? -= 1;
         }
         set_bit(&mut self.inode_bitmap, ino - 1, false);
         self.state = State::Dirty;

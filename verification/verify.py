@@ -12,7 +12,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 LINKED = ("frame-window", "retirement", "frame-ids", "space", "geometry",
           "range", "virtqueue", "handoff", "exchange", "selection", "ext4-record",
-          "block-range", "journal-plan")
+          "block-range", "journal-plan", "ext4-groups")
 
 
 def report(inventory):

@@ -72,12 +72,15 @@ and [open work](#boundaries-and-next-work).
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **17 verified claims,
+The [inventory](../verification/inventory.json) has **18 verified claims,
 two conditional claims and 18 specified without proof**. Of 32 open
 obligations, nine concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [ext4 block group proof](../verification/ext4-groups/README.md)
+  passed 34 Verus checks. It covers accepted geometry, block coverage
+  through a partial final group, bitmap bounds and inode lookup.
 - The [journal planner](../verification/journal-plan/README.md) passed
   17 Verus checks and rejected twelve altered implementations. Its
   arithmetic leaves space for both a commit and a terminator. A
