@@ -1,0 +1,72 @@
+"""Run the SMP contracts and require genuine Verus failures on private edits."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACT_FAILURE = re.compile(
+    r"error: (?:(?:precondition|postcondition|invariant) not satisfied"
+    r"|assertion failed|cannot show invariant holds at end of block)"
+)
+
+
+def check_mutations(command, env, scratch, inputs, mutations):
+    for path in inputs:
+        (scratch / path.parent).mkdir(parents=True)
+    for path, name, original, change in mutations:
+        if inputs[path].count(original) != 1:
+            raise ValueError(f"mutation must match exactly once: {name}")
+        for file, body in inputs.items():
+            (scratch / file).write_text(body.replace(original, change) if file == path else body)
+        result = subprocess.run(command, cwd=scratch, env=env, text=True, timeout=60,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if (result.returncode != 1 or path.name not in result.stdout
+                or not CONTRACT_FAILURE.search(result.stdout)
+                or not re.search(r"verification results:: \d+ verified, [1-9]\d* errors", result.stdout)):
+            raise ValueError(f"missing contract failure for {name}\n{result.stdout[-1600:]}")
+        print(f"proof rejected {name}", flush=True)
+
+
+def pinned():
+    lock = json.loads((ROOT / "verification/toolchain.lock.json").read_text())
+    env = dict(os.environ, RUSTUP_TOOLCHAIN=lock["rust"])
+    env.pop("VERUS_Z3_PATH", None)
+    verus = env.get("VERUS", "verus")
+    if os.path.dirname(verus):
+        verus = str(Path(verus).resolve())
+
+    def output(*args):
+        return subprocess.check_output(args, cwd=ROOT, env=env, text=True, timeout=20)
+
+    actual = json.loads(output(verus, "--version", "--output-json"))["verus"]
+    if (actual["version"], actual["commit"]) != (lock["verus"]["release"], lock["verus"]["commit"]):
+        raise ValueError(f"need {lock['verus']['tag']} from the verifier lock")
+    rust = dict(line.split(": ", 1) for line in output("rustc", "-vV").splitlines()[1:])
+    if rust["release"] != lock["rust"]:
+        raise ValueError(f"need Rust {lock['rust']} for the host tests")
+    return verus, rust["host"], env
+
+
+def verify(source, proof, mutations, test_filter, minimum):
+    try:
+        verus, host, env = pinned()
+        inputs = {path: (ROOT / path).read_text() for path in (source, proof)}
+        command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(proof)]
+        subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=60)
+        with tempfile.TemporaryDirectory(prefix=f"keruba-{source.stem}-") as directory:
+            check_mutations(command, env, Path(directory), inputs, mutations)
+            env["CARGO_TARGET_DIR"] = directory
+            tests = subprocess.check_output([
+                "cargo", "test", "--locked", "--offline", "-p", "keruba-linux",
+                "--features", "image", "--bin", "keruba-linux", "--target", host, test_filter,
+            ], cwd=ROOT, env=env, text=True, timeout=120)
+            print(tests, end="")
+            count = re.search(r"test result: ok\. (\d+) passed;", tests)
+            if count is None or int(count[1]) < minimum:
+                raise ValueError(f"missing native test coverage for {test_filter}")
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f"{source.stem} verification failed: {error}")

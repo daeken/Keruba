@@ -1,0 +1,58 @@
+# SMP task selection and CPU placement
+
+Run the [pinned Verus checks](../../docs/verification.md) with
+
+```sh
+VERUS=/absolute/path/to/verus python3 -B verification/selection/verify.py
+```
+
+The [image](../../kernel/linux/src/scheduler.rs) and [verifier](proof.rs)
+expand the three read-only [scans](../../kernel/linux/src/selection.rs)
+from the same bodies. The image passes its actual task table. The proof
+represents just the observable fields of each slot. These are its state,
+the presence of a context and a pending call, and the affinity mask.
+Option payloads are opaque to all three scans. The kernel build checks
+the constants of 16 slots and four CPUs.
+
+## What is verified
+
+A slot is eligible if it is live, its context is with the dispatcher,
+it is not blocked on this pass and it has either a pending service or a
+permitted free CPU. A pending syscall can be retried by the dispatcher
+regardless of user affinity.
+
+- Selection visits the slots in cyclic order from the supplied cursor.
+  It returns the first eligible index and advances the cursor to the
+  following slot. It returns no index exactly when none is eligible and
+  in that case restores the original cursor.
+- Every eligible slot other than the winner gets strictly closer to
+  the next cursor, counting forward around the ring. The proof composes
+  this result across 16 arbitrary decisions with connected cursors.
+  A slot eligible throughout must win at least once. Other slots, masks,
+  pending calls and blocked sets may change between decisions.
+- The peer scan finds exactly whether a different live process with a
+  local context, no pending service and affinity for CPU 0 exists.
+  Placement prefers CPU 0 for a lone process. With a peer it takes the
+  lowest numbered permitted free worker and falls back to CPU 0 if
+  allowed. It returns no CPU precisely when the free and affinity masks
+  have no common CPU in the profile.
+- For a free mask confined to the four CPUs and an unchanged view,
+  a selected slot without a pending call always has a placement.
+
+The runner requires 15 changes to the executable code to produce contract
+failures. [Host tests](../../kernel/linux/src/selection_tests.rs) use
+the full task and context types. They compare all 65,536 ready sets at
+all 16 cursors against a rotated bit mask, check every pair of four-CPU
+masks with and without a peer, and distinguish retry from EL0 entry.
+
+## Boundary
+
+The bound counts selections of a continuously eligible **slot**. It
+does not assert that a PID survives slot reuse or that the dispatcher
+reaches the next decision by a deadline. A worker may remain busy,
+a task can be blocked or its state may change during signal delivery.
+The [dispatcher](../../kernel/linux/src/scheduler.rs) rechecks placement
+after delivery. Deriving the inputs from the hardware and service state,
+carrying the cursor through the running image and establishing timer,
+syscall and shutdown progress remain open under
+[`PO-M4-SMP` and `PO-M4-CONTEXT`](../inventory.json).

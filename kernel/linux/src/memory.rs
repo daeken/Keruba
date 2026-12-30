@@ -707,5 +707,10 @@ impl Memory {
 }
 
 #[cfg(test)]
+pub(crate) fn test_bank() -> Memory {
+    Memory::new(Mmu::default(), Box::leak(Box::new(Ledger::EMPTY)))
+}
+
+#[cfg(test)]
 #[path = "memory_tests.rs"]
 mod tests;

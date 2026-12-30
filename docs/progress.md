@@ -93,6 +93,13 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   clean clone and all seven reviewer tests. The fourth program compares
   processor and idle time reporting. Both four-CPU kernels retired 6,397
   frames and collected three outstanding contexts on shutdown.
+- The [scheduler proof](../verification/selection/README.md) verified 22
+  checks and rejected 15 edits to the shared scans. The native tests
+  checked every ready set and cursor, every four-CPU affinity and free
+  mask pair, retries and excluded task states. The proof inventory now
+  has 14 verified claims, two conditional and 18 specified without proof.
+  The 31 open obligations include the connection between the running
+  scheduler, the assembly boundary and the memory service.
 
 ## Integration evidence
 

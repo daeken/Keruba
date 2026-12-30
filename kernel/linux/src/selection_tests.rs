@@ -1,0 +1,87 @@
+//! Exercise the policy on the kernel's actual Task, Context and Call.
+use super::*;
+use crate::{Call, Registers, memory};
+
+fn with_tasks(test: impl FnOnce(&mut [Task; TASKS])) {
+    let mut m = memory::test_bank();
+    let mut tasks = [const { Task::empty() }; TASKS];
+    for t in &mut tasks {
+        let space = m.space().unwrap();
+        t.state = State::Live;
+        t.context = Some(m.bind(space, Registers::default()));
+        t.affinity = 1;
+    }
+    test(&mut tasks);
+    for t in tasks {
+        m.destroy(t.context.unwrap().space);
+    }
+    m.assert_drained();
+}
+
+const RETRY: Call = Call {
+    num: 63,
+    args: [0; 6],
+};
+
+#[test]
+fn every_readiness_set_and_cursor_select_the_first_in_rotation() {
+    with_tasks(|tasks| {
+        for ready in 0..=u16::MAX {
+            let blocked = core::array::from_fn(|i| ready & (1 << i) == 0);
+            for start in 0..TASKS {
+                let expected = if ready == 0 {
+                    (start, None)
+                } else {
+                    let distance = ready.rotate_right(start as u32).trailing_zeros() as usize;
+                    let i = (start + distance) % TASKS;
+                    ((i + 1) % TASKS, Some(i))
+                };
+                assert_eq!(select(tasks, &blocked, start, 1), expected);
+            }
+        }
+    });
+}
+
+#[test]
+fn a_retry_may_use_the_dispatcher_but_user_entry_must_respect_affinity() {
+    with_tasks(|tasks| {
+        let mut blocked = [false; TASKS];
+        tasks[0].state = State::Free;
+        tasks[1].state = State::Stopped;
+        tasks[2].state = State::Zombie(2);
+        tasks[3].state = State::Vfork;
+        let elsewhere = tasks[4].context.take();
+        blocked[5] = true;
+        tasks[6].affinity = 8;
+        tasks[7].affinity = 8;
+        tasks[7].pending = Some(RETRY);
+        assert_eq!(select(tasks, &blocked, 0, 1), (8, Some(7)));
+        assert_eq!(choose_cpu(tasks, 7, 1), None);
+        blocked[7] = true;
+        assert_eq!(select(tasks, &blocked, 0, 1), (9, Some(8)));
+        assert_eq!(select(tasks, &blocked, 0, 9), (7, Some(6)));
+        tasks[4].context = elsewhere;
+    });
+}
+
+#[test]
+fn every_mask_pair_selects_an_allowed_cpu_with_and_without_a_local_peer() {
+    with_tasks(|tasks| {
+        for t in tasks.iter_mut() {
+            t.state = State::Stopped;
+        }
+        tasks[7].state = State::Live;
+        tasks[15].state = State::Live;
+        for peer in [false, true] {
+            tasks[15].pending = (!peer).then_some(RETRY);
+            for mask in 0..16 {
+                tasks[7].affinity = mask;
+                for free in 0..16 {
+                    let order = if peer { [1, 2, 3, 0] } else { [0, 1, 2, 3] };
+                    let expected = order.into_iter().find(|&cpu| free & mask & (1 << cpu) != 0);
+                    assert_eq!(choose_cpu(tasks, 7, free), expected);
+                }
+            }
+        }
+    });
+}

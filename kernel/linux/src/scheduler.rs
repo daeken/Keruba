@@ -7,6 +7,9 @@ use crate::{
 };
 use keruba_linux::signal::SignalInfo;
 
+#[path = "selection.rs"]
+mod selection;
+
 #[derive(Default, Clone, Copy)]
 struct Core {
     runs: u64,
@@ -122,44 +125,6 @@ impl Kernel<'_> {
         free
     }
 
-    fn select(&self, cursor: &mut usize, blocked: &[bool; TASKS], free: usize) -> Option<usize> {
-        for _ in 0..TASKS {
-            let i = *cursor;
-            *cursor = (i + 1) % TASKS;
-            let t = &self.tasks[i];
-            if t.state == State::Live
-                && t.context.is_some()
-                && !blocked[i]
-                && (t.pending.is_some() || t.affinity & free != 0)
-            {
-                return Some(i);
-            }
-        }
-        None
-    }
-
-    // A single unpinned task can stay local. When there are several, fill
-    // workers first so CPU 0 can also run an independent user continuation.
-    fn choose_cpu(&self, i: usize, free: usize) -> Option<usize> {
-        let candidates = self.tasks[i].affinity & free;
-        if candidates == 0 {
-            return None;
-        }
-        if candidates & 1 != 0
-            && (candidates == 1
-                || !self.tasks.iter().enumerate().any(|(j, t)| {
-                    j != i
-                        && t.state == State::Live
-                        && t.context.is_some()
-                        && t.pending.is_none()
-                        && t.affinity & 1 != 0
-                }))
-        {
-            return Some(0);
-        }
-        Some((candidates & !1).trailing_zeros() as usize)
-    }
-
     fn collect(&mut self, cpu: usize) -> Option<(usize, Slice)> {
         let (i, context, slice) = self.memory.collect(cpu)?;
         let t = &mut self.tasks[i];
@@ -218,7 +183,9 @@ impl Kernel<'_> {
                 }
             }
             let free = self.available();
-            let Some(i) = self.select(&mut cursor, &blocked, free) else {
+            let (next, selected) = selection::select(&self.tasks, &blocked, cursor, free);
+            cursor = next;
+            let Some(i) = selected else {
                 self.flush_serial();
                 let start = memory::nanos();
                 if free != (1 << self.cpus) - 1 {
@@ -247,7 +214,7 @@ impl Kernel<'_> {
             }
             // Signal delivery may have interrupted a blocked operation. A
             // retry needs no CPU, but the signal handler must obey affinity.
-            let Some(cpu) = self.choose_cpu(i, free) else {
+            let Some(cpu) = selection::choose_cpu(&self.tasks, i, free) else {
                 continue;
             };
             let task = &mut self.tasks[i];

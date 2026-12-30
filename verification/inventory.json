@@ -360,6 +360,14 @@
       "depends_on": ["TOOL-VERUS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
     },
     {
+      "id": "M4-SCHEDULER-SELECTION",
+      "scope": "kernel/linux/src/selection.rs, the three scans over the observed task fields, blocked flags, cursor and free mask",
+      "status": "verified",
+      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over 16 decisions using each previous result's cursor, every continuously eligible slot wins. Placement exactly implements the local peer preference and first permitted free worker policy. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. The bound counts decisions, without any time or whole-scheduler progress claim.",
+      "check": "python3 -B verification/selection/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-EL0-RUNTIME",
       "scope": "kernel/linux, crates/arch-aarch64/src/runtime.rs, scripts/linux_build.sh and docs/linux-initramfs.md",
       "status": "specified_unverified",
@@ -375,6 +383,7 @@
         "M4-COPY-ADMISSION",
         "M4-EXECUTION-RESERVATIONS",
         "M4-MAILBOX-OWNERSHIP",
+        "M4-SCHEDULER-SELECTION",
         "PO-M4-SMP",
         "PO-M4-INGRESS",
         "PO-M4-MMU",
@@ -585,8 +594,8 @@
     {
       "id": "PO-M4-SMP",
       "state": "open",
-      "scope": "kernel/linux/src/{entry.S,workers.rs,exchange.rs,scheduler.rs,platform.rs,memory.rs} and crates/arch-aarch64",
-      "detail": "Show that the live task table and its linear contexts refine one reservation table. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Link the acquired mailbox values to exact publication, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
+      "scope": "kernel/linux/src/{entry.S,workers.rs,exchange.rs,scheduler.rs,selection.rs,platform.rs,memory.rs} and crates/arch-aarch64",
+      "detail": "Show that the live task table and its linear contexts refine one reservation table. Link the selection inputs and cursor to actual service state through signal delivery, retries and slot reuse. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Link the acquired mailbox values to exact publication, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
     },
     {
       "id": "PO-M4-CONTEXT",

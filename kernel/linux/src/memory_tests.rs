@@ -1,13 +1,9 @@
 //! Software tests of the same service used by the image. Fault injection
 //! checks what remains owned even when the backend breaks its contract.
-use super::*;
+use super::{test_bank as bank, *};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const VA: usize = 0x1800_0000;
-
-fn bank() -> Memory {
-    Memory::new(Mmu::default(), Box::leak(Box::new(Ledger::EMPTY)))
-}
 
 fn mapped(pages: usize) -> (Memory, Space) {
     let mut m = bank();

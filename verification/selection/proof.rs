@@ -1,0 +1,261 @@
+//! Abstract the payloads of Task. The scheduler observes only the state,
+//! option discriminants and affinity. It never opens a context here.
+#![no_std]
+#![allow(dead_code)]
+use vstd::prelude::*;
+
+#[macro_use]
+#[path = "../../kernel/linux/src/selection.rs"]
+mod production;
+
+macro_rules! checked_scan {
+    ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+        [$($contract:tt)*] { $($start:tt)* }
+        while [$($condition:tt)*] [$($invariants:tt)*] $body:block { $($end:tt)* }) => {
+        verus! {
+            fn $name($($args)*) -> ($result: $ret)
+                $($contract)*
+            {
+                $($start)*
+                while $($condition)* $($invariants)* $body
+                $($end)*
+            }
+        }
+    };
+}
+macro_rules! facts {
+    ($($body:tt)*) => { ::vstd::prelude::verus_exec_expr! { proof { $($body)* } } };
+}
+
+selection_source!(checked_scan, facts);
+
+verus! {
+
+const TASKS: usize = 16;
+const MAX_CPUS: usize = 4;
+
+#[derive(PartialEq, Eq)]
+enum State {
+    Free,
+    Live,
+    Stopped,
+    Zombie(u32),
+    Vfork,
+}
+struct Task {
+    state: State,
+    context: Option<()>,
+    pending: Option<()>,
+    affinity: usize,
+}
+
+spec fn at(start: int, n: int) -> int {
+    if start + n >= TASKS { start + n - TASKS } else { start + n }
+}
+
+spec fn rank(start: int, i: int) -> int {
+    if i < start { i + TASKS - start } else { i - start }
+}
+
+spec fn eligible(tasks: &[Task; TASKS], blocked: &[bool; TASKS], free: usize, i: int) -> bool {
+    let t = &tasks@[i];
+    &&& t.state == State::Live
+    &&& t.context.is_some()
+    &&& !blocked@[i]
+    &&& (t.pending.is_some() || t.affinity & free != 0)
+}
+
+spec fn skipped(tasks: &[Task; TASKS], blocked: &[bool; TASKS], free: usize, start: usize, n: int) -> bool {
+    forall |j: int| 0 <= j < TASKS && rank(start as int, j) < n ==>
+        !#[trigger] eligible(tasks, blocked, free, j)
+}
+
+spec fn first(tasks: &[Task; TASKS], blocked: &[bool; TASKS], free: usize, start: usize,
+              next: usize, task: Option<usize>) -> bool {
+    match task {
+        None => next == start && (forall |i: int| 0 <= i < TASKS ==>
+                    !#[trigger] eligible(tasks, blocked, free, i)),
+        Some(i) => {
+            &&& i < TASKS
+            &&& eligible(tasks, blocked, free, i as int)
+            &&& skipped(tasks, blocked, free, start, rank(start as int, i as int))
+            &&& next as int == at(i as int, 1)
+        },
+    }
+}
+
+// Every eligible task other than the winner moves closer to the cursor.
+// This step decreases its rank even when the other slots change between turns.
+spec fn advances(tasks: &[Task; TASKS], blocked: &[bool; TASKS], free: usize, start: usize,
+                 next: usize, task: Option<usize>) -> bool {
+    forall |j: int| 0 <= j < TASKS && task != Some(j as usize) &&
+        #[trigger] eligible(tasks, blocked, free, j) ==>
+        0 <= rank(next as int, j) < rank(start as int, j) < TASKS
+}
+
+proof fn skipped_one(tasks: &[Task; TASKS], blocked: &[bool; TASKS], free: usize,
+                     start: usize, n: usize, i: usize)
+    requires
+        start < TASKS, n < TASKS, i < TASKS,
+        i as int == at(start as int, n as int),
+        skipped(tasks, blocked, free, start, n as int),
+        !eligible(tasks, blocked, free, i as int),
+    ensures skipped(tasks, blocked, free, start, n as int + 1),
+{
+    assert forall |j: int| 0 <= j < TASKS && rank(start as int, j) < n + 1 implies
+        !#[trigger] eligible(tasks, blocked, free, j) by {
+        if rank(start as int, j) == n { assert(j == i); }
+    }
+}
+
+proof fn picked(tasks: &[Task; TASKS], blocked: &[bool; TASKS], free: usize,
+                start: usize, n: usize, i: usize, next: usize)
+    requires
+        start < TASKS, n < TASKS, i < TASKS,
+        i as int == at(start as int, n as int), next as int == at(i as int, 1),
+        skipped(tasks, blocked, free, start, n as int),
+        eligible(tasks, blocked, free, i as int),
+    ensures
+        first(tasks, blocked, free, start, next, Some(i)),
+        advances(tasks, blocked, free, start, next, Some(i)),
+{
+    assert(rank(start as int, i as int) == n);
+    assert forall |j: int| 0 <= j < TASKS && Some(i) != Some(j as usize) &&
+        #[trigger] eligible(tasks, blocked, free, j) implies
+        0 <= rank(next as int, j) < rank(start as int, j) < TASKS by {
+        assert(i != j);
+        assert(rank(start as int, j) > n);
+    }
+}
+
+spec fn contender(tasks: &[Task; TASKS], selected: usize, j: int) -> bool {
+    let t = &tasks@[j];
+    &&& selected != j
+    &&& t.state == State::Live
+    &&& t.context.is_some()
+    &&& t.pending.is_none()
+    &&& t.affinity & 1 != 0
+}
+
+spec fn peer_in(tasks: &[Task; TASKS], selected: usize, end: int) -> bool {
+    exists |j: int| 0 <= j < end && #[trigger] contender(tasks, selected, j)
+}
+
+spec fn allowed(mask: usize, free: usize, n: int) -> bool {
+    let bit = 1usize << (n as usize);
+    mask & bit != 0 && free & bit != 0
+}
+
+spec fn has_worker(mask: usize, free: usize, end: int) -> bool {
+    exists |j: int| 1 <= j < end && #[trigger] allowed(mask, free, j)
+}
+
+spec fn placement(tasks: &[Task; TASKS], selected: usize, free: usize, cpu: Option<usize>) -> bool {
+    let mask = tasks@[selected as int].affinity;
+    let peer = peer_in(tasks, selected, TASKS as int);
+    let local = allowed(mask, free, 0);
+    let worker = has_worker(mask, free, MAX_CPUS as int);
+    match cpu {
+        None => !local && !worker,
+        Some(n) => {
+            &&& n < MAX_CPUS
+            &&& allowed(mask, free, n as int)
+            &&& if n == 0 {
+                !peer || !worker
+            } else {
+                (!local || peer) && !has_worker(mask, free, n as int)
+            }
+        },
+    }
+}
+
+proof fn only_local(mask: usize, free: usize)
+    requires mask & free == 1,
+    ensures !has_worker(mask, free, MAX_CPUS as int),
+{
+    assert forall |j: int| 1 <= j < MAX_CPUS implies !#[trigger] allowed(mask, free, j) by {
+        let n = j as usize;
+        assert(mask & (1usize << n) == 0 || free & (1usize << n) == 0) by (bit_vector)
+            requires mask & free == 1, 1usize <= n, n < 4usize;
+    }
+}
+
+// A fresh user turn (no pending service) has an actual placement when
+// the free mask represents the supported CPUs and the view stays fixed.
+proof fn placeable(tasks: &[Task; TASKS], blocked: &[bool; TASKS], free: usize,
+                   start: usize, next: usize, i: usize, cpu: Option<usize>)
+    requires
+        free < 16,
+        first(tasks, blocked, free, start, next, Some(i)),
+        tasks@[i as int].pending.is_none(),
+        placement(tasks, i, free, cpu),
+    ensures cpu.is_some(),
+{
+    let mask = tasks@[i as int].affinity;
+    assert(allowed(mask, free, 0) || allowed(mask, free, 1)
+        || allowed(mask, free, 2) || allowed(mask, free, 3)) by {
+        assert(
+            (mask & 1usize != 0 && free & 1usize != 0) ||
+            (mask & 2usize != 0 && free & 2usize != 0) ||
+            (mask & 4usize != 0 && free & 4usize != 0) ||
+            (mask & 8usize != 0 && free & 8usize != 0)
+        ) by (bit_vector) requires free < 16usize, mask & free != 0;
+        assert(1usize << 0usize == 1usize && 1usize << 1usize == 2usize &&
+            1usize << 2usize == 4usize && 1usize << 3usize == 8usize) by (bit_vector);
+    }
+    if !allowed(mask, free, 0) {
+        assert(has_worker(mask, free, MAX_CPUS as int));
+    }
+}
+
+// Different snapshots may have completely different tasks, masks,
+// blocked sets and pending calls. Only the cursor connects decisions.
+struct Decision {
+    tasks: [Task; TASKS],
+    blocked: [bool; TASKS],
+    free: usize,
+    start: usize,
+    next: usize,
+    winner: Option<usize>,
+}
+
+spec fn continuous(d: &Decision, target: usize) -> bool {
+    &&& d.start < TASKS
+    &&& d.next < TASKS
+    &&& eligible(&d.tasks, &d.blocked, d.free, target as int)
+    &&& advances(&d.tasks, &d.blocked, d.free, d.start, d.next, d.winner)
+}
+
+proof fn within_round(rounds: Seq<Decision>, target: usize, k: int)
+    requires
+        target < TASKS, rounds.len() == TASKS,
+        forall |i: int| 0 <= i < TASKS ==> #[trigger] continuous(&rounds[i], target),
+        forall |i: int| 0 <= i < TASKS - 1 ==> #[trigger] rounds[i].next == rounds[i+1].start,
+        0 <= k < TASKS,
+        k + rank(rounds[k].start as int, target as int) < TASKS,
+    ensures
+        exists |i: int| k <= i < TASKS && #[trigger] rounds[i].winner == Some(target),
+    decreases TASKS - k,
+{
+    let d = &rounds[k];
+    assert(continuous(d, target));
+    if d.winner != Some(target) {
+        assert(0 <= rank(d.next as int, target as int) < rank(d.start as int, target as int));
+        assert(k + 1 < TASKS);
+        within_round(rounds, target, k + 1);
+    }
+}
+
+proof fn bounded_selection(rounds: Seq<Decision>, target: usize)
+    requires
+        target < TASKS, rounds.len() == TASKS,
+        forall |i: int| 0 <= i < TASKS ==> #[trigger] continuous(&rounds[i], target),
+        forall |i: int| 0 <= i < TASKS - 1 ==> #[trigger] rounds[i].next == rounds[i+1].start,
+    ensures
+        exists |i: int| 0 <= i < TASKS && #[trigger] rounds[i].winner == Some(target),
+{
+    assert(continuous(&rounds[0], target));
+    within_round(rounds, target, 0);
+}
+
+}

@@ -236,7 +236,9 @@ timeout or mask state. The next attempt resolves the descriptors and
 checks its user buffers again. After a full pass with all live calls
 blocked, the scheduler waits for a short timer tick, polling serial and
 optional devices again about 2 ms later. The services are serialized.
-The scheduler makes no multicore fairness guarantee.
+The [selection rule](../verification/selection/README.md) gives a continuously
+eligible slot a turn within 16 decisions with connected cursors. No time
+bound is promised for an actual process.
 
 The raw AArch64 affinity calls use a one-word mask. Fork inherits it and
 exec preserves it. Changing a peer's mask waits for an excluded processor

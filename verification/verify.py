@@ -51,7 +51,7 @@ def main():
             if status:
                 return status
         for suite in ("frame-window", "retirement", "frame-ids", "space", "geometry",
-                      "range", "virtqueue", "handoff", "exchange"):
+                      "range", "virtqueue", "handoff", "exchange", "selection"):
             status = subprocess.run(
                 [sys.executable, "-B", f"verification/{suite}/verify.py"],
                 cwd=ROOT, env=env, check=False,
