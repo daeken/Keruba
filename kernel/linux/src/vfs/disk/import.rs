@@ -245,13 +245,13 @@ impl Vfs<'_> {
             metadata,
             refs: 0,
             data,
-            backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY)),
+            backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
         };
         if kind == S_IFREG {
             self.pages.resize(i, data.len);
         }
         let mut layout = capacity::Layout::EMPTY;
-        placements.observe(vol, dev, ino, |first, n| {
+        let unwritten = placements.observe(vol, dev, ino, |first, n| {
             layout.add_extent(n);
             if kind == S_IFREG {
                 let start = first as usize * BLOCK_SIZE;
@@ -262,7 +262,7 @@ impl Vfs<'_> {
             }
             Ok(())
         })?;
-        self.inodes[i].backing = Some(Backing::persisted(sectors, layout));
+        self.inodes[i].backing = Some(Backing::persisted(sectors, layout, unwritten));
         Ok(())
     }
 }

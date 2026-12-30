@@ -31,10 +31,36 @@ impl Volume {
         materialize: impl Fn(u32, bool) -> bool,
         map: &mut Map,
     ) -> Result<(), i32> {
+        self.assign_pages(
+            bitmap,
+            ino,
+            old,
+            blocks,
+            |logical, prior| materialize(logical, prior == Some(false)).then_some(false),
+            map,
+        )
+    }
+
+    /// Determine which mappings survive before reusing any freed page.
+    /// None is a hole, Some(true) is an unwritten reservation and
+    /// Some(false) is initialized data. Decisions depend on the old map.
+    pub(super) fn assign_pages(
+        &self,
+        bitmap: &mut AllocationMap,
+        ino: u32,
+        old: &impl Prior,
+        blocks: u64,
+        desired: impl Fn(u32, Option<bool>) -> Option<bool>,
+        map: &mut Map,
+    ) -> Result<(), i32> {
+        if blocks > u64::from(MAX_BLOCKS) {
+            return Err(EFBIG);
+        }
         // Start in the inode's group. The allocator wraps to earlier groups.
         let mut next_free = self.groups.data_hint(ino)?;
         old.for_each(|logical, physical| {
-            if !materialize(logical, matches!(old.data_at(logical), Some((_, false)))) {
+            let was = old.data_at(logical).map(|(_, unwritten)| unwritten);
+            if u64::from(logical) >= blocks || desired(logical, was).is_none() {
                 set_bit(bitmap, physical, false);
             }
             Ok(())
@@ -42,19 +68,16 @@ impl Volume {
         for &physical in old.nodes() {
             set_bit(bitmap, physical, false);
         }
-        // A released page can be reused at a lower logical offset. Consult
-        // the original retention decision even after allocating other pages.
-        let retained = *bitmap;
-        for logical in 0..blocks {
-            let logical = logical as u32;
-            let physical = match old.data_at(logical) {
-                Some((physical, _)) if bit_set(&retained, physical) => physical,
-                None if materialize(logical, false) => {
-                    allocate(bitmap, self.blocks, &mut next_free)?
-                }
-                _ => continue,
+        for logical in 0..blocks as u32 {
+            let prior = old.data_at(logical);
+            let Some(unwritten) = desired(logical, prior.map(|(_, unwritten)| unwritten)) else {
+                continue;
             };
-            map.add_block(logical, physical)?;
+            let physical = match prior {
+                Some((block, _)) => block,
+                None => allocate(bitmap, self.blocks, &mut next_free)?,
+            };
+            map.add_mapping(logical, physical, unwritten)?;
         }
         for index in 0..map.node_count() {
             let prior = old.nodes().get(index).copied();
@@ -177,22 +200,18 @@ impl<const N: usize, const P: usize> Placements<N, P> {
         dev: &mut dyn Device,
         ino: u32,
         visit: impl FnMut(u32, u32) -> Result<(), i32>,
-    ) -> Result<(), i32> {
+    ) -> Result<bool, i32> {
         let inode = volume.inode(dev, ino)?;
         let map = volume.map(dev, ino, &inode, inode.metadata()?)?;
         map.initialized_blocks(visit)?;
-        let mut pages = 0;
-        map.visit_data(|logical, _| {
-            pages = logical as usize + 1;
-            Ok(())
-        })?;
+        let pages = map.end_block() as usize;
         if let Some(data) = self.reserve(ino, pages, map.nodes()) {
             map.visit_data(|logical, physical| {
                 data[logical as usize] = physical;
                 Ok(())
             })?;
         }
-        Ok(())
+        Ok(map.has_unwritten())
     }
 
     pub(crate) fn preview<'a>(&'a self, volume: &'a Volume) -> Preview<'a, N, P> {

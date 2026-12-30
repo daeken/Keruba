@@ -5,8 +5,8 @@ it cannot fit in the [cache](CACHE.md). It handles positioned and
 sequential I/O, append, seeks, private mappings and `sendfile`. Range
 edits can grow a file to 512 MiB. The physical disk still limits the
 number of initialized blocks. Explicit zero writes materialize blocks.
-A hole consumes no data blocks. Rebuilding an extent map can release
-untouched unwritten preallocations.
+A hole consumes no data blocks. Rebuilding the extent map preserves untouched
+[unwritten reservations](FALLOCATE.md) during ordinary writes.
 
 The kernel publishes pending namespace and cached data changes first.
 Each range edit then stages its changed blocks, new extent map and inode

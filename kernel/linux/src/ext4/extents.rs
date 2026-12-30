@@ -38,7 +38,8 @@ impl Extent {
 
     fn encode(self, out: &mut [u8], offset: usize) {
         put32(out, offset, self.logical);
-        put16(out, offset + 4, self.len);
+        let encoded = self.len + if self.unwritten { MAX_INITIALIZED } else { 0 };
+        put16(out, offset + 4, encoded);
         put32(out, offset + 8, self.physical);
     }
 }
@@ -169,6 +170,14 @@ impl Map {
         &self.spans[..self.count]
     }
 
+    pub(super) fn end_block(&self) -> u64 {
+        self.spans().last().map_or(0, |span| span.end())
+    }
+
+    pub(super) fn has_unwritten(&self) -> bool {
+        self.spans().iter().any(|span| span.unwritten)
+    }
+
     pub(super) fn physical(&self, logical: u32) -> Option<(u32, bool)> {
         let spans = self.spans();
         let index = spans.partition_point(|span| span.logical <= logical);
@@ -239,11 +248,25 @@ impl Map {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn add_block(&mut self, logical: u32, physical: u32) -> Result<(), i32> {
+        self.add_mapping(logical, physical, false)
+    }
+
+    pub(super) fn add_mapping(
+        &mut self,
+        logical: u32,
+        physical: u32,
+        unwritten: bool,
+    ) -> Result<(), i32> {
+        // An ee_len of exactly 32768 encodes a *written* 32768-block run.
+        // Unwritten extents therefore split one block earlier.
+        let max = MAX_INITIALIZED - u16::from(unwritten);
         if let Some(last) = self.spans[..self.count].last_mut()
+            && last.unwritten == unwritten
             && last.end() == u64::from(logical)
             && last.physical + u32::from(last.len) == physical
-            && last.len < MAX_INITIALIZED
+            && last.len < max
         {
             last.len += 1;
             return Ok(());
@@ -252,7 +275,7 @@ impl Map {
             logical,
             physical,
             len: 1,
-            unwritten: false,
+            unwritten,
         })
     }
 
@@ -297,5 +320,34 @@ fn write_leaf(bytes: &mut [u8], spans: &[Extent], max: usize) {
     write_header(bytes, 0, spans.len(), max);
     for (index, &span) in spans.iter().enumerate() {
         span.encode(bytes, HEADER + index * ENTRY);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ext4::tests::Disk;
+    use std::vec;
+
+    #[test]
+    fn initialized_and_unwritten_runs_round_trip_at_the_encoding_boundary() {
+        let mut map = Map::new();
+        for page in 0..65536 {
+            map.add_mapping(page, 2 + page, page >= 32768).unwrap();
+        }
+        let mut root = [0; HEADER + ROOT_SLOTS * ENTRY];
+        map.encode_root(&mut root);
+        assert_eq!(get16(&root, 2), 3);
+        assert_eq!(get16(&root, HEADER + 4), 32768);
+        assert_eq!(get16(&root, HEADER + ENTRY + 4), u16::MAX);
+        assert_eq!(get16(&root, HEADER + 2 * ENTRY + 4), 32769);
+        let mut dev = Disk::new(vec![]);
+        let imported = Map::load(&mut dev, &root, None, |n| (2..65538).contains(&n)).unwrap();
+        assert_eq!(imported.end_block(), 65536);
+        assert!(imported.has_unwritten());
+        for page in [0, 32767, 32768, 65534, 65535] {
+            assert_eq!(imported.physical(page), Some((2 + page, page >= 32768)));
+        }
+        assert_eq!(imported.physical(65536), None);
     }
 }

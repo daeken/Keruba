@@ -134,6 +134,13 @@ and [open work](#boundaries-and-next-work).
   The host suite passed 227 ordinary tests including the 32-entry limit
   and reuse of a slot after close.
 
+- [Space reservation and hole punching](../compat/ext4/FALLOCATE.md)
+  passed on all three formats. The four-CPU runs used 12 boots, each
+  followed by a clean offline check. Linux and Keruba checked shared
+  file contents and allocation counts across reboot. The host suite
+  passed 235 ordinary tests, including a write to a preallocated block
+  on a full disk and the 32,767-block unwritten extent limit.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **19 verified claims,

@@ -152,14 +152,15 @@ impl Vfs<'_> {
                 }
                 let sectors = volume.allocated_sectors(&mut batch, ino)?;
                 let mut layout = b.layout;
+                let mut unwritten = b.unwritten;
                 if b.contents {
                     layout = capacity::Layout::EMPTY;
-                    placements.observe(&volume, &mut batch, ino, |_, count| {
+                    unwritten = placements.observe(&volume, &mut batch, ino, |_, count| {
                         layout.add_extent(count);
                         Ok(())
                     })?;
                 }
-                saved[i] = Some((size, Backing::persisted(sectors, layout)));
+                saved[i] = Some((size, Backing::persisted(sectors, layout, unwritten)));
             }
         }
         self.stage_held(&mut volume, &mut batch)?;

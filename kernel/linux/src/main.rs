@@ -391,6 +391,8 @@ impl Kernel<'_> {
             40 => self.mount(a),
             #[cfg(feature = "disk")]
             43 | 44 => self.fs_statfs(num, a),
+            #[cfg(feature = "disk")]
+            47 => self.fs_call(num, a),
             17
             | 34..=38
             | 45

@@ -31,6 +31,7 @@ pub(super) struct Backing {
     pub(super) dirty: bool,
     pub(super) contents: bool,
     attrs_changed: bool,
+    unwritten: bool,
     pub(super) sectors: u32,
     layout: capacity::Layout,
 }
@@ -41,16 +42,18 @@ impl Backing {
         dirty: true,
         contents: true,
         attrs_changed: false,
+        unwritten: false,
         sectors: 0,
         layout: capacity::Layout::EMPTY,
     };
 
-    fn persisted(sectors: u32, layout: capacity::Layout) -> Self {
+    fn persisted(sectors: u32, layout: capacity::Layout, unwritten: bool) -> Self {
         Self {
             on_disk: true,
             dirty: false,
             contents: false,
             attrs_changed: false,
+            unwritten,
             sectors,
             layout,
         }
@@ -85,6 +88,10 @@ pub struct Space {
 }
 
 impl Inode {
+    fn needs_mapping(&self) -> bool {
+        self.unloaded() || self.backing.is_some_and(|b| b.unwritten && !b.contents)
+    }
+
     fn held_on_disk(&self) -> bool {
         self.metadata.nlink == 0 && self.backing.is_some_and(|b| b.on_disk)
     }
@@ -188,7 +195,7 @@ impl Vfs<'_> {
 
     pub(super) fn removed_link(&mut self, i: usize) {
         let inode = &mut self.inodes[i];
-        if inode.refs != 0 && inode.metadata.nlink == 0 && inode.unloaded() {
+        if inode.refs != 0 && inode.metadata.nlink == 0 && inode.needs_mapping() {
             // Keep the disk allocation and add a legacy orphan record on
             // sync. The descriptor remains readable past namespace removal.
             inode.changed(false);

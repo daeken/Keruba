@@ -6,8 +6,14 @@ use batch::Batch;
 #[cfg(test)]
 mod tests;
 
-use ext4::MAX_FILE_BYTES as MAX_SIZE;
+use ext4::{MAX_FILE_BYTES as MAX_SIZE, Reserve};
 const EFBIG: i32 = 27;
+
+enum Change<'a> {
+    Write { offset: u64, data: &'a [u8] },
+    Truncate(u64),
+    Reserve(Reserve),
+}
 
 impl Vfs<'_> {
     pub fn ext4_unloaded(&self, node: Node) -> bool {
@@ -20,7 +26,7 @@ impl Vfs<'_> {
         let inode = self.inode(node)?;
         if inode.refs != 0
             && inode.metadata.nlink == 1
-            && inode.unloaded()
+            && inode.needs_mapping()
             && self.inodes.iter().filter(|i| i.held_on_disk()).count() >= ext4::MAX_ORPHANS
         {
             return Err(ENOSPC);
@@ -128,7 +134,7 @@ impl Vfs<'_> {
             return Err(EFBIG);
         }
         let index = self.prepare_range(node, dev, staging)?;
-        self.publish_range(index, len, &[], dev, staging)
+        self.publish_range(index, Change::Truncate(len), dev, staging)
     }
 
     pub fn write_ext4_range(
@@ -149,7 +155,11 @@ impl Vfs<'_> {
         let mut count = data.len().min((MAX_SIZE - offset) as usize);
         loop {
             let end = offset + count as u64;
-            match self.publish_range(index, offset, &data[..count], dev, staging) {
+            let edit = Change::Write {
+                offset,
+                data: &data[..count],
+            };
+            match self.publish_range(index, edit, dev, staging) {
                 Ok(()) => return Ok((count, end)),
                 Err(ENOSPC) => {
                     // Each attempt is staged. Retry a shorter prefix only
@@ -165,13 +175,30 @@ impl Vfs<'_> {
         }
     }
 
-    // An empty slice denotes truncate to 'offset'. Other requests replace
-    // exactly the supplied range, leaving the rest of the file unchanged.
+    /// A reservation must be durable before reporting success. Otherwise a
+    /// competing writer could claim the caller's promised physical blocks.
+    pub fn fallocate_ext4(
+        &mut self,
+        node: Node,
+        mode: u32,
+        offset: i64,
+        len: i64,
+        dev: &mut dyn Device,
+        staging: &mut [Block],
+    ) -> Result<()> {
+        let request = Reserve::new(mode, offset, len)?;
+        let inode = self.inode(node)?;
+        if inode.backing.is_none() || !inode.needs_disk_entry() {
+            return Err(95);
+        }
+        let index = self.prepare_range(node, dev, staging)?;
+        self.publish_range(index, Change::Reserve(request), dev, staging)
+    }
+
     fn publish_range(
         &mut self,
         index: usize,
-        offset: u64,
-        data: &[u8],
+        change: Change<'_>,
         dev: &mut dyn Device,
         staging: &mut [Block],
     ) -> Result<()> {
@@ -185,15 +212,23 @@ impl Vfs<'_> {
         let ino = stat.ino as u32;
         stat.mtime = self.now;
         stat.ctime = self.now;
-        stat.size = if data.is_empty() {
-            offset
-        } else {
-            stat.size.max(offset + data.len() as u64)
-        };
         let (mut volume, ordered) = mount.volume.stage();
         let mut batch = Batch::new(dev, staging, ordered);
         volume.unpack_held(&mut batch)?;
-        volume.edit_range(&mut batch, ino, stat.ext4_metadata()?, offset, data)?;
+        match change {
+            Change::Write { offset, data } => {
+                stat.size = stat.size.max(offset + data.len() as u64);
+                volume.edit_range(&mut batch, ino, stat.ext4_metadata()?, offset, data)?;
+            }
+            Change::Truncate(len) => {
+                stat.size = len;
+                volume.edit_range(&mut batch, ino, stat.ext4_metadata()?, len, &[])?;
+            }
+            Change::Reserve(request) => {
+                stat.size = request.size(stat.size);
+                volume.reserve_range(&mut batch, ino, stat.ext4_metadata()?, request)?;
+            }
+        }
         if volume.free_blocks() < self.unlinked_blocks(None, None) {
             return Err(ENOSPC);
         }
@@ -205,7 +240,7 @@ impl Vfs<'_> {
                 placements.retain(&mount.placements, other.metadata.ino as u32);
             }
         }
-        placements.observe(&volume, &mut batch, ino, |_, count| {
+        let unwritten = placements.observe(&volume, &mut batch, ino, |_, count| {
             layout.add_extent(count);
             Ok(())
         })?;
@@ -219,7 +254,7 @@ impl Vfs<'_> {
         let inode = &mut self.inodes[index];
         inode.metadata = stat;
         inode.data = Extent::EMPTY;
-        inode.backing = Some(Backing::persisted(sectors, layout));
+        inode.backing = Some(Backing::persisted(sectors, layout, unwritten));
         Ok(())
     }
 }

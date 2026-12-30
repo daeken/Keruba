@@ -201,3 +201,72 @@ fn held_chain_limit_is_checked_before_unlink_and_closing_reuses_a_slot() {
     assert_eq!(fs.statfs(root).unwrap(), free);
     fs.umount_ext4(root, &mut dev, &mut staging).unwrap();
 }
+
+#[test]
+fn empty_file_retains_reserved_blocks_through_growth_last_link_and_sync() {
+    let mut dev = image(256);
+    let mut ram = vec![0; 4 * BLOCK_SIZE];
+    let mut fs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    let root = fs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
+    fs.mount_ext4_cached(root, &mut dev, false).unwrap();
+    let free = fs.statfs(root).unwrap();
+    let n = fs.open(root, b"allocated", CREATE).unwrap();
+    fs.fallocate_ext4(n, 1, 0, 4 * PAGE as i64, &mut dev, &mut staging)
+        .unwrap();
+    assert!(!fs.ext4_fits(n, None));
+    assert_eq!(fs.stat(n).unwrap().size, 0);
+    assert_eq!(fs.blocks(n), Ok(32));
+    fs.unlink(root, b"allocated", false).unwrap();
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    assert_eq!(fs.statfs(root).unwrap().free, free.free - 4);
+    fs.write_ext4_range(n, 4, b"x", &mut dev, &mut staging)
+        .unwrap();
+    assert_eq!(fs.stat(n).unwrap().nlink, 0);
+    assert_eq!(fs.stat(n).unwrap().size, 5);
+    assert_eq!(fs.blocks(n), Ok(32));
+    let mut out = [1; 6];
+    assert_eq!(fs.read_ext4_range(n, &mut dev, 0, &mut out), Ok(5));
+    assert_eq!(out, [0, 0, 0, 0, b'x', 1]);
+    fs.release(n).unwrap();
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    assert_eq!(fs.statfs(root).unwrap(), free);
+    fs.umount_ext4(root, &mut dev, &mut staging).unwrap();
+}
+
+#[test]
+fn exhausted_disk_converts_a_reservation_but_rejects_extra_pages() {
+    let mut dev = image(256);
+    let mut ram = vec![0; BLOCK_SIZE];
+    let mut fs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    let root = fs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
+    fs.mount_ext4_cached(root, &mut dev, false).unwrap();
+    let n = fs.open(root, b"all", CREATE).unwrap();
+    let pages = fs.statfs(n).unwrap().free;
+    let end = u64::from(pages) * PAGE;
+    fs.fallocate_ext4(n, 0, 0, end as i64, &mut dev, &mut staging)
+        .unwrap();
+    assert_eq!(fs.statfs(n).unwrap().free, 0);
+    assert_eq!(fs.seek_ext4_range(n, &mut dev, 0, true), Err(ENXIO));
+    let before = dev.bytes.clone();
+    assert_eq!(
+        fs.fallocate_ext4(n, 0, end as i64, 1, &mut dev, &mut staging),
+        Err(ENOSPC)
+    );
+    assert!(dev.bytes == before);
+    assert_eq!(
+        fs.write_ext4_range(n, end - 2, b"full", &mut dev, &mut staging),
+        Ok((2, end))
+    );
+    assert_eq!(fs.seek_ext4_range(n, &mut dev, 0, true), Ok(end - PAGE));
+    fs.fallocate_ext4(n, 3, 0, PAGE as i64, &mut dev, &mut staging)
+        .unwrap();
+    assert_eq!(fs.statfs(n).unwrap().free, 1);
+    fs.fallocate_ext4(n, 1, end as i64, 1, &mut dev, &mut staging)
+        .unwrap();
+    assert_eq!(fs.statfs(n).unwrap().free, 0);
+    assert_eq!(fs.stat(n).unwrap().size, end);
+    fs.release(n).unwrap();
+    fs.umount_ext4(root, &mut dev, &mut staging).unwrap();
+}

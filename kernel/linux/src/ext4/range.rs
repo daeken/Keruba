@@ -42,26 +42,32 @@ impl Volume {
         inode.set_metadata(meta)?;
 
         let touched = (bytes.start / BLOCK_BYTES) as u32..block_count(bytes.end) as u32;
-        let keep = block_count(meta.size);
-        let mut remap = touched
-            .clone()
-            .any(|logical| !matches!(old_map.physical(logical), Some((_, false))));
-        if meta.size < old.size && !remap {
-            old_map.visit_data(|logical, _| {
-                remap |= u64::from(logical) >= keep;
-                Ok(())
-            })?;
-        }
+        // Preallocation past EOF survives ordinary writes and growth.
+        // Explicit shrinking truncation drops the mappings past the new end.
+        let shrink = data.is_empty() && meta.size <= old.size;
+        let keep = if shrink {
+            block_count(meta.size)
+        } else {
+            block_count(meta.size).max(old_map.end_block())
+        };
+        let remap = old_map.end_block() > keep
+            || touched
+                .clone()
+                .any(|logical| !matches!(old_map.physical(logical), Some((_, false))));
         let mut bitmap = self.block_bitmap;
         let mut new_map = Map::new();
         let map = if remap {
-            self.assign(
+            self.assign_pages(
                 &mut bitmap,
                 ino,
                 &old_map,
                 keep,
-                |logical, initialized| {
-                    u64::from(logical) < keep && (initialized || touched.contains(&logical))
+                |logical, prior| {
+                    if touched.contains(&logical) {
+                        Some(false)
+                    } else {
+                        prior
+                    }
                 },
                 &mut new_map,
             )?;

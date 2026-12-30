@@ -90,6 +90,11 @@ impl Vfs<'_> {
         if inode.backing.is_none() || inode.kind() != S_IFREG || !inode.needs_disk_entry() {
             return true;
         }
+        // Unwritten extents can be allocated past EOF. Their reservation
+        // belongs to the extent map and cannot be represented by RAM bytes.
+        if inode.backing.is_some_and(|b| b.unwritten && !b.contents) {
+            return false;
+        }
         let desired = end.unwrap_or(inode.metadata.size);
         if desired <= inode.data.capacity as u64 {
             return true;

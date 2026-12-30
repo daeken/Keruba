@@ -67,6 +67,25 @@ impl Kernel<'_> {
             38 => self.fs_renameat(a[0] as i32, a[1], a[2] as i32, a[3], 0),
             45 => self.fs_truncate(a[0], a[1] as i64),
             46 => self.fs_ftruncate(a[0] as i32, a[1] as i64),
+            #[cfg(feature = "disk")]
+            47 => {
+                let fd = a[0] as i32;
+                let flags = self.fs_data_fd(fd)?;
+                if !matches!(flags & fd::O_ACCMODE, 1 | 2) {
+                    return Err(EBADF);
+                }
+                let node = self.fs_fd_node(fd, ESPIPE)?;
+                self.fs.set_now(self.now());
+                self.fs.fallocate_ext4(
+                    node,
+                    a[1] as u32,
+                    a[2] as i64,
+                    a[3] as i64,
+                    self.disk.media,
+                    self.disk.staging,
+                )?;
+                Ok(0)
+            }
             48 => self.fs_accessat(a[0] as i32, a[1], a[2] as u32, 0),
             49 => {
                 let mut path = [0; PATH_MAX];

@@ -16,6 +16,7 @@ mod index;
 mod inode;
 mod journal;
 mod range;
+mod reserve;
 mod resize;
 mod xattr;
 
@@ -30,6 +31,7 @@ use format::Format;
 use groups::Groups;
 use inode::Inode;
 use journal::Journal;
+pub(crate) use reserve::Reserve;
 
 pub const BLOCK_SIZE: usize = 4096;
 pub const ROOT_INO: u32 = 2;
