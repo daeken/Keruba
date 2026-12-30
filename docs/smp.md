@@ -17,7 +17,9 @@ Each launcher defaults to the original one-CPU command. For two to four
 CPUs the launcher selects [multithreaded TCG](https://www.qemu.org/docs/master/devel/multi-thread-tcg.html).
 
 For the full integration check, use `python3 -B scripts/linux_check.py --network --smp`.
-It includes the original one-CPU comparisons, interactive four-CPU
+It replays the [frozen BusyBox corpus](../compat/m4/README.md) twice on
+each kernel at one, two, three and four CPUs with one unchanged archive.
+It also runs interactive four-CPU
 serial sessions on both kernels, the four-CPU Dropbear console on Keruba,
 two simultaneous SSH sessions on each kernel at one and four CPUs and
 the paired workloads below. Omit `--network` to skip VirtIO and SSH.

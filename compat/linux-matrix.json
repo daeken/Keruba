@@ -75,6 +75,6 @@
     {"id": "ipc-net", "surface": "IPC and networking", "behavior": "IPC and socket families, loopback, network devices and network configuration; no network devices in the initial oracle profile.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
     {"id": "system-interfaces", "surface": "Linux system interfaces", "behavior": "procfs/sysfs/devfs user ABI, capabilities, namespaces, cgroups, seccomp and other config- or privilege-dependent interfaces.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
     {"id": "compat32", "surface": "Alternate ABI modes", "behavior": "AArch32, i386 and x32 are not reference ABIs.", "status": {"aarch64-lp64": "out_of_scope", "x86_64-lp64": "out_of_scope"}, "evidence": {}},
-    {"id": "hardware", "surface": "Hardware portfolio", "behavior": "Physical boards, SMP, arbitrary firmware and production device driver compatibility.", "status": {"aarch64-lp64": "out_of_scope", "x86_64-lp64": "out_of_scope"}, "evidence": {}}
+    {"id": "hardware", "surface": "Hardware portfolio", "behavior": "Physical boards, SMP beyond the fixed QEMU profile, arbitrary firmware and production device driver compatibility.", "status": {"aarch64-lp64": "out_of_scope", "x86_64-lp64": "out_of_scope"}, "evidence": {}}
   ]
 }

@@ -13,13 +13,21 @@ Linux-only collector remains independently runnable.
 | Linux | v6.12.121, commit `9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4` |
 | Linux Image | `3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096` |
 | Linux config | `5829d0ac95989bfdd7850b9d77cabc2f80e23b0ec710bc8f19a7c6f910c32c85` |
-| QEMU | v11.1.4, `virt-10.0`, GICv3, Cortex-A72, single TCG thread and vCPU, 512 MiB |
+| QEMU | v11.1.4, `virt-10.0`, GICv3, Cortex-A72, 512 MiB, one vCPU with single-threaded TCG by default |
 | BusyBox | Upstream 1.37.0, unmodified source, native AArch64 GCC 14.2.0-r6 and musl 1.2.5-r14 |
 | BusyBox source SHA-256 | `3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4` |
 | BusyBox executable SHA-256 | `825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5` |
 | BusyBox config SHA-256 | `010fd8684baa74f5d917ab21070208c956346f12c6210c26996a3027236f9ea3` |
 | Freestanding executables | Homebrew LLVM Clang 21.1.6 and Rust 1.100.1 LLD 23.1.5 on the original host |
 | Verified archive SHA-256 | `bf9c49191d2fae520b67e4e9f864bd0a1bdef017310de274362f4c66e2bc506c` |
+
+For [SMP](../../docs/smp.md), pass the same `--cpus 2`, `--cpus 3` or
+`--cpus 4` option to the `linux` and `paired` subcommands. Each switches
+to multithreaded TCG. The integrated `scripts/linux_check.py --smp`
+builds the CPIO once and boots it twice per kernel at all four counts.
+The runner checks processor counts in the boot output and worker
+shutdown after collection. The 21 batch cases, interactive input,
+pause before Ctrl-C and byte comparisons stay the same across counts.
 
 BusyBox uses `make defconfig` with static linking, the x86-only SHA-1
 acceleration code disabled for this AArch64 build, and the traffic control

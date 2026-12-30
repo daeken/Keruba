@@ -104,8 +104,11 @@ shared archive twice per kernel. It checks the [collector](compat/m4/README.md)
 (LLVM 21.1.6 on this Mac), the direct BusyBox login, a shell-script initrd
 packed by system `cpio` and process names across fork and descriptor-based
 exec. The third includes both sets and a four-boot SSH comparison.
-The fourth adds twelve SMP boots with one archive, interactive affinity
-tests, per-CPU accounting and shutdown while children are still running.
+The fourth replays the same BusyBox corpus twice on each kernel at every
+supported CPU count. Twelve more boots use a dedicated SMP archive to
+test process migration, register preservation, per-CPU accounting and
+shutdown with children still running. Two overlapping Dropbear sessions
+also run on each kernel at one and four CPUs.
 
 Four more boots run the [filesystem checks](compat/shell/README.md) in a BusyBox
 shell that opens a hard link, moves it between directories and deletes
