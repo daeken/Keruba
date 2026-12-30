@@ -45,7 +45,7 @@ def expected_boots(suite, cpus):
     elif suite == 'capacity':
         yield Boot('phase-0', KERUBA, 'capacity.img', root=False)
         yield Boot('phase-1', LINUX, 'capacity.img', root=False, readonly=True)
-    elif suite in ('interop', 'xattr', 'fileio'):
+    elif suite in ('interop', 'xattr', 'fileio', 'range'):
         for phase, guest in enumerate((LINUX, KERUBA, LINUX, KERUBA)):
             yield Boot(f'phase-{phase}', guest, 'disk.img' if suite == 'interop' else suite + '.img',
                        root=False, readonly=phase == 3 and suite != 'interop')
@@ -88,7 +88,7 @@ def expected_boots(suite, cpus):
 def check_serial(data, boot, suite):
     lines = data.replace(b'\r', b'').splitlines()
     markers = [b'INTEROP-PASS'] if suite == 'interop' else [b'ROOT-TEST-PASS', b'ROOT-STATUS:0']
-    if suite in ('xattr', 'capacity', 'fileio'):
+    if suite in ('xattr', 'capacity', 'fileio', 'range'):
         markers.append(suite.encode() + b'-ok')
     if suite == 'cache' and boot.label == 'boot-1':
         expected = (b'read-a read-renamed read-c read-d read-d read-c read-renamed read-a '
@@ -152,7 +152,7 @@ def load(path):
 
 
 def review_effects(directory, suite, busybox_size):
-    if suite in ('root', 'groups', 'cache', 'xattr', 'fileio', 'capacity'):
+    if suite in ('root', 'groups', 'cache', 'xattr', 'fileio', 'range', 'capacity'):
         label, disk = ('boot', 'root.img') if suite in ('root', 'groups', 'cache') else ('phase', suite + '.img')
         phases = (0, 1) if suite == 'capacity' else (2, 3)
         after = [(directory / f'{label}-{n}.sha256').read_text().strip() for n in phases]

@@ -161,10 +161,10 @@ attribute blocks remain unsupported.
 The format allows up to 32,768 on-disk inode slots per group. The RAM
 root and the mounted namespace share 256 live inode slots and 384 directory
 entries. Regular file contents [load on demand](compat/ext4/CACHE.md).
-The 16 MiB arena holds RAM files and the current working set. A disk can
-contain more data than this. Each open file still needs to fit in memory
-alongside the other pinned files. Use `sync` to flush changes and `exit`
-to power down cleanly.
+The 16 MiB arena holds RAM files and cached data. Larger regular files
+support [range reads and writes](compat/ext4/RANGE.md), including sparse
+writes up to a logical size of 512 MiB. Executables still need to fit in
+the arena. Use `sync` to flush changes and `exit` to power down cleanly.
 
 Run the [disk checks](compat/ext4/CHECK.md) with the pinned inputs
 and a new output directory.

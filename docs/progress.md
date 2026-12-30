@@ -119,6 +119,14 @@ and [open work](#boundaries-and-next-work).
   results, including all four clean offline checks and a stable final
   read-only image hash.
 
+- Large [sparse-file operations](../compat/ext4/RANGE.md) passed on
+  classic, modern and journaled profiles with four CPUs. A 16 MiB disk
+  held files of 32 MiB and 64 MiB logical size. Keruba changed bytes at
+  distant offsets, truncated and regrew a file, appended, created a link,
+  copied data through `sendfile` and checked private mapping semantics.
+  Linux verified the edits and made changes for a read-only Keruba boot.
+  All twelve offline checks passed, as did 222 ordinary host tests.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **19 verified claims,

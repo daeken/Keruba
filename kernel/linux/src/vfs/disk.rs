@@ -10,6 +10,7 @@ mod capacity;
 mod devices;
 mod dir;
 mod import;
+mod range;
 mod record;
 mod remount;
 mod space;

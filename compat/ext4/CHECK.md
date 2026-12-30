@@ -22,13 +22,14 @@ python3 -B scripts/linux_disk_check.py --all --cpus 1 --out target/integration/d
 
 The runner exercises the fixture and [host tests](HOST.md) once. For
 each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
-[mount lifecycle](MOUNT.md), [remounts](REMOUNT.md), [file I/O](FILEIO.md)
+[mount lifecycle](MOUNT.md), [remounts](REMOUNT.md), [file I/O](FILEIO.md),
+[large sparse files](RANGE.md)
 and [full-disk writes](CAPACITY.md). The modern and
 journal profiles also exercise [indexed directories](INDEXED.md),
 [inline user attributes](XATTR.md) and [multi-group allocation](GROUPS.md).
 The journal profile adds [cache pressure](CACHE.md), [orphan
 cleanup](ORPHAN.md) and [recovery](RECOVERY.md) on both one and four
-groups. A complete run uses 72 Keruba boots and 66 Linux boots. The manifest marks
+groups. A complete run uses 78 Keruba boots and 72 Linux boots. The manifest marks
 inapplicable checks as skipped. These tests need no network or login.
 
 The runner checks the pinned local Rust, QEMU, Linux Image and configuration,

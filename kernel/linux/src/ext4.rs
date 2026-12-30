@@ -14,6 +14,7 @@ mod groups;
 mod index;
 mod inode;
 mod journal;
+mod range;
 mod resize;
 mod xattr;
 
@@ -95,6 +96,7 @@ const INODE_SIZE: usize = 256;
 const INODES_PER_BLOCK: u32 = (BLOCK_SIZE / INODE_SIZE) as u32;
 const MIN_BLOCKS: u32 = 8 * 1024 * 1024 / BLOCK_SIZE as u32;
 pub(crate) const MAX_BLOCKS: u32 = BITMAP_BITS * MAX_GROUPS as u32;
+pub(crate) const MAX_FILE_BYTES: u64 = MAX_BLOCKS as u64 * BLOCK_SIZE as u64;
 const MAP_BYTES: usize = MAX_BLOCKS as usize / 8;
 pub(crate) type AllocationMap = [u8; MAP_BYTES];
 const S_IFMT: u16 = 0xf000;
@@ -862,17 +864,35 @@ impl Volume {
             }
             Ok(())
         })?;
-        for (index, physical) in map.nodes().iter().copied().enumerate() {
-            map.encode_leaf(index, &mut next_block);
-            if seed.is_some_and(|s| !s.seal_extent(&mut next_block)) {
-                return Err(EIO);
-            }
-            dev.read(physical, &mut old_block)?;
-            if old_block != next_block {
-                dev.write(physical, &next_block)?;
+        self.finish_install(dev, ino, &inode, Some(&map), bitmap)
+    }
+
+    /// Both whole-file and range edits publish the same extent checksums,
+    /// inode contents and allocation accounting after staging the data.
+    fn finish_install(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        inode: &Inode,
+        changed: Option<&Map>,
+        bitmap: AllocationMap,
+    ) -> Result<(), i32> {
+        if let Some(map) = changed {
+            let seed = self.seed(ino, inode);
+            let mut old_block = [0; BLOCK_SIZE];
+            let mut next_block = [0; BLOCK_SIZE];
+            for (index, physical) in map.nodes().iter().copied().enumerate() {
+                map.encode_leaf(index, &mut next_block);
+                if seed.is_some_and(|s| !s.seal_extent(&mut next_block)) {
+                    return Err(EIO);
+                }
+                dev.read(physical, &mut old_block)?;
+                if old_block != next_block {
+                    dev.write(physical, &next_block)?;
+                }
             }
         }
-        self.write_inode(dev, ino, &inode)?;
+        self.write_inode(dev, ino, inode)?;
         if self.block_bitmap != bitmap {
             self.free_blocks = count_free(&bitmap, self.blocks);
             self.block_bitmap = bitmap;

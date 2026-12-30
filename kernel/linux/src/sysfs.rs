@@ -233,7 +233,9 @@ impl Kernel<'_> {
         path_only: bool,
     ) -> Result<i32, i32> {
         #[cfg(feature = "disk")]
-        self.disk.cache(&mut self.fs, node)?;
+        if !path_only && self.fs.ext4_fits(node, None) {
+            self.disk.cache(&mut self.fs, node)?;
+        }
         if let Some(link) = name {
             return self.files.install_file(
                 &mut self.tasks[self.current].fds,
@@ -562,13 +564,10 @@ impl Kernel<'_> {
             vfs::S_IFDIR => return Err(EISDIR),
             _ => return Err(EINVAL),
         }
-        #[cfg(feature = "disk")]
-        if len != 0 {
-            self.disk.cache(&mut self.fs, node)?;
-            self.disk
-                .make_room(&mut self.fs, node, Some(len as u64), 0)?;
-        }
         self.fs.set_now(self.now());
+        #[cfg(feature = "disk")]
+        self.disk.truncate(&mut self.fs, node, len as u64)?;
+        #[cfg(not(feature = "disk"))]
         self.fs.truncate(node, len as u64)?;
         Ok(0)
     }
@@ -584,13 +583,10 @@ impl Kernel<'_> {
         {
             return Err(EINVAL);
         }
-        #[cfg(feature = "disk")]
-        if len != 0 {
-            self.disk.cache(&mut self.fs, node)?;
-            self.disk
-                .make_room(&mut self.fs, node, Some(len as u64), 0)?;
-        }
         self.fs.set_now(self.now());
+        #[cfg(feature = "disk")]
+        self.disk.truncate(&mut self.fs, node, len as u64)?;
+        #[cfg(not(feature = "disk"))]
         self.fs.truncate(node, len as u64)?;
         Ok(0)
     }
@@ -640,7 +636,16 @@ impl Kernel<'_> {
             0
         } else {
             let old_pos = self.files.offset(&self.task().fds, fd)?;
-            self.fs.seek(node, old_pos, offset, whence)?
+            #[cfg(feature = "disk")]
+            let pos = if whence >= 3 && self.fs.ext4_unloaded(node) {
+                self.fs
+                    .seek_ext4_range(node, self.disk.media, offset, whence == 3)?
+            } else {
+                self.fs.seek(node, old_pos, offset, whence)?
+            };
+            #[cfg(not(feature = "disk"))]
+            let pos = self.fs.seek(node, old_pos, offset, whence)?;
+            pos
         };
         self.files
             .set_offset(&self.tasks[self.current].fds, fd, new_pos)?;

@@ -3,8 +3,9 @@
 //!
 //! Inodes, directory entries and file data have fixed capacity. A node
 //! identifies an inode incarnation. A descriptor's open-file description
-//! holds a reference independent of directory links. File contents occupy
-//! contiguous extents in the caller's RAM, including zero-filled holes.
+//! holds a reference independent of directory links. Resident file contents
+//! occupy contiguous extents in the caller's RAM, including zero-filled holes.
+//! The disk profile can also operate on ranges without a resident copy.
 
 #[cfg(feature = "disk")]
 pub mod disk;
@@ -828,6 +829,8 @@ impl<'a> Vfs<'a> {
         if dir && self.has_children(entry.node) {
             return Err(ENOTEMPTY);
         }
+        #[cfg(feature = "disk")]
+        self.check_last_link(entry.node)?;
         self.remove_entry(index, entry, dir);
         Ok(())
     }
@@ -921,6 +924,8 @@ impl<'a> Vfs<'a> {
 
         if let Some(dest) = dest {
             let replacement = self.entries[dest].ok_or(ENOENT)?;
+            #[cfg(feature = "disk")]
+            self.check_last_link(replacement.node)?;
             self.remove_entry(dest, replacement, dir);
         }
         self.entries[old_slot] = Some(DirectoryEntry {
@@ -1188,7 +1193,10 @@ impl<'a> Vfs<'a> {
     }
 
     pub fn accessed(&mut self, node: Node) -> Result<()> {
-        self.regular(node)?;
+        check_regular(self.inode(node)?)?;
+        if node.special() {
+            return Err(ENXIO);
+        }
         #[cfg(feature = "disk")]
         if self.on_ext4(node) {
             if self.readonly_ext4(node) {

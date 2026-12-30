@@ -27,7 +27,7 @@ class DiskReviewTests(unittest.TestCase):
             self.assertEqual(len(boots), len({b.label for b in boots}))
             counts.update(b.guest for b in boots)
             counts['forced'] += sum(b.label.endswith('forced') for b in boots)
-        self.assertEqual(counts, {'linux': 66, 'keruba': 72, 'forced': 3})
+        self.assertEqual(counts, {'linux': 72, 'keruba': 78, 'forced': 3})
 
     def test_serial_markers_and_shutdown(self):
         boot = BOOT('example', 'keruba', 'disk.img')

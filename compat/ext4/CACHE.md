@@ -2,8 +2,9 @@
 
 Keruba loads metadata for the whole namespace at mount time. A regular
 file's size, mode, links and extent layout are available while its data
-is absent from RAM. Opening a file for I/O, executing it or truncating it
-to a nonzero size loads its contents. Truncating to zero skips the read.
+is absent from RAM. Opening a file for I/O normally loads its contents.
+An `O_PATH` open and truncation to zero skip the read. A cold file can
+also be truncated directly on disk.
 
 The guest shares a 16 MiB arena between RAM files and resident disk files.
 Logical size includes holes. Open files stay pinned. When a request needs
@@ -11,8 +12,8 @@ space, Keruba discards clean data for closed files and compacts the
 surviving allocations. If reclaiming clean data would be insufficient,
 it first writes back pending changes to make closed dirty files eligible.
 The disk still has separate limits on free blocks, inode slots and extent
-layout. A single file or a combination of open files that exceeds the
-arena can cause `ENOSPC` even with free disk space.
+layout. Files that cannot fit beside the pinned data use [range
+I/O](RANGE.md). Executables still require a resident copy.
 
 ## Reproduce the workload
 

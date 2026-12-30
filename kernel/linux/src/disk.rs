@@ -68,6 +68,33 @@ impl Disk<'_> {
         fs.cache_ext4_file(node, self.media)
     }
 
+    pub(crate) fn truncate(&mut self, fs: &mut Vfs<'_>, node: Node, len: u64) -> Result<()> {
+        if len != 0 {
+            if fs.ext4_unloaded(node) || !fs.ext4_fits(node, Some(len)) {
+                return fs.truncate_ext4_range(node, len, self.media, self.staging);
+            }
+            self.make_room(fs, node, Some(len), 0)?;
+        }
+        fs.truncate(node, len)
+    }
+
+    pub(crate) fn write(
+        &mut self,
+        fs: &mut Vfs<'_>,
+        node: Node,
+        off: u64,
+        data: &[u8],
+        append: bool,
+    ) -> Result<(usize, u64)> {
+        let pos = if append { fs.stat(node)?.size } else { off };
+        let end = pos.saturating_add(data.len() as u64);
+        if fs.ext4_unloaded(node) || !fs.ext4_fits(node, Some(end)) {
+            return fs.write_ext4_range(node, pos, data, self.media, self.staging);
+        }
+        self.make_room(fs, node, Some(pos), data.len())?;
+        fs.write(node, pos, data, false)
+    }
+
     pub(crate) fn sync(&mut self, fs: &mut Vfs<'_>) -> Result<()> {
         fs.sync_ext4(self.media, self.staging)
     }

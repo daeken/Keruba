@@ -151,6 +151,14 @@ impl Kernel<'_> {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
                 let size = match self.fs.info(n)? {
                     Some(info) => self.read_proc(info, off, out)?,
+                    #[cfg(feature = "disk")]
+                    None if self.fs.ext4_unloaded(n) => {
+                        let size = self.fs.read_ext4_range(n, self.disk.media, off, out)?;
+                        if size != 0 {
+                            self.fs.accessed(n)?;
+                        }
+                        size
+                    }
                     None => self.fs.read(n, off, out)?,
                 };
                 if pos.is_none() {
@@ -202,8 +210,8 @@ impl Kernel<'_> {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
                 let append = flags & O_APPEND != 0;
                 #[cfg(feature = "disk")]
-                self.disk
-                    .make_room(&mut self.fs, n, (!append).then_some(off), data.len())?;
+                let (size, next) = self.disk.write(&mut self.fs, n, off, data, append)?;
+                #[cfg(not(feature = "disk"))]
                 let (size, next) = self.fs.write(n, off, data, append)?;
                 #[cfg(feature = "disk")]
                 if flags & crate::sysfs::O_DSYNC != 0 && self.fs.on_ext4(n) {
@@ -252,7 +260,7 @@ impl Kernel<'_> {
             other => other,
         }
     }
-    /// The input is a seekable RAM file. Stage a bounded prefix before
+    /// The input is a seekable regular file. Stage a bounded prefix before
     /// invoking the output backend, which can resize or move that same file.
     /// A blocked write leaves both offsets unchanged and retains no bytes.
     fn sendfile(&mut self, dst: i32, src: i32, offset: usize, count: usize) -> Result<usize> {
@@ -278,14 +286,26 @@ impl Kernel<'_> {
             return Err(EINVAL);
         }
         let output = self.fd_target(dst)?;
-        let data = self.fs.regular(file).map_err(|_| EINVAL)?;
-        let remaining = data.get(start as usize..).unwrap_or_default();
-        let size = remaining.len().min(count).min(STAGE);
+        let mut stage = [0; STAGE];
+        let size = match self.fs.regular(file) {
+            Ok(data) => {
+                let remaining = data.get(start as usize..).unwrap_or_default();
+                let size = remaining.len().min(count).min(STAGE);
+                stage[..size].copy_from_slice(&remaining[..size]);
+                size
+            }
+            #[cfg(feature = "disk")]
+            Err(_) if self.fs.ext4_unloaded(file) => self.fs.read_ext4_range(
+                file,
+                self.disk.media,
+                start,
+                &mut stage[..count.min(STAGE)],
+            )?,
+            Err(_) => return Err(EINVAL),
+        };
         if size == 0 {
             return Ok(0);
         }
-        let mut stage = [0; STAGE];
-        stage[..size].copy_from_slice(&remaining[..size]);
         let result = self.write_backend(dst, output, &stage[..size], None, flags);
         let done = self.transfer_result(result, flags)?;
         if done != 0 {

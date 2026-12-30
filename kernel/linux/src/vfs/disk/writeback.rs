@@ -8,6 +8,46 @@ const RECORD: usize = (8 + NAME_MAX).next_multiple_of(4);
 const DIR_BYTES: usize =
     ((MAX_DIRENTS + 2) * RECORD).div_ceil(BLOCK_SIZE - 12 - RECORD) * BLOCK_SIZE;
 
+impl Stat {
+    pub(super) fn ext4_metadata(self) -> Result<Metadata> {
+        let time = |ts: Timespec| ext4::Time {
+            sec: ts.sec,
+            nsec: ts.nsec,
+        };
+        Ok(Metadata {
+            mode: self.mode as u16,
+            uid: self.uid,
+            gid: self.gid,
+            links: self.nlink.try_into().map_err(|_| EOVERFLOW)?,
+            size: self.size,
+            atime: time(self.atime),
+            mtime: time(self.mtime),
+            ctime: time(self.ctime),
+        })
+    }
+}
+
+impl Mount {
+    pub(super) fn commit(
+        &mut self,
+        batch: Batch<'_>,
+        mut volume: Volume,
+        placements: Placements,
+    ) -> Result<()> {
+        match batch.publish(&mut volume) {
+            Ok(()) => {}
+            Err(ext4::PublishError::LogFull) => return Err(ENOSPC),
+            Err(ext4::PublishError::Failed(error)) => {
+                self.failed = true;
+                return Err(error);
+            }
+        }
+        self.volume = volume;
+        self.placements = placements;
+        Ok(())
+    }
+}
+
 impl Vfs<'_> {
     pub fn sync_ext4(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
         let Some(mount) = self.disk.as_ref() else {
@@ -108,16 +148,7 @@ impl Vfs<'_> {
         }
         volume.sync(&mut batch)?;
         let mount = self.disk.as_mut().ok_or(EIO)?;
-        match batch.publish(&mut volume) {
-            Ok(()) => {}
-            Err(ext4::PublishError::LogFull) => return Err(ENOSPC),
-            Err(ext4::PublishError::Failed(error)) => {
-                mount.failed = true;
-                return Err(error);
-            }
-        }
-        mount.volume = volume;
-        mount.placements = placements;
+        mount.commit(batch, volume, placements)?;
         mount.deletes.fill(None);
         for (inode, update) in self.inodes.iter_mut().zip(saved) {
             if let Some((size, backing)) = update {
@@ -139,20 +170,7 @@ impl Vfs<'_> {
         let inode = &self.inodes[i];
         let stat = inode.metadata;
         let ino = stat.ino as u32;
-        let time = |ts: Timespec| ext4::Time {
-            sec: ts.sec,
-            nsec: ts.nsec,
-        };
-        let mut meta = Metadata {
-            mode: stat.mode as u16,
-            uid: stat.uid,
-            gid: stat.gid,
-            links: stat.nlink.try_into().map_err(|_| EOVERFLOW)?,
-            size: stat.size,
-            atime: time(stat.atime),
-            mtime: time(stat.mtime),
-            ctime: time(stat.ctime),
-        };
+        let mut meta = stat.ext4_metadata()?;
         if b.on_disk && !b.contents {
             volume.set_metadata(dev, ino, meta)?;
             return Ok(meta.size);

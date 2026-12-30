@@ -162,7 +162,7 @@ impl Vfs<'_> {
     // The directory deletion can be committed immediately. The open
     // description still owns storage until its last reference goes away.
     // Remaining bytes are held in the arena and do not survive a reboot.
-    fn unlinked_blocks(&self, observe: Option<usize>, edit: Option<Layout>) -> u32 {
+    pub(super) fn unlinked_blocks(&self, observe: Option<usize>, edit: Option<Layout>) -> u32 {
         self.inodes[..MAX_INODES]
             .iter()
             .enumerate()

@@ -79,6 +79,33 @@ impl Vfs<'_> {
         Ok(())
     }
 
+    /// The whole-file path may reclaim other closed files, but neither
+    /// resident RAM files nor other pinned contents. Keep a large inode on
+    /// disk when there is no possible contiguous allocation after packing.
+    pub fn ext4_fits(&self, node: Node, end: Option<u64>) -> bool {
+        let Ok(target) = self.inode_index(node) else {
+            return true;
+        };
+        let inode = &self.inodes[target];
+        if inode.backing.is_none() || inode.kind() != S_IFREG || inode.metadata.nlink == 0 {
+            return true;
+        }
+        let desired = end.unwrap_or(inode.metadata.size);
+        if desired <= inode.data.capacity as u64 {
+            return true;
+        }
+        if desired > self.ram.len() as u64 {
+            return false;
+        }
+        let mut free = self.ram.len();
+        for (i, other) in self.inodes.iter().enumerate() {
+            if i != target && other.data.capacity != 0 && !other.reclaimable() {
+                free -= other.data.capacity;
+            }
+        }
+        desired <= free as u64
+    }
+
     /// True if a fill, truncate or write needs space currently held by
     /// closed dirty files. None denotes an append at the current EOF.
     pub fn cache_writeback_needed(&self, node: Node, offset: Option<u64>, bytes: usize) -> bool {

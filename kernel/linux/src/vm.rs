@@ -111,6 +111,34 @@ impl Kernel<'_> {
                 return Err(12);
             }
         }
+        #[cfg(feature = "disk")]
+        if let Some(node) = file
+            && self.fs.ext4_unloaded(node)
+        {
+            // A private mapping is a snapshot. Populate pages in place
+            // and withdraw any prefix if either I/O or allocation fails.
+            let size = self.fs.stat(node)?.size;
+            let remaining = size.saturating_sub(offset as u64);
+            if remaining == 0 || remaining.div_ceil(PAGE as u64) < (bytes / PAGE) as u64 {
+                return Err(95);
+            }
+            let s = &mut self.tasks[self.current].ctx_mut().space;
+            let mut page = [0u8; PAGE];
+            for va in (start..start + bytes).step_by(PAGE) {
+                let pos = offset as u64 + (va - start) as u64;
+                let mapped = self
+                    .fs
+                    .read_ext4_range(node, self.disk.media, pos, &mut page)
+                    .and_then(|read| self.memory.map(s, va, va + PAGE, perm, &page[..read]));
+                if let Err(e) = mapped {
+                    if va > start {
+                        self.memory.unmap(s, start, va)?;
+                    }
+                    return Err(e);
+                }
+            }
+            return Ok(start);
+        }
         let init = if let Some(node) = file {
             let data = self.fs.regular(node)?;
             if offset >= data.len() || bytes > data.len().next_multiple_of(PAGE) - offset {
