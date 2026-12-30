@@ -1,5 +1,10 @@
 # Reading the AArch64 observations
 
+The [integrated record](arm64-2026-12-30.json) is the 32-check run
+`check-smp-02` recorded at `b64cf0e`. The suite has since grown to 42
+checks. See the [development log](../../docs/progress.md#multi-cpu-execution)
+for later comparisons, including the failed Linux reference boots.
+
 The [matrix](../linux-matrix.json) points into the JSON record using
 JSON Pointers. Each row covers the named cases only. The record contains
 stream bytes in hex for small cases, EOF, wait results, declared file
@@ -48,3 +53,33 @@ With `--stress`, the reviewer also requires the 25-login series and both
 500-iteration immediate-interrupt tests. Without that flag these metrics
 are null. A failed run cannot be substituted for a passing record. See
 [the log](../../docs/progress.md) for observed Linux timing failures.
+
+## Standalone SMP probes
+
+The [six-program record](arm64-smp-2026-12-30.json) covers the dedicated
+[SMP archive](../../docs/smp.md#run-and-measure). It has its own schema,
+`keruba-arm64-smp-probes/1`. It records twelve fresh boots of that archive
+and identifies a successful network run by its manifest digest. It makes
+no claim about the separate interactive comparisons or stress checks.
+
+To reproduce it, choose two empty output paths. On the development Mac
+with the pinned inputs, run
+
+```sh
+base="$HOME/keruba-oracle/smp-base"
+probes="$HOME/keruba-oracle/smp-probes"
+python3 -B scripts/linux_check.py --network --out "$base"
+python3 -B scripts/linux_smp.py --kernel "$base/image.Image" \
+  --network-kernel "$base/network.Image" \
+  --image "$HOME/keruba-oracle/6.12.121/out/Image" \
+  --busybox "$HOME/keruba-oracle/m4-busybox/build/busybox" \
+  --clang /opt/homebrew/opt/llvm/bin/clang --out "$probes"
+python3 -B compat/review-linux-check.py "$base" --standalone-smp "$probes"
+python3 -B compat/test_review_linux_check.py "$base" --standalone-smp "$probes"
+```
+
+The reviewer first requires the entire network run to pass. It then
+checks that the three kernel binaries, QEMU and BusyBox match that run.
+It rebuilds the SMP archive from the saved probes, checks every command
+and parses every raw boot log with the same checks as the integrated
+runner. A failed network run still fails the review.

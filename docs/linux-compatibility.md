@@ -14,6 +14,15 @@ through Ctrl-C, a subsequent command and shell exit 7. Both kernels
 accepted `getcpu`. The [multicore profile](smp.md) checks the results
 after affinity changes on two, three and four CPUs.
 
+The [six-program SMP comparison](../compat/results/arm64-smp-2026-12-30.json)
+uses a separate archive. All 12 boots passed on Linux and Keruba at two,
+three and four CPUs with and without VirtIO. A child preserved registers,
+SIMD state, thread-local storage and floating-point controls while moving
+between CPUs. In the job control case the parent stopped a child, changed
+its affinity, resumed it and observed its exit. This result covers the
+dedicated programs. The [development log](progress.md#multi-cpu-execution)
+records the separate BusyBox comparisons and Linux echo differences.
+
 Three further [initrd comparisons](../compat/shell/README.md) use the same
 two boots per kernel. The first runs a shebang script in a system-packed
 CPIO. The second follows `/init` to BusyBox, runs the init applet and

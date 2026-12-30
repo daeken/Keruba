@@ -17,17 +17,22 @@ ERRORS = (ValueError, REVIEW["SMOKE"]["SmokeError"], REVIEW["SSH"]["RunError"])
 
 class ReviewTests(unittest.TestCase):
     run_dir = None
+    standalone = None
 
     @classmethod
     def setUpClass(cls):
         if cls.run_dir is None:
             raise unittest.SkipTest("supply a completed --network directory to this script")
         cls.original = REVIEW["review"](cls.run_dir)
+        if cls.standalone is not None:
+            cls.probes = REVIEW["standalone_smp"](cls.standalone, cls.original)
 
     @classmethod
     def tearDownClass(cls):
         if REVIEW["review"](cls.run_dir) != cls.original:
             raise AssertionError("the original observations changed during the tests")
+        if cls.standalone is not None and REVIEW["standalone_smp"](cls.standalone, cls.original) != cls.probes:
+            raise AssertionError("the standalone observations changed during the tests")
 
     @contextmanager
     def reject(self, reason, changes):
@@ -47,6 +52,8 @@ class ReviewTests(unittest.TestCase):
     def test_incomplete_report(self):
         path = self.run_dir / "manifest.json"
         root = REVIEW["read"](path)
+        with self.reject("need successful --network", {path: {**root, "result": "failure"}}):
+            REVIEW["review"](self.run_dir)
         root["checks"].pop()
         with self.reject("incomplete run", {path: root}):
             REVIEW["review"](self.run_dir)
@@ -75,7 +82,6 @@ class ReviewTests(unittest.TestCase):
     def test_smp_evidence(self):
         if "smp" not in self.original:
             self.skipTest("supply --network --smp evidence")
-        folder = self.run_dir / "smp"
         multi = self.run_dir / "network-guest-4cpu"
         path = multi / "results.json"
         digest = self.original["kernels"]["network.Image"]
@@ -94,9 +100,27 @@ class ReviewTests(unittest.TestCase):
         mismatched["cpus"] = 2
         with self.reject("wrong BusyBox CPU count", {profile: mismatched}):
             REVIEW["busybox"](self.run_dir, self.original, 4)
+        self.check_smp_probes(self.run_dir / "smp", REVIEW["smp_boots"],
+                              self.run_dir, self.original, self.original["corpus"])
+
+    def test_standalone_smp(self):
+        if self.standalone is None:
+            self.skipTest("supply a separate linux_smp.py run")
+        self.assertEqual(self.probes["schema"], "keruba-arm64-smp-probes/1")
+        self.assertNotIn("interactive_cpus", self.probes)
+        self.assertEqual(len(self.probes["boots"]), 12)
+        self.assertEqual(len(self.probes["probes"]), 6)
+        self.assertEqual(self.probes["kernels"], self.original["kernels"])
+        self.assertEqual(self.probes["network_manifest_sha256"], self.original["manifests_sha256"]["manifest.json"])
+        check = REVIEW["standalone_smp"]
+        for name in ("image.Image", "network.Image"):
+            changed = {**self.original, "kernels": {**self.original["kernels"], name: "0" * 64}}
+            with self.assertRaisesRegex(ValueError, "wrong SMP kernel"):
+                check(self.standalone, changed)
+        self.check_smp_probes(self.standalone, check, self.standalone, self.original)
+
+    def check_smp_probes(self, folder, check, *args):
         path = folder / "results.json"
-        check = REVIEW["smp_boots"]
-        args = self.run_dir, self.original, self.original["corpus"]
         data = REVIEW["read"](path)
         del data["cases"]["linux-network-3"]
         with self.reject("incomplete SMP boot set", {path: data}):
@@ -206,5 +230,10 @@ class ReviewTests(unittest.TestCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="original --network evidence, with or without --stress")
-    ReviewTests.run_dir = parser.parse_args().run.resolve()
+    parser.add_argument("--standalone-smp", type=Path, metavar="DIR",
+                        help="also challenge a separate two-profile linux_smp.py run")
+    args = parser.parse_args()
+    ReviewTests.run_dir = args.run.resolve()
+    if args.standalone_smp:
+        ReviewTests.standalone = args.standalone_smp.resolve()
     unittest.main(argv=[__file__])

@@ -1,0 +1,203 @@
+{
+  "schema": "keruba-arm64-smp-probes/1",
+  "local_run": "smp-24bab6a",
+  "results_sha256": "33f5081054381459d178c72f1380a23881fdc97ba621d130848771e4896c73bc",
+  "network_run": "check-smp-10",
+  "network_manifest_sha256": "d73e5b68ab5d0dcf3d3a0d907926105d1fbdd547bdecbff1acaa7e3c4e3b45cd",
+  "inputs_sha256": "b6f02fa5f4eff287dc318bab3c332507f06ce719e6e180e383174e88abe65b06",
+  "kernels": {
+    "image.Image": "cbc7bf1a8090b8dc30b6193d589e1564090c55effc7c21d31eee4e1a3ac167d9",
+    "network.Image": "120de75520164fdc7cd1450c781778974ee41ef903a61f7ef896b22e7dcadde0"
+  },
+  "linux": {
+    "release": "6.12.121",
+    "commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
+    "image_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+    "config_sha256": "5829d0ac95989bfdd7850b9d77cabc2f80e23b0ec710bc8f19a7c6f910c32c85"
+  },
+  "qemu": {
+    "version": "QEMU emulator version 11.1.4",
+    "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+  },
+  "busybox_sha256": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+  "runner_sha256": "3e35666b33655a8b6cd7d562f6a2e95626d70dc26d422bf58e1b7e81866c88eb",
+  "archive_sha256": "37a69137a992b8b347bb3f54f963bd8a7c605100d75c89a3a6f46ecf188af3ab",
+  "probes": {
+    "smp": "8db53f83dea2d0ae613cdf84e1b2a3c529c82ffeca279c59c43d063207653237",
+    "smp-context": "3c72358d17efc7a17d085aedba4219e911c32598b543d6ecc62ef4ad2bacf2a1",
+    "smp-lifetime": "5546233c65c536da83d28f040ce7e0a676b7c521c6fd3f1bf687c21703d40328",
+    "smp-job-control": "3ff79824ba6ef4221fbf6c55c15d4e51a43cc5d5b0d1ecd2bea45b30cecbc175",
+    "smp-times": "5fe0cb74b87cc3bfd21d96697cec823938f29271785fff8b36a44352e54319f4",
+    "smp-stop": "f7abb9ee70415d5d8172fd7b966ce568df8ead08a13169a789475059fb285bb8"
+  },
+  "boots": {
+    "linux-2": {
+      "online": 2
+    },
+    "linux-3": {
+      "online": 3
+    },
+    "linux-4": {
+      "online": 4
+    },
+    "keruba-2": {
+      "online": 2,
+      "per_cpu": [
+        {
+          "runs": 724,
+          "timer": 86
+        },
+        {
+          "runs": 309,
+          "timer": 69
+        }
+      ],
+      "parked": 1,
+      "outstanding_at_stop": 1,
+      "migrations": 103,
+      "overlap_ns": 3365008,
+      "retired": 7167,
+      "frame": 561,
+      "old_lease": 14447,
+      "fresh_lease": 14451
+    },
+    "keruba-3": {
+      "online": 3,
+      "per_cpu": [
+        {
+          "runs": 1184,
+          "timer": 73
+        },
+        {
+          "runs": 265,
+          "timer": 71
+        },
+        {
+          "runs": 192,
+          "timer": 62
+        }
+      ],
+      "parked": 2,
+      "outstanding_at_stop": 2,
+      "migrations": 116,
+      "overlap_ns": 4752000,
+      "retired": 7827,
+      "frame": 693,
+      "old_lease": 15777,
+      "fresh_lease": 15781
+    },
+    "keruba-4": {
+      "online": 4,
+      "per_cpu": [
+        {
+          "runs": 2224,
+          "timer": 62
+        },
+        {
+          "runs": 225,
+          "timer": 54
+        },
+        {
+          "runs": 180,
+          "timer": 58
+        },
+        {
+          "runs": 175,
+          "timer": 52
+        }
+      ],
+      "parked": 3,
+      "outstanding_at_stop": 3,
+      "migrations": 141,
+      "overlap_ns": 11108992,
+      "retired": 8487,
+      "frame": 1319,
+      "old_lease": 17107,
+      "fresh_lease": 17111
+    },
+    "linux-network-2": {
+      "online": 2
+    },
+    "linux-network-3": {
+      "online": 3
+    },
+    "linux-network-4": {
+      "online": 4
+    },
+    "keruba-network-2": {
+      "online": 2,
+      "per_cpu": [
+        {
+          "runs": 752,
+          "timer": 85
+        },
+        {
+          "runs": 308,
+          "timer": 71
+        }
+      ],
+      "parked": 1,
+      "outstanding_at_stop": 1,
+      "migrations": 99,
+      "overlap_ns": 2754000,
+      "retired": 7167,
+      "frame": 561,
+      "old_lease": 14447,
+      "fresh_lease": 14451
+    },
+    "keruba-network-3": {
+      "online": 3,
+      "per_cpu": [
+        {
+          "runs": 1287,
+          "timer": 79
+        },
+        {
+          "runs": 258,
+          "timer": 70
+        },
+        {
+          "runs": 206,
+          "timer": 75
+        }
+      ],
+      "parked": 2,
+      "outstanding_at_stop": 2,
+      "migrations": 113,
+      "overlap_ns": 6136000,
+      "retired": 7827,
+      "frame": 693,
+      "old_lease": 15777,
+      "fresh_lease": 15781
+    },
+    "keruba-network-4": {
+      "online": 4,
+      "per_cpu": [
+        {
+          "runs": 1594,
+          "timer": 61
+        },
+        {
+          "runs": 222,
+          "timer": 55
+        },
+        {
+          "runs": 186,
+          "timer": 64
+        },
+        {
+          "runs": 182,
+          "timer": 60
+        }
+      ],
+      "parked": 3,
+      "outstanding_at_stop": 3,
+      "migrations": 131,
+      "overlap_ns": 7874000,
+      "retired": 8487,
+      "frame": 1583,
+      "old_lease": 17107,
+      "fresh_lease": 17111
+    }
+  }
+}

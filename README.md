@@ -118,12 +118,19 @@ still reads the original file after a replacement takes its name. The
 executable tests also reopen and execute a deleted binary through
 `/proc/self/exe` and a retained descriptor.
 
-The [recorded SMP run](compat/results/arm64-2026-12-30.json) passed 32 checks,
-including **21 matching batch cases and an exact interactive transcript**,
-26 guest probes on each build and the SSH comparison. The existing
-`getcpu` case now matches Linux. On both four-CPU builds the
-[SMP probes](docs/smp.md#run-and-measure) shut down with three outstanding
-processes, parked all workers and checked frame reuse after 6,397 retirements.
+The [recorded SMP probes](compat/results/arm64-smp-2026-12-30.json) passed
+all **12 boots** on Linux and Keruba. The four-CPU serial and VirtIO builds
+recorded 141 and 131 process migrations respectively. Both collected three
+outstanding contexts, parked all workers and checked zeroed frame reuse
+after 8,487 retirements.
+
+The [earlier integrated run](compat/results/arm64-2026-12-30.json) passed
+32 checks, including **21 matching batch cases and an exact interactive
+transcript**. The current one-CPU network run passed all 29 checks. The
+[expanded SMP run](docs/progress.md#multi-cpu-execution) passed 40 of 42.
+One three-CPU Linux boot reordered the Ctrl-C echo, so its reference
+failed and the dependent Keruba pair was skipped. Two separate Keruba
+boots matched the accepted three-CPU Linux transcript byte for byte.
 
 Add `--stress` for 500 immediate interrupts per kernel and, with networking,
 25 consecutive logins. With `--smp` these run on four CPUs. In a

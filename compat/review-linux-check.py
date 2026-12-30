@@ -327,8 +327,8 @@ def guest_probes(folder, digest, network, cpus=1):
     return list(guest["cases"])
 
 
-def smp_boots(out, root, corpus):
-    folder = out / "smp"
+def smp_probes(folder, root, corpus):
+    """Check the complete paired six-program archive on both machine profiles."""
     data = read(folder / "results.json")
     kernels = {"keruba.Image": root["kernels"]["image.Image"],
                "network.Image": root["kernels"]["network.Image"],
@@ -364,13 +364,31 @@ def smp_boots(out, root, corpus):
     for prefix in ("keruba", "keruba-network"):
         require(any(observations[f"{prefix}-{n}"]["outstanding_at_stop"] for n in SMP["COUNTS"]),
                 "no in-flight shutdown observed")
+    return {"archive_sha256": data["archive_sha256"], "probes": data["probes"], "boots": observations}
+
+
+def smp_boots(out, root, corpus):
+    result = smp_probes(out / "smp", root, corpus)
     for name in ("linux", "keruba"):
         require(b"PASS 4-CPU serial shell affinity, CPU reporting, and shutdown" in
                 (out / f"shell-{name}.log").read_bytes().splitlines(), "missing SMP serial session")
     require(re.search(rb"(?m)^test_live_shell_smp_affinity .* \.\.\. ok$",
                       (out / "ssh-shell.log").read_bytes()), "missing SMP SSH session")
-    return {"archive_sha256": data["archive_sha256"], "probes": data["probes"],
-            "interactive_cpus": 4, "boots": observations}
+    return {**result, "interactive_cpus": 4}
+
+
+def standalone_smp(folder, baseline):
+    """Bind a separate 12-boot run to the images in a fully reviewed network run."""
+    corpus = baseline["corpus"]
+    probes = smp_probes(folder, baseline, corpus)
+    return {"schema": "keruba-arm64-smp-probes/1", "local_run": folder.name,
+            "results_sha256": SHA(folder / "results.json"),
+            "network_run": baseline["local_run"],
+            "network_manifest_sha256": baseline["manifests_sha256"]["manifest.json"],
+            "inputs_sha256": baseline["inputs_sha256"], "kernels": baseline["kernels"],
+            "linux": corpus["linux"], "qemu": corpus["qemu"],
+            "busybox_sha256": M4["BUSYBOX_SHA"], "runner_sha256": SHA(HERE.parent / "scripts/linux_smp.py"),
+            **probes}
 
 
 def extra(out, root, corpus):
@@ -477,4 +495,10 @@ def review(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="existing local --network directory, with original inputs")
-    print(json.dumps(review(parser.parse_args().run.resolve()), indent=2))
+    parser.add_argument("--standalone-smp", type=Path, metavar="DIR",
+                        help="after checking the network run, report a separate linux_smp.py capture of its images")
+    args = parser.parse_args()
+    result = review(args.run.resolve())
+    if args.standalone_smp:
+        result = standalone_smp(args.standalone_smp.resolve(), result)
+    print(json.dumps(result, indent=2))

@@ -3,6 +3,39 @@
 30 December 2026 · Started on main at `b5a64d3`. The original handoff and
 status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
 
+The [SMP profile](smp.md) runs BusyBox and Dropbear with one to four
+AArch64 CPUs in QEMU. CPU 0 owns kernel services. Independent processes
+can run in parallel. See the [multicore results](#multi-cpu-execution)
+and [open work](#boundaries-and-next-work).
+
+## Proof status
+
+The [inventory](../verification/inventory.json) has **14 verified claims,
+two conditional claims and 18 specified without proof**. Of 31 open
+obligations, eight concern the initramfs profile. User copies need stable
+mapping observations. Mailbox transfers need the atomic and cell adapters
+to match the checked model.
+
+- The full pinned verifier passed at `cb8bd32`. This includes ten linked
+  suites, byte-range arithmetic, 33 compiler tests and the standalone
+  authority and planner suites. Verus checked 217 authority and 60 planner
+  obligations. Their 28 and 24 host tests passed.
+- `24bab6a` adds a [shutdown proof](../verification/handoff/README.md#shutdown)
+  for the reservation table. All ten linked suites passed again in a clean
+  clone. The three SMP suites rejected 62 altered versions. The kernel
+  and standalone proof inputs were unchanged.
+
+| SMP suite | Verus checks | Altered versions rejected |
+| --- | ---: | ---: |
+| [Execution reservations](../verification/handoff/README.md) | 38 | 30 |
+| [Mailbox ownership](../verification/exchange/README.md) | 17 | 17 |
+| [Task selection](../verification/selection/README.md) | 22 | 15 |
+
+Use `python3 -B verification/verify.py --status` for the inventory and
+the [verification instructions](verification.md) to rerun the proofs.
+These counts describe local contracts. The whole dispatcher, page-table
+maintenance, interrupts and userspace services remain unproved.
+
 ## Working checkpoints
 
 - `f66edc8` fixes the shared scratch window. All 12 cross-frame regressions
@@ -175,6 +208,25 @@ status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
   one CPU. Seven review tests passed and the SMP-only test was skipped.
   Runs 08 through 10 reproduced the serial image `cbc7bf1a8090b8dc…`,
   network image `120de75520164fdc…` and archive `bf9c49191d2fae52…`.
+- `check-smp-11` ran alone at `24bab6a`, after both verification runs
+  finished. Of 42 checks, 40 passed. On the second three-CPU Linux boot
+  the terminal returned `\r\n^Ckeruba$ ` in place of `^C\r\nkeruba$ `.
+  The 21 batch cases and exit 7 agreed. The reference failed, the
+  dependent pair was skipped and the reviewer rejected the run. Both
+  kernels agreed on every byte at one, two and four CPUs. All 104
+  standalone guest boots, the 12 SMP boots and the overlapping SSH
+  sessions passed. In `smp-compare-three-24bab6a`, the same image on two
+  fresh Keruba boots matched the accepted three-CPU Linux observations
+  from `check-smp-09` using the same runner and archive. That independent
+  comparison leaves the integrated result unchanged.
+- The [standalone SMP run](../compat/results/arm64-smp-2026-12-30.json)
+  `smp-24bab6a` used both images from `check-smp-10` and rebuilt the
+  six-program archive. All 12 boots passed. Four-CPU serial and VirtIO
+  reported 141 and 131 migrations and 11.109 and 7.874 ms of maximum
+  observed overlap. Each parked three workers and retired 8,487 frames.
+  Eight applicable review tests passed. The integrated-only test was
+  skipped. The new review mode also refused all three failed network
+  runs 08, 09 and 11.
 
 ## Integration evidence
 
@@ -234,6 +286,14 @@ in `bulk-20261230-02`. Seven altered transcripts failed the host test.
 ## Boundaries and next work
 
 One to four QEMU CPUs, trusted root programs, RAM storage and coherent DMA only.
-The memory owner can relate the MMU adapter to `PO-M4-COPY-VIEW`.
-The filesystem owner can model the parent references held by removed
-directories. Shutdown checks that all such references have drained.
+The next steps depend on the [open obligations](../verification/inventory.json).
+
+- The scheduler owner can connect the chosen slot to the context taken by
+  `Kernel::run` and restored by `Kernel::collect`. This needs the actual
+  task and space identities across signal delivery and retries.
+- The platform owner can connect `workers::switch` to the return receipt.
+  This needs the AArch64 ordering and local invalidation contract. The
+  mailbox proof alone cannot establish that an old translation is gone.
+- The memory owner can relate the MMU adapter to `PO-M4-COPY-VIEW`.
+  The filesystem owner can model the parent references held by removed
+  directories. Shutdown checks that all such references have drained.
