@@ -234,6 +234,31 @@ also checks that `nproc` reports four CPUs and a command restricted to
 the last CPU sees one. The integrated `--network --smp` run includes
 both the single-CPU and four-CPU comparisons.
 
+## Shared ext4 data disk
+
+The [disk check](run-ssh-disk.py) creates a new 16 MiB journaled volume
+in a fresh directory and attaches it to the same isolated SSH profile.
+The two writable guests share one temporary initramfs. The two read-only
+guests share another. Dropbear runs as PID 1 on the RAM root. Only
+`/mnt` persists. Use the pinned [SSH inputs](#isolated-ssh-guest-profile)
+and [offline disk tools](../ext4/README.md).
+
+```sh
+keruba_image="$(bash scripts/linux_build.sh --network --disk)"
+python3 -B compat/dropbear/run-ssh-disk.py --cpus 4 --kernel "$keruba_image" \
+  --out target/integration/ssh-disk
+```
+
+Keruba creates a mode 0600 file from 65,539 binary bytes, hard-links it
+and renames the original. Linux reads the file and appends 8,193 bytes
+through its other name. Keruba and then Linux mount the disk read-only.
+Both must reject creation and return all 73,732 bytes through each name.
+The check compares the exact streams, mode, link count and length on each
+boot, requires orderly unmount and poweroff, and runs `e2fsck -fn` after
+every boot. The disk hash must remain unchanged on both read-only boots.
+The output directory contains the image, logs and a local manifest.
+The harness removes the temporary keys and archives.
+
 ## Sequential SSH reuse
 
 The [series runner](run-ssh-series.py) exercises up to 30 consecutive,

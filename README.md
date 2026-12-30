@@ -80,7 +80,8 @@ python3 -B scripts/linux_ssh.py --cpus 4 --disk ~/keruba-oracle/work.img
 
 Try `echo saved >/mnt/message`, `sync` and `exit`. Reopen with
 `python3 -B scripts/linux_ssh.py --disk ~/keruba-oracle/work.img --read-only`
-and run `cat /mnt/message`.
+and run `cat /mnt/message`. The [SSH disk check](compat/dropbear/README.md#shared-ext4-data-disk)
+exchanges one journaled image between Keruba and Linux over four boots.
 
 ## Save files on an ext4 disk
 

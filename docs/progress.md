@@ -141,6 +141,13 @@ and [open work](#boundaries-and-next-work).
   passed 235 ordinary tests, including a write to a preallocated block
   on a full disk and the 32,767-block unwritten extent limit.
 
+- With the `5d80509` kernel, the [SSH disk check](../compat/dropbear/README.md#shared-ext4-data-disk)
+  passed at both one and four CPUs. Two writable and two read-only boots
+  agreed on data, permissions and link counts at each step. The disk was
+  clean after each unmount and unchanged across both read-only boots.
+  The serial build passed 128 host tests. The combined network and disk
+  build passed 242 ordinary host tests and Clippy with warnings denied.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **22 verified claims,
