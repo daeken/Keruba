@@ -47,10 +47,13 @@ def archive(busybox):
 
 def run(args):
     disk = args.disk.expanduser()
+    if not args.create and (args.modern or args.inodes != 256):
+        raise ValueError("--modern and --inodes select the format of a newly created disk")
     if args.create:
         fixture = runpy.run_path(str(ROOT / "compat/ext4/fixture.py"))
         print(f"Creating {disk}", file=sys.stderr)
-        fixture["create"](disk, busybox=args.busybox, boot=args.root)
+        fixture["create"](disk, busybox=args.busybox, boot=args.root,
+                          modern=args.modern, inodes=args.inodes)
     if not disk.is_file():
         raise ValueError("supply a raw ext4 image file or use --create with a new path")
     qemu = shutil.which(args.qemu)
@@ -73,6 +76,9 @@ def run(args):
                                readonly=args.read_only, root=args.root)
         print(f"Disk {disk} ({'read-only' if args.read_only else 'read-write'}). "
               "Exit the shell to power off the guest.", file=sys.stderr)
+        if args.root and args.linux_image and not args.read_only:
+            print("Before exiting Linux, run sync and then "
+                  "mount -n -t ext4 -o remount,ro /dev/vda / to leave a clean root.", file=sys.stderr)
         return SHELL["bridge"](command)
 
 
@@ -80,6 +86,10 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("disk", type=Path, help="local raw filesystem image, modified in place unless --read-only")
     cli.add_argument("--create", action="store_true", help="create the fixture at a new path first")
+    cli.add_argument("--modern", action="store_true",
+                     help="create with mke2fs default features except the journal")
+    cli.add_argument("--inodes", type=int, choices=(256, 512, 4096), default=256,
+                     help="new disk inode count (4096 requires --modern)")
     cli.add_argument("--read-only", action="store_true", help="expose a read-only block device")
     cli.add_argument("--root", action="store_true", help="boot /sbin/init from disk with no initramfs")
     cli.add_argument("--cpus", type=int, choices=(1, 2, 3, 4), default=1)

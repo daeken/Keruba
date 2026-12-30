@@ -111,12 +111,21 @@ one disk per run, with a clean check after every boot. The separate
 [mount tests](compat/ext4/MOUNT.md) cover open descriptors, working
 directories, replacement and read-only behavior.
 
-This first profile accepts one clean, single-group, non-journaled ext4
-volume with 4 KiB blocks and a [specific feature set](compat/ext4/README.md).
-The RAM root and mounted volume share a 16 MiB file cache, 256 inode
-slots and 384 directory entries. A successful sync flushes writes to
-the device. Clean unmount or poweroff is required. There is no journal
-replay or guarantee of recovery after interrupted writes.
+For a root with metadata checksums and 4,096 on-disk inode slots, use
+
+```sh
+python3 -B scripts/linux_disk.py --root --create --modern --inodes 4096 --cpus 4 ~/keruba-oracle/modern.img
+```
+
+Both [disk formats](compat/ext4/README.md) use a clean, single-group
+ext4 volume with 4 KiB blocks and the journal disabled. Keruba checks
+and updates checksums on the modern format. It preserves the resize
+inode and supports linear directories. Indexed directories and extended
+attributes are outside this profile. Up to 32,768 inode slots may exist
+on disk. The RAM root and mounted volume share a 16 MiB file cache,
+256 live inode slots and 384 directory entries. A successful sync flushes
+writes to the device. Clean unmount or poweroff is required. There is
+no journal replay or guarantee of recovery after interrupted writes.
 
 ## Run on multiple CPUs
 

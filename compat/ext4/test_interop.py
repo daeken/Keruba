@@ -130,7 +130,7 @@ def run(args):
         raise RuntimeError('QEMU executable not found')
     disk = out / 'disk.img'
     print('creating fixture', flush=True)
-    fixture.create(disk)
+    fixture.create(disk, modern=args.modern, inodes=args.inodes)
     driver_path = ROOT / 'scripts/linux_disk.py'
     if not driver_path.exists():
         raise RuntimeError('scripts/linux_disk.py is required')
@@ -165,6 +165,8 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--modern', action='store_true', help='use modern ext4 feature defaults')
+    parser.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     parser.add_argument('--out', type=Path, required=True, help='new disposable output directory')
     parser.add_argument('--linux-image', type=Path, default=LINUX)
     parser.add_argument('--kernel', type=Path, help='Keruba Image (required for paired mode)')
@@ -173,6 +175,8 @@ def main():
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--timeout', type=int, default=120)
     args = parser.parse_args()
+    if args.inodes == 4096 and not args.modern:
+        parser.error('--inodes 4096 requires --modern')
     if not args.linux_only and not args.kernel:
         parser.error('--kernel is required unless --linux-only is specified')
     if args.linux_only and args.kernel:

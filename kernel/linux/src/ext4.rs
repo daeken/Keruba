@@ -5,12 +5,17 @@
 //! `sync` persists pending inode and allocation changes. `finish` publishes
 //! the clean flag after the caller has written all directory and inode changes.
 
+mod checksum;
 mod extents;
+mod format;
 mod inode;
+mod resize;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use checksum::{Checksums, InodeSeed};
 use extents::{Map, block_count};
+use format::Format;
 use inode::Inode;
 
 pub const BLOCK_SIZE: usize = 4096;
@@ -103,6 +108,7 @@ impl<'a> Payload<'a> {
 
 #[derive(Clone)]
 pub struct Volume {
+    format: Format,
     fsid: u64,
     blocks: u32,
     reserved_blocks: u32,
@@ -139,13 +145,10 @@ impl Volume {
             || get32(sb, 0x1c) != 2
             || get32(sb, 0x54) != FIRST_INO
             || get16(sb, 0x58) != INODE_SIZE as u16
-            || get32(sb, 0x5c) != 0
-            || get32(sb, 0x60) != 0x42
-            || get32(sb, 0x64) != 0x63
-            || !matches!(get16(sb, 0xfe), 0 | 32)
         {
             return Err(EOPNOTSUPP);
         }
+        let format = Format::parse(sb)?;
         if get16(sb, 0x3a) != 1 || get32(sb, 0xe8) != 0 {
             return Err(EIO);
         }
@@ -174,7 +177,6 @@ impl Volume {
             || inodes != get32(sb, 0x28)
             || get32(sb, 0x14) != 0
             || get16(sb, 0x5a) != 0
-            || get16(sb, 0xce) != 0
             || get32(sb, 0x150) != 0
             || get32(sb, 0x154) != 0
             || get32(sb, 0x158) != 0
@@ -185,6 +187,8 @@ impl Volume {
             return Err(EIO);
         }
         dev.read(1, &mut buf)?;
+        let desc: [u8; 64] = buf[..64].try_into().unwrap();
+        format.check_group(&desc, inodes)?;
         let block_bitmap_at = get32(&buf, 0);
         let inode_bitmap_at = get32(&buf, 4);
         let inode_table_at = get32(&buf, 8);
@@ -203,13 +207,13 @@ impl Volume {
             || u32::from(get16(&buf, 12)) != free_blocks
             || u32::from(get16(&buf, 14)) != free_inodes
             || get16(&buf, 18) & !4 != 0
-            || buf[20..32].iter().any(|&byte| byte != 0)
         {
             return Err(EIO);
         }
         let mut block_bitmap = [0; BLOCK_SIZE];
         dev.read(block_bitmap_at, &mut block_bitmap)?;
         dev.read(inode_bitmap_at, &mut buf)?;
+        format.check_bitmaps(&desc, &block_bitmap, &buf, inodes)?;
         if (0..FIRST_INO - 1).any(|bit| !bit_set(&buf, bit))
             || (inodes..MAX_BLOCKS).any(|bit| !bit_set(&buf, bit))
             || (blocks..MAX_BLOCKS).any(|bit| !bit_set(&block_bitmap, bit))
@@ -220,6 +224,7 @@ impl Volume {
         }
         let inode_bitmap = buf;
         let volume = Self {
+            format,
             fsid,
             blocks,
             reserved_blocks,
@@ -262,6 +267,17 @@ impl Volume {
                 if !bit_set(&self.inode_bitmap, ino - 1) {
                     continue;
                 }
+                self.verify_inode(ino, bytes)?;
+                if ino == resize::INO && self.format.resize {
+                    resize::validate(dev, bytes, self.format.reserved_gdt, |block| {
+                        if !self.is_allocated_data(block) || bit_set(&claimed, block) {
+                            return Err(EIO);
+                        }
+                        set_bit(&mut claimed, block, true);
+                        Ok(())
+                    })?;
+                    continue;
+                }
                 let inode = Inode::from_bytes(bytes);
                 if ino < FIRST_INO && ino != ROOT_INO {
                     inode.check_reserved()?;
@@ -273,7 +289,7 @@ impl Volume {
                     return Err(EIO);
                 }
                 dirs += u16::from(kind == S_IFDIR);
-                let map = self.map(dev, &inode, meta)?;
+                let map = self.map(dev, ino, &inode, meta)?;
                 map.visit_blocks(|block| {
                     if bit_set(&claimed, block) {
                         return Err(EIO);
@@ -299,12 +315,16 @@ impl Volume {
     }
 
     pub fn dir_limit(&self) -> usize {
-        BLOCK_SIZE
+        if self.format.checksums.is_some() {
+            checksum::DIR_DATA_LEN
+        } else {
+            BLOCK_SIZE
+        }
     }
 
     pub fn data_blocks(&self) -> u32 {
         // Superblock, descriptors, two bitmaps, and the inode table.
-        self.blocks - 4 - self.inodes / INODES_PER_BLOCK
+        self.blocks - 4 - self.inodes / INODES_PER_BLOCK - u32::from(self.format.reserved_gdt)
     }
 
     pub fn blocks(&self) -> u32 {
@@ -353,11 +373,32 @@ impl Volume {
         ))
     }
 
+    fn verify_inode(&self, ino: u32, bytes: &[u8]) -> Result<(), i32> {
+        if self
+            .format
+            .checksums
+            .is_some_and(|cs| !cs.verify_inode(ino, bytes))
+        {
+            return Err(EIO);
+        }
+        Ok(())
+    }
+
+    fn seed(&self, ino: u32, inode: &Inode) -> Option<InodeSeed> {
+        self.format
+            .checksums
+            .map(|cs| cs.inode_seed(ino, inode.generation()))
+    }
+
     fn load_inode(&self, dev: &mut dyn Device, ino: u32) -> Result<Inode, i32> {
         let (block, offset) = self.inode_address(ino)?;
         let mut buf = [0; BLOCK_SIZE];
         dev.read(block, &mut buf)?;
-        Ok(Inode::from_bytes(&buf[offset..offset + INODE_SIZE]))
+        let bytes = &buf[offset..offset + INODE_SIZE];
+        if self.inode_allocated(ino) {
+            self.verify_inode(ino, bytes)?
+        }
+        Ok(Inode::from_bytes(bytes))
     }
 
     fn inode(&self, dev: &mut dyn Device, ino: u32) -> Result<Inode, i32> {
@@ -374,6 +415,13 @@ impl Volume {
         let slot = &mut buf[offset..offset + INODE_SIZE];
         if slot != inode.bytes() {
             slot.copy_from_slice(inode.bytes());
+            if self
+                .format
+                .checksums
+                .is_some_and(|cs| !cs.seal_inode(ino, slot))
+            {
+                return Err(EIO);
+            }
             dev.write(block, &buf)?;
         }
         Ok(())
@@ -397,15 +445,23 @@ impl Volume {
         visit: impl FnMut(u32, u32) -> Result<(), i32>,
     ) -> Result<(), i32> {
         let inode = self.inode(dev, ino)?;
-        self.map(dev, &inode, inode.metadata()?)?
+        self.map(dev, ino, &inode, inode.metadata()?)?
             .initialized_blocks(visit)
     }
 
-    fn map(&self, dev: &mut dyn Device, inode: &Inode, meta: Metadata) -> Result<Map, i32> {
+    fn map(
+        &self,
+        dev: &mut dyn Device,
+        ino: u32,
+        inode: &Inode,
+        meta: Metadata,
+    ) -> Result<Map, i32> {
         if inode.fast_symlink(meta) {
             return Ok(Map::new());
         }
-        let map = Map::load(dev, inode.payload(), |block| self.is_allocated_data(block))?;
+        let map = Map::load(dev, inode.payload(), self.seed(ino, inode), |block| {
+            self.is_allocated_data(block)
+        })?;
         map.check(meta, inode.sectors())?;
         Ok(map)
     }
@@ -430,7 +486,7 @@ impl Volume {
             out[..len].copy_from_slice(&inode.payload()[offset..offset + len]);
             return Ok(len);
         }
-        let map = self.map(dev, &inode, meta)?;
+        let map = self.map(dev, ino, &inode, meta)?;
         let mut buf = [0; BLOCK_SIZE];
         let mut done = 0;
         while done < len {
@@ -442,6 +498,11 @@ impl Volume {
             match map.physical(file_block) {
                 Some((physical, false)) => {
                     dev.read(physical, &mut buf)?;
+                    if meta.mode & S_IFMT == S_IFDIR
+                        && self.seed(ino, &inode).is_some_and(|s| !s.verify_dir(&buf))
+                    {
+                        return Err(EIO);
+                    }
                     dst.copy_from_slice(&buf[within..within + take]);
                 }
                 _ => dst.fill(0),
@@ -570,7 +631,7 @@ impl Volume {
         if old.mode & S_IFMT != meta.mode & S_IFMT {
             return Err(EINVAL);
         }
-        let map = self.map(dev, &inode, old)?;
+        let map = self.map(dev, ino, &inode, old)?;
         self.install(
             dev,
             ino,
@@ -661,12 +722,16 @@ impl Volume {
             inode.set_extent_payload(&map);
         }
         self.state = State::Failed;
+        let seed = self.seed(ino, &inode);
         let mut old_block = [0; BLOCK_SIZE];
         let mut next_block = [0; BLOCK_SIZE];
         map.visit_data(|logical, physical| {
             let data = payload.block(logical).ok_or(EIO)?;
             next_block[..data.len()].copy_from_slice(data);
             next_block[data.len()..].fill(0);
+            if kind == S_IFDIR && seed.is_some_and(|s| !s.seal_dir(&mut next_block)) {
+                return Err(EIO);
+            }
             dev.read(physical, &mut old_block)?;
             if old_block != next_block {
                 dev.write(physical, &next_block)?;
@@ -675,6 +740,9 @@ impl Volume {
         })?;
         for (index, physical) in map.nodes().iter().copied().enumerate() {
             map.encode_leaf(index, &mut next_block);
+            if seed.is_some_and(|s| !s.seal_extent(&mut next_block)) {
+                return Err(EIO);
+            }
             dev.read(physical, &mut old_block)?;
             if old_block != next_block {
                 dev.write(physical, &next_block)?;
@@ -698,7 +766,7 @@ impl Volume {
         }
         let inode = self.inode(dev, ino)?;
         let meta = inode.metadata()?;
-        let map = self.map(dev, &inode, meta)?;
+        let map = self.map(dev, ino, &inode, meta)?;
         let deleted = Inode::deleted(inode.generation(), self.write_time.max(1));
         self.state = State::Failed;
         self.write_inode(dev, ino, &deleted)?;
@@ -724,6 +792,9 @@ impl Volume {
         put32(sb, 0xc, self.free_blocks);
         put32(sb, 0x10, self.free_inodes);
         put16(sb, 0x3a, u16::from(clean));
+        if self.format.checksums.is_some() && !Checksums::seal_super(sb) {
+            return Err(EIO);
+        }
         dev.write(0, &buf)
     }
 
@@ -742,6 +813,20 @@ impl Volume {
             put16(&mut buf, 12, self.free_blocks as u16);
             put16(&mut buf, 14, self.free_inodes as u16);
             put16(&mut buf, 16, self.dirs);
+            if let Some(cs) = self.format.checksums {
+                let desc = &mut buf[..64];
+                let unused = (0..self.inodes)
+                    .rev()
+                    .take_while(|&i| !bit_set(&self.inode_bitmap, i))
+                    .count() as u16;
+                put16(desc, 28, unused.min(get16(desc, 28)));
+                if !cs.seal_block_bitmap(desc, &self.block_bitmap)
+                    || !cs.seal_inode_bitmap(desc, &self.inode_bitmap)
+                    || !cs.seal_group(desc)
+                {
+                    return Err(EIO);
+                }
+            }
             dev.write(1, &buf)?;
             self.write_super(dev, false)?;
             dev.flush()?;

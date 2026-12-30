@@ -126,7 +126,10 @@ def check_space(image, log):
     left, right = struct.unpack_from('<QQ', sb, 0x68)
     fsid = left ^ right
     ident = f'{fsid & 0xffffffff:08x}{fsid >> 32:08x}'
-    blocks = total - 4 - inodes // 16
+    overhead = struct.unpack_from('<I', sb, 0x248)[0]
+    if not 0 < overhead < total:
+        raise RuntimeError('invalid ext4 filesystem overhead')
+    blocks = total - overhead
     available = max(0, free - reserved - min(total // 50, 4096))
     stat = f'{ident} 255 ef53 4096 4096 {blocks} {free} {available} {inodes} {unused}'.encode()
     lines = log.read_bytes().replace(b'\r', b'').splitlines()
@@ -150,7 +153,7 @@ def run(args):
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
     disk = out / 'root.img'
     print('creating bootable fixture', flush=True)
-    (out / 'initial.sha256').write_text(fixture.create(disk, boot=True) + '\n')
+    (out / 'initial.sha256').write_text(fixture.create(disk, boot=True, modern=args.modern, inodes=args.inodes) + '\n')
     for index, kernel in enumerate((other, linux, other, other)):
         readonly = index == 3
         before = digest(disk)
@@ -182,6 +185,8 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--modern', action='store_true', help='use modern ext4 feature defaults')
+    parser.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     parser.add_argument('--out', type=Path, required=True, help='new local directory')
     parser.add_argument('--linux-image', type=Path, default=LINUX)
     parser.add_argument('--kernel', type=Path, help='Keruba Image with disk support')
@@ -190,6 +195,8 @@ def main():
     parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     parser.add_argument('--timeout', type=int, default=120, help='seconds per boot')
     args = parser.parse_args()
+    if args.inodes == 4096 and not args.modern:
+        parser.error('--inodes 4096 requires --modern')
     if args.linux_only == bool(args.kernel):
         parser.error('choose exactly one of --linux-only or --kernel')
     if args.timeout <= 0:

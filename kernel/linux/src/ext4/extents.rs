@@ -61,6 +61,7 @@ impl Map {
     pub(super) fn load(
         dev: &mut dyn Device,
         root: &[u8],
+        seed: Option<super::InodeSeed>,
         allocated: impl Fn(u32) -> bool,
     ) -> Result<Self, i32> {
         let (depth, count) = read_header(root, ROOT_SLOTS)?;
@@ -87,6 +88,9 @@ impl Map {
                 return Err(EIO);
             }
             dev.read(block, &mut buf)?;
+            if seed.is_some_and(|s| !s.verify_extent(&buf)) {
+                return Err(EIO);
+            }
             let (leaf_depth, leaf_count) = read_header(&buf, LEAF_SLOTS)?;
             if leaf_depth != 0 || leaf_count == 0 || logical != get32(&buf, HEADER) {
                 return Err(EIO);

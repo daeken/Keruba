@@ -23,9 +23,15 @@ and [open work](#boundaries-and-next-work).
   nanosecond times. The read-only BusyBox view matched the raw counters.
 - `92725f3` extends the boot geometry proof to disk roots. The
   [record proof](../verification/ext4-record/README.md) covers one
-  directory step. The next implementation target is compatibility with
-  the metadata checksums and 64-byte group descriptors made by the
-  pinned formatter with the journal disabled.
+  directory step. `50ef6c0` separates on-disk inode capacity from the
+  limit on live files.
+- The [modern profile](../compat/ext4/README.md) accepts the pinned
+  formatter's 64-byte group descriptors, resize inode and metadata
+  checksums with the journal disabled. The 4,096-inode variant passed
+  four direct boots, four mounted-disk interoperability boots and four
+  Keruba mount-lifecycle boots. The checker accepted every saved disk.
+  Host writeback also passed with a separate checksum seed and a
+  depth-one extent tree.
 
 ## Proof status
 

@@ -12,7 +12,7 @@ import fixture
 
 class FixtureTests(unittest.TestCase):
     def test_fixture_and_read_only_checker(self):
-        scratch = Path('~/keruba-oracle').expanduser()
+        scratch = fixture.ROOT / 'target/integration'
         scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='ext4-test-', dir=scratch) as directory:
             directory = Path(directory)
@@ -67,7 +67,7 @@ done'''
                 fixture.create(a, empty=True)
 
     def test_boot_profile(self):
-        scratch = Path('~/keruba-oracle').expanduser()
+        scratch = fixture.ROOT / 'target/integration'
         scratch.mkdir(parents=True, exist_ok=True)
         shell = runpy.run_path(str(fixture.ROOT / 'scripts/linux_shell.py'))
         self.assertEqual(set(fixture.BOOT_APPLETS), set(shell['APPLETS']) | {'mount', 'umount', 'df'})
@@ -94,6 +94,29 @@ done'''
             self.assertEqual(names, {'.', '..', 'pts'})
             with self.assertRaises(ValueError):
                 fixture.create(Path(directory) / 'bad.img', empty=True, boot=True)
+
+    def test_modern_profile(self):
+        scratch = fixture.ROOT / 'target/integration'
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='ext4-modern-test-', dir=scratch) as directory:
+            a, b, large = (Path(directory) / name for name in ('a.img', 'b.img', 'large.img'))
+            expected = 'f27d8c7c7ad9ebb4539e5037b23e9c9372da31f8144736dc9182f3bc93f746a0'
+            self.assertEqual(fixture.create(a, boot=True, modern=True), expected)
+            self.assertEqual(fixture.create(b, boot=True, modern=True), expected)
+            self.assertEqual(a.read_bytes(), b.read_bytes())
+            self.assertIn('Pass 5', fixture.check(a))
+            sb = a.read_bytes()[1024:2048]
+            self.assertEqual(struct.unpack_from('<II', sb), (256, 4096))
+            self.assertEqual(struct.unpack_from('<III', sb, 92), (0x38, 0x2c2, 0x46b))
+            self.assertEqual(struct.unpack_from('<H', sb, 254)[0], 64)
+            self.assertEqual(struct.unpack_from('<I', sb, 0x248)[0], 21)
+            fixture.create(large, inodes=4096, empty=True, modern=True)
+            self.assertIn('Pass 5', fixture.check(large))
+            sb = large.read_bytes()[1024:2048]
+            self.assertEqual(struct.unpack_from('<I', sb)[0], 4096)
+            self.assertEqual(struct.unpack_from('<I', sb, 0x248)[0], 261)
+            with self.assertRaises(ValueError):
+                fixture.create(Path(directory) / 'invalid.img', inodes=4096, empty=True)
 
     def test_validation(self):
         for size in (7, 129):
