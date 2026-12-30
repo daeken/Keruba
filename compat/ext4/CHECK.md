@@ -48,3 +48,22 @@ succeeded.
 Review `logs/` and the named run directories for commands, serial output,
 resulting disks, hashes and offline checker reports. Keep those artifacts
 local because the detailed logs can include paths on the build machine.
+
+## Review a complete run
+
+Run the [reviewer](../review-disk-check.py) from a checkout with the
+same kernel and harness sources. Keep the original QEMU executable and
+the evidence tree available. The reviewer accepts a clean source build
+with all three profiles. It checks the plan and all step digests, including
+the complete named output trees, rebuilds guest command lines, checks
+serial markers, shutdown and offline checker reports, and compares
+selected read-only hashes, space counts and index transitions.
+
+```sh
+python3 -B compat/test_review_disk_check.py
+python3 -B compat/review-disk-check.py "$run" > "$run/observations.json"
+```
+
+The compact JSON contains counts and hashes. It omits host paths and raw
+disk contents. A forced Linux shutdown is counted separately from a clean
+offline check. The original dirty image must require recovery.

@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Small synthetic checks for review-disk-check.py. Needs no guest inputs."""
+from collections import Counter
+from pathlib import Path
+import runpy
+import shlex
+import tempfile
+import unittest
+
+REVIEW = runpy.run_path(str(Path(__file__).with_name('review-disk-check.py')))
+GATE = REVIEW['GATE']
+BOOT = REVIEW['Boot']
+GOOD = b'ROOT-TEST-PASS\r\nROOT-STATUS:0\r\nKeruba power down\n'
+REPORT = 'e2fsck 1.47.0\n' + ''.join(f'Pass {n}: checked\n' for n in range(1, 6)) + '/tmp/image: 2 blocks\n'
+
+
+class DiskReviewTests(unittest.TestCase):
+    def test_complete_plan(self):
+        steps = GATE['plan'](GATE['PROFILES'], 4, build=True)
+        counts = Counter()
+        for step in steps:
+            if '--kernel' not in step.get('command', []):
+                continue
+            suite = step['name'].rsplit('-', 1)[1]
+            boots = list(REVIEW['expected_boots'](suite, 4))
+            self.assertEqual(len(boots), len({b.label for b in boots}))
+            counts.update(b.guest for b in boots)
+            counts['forced'] += sum(b.label.endswith('forced') for b in boots)
+        self.assertEqual(counts, {'linux': 64, 'keruba': 70, 'forced': 3})
+
+    def test_serial_markers_and_shutdown(self):
+        boot = BOOT('example', 'keruba', 'disk.img')
+        check = REVIEW['check_serial']
+        check(GOOD, boot, 'root')
+        for data in (GOOD + GOOD, b'Kernel panic\n' + GOOD, GOOD.split(b'Keruba')[0],
+                     GOOD.replace(b'STATUS:0', b'STATUS:1'), GOOD.replace(b'Keruba', b'Linux')):
+            with self.assertRaises(ValueError):
+                check(data, boot, 'root')
+        with self.assertRaises(ValueError):
+            check(GOOD, boot, 'fileio')
+        check(b'fileio-ok\n' + GOOD, boot, 'fileio')
+        interop = b"+ trap 'echo INTEROP-FAIL' EXIT\nINTEROP-PASS\nKeruba power down\n"
+        check(interop, boot, 'interop')
+        with self.assertRaises(ValueError):
+            check(b'INTEROP-FAIL\n' + interop, boot, 'interop')
+        linux = BOOT('recovered', 'linux', 'disk.img', replay=True)
+        readback = GOOD.replace(b'Keruba power down', b'[1.0] reboot: Power down')
+        with self.assertRaises(ValueError):
+            check(readback, linux, 'recovery')
+        check(b'EXT4-fs: recovery complete\n' + readback, linux, 'recovery')
+
+    def test_offline_reports(self):
+        check = REVIEW['check_fsck']
+        check(REPORT)
+        for text in (REPORT + 'unexpected changes\n', REPORT.replace('Pass 2', 'Pass 1'),
+                     REPORT.replace('e2fsck', 'skipped'), 'journal recovery required\n'):
+            with self.assertRaises(ValueError):
+                check(text)
+
+    def test_reconstruct_command_from_captured_boot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            directory = base / 'classic-root'
+            directory.mkdir()
+            boot = BOOT('boot-3', 'keruba', 'root.img', readonly=True)
+            record = directory / boot.label
+            disk = directory / boot.disk
+            disk.touch()
+            command = REVIEW['DRIVER']['qemu_command'](
+                '/tools/qemu', base / 'kernel.Image', None, disk, cpus=4, readonly=True, root=True)
+            cmd = record.with_suffix('.command.txt')
+            cmd.write_text(shlex.join(map(str, command)))
+            record.with_suffix('.serial.log').write_bytes(GOOD)
+            record.with_suffix('.stderr.log').touch()
+            record.with_suffix('.e2fsck.log').write_text(REPORT)
+            check = REVIEW['review_boot']
+            origins = set()
+            self.assertEqual(check(directory, 'root', boot, 4, origins), 'clean')
+            original = cmd.read_text()
+            for change in (original.replace('-smp 4', '-smp 2'),
+                           original.replace('root.img', 'other.img'),
+                           original.replace('kernel.Image', 'linux.Image'),
+                           original.replace('true', 'false'),
+                           original.replace('/tools/qemu', '/other/qemu')):
+                self.assertNotEqual(change, original)
+                cmd.write_text(change)
+                with self.assertRaises(ValueError):
+                    check(directory, 'root', boot, 4, origins.copy())
+
+    def test_final_disk_matches_readonly_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            disk = path / 'root.img'
+            disk.write_bytes(b'original')
+            for phase in (2, 3):
+                (path / f'boot-{phase}.sha256').write_text(REVIEW['SHA'](disk))
+            REVIEW['review_effects'](path, 'root', 0)
+            disk.write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                REVIEW['review_effects'](path, 'root', 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

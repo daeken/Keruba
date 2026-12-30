@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Review a complete linux_disk_check.py --all run and emit portable observations."""
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import runpy
+import shlex
+import subprocess
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+GATE = runpy.run_path(str(ROOT / 'scripts/linux_disk_check.py'))
+DRIVER = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
+REF = runpy.run_path(str(ROOT / 'compat/run-busybox-reference.py'))
+SHA = GATE['sha']
+LINUX, KERUBA = 'linux', 'keruba'
+KERNELS = {LINUX: 'linux.Image', KERUBA: 'kernel.Image'}
+
+
+def require(condition, description):
+    if not condition:
+        raise ValueError(description)
+
+
+@dataclass(frozen=True)
+class Boot:
+    label: str
+    guest: str
+    disk: str
+    root: bool = True
+    readonly: bool = False
+    replay: bool = False
+
+
+def expected_boots(suite, cpus):
+    if suite in ('root', 'groups'):
+        for phase, guest in enumerate((KERUBA, LINUX, KERUBA, KERUBA)):
+            yield Boot(f'boot-{phase}', guest, 'root.img', readonly=phase == 3)
+    elif suite == 'capacity':
+        yield Boot('phase-0', KERUBA, 'capacity.img', root=False)
+        yield Boot('phase-1', LINUX, 'capacity.img', root=False, readonly=True)
+    elif suite in ('interop', 'xattr', 'fileio'):
+        for phase, guest in enumerate((LINUX, KERUBA, LINUX, KERUBA)):
+            yield Boot(f'phase-{phase}', guest, 'disk.img' if suite == 'interop' else suite + '.img',
+                       root=False, readonly=phase == 3 and suite != 'interop')
+    elif suite == 'mount':
+        for guest in KERNELS:
+            for case in ('ro-rw-drive', 'ro-ro-drive', 'lifecycle'):
+                label = f'{guest}-{cpus}-{case}'
+                yield Boot(label + '-initial', guest, label + '.img', False, case == 'ro-ro-drive')
+                if case == 'lifecycle':
+                    yield Boot(label + '-reboot', guest, label + '.img', root=False)
+    elif suite == 'remount':
+        for guest in KERNELS:
+            for case in ('nested', 'drive-ro', 'root'):
+                label = f'{guest}-{cpus}-{case}'
+                yield Boot(label, guest, label + '.img', case == 'root', case == 'drive-ro')
+    elif suite == 'indexed':
+        yield Boot('linux-create', LINUX, 'linux-indexed-source.img')
+        yield Boot('guest-readonly', KERUBA, 'readonly-copy.img', readonly=True)
+        yield Boot('guest-metadata', KERUBA, 'writable-copy.img')
+        yield Boot('guest-write', KERUBA, 'writable-copy.img')
+        yield Boot('linux-readback', LINUX, 'writable-copy.img')
+    elif suite == 'orphan':
+        yield Boot('forced', LINUX, 'forced.img')
+        yield Boot('recovered-linux', LINUX, 'recovered-linux.img', replay=True)
+        yield Boot('recovered-keruba', KERUBA, 'recovered-keruba.img')
+        yield Boot('readback', LINUX, 'recovered-keruba.img', readonly=True)
+    elif suite == 'recovery':
+        yield Boot('linux-specimen/forced', LINUX, 'linux-specimen/forced.img')
+        yield Boot('linux-specimen/recovered', LINUX, 'linux-specimen/recovered.img', replay=True)
+        yield Boot('cross-guest', KERUBA, 'cross-guest.img')
+        yield Boot('cross-linux-readback', LINUX, 'cross-guest.img')
+        for point in ('before-commit', 'after-commit', 'mid-checkpoint'):
+            for guest in KERNELS:
+                label = f'{guest}-{point}'
+                yield Boot(label, guest, label + '.img', replay=guest == LINUX)
+    else:
+        raise ValueError(f'unknown guest suite {suite}')
+
+
+def check_serial(data, boot, suite):
+    lines = data.replace(b'\r', b'').splitlines()
+    markers = [b'INTEROP-PASS'] if suite == 'interop' else [b'ROOT-TEST-PASS', b'ROOT-STATUS:0']
+    if suite in ('xattr', 'capacity', 'fileio'):
+        markers.append(suite.encode() + b'-ok')
+    require(all(lines.count(marker) == 1 for marker in markers), f'{boot.label}: pass markers')
+    # Shell tracing prints the declaration of the EXIT trap on success.
+    require(b'INTEROP-FAIL' not in lines and
+            not any(bad in data for bad in (b'Kernel panic', b'Oops:', b'BUG:')),
+            f'{boot.label}: guest failed')
+    power = b'Keruba power down' if boot.guest == KERUBA else b'reboot: Power down'
+    require(lines[-1].endswith(power), f'{boot.label}: poweroff')
+    if boot.replay:
+        require(b'recovery complete' in data, f'{boot.label}: Linux replay')
+
+
+def check_fsck(text):
+    lines = text.splitlines()
+    require(len(lines) == 7 and lines[0].startswith('e2fsck ')
+            and all(lines[n].startswith(f'Pass {n}: ') for n in range(1, 6))
+            and lines[-1].startswith('/tmp/image: ') and lines[-1].endswith(' blocks'),
+            'expected a clean five-pass e2fsck report')
+
+
+def review_boot(directory, suite, boot, cpus, origins):
+    record = directory / boot.label
+    command = record.with_suffix('.command.txt').read_text()
+    args = command.splitlines() if suite == 'interop' else shlex.split(command)
+    # Reconstruct the recorded absolute paths even if the archive has moved.
+    kernel = Path(args[args.index('-kernel') + 1])
+    base = kernel.parent
+    require(base.is_absolute() and Path(args[0]).is_absolute(), f'{record}: tool and image paths')
+    origins.add((str(base), args[0]))
+    require(len(origins) == 1, f'{record}: inconsistent run or emulator')
+    original = base / directory.name
+    initrd = None if boot.root else original / (boot.label + '.cpio')
+    expected = DRIVER['qemu_command'](args[0], base / KERNELS[boot.guest], initrd,
+                                      original / boot.disk, cpus=cpus,
+                                      readonly=boot.readonly, root=boot.root)
+    require(args == list(map(str, expected)), f'{record}: QEMU command')
+    require((directory / boot.disk).is_file() and
+            (boot.root or record.with_suffix('.cpio').is_file()), f'{record}: missing input')
+    check_serial(record.with_suffix('.serial.log').read_bytes(), boot, suite)
+    require(record.with_suffix('.stderr.log').is_file(), f'{record}: missing stderr')
+    if boot.label in ('linux-specimen/forced', 'forced'):
+        suffix = '.e2fsck.txt' if suite == 'orphan' else '.check.txt'
+        require('journal recovery required' in record.with_suffix(suffix).read_text(),
+                'expected a dirty Linux specimen')
+        dump = record.with_suffix('.logdump.txt').read_bytes()
+        if suite == 'recovery':
+            require(b'descriptor block' in dump and b'commit block' in dump, 'missing Linux commit')
+        return 'recovery_required'
+    suffix = '.txt' if suite in ('indexed', 'recovery', 'orphan') else '.log'
+    check_fsck(record.with_suffix('.e2fsck' + suffix).read_text())
+    return 'clean'
+
+
+def load(path):
+    return json.loads(path.read_text())
+
+
+def review_effects(directory, suite, busybox_size):
+    if suite in ('root', 'groups', 'xattr', 'fileio', 'capacity'):
+        label, disk = ('boot', 'root.img') if suite in ('root', 'groups') else ('phase', suite + '.img')
+        phases = (0, 1) if suite == 'capacity' else (2, 3)
+        after = [(directory / f'{label}-{n}.sha256').read_text().strip() for n in phases]
+        require(after[0] == after[1] == SHA(directory / disk), 'read-only disk changed')
+    if suite == 'capacity':
+        observations = []
+        for phase in range(2):
+            lines = (directory / f'phase-{phase}.serial.log').read_bytes().splitlines()
+            reports = [line for line in lines if line.startswith(b'capacity-bytes ')]
+            require(len(reports) == 1, 'capacity report')
+            observations.append(tuple(map(int, reports[0].split()[1:])))
+        fill, wrote, retained, reused = observations[0]
+        require(observations[0] == observations[1] and wrote == 4096 and retained > 0
+                and fill - retained == reused == 8192, 'short write and reclaim counts')
+    if suite == 'groups':
+        def counts(label):
+            rows = load(directory / f'groups-{label}.json')
+            require(len(rows) == 4, 'expected four groups')
+            return [(r['free_blocks'], r['free_inodes'], r['directories']) for r in rows]
+        check = runpy.run_path(str(ROOT / 'compat/ext4/group_checks.py'))['check']
+        initial = counts('initial')
+        for n in range(4):
+            check(initial, counts(n), n, False, busybox_size, 1024)
+    if suite == 'indexed':
+        before, metadata, after = (load(directory / f'index-{stage}.json')
+                                   for stage in ('before', 'metadata', 'after'))
+        require(before['indexed'] and before['mode'] != '0o750'
+                and metadata == dict(before, mode='0o750') and not after['indexed'],
+                'directory index preservation or conversion')
+        require(SHA(directory / 'linux-indexed-source.img') == SHA(directory / 'readonly-copy.img')
+                == (directory / 'source.sha256').read_text().strip(), 'indexed source changed')
+    if suite == 'orphan':
+        state = load(directory / 'forced.state.json')
+        require(state['needs_recovery'] and len(set(state['chain'])) == 2, 'missing orphan list')
+        counters = []
+        for label in ('forced', 'recovered-linux', 'recovered-keruba'):
+            require(SHA(directory / (label + '.img')) == (directory / (label + '.sha256')).read_text().strip(),
+                    f'changed {label} image')
+            result = load(directory / (label + '.state.json'))
+            for inode in state['chain']:
+                item = result['inodes'][str(inode)]
+                require(item['allocated'] == (label == 'forced') and item['links'] == 0,
+                        f'{label} orphan allocation')
+            if label != 'forced':
+                require(not result['needs_recovery'] and not result['last_orphan'], 'orphan cleanup')
+                counters.append((result['free_blocks'], result['free_inodes']))
+        require(counters[0] == counters[1], 'orphan recovery space counts')
+        require((directory / 'readback.sha256').read_bytes() == (directory / 'recovered-keruba.sha256').read_bytes(),
+                'orphan readback changed the disk')
+        require('test result: ok. 1 passed; 0 failed;' in (directory / 'orphan-interruptions.cargo.log').read_text(),
+                'orphan interruption test')
+    if suite == 'recovery':
+        specimen = directory / 'linux-specimen'
+        for tag in ('clean', 'forced', 'recovered'):
+            require(SHA(specimen / f'{tag}.img') == (specimen / f'{tag}.sha256').read_text().strip(),
+                    f'changed {tag} image')
+
+
+def review_suite(directory, cpus, busybox_size, origins=None):
+    if origins is None:
+        origins = set()
+    suite = directory.name.rsplit('-', 1)[1]
+    boots = list(expected_boots(suite, cpus))
+    expected = {directory / (boot.label + '.serial.log') for boot in boots}
+    require(set(directory.rglob('*.serial.log')) == expected, f'{directory.name}: guest log set')
+    counts = Counter()
+    for boot in boots:
+        counts[boot.guest] += 1
+        counts[review_boot(directory, suite, boot, cpus, origins)] += 1
+    review_effects(directory, suite, busybox_size)
+    return counts
+
+
+def provenance(out, p):
+    require(p['worktree_dirty'] is False and p['kernel_origin'] == 'built'
+            and re.fullmatch(r'[a-f0-9]{40,64}', p['git_commit']), 'expected clean source build')
+    for key, inputs in [('sources', GATE['source_inputs']), ('harness', GATE['harness_inputs'])]:
+        require(p[key] == inputs() and p[key + '_sha256'] == GATE['mapping_hash'](p[key]),
+                f'{key} differ from the run checkout')
+    names = sorted(set(p['sources']) | set(p['harness']))
+    commit = p['git_commit']
+    tree = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', '-z', commit, '--', *names],
+                                   cwd=ROOT, text=True)
+    require(sorted(tree.rstrip('\0').split('\0')) == names, 'inputs missing from recorded revision')
+    subprocess.run(['git', 'diff', '--no-ext-diff', '--quiet', commit, '--', *names], cwd=ROOT, check=True)
+    tools = p['tools_sha256']
+    required = {'cargo', 'rustc', 'git', 'qemu', 'docker', 'clang', 'python', 'rust_lld', 'llvm_objcopy'}
+    require(required <= set(tools) <= required | {'rustup'}
+            and all(re.fullmatch(r'[0-9a-f]{64}', value) for value in tools.values()), 'tool digests')
+    toolchain = tomllib.loads((ROOT / 'rust-toolchain.toml').read_text())
+    require(p['rust_release'] == toolchain['toolchain']['channel']
+            and re.fullmatch(r'[A-Za-z0-9_.-]+', p['rust_host']), 'Rust toolchain')
+    pinned = {'linux_image': REF['LINUX_IMAGE_SHA'], 'linux_config': REF['LINUX_CONFIG_SHA'],
+              'busybox': REF['BUSYBOX_SHA']}
+    require(pinned == p['references_sha256'], 'unexpected reference digests')
+    for name, path in [('linux_image', 'linux.Image'), ('linux_config', 'linux.config'),
+                       ('busybox', 'busybox')]:
+        require(SHA(out / path) == pinned[name], f'{name} snapshot')
+    require(SHA(out / 'kernel.Image') == p['kernel_sha256'], 'guest image changed')
+    require(p['qemu_version'] == 'QEMU emulator version ' + REF['QEMU_VERSION']
+            and p['container'] == runpy.run_path(str(ROOT / 'compat/ext4/fixture.py'))['CONTAINER'],
+            'tool versions')
+    return {k: p[k] for k in ('git_commit', 'kernel_sha256', 'references_sha256', 'kernel_origin',
+                              'worktree_dirty', 'qemu_version', 'container', 'rust_release',
+                              'rust_host', 'sources_sha256', 'harness_sha256', 'tools_sha256')}
+
+
+def review(out):
+    path = out / 'manifest.json'
+    m = load(path)
+    cpus = m['cpus']
+    profiles = list(GATE['PROFILES'])
+    require(m['schema'] == 'keruba-disk-check/1' and m['profiles'] == profiles
+            and type(cpus) is int and 1 <= cpus <= 4, 'expected complete disk matrix')
+    timeout = m['guest_timeout_seconds']
+    require(timeout is None or (type(timeout) is int and timeout > 0), 'invalid timeout')
+    inputs = provenance(out, m['provenance'])
+    origins = set()
+    checks = m['checks']
+    require(m['result'] == 'pass' and (m['result'], m['summary']) == GATE['summary'](checks),
+            'incomplete or failed run')
+    plan = GATE['plan'](profiles, cpus, m['guest_timeout_seconds'], build=True)
+    plan[0]['log'] = 'logs/preflight.log'
+    totals, runs, skipped = Counter(), {}, {}
+    for expected, check in zip(plan, checks, strict=True):
+        name = expected['name']
+        if expected['status'] == 'skipped':
+            require(check == expected, f'{name}: unexpected skip')
+            skipped[name] = check['reason']
+            continue
+        expected['status'] = 'pass'
+        if 'command' in expected:
+            expected['exit_code'] = 0
+        expected['log_sha256'] = SHA(out / expected['log'])
+        entry = {'log_sha256': expected['log_sha256']}
+        if '--out' in expected.get('command', []):
+            digest = GATE['artifact_hash'](out / name)
+            expected['artifacts_sha256'] = entry['artifacts_sha256'] = digest
+        require(check == expected, f'{name}: status, command or digest mismatch')
+        if '--kernel' in expected.get('command', []):
+            counts = review_suite(out / name, cpus, (out / 'busybox').stat().st_size, origins)
+            entry.update(counts)
+            totals.update(counts)
+        runs[name] = entry
+    require(len(origins) == 1, 'missing guest runs')
+    _, qemu = origins.pop()
+    require(SHA(qemu) == inputs['tools_sha256']['qemu'], 'QEMU binary changed')
+    return {'schema': 'keruba-disk-review/1', 'provenance': inputs, 'cpus': cpus,
+            'profiles': profiles, 'guest_timeout_seconds': m['guest_timeout_seconds'],
+            'manifest_sha256': SHA(path), 'runs': runs, 'skipped': skipped, 'totals': totals}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(review(args.directory), indent=2, sort_keys=True))
+    except (OSError, KeyError, ValueError, RuntimeError, IndexError, TypeError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f'Incomplete or inconsistent disk evidence: {exc}\n')
