@@ -1,0 +1,29 @@
+# Reading the AArch64 observations
+
+The [matrix](../linux-matrix.json) points into the JSON record using
+JSON Pointers. Each row covers the named cases only. The record contains
+stream bytes in hex for small cases, EOF, wait results, declared file
+effects, seeds, tool versions, image and input digests and the hashes of
+the external manifests. For SSH it gives byte counts and SHA-256 digests
+of the matched streams. Key-bearing archives and private keys are excluded.
+
+With [the pinned inputs](../../docs/linux-initramfs.md) installed locally,
+choose a fresh directory and run the following from the checkout root.
+
+```sh
+run="$HOME/keruba-oracle/paired-review"
+python3 -B scripts/linux_check.py --network --out "$run"
+python3 -B compat/review-linux-check.py "$run" > "$run/observations.json"
+```
+
+The reviewer requires a successful complete run and the original sources,
+tools and raw files in place. It rechecks the Linux and Keruba transcripts,
+the command lines and hashes, and the independent SSH, shell and probe
+checks. A different host, system cpio metadata, ephemeral credentials and
+fresh run paths can change digests between experiments. Use one archive
+within each comparison. Keep the original run directory outside Git.
+
+With `--stress`, the reviewer also requires the 25-login series and both
+500-iteration immediate-interrupt tests. Without that flag these metrics
+are null. A failed run cannot be substituted for a passing record. See
+[the log](../../docs/progress.md) for observed Linux timing failures.

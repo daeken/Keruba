@@ -1,0 +1,290 @@
+# The AArch64 initramfs image
+
+This is the contract for [keruba-linux](../kernel/linux/src/main.rs) and its
+opt-in [network build](../kernel/linux-net/Cargo.toml). Both run one trusted
+root workload at a time on a single QEMU CPU. The same dispatcher can run
+multiple guest processes. The original M1, M2b and M3 probes retain their
+own profiles and acceptance criteria.
+
+## Reproduce a boot
+
+From the checkout root on the development Mac, Rust 1.100.1 with its locked
+components, QEMU 11.1.4, Clang and Python 3.10+ are required. Inputs and raw
+evidence stay outside Git. A cold checkout can reproduce the
+[BusyBox binary](../compat/m4/README.md) in
+`~/keruba-oracle/m4-busybox/build/busybox`. Linux itself is needed only for
+the paired checks. The network build has a separate, locked, no-std
+dependency graph. Fetch it once before using SSH.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+bash scripts/linux_build.sh
+python3 -B scripts/linux_shell.py --kernel target/linux/image/Image
+```
+
+The serial launcher builds its [PID 1](../compat/shell/init.c) and packs a
+new external CPIO. To retain the exact archive add `--archive-out` with a
+new filename outside the checkout. With no `--kernel` it builds the current
+source. The shell has its own session and controlling terminal. `exit` or
+Ctrl-D lets its waiting parent request poweroff. Try the following in ash.
+
+```sh
+tty
+ps
+printf 'Keruba\n' >/tmp/message
+cat /tmp/message
+seq 1 50000 | wc -l
+sleep 1 & wait
+exit
+```
+
+For a separate boot with no C collector, use a host `cpio` to package
+the [shell script](../compat/shell/simple-init.sh) as PID 1. This test
+runs the same archive twice per kernel. Its manifest records the exact
+QEMU commands, including `-kernel`, `-initrd` and the console arguments.
+
+```sh
+python3 -B compat/shell/test_cpio.py --kernel target/linux/image/Image \
+  --linux-image "$HOME/keruba-oracle/6.12.121/out/Image" \
+  --out "$HOME/keruba-oracle/system-cpio-example"
+```
+
+SSH also uses the local Docker daemon to run the pinned AArch64
+`dropbearkey` offline, plus the host OpenSSH tools. Follow the
+[Dropbear recipe](../compat/dropbear/README.md) for the local artifacts.
+
+```sh
+cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml
+python3 -B scripts/linux_ssh.py
+```
+
+For ordinary kernel development `bash scripts/linux_build.sh --network`
+produces `target/linux/network/Image`. Add `--trace` to either build for a
+separate diagnostic image that prints syscall numbers, returns and faults.
+Tracing changes the console stream and is excluded from byte comparisons.
+
+## Ingress and physical ownership
+
+The boot input is a raw arm64 Image. Its 64-byte header describes the text
+offset and full in-memory size, including NOBITS pages. No initramfs, ELF
+fixture or applet lives in the kernel. QEMU supplies the FDT address in x0
+and places the uncompressed archive using `-initrd`. See the checked-in
+[launch command](../compat/run-busybox-reference.py), the
+[entry and vectors](../kernel/linux/src/entry.S) and the
+[linker script](../kernel/linux/linker.ld).
+
+The launcher is part of the trust boundary. It supplies a single Cortex-A72
+with EL1h entry, translation and caches initially disabled, DAIF masked,
+GICv3, PL011, PL031, physical timer and PSCI through HVC. Use the pinned
+`virt-10.0` board with 512 MiB, TCG, no firmware or drives. The baseline
+omits DMA-capable VirtIO devices. There is no guest attestation of the
+launcher, memory topology or peripherals.
+
+| Half-open physical interval | Use and exclusion |
+| --- | --- |
+| `0x40000000..0x40080000` | Loader prefix, permanently withheld |
+| `0x40080000..0x44000000` | Kernel reservation. Only the linked image is mapped, with RX text, read-only XN data, writable XN storage, a guard and an 8 MiB privileged stack |
+| `0x44000000..0x48000000` | 16,384 separately leased 4 KiB user frames. No identity map |
+| `0x48000000..0x60000000` | Privileged read-only XN input reservation, including the FDT and initrd, withheld for the entire boot |
+
+The bootstrap first establishes the fixed privileged mappings and range
+checks the FDT header and declared size before reading through them.
+[The parser](../kernel/linux/src/fdt.rs) requires a single memory bank, an
+empty reserve map, no reserved-memory children, and chosen initrd bounds.
+The runner supplies `rdinit=/init`. The FDT is at most 2 MiB, the initrd
+at most 16 MiB. [Layout admission](../kernel/linux/src/layout.rs) checks
+the linked end and exact RAM bank, containment and page-rounded separation
+of the two inputs, and the exact output pool before minting its sole owner.
+A rejected layout, archive or init reports a reason and stops before EL0.
+Unexpected privileged faults and hardware invariant failures are terminal.
+
+[The newc reader](../kernel/linux/src/newc.rs) checks lengths, alignment,
+padding, names, types and trailer. It accepts regular files, directories,
+symlinks and character nodes. Paths cannot escape the root. There is no
+archive hard-link reconstruction or decompression. Failure discards the
+whole partially constructed namespace by ending the boot.
+
+## Translation and lifetime
+
+[The memory service](../kernel/linux/src/memory.rs) serializes every
+operation. A private generation identifies a space slot. A bound context
+carries its principal and the exact space key. PIDs and virtual addresses
+convey no authority. A checked batch reserves IDs before mutating the
+allocator or installing pages. Exhausted capacity or identity space returns
+`ENOMEM`. There are 24 address-space slots, with up to 32 separate 2 MiB
+regions backed by private L3 tables per space. ASID zero is shared. A root
+change breaks the old mapping and completes a full local invalidation
+before installing a replacement.
+
+The [frame index allocator](../kernel/linux/src/frame_ids.rs) keeps a
+cursor into unused frames and a stack of scrubbed indices. Issue and
+release each take constant time. Its [proof](../verification/frame-ids/README.md)
+checks that the unused suffix, recycled indices and charged leases form
+a partition. A lease stays charged through cut and acknowledgement.
+Physical withdrawal, scrub and exclusive ownership are caller obligations.
+
+Each frame record retains its lease, revision, owner, VA and permission.
+A first use zeroes the uninitialized suffix through the exclusive privileged
+scratch VA `0x60000000`. A clean reused page already has a verified zero
+suffix. The scratch mapping is retired before publishing the user mapping.
+Only the loader can create executable user pages. Reads and writes check
+the active space, overflow and the exact permissions of every covered
+page. The [range proof](../verification/range/README.md) covers arithmetic
+and iteration through each intersecting page. The service still has to
+select the right records and root. Copies take place with EL0 stopped and the ledger borrowed, with no
+borrow surviving a scheduling point.
+
+A space cut blocks new translations and selects the idle root if necessary.
+For each effect the software cut precedes the invalid store. The
+[backend](../kernel/linux/src/platform.rs) checks the old descriptor,
+completes prior accesses and issues `DSB ISHST`, `TLBI VMALLE1`, `DSB ISH`,
+`ISB` after clearing the entry. A readback precedes the single-use
+withdrawal. Reprotection keeps the same binding and advances the revision.
+Release consumes the withdrawal, zeroes the frame, checks all 512 words
+with volatile loads, and withdraws scratch before returning that frame to
+the free stack. Draining a space retires every resident effect before
+making its slot available. The normal poweroff path requires every slot
+vacant and the entire managed pool accounted for.
+
+`keruba.audit=memory` enables an A/B check in the same image. A is written
+and withdrawn, B is installed at the same VA and read independently, then
+A is scrubbed, reissued under a fresh lease and read as all zero. Old access
+is refused after the frame cut and after the space cut. The original
+400-byte M3 ELF also runs directly as PID 1. The smoke requires its status
+and a second audit after all 130 pages have retired, including real reuse
+of the last frame without another initialization pass.
+
+## Process and ABI boundary
+
+[The executable loader](../kernel/linux/src/exec.rs) checks native static
+ELF64 little-endian AArch64 `ET_EXEC` programs with at most 16 load
+segments. Page-rounded load ranges must be disjoint, readable, congruent
+and within `0x10000..0x08000000`. W+X, an executable stack and an
+interpreter segment are refused. A bounded shebang can name a static
+interpreter. A failed exec destroys any candidate mappings and leaves the
+calling image intact. A successful exec switches the bound context and
+closes close-on-exec descriptors.
+
+The initial 16-byte-aligned stack has argc, argv, environment, auxiliary
+vector and the executable name. Argument and environment storage together
+fit in 32 KiB and 256 strings. The 512 KiB RW/NX stack ends at
+`0x3ff00000` with an unmapped guard below. The RX signal-return trampoline
+is at `0x3ffff000`. A separate `brk` and eager private anonymous or
+file-backed mappings in `0x10000000..0x38000000` support static musl.
+No dynamic linker, copy-on-write, executable mmap, shared memory, futex
+or general Linux thread implementation is included.
+
+One thread runs per process, with 16 task slots. Fork eagerly copies pages.
+Vfork parks the parent and transfers the exclusive context until exec or
+exit. The serialized dispatcher saves general registers, TLS, FP and SIMD,
+rotates on traps and preempts EL0 using a physical timer of about 20 ms.
+Every blocked call retains only its number and scalar arguments plus any
+timeout or mask state. The next attempt resolves the descriptors and
+checks its user buffers again. After a full pass with all live calls
+blocked, the scheduler waits for a short timer tick, polling serial and
+optional devices again about 2 ms later. There is no concurrent kernel
+execution or multicore fairness claim.
+
+The personality supports child wait and reaping, process groups and
+sessions, a bounded Linux signal subset, clock and interval timers,
+supplementary groups and selected system queries. Unknown syscall numbers
+return raw `-ENOSYS`. Unsupported options can return specific errors.
+The service has one root identity. It does not isolate multiple users or
+implement general credentials, namespaces or resource accounting.
+
+## RAM files and terminals
+
+The RAM filesystem has a 16 MiB data arena, 128 inode slots, 192 directory
+entries and generation-checked node identities. A retained executable,
+working directory or open file can outlive its directory entry. The open
+description owns the offset and status flags. Duplication and fork share
+it, and the final reference releases its backing object. There are 64
+descriptors per task, 256 open descriptions, 16 pipes of 4096 bytes each,
+and four PTYs. Staged transfers are at most 16 KiB. A pipe reader observes
+EOF only after all write descriptions close and buffered data drains.
+
+File accounting tracks 4 KiB pages written, including writes of zeros.
+Growing a file by truncation creates holes. Reads return zeros there and
+`stat` omits those pages from its count of 512-byte blocks. The allocator
+still reserves contiguous RAM for the full logical length. Directory size
+is 40 bytes plus 20 per name. The metadata test compares a short transcript
+including sparse files, hard links, symlinks and `du` on both kernels.
+
+`sendfile` stages at most 16 KiB from a regular RAM file and advances the
+shared or explicit input position by the bytes the output accepted.
+The filesystem commits data and metadata directly to RAM. `sync`,
+`syncfs`, `fsync` and `fdatasync` order these stores. Descriptor-based
+calls reject closed and path-only descriptors. The two file-level calls
+also reject pipes and terminals. No disk writeback or persistence is implied.
+
+The serial console has canonical and raw input, echo, job control and a
+bounded output queue. Before filling the last slot in the 4096-byte
+canonical input queue, the driver gives readers a turn if a complete line
+is present. An overlong line keeps 4095 data bytes and its delimiter.
+The next record remains readable on both the console and a PTY.
+Committing a console write precedes service of the
+queued bytes at the next trap. This ordering lets the writer advance before
+a host reacts to the last byte. PTYs support the master and slave operations
+needed by Dropbear. Unsupported line-discipline modes and general device
+discovery remain outside this contract.
+
+A proc mount publishes read-only per-task entries in 98 dedicated metadata
+slots. The PID is also the generation. Reaping drops those entries, so an
+old descriptor cannot read a new task in the same slot. The view includes
+`self`, `uptime`, `comm`, `status`, the first 24 fields of `stat` and up
+to 4096 bytes of the exec-time argv block in `cmdline`. CPU times count
+EL0 execution and syscall service, with untracked fault and child counters
+left at zero. Reads can observe changes between calls. Final-component
+`fd/N`, `cwd`, `exe` and `root` links resolve for the calling process.
+There is no arbitrary access to another process's memory or descriptors.
+The devpts mount accepts only the documented guest setup. These are small
+views for the measured programs, with no general mount or unmount service.
+
+## Optional network boundary
+
+The network build adds [VirtIO MMIO](../kernel/linux/src/virtio.rs) and
+[smoltcp 0.14.0](../kernel/linux-net/Cargo.lock). Four privileged Device
+pages at `0x0a000000..0x0a004000` cover 32 transports. The driver expects
+one modern QEMU Ethernet device with the prescribed MAC and one entropy
+device. It uses split rings of depth eight, fixed descriptor buffers and
+polling. The private cursor checks completions against outstanding work,
+including 16-bit wire wrap. RX relies on the pinned device completing in
+publication order. TX and entropy have one request in flight at a time.
+The driver performs full-system barriers and bounded completion waits.
+Its BSS pages stay pinned outside the user pool for the whole boot.
+Ordinary shutdown resets the devices and checks queue state.
+
+The launcher and QEMU are trusted to provide coherent identity DMA and to
+touch only posted buffers. There is no SMMU or hardware enforcement of
+this assumption. The entropy device is backed by host `/dev/urandom`.
+Only this profile supplies `AT_RANDOM`, `getrandom` and random device
+bytes. Device and transport design references are the
+[VirtIO 1.2 specification](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
+and [QEMU network options](https://www.qemu.org/docs/master/system/invocation.html).
+
+The guest configures `eth0` at `10.0.2.15/24`. There are 12 TCP endpoints
+with one pending connection per listener, four UDP endpoints, and 16 KiB
+per direction per endpoint. TCP accept hands off the connected socket
+and installs a successor behind the existing listener description. This
+profile supports inbound SSH over restricted QEMU user networking, with
+a single dynamic port on `127.0.0.1`. It has no external route, DNS,
+DHCP or general outbound TCP client. The launcher uses fresh disposable
+client and server keys, strict host-key checking and a public-key-only
+server. A paired test uses one private archive for all four boots.
+Handled exits remove the credentials and the archive. Host crashes and
+uncatchable termination remain outside cleanup guarantees.
+
+## Evidence
+
+- [BusyBox acceptance](../compat/m4/README.md) specifies exact streams,
+  EOF, status, filesystem effects, the separate policy case and the raw
+  serial transcript. [Direct shell tests](../compat/shell/README.md)
+  exercise job control and immediate interrupts separately.
+- [Guest probes](../compat/smoke/README.md) cover actual faults, teardown,
+  signal return, preemption, terminal I/O and boot refusals.
+- [SSH comparison](../compat/dropbear/README.md) covers an unrecognized
+  key, authenticated commands, binary transfer, PTY and shutdown.
+- [Verification](verification.md) scopes the software proofs. The
+  [inventory](../verification/inventory.json) keeps the linked allocator,
+  launch provenance, architecture, drivers, filesystem and Linux behavior
+  open. No result here establishes safety for arbitrary guest programs.

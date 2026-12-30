@@ -5,7 +5,7 @@
     "tag": "v6.12.121",
     "commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
     "profiles": {
-      "aarch64-lp64": {"role": "primary", "machine": "virt-10.0", "qemu_version": "11.1.4", "oracle": "not_run"},
+      "aarch64-lp64": {"role": "primary", "machine": "virt-10.0", "qemu_version": "11.1.4", "oracle": "reproduced"},
       "x86_64-lp64": {"role": "opt_in", "machine": "pc-q35-10.0", "qemu_version": "11.1.4", "oracle": "not_run"}
     }
   },
@@ -27,6 +27,16 @@
       "policy_cases": ["m3-deferred-call"],
       "criterion": "To claim the full paired-observation set, report the listed paired matches and the demonstrated policy rejection without the unsupported effect. Report the intentional difference. No x86-64 dependency."
     },
+    "M4-busybox": {
+      "profile": "aarch64-lp64",
+      "linux_cases": ["m4-busybox-corpus", "m4-serial"],
+      "criterion": "Repeat the M3 paired observations and all 15 remaining batch cases plus the exact serial session on two fresh boots of each kernel sharing one archive."
+    },
+    "dropbear": {
+      "profile": "aarch64-lp64",
+      "linux_cases": ["dropbear-ssh"],
+      "criterion": "Use the separate restricted VirtIO profile, one private archive, two fresh boots per kernel and the complete public-key, stream, PTY and shutdown checks."
+    },
     "early-x86_64": {
       "profile": "x86_64-lp64",
       "linux_cases": ["m3-static-entry", "m3-write-exit", "m3-bad-fd", "m3-bad-range", "m3-unknown-number"],
@@ -36,12 +46,16 @@
     "ltp-later": {"linux_cases": [], "criterion": "Select tests by admitted behavior surface and prerequisites, not pass counts; no default full-suite claim."}
   },
   "surfaces": [
-    {"id": "m3-static-entry", "surface": "ELF and process entry", "behavior": "Curated, native, little-endian LP64 static ET_EXEC transfers to the user entry under the declared minimal process image, with no PT_INTERP.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
-    {"id": "m3-write-exit", "surface": "Native syscall entry, stdio and termination", "behavior": "Raw write on inherited fd 1 preserves exact bytes and reports their count; one thread exits with the selected observed code and no further user execution.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
-    {"id": "m3-bad-fd", "surface": "Descriptor error and raw errno", "behavior": "Raw write to a known closed fd returns EBADF and emits no user bytes.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
-    {"id": "m3-bad-range", "surface": "User-buffer error", "behavior": "Raw write to valid fd 1 from an unmapped address for one byte returns EFAULT without output or a privileged fault.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
-    {"id": "m3-unknown-number", "surface": "Unassigned native syscall number", "behavior": "An out-of-range native number returns ENOSYS through the Linux ABI with no effect or guest failure.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
-    {"id": "m3-deferred-call", "surface": "Assigned but intentionally deferred syscall", "behavior": "Proposed example: Linux uname succeeds with a valid output buffer; Keruba rejects with raw ENOSYS and leaves the buffer unchanged. This is a policy case, never an oracle match.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
+    {"id": "m3-static-entry", "surface": "ELF and process entry", "behavior": "Curated, native, little-endian LP64 static ET_EXEC transfers to the user entry under the declared minimal process image, with no PT_INTERP.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-static-entry"}},
+    {"id": "m3-write-exit", "surface": "Native syscall entry, stdio and termination", "behavior": "Raw write on inherited fd 1 preserves exact bytes and reports their count; one thread exits with the selected observed code and no further user execution.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-write-exit"}},
+    {"id": "m3-bad-fd", "surface": "Descriptor error and raw errno", "behavior": "Raw write to a known closed fd returns EBADF and emits no user bytes.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-bad-fd"}},
+    {"id": "m3-bad-range", "surface": "User-buffer error", "behavior": "Raw write to valid fd 1 from an unmapped address for one byte returns EFAULT without output or a privileged fault.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-bad-range"}},
+    {"id": "m3-unknown-number", "surface": "Unassigned native syscall number", "behavior": "An out-of-range native number returns ENOSYS through the Linux ABI with no effect or guest failure.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-unknown-number"}},
+    {"id": "m3-deferred-call", "surface": "Assigned but intentionally deferred syscall", "behavior": "With a writable output sentinel, Linux getcpu succeeds. Keruba returns raw ENOSYS and preserves the sentinel. The probe records exit 0 on Linux and 77 on Keruba.", "status": {"aarch64-lp64": "unsupported", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/policy/m3-deferred-call"}},
+    {"id": "m4-busybox-corpus", "surface": "BusyBox 1.37.0 static musl", "behavior": "The 15 named non-M3 cases in the full frozen archive agree on separate raw output and error streams, EOF, wait result and declared filesystem effects.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases"}},
+    {"id": "m4-serial", "surface": "BusyBox interactive ash", "behavior": "Exact raw serial prompts, echoed commands, interrupt after the recorded 100 ms pause, subsequent successful command, false status and shell exit 7.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/interactive"}},
+    {"id": "m4-script-init", "surface": "Shell script as PID 1", "behavior": "A separate system-packed newc archive starts ash via a shebang, pipes seq through wc to a file, prints 10000 through cat and powers off on both kernels.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/system_cpio"}},
+    {"id": "dropbear-ssh", "surface": "Dropbear 2026.95 on the restricted VirtIO profile", "behavior": "Unknown key denial, authenticated command with binary input, 139264-byte echo and interactive PTY agree on observed streams and statuses. Both kernels power off after the authenticated request.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "unknown"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/ssh"}},
     {"id": "startup-expanded", "surface": "Process initialization", "behavior": "General argv/envp, auxv (including HWCAP, vDSO and AT_RANDOM), TLS and libc startup beyond the curated entry fixture.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
     {"id": "dynamic-exec", "surface": "Dynamic linking and exec", "behavior": "PIE/ET_DYN, ELF interpreter, relocations, execve and loader/userland integration.", "status": {"aarch64-lp64": "out_of_scope", "x86_64-lp64": "out_of_scope"}, "evidence": {}},
     {"id": "vm", "surface": "User virtual memory", "behavior": "mmap, munmap, mprotect, brk, demand faults, sharing and page permissions as seen from userspace; not the internal frame lifecycle.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},

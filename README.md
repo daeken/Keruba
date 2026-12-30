@@ -7,36 +7,71 @@ boundaries. The core is independent of the Linux ABI. The long-term goal is
 **full Linux userspace ABI compatibility**, so unmodified Linux programs can
 run on Keruba. Linux kernel modules and internal kernel APIs are not targets.
 
-## Where we are
+## Run BusyBox on Keruba
 
-- **Boot and CPU entry:** AArch64 boots on QEMU and has smoke tests for serial
-  output, privileged exception entry, a GICv3 timer interrupt, and fail-stop
-  behavior. An opt-in x86-64 serial boot already exercises a second architecture;
-  it is not at parity with AArch64.
-- **Authority and memory:** Verus checks bounded host-only capability operations
-  (including revocation) and a [physical memory planner](crates/memory-plan/README.md).
-  The verified code is not linked into the kernel. The AArch64
-  [memory activation image](kernel/m2b-activation/README.md) builds and passes
-  static checks; that image has not been run, and managed RAM is not yet in use.
-- **Linux userspace:** The pinned Linux reference ran the first static test ELF.
-  Keruba’s [host witness](crates/m3-fixture-plan/README.md) checks that same ELF,
-  models its initial pages and stack, and exercises a bounded `write` and `exit`.
-  Keruba has not run the ELF at EL0, so there is no paired runtime result yet.
+The AArch64 userspace image boots an **external initramfs** in QEMU, loads
+a real `/init` at EL0 and runs unmodified, statically linked BusyBox 1.37.0
+with musl. For an interactive serial shell on the development Mac, run
 
-## Where we’re going
+```sh
+python3 -B scripts/linux_shell.py
+```
 
-1. **Finish the AArch64 memory bring-up (M2).** Observe the activation image on
-   the pinned QEMU machine, then establish managed frames, mapping withdrawal,
-   and safe reuse after scrubbing.
-2. **Run real userspace (M3–M5).** Run the unmodified static Linux ELF at EL0
-   and compare its output and exit status against Linux. Then boot BusyBox from
-   an initramfs and bring up the equivalent userspace path on x86-64.
-3. **Build toward a full Linux userspace (M6–M10).** Add VirtIO networking and
-   TCP/IP, VirtIO block and ext4, dynamic linking and glibc, then aim for Ubuntu
-   with systemd and SSH. After QEMU, the hardware path is EC2 Nitro and then
-   selected physical hardware for a 10GbE router.
+Try `ps`, `tty`, `echo hello >/tmp/message` or `seq 1 50000 | wc -l`. Ctrl-C
+interrupts the foreground command. Type `exit` or Ctrl-D to shut down. Files
+live in guest RAM. The launcher builds the kernel and PID 1, checks the
+external BusyBox digest and passes a fresh CPIO archive to QEMU.
 
-## Try it: AArch64 QEMU
+For a **local SSH shell**, use the optional network image and Dropbear
+2026.95. The launcher creates temporary keys, pins the guest host key and
+connects through a restricted QEMU network forwarded to IPv4 loopback.
+
+```sh
+python3 -B scripts/linux_ssh.py
+```
+
+A new checkout needs Rust 1.100.1, Clang, Python 3.10+, QEMU 11.1.4 and the
+[pinned BusyBox artifact](compat/m4/README.md). SSH also needs OpenSSH,
+local Docker for offline key generation,
+[Dropbear and dropbearkey](compat/dropbear/README.md) and the separate
+network dependency cache. Populate that cache once with
+`cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml`.
+Both launchers build offline and expect local inputs under
+`~/keruba-oracle/`. The guest uses a single virtual CPU and trusted root
+programs. Use this private test environment only with trusted inputs.
+
+## Check the userspace image
+
+```sh
+python3 -B scripts/linux_check.py
+python3 -B scripts/linux_check.py --paired
+python3 -B scripts/linux_check.py --network
+```
+
+The first command runs host checks and standalone QEMU probes. The second
+adds the pinned Linux 6.12.121 reference and two boots per kernel with one
+shared archive. It uses the pinned collector build (LLVM 21.1.6 on this
+Mac) and also checks a separate shell-script initrd packed by system
+`cpio`. The third includes both sets and a four-boot SSH comparison.
+
+The [recorded run](compat/results/arm64-2026-12-30.json) has **20 matching
+batch cases and an exact interactive transcript**. A separate `getcpu`
+probe records Keruba's deliberate `-ENOSYS`. Add `--stress` for 500
+immediate interrupts per kernel and, with networking, 25 consecutive
+logins. This stricter timing test sometimes sees repeated output on
+Linux and reports a failure. The frozen interactive case waits 100 ms
+after the ready marker. See the [measured scope](docs/linux-compatibility.md)
+and [image contract](docs/linux-initramfs.md).
+
+Verus checks the shared scratch-window decisions, boot geometry, user
+page walks, address-space authority, per-frame retirement, frame index
+accounting and the VirtIO ring cursor. Hardware behavior, composition of
+the linked memory service and the Linux personality remain
+outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
+still has static evidence only. The x86-64 profile exercises boot and serial.
+Dynamic linking, SMP and persistent filesystems remain future work.
+
+## Independent boot and architecture probes
 
 Install [rustup](https://rustup.rs/), Python 3, and QEMU with
 `qemu-system-aarch64` (`brew install qemu` on macOS). From the repo root:
@@ -121,6 +156,7 @@ hardware effects still require a refinement proof.
 - [Decision records](docs/adr/0001-core-authority-boundaries.md)
 - [Verification workflow and trust inventory](docs/verification.md)
 - [Linux behavioral reference and compatibility tracking](docs/linux-compatibility.md)
+- [Development log](docs/progress.md)
 
 We defer proofs, not provability. The trust inventory distinguishes what Verus
 proves from what is tested or only specified. Neither a standalone proof nor a

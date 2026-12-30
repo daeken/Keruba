@@ -1,0 +1,437 @@
+{
+  "schema": "keruba-arm64-observations/1",
+  "local_run": "check-20261230-06",
+  "manifests_sha256": {
+    "manifest.json": "4fcb429e40807519714c804786f536d961e94d0b7a66622f090d449d22b17d24",
+    "archive/archive.json": "612b6dbed29d7406a16161486fb2cd52ecf1c326c603e6674015dceb8db16b0c",
+    "linux/manifest.json": "8538abaf34b0e4d3e8ee5e9833b965b324e19cdb9f9d9671f530e1c10cbae2b9",
+    "paired/manifest.json": "f7270242e234a8aa3b0ce3294cc8de7008ff6c9892bbe8d0fad1c1082fedc0a8",
+    "guest/results.json": "59bb2d16b75921bef45d9863a528cc93133417384944f0ddd82522c7191570f2",
+    "network-guest/results.json": "4fdfbda6233e92086656a6fdfc92f4c66bce64557fa62273b9bdb8ce141b8645",
+    "system-cpio/manifest.json": "dbfd85b0be5b93f443ffa14975b7e79e7cd4c09e6bca3c95d646acc8825d0c5e",
+    "concurrent-linux/manifest.json": "5d450aae35491ae83aa0e9ca4803b122eec87c431d9eaaa3096c7bbd99e6e755",
+    "concurrent-keruba/manifest.json": "ad47bb535c60c40cc6fdfa06bdf5cda64d18e2dc8b71390a518913bf6e923430",
+    "shell-metadata/manifest.json": "d012a4f12dc71eeea362085068f0b4f24792181fa996a24b629f6963f777c959",
+    "ssh/manifest.json": "171a4e95b0a6688a990bb6af75101772a1ca854c0bb66e823cea4161396d0dc8"
+  },
+  "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "inputs_sha256": "7b91687b57e6479988524e1dae6232897c1f4866d921e54ebeac8af5f588d6c6",
+  "kernels": {
+    "image.Image": "4ae5010b4c9c53b76f86bb19ec3fe4079af761d1a98bbdb569414136ebeb5150",
+    "network.Image": "00d080fc074a2cafac57199f4a3dde10d12238b46d4e551e3aed867dc7ac062f"
+  },
+  "corpus": {
+    "linux": {
+      "release": "6.12.121",
+      "commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
+      "image_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+      "config_sha256": "5829d0ac95989bfdd7850b9d77cabc2f80e23b0ec710bc8f19a7c6f910c32c85"
+    },
+    "qemu": {
+      "version": "QEMU emulator version 11.1.4",
+      "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+    },
+    "boots_per_kernel": 2,
+    "archive": {
+      "bytes": 1342464,
+      "sha256": "bf9c49191d2fae520b67e4e9f864bd0a1bdef017310de274362f4c66e2bc506c"
+    },
+    "busybox": {
+      "version": "1.37.0",
+      "config_sha256": "010fd8684baa74f5d917ab21070208c956346f12c6210c26996a3027236f9ea3",
+      "source_sha256": "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4"
+    },
+    "binaries": {
+      "init": "84c2d430cdaf9e8e8803dc0d5ec767ea08f9d8165c378f70883d274327b5a0d8",
+      "bin/busybox": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+      "m3/abi-probe": "556f3660f63c47f5d4e554d3bcf63f9f9499ccb7feb5c19b9ae15c6c7a61c197",
+      "m3/fixture": "cd0543b5fcd847bbcb43e55d06c679898c3003b40b05d7680f28418ca677ca34"
+    },
+    "tools": {
+      "clang": "Homebrew clang version 21.1.6",
+      "linker": "LLD 23.1.5 (https://github.com/rust-lang/llvm-project.git 0a5579eb649d3634a9c30ac873300cc2944fa070) (compatible with GNU linkers)"
+    },
+    "seeds": [
+      17,
+      93,
+      513
+    ],
+    "runner_sha256": "d796c67b8ff3d44a17b49780a95fb62a975703d34cb10119eb57993edf5c8d2b",
+    "interrupt_pause_ns": 100000000,
+    "matched_cases": {
+      "busybox-true": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "busybox-false": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          1
+        ],
+        "effects": {}
+      },
+      "busybox-echo": {
+        "stdout_hex": "4b65727562612042757379426f780a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "m3-static-entry": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "m3-write-exit": {
+        "stdout_hex": "4b4552554241204d33000a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          42
+        ],
+        "effects": {}
+      },
+      "m3-bad-fd": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "m3-bad-range": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "m3-unknown-number": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "busybox-files": {
+        "stdout_hex": "4100420a7375622f7061796c6f61640a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {
+          "/tmp/m4": {
+            "mode": 16877,
+            "data_hex": ""
+          },
+          "/tmp/m4/sub": {
+            "mode": 16877,
+            "data_hex": ""
+          },
+          "/tmp/m4/sub/payload": {
+            "mode": 33184,
+            "data_hex": "4100420a"
+          },
+          "/tmp/m4/link": {
+            "mode": 41471,
+            "data_hex": "7375622f7061796c6f6164"
+          },
+          "/tmp/m4/missing": null
+        }
+      },
+      "busybox-missing": {
+        "stdout_hex": "",
+        "stderr_hex": "6361743a2063616e2774206f70656e20272f746d702f6d342f6d697373696e67273a204e6f20737563682066696c65206f72206469726563746f72790a",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          1
+        ],
+        "effects": {}
+      },
+      "busybox-pipeline": {
+        "stdout_hex": "35303030300a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "busybox-descriptors": {
+        "stdout_hex": "696e686572697465640a",
+        "stderr_hex": "6368696c64207374646572720a",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {
+          "/tmp/m4-fd": {
+            "mode": 33188,
+            "data_hex": "696e686572697465640a"
+          }
+        }
+      },
+      "busybox-shebang": {
+        "stdout_hex": "74776f20776f7264730a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "busybox-signal": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "signal",
+          15,
+          "no-core"
+        ],
+        "effects": {}
+      },
+      "upstream-pipefail": {
+        "stdout_hex": "44656661756c743a0a74727565207c20747275653a0a300a310a74727565207c2066616c73653a0a310a300a66616c7365207c20747275653a0a300a310a657869742032207c20657869742033207c206578697420343a0a340a300a506970656661696c206f6e3a0a74727565207c20747275653a0a300a310a74727565207c2066616c73653a0a310a300a66616c7365207c20747275653a0a310a300a657869742032207c20657869742033207c206578697420343a0a340a300a506970656661696c206f66663a0a74727565207c20747275653a0a300a310a74727565207c2066616c73653a0a310a300a66616c7365207c20747275653a0a300a310a657869742032207c20657869742033207c206578697420343a0a340a300a446f6e650a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "upstream-if-status": {
+        "stdout_hex": "4f6b3a300a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "upstream-background-pipe": {
+        "stdout_hex": "4261636b67726f756e646564207069706573207368616c6c206861766520746865697220737464696e207265646972656374656420746f202f6465762f6e756c6c0a5a65726f3a300a5a65726f3a300a446f6e650a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "generated-17": {
+        "stdout_hex": "74776f203135390a6362630a64630a63616a0a74776f203135300a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "generated-93": {
+        "stdout_hex": "6363650a64660a74776f2037380a74776f203132330a796573203136330a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "generated-513": {
+        "stdout_hex": "74776f203132390a7965732038350a6266660a6363620a74776f203135330a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      }
+    },
+    "policy": {
+      "m3-deferred-call": {
+        "linux": {
+          "stdout_hex": "",
+          "stderr_hex": "",
+          "stdout_eof": true,
+          "stderr_eof": true,
+          "status": [
+            "exit",
+            0
+          ],
+          "effects": {}
+        },
+        "keruba": {
+          "stdout_hex": "",
+          "stderr_hex": "",
+          "stdout_eof": true,
+          "stderr_eof": true,
+          "status": [
+            "exit",
+            77
+          ],
+          "effects": {}
+        }
+      }
+    },
+    "interactive": {
+      "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a5e430d0a6b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+      "status": [
+        "exit",
+        7
+      ]
+    }
+  },
+  "system_cpio": {
+    "boots_per_kernel": 2,
+    "archive_sha256": "4fc1ce882ec1a7483da8294ae2de6b65a2a5836b9612f6787322baa57c856de9",
+    "init_sha256": "1b03abab79455a1855f1902e747371e05580d477fcfad7dd019a92ba48887e59",
+    "packer": "bsdcpio 3.5.3 - libarchive 3.7.4 zlib/1.2.12 liblzma/5.4.3 bz2lib/1.0.8 ",
+    "script_output_hex": "53544152545f4153480d0a31303030300d0a4c4153545f4153480d0a"
+  },
+  "ssh": {
+    "boots_per_kernel": 2,
+    "archive": {
+      "sha256": "b22c1a673a0f36b571404c5e22340baad1bec1332f68ce9add8fbacb32fee4c1",
+      "bytes": 1713664
+    },
+    "binaries": {
+      "busybox": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+      "dropbear": "933b06f114c5af4b3e73916f2b2760bf9f753f412d0cf18aec7cf543685b12cf",
+      "dropbearkey": "032e62518901c666d65fbfce907b4fc986e5b96eb764df51d9a58089ce269999"
+    },
+    "client": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+    "statuses": {
+      "unauthorized": 255,
+      "command": 37,
+      "bulk": 0,
+      "pty": 23
+    },
+    "matched_streams": {
+      "ssh-unauthorized-stdout.bin": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ssh-unauthorized-stderr.bin": {
+        "bytes": 48,
+        "sha256": "48a1ee5cd2e0f3a376b03624364e39fb7b186088de9640d11eb656bf7de03b73"
+      },
+      "ssh-stdout.bin": {
+        "bytes": 41,
+        "sha256": "94e88ff1cf9c1ae3336a3c1cc663c9f6547adc2dae9f49824c7cac18ab2efc06"
+      },
+      "ssh-stderr.bin": {
+        "bytes": 18,
+        "sha256": "f42e9bcc502890114e9e923a334f36091a31f2ce24cf73559c01317b34b9f342"
+      },
+      "ssh-bulk-stdout.bin": {
+        "bytes": 139264,
+        "sha256": "0d392a37ca031c3c72d9cc2fcfbdaec0c56cbb828015e77971544b07e5eb0e33"
+      },
+      "ssh-bulk-stderr.bin": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ssh-pty-transcript.bin": {
+        "bytes": 145,
+        "sha256": "4ce9dd820440f83efdd14c5bfbd0e45d34fccfd4154cc286c2285b3fa037a20f"
+      },
+      "ssh-pty-stderr.bin": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "consecutive_logins": null,
+    "concurrent_sessions": {
+      "command_exit": 37,
+      "pty_exit": 23
+    }
+  },
+  "additional_checks": {
+    "guest_probes_on_both_profiles": [
+      "fixture",
+      "memory-reuse",
+      "pipe",
+      "range",
+      "signal",
+      "clock",
+      "vm",
+      "guard",
+      "tty",
+      "tty-input",
+      "exec",
+      "preempt",
+      "pty-guest",
+      "execat-groups",
+      "file-io",
+      "missing-init",
+      "malformed-newc",
+      "bad-newc-magic",
+      "traversal-newc",
+      "newc-trailing-data",
+      "wrong-elf",
+      "write-execute",
+      "missing-initrd",
+      "wrong-ram"
+    ],
+    "shell_archive_sha256": "912425e6b29d7d1167526ab1f723192bc7baff1d8b29dd917af794eb30814b04",
+    "metadata_transcript_sha256": "7750951adc178d5c946646a0f52bc789a6650b688cd1e737bdf64517b91fbdd0",
+    "immediate_interrupts_per_kernel": null
+  }
+}

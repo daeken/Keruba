@@ -1,12 +1,38 @@
-# Initial Linux behavior reference
+# Linux behavior reference
 
 **Pin:** upstream Linux stable **`v6.12.121`**, commit **`9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4`**. This is a fixed point in the [6.12 longterm series](https://www.kernel.org/category/releases.html), not a floating `6.12.y`, a distro kernel, or a security-update policy. Use the same pin for both native LP64 profiles; AArch64 is primary, x86-64 is opt-in. A change of kernel, Kconfig, machine, or oracle inputs requires a new profile revision and paired reruns, not silent reuse of results.
 
-**Evidence now:** the upstream tag and its peeled commit were checked, the official release archive matched the published SHA-256, and the Kconfig recipe was exercised for both architectures. Both selected QEMU machine/CPU configurations initialized in a paused, no-guest check. An external validation run on 2026-12-10 then built and booted the AArch64 guest and accepted one Linux-side positive `m3-write-exit` observation with the runner described below; that run is not committed evidence, the x86-64 guest has not been built or booted, and **no Linux/Keruba differential result exists for either profile.** This pin defines the proposed experiment, not a reproduced oracle observation or a proof of Keruba. The [compatibility matrix](../compat/linux-matrix.json) records this distinction. Review of this decision and its exclusions belongs to the orchestrator with architecture and adversarial input before integration.
+## Measured AArch64 behavior
+
+The [recorded comparison](../compat/results/arm64-2026-12-30.json) maps to
+the finite rows in the [matrix](../compat/linux-matrix.json). The
+[BusyBox corpus](../compat/m4/README.md) used one external archive for
+two Linux boots and two Keruba boots. Only the kernel changed. Twenty
+batch cases agreed, including all five M3 matches, three selected upstream
+tests and three generated scripts. The raw interactive session also agreed
+through Ctrl-C, a subsequent command and shell exit 7. The remaining batch
+case recorded an explicit difference. Linux accepted `getcpu`. Keruba
+returned `-ENOSYS` without changing the destination.
+
+The [SSH comparison](../compat/dropbear/README.md) has a separate device
+profile with a restricted loopback forward. All four boots shared one
+temporary key-bearing archive. Only the kernel, host serial log and
+ephemeral loopback port varied. No general socket, networking or
+authentication conformance follows from those cases. The x86-64 Linux
+guest and broader Linux interfaces remain unmeasured.
+
+Run `python3 -B scripts/linux_check.py --network` with the
+[local prerequisites](linux-initramfs.md) to regenerate both experiments
+and the additional direct-shell and guest checks. Add `--stress` for
+repeated logins and immediate Ctrl-C. The latter can catch intermittent
+duplicate output even on Linux. The [reviewer](../compat/results/README.md)
+requires the full requested set of checks to pass. The run manifest
+records the kernel source digests and copied images, including uncommitted
+sources. Changes to either kernel or oracle inputs require new comparisons.
 
 ## Pinned virtual machines
 
-These are offline reference guests, not Keruba boot, memory-authority, or DMA contracts. Use QEMU **11.1.4**, full-system emulation with `-accel tcg,thread=single`, one vCPU, 512 MiB RAM, serial only, no networking, no drives, no added PCI or virtio devices, no host passthrough. Boot a matching native 64-bit Linux image and external, uncompressed `newc` initramfs containing a small trusted `/init` collector and the fixture; don't use a distro rootfs. Record hashes of the QEMU executable and boot artifacts for a run.
+The baseline profiles below cover the offline corpus. See the [separate Keruba boot and DMA contract](linux-initramfs.md). Use QEMU **11.1.4**, full-system emulation with `-accel tcg,thread=single`, one vCPU, 512 MiB RAM, serial only, no networking, no drives, no added PCI or virtio devices, no host passthrough. Boot a matching native 64-bit Linux image and external, uncompressed `newc` initramfs containing a small trusted `/init` collector and the fixture; don't use a distro rootfs. Record hashes of the QEMU executable and boot artifacts for a run.
 
 | Item | AArch64 primary | Early x86-64 opt-in |
 | --- | --- | --- |
@@ -109,7 +135,10 @@ It rejects a frame that is not a complete LF-terminated line (one trailing CR is
 
 Host dependencies for the run: `python3`, a cross compiler command (`--cc`, default `aarch64-linux-gnu-gcc`, supplying static AArch64 glibc for the collector), QEMU 11.1.4 implementing `virt-10.0`, and the externally built `Image` with its `.config`. The runner fetches nothing and does not build the kernel; use the source and configuration recipe above. Every run gets a new scratch directory; `--workdir DIR` names only its parent and `--keep` retains it. On a host without a native cross compiler, give a pinned container (the Debian bookworm digest above, with `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross` installed from the same snapshot) a bind mount of that parent at the identical absolute path, and pass a compiler command in which `{workdir}` (also exported as `KERUBA_WORKDIR`) is the run directory, for example `--workdir /scratch/runs --cc 'docker exec -w {workdir} keruba-oracle-cc aarch64-linux-gnu-gcc'` with the container mounting `/scratch/runs` at `/scratch/runs`. The runner never pulls or builds a container itself. Host tests for the observation parser and these conventions, with no QEMU boot, run with `python3 compat/test_run_linux_reference.py`.
 
-A pass is a Linux-side observation for `m3-write-exit` only. It does not run Keruba, does not make a pair or a compatibility claim, and leaves the matrix unchanged: no row becomes `match` or `mismatch`. No Linux source, headers, toolchain, Image or initramfs is committed. An independent replay on 2026-12-10 re-ran the exact recorded Image, config, QEMU and initramfs digests with the documented command and reproduced the same four frames, exit code 42 and clean power-down; that is a replay of one Linux-side observation, not a second build, not a pair and not matrix evidence. Only this positive case exists; the other `m3-*` cases and the x86-64 profile are unexercised.
+This original runner observes only Linux `m3-write-exit`. Its December 10
+replay reproduced the same four frames and power-down. The paired results
+above use the later shared collector. No Linux sources, headers, binaries
+or archives are included here.
 
 ## Milestones and matrix updates
 
@@ -119,11 +148,16 @@ A pass is a Linux-side observation for `m3-write-exit` only. It does not run Ker
 - **Early x86-64**: independent QEMU boot/serial is useful but proves no Linux ABI cases. Claim the analogous fixture behavior only after a separate x86-64 paired run; it is not an AArch64 M3 dependency. A fixture executable is identical across the two kernels **on each architecture**, never across ISAs.
 - Treat matrix rows as behavior-specific, not coverage units. `unknown` means no accepted result, `match` and `mismatch` require paired evidence, `unsupported` requires evidence of an explicit reviewed Keruba rejection, and `out_of_scope` defines an exclusion. Neither a reviewed rejection nor a skipped case is a Linux match. In each row, key `evidence` by profile and reference the accepted manifest(s); never promote an entire syscall family or one architecture on another case's evidence.
 
-## Small differential plan (not yet run)
+## M3 cases in the paired corpus
 
-1. **Freeze the input.** Use one known ELF per architecture, built externally from project-owned freestanding fixture source and audited before admission: native little-endian LP64 `ET_EXEC`, static with no `PT_INTERP`, simple disjoint `PT_LOAD` ranges, one entry/thread, no libc, TLS, runtime relocations or vDSO dependencies. Same ELF SHA-256 on both kernels; use the native raw syscall ABI and no probe fallback. Prescribe a minimal aligned entry stack; if using a case selector, use one fixed `argv[1]` token from a closed list, not general argv/envp compatibility. Fix a valid fd 1 sink and a known closed fd for the negative run. Record the exact case inputs and mark the Linux oracle environment as unfiltered (no seccomp or syscall interception). Eventual fixtures contain no copied Linux code or headers.
-2. **Separate application observations from guest transport.** Run the ELF as an ordinary child of the Linux `/init` collector, not as Linux PID 1 (Linux's PID 1 termination behavior is not the comparison). Hand the child a pipe on fd 1, drain through EOF, and collect `waitpid` status, distinguishing code from signal. Keruba runs its trusted static init fixture and reports the raw bytes accepted by the actual checked output path and the recorded `exit` transition, separately from boot/log bytes. A proposed transport is a bounded case-ID/length/base64 frame plus a typed termination frame emitted by trusted collectors; do not scrape a congratulatory serial line. Test the collector with missing/duplicate frames and timeouts; these are infrastructure failures, not expected rejections. Keep deadlines and output bounds fixed and detect writes after termination. Do not use QEMU's exit code as the fixture's exit code.
-3. **Require these observables** (proposed expectations, not measured Linux results). A fixture can check its raw return and use distinct `exit` codes for checks, avoiding a dependency on tracing. Use fresh boots or equivalent clean state; a separate invocation can select each subcase of the same audited ELF.
+The collector invokes the original [400-byte fixture](../kernel/m3-fixture-probe/fixture/README.md)
+for `m3-write-exit` and a [static raw ABI probe](../compat/m4/abi-probe.S)
+for the other five cases. Each runs as a child of the same static PID 1 on
+both kernels. The probe selects the case with one digit in `argv[1]` and
+checks raw returns before exiting. The collector drains stdout and stderr
+through EOF and records the child's actual wait status separately from
+serial boot messages, guest shutdown and QEMU exit. The host checks
+bounded frames, raw interactive bytes and the exact policy direction.
 
 | Matrix ID | Inputs and acceptance condition |
 | --- | --- |
@@ -132,7 +166,7 @@ A pass is a Linux-side observation for `m3-write-exit` only. It does not run Ker
 | `m3-bad-fd` | Write one valid byte to a known closed fd: raw `-EBADF`, empty stdout, normal fixture exit after confirming the errno. |
 | `m3-bad-range` | Write one byte from address zero (unmapped in both controlled profiles) to valid fd 1: raw `-EFAULT`, empty stdout, normal fixture exit after confirming the errno. A kernel panic or signal is not an errno. |
 | `m3-unknown-number` | Issue native syscall number `0x3fffffff` (verify unassigned at the pin, not an x32-tagged number). Require raw `-ENOSYS`, empty stdout, and normal exit after checking the result, not silently succeeding. |
-| `m3-deferred-call` | Use an assigned call not in the fixture ABI, e.g. `uname` with a valid writable buffer prefilled with a sentinel. Linux is expected to succeed; Keruba is expected to return raw `-ENOSYS` and preserve the entire buffer. Encode the two outcomes in distinct normal exit codes, with no stdout. Report as a policy rejection, not as oracle parity. Internal `Unsupported` does not by itself establish the Linux-facing errno. |
+| `m3-deferred-call` | Call AArch64 `getcpu` (168) with a writable destination initialized to `0x42`. Linux returns success and the probe exits 0. Keruba returns raw `-ENOSYS`, the full eight-byte sentinel is unchanged and the probe exits 77. Both streams are empty. This is the explicit policy rejection. |
 
 To record a **reproduced oracle observation**, retain a run manifest for the exact case/profile: tag and commit, archive/config/kernel/ROM/QEMU/initramfs/fixture digests as applicable, toolchain IDs, exact arguments and collector revision, bounded environment and run limits, raw logs and parsed results, and the observation repeated in a fresh Linux guest. No instrumentation may substitute for executing the fixture. A matrix `match` additionally needs the corresponding Keruba revision, launch/fixture provenance and paired observation. Byte comparisons are literal; any later normalization (e.g. addresses, times or PIDs) must be per case with raw values retained and an explicit semantic predicate. Missing results stay unknown; publish unexpected Linux outcomes rather than adjusting the comparator to make Keruba pass.
 
