@@ -1,6 +1,6 @@
 use super::*;
 use crate::ext4::{
-    Attributes, MAX_BLOCKS, ROOT_INO, Time, put16,
+    Attributes, MAX_BLOCKS, ROOT_INO, Reserve, Time, put16,
     tests::{Disk, image},
     xattr,
 };
@@ -187,6 +187,99 @@ fn partial_write_initializes_unwritten_extent_from_zero() {
     let mut expected = [0; BLOCK_SIZE];
     expected[31..34].copy_from_slice(b"new");
     assert_eq!(dev.disk.block(physical), &expected);
+}
+
+#[test]
+fn full_volume_write_can_split_an_in_file_reservation() {
+    let (mut volume, mut dev, ino, mut meta) = fixture(&[]);
+    for start in [0, 4, 8, 12] {
+        let reserve = Reserve::new(0, start * BLOCK_BYTES as i64, 3 * BLOCK_BYTES as i64).unwrap();
+        meta.size = reserve.size(meta.size);
+        volume.reserve_range(&mut dev, ino, meta, reserve).unwrap();
+    }
+    let before = map(&volume, &mut dev, ino);
+    assert!(before.nodes().is_empty());
+    for logical in 0..3 {
+        let (physical, unwritten) = before.physical(logical).unwrap();
+        assert!(unwritten);
+        // Allocated unwritten blocks may contain old physical bytes.
+        dev.disk.block(physical).fill(0x7f);
+    }
+
+    let filler = vec![0x5a; volume.free_blocks() as usize * BLOCK_SIZE];
+    let filler_meta = Metadata {
+        size: filler.len() as u64,
+        ..meta
+    };
+    volume.create(&mut dev, filler_meta, &filler).unwrap();
+    assert_eq!(volume.free_blocks(), 0);
+    let sectors = volume.allocated_sectors(&mut dev, ino).unwrap();
+
+    let offset = BLOCK_BYTES + 3;
+    assert_eq!(volume.edit_range(&mut dev, ino, meta, offset, b"X"), Ok(()));
+    assert_eq!(volume.free_blocks(), 0);
+    assert_eq!(volume.allocated_sectors(&mut dev, ino), Ok(sectors));
+    volume.finish(&mut dev).unwrap();
+
+    let reopened = Volume::open(&mut dev).unwrap();
+    let after = map(&reopened, &mut dev, ino);
+    for logical in 0..3 {
+        assert_eq!(
+            after.physical(logical),
+            before.physical(logical).map(|(p, _)| (p, false))
+        );
+    }
+    assert_eq!(after.physical(3), None);
+    assert_eq!(after.physical(4), before.physical(4));
+    assert_eq!(reopened.free_blocks(), 0);
+    let mut actual = vec![0xff; meta.size as usize];
+    let mut expected = vec![0; actual.len()];
+    expected[offset as usize] = b'X';
+    assert_eq!(
+        reopened.read(&mut dev, ino, 0, &mut actual),
+        Ok(expected.len())
+    );
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn full_volume_failed_zeroout_plan_leaves_the_reservation_unchanged() {
+    let (mut volume, mut dev, ino, mut meta) = fixture(&[]);
+    let reserve = Reserve::new(0, 0, 3 * BLOCK_BYTES as i64).unwrap();
+    meta.size = reserve.size(meta.size);
+    volume.reserve_range(&mut dev, ino, meta, reserve).unwrap();
+    let before = map(&volume, &mut dev, ino);
+    let (first, _) = before.physical(0).unwrap();
+    dev.disk.block(first).fill(0x7f);
+
+    let filler = vec![0x5a; volume.free_blocks() as usize * BLOCK_SIZE];
+    let filler_meta = Metadata {
+        size: filler.len() as u64,
+        ..meta
+    };
+    volume.create(&mut dev, filler_meta, &filler).unwrap();
+    assert_eq!(volume.free_blocks(), 0);
+    dev.disk.writes.clear();
+    dev.overwrites.clear();
+
+    // The expanded plan can include block zero, but it cannot allocate the
+    // final byte in the next logical page. Neither plan may stage data.
+    let data = vec![0x5c; 2 * BLOCK_SIZE + 1];
+    let larger = Metadata {
+        size: 3 * BLOCK_BYTES + 1,
+        ..meta
+    };
+    assert_eq!(
+        volume.edit_range(&mut dev, ino, larger, BLOCK_BYTES, &data),
+        Err(ENOSPC)
+    );
+    assert!(dev.disk.writes.is_empty());
+    assert!(dev.overwrites.is_empty());
+    assert_eq!(volume.state, State::Dirty);
+    assert_eq!(volume.stat(&mut dev, ino), Ok(meta));
+    assert_eq!(volume.free_blocks(), 0);
+    assert_eq!(map(&volume, &mut dev, ino).physical(0), Some((first, true)));
+    assert!(dev.disk.block(first).iter().all(|&byte| byte == 0x7f));
 }
 
 #[test]

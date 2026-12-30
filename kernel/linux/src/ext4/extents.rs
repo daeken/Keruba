@@ -180,6 +180,14 @@ impl Map {
         (delta < u32::from(extent.len)).then(|| (extent.physical + delta, extent.unwritten))
     }
 
+    pub(super) fn unwritten_extent(&self, logical: u32) -> Option<core::ops::Range<u64>> {
+        let page = u64::from(logical);
+        self.spans()
+            .iter()
+            .find(|span| span.unwritten && u64::from(span.logical) <= page && page < span.end())
+            .map(|span| u64::from(span.logical)..span.end())
+    }
+
     pub(super) fn nodes(&self) -> &[u32] {
         let count = self.nodes.iter().take_while(|&&block| block != 0).count();
         &self.nodes[..count]

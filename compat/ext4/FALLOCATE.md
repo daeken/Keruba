@@ -9,6 +9,13 @@ A file with [unwritten extents](https://docs.kernel.org/filesystems/ext4/ifork.h
 uses the range path so its reservations stay in the extent map, even
 past EOF. Reads return zeros until a page is initialized.
 
+When the disk is full, splitting an unwritten extent to initialize one
+page can require another extent-tree block. Keruba retries the conversion
+by zeroing up to eight adjacent unwritten pages on each side within the
+resulting file size. If even that layout needs a new block, the operation
+can still return `ENOSPC`. This includes some fragmented `KEEP_SIZE`
+reservations extending beyond the new end of file.
+
 ## Reproduce the workload
 
 `test_fallocate.py` runs a freestanding AArch64 syscall probe on a disposable

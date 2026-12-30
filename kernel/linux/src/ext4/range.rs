@@ -1,12 +1,35 @@
 //! Staged byte-range edits to regular files without a full-file RAM buffer.
+use core::ops::Range;
+
 use super::{
-    BLOCK_SIZE, Block, Device, EFBIG, EINVAL, EIO, EROFS, MAX_FILE_BYTES as MAX_SIZE, Map,
-    Metadata, S_IFMT, S_IFREG, State, Volume, block_count,
+    AllocationMap, BLOCK_SIZE, Block, Device, EFBIG, EINVAL, EIO, ENOSPC, EROFS,
+    MAX_FILE_BYTES as MAX_SIZE, Map, Metadata, S_IFMT, S_IFREG, State, Volume, block_count,
 };
 
 mod window;
 
 const BLOCK_BYTES: u64 = BLOCK_SIZE as u64;
+// Bound zeroing to 32 KiB on each side of the caller's write.
+const MAX_ZEROOUT_PAGES: u64 = 8;
+
+fn expand_unwritten(map: &Map, touched: &Range<u32>, eof: u64) -> Range<u32> {
+    if touched.is_empty() {
+        return touched.clone();
+    }
+    let mut expanded = touched.clone();
+    if let Some(left) = map.unwritten_extent(touched.start)
+        && u64::from(touched.start) - left.start <= MAX_ZEROOUT_PAGES
+    {
+        expanded.start = left.start as u32;
+    }
+    if let Some(right) = map.unwritten_extent(touched.end - 1)
+        && right.end <= eof
+        && right.end - u64::from(touched.end) <= MAX_ZEROOUT_PAGES
+    {
+        expanded.end = right.end as u32;
+    }
+    expanded
+}
 
 impl Volume {
     /// Edit an existing regular inode. Empty `data` truncates to `meta.size`.
@@ -41,7 +64,7 @@ impl Volume {
         let old_map = self.map(dev, ino, &inode, old)?;
         inode.set_metadata(meta)?;
 
-        let touched = (bytes.start / BLOCK_BYTES) as u32..block_count(bytes.end) as u32;
+        let mut touched = (bytes.start / BLOCK_BYTES) as u32..block_count(bytes.end) as u32;
         // Preallocation past EOF survives ordinary writes and growth.
         // Explicit shrinking truncation drops the mappings past the new end.
         let shrink = data.is_empty() && meta.size <= old.size;
@@ -57,20 +80,38 @@ impl Volume {
         let mut bitmap = self.block_bitmap;
         let mut new_map = Map::new();
         let map = if remap {
-            self.assign_pages(
-                &mut bitmap,
-                ino,
-                &old_map,
-                keep,
-                |logical, prior| {
-                    if touched.contains(&logical) {
-                        Some(false)
-                    } else {
-                        prior
-                    }
-                },
-                &mut new_map,
-            )?;
+            let plan = |bitmap: &mut AllocationMap, map: &mut Map, pages: &Range<u32>| {
+                self.assign_pages(
+                    bitmap,
+                    ino,
+                    &old_map,
+                    keep,
+                    |logical, prior| {
+                        if pages.contains(&logical) {
+                            Some(false)
+                        } else {
+                            prior
+                        }
+                    },
+                    map,
+                )
+            };
+            if let Err(error) = plan(&mut bitmap, &mut new_map, &touched) {
+                if error != ENOSPC {
+                    return Err(error);
+                }
+                // An in-place conversion can need an extra extent leaf.
+                // Avoid the split by zeroing nearby reserved pages when the
+                // exact map cannot fit. Retry before staging any data writes.
+                let expanded = expand_unwritten(&old_map, &touched, block_count(meta.size));
+                if expanded == touched {
+                    return Err(ENOSPC);
+                }
+                bitmap = self.block_bitmap;
+                new_map = Map::new();
+                plan(&mut bitmap, &mut new_map, &expanded)?;
+                touched = expanded;
+            }
             inode.set_extent_payload(&new_map);
             &new_map
         } else {
