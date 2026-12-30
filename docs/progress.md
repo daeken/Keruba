@@ -1,7 +1,8 @@
 # Keruba development log
 
 30 December 2026 · Started on main at `b5a64d3`. The original handoff and
-status review stay local. Inputs and raw logs live under `~/keruba-oracle/`.
+status review stay local. Pinned inputs live under `~/keruba-oracle/`.
+Disk evidence stays outside Git under `target/integration/`.
 
 The [SMP profile](smp.md) runs BusyBox and Dropbear with one to four
 AArch64 CPUs in QEMU. CPU 0 owns kernel services. Independent processes
@@ -49,6 +50,10 @@ and [open work](#boundaries-and-next-work).
   on four CPUs. Linux read the file created through the local console
   and appended a line. A read-only Keruba SSH boot saw both lines and
   left the whole disk byte-identical.
+- The [indexed directory test](../compat/ext4/INDEXED.md) grew four
+  leaves and 64 files on Linux. Keruba read every file from a read-only
+  copy, then edited a writable copy on four CPUs. Linux checked the
+  resulting three-block linear directory. All four disk checks passed.
 
 ## Proof status
 
@@ -335,7 +340,8 @@ in `bulk-20261230-02`. Seven altered transcripts failed the host test.
 
 ## Boundaries and next work
 
-One to four QEMU CPUs, trusted root programs, RAM storage and coherent DMA only.
+One to four QEMU CPUs, trusted root programs, RAM or one supported ext4
+volume and coherent DMA only.
 The next steps depend on the [open obligations](../verification/inventory.json).
 
 - The scheduler owner can connect the chosen slot to the context taken by

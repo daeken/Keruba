@@ -66,8 +66,9 @@ This attaches the image read-write; use only a disposable image.
 journal disabled (`-O ^has_journal`). The 16 MiB, 256-inode version uses
 compat `0x38`, incompat `0x2c2`, and ro-compat `0x46b`, including
 `metadata_csum`, `64bit`, `flex_bg`, `dir_index`, and `resize_inode`. Its
-directories start as linear directories with checksum tails; enabling
-`dir_index` does not mean every directory is an htree. The resize inode uses
+directories start as linear directories with checksum tails. A directory
+index is optional. The [indexed test](INDEXED.md) grows one
+on Linux and checks how Keruba reads and changes it. The resize inode uses
 indirect blocks and a reserved group-descriptor block. The image is still
 unpartitioned, single-group, 4 KiB-block, no-journal, and uses the same fixed
 UUID/time, root ownership, no reserved blocks, and deterministic population.

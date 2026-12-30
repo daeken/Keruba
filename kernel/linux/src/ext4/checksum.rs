@@ -214,6 +214,21 @@ impl Checksums {
 }
 
 impl InodeSeed {
+    /// HTree roots checksum the occupied prefix and the eight-byte tail
+    /// with its final checksum word zeroed. The unused index space between
+    /// them does not participate in the CRC.
+    pub(super) fn verify_index(self, block: &[u8; BLOCK_SIZE], end: usize) -> bool {
+        if end > BLOCK_SIZE - 8 {
+            return false;
+        }
+        // A Linux conversion from a linear directory can leave the old
+        // dirent trailer's length/type in dt_reserved. Hash it verbatim.
+        let prefix = crc32c(self.0, &block[..end]);
+        let reserved = &block[BLOCK_SIZE - 8..BLOCK_SIZE - 4];
+        let sum = crc32c(crc32c(prefix, reserved), &[0; 4]);
+        sum == read32(block, BLOCK_SIZE - 4)
+    }
+
     pub(super) fn verify_dir(self, block: &[u8]) -> bool {
         block.len() == BLOCK_SIZE
             && block[DIR_DATA_LEN..DIR_DATA_LEN + DIR_TAIL_PREFIX.len()] == DIR_TAIL_PREFIX
@@ -296,6 +311,25 @@ mod tests {
         sb[0x175] = 1;
         assert!(Checksums::seal_super(&mut sb));
         sb
+    }
+
+    #[test]
+    fn index_hashes_the_occupied_entries_and_actual_tail_only() {
+        let mut block = [0; BLOCK_SIZE];
+        let seed = InodeSeed(0x55aa55aa);
+        block[..64].fill(0x31);
+        block[BLOCK_SIZE - 8..BLOCK_SIZE - 4].copy_from_slice(&[12, 0, 0, 0xde]);
+        let mut covered = [0x31; 72];
+        covered[64..].copy_from_slice(&[12, 0, 0, 0xde, 0, 0, 0, 0]);
+        write32(&mut block, BLOCK_SIZE - 4, crc32c(seed.0, &covered));
+        assert!(seed.verify_index(&block, 64));
+        block[64] ^= 1;
+        assert!(seed.verify_index(&block, 64));
+        for pos in [63, BLOCK_SIZE - 8, BLOCK_SIZE - 1] {
+            block[pos] ^= 1;
+            assert!(!seed.verify_index(&block, 64));
+            block[pos] ^= 1;
+        }
     }
 
     #[test]

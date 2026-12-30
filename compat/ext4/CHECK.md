@@ -22,9 +22,10 @@ python3 -B scripts/linux_disk_check.py --all --cpus 1 --out target/integration/d
 
 The runner exercises the fixture and [host tests](HOST.md) once. For
 each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
-[mount lifecycle](MOUNT.md) and [remounts](REMOUNT.md). The journal
-profile adds [recovery](RECOVERY.md). The other profiles record a skip
-for recovery. These tests need no network or login.
+[mount lifecycle](MOUNT.md) and [remounts](REMOUNT.md). The modern and
+journal profiles also exercise [indexed directories](INDEXED.md). The
+journal profile adds [recovery](RECOVERY.md). The manifest marks
+inapplicable checks as skipped. These tests need no network or login.
 
 The runner checks the pinned local Rust, QEMU, Linux Image and configuration,
 BusyBox and cached Debian container. It records tool and reference hashes

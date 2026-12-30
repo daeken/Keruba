@@ -1,7 +1,7 @@
 //! All 4 KiB formats share one allocation engine. Checksummed volumes
 //! have a 64-byte descriptor, optional online-growth reservations and an
-//! optional internal journal. The inode decoder rejects indexed directories
-//! even when the filesystem advertises support for them.
+//! optional internal journal. A checksummed directory can be linear or
+//! have a single HTree root pointing directly to its leaves.
 use super::{Block, EIO, EOPNOTSUPP, checksum::Checksums, get16, get32};
 
 #[derive(Clone, Copy)]

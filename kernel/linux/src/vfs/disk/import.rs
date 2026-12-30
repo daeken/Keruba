@@ -79,15 +79,13 @@ impl Vfs<'_> {
             let mut block = [0; BLOCK_SIZE];
             let mut position = 0usize;
             links[index] = 2;
-            // This profile admits only materialized, linear directories.
+            // The volume validates any index root before we enumerate its leaves.
             if d.metadata.size > u64::from(vol.blocks()) * BLOCK_SIZE as u64 {
                 return Err(EIO);
             }
             for offset in (0..d.metadata.size).step_by(BLOCK_SIZE) {
-                if vol.read(dev, ino, offset, &mut block)? != BLOCK_SIZE {
-                    return Err(EIO);
-                }
-                dir::decode(&block, vol.dir_limit(), |id, tag, name| {
+                let limit = vol.read_directory_block(dev, ino, offset, &mut block)?;
+                dir::decode(&block, limit, |id, tag, name| {
                     position += 1;
                     if position <= 2 {
                         let (target, expected) = if position == 1 {

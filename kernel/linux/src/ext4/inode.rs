@@ -8,6 +8,7 @@ use super::{
 pub(super) const PAYLOAD_SIZE: usize = 60;
 const I_BLOCK: usize = 0x28;
 const EXTENTS: u32 = 0x0008_0000;
+const INDEX: u32 = 0x0000_1000;
 const ADVISORY_FLAGS: u32 = 0x0000_0008 | 0x0000_0040 | 0x0000_0080 | 0x0001_0000 | 0x0002_0000;
 const EXTRA_ISIZE: usize = 0x80;
 const EPOCH_BITS: u32 = 2;
@@ -74,11 +75,16 @@ impl Inode {
         meta.mode & S_IFMT == S_IFLNK && meta.size < PAYLOAD_SIZE as u64
     }
 
+    pub(super) fn indexed(&self) -> bool {
+        get32(&self.0, 0x20) & INDEX != 0
+    }
+
     pub(super) fn metadata(&self) -> Result<Metadata, i32> {
         let raw = &self.0;
         let flags = get32(raw, 0x20);
         let extra = get16(raw, EXTRA_ISIZE) as usize;
-        if flags & !(EXTENTS | ADVISORY_FLAGS) != 0
+        if flags & !(EXTENTS | ADVISORY_FLAGS | INDEX) != 0
+            || (self.indexed() && get16(raw, 0) & S_IFMT != S_IFDIR)
             || get32(raw, 0x68) != 0
             || get32(raw, 0x74) != 0
             || extra > INODE_SIZE - EXTRA_ISIZE
@@ -211,7 +217,9 @@ impl Inode {
     }
 
     pub(super) fn set_extent_payload(&mut self, map: &Map) {
-        let flags = get32(&self.0, 0x20) | EXTENTS;
+        // Content replacement emits a complete linear directory. A
+        // metadata-only update never enters this path and keeps the index.
+        let flags = (get32(&self.0, 0x20) | EXTENTS) & !INDEX;
         put32(&mut self.0, 0x20, flags);
         put32(&mut self.0, 0x1c, map.sectors());
         map.encode_root(&mut self.0[I_BLOCK..I_BLOCK + PAYLOAD_SIZE]);

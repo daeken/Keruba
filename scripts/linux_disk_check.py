@@ -19,6 +19,7 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 ORACLE = Path.home() / 'keruba-oracle'
 PROFILES = ('classic', 'modern', 'journal')
+BOOT_TESTS = ('root', 'interop', 'mount', 'remount', 'indexed')
 
 
 def sha(path):
@@ -78,7 +79,10 @@ def plan(profiles, cpus, timeout=None, build=False):
                              '--out', '$OUT/host', '--busybox', '$BUSYBOX'])]
     for profile in profiles:
         mode = [] if profile == 'classic' else [f'--{profile}', '--inodes', '4096']
-        for name in ('root', 'interop', 'mount', 'remount'):
+        for name in BOOT_TESTS:
+            if name == 'indexed' and profile == 'classic':
+                checks.append(step('classic-indexed', skip='classic disks have no directory index feature'))
+                continue
             argv = ['$PYTHON', '-B', f'compat/ext4/test_{name}.py', '--kernel', '$KERNEL',
                     '--linux-image', '$LINUX_IMAGE', '--qemu', '$QEMU', '--cpus', str(cpus),
                     '--out', f'$OUT/{profile}-{name}', *mode]
@@ -123,9 +127,12 @@ def selftest():
         checks = plan((profile,), 3, 37)
         assert checks[0]['name'] == 'preflight'
         assert {x['name'] for x in checks} == {'preflight', 'fixture-tests', 'host',
-            *(f'{profile}-{name}' for name in ('root', 'interop', 'mount', 'remount', 'recovery'))}
+            *(f'{profile}-{name}' for name in (*BOOT_TESTS, 'recovery'))}
         for entry in checks:
-            if entry['name'] in {f'{profile}-{name}' for name in ('root', 'interop', 'mount', 'remount')}:
+            if entry['name'] == 'classic-indexed':
+                assert entry['status'] == 'skipped'
+            elif entry['name'] in {f'{profile}-{name}' for name in BOOT_TESTS}:
+                assert entry['status'] == 'planned'
                 command = entry['command']
                 assert command[command.index('--cpus') + 1] == '3'
                 assert command[command.index('--timeout') + 1] == '37'

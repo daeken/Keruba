@@ -8,6 +8,7 @@
 mod checksum;
 mod extents;
 mod format;
+mod index;
 mod inode;
 mod journal;
 mod resize;
@@ -331,6 +332,19 @@ impl Volume {
                 }
                 dirs += u16::from(kind == S_IFDIR);
                 let map = self.map(dev, ino, &inode, meta)?;
+                if inode.indexed() {
+                    let Some((root, false)) = map.physical(0) else {
+                        return Err(EIO);
+                    };
+                    let mut block = [0; BLOCK_SIZE];
+                    dev.read(root, &mut block)?;
+                    index::verify(
+                        &block,
+                        ino,
+                        meta.size,
+                        self.seed(ino, &inode).ok_or(EOPNOTSUPP)?,
+                    )?;
+                }
                 map.visit_blocks(claim)?;
             }
         }
@@ -514,6 +528,40 @@ impl Volume {
         out: &mut [u8],
     ) -> Result<usize, i32> {
         let inode = self.inode(dev, ino)?;
+        self.read_bytes(dev, ino, &inode, offset, out)
+    }
+
+    /// Return the dirent payload limit. The index root has a full-length
+    /// dotdot entry, while its leaves carry ordinary directory trailers.
+    pub(crate) fn read_directory_block(
+        &self,
+        dev: &mut dyn Device,
+        ino: u32,
+        offset: u64,
+        out: &mut Block,
+    ) -> Result<usize, i32> {
+        let inode = self.inode(dev, ino)?;
+        if !offset.is_multiple_of(BLOCK_SIZE as u64)
+            || inode.metadata()?.mode & S_IFMT != S_IFDIR
+            || self.read_bytes(dev, ino, &inode, offset, out)? != BLOCK_SIZE
+        {
+            return Err(EIO);
+        }
+        Ok(if offset == 0 && inode.indexed() {
+            BLOCK_SIZE
+        } else {
+            self.dir_limit()
+        })
+    }
+
+    fn read_bytes(
+        &self,
+        dev: &mut dyn Device,
+        ino: u32,
+        inode: &Inode,
+        offset: u64,
+        out: &mut [u8],
+    ) -> Result<usize, i32> {
         let meta = inode.metadata()?;
         let remaining = usize::try_from(meta.size.saturating_sub(offset)).unwrap_or(usize::MAX);
         let len = out.len().min(remaining);
@@ -525,7 +573,7 @@ impl Volume {
             out[..len].copy_from_slice(&inode.payload()[offset..offset + len]);
             return Ok(len);
         }
-        let map = self.map(dev, ino, &inode, meta)?;
+        let map = self.map(dev, ino, inode, meta)?;
         let mut buf = [0; BLOCK_SIZE];
         let mut done = 0;
         while done < len {
@@ -537,10 +585,13 @@ impl Volume {
             match map.physical(file_block) {
                 Some((physical, false)) => {
                     dev.read(physical, &mut buf)?;
-                    if meta.mode & S_IFMT == S_IFDIR
-                        && self.seed(ino, &inode).is_some_and(|s| !s.verify_dir(&buf))
-                    {
-                        return Err(EIO);
+                    if meta.mode & S_IFMT == S_IFDIR {
+                        let seed = self.seed(ino, inode);
+                        if file_block == 0 && inode.indexed() {
+                            index::verify(&buf, ino, meta.size, seed.ok_or(EOPNOTSUPP)?)?;
+                        } else if seed.is_some_and(|s| !s.verify_dir(&buf)) {
+                            return Err(EIO);
+                        }
                     }
                     dst.copy_from_slice(&buf[within..within + take]);
                 }

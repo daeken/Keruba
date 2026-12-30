@@ -141,10 +141,13 @@ Linux has also recovered Keruba writes interrupted after commit and during
 checkpoint. A read-only mount refuses a disk needing recovery.
 
 All three [formats](compat/ext4/README.md) use a single group, 4 KiB
-blocks and linear directories. The default and `--modern` variants have
+blocks and extent-based allocation. The default and `--modern` variants have
 no journal and require clean shutdown. The [host tests](compat/ext4/HOST.md)
 exercise checksum updates, resize reservations and sparse extent trees.
-Indexed directories and extended attributes are outside this profile.
+Keruba reads [Linux directory indexes](compat/ext4/INDEXED.md) with
+one root pointing directly at leaf blocks. Metadata changes keep the
+index. Adding, removing or renaming entries writes a linear directory.
+Deeper indexes and extended attributes are outside this profile.
 There can be up to 32,768 inode slots on disk. The RAM root and mounted
 volume share a 16 MiB file cache, 256 live inode slots and 384 directory
 entries. Use `sync` to flush changes and `exit` to power down cleanly.
