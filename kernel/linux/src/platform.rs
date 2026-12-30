@@ -110,7 +110,7 @@ struct Tables {
     worker_ram: Table,
     image: [Table; 32],
     scratch: Table,
-    #[cfg(keruba_network)]
+    #[cfg(any(keruba_network, feature = "disk"))]
     transports: Table,
     users: [UserTables; SPACES],
 }
@@ -121,7 +121,7 @@ static mut TABLES: Tables = Tables {
     worker_ram: ZERO,
     image: [ZERO; 32],
     scratch: ZERO,
-    #[cfg(keruba_network)]
+    #[cfg(any(keruba_network, feature = "disk"))]
     transports: ZERO,
     users: [UserTables {
         l2: ZERO,
@@ -192,7 +192,7 @@ impl Tables {
         for user in &mut self.users {
             user.l2.devices()
         }
-        #[cfg(keruba_network)]
+        #[cfg(any(keruba_network, feature = "disk"))]
         {
             // Only the 32 fixed MMIO slots. All remain privileged Device-nGnRnE
             // with PXN and UXN in every address space, including the idle one.

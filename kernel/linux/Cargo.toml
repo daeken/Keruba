@@ -1,6 +1,6 @@
 [package]
 name = "keruba-linux"
-description = "Single-CPU AArch64 initramfs and static Linux userspace"
+description = "AArch64 kernel for the external initramfs and static Linux userspace"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [features]
 image = ["dep:arch-aarch64"]
+disk = []
 trace = ["image"]
 
 [target.'cfg(all(target_arch = "aarch64", target_os = "none"))'.dependencies]

@@ -1,17 +1,26 @@
-//! Polled VirtIO 1.2 MMIO devices for the optional QEMU network profile.
+//! Polled VirtIO 1.2 MMIO for the optional QEMU disk and network profiles.
 //!
 //! The admitted launcher and QEMU are trusted for coherent identity DMA,
 //! completion ordering, and access limited to posted descriptors. The GIC
-//! leaves these IRQ sources disabled. Each queue has permanently pinned
-//! storage outside the user frame pool. Nothing can reissue those pages,
-//! including a successful device reset.
+//! leaves these IRQ sources disabled. CPU 0 claims and services the queues.
+//! Their statically pinned storage remains outside the user frame pool for
+//! the whole boot, including after a successful device reset.
 #![allow(unsafe_code)]
 
 use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 
+#[cfg_attr(not(any(keruba_network, test)), allow(dead_code))]
 #[path = "virtqueue.rs"]
 mod cursor;
-use cursor::{Cursor, Invalid, QUEUE_SIZE};
+#[cfg(any(keruba_network, test))]
+use cursor::Invalid;
+use cursor::{Cursor, QUEUE_SIZE};
+
+#[cfg(any(feature = "disk", test))]
+#[path = "virtio_block.rs"]
+mod block;
+#[cfg(all(feature = "disk", not(test)))]
+pub(crate) use block::{Block, claim_block};
 
 const TRANSPORT_BASE: usize = 0x0a00_0000;
 const TRANSPORT_STRIDE: usize = 0x200;
@@ -19,8 +28,13 @@ const TRANSPORTS: usize = 32;
 const CONFIG: usize = 0x100;
 const MAGIC: u32 = 0x7472_6976;
 const QEMU_VENDOR: u32 = 0x554d_4551;
+#[cfg(keruba_network)]
 const NET: u32 = 1;
+#[cfg(feature = "disk")]
+const BLOCK: u32 = 2;
+#[cfg(keruba_network)]
 const ENTROPY: u32 = 4;
+#[cfg(keruba_network)]
 const MAC: [u8; 6] = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56];
 
 const ACKNOWLEDGE: u32 = 1;
@@ -29,22 +43,34 @@ const DRIVER_OK: u32 = 4;
 const FEATURES_OK: u32 = 8;
 const LIVE: u32 = ACKNOWLEDGE | DRIVER | FEATURES_OK | DRIVER_OK;
 const VERSION_1: u32 = 1; // bit 32, in feature word 1
+#[cfg(keruba_network)]
 const NET_MAC: u32 = 1 << 5;
 const IRQ_USED: u32 = 1;
 const IRQ_CONFIG: u32 = 2;
 
 const BUFFER_WRITABLE: u16 = 2;
 const NO_INTERRUPT: u16 = 1;
+#[cfg(keruba_network)]
 const RX_QUEUE: u32 = 0;
+#[cfg(keruba_network)]
 const TX_QUEUE: u32 = 1;
+#[cfg(any(keruba_network, test))]
 const RNG_QUEUE: u32 = 0;
+#[cfg(any(keruba_network, test))]
 const ETH_HEADER: usize = 14;
+#[cfg(any(keruba_network, test))]
 const NET_HEADER: usize = 12;
+#[cfg(any(keruba_network, test))]
 const ETH_MAX: usize = 1536;
+#[cfg(any(keruba_network, test))]
 const NET_BUFFER: usize = NET_HEADER + ETH_MAX;
+#[cfg(any(keruba_network, test))]
 const ENTROPY_CHUNK: usize = 256;
 const WAIT_NS: u64 = 2_000_000_000;
+const EIO: i32 = 5;
 const ENODEV: i32 = 19;
+const EOPNOTSUPP: i32 = 95;
+const ETIMEDOUT: i32 = 110;
 
 #[derive(Clone, Copy)]
 #[repr(usize)]
@@ -95,31 +121,30 @@ impl Device {
         unsafe { write_volatile((self.base + reg as usize) as *mut u32, value.to_le()) }
     }
 
-    fn configure(&mut self, features: u32, queues: &[u32]) {
-        self.reset(queues);
+    fn configure(&mut self, required: u32, optional: u32, queues: &[u32]) -> Result<u32, i32> {
+        self.reset(queues)?;
         self.write(Reg::Status, ACKNOWLEDGE);
         self.write(Reg::Status, ACKNOWLEDGE | DRIVER);
         self.write(Reg::FeaturesSel, 0);
-        assert_eq!(
-            self.read(Reg::Features) & features,
-            features,
-            "VirtIO missing device features"
-        );
+        let offered = self.read(Reg::Features);
         self.write(Reg::FeaturesSel, 1);
-        assert_ne!(
-            self.read(Reg::Features) & VERSION_1,
-            0,
-            "VirtIO missing VERSION_1"
-        );
+        if offered & required != required || self.read(Reg::Features) & VERSION_1 == 0 {
+            return Err(EOPNOTSUPP);
+        }
+        let features = offered & (required | optional);
         self.write(Reg::DriverFeaturesSel, 0);
         self.write(Reg::DriverFeatures, features);
         self.write(Reg::DriverFeaturesSel, 1);
         self.write(Reg::DriverFeatures, VERSION_1);
         let status = ACKNOWLEDGE | DRIVER | FEATURES_OK;
         self.write(Reg::Status, status);
-        assert_eq!(self.read(Reg::Status), status, "VirtIO rejected features");
+        if self.read(Reg::Status) != status {
+            return Err(EIO);
+        }
+        Ok(features)
     }
 
+    #[cfg(keruba_network)]
     fn validate_mac(&self) {
         let limit = deadline();
         loop {
@@ -133,24 +158,25 @@ impl Device {
                 assert_eq!(MAC, actual, "VirtIO unexpected MAC");
                 break;
             }
-            wait_step(limit, "VirtIO unstable MAC configuration");
+            wait_step(limit).expect("VirtIO unstable MAC configuration");
         }
     }
 
-    fn enable(&mut self) {
+    fn enable(&mut self) -> Result<(), i32> {
         barrier();
         self.write(Reg::Status, LIVE);
-        assert_eq!(self.read(Reg::Status), LIVE, "VirtIO rejected DRIVER_OK");
+        if self.read(Reg::Status) != LIVE {
+            return Err(EIO);
+        }
         self.enabled = true;
+        Ok(())
     }
 
-    fn setup_queue<const BUFFERS: usize>(&self, queue: &Queue<BUFFERS>) {
+    fn setup_queue(&self, queue: &SplitQueue) -> Result<(), i32> {
         self.write(Reg::QueueSel, queue.index);
-        assert_eq!(self.read(Reg::QueueReady), 0, "VirtIO queue busy");
-        assert!(
-            self.read(Reg::QueueNumMax) >= QUEUE_SIZE as u32,
-            "VirtIO queue too small"
-        );
+        if self.read(Reg::QueueReady) != 0 || self.read(Reg::QueueNumMax) < QUEUE_SIZE as u32 {
+            return Err(EIO);
+        }
         self.write(Reg::QueueNum, QUEUE_SIZE as u32);
         let pins = queue.pins;
         // SAFETY: claim reserved the three ring pages exclusively for this
@@ -174,7 +200,10 @@ impl Device {
         }
         barrier();
         self.write(Reg::QueueReady, 1);
-        assert_eq!(self.read(Reg::QueueReady), 1, "VirtIO queue not ready");
+        if self.read(Reg::QueueReady) != 1 {
+            return Err(EIO);
+        }
+        Ok(())
     }
 
     fn write_address<T>(&self, lo: Reg, hi: Reg, addr: *mut T) {
@@ -188,36 +217,36 @@ impl Device {
         self.write(Reg::QueueNotify, queue);
     }
 
-    fn check_live(&self) {
-        assert!(
-            self.enabled && self.read(Reg::Status) == LIVE,
-            "VirtIO device left live state"
-        );
+    fn check_live(&self) -> Result<(), i32> {
+        if !self.enabled {
+            return Err(ENODEV);
+        }
+        if self.read(Reg::Status) != LIVE {
+            return Err(EIO);
+        }
+        Ok(())
     }
 
-    fn reset(&mut self, queues: &[u32]) {
+    fn reset(&mut self, queues: &[u32]) -> Result<(), i32> {
         self.enabled = false;
         barrier();
         self.write(Reg::Status, 0);
         let limit = deadline();
         while self.read(Reg::Status) != 0 {
-            wait_step(limit, "VirtIO reset timed out");
+            wait_step(limit)?;
         }
         barrier();
         for &queue in queues {
             self.write(Reg::QueueSel, queue);
-            assert_eq!(
-                self.read(Reg::QueueReady),
-                0,
-                "VirtIO reset left queue ready"
-            );
+            if self.read(Reg::QueueReady) != 0 {
+                return Err(EIO);
+            }
         }
-        assert_eq!(
-            self.read(Reg::InterruptStatus) & (IRQ_USED | IRQ_CONFIG),
-            0,
-            "VirtIO reset left pending IRQ"
-        );
+        if self.read(Reg::InterruptStatus) & (IRQ_USED | IRQ_CONFIG) != 0 {
+            return Err(EIO);
+        }
         barrier();
+        Ok(())
     }
 }
 
@@ -240,9 +269,12 @@ fn deadline() -> u64 {
 }
 
 #[cfg(not(test))]
-fn wait_step(limit: u64, message: &'static str) {
-    assert!(crate::memory::nanos() < limit, "{message}");
+fn wait_step(limit: u64) -> Result<(), i32> {
+    if crate::memory::nanos() >= limit {
+        return Err(ETIMEDOUT);
+    }
     core::hint::spin_loop();
+    Ok(())
 }
 
 #[repr(C, align(4096))]
@@ -257,6 +289,17 @@ struct Descriptor {
     len: u32,
     flags: u16,
     next: u16,
+}
+
+impl Descriptor {
+    fn new<T>(address: *mut T, len: usize, writable: bool) -> Self {
+        Self {
+            address: (address.addr() as u64).to_le(),
+            len: (len as u32).to_le(),
+            flags: if writable { BUFFER_WRITABLE.to_le() } else { 0 },
+            next: 0,
+        }
+    }
 }
 
 #[repr(C)]
@@ -283,14 +326,13 @@ struct Used {
 }
 
 #[repr(C)]
-struct Pinned<const BUFFERS: usize> {
+struct Rings {
     desc: Page<[Descriptor; QUEUE_SIZE]>,
     avail: Page<Avail>,
     used: Page<Used>,
-    data: [Page<[u8; NET_BUFFER]>; BUFFERS],
 }
 
-impl<const BUFFERS: usize> Pinned<BUFFERS> {
+impl Rings {
     const ZERO: Self = Self {
         desc: Page {
             value: [Descriptor {
@@ -316,6 +358,20 @@ impl<const BUFFERS: usize> Pinned<BUFFERS> {
                 event: 0,
             },
         },
+    };
+}
+
+#[cfg(any(keruba_network, test))]
+#[repr(C)]
+struct Pinned<const BUFFERS: usize> {
+    rings: Rings,
+    data: [Page<[u8; NET_BUFFER]>; BUFFERS],
+}
+
+#[cfg(any(keruba_network, test))]
+impl<const BUFFERS: usize> Pinned<BUFFERS> {
+    const ZERO: Self = Self {
+        rings: Rings::ZERO,
         data: [const {
             Page {
                 value: [0; NET_BUFFER],
@@ -324,14 +380,14 @@ impl<const BUFFERS: usize> Pinned<BUFFERS> {
     };
 }
 
-#[cfg(not(test))]
+#[cfg(all(keruba_network, not(test)))]
 static mut RX: Pinned<QUEUE_SIZE> = Pinned::ZERO;
-#[cfg(not(test))]
+#[cfg(all(keruba_network, not(test)))]
 static mut TX: Pinned<1> = Pinned::ZERO;
-#[cfg(not(test))]
+#[cfg(all(keruba_network, not(test)))]
 static mut ENTROPY_QUEUE: Pinned<1> = Pinned::ZERO;
-#[cfg(not(test))]
-static mut CLAIMED: bool = false;
+#[cfg(all(keruba_network, not(test)))]
+static mut NETWORK_CLAIMED: bool = false;
 
 const _: () = {
     assert!(QUEUE_SIZE.is_power_of_two());
@@ -339,25 +395,94 @@ const _: () = {
     assert!(core::mem::size_of::<UsedElem>() == 8);
     assert!(core::mem::offset_of!(Avail, ring) == 4);
     assert!(core::mem::offset_of!(Used, ring) == 4);
+    assert!(core::mem::size_of::<Rings>() == 3 * 4096);
+};
+
+#[cfg(any(keruba_network, test))]
+const _: () = {
     assert!(core::mem::size_of::<Pinned<QUEUE_SIZE>>() == (QUEUE_SIZE + 3) * 4096);
     assert!(core::mem::size_of::<Pinned<1>>() == 4 * 4096);
 };
 
-struct Queue<const BUFFERS: usize> {
-    pins: *mut Pinned<BUFFERS>,
+struct SplitQueue {
+    pins: *mut Rings,
     index: u32,
     cursor: Cursor,
 }
 
-impl<const BUFFERS: usize> Queue<BUFFERS> {
+impl SplitQueue {
     /// The caller supplies the unique permanent pin for this queue.
-    unsafe fn new(pins: *mut Pinned<BUFFERS>, index: u32) -> Self {
-        assert!(BUFFERS == 1 || BUFFERS == QUEUE_SIZE);
+    unsafe fn new(pins: *mut Rings, index: u32) -> Self {
         Self {
             pins,
             index,
             cursor: Cursor::new(),
         }
+    }
+
+    /// Multi-descriptor requests use the queue with one request in flight.
+    fn reserve(&mut self, capacity: usize) -> Result<(usize, u16), i32> {
+        self.cursor.reserve(capacity).map_err(|_| EIO)
+    }
+
+    /// Publish the just-reserved head and up to one ring of descriptors.
+    /// The caller uses capacity one for any chain with multiple descriptors.
+    fn publish(&mut self, head: usize, index: u16, descriptors: &[Descriptor]) {
+        const NEXT: u16 = 1;
+        let pins = self.pins;
+        // SAFETY: the reservation owns the descriptor slots. RX can have
+        // more than one outstanding head and uses single descriptors only.
+        // No shared Rust reference into DMA memory is created.
+        unsafe {
+            for (offset, &descriptor) in descriptors.iter().enumerate() {
+                let slot = (head + offset) % QUEUE_SIZE;
+                let mut descriptor = descriptor;
+                if offset + 1 < descriptors.len() {
+                    descriptor.flags |= NEXT.to_le();
+                    descriptor.next = (((slot + 1) % QUEUE_SIZE) as u16).to_le();
+                }
+                write_volatile(addr_of_mut!((*pins).desc.value[slot]), descriptor);
+            }
+            write_volatile(
+                addr_of_mut!((*pins).avail.value.ring[head]),
+                (head as u16).to_le(),
+            );
+            barrier();
+            write_volatile(addr_of_mut!((*pins).avail.value.index), index.to_le());
+        }
+    }
+
+    fn complete(&mut self) -> Result<Option<(usize, usize)>, i32> {
+        let pins = self.pins;
+        // SAFETY: only the device writes this field. The observation of the
+        // index and the subsequent data reads use volatile accesses.
+        let index = u16::from_le(unsafe { read_volatile(addr_of_mut!((*pins).used.value.index)) });
+        let Some(slot) = self.cursor.observe(index).map_err(|_| EIO)? else {
+            return Ok(None);
+        };
+        barrier();
+        // SAFETY: the observed used index covers this element and the QEMU
+        // profile orders the used record and DMA data before that index.
+        let used = unsafe { read_volatile(addr_of_mut!((*pins).used.value.ring[slot])) };
+        let head = self.cursor.retire(u32::from_le(used.id)).map_err(|_| EIO)?;
+        Ok(Some((head, u32::from_le(used.len) as usize)))
+    }
+}
+
+#[cfg(any(keruba_network, test))]
+struct Queue<const BUFFERS: usize> {
+    pins: *mut Pinned<BUFFERS>,
+    ring: SplitQueue,
+}
+
+#[cfg(any(keruba_network, test))]
+impl<const BUFFERS: usize> Queue<BUFFERS> {
+    /// The caller supplies the unique permanent pin for this queue.
+    unsafe fn new(pins: *mut Pinned<BUFFERS>, index: u32) -> Self {
+        assert!(BUFFERS == 1 || BUFFERS == QUEUE_SIZE);
+        // SAFETY: claim supplies the exclusive ring pages within the same pin.
+        let ring = unsafe { SplitQueue::new(addr_of_mut!((*pins).rings), index) };
+        Self { pins, ring }
     }
 
     fn data(&self, head: usize) -> *mut u8 {
@@ -371,62 +496,25 @@ impl<const BUFFERS: usize> Queue<BUFFERS> {
     /// outstanding, and each descriptor names its distinct data page.
     fn post(&mut self, len: usize, write: bool) {
         assert!((1..=NET_BUFFER).contains(&len));
-        let (head, index) = self.cursor.reserve(BUFFERS).expect("VirtIO queue is full");
-        let data = self.data(head);
-        let flags = if write { BUFFER_WRITABLE } else { 0 };
-        let pins = self.pins;
-        // SAFETY: reserve ensures head is no longer device-owned. No shared
-        // Rust reference into DMA memory is created.
-        unsafe {
-            let descriptor = addr_of_mut!((*pins).desc.value[head]);
-            write_volatile(
-                descriptor,
-                Descriptor {
-                    address: (data.addr() as u64).to_le(),
-                    len: (len as u32).to_le(),
-                    flags: flags.to_le(),
-                    next: 0,
-                },
-            );
-            write_volatile(
-                addr_of_mut!((*pins).avail.value.ring[head]),
-                (head as u16).to_le(),
-            );
-            barrier();
-            write_volatile(addr_of_mut!((*pins).avail.value.index), index.to_le());
-        }
+        let (head, index) = self.ring.reserve(BUFFERS).expect("VirtIO queue is full");
+        let descriptor = Descriptor::new(self.data(head), len, write);
+        self.ring.publish(head, index, &[descriptor]);
     }
 
     fn complete(&mut self) -> Option<(usize, usize)> {
-        let pins = self.pins;
-        // SAFETY: only the device writes this field. The observation of the
-        // index and the subsequent data reads use volatile accesses.
-        let index = u16::from_le(unsafe { read_volatile(addr_of_mut!((*pins).used.value.index)) });
-        let slot = self
-            .cursor
-            .observe(index)
-            .expect("VirtIO unexpected used index")?;
-        barrier();
-        // SAFETY: the observed used index covers this element and the QEMU
-        // profile orders the used record and DMA data before that index.
-        let used = unsafe { read_volatile(addr_of_mut!((*pins).used.value.ring[slot])) };
-        let head = self
-            .cursor
-            .retire(u32::from_le(used.id))
-            .expect("VirtIO unexpected used head");
-        Some((head, u32::from_le(used.len) as usize))
+        self.ring.complete().expect("VirtIO unexpected used entry")
     }
 
-    #[cfg(not(test))]
+    #[cfg(all(keruba_network, not(test)))]
     fn wait(&mut self, device: &Device) -> (usize, usize) {
         let limit = deadline();
         loop {
-            device.check_live();
+            device.check_live().expect("VirtIO device left live state");
             if let Some(done) = self.complete() {
                 device.ack_used();
                 return done;
             }
-            wait_step(limit, "VirtIO completion timed out");
+            wait_step(limit).expect("VirtIO completion timed out");
         }
     }
 }
@@ -440,17 +528,19 @@ impl Device {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(all(keruba_network, not(test)))]
 pub(crate) struct Nic {
     device: Device,
     rx: Queue<QUEUE_SIZE>,
     tx: Queue<1>,
 }
 
-#[cfg(not(test))]
+#[cfg(all(keruba_network, not(test)))]
 impl Nic {
     pub(crate) fn receive(&mut self, out: &mut [u8; ETH_MAX]) -> Option<usize> {
-        self.device.check_live();
+        self.device
+            .check_live()
+            .expect("VirtIO device left live state");
         if self.device.read(Reg::InterruptStatus) & IRQ_CONFIG != 0 {
             self.device.validate_mac();
             self.device.write(Reg::InterruptAck, IRQ_CONFIG);
@@ -481,8 +571,10 @@ impl Nic {
             (ETH_HEADER..=ETH_MAX).contains(&frame.len()),
             "VirtIO TX length"
         );
-        self.device.check_live();
-        assert!(self.tx.cursor.is_idle());
+        self.device
+            .check_live()
+            .expect("VirtIO device left live state");
+        assert!(self.tx.ring.cursor.is_idle());
         let buffer = self.tx.data(0);
         // SAFETY: the previous synchronous send is retired and no other
         // descriptor targets TX storage. The buffer is large enough.
@@ -497,10 +589,13 @@ impl Nic {
     }
 
     pub(crate) fn stop(&mut self) {
-        self.device.reset(&[RX_QUEUE, TX_QUEUE]);
+        self.device
+            .reset(&[RX_QUEUE, TX_QUEUE])
+            .expect("VirtIO net reset failed");
     }
 }
 
+#[cfg(any(keruba_network, test))]
 fn rx_payload(length: usize, header: &[u8; NET_HEADER]) -> Result<usize, Invalid> {
     if !(NET_HEADER..=NET_BUFFER).contains(&length) {
         return Err(Invalid::Length);
@@ -515,20 +610,22 @@ fn rx_payload(length: usize, header: &[u8; NET_HEADER]) -> Result<usize, Invalid
     Ok(length - NET_HEADER)
 }
 
-#[cfg(not(test))]
+#[cfg(all(keruba_network, not(test)))]
 pub(crate) struct Rng {
     device: Device,
     queue: Queue<1>,
 }
 
-#[cfg(not(test))]
+#[cfg(all(keruba_network, not(test)))]
 impl Rng {
     pub(crate) fn fill(&mut self, mut out: &mut [u8]) -> Result<(), i32> {
         if !self.device.enabled {
             return Err(ENODEV);
         }
         while !out.is_empty() {
-            self.device.check_live();
+            self.device
+                .check_live()
+                .expect("VirtIO device left live state");
             let request = out.len().min(ENTROPY_CHUNK);
             self.queue.post(request, true);
             self.device.notify(RNG_QUEUE);
@@ -547,11 +644,12 @@ impl Rng {
     }
 
     pub(crate) fn stop(&mut self) {
-        self.device.reset(&[RNG_QUEUE]);
+        self.device
+            .reset(&[RNG_QUEUE])
+            .expect("VirtIO entropy reset failed");
     }
 }
 
-#[cfg(not(test))]
 unsafe fn read_bytes(source: *const u8, target: &mut [u8]) {
     for (idx, byte) in target.iter_mut().enumerate() {
         // SAFETY: the caller owns the extent and has bounded this copy.
@@ -559,7 +657,6 @@ unsafe fn read_bytes(source: *const u8, target: &mut [u8]) {
     }
 }
 
-#[cfg(not(test))]
 unsafe fn write_bytes(target: *mut u8, source: &[u8]) {
     for (idx, &byte) in source.iter().enumerate() {
         // SAFETY: the caller owns the extent and has bounded this copy.
@@ -567,45 +664,70 @@ unsafe fn write_bytes(target: *mut u8, source: &[u8]) {
     }
 }
 
-/// Claim the two admitted VirtIO devices for this boot.
-///
-/// # Safety
-///
-/// The unique entry on the sole PE calls once, before any EL0 execution.
-/// The launcher must provide the pinned QEMU virt-10.0 topology and must
-/// exclude extra DMA masters, reset/replay/hotplug and host-side device
-/// alteration. The transport aperture must be Device-nGnRnE XN, and static
-/// pins must be identity-mapped, coherent Normal RAM, private to this owner.
 #[cfg(not(test))]
-pub(crate) unsafe fn claim() -> (Nic, Rng) {
-    let claimed = addr_of_mut!(CLAIMED);
-    // SAFETY: only the boot entry accesses the claim flag, with no other
-    // PE or exception entering this module.
-    unsafe {
-        assert!(!read_volatile(claimed), "VirtIO already claimed");
-        write_volatile(claimed, true);
-    }
-    let mut net = None;
-    let mut rng = None;
+#[derive(Default)]
+struct Devices {
+    #[cfg(keruba_network)]
+    net: Option<Device>,
+    #[cfg(keruba_network)]
+    rng: Option<Device>,
+    #[cfg(feature = "disk")]
+    block: Option<Device>,
+}
+
+#[cfg(not(test))]
+fn discover() -> Result<Devices, i32> {
+    let mut found = Devices::default();
     for slot in 0..TRANSPORTS {
         let device = Device {
             base: TRANSPORT_BASE + slot * TRANSPORT_STRIDE,
             enabled: false,
         };
-        if device.read(Reg::Magic) != MAGIC || device.read(Reg::Version) != 2 {
+        if device.read(Reg::Magic) != MAGIC {
             continue;
         }
-        match device.read(Reg::DeviceId) {
+        let target = match device.read(Reg::DeviceId) {
             0 => continue,
-            NET if net.is_none() => net = Some(device),
-            ENTROPY if rng.is_none() => rng = Some(device),
-            _ => panic!("VirtIO unexpected or duplicate device"),
+            #[cfg(keruba_network)]
+            NET => &mut found.net,
+            #[cfg(keruba_network)]
+            ENTROPY => &mut found.rng,
+            #[cfg(feature = "disk")]
+            BLOCK => &mut found.block,
+            _ => return Err(EIO),
+        };
+        if target.is_some()
+            || device.read(Reg::Version) != 2
+            || device.read(Reg::VendorId) != QEMU_VENDOR
+        {
+            return Err(EIO);
         }
+        *target = Some(device);
     }
-    let mut device = net.expect("VirtIO net device missing");
-    let mut rng_device = rng.expect("VirtIO entropy device missing");
-    assert_eq!(device.read(Reg::VendorId), QEMU_VENDOR);
-    assert_eq!(rng_device.read(Reg::VendorId), QEMU_VENDOR);
+    Ok(found)
+}
+
+/// Claim the admitted network and entropy devices for this boot.
+///
+/// # Safety
+///
+/// The unique CPU 0 boot entry calls once, before starting other PEs or EL0.
+/// The launcher must provide the pinned QEMU virt-10.0 topology and exclude
+/// extra DMA masters, reset/replay/hotplug and host-side device alteration.
+/// The aperture must be Device-nGnRnE XN and the pins coherent, private,
+/// identity-mapped Normal RAM.
+#[cfg(all(keruba_network, not(test)))]
+pub(crate) unsafe fn claim() -> (Nic, Rng) {
+    let claimed = addr_of_mut!(NETWORK_CLAIMED);
+    // SAFETY: only the boot entry accesses the claim flag, with no other PE
+    // or exception entering this module.
+    unsafe {
+        assert!(!read_volatile(claimed), "VirtIO network already claimed");
+        write_volatile(claimed, true);
+    }
+    let found = discover().expect("VirtIO invalid device topology");
+    let mut device = found.net.expect("VirtIO net device missing");
+    let mut rng_device = found.rng.expect("VirtIO entropy device missing");
 
     // SAFETY: the unique claim assigns each static allocation to exactly
     // one device and one queue. No other module can access these pins.
@@ -617,14 +739,26 @@ pub(crate) unsafe fn claim() -> (Nic, Rng) {
         )
     };
 
-    device.configure(NET_MAC, &[RX_QUEUE, TX_QUEUE]);
-    rng_device.configure(0, &[RNG_QUEUE]);
+    device
+        .configure(NET_MAC, 0, &[RX_QUEUE, TX_QUEUE])
+        .expect("VirtIO net feature negotiation failed");
+    rng_device
+        .configure(0, 0, &[RNG_QUEUE])
+        .expect("VirtIO entropy feature negotiation failed");
     device.validate_mac();
-    device.setup_queue(&rx);
-    device.setup_queue(&tx);
-    rng_device.setup_queue(&queue);
-    device.enable();
-    rng_device.enable();
+    device
+        .setup_queue(&rx.ring)
+        .expect("VirtIO RX queue setup failed");
+    device
+        .setup_queue(&tx.ring)
+        .expect("VirtIO TX queue setup failed");
+    rng_device
+        .setup_queue(&queue.ring)
+        .expect("VirtIO entropy queue setup failed");
+    device.enable().expect("VirtIO net activation failed");
+    rng_device
+        .enable()
+        .expect("VirtIO entropy activation failed");
     let mut nic = Nic { device, rx, tx };
     for _ in 0..QUEUE_SIZE {
         nic.rx.post(NET_BUFFER, true);
@@ -738,28 +872,28 @@ mod tests {
         // SAFETY: this test supplies inert used-ring bytes through raw
         // pointers to model a device without giving the driver a second pin.
         unsafe {
-            let desc = read_volatile(addr_of_mut!((*ptr).desc.value[0]));
+            let desc = read_volatile(addr_of_mut!((*ptr).rings.desc.value[0]));
             assert_eq!(desc.address, (queue.data(0).addr() as u64).to_le());
             assert_eq!(desc.len, (ENTROPY_CHUNK as u32).to_le());
             assert_eq!(desc.flags, BUFFER_WRITABLE.to_le());
             assert_eq!(desc.next, 0);
             assert_eq!(
-                read_volatile(addr_of_mut!((*ptr).avail.value.index)),
+                read_volatile(addr_of_mut!((*ptr).rings.avail.value.index)),
                 1u16.to_le()
             );
             write_volatile(
-                addr_of_mut!((*ptr).used.value.ring[0]),
+                addr_of_mut!((*ptr).rings.used.value.ring[0]),
                 UsedElem {
                     id: 0,
                     len: 16u32.to_le(),
                 },
             );
             assert_eq!(queue.complete(), None);
-            write_volatile(addr_of_mut!((*ptr).used.value.index), 1u16.to_le());
+            write_volatile(addr_of_mut!((*ptr).rings.used.value.index), 1u16.to_le());
             assert_eq!(queue.complete(), Some((0, 16)));
             assert_eq!(queue.complete(), None);
             queue.post(32, false);
-            let desc = read_volatile(addr_of_mut!((*ptr).desc.value[1]));
+            let desc = read_volatile(addr_of_mut!((*ptr).rings.desc.value[1]));
             assert_eq!(desc.address, (queue.data(1).addr() as u64).to_le());
             assert_eq!(desc.len, 32u32.to_le());
             assert_eq!(desc.flags, 0);
