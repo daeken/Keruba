@@ -115,5 +115,7 @@ The [proof guide](verification.md) lists source-linked claims including
 sector bounds, record packing, block groups, free-block search, file
 ranges, extent lengths and journal decisions. `PO-M4-EXT4` and
 `PO-M4-DMA` in the [inventory](../verification/inventory.json) remain
-open. End-to-end persistence and device behavior still require evidence
-beyond those proofs.
+open. The [publication proof](../verification/journal-order/README.md)
+covers an abstract recovery decision for any journaled home block during
+a single transaction. Connecting the disk parser and device to those
+assumptions remains open.

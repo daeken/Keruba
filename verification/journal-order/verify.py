@@ -26,6 +26,20 @@ MUTATIONS = (
      "$io.write_commit_marker()?;\n        let _ = $io.flush();"),
     (SOURCE, "omit the journaled home writes",
      "        $io.write_home_blocks()?;\n", ""),
+    (PROOF, "lose flushed records under an active header",
+     "s.log_durable ==> c.records", "s.log_durable ==> true"),
+    (PROOF, "expose a stale marker as a committed transaction",
+     "if c.active && c.marker", "if c.marker"),
+    (PROOF, "ignore active redo until its home has been checkpointed",
+     "if c.active && c.marker", "if c.active && c.marker && c.new_home"),
+    (PROOF, "allow the marker to persist before submission",
+     "s.log_durable && c.marker ==>", "false && c.marker ==>"),
+    (PROOF, "allow a new home before its submission",
+     "c.new_home ==> s.homes_written", "false ==> s.homes_written"),
+    (PROOF, "lose a flushed home after retirement",
+     "s.homes_durable ==> c.new_home", "s.homes_durable ==> true"),
+    (PROOF, "rule out early persistence during checkpoint",
+     "s.homes_written || op == Operation::HomeBlocks", "s.homes_written"),
 )
 
 if __name__ == "__main__":

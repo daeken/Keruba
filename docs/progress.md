@@ -228,11 +228,15 @@ mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
 - The [publication proof](../verification/journal-order/README.md)
-  verifies the sequence from the log flush through the empty header.
-  Verus verified nine items and rejected six altered sequences. Native
-  tests exercised all 15 I/O failure positions for one redo block and
-  a separate ordered-data case. The proof assumes the adapters implement
-  their contracts. It does not guarantee media behavior or recovery.
+  covers the sequence from the log flush through the empty header and
+  possible persisted writes at each action. For one transaction the
+  abstract replay rule selects the new value for any journaled home
+  block exactly when the transaction's marker persisted. Verus verified
+  ten items and rejected six altered sequences and seven changes to
+  the model. Native tests exercised all 15 I/O failure positions for
+  one redo block and a separate ordered-data case. The proof assumes
+  the adapter contracts and valid records. Proving the physical device
+  and concrete recovery path remains open.
 - At `899ce1c`, the 19 linked suites verified 487 items and rejected
   141 altered implementations. This includes 104 items and 72 altered
   implementations in the nine storage suites before the publication proof.

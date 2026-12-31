@@ -61,7 +61,7 @@ the same Rust bodies as the corresponding images.
 | [User copies](../verification/space/README.md#user-copies) | Exact acceptance and rejection by the permission loop, conditional on stable active-root and page observations from the memory service |
 | [VirtIO cursor](../verification/virtqueue/README.md) | Outstanding ring capacity, distinct heads, 16-bit index wrap, FIFO completion identity and counter exhaustion |
 | [VirtIO block ranges](../verification/block-range/README.md) | Sector capacity, whole transfer admission, exact chunk progress and preservation of the exclusive sector end |
-| [JBD2 publication](../verification/journal-order/README.md) | Order of flushes, commit, journaled home writes and log retirement, with error propagation under the I/O adapter contract |
+| [JBD2 publication](../verification/journal-order/README.md) | Order of flushes, commit, checkpoint and retirement, error propagation and the abstract recovery result for any journaled home block at each action under the I/O contract |
 | [JBD2 replay](../verification/journal-replay/README.md) | Which descriptor or revoke affects a home block at commit, pending reset and offset decoding |
 | [JBD2 journal layout](../verification/journal-plan/README.md) | Exact transaction fit, payload locations, descriptor tag offsets and final markers |
 | [ext4 extent lengths](../verification/ext4-length/README.md) | Initialized and unwritten length limits, decoding of every raw field and round trips |

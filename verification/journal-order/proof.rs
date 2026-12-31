@@ -52,7 +52,12 @@ enum Operation {
 }
 
 spec fn can_attempt(state: Model, operation: Operation) -> bool {
-    &&& !state.stopped && state.attempts < 7
+    &&& !state.stopped && !state.finished && state.attempts < 7
+    &&& state.active_header_durable ==> state.log_durable
+    &&& state.marker_written ==> state.active_header_durable
+    &&& state.marker_durable ==> state.marker_written
+    &&& state.homes_written ==> state.marker_durable
+    &&& state.homes_durable ==> state.homes_written
     &&& match operation {
         Operation::Flush => true,
         Operation::ActiveHeader => state.log_durable && !state.active_header_durable,
@@ -60,6 +65,63 @@ spec fn can_attempt(state: Model, operation: Operation) -> bool {
         Operation::HomeBlocks => state.marker_durable && !state.homes_written,
         Operation::EmptyHeader => state.homes_durable && !state.finished,
     }
+}
+
+// The transaction starts with an empty header. Pick *any* one of its
+// journaled home blocks. Another home may have persisted independently.
+// The commit slot can contain stale bytes until the initial log flush.
+struct Cut {
+    records: bool,
+    active: bool,
+    marker: bool,
+    new_home: bool,
+}
+
+// A successful flush supplies a lower bound on durable writes. Submission
+// (including the current attempt) supplies the upper bound. In particular
+// even a failed operation may already have had an effect on the medium.
+spec fn possible(s: Model, op: Operation, c: Cut) -> bool {
+    &&& s.log_durable ==> c.records
+    &&& c.active ==> s.active_header_durable || op == Operation::ActiveHeader
+    &&& s.active_header_durable && op != Operation::EmptyHeader ==> c.active
+    &&& s.marker_durable ==> c.marker
+    &&& s.log_durable && c.marker ==> s.marker_written || op == Operation::Marker
+    &&& s.homes_durable ==> c.new_home
+    &&& c.new_home ==> s.homes_written || op == Operation::HomeBlocks
+}
+
+// Abstract replay uses only media state. An active, committed log replaces
+// this block with its redo payload. Otherwise the home value survives.
+spec fn recovered_new(c: Cut) -> bool {
+    if c.active && c.marker { true } else { c.new_home }
+}
+
+// The answer is independent of this particular home's checkpoint progress.
+// Only a marker for THIS transaction counts. Before the first flush the
+// header must be empty and any stale record must be ignored.
+proof fn crash_cut(s: Model, op: Operation)
+    requires can_attempt(s, op),
+    ensures
+        possible(s, op, Cut {
+            records: s.log_durable, active: s.active_header_durable,
+            marker: s.marker_durable, new_home: s.homes_durable,
+        }),
+        // In particular this permits a marker before its flush and an
+        // arbitrary subset of the home blocks during checkpoint.
+        op == Operation::Marker ==> possible(s, op, Cut {
+            records: true, active: true, marker: true, new_home: false,
+        }),
+        op == Operation::HomeBlocks ==> possible(s, op, Cut {
+            records: true, active: true, marker: true, new_home: true,
+        }),
+        op == Operation::EmptyHeader ==> possible(s, op, Cut {
+            records: true, active: false, marker: true, new_home: true,
+        }),
+        forall |c: Cut| #[trigger] possible(s, op, c) ==> {
+            &&& c.active ==> c.records
+            &&& recovered_new(c) == (s.log_durable && c.marker)
+        },
+{
 }
 
 spec fn attempt_result(before: Model) -> Result<(), i32> {
@@ -92,6 +154,7 @@ impl Model {
         ensures *final(self) == after_attempt(*old(self), operation),
             out == attempt_result(*old(self)),
     {
+        proof { crash_cut(*self, operation); }
         let fails = self.attempts == self.fail_at;
         self.attempts += 1;
         if fails {
