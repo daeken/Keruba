@@ -58,3 +58,222 @@ fn fork_is_a_snapshot_even_when_slots_are_recycled() {
     k.memory.assert_drained();
     k.fs.assert_drained();
 }
+
+const TOP: usize = USER + 4096;
+const THREAD_FLAGS: usize = 0x3d0f00;
+const PTID: usize = USER + 64;
+const CTID: usize = USER + 68;
+
+fn spawn(k: &mut Kernel<'_>) -> Result<usize> {
+    k.clone_process([THREAD_FLAGS, TOP, PTID, USER + 128, CTID, 0])
+}
+
+fn word(k: &Kernel<'_>, address: usize) -> i32 {
+    let mut bytes = [0; 4];
+    k.copyin(address, &mut bytes).unwrap();
+    i32::from_le_bytes(bytes)
+}
+
+#[test]
+fn clone3_publishes_one_thread_only_after_all_checks() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let mut args = [0usize; 11];
+    let address = USER + 512;
+    let store = |k: &mut Kernel<'_>, fields: &[usize]| {
+        for (index, field) in fields.iter().enumerate() {
+            k.copyout(address + index * 8, &field.to_le_bytes())
+                .unwrap();
+        }
+    };
+    let call = |k: &mut Kernel<'_>| k.process_call(435, [address, 88, 0, 0, 0, 0]);
+    args[0] = THREAD_FLAGS | CHILD_SETTID;
+    args[3] = PTID;
+    args[2] = TOP;
+    args[5] = USER;
+    args[6] = 4096;
+    args[7] = USER + 256;
+    store(&mut k, &args);
+    assert_eq!(call(&mut k), Err(14));
+    assert_eq!(word(&k, PTID), 0);
+    assert_eq!(k.process().threads, 1);
+    assert_eq!(k.spaces.refs(k.task().mm), 1);
+    assert_eq!(k.tables.refs(k.task().fd_table), 1);
+    assert_eq!(k.next_pid, 2);
+    args[2] = CTID;
+    args[6] = usize::MAX;
+    store(&mut k, &args);
+    assert_eq!(call(&mut k), Err(22));
+    args[6] = 4096;
+    store(&mut k, &args);
+    assert_eq!(call(&mut k), Ok(2));
+    assert_eq!(word(&k, PTID), 2);
+    assert_eq!(word(&k, CTID), 2);
+    assert_eq!(k.process().threads, 2);
+    k.current = 1;
+    assert_eq!(k.task().ctx().regs.sp, TOP);
+    assert_eq!(k.task().ctx().regs.tls, USER + 256);
+    assert_eq!(k.process_call(172, [0; 6]), Ok(1));
+    assert_eq!(k.process_call(178, [0; 6]), Ok(2));
+    assert_eq!(k.process_call(96, [CTID, 0, 0, 0, 0, 0]), Ok(2));
+    k.exit_thread(0);
+    k.current = 0;
+    assert_eq!(word(&k, CTID), 0);
+    assert_eq!(k.process_call(260, [usize::MAX, 0, 1, 0, 0, 0]), Err(10));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn recycled_tids_cannot_receive_a_signal_or_leak_process_references() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    for id in 2..130 {
+        assert_eq!(spawn(&mut k), Ok(id));
+        assert_eq!(
+            k.signal_call(131, [1, id - 1, 0, 0, 0, 0]),
+            if id == 2 { Ok(0) } else { Err(3) }
+        );
+        assert_eq!(k.signal_call(131, [id, id, 10, 0, 0, 0]), Err(3));
+        assert_eq!(k.signal_call(131, [1, id, 10, 0, 0, 0]), Ok(0));
+        assert_eq!(k.tasks[0].signals.pending(), 0);
+        assert_eq!(k.tasks[1].signals.pending(), 1 << 9);
+        k.current = 1;
+        assert_eq!(k.process_call(93, [0; 6]), Err(RESUME));
+        k.current = 0;
+        assert_eq!(k.process().threads, 1);
+        assert_eq!(k.spaces.refs(k.task().mm), 1);
+        assert_eq!(k.tables.refs(k.task().fd_table), 1);
+        assert!(k.tasks[1].futex.is_none());
+        assert_eq!(k.tasks[1].state, State::Free);
+    }
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn leader_exit_defers_parent_notification_and_usage_until_final_wait() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(k.clone_process([17, 0, 0, 0, 0, 0]), Ok(2));
+    k.current = 1;
+    k.memory.activate(k.spaces[k.task().mm].space());
+    assert_eq!(spawn(&mut k), Ok(3));
+    k.tasks[1].usage.charge_user(0, 1_250_000);
+    k.tasks[2].usage.charge_user(0, 2_500_000);
+    k.exit_thread(37 << 8);
+    assert_eq!(k.tasks[1].state, State::LeaderExited(37 << 8));
+    k.current = 0;
+    k.memory.activate(k.spaces[k.task().mm].space());
+    assert_eq!(k.process_call(260, [2, 0, 1, 0, 0, 0]), Ok(0));
+    k.current = 2;
+    k.memory.activate(k.spaces[k.task().mm].space());
+    assert_eq!(k.process_usage(k.task().group).cpu_time_ns(), 3_750_000);
+    assert_eq!(k.process_call(165, [1, USER, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(word(&k, USER + 8), 2500);
+    assert_eq!(k.process_call(165, [0, USER, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(word(&k, USER + 8), 3750);
+    k.exit_thread(0);
+    k.current = 0;
+    k.memory.activate(k.spaces[k.task().mm].space());
+    assert_eq!(k.process_call(95, [1, 2, USER, 0x1000004, 0, 0]), Ok(0)); // WNOWAIT|WEXITED
+    assert_eq!(k.process().children.cpu_time_ns(), 0);
+    assert_eq!(k.process_call(260, [2, USER, 0, TOP - 1, 0, 0]), Err(14));
+    assert_eq!(k.process().children.cpu_time_ns(), 0);
+    assert_eq!(k.process_call(260, [2, USER, 0, USER + 32, 0, 0]), Ok(2));
+    assert_eq!(word(&k, USER), 37 << 8);
+    assert_eq!(word(&k, USER + 40), 3750);
+    assert_eq!(k.process_call(165, [usize::MAX, USER, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(word(&k, USER + 8), 3750);
+    assert_eq!(k.process_call(260, [2, 0, 0, 0, 0, 0]), Err(10));
+    assert_eq!(k.process().children.cpu_time_ns(), 3_750_000);
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn failed_exec_preserves_siblings_and_successful_commit_cancels_waits() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(spawn(&mut k), Ok(2));
+    assert_eq!(k.futex([CTID, 0, 0, 0, 0, 0]), Err(RETRY));
+    k.current = 1;
+    k.copyout(USER, b"/missing\0").unwrap();
+    assert_eq!(k.process_call(221, [USER, 0, 0, 0, 0, 0]), Err(2));
+    assert_eq!(k.process().threads, 2);
+    assert!(k.tasks[0].futex.is_some());
+    k.become_leader();
+    assert_eq!(k.current, 0);
+    assert_eq!(k.task().tid, 1);
+    assert_eq!(k.process().threads, 1);
+    assert_eq!(k.tasks[1].state, State::Free);
+    assert_eq!(k.spaces.refs(k.task().mm), 1);
+    assert_eq!(k.tables.refs(k.task().fd_table), 1);
+    assert_eq!(k.futex([CTID, 1, 1, 0, 0, 0]), Ok(0));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn exhausting_then_reusing_the_last_slot_preserves_identity_and_resources() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let vm = k.task().mm;
+    let fd = k.task().fd_table;
+    let slots = k.tasks.len();
+    for tid in 2..=slots {
+        assert_eq!(spawn(&mut k), Ok(tid));
+    }
+    k.copyout(PTID, &(-1_i32).to_le_bytes()).unwrap();
+    assert_eq!(spawn(&mut k), Err(11));
+    assert_eq!(word(&k, PTID), -1);
+    assert_eq!(k.process().threads, slots);
+    assert_eq!(k.spaces.refs(vm), slots);
+    assert_eq!(k.tables.refs(fd), slots);
+    k.current = slots - 1;
+    k.exit_thread(0);
+    k.current = 0;
+    assert_eq!(spawn(&mut k), Ok(slots + 1));
+    assert_eq!(word(&k, PTID), (slots + 1) as i32);
+    k.retire_siblings();
+    assert_eq!(k.process().threads, 1);
+    assert_eq!(k.spaces.refs(vm), 1);
+    assert_eq!(k.tables.refs(fd), 1);
+    assert!(k.tasks[1..].iter().all(|t| t.state == State::Free));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn process_cpu_clock_keeps_departed_usage_and_thread_clock_is_local() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let clock = |k: &mut Kernel<'_>, id| {
+        let args = [id, USER, 0, 0, 0, 0];
+        assert_eq!(crate::test_support::syscall(k, (113, 228), args), Ok(0));
+        assert_eq!(word(k, USER), 0);
+        word(k, USER + 8)
+    };
+    k.task_mut().usage.charge_user(0, 200);
+    assert_eq!(spawn(&mut k), Ok(2));
+    k.current = 1;
+    assert_eq!(clock(&mut k, 3), 0);
+    k.task_mut().usage.charge_user(500, 800);
+    k.task_mut().usage.charge_kernel(memory::nanos() - 50);
+    assert_eq!(clock(&mut k, 3), 350);
+    assert_eq!(clock(&mut k, 2), 550);
+    k.exit_thread(0);
+    k.current = 0;
+    assert_eq!(clock(&mut k, 3), 200);
+    assert_eq!(clock(&mut k, 2), 550);
+    assert_eq!(k.process_call(165, [2, USER, 0, 0, 0, 0]), Err(22));
+    assert_eq!(k.process_call(165, [0, TOP - 1, 0, 0, 0, 0]), Err(14));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
