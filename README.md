@@ -4,7 +4,7 @@ Keruba is an experimental operating system kernel written from scratch in
 Rust. Its goal is to run ordinary Linux programs unchanged. Today you can
 **boot Alpine on Keruba**, log in over SSH, install packages and keep files
 across reboots. You can also boot **Ubuntu Base 26.04.1** on Arm and use
-Ubuntu's own Bash, GNU utilities and package database.
+Ubuntu's own Bash, GNU utilities and `dpkg` to install local packages.
 
 On 64-bit Arm, Keruba starts Alpine's own `/sbin/init` directly from
 a writable ext4 disk. BusyBox runs as process 1. It asks OpenRC to set
@@ -26,7 +26,7 @@ Keruba alpine 0.1.0 Keruba Linux personality aarch64 Linux
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static programs |
 | [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Boots to a shell | Untested |
-| [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control and persistent files | Untested |
+| [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | Untested |
 | [Ubuntu Server subset](compat/ubuntu/server.md) | systemd reaches the basic system target. Services still fail during setup | Untested |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
@@ -101,7 +101,13 @@ python3 -B compat/ubuntu/console.py
 At `ubuntu# ` try `uname -a`, `cat /etc/os-release` and
 `dpkg-query -W bash dash libc6`. Type `exit` to shut down.
 The launcher discards this disk on exit. The [Ubuntu guide](compat/ubuntu/README.md)
-shows how to keep a disk and how to repeat the eight-boot comparison.
+shows how to keep a disk and repeat the eight-boot shell comparison.
+
+We also [tested package installs](compat/ubuntu/README.md#install-a-local-package)
+by moving the same disk between Keruba and Linux. Each kernel could build
+and install a `.deb`, verify a package installed by the other kernel and
+remove it. All 12 boots passed with one or four CPUs. This test uses a
+small local package without dependencies or install scripts.
 
 ## How much is verified?
 

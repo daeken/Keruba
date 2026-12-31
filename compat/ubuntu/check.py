@@ -95,7 +95,7 @@ def drive(phase):
     return [(CONSOLE['PROMPT'], script.encode()), (b'\r\nUBUNTU-STATUS:', b'exit\n')]
 
 
-def check_serial(raw, system, cpus, phase):
+def serial_observation(raw, system, cpus):
     text = raw.decode().replace('\r', '')
     lines = text.splitlines()
     diagnostics = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'Keruba disk shutdown errno',
@@ -126,6 +126,11 @@ def check_serial(raw, system, cpus, phase):
     if system == 'linux':
         notice = r'\[\s*\d+\.\d+\] (?:random: crng init done|hrtimer: interrupt took \d+ ns)'
         observed = [line for line in observed if not re.fullmatch(notice, line)]
+    return observed
+
+
+def check_serial(raw, system, cpus, phase):
+    observed = serial_observation(raw, system, cpus)
     wanted = ['Keruba aarch64' if system == 'keruba' else 'Linux aarch64', *RELEASE,
               'bash=5.3.9(1)-release', 'dash=42', 'bash\t5.3-2ubuntu1', 'dash\t0.5.12-12ubuntu3',
               'libc6:arm64\t2.43-2ubuntu2.3', RELEASE[0], 'apt 3.2.0 (arm64)',
@@ -140,30 +145,36 @@ def write_json(path, data):
     path.write_text(json.dumps(data, indent=2, sort_keys=True) + '\n')
 
 
-def boot_case(case, source, command, phase, timeout):
+def boot_case(case, source, command, phase, timeout, *, requests=None):
     case.mkdir()
     shutil.copyfile(source, case / 'root.img')
-    requests = drive(phase)
+    if requests is None:
+        requests = drive(phase)
     write_json(case / 'launch.json', {'argv': command, 'before': sha(case / 'root.img')})
     (case / 'stdin.bin').write_bytes(b''.join(data for _, data in requests))
     _, _, status = SMOKE['boot'](command, timeout, case, drive=requests)
     write_json(case / 'status.json', status)
 
 
-def inspect_case(case, command, before, system, cpus, phase):
+def inspect_case(case, command, before, system, cpus, phase, *, requests=None,
+                 validate=check_serial, expect_change=None):
     require(json.loads((case / 'launch.json').read_text()) == {'argv': command, 'before': before},
             f'wrong QEMU command or initial disk in {case}')
     require((case / 'status.json').read_bytes() == b'0\n' and not (case / 'qemu-stderr.bin').read_bytes(),
             f'QEMU failed in {case}')
-    require((case / 'stdin.bin').read_bytes() == b''.join(data for _, data in drive(phase)),
+    if requests is None:
+        requests = drive(phase)
+    require((case / 'stdin.bin').read_bytes() == b''.join(data for _, data in requests),
             f'wrong serial input in {case}')
     try:
-        check_serial((case / 'serial.bin').read_bytes(), system, cpus, phase)
+        validate((case / 'serial.bin').read_bytes(), system, cpus, phase)
     except ValueError as exc:
         raise ValueError(f'{case / "serial.bin"}: {exc}') from exc
     disk = case / 'root.img'
     digest = sha(disk)
-    if phase == 'write':
+    if expect_change is None:
+        expect_change = phase == 'write'
+    if expect_change:
         require(digest != before, f'guest disk did not change in {case}')
     report = EXT4['check'](disk)
     return {'case': case.name, 'before': before, 'after': digest, 'e2fsck': report.splitlines()[-1],

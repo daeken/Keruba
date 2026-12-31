@@ -23,8 +23,8 @@ programs. When Bash exits, init unmounts `/run`, syncs the disk, remounts
 the root read-only and powers down.
 
 [Ubuntu Server's systemd](server.md) runs as PID 1 on a separate test image.
-The Base check exercises the package database. It does not install or
-upgrade packages.
+Use the [package check](#install-a-local-package) to exercise `dpkg`
+on a persistent disk without a network connection.
 
 ## Start a shell
 
@@ -69,7 +69,8 @@ uses a restricted user network with no forwarded ports. The larger disk
 profile has 8,192 inode slots and 8,192 directory entry slots. The 16 MiB
 file data arena is shared between cached ext4 files and RAM filesystems.
 It loads file contents on demand. Of the VM's 512 MiB of RAM, this
-Arm build reserves 128 MiB for user pages in [two separate banks](../../docs/linux-initramfs.md).
+Arm build reserves 128 MiB for private user pages in [two banks](../../docs/linux-initramfs.md)
+and another 16 MiB for shared tmpfs mappings.
 Multiple systemd helpers can be loading their libraries at once.
 The process limit is 16 and each process has at most 64 descriptors.
 
@@ -103,3 +104,28 @@ Bash, Dash, glibc and the package database byte for byte with the archive.
 | --- | --- |
 | Ubuntu Base tarball | `5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd` |
 | Pristine ext4 disk | `4b7db6b05adea69142bedb7bccf464b170cabfcc2c5352b5abb037d50a30fa50` |
+
+## Install a local package
+
+The [package check](packages.py) uses the same inputs as the shell
+comparison. Allow about 4 GiB for the disk snapshots.
+
+```sh
+python3 -B compat/ubuntu/packages.py target/ubuntu-packages
+python3 -B compat/ubuntu/packages.py --review target/ubuntu-packages
+```
+
+1. Boot Keruba. Ubuntu's `dpkg-deb` builds an uncompressed `.deb` in
+   `/run`. Its only payload is a short text file. `dpkg` installs it on
+   ext4, then `dpkg-query`, `cmp` and `dpkg --audit` check the result.
+2. Boot Linux from that disk. The temporary archive is gone. Ubuntu
+   checks the installed package again and purges it.
+3. Boot Keruba once more and check that the file and package record are
+   gone and the database passes another audit.
+
+The check also runs with Linux installing and Keruba purging. Both
+directions passed on one and four CPUs on 31 December 2026 UTC. The
+review repeated the serial checks and `e2fsck -fn` on all 12 saved disks.
+This exercises the package database and local file installation. It
+doesn't cover downloads, dependency resolution, maintainer scripts or
+a distribution upgrade.
