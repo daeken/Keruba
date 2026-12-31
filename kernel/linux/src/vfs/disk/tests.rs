@@ -31,6 +31,100 @@ fn mounted(vfs: &mut Vfs<'_>, disk: &mut Disk) -> Node {
 }
 
 #[test]
+fn tmpfs_covers_nonempty_ext4_without_changing_its_writeback() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 64 * 1024];
+    let mut fs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    let root = mounted(&mut fs, &mut disk);
+    let state = fs.mkdir(root, b"state", 0o755, 0).unwrap();
+    let destination = fs.mkdir(root, b"destination", 0o755, 0).unwrap();
+    let covered = fs.mkdir(state, b"run", 0o700, 0).unwrap();
+    let disk_lock = fs.mkdir(covered, b"lock", 0o700, 0).unwrap();
+    let disk_file = create(&mut fs, disk_lock, b"disk").unwrap();
+    fs.write(disk_file, 0, b"persistent", false).unwrap();
+    fs.release(disk_file).unwrap();
+
+    let opts = tmpfs::Options::parse(b"mode=0755,nr_inodes=800k,size=20%").unwrap();
+    fs.mount_tmpfs(
+        covered,
+        b"tmpfs",
+        MS_NODEV | MS_NOSUID | tmpfs::MS_STRICTATIME,
+        opts,
+    )
+    .unwrap();
+    let run = fs.chdir(state, b"run").unwrap();
+    assert_ne!(run, covered);
+    assert_eq!(fs.stat(run).unwrap().mode, S_IFDIR | 0o755);
+    assert_eq!(fs.next_dirent(run, 2).unwrap().map(|e| e.node), None);
+    assert_eq!(fs.statfs(run).unwrap().blocks, 16);
+    assert_eq!(fs.statfs(run).unwrap().flags, (MS_NOSUID | MS_NODEV) as u64);
+    assert_eq!(fs.chdir(run, b".."), Ok(state));
+    assert_eq!(fs.unlink(state, b"run", true), Err(EBUSY));
+    assert_eq!(fs.umount_ext4(root, &mut disk, &mut staging), Err(EBUSY));
+
+    let lock = fs.mkdir(run, b"lock", 0o755, 0).unwrap();
+    let file = create(&mut fs, lock, b"scratch").unwrap();
+    fs.write(file, 0, b"volatile", false).unwrap();
+    assert_eq!(fs.link(file, covered, b"cannot-persist"), Err(EXDEV));
+    assert_eq!(
+        fs.rename(lock, b"scratch", disk_lock, b"cannot-persist"),
+        Err(EXDEV)
+    );
+    assert_eq!(fs.umount_tmpfs(run), Err(EBUSY));
+    fs.release(file).unwrap();
+    fs.rename(root, b"state", destination, b"renamed").unwrap();
+    let mut path = [0; 128];
+    let n = fs.getcwd(lock, &mut path).unwrap();
+    assert_eq!(&path[..n], b"/mnt/destination/renamed/run/lock\0");
+    fs.sync_ext4(&mut disk, &mut staging).unwrap();
+    fs.umount_tmpfs(run).unwrap();
+    assert_eq!(fs.stat(run), Err(ENOENT));
+    assert_eq!(fs.chdir(state, b"run/lock"), Ok(disk_lock));
+    assert_eq!(fs.stat(covered).unwrap().mode, S_IFDIR | 0o700);
+    fs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    fs.mount_ext4(root, &mut disk, true).unwrap();
+    let lock = fs.chdir(root, b"destination/renamed/run/lock").unwrap();
+    let persisted = fs.lookup(lock, b"disk", true).unwrap();
+    assert_eq!(fs.regular(persisted), Ok(&b"persistent"[..]));
+    assert_eq!(fs.lookup(lock, b"scratch", true), Err(ENOENT));
+}
+
+#[test]
+fn tmpfs_enforces_file_data_and_inode_limits() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 64 * 1024];
+    let mut fs = Vfs::new(&mut ram);
+    let root = mounted(&mut fs, &mut disk);
+    let covered = fs.mkdir(root, b"ram", 0o755, 0).unwrap();
+    let options = tmpfs::Options::parse(b"size=4k,nr_inodes=3").unwrap();
+    fs.mount_tmpfs(covered, b"ram", MS_NOEXEC, options).unwrap();
+    let ram = fs.chdir(root, b"ram").unwrap();
+    let file = create(&mut fs, ram, b"large").unwrap();
+    let other = create(&mut fs, ram, b"other").unwrap();
+    assert_eq!(create(&mut fs, ram, b"third"), Err(ENOSPC));
+    fs.chmod(file, 0o755).unwrap();
+    assert_eq!(fs.access(file, 1), Err(EACCES));
+    assert_eq!(fs.access(ram, 1), Ok(()));
+    assert_eq!(
+        fs.write(file, 0, &[b'x'; BLOCK_SIZE + 1], false),
+        Ok((BLOCK_SIZE, BLOCK_SIZE as u64))
+    );
+    assert_eq!(fs.write(other, 0, b"x", false), Err(ENOSPC));
+    assert_eq!(fs.statfs(ram).unwrap().free, 0);
+    assert_eq!(fs.statfs(ram).unwrap().free_files, 0);
+    fs.truncate(file, 0).unwrap();
+    assert_eq!(fs.write(other, 0, b"x", false), Ok((1, 1)));
+    fs.unlink(ram, b"large", false).unwrap();
+    assert_eq!(fs.statfs(ram).unwrap().free_files, 0);
+    fs.release(file).unwrap();
+    assert_eq!(fs.statfs(ram).unwrap().free_files, 1);
+    fs.release(other).unwrap();
+    fs.umount_tmpfs(ram).unwrap();
+    assert_eq!(fs.chdir(root, b"ram"), Ok(covered));
+}
+
+#[test]
 fn nested_names_links_and_rename_survive_remount() {
     let mut disk = image(256);
     let mut ram = vec![0; 64 * 1024];

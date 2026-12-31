@@ -11,6 +11,7 @@ pub struct FsStats {
     pub files: u32,
     pub free_files: u32,
     pub readonly: bool,
+    pub flags: u64,
 }
 
 impl Vfs<'_> {
@@ -20,7 +21,23 @@ impl Vfs<'_> {
             return Ok(FsStats {
                 magic: 0x9fa0,
                 readonly: true,
+                flags: self.proc_flags as u64,
                 ..FsStats::default()
+            });
+        }
+        if let Some(m) = self.tmpfs_mount().filter(|_| self.on_tmpfs(node)) {
+            let (free_files, free) = self.tmpfs_capacity();
+            return Ok(FsStats {
+                magic: 0x01021994,
+                id: 2,
+                blocks: m.pages as u32,
+                free: free as u32,
+                available: free as u32,
+                files: m.inodes as u32,
+                free_files: free_files as u32,
+                readonly: false,
+                flags: (m.flags & !tmpfs::MS_STRICTATIME) as u64
+                    | relatime(m.flags & tmpfs::MS_STRICTATIME == 0),
             });
         }
         if self.on_ext4(node) {
@@ -38,6 +55,7 @@ impl Vfs<'_> {
                 files: space.inodes,
                 free_files: space.free_inodes,
                 readonly: space.readonly,
+                flags: relatime(true),
             });
         }
         let cached = &self.inodes[..MAX_INODES];
@@ -52,6 +70,12 @@ impl Vfs<'_> {
             files: MAX_INODES as u32,
             free_files: cached.iter().filter(|x| x.metadata.mode == 0).count() as u32,
             readonly: false,
+            flags: relatime(true),
         })
     }
+}
+
+fn relatime(active: bool) -> u64 {
+    // ST_RELATIME, as reported by statfs(2), is distinct from MS_RELATIME.
+    u64::from(active) << 12
 }

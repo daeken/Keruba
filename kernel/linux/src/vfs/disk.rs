@@ -116,14 +116,17 @@ impl Vfs<'_> {
     }
 
     pub(super) fn same_mount(&self, from: Node, to: Node) -> Result<()> {
-        if self.on_ext4(from) != self.on_ext4(to) {
+        if self.on_ext4(from) != self.on_ext4(to) || self.on_tmpfs(from) != self.on_tmpfs(to) {
             return Err(EXDEV);
         }
         Ok(())
     }
 
     pub(super) fn check_removal(&self, e: DirectoryEntry) -> Result<()> {
-        if self.ext4_root() == Some(e.node) || self.on_ext4(e.parent) != self.on_ext4(e.node) {
+        if self.ext4_root() == Some(e.node)
+            || self.tmpfs_mount().is_some_and(|m| m.covered == e.node)
+            || self.on_ext4(e.parent) != self.on_ext4(e.node)
+        {
             return Err(EBUSY);
         }
         Ok(())

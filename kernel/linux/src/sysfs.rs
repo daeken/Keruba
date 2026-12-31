@@ -779,6 +779,13 @@ impl Kernel<'_> {
     fn node_stat(&self, node: vfs::Node) -> Result<AbiStat, i32> {
         let stat = AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?);
         #[cfg(feature = "disk")]
+        if self.fs.on_tmpfs(node) {
+            return Ok(AbiStat {
+                device_minor: 2,
+                ..stat
+            });
+        }
+        #[cfg(feature = "disk")]
         if self.fs.on_ext4(node) && self.fs.proc_root() != Some(node) {
             return Ok(AbiStat {
                 device_major: vfs::disk::VDA_MAJOR,
@@ -1042,7 +1049,7 @@ fn encoded_device(major: u32, minor: u32) -> u64 {
 }
 
 // Both LP64 ABIs use 64-bit words and a pair of 32-bit integers for f_fsid.
-// Include ST_VALID and the readonly/relatime flags in f_flags.
+// Include ST_VALID alongside the effective flags of this mount.
 #[cfg(feature = "disk")]
 fn statfs_bytes(s: vfs::disk::FsStats) -> [u8; 120] {
     let mut out = [0; 120];
@@ -1057,7 +1064,7 @@ fn statfs_bytes(s: vfs::disk::FsStats) -> [u8; 120] {
         s.id,
         255,
         4096,
-        0x1020 | u64::from(s.readonly),
+        0x20 | s.flags | u64::from(s.readonly),
     ];
     for (slot, value) in words.into_iter().enumerate() {
         put(&mut out, 8 * slot, value.to_le_bytes());
@@ -1195,6 +1202,7 @@ mod tests {
             available: 3655,
             files: 256,
             free_files: 154,
+            flags: 0x1000,
             readonly: true,
         };
         let bytes = statfs_bytes(stats);

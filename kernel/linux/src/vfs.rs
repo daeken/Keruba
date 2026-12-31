@@ -15,6 +15,8 @@ pub mod info;
 mod pages;
 mod publish;
 mod tables;
+#[cfg(feature = "disk")]
+pub mod tmpfs;
 use core::num::NonZeroU32;
 use pages::Pages;
 #[cfg(all(feature = "disk", target_os = "none"))]
@@ -52,6 +54,9 @@ const S_ISUID: u32 = 0o4000;
 const NAME_MAX: usize = 255;
 const PATH_MAX: usize = 4096;
 const MAX_SYMLINKS: usize = 40;
+pub const MS_NOSUID: usize = 2;
+pub const MS_NODEV: usize = 4;
+pub const MS_NOEXEC: usize = 8;
 // The disk profile admits a complete BusyBox applet installation plus
 // other userspace. Synthetic /proc entries have their own slots.
 const MAX_INODES: usize = if cfg!(feature = "disk") { 1024 } else { 128 };
@@ -213,6 +218,8 @@ struct Inode {
     data: Extent,
     #[cfg(feature = "disk")]
     backing: Option<disk::Backing>,
+    #[cfg(feature = "disk")]
+    tmpfs: bool,
 }
 
 impl Inode {
@@ -237,6 +244,8 @@ impl Inode {
         data: Extent::EMPTY,
         #[cfg(feature = "disk")]
         backing: None,
+        #[cfg(feature = "disk")]
+        tmpfs: false,
     };
 
     fn changed(&mut self, _data: bool) {
@@ -268,7 +277,10 @@ pub struct Vfs<'a> {
     last_entry: u64,
     now: Timespec,
     proc_root: Option<Node>,
+    proc_flags: usize,
     proc_alias: Name,
+    #[cfg(feature = "disk")]
+    tmpfs: Option<tmpfs::Mount>,
     #[cfg(feature = "disk")]
     disk: Option<disk::Mount>,
     // One slot per live inode, shared by all hard links. Proc entries
@@ -313,7 +325,10 @@ impl<'a> Vfs<'a> {
             last_entry: 0,
             now: Timespec::ZERO,
             proc_root: None,
+            proc_flags: 0,
             proc_alias: Name::EMPTY,
+            #[cfg(feature = "disk")]
+            tmpfs: None,
             #[cfg(feature = "disk")]
             disk: None,
             #[cfg(feature = "disk")]
@@ -323,6 +338,18 @@ impl<'a> Vfs<'a> {
 
     pub fn set_now(&mut self, now: Timespec) {
         self.now = now;
+    }
+
+    pub fn proc_flags(&self) -> usize {
+        self.proc_flags
+    }
+
+    pub fn noexec(&self, node: Node) -> bool {
+        #[cfg(feature = "disk")]
+        if self.on_tmpfs(node) {
+            return self.tmpfs_mount().is_some_and(|m| m.flags & MS_NOEXEC != 0);
+        }
+        (node.special() || self.proc_root == Some(node)) && self.proc_flags & MS_NOEXEC != 0
     }
 
     fn inode_index(&self, node: Node) -> Result<usize> {
@@ -420,7 +447,13 @@ impl<'a> Vfs<'a> {
                     dirent = self
                         .entry_index(current, component)
                         .and_then(|i| self.entries[i].as_ref());
-                    dirent.map(|e| e.node)
+                    dirent.map(|e| {
+                        #[cfg(feature = "disk")]
+                        if let Some(mount) = self.tmpfs_mount().filter(|m| m.covered == e.node) {
+                            return mount.root;
+                        }
+                        e.node
+                    })
                 }
             };
             let Some(node) = node else {
@@ -739,12 +772,14 @@ impl<'a> Vfs<'a> {
         mut metadata: Stat,
         data: &[u8],
     ) -> Result<Node> {
-        let index = self.inodes[..MAX_INODES]
-            .iter()
-            .position(|inode| inode.metadata.mode == 0 && inode.generation < u32::MAX)
-            .ok_or(ENOSPC)?;
-        let generation = self.inodes[index].generation + 1;
-        let node = Node::new(index as u16, generation);
+        #[cfg(feature = "disk")]
+        let tmpfs = self.on_tmpfs(parent);
+        #[cfg(feature = "disk")]
+        if tmpfs {
+            self.tmpfs_create_limit(metadata.mode, data.len())?;
+        }
+        let (index, node) = self.vacant_inode()?;
+        let generation = node.generation.get();
         let start = self.find_gap(data.len(), None)?;
         #[cfg(feature = "disk")]
         let disk_ino =
@@ -775,6 +810,8 @@ impl<'a> Vfs<'a> {
             parent,
             #[cfg(feature = "disk")]
             backing: disk_ino.map(|_| disk::Backing::NEW),
+            #[cfg(feature = "disk")]
+            tmpfs,
             data: Extent {
                 start,
                 len: data.len(),
@@ -791,6 +828,17 @@ impl<'a> Vfs<'a> {
             self.touch_dir(parent, if dir { 1 } else { 0 });
         }
         Ok(node)
+    }
+
+    fn vacant_inode(&self) -> Result<(usize, Node)> {
+        let index = self.inodes[..MAX_INODES]
+            .iter()
+            .position(|inode| inode.metadata.mode == 0 && inode.generation < u32::MAX)
+            .ok_or(ENOSPC)?;
+        Ok((
+            index,
+            Node::new(index as u16, self.inodes[index].generation + 1),
+        ))
     }
 
     fn touch_dir(&mut self, node: Node, link_delta: i32) {
@@ -1015,6 +1063,10 @@ impl<'a> Vfs<'a> {
             buf[index] = b'/';
         }
         while node != ROOT {
+            #[cfg(feature = "disk")]
+            if let Some(mount) = self.tmpfs_mount().filter(|m| m.root == node) {
+                node = mount.covered;
+            }
             let parent = self.dir(node)?.parent;
             let name = self
                 .entries
@@ -1159,7 +1211,10 @@ impl<'a> Vfs<'a> {
         if mask & 2 != 0 {
             self.writable(node)?;
         }
-        if mask & 1 != 0 && inode.kind() != S_IFDIR && inode.metadata.mode & 0o111 == 0 {
+        if mask & 1 != 0
+            && inode.kind() != S_IFDIR
+            && (inode.metadata.mode & 0o111 == 0 || self.noexec(node))
+        {
             return Err(EACCES);
         }
         Ok(())
@@ -1242,7 +1297,12 @@ impl<'a> Vfs<'a> {
             return Err(ENXIO);
         }
         #[cfg(feature = "disk")]
-        if self.on_ext4(node) {
+        if self.on_ext4(node)
+            || (self.on_tmpfs(node)
+                && self
+                    .tmpfs_mount()
+                    .is_some_and(|m| m.flags & tmpfs::MS_STRICTATIME == 0))
+        {
             if self.readonly_ext4(node) {
                 return Ok(());
             }
@@ -1363,6 +1423,15 @@ impl<'a> Vfs<'a> {
     // Truncate requires the requested length. A write can use a shorter gap
     // if it still reaches the first byte being written.
     fn grow_extent(&mut self, index: usize, requested: usize, minimum: usize) -> Result<usize> {
+        #[cfg(feature = "disk")]
+        let requested = if self.inodes[index].tmpfs {
+            requested.min(self.tmpfs_data_limit(index))
+        } else {
+            requested
+        };
+        if requested < minimum {
+            return Err(ENOSPC);
+        }
         if self.inodes[index].data.capacity >= requested {
             return Ok(requested);
         }

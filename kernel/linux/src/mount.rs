@@ -1,4 +1,4 @@
-//! Pseudo-filesystems and optional ext4. Each task retains its own
+//! Pseudo-filesystems, ext4 and volatile tmpfs. Each task retains its own
 //! executable. Descriptor links always use the calling task's open file table.
 use crate::{Kernel, State};
 use keruba_linux::{
@@ -47,11 +47,16 @@ impl Kernel<'_> {
         let n = self.cstr(a[1], &mut name)?;
         let k = self.cstr(a[2], &mut kind)?;
         let root = self.fs.chdir(self.task().cwd, &name[..n])?;
-        let allowed = if cfg!(feature = "disk") && &kind[..k] == b"ext4" {
-            MS_SILENT | MS_RDONLY
-        } else {
-            MS_SILENT
-        };
+        const PROC_FLAGS: usize = vfs::MS_NOSUID | vfs::MS_NODEV | vfs::MS_NOEXEC;
+        let allowed = MS_SILENT
+            | match &kind[..k] {
+                #[cfg(feature = "disk")]
+                b"ext4" => MS_RDONLY,
+                #[cfg(feature = "disk")]
+                b"tmpfs" => vfs::tmpfs::FLAGS,
+                b"proc" => MS_RDONLY | PROC_FLAGS,
+                _ => 0,
+            };
         if flags & !allowed != 0 {
             return Err(UNSUPPORTED);
         }
@@ -62,7 +67,7 @@ impl Kernel<'_> {
             0
         };
         let options = &data[..len];
-        if self.fs.next_dirent(root, 2)?.is_some() {
+        if &kind[..k] != b"tmpfs" && self.fs.next_dirent(root, 2)?.is_some() {
             return Err(BUSY);
         }
         match &kind[..k] {
@@ -87,11 +92,33 @@ impl Kernel<'_> {
                 self.disk
                     .mount(&mut self.fs, root, flags & MS_RDONLY != 0)?;
             }
+            #[cfg(feature = "disk")]
+            b"tmpfs" => {
+                if self
+                    .mounts
+                    .pts
+                    .is_some_and(|pts| self.fs.directory_within(pts, root))
+                {
+                    return Err(BUSY);
+                }
+                let mut source = [0; 256];
+                let len = if a[0] == 0 {
+                    0
+                } else {
+                    self.cstr(a[0], &mut source)?
+                };
+                self.fs.mount_tmpfs(
+                    root,
+                    &source[..len],
+                    flags & vfs::tmpfs::FLAGS,
+                    vfs::tmpfs::Options::parse(options)?,
+                )?;
+            }
             b"proc" => {
                 if !options.is_empty() {
                     return Err(UNSUPPORTED);
                 }
-                self.fs.mount_proc(root)?;
+                self.fs.mount_proc_flags(root, flags & PROC_FLAGS)?;
                 for (slot, task) in self.tasks.iter().enumerate() {
                     if task.state != State::Free {
                         self.fs.publish_task(slot, task.pid);
@@ -104,6 +131,10 @@ impl Kernel<'_> {
                     return Err(BUSY);
                 }
                 if root != self.fs.chdir(ROOT, b"/dev/pts")? {
+                    return Err(UNSUPPORTED);
+                }
+                #[cfg(feature = "disk")]
+                if self.fs.on_tmpfs(root) {
                     return Err(UNSUPPORTED);
                 }
                 if !options.split(|b| *b == b',').all(|s| {
@@ -167,7 +198,9 @@ impl Kernel<'_> {
         let root = self
             .fs
             .lookup(self.task().cwd, &name[..n], a[1] & UMOUNT_NOFOLLOW == 0)?;
-        if self.fs.proc_root() == Some(root) {
+        if self.fs.tmpfs_mount().is_some_and(|m| m.root == root) {
+            self.fs.umount_tmpfs(root)?;
+        } else if self.fs.proc_root() == Some(root) {
             for task in self.tasks.iter().filter(|t| t.state != State::Free) {
                 if self.fs.in_proc(task.cwd) || (0..keruba_linux::fd::MAX_FDS).any(|fd| {
                     matches!(self.files.target(&task.fds,fd as i32),Ok(Target::File(node)) if self.fs.in_proc(node))
@@ -188,6 +221,10 @@ impl Kernel<'_> {
     pub(crate) fn mount_root(&self, node: Node) -> bool {
         #[cfg(feature = "disk")]
         if self.fs.ext4_root() == Some(node) {
+            return true;
+        }
+        #[cfg(feature = "disk")]
+        if self.fs.tmpfs_mount().is_some_and(|m| m.root == node) {
             return true;
         }
         self.mounts.pts == Some(node) || self.fs.proc_root() == Some(node)

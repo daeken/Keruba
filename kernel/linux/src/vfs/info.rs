@@ -20,13 +20,17 @@ const CPUINFO: usize = START + WIDTH * TASKS;
 const CPUSTAT: usize = CPUINFO + 1;
 #[cfg(feature = "disk")]
 const MOUNTS: usize = CPUSTAT + 1;
-pub(super) const SLOTS: usize = CPUSTAT + 1 + cfg!(feature = "disk") as usize;
+#[cfg(feature = "disk")]
+const FILESYSTEMS: usize = MOUNTS + 1;
+pub(super) const SLOTS: usize = CPUSTAT + 1 + 2 * cfg!(feature = "disk") as usize;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Info {
     Uptime,
     #[cfg(feature = "disk")]
     Mounts,
+    #[cfg(feature = "disk")]
+    Filesystems,
     CpuInfo,
     CpuStat,
     Process(usize),
@@ -69,6 +73,8 @@ impl Vfs<'_> {
             CPUSTAT => Ok(Some(Info::CpuStat)),
             #[cfg(feature = "disk")]
             MOUNTS => Ok(Some(Info::Mounts)),
+            #[cfg(feature = "disk")]
+            FILESYSTEMS => Ok(Some(Info::Filesystems)),
             _ => {
                 let task = (i - START) / WIDTH;
                 Ok(Some(match (i - START) % WIDTH {
@@ -91,17 +97,31 @@ impl Vfs<'_> {
     }
 
     pub fn mount_proc(&mut self, root: Node) -> Result<()> {
+        self.mount_proc_flags(root, 0)
+    }
+
+    pub fn mount_proc_flags(&mut self, root: Node, flags: usize) -> Result<()> {
+        if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC) != 0 {
+            return Err(95);
+        }
+        #[cfg(feature = "disk")]
+        if self.on_tmpfs(root) {
+            return Err(EBUSY);
+        }
         self.dir(root)?;
         if self.proc_root.is_some() || self.has_children(root) || root.special() {
             return Err(EBUSY);
         }
         self.proc_root = Some(root);
+        self.proc_flags = flags;
         self.publish(SELF, 1, root, b"self", S_IFLNK | 0o777);
         self.publish(UPTIME, 1, root, b"uptime", S_IFREG | 0o444);
         self.publish(CPUINFO, 1, root, b"cpuinfo", S_IFREG | 0o444);
         self.publish(CPUSTAT, 1, root, b"stat", S_IFREG | 0o444);
         #[cfg(feature = "disk")]
         self.publish(MOUNTS, 1, root, b"mounts", S_IFREG | 0o444);
+        #[cfg(feature = "disk")]
+        self.publish(FILESYSTEMS, 1, root, b"filesystems", S_IFREG | 0o444);
         Ok(())
     }
 
@@ -134,6 +154,7 @@ impl Vfs<'_> {
         }
         self.proc_alias = Name::EMPTY;
         self.proc_root = None;
+        self.proc_flags = 0;
         Ok(())
     }
 

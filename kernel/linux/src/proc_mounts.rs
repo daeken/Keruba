@@ -1,6 +1,9 @@
 //! Render the current mount table directly into the requested read window.
 //! Byte names need not be UTF-8 and escapes can straddle reads.
-use keruba_linux::vfs::{Node, ROOT, Result, Vfs};
+use keruba_linux::{
+    layout::PAGE,
+    vfs::{MS_NODEV, MS_NOEXEC, MS_NOSUID, Node, ROOT, Result, Vfs, tmpfs},
+};
 
 struct Window<'a> {
     skip: u64,
@@ -34,6 +37,32 @@ impl Window<'_> {
         self.escaped(&buf[..len - 1]);
         Ok(())
     }
+
+    fn flags(&mut self, flags: usize) {
+        for (flag, option) in [
+            (MS_NOSUID, b",nosuid".as_slice()),
+            (MS_NODEV, b",nodev"),
+            (MS_NOEXEC, b",noexec"),
+        ] {
+            if flags & flag != 0 {
+                self.put(option);
+            }
+        }
+    }
+
+    fn number(&mut self, mut value: usize, radix: usize) {
+        let mut digits = [0; 24];
+        let mut index = digits.len();
+        loop {
+            index -= 1;
+            digits[index] = b'0' + (value % radix) as u8;
+            value /= radix;
+            if value == 0 {
+                break;
+            }
+        }
+        self.put(&digits[index..]);
+    }
 }
 
 pub(super) fn read(
@@ -66,12 +95,33 @@ pub(super) fn read(
     if let Some(proc) = fs.proc_root() {
         w.put(b"proc ");
         w.path(fs, proc)?;
-        w.put(b" proc ro 0 0\n");
+        w.put(b" proc ro");
+        w.flags(fs.proc_flags());
+        w.put(b" 0 0\n");
     }
     if let Some(root) = pts {
         w.put(b"devpts ");
         w.path(fs, root)?;
         w.put(b" devpts rw 0 0\n");
+    }
+    if let Some(mount) = fs.tmpfs_mount() {
+        w.escaped(mount.source());
+        w.put(b" ");
+        w.path(fs, mount.root)?;
+        w.put(b" tmpfs rw");
+        w.flags(mount.flags);
+        w.put(if mount.flags & tmpfs::MS_STRICTATIME != 0 {
+            b",strictatime"
+        } else {
+            b",relatime"
+        });
+        w.put(b",size=");
+        w.number(mount.pages * (PAGE / 1024), 10);
+        w.put(b"k,nr_inodes=");
+        w.number(mount.inodes, 10);
+        w.put(b",mode=");
+        w.number(mount.mode as usize, 8);
+        w.put(b" 0 0\n");
     }
     Ok(w.written)
 }
@@ -91,5 +141,19 @@ mod tests {
             assert_eq!(&bytes[..n], &expected[i..(i + 7).min(expected.len())]);
         }
         assert_eq!(read(&fs, None, u64::MAX, &mut bytes), Ok(0));
+    }
+
+    #[test]
+    fn proc_mount_reports_selected_flags() {
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o755, 0).unwrap();
+        fs.mount_proc_flags(root, MS_NOSUID | MS_NODEV | MS_NOEXEC)
+            .unwrap();
+        let mut bytes = [0; 128];
+        let n = read(&fs, None, 0, &mut bytes).unwrap();
+        assert_eq!(
+            &bytes[..n],
+            b"rootfs / tmpfs rw 0 0\nproc /proc proc ro,nosuid,nodev,noexec 0 0\n"
+        );
     }
 }

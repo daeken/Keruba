@@ -75,6 +75,7 @@ impl Vfs<'_> {
         }
         if root == ROOT
             || self.proc_root.is_some_and(|n| self.on_ext4(n))
+            || self.tmpfs.is_some()
             || self
                 .inodes
                 .iter()

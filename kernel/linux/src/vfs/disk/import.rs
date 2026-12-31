@@ -29,6 +29,7 @@ impl Vfs<'_> {
         if self.disk.is_some()
             || root.special()
             || self.proc_root == Some(root)
+            || self.on_tmpfs(root)
             || self.has_children(root)
             || covered.refs != 0
             || covered.metadata.nlink == 0
@@ -247,6 +248,7 @@ impl Vfs<'_> {
             linkable: false,
             data,
             backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
+            tmpfs: false,
         };
         if kind == S_IFREG {
             self.pages.resize(i, data.len);

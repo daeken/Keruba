@@ -275,6 +275,11 @@ impl Kernel<'_> {
             Info::Process(_) | Info::Descriptors(_) => return Err(21),
             #[cfg(feature = "disk")]
             Info::Mounts => return mounts::read(&self.fs, self.mounts.pts(), offset, out),
+            #[cfg(feature = "disk")]
+            Info::Filesystems => {
+                let supported = b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\n\text4\n";
+                return Ok(slice_at(supported, offset, out));
+            }
             Info::CpuInfo => cpuinfo(&mut text, self.cpus),
             Info::CpuStat => cpu_stat(&mut text, &self.stats, self.cpus, memory::nanos()),
             Info::Uptime => {
