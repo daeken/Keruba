@@ -12,7 +12,7 @@ TICKET = '4cpu-01-keruba-install'
 def sample():
     lines = [
         'Keruba EL0 /sbin/init entry=0xc069ddc sp=0x3feffe90', 'Keruba SMP online=4',
-        '   OpenRC 0.64.3 is starting up Keruba 0.1.0 (aarch64)',
+        '   OpenRC 0.64.3 is starting up Linux 6.12.121-keruba (aarch64)',
         ' * Mounting /proc ... [ ok ]', ' * Mounting /run ... [ ok ]',
         ' * Caching service dependencies ... [ ok ]',
         ' * Setting hostname to alpine from /etc/hostname ... [ ok ]',
@@ -29,9 +29,9 @@ def sample():
 
 
 class AlpineComparison(unittest.TestCase):
-    def check(self, raw, history=None):
+    def check(self, raw, history=None, *, baseline=False):
         return CHECK['check_serial'](raw, 4, 'keruba', 'install',
-                                     [TICKET] if history is None else history)
+                                     [TICKET] if history is None else history, baseline=baseline)
 
     def test_plan_round_trip(self):
         for count in (1, 4):
@@ -53,6 +53,19 @@ class AlpineComparison(unittest.TestCase):
         raw = sample()
         self.assertEqual(self.check(raw), self.check(raw.replace(b'0x400000', b'0xff003000')))
 
+    def test_baseline_and_current_review_require_their_own_release(self):
+        current = sample()
+        baseline = current.replace(b'Linux 6.12.121-keruba', b'Keruba 0.1.0')
+        self.assertNotEqual(self.check(current), self.check(baseline, baseline=True))
+        with self.assertRaisesRegex(ValueError, 'boot event'):
+            self.check(baseline)
+        with self.assertRaisesRegex(ValueError, 'boot event'):
+            self.check(current, baseline=True)
+        self.assertEqual(CHECK['expected'](4, 'keruba', 'install', [TICKET])[0],
+                         'Linux 6.12.121-keruba aarch64')
+        self.assertEqual(CHECK['expected'](4, 'linux', 'install', [TICKET])[0],
+                         'Linux 6.12.121 aarch64')
+
     def test_only_two_complete_linux_notices_are_recognized(self):
         latency = '[   18.071055] hrtimer: interrupt took 54876992 ns'
         for line in (latency, '[   40.981256] random: crng init done'):
@@ -67,7 +80,7 @@ class AlpineComparison(unittest.TestCase):
         raw = sample()
         for old, new in [
             (b'ALPINE-BEGIN', b'echo ALPINE-BEGIN'), (b'ALPINE-END', b'ALPINE-BEGIN'),
-            (b'Keruba 0.1.0 aarch64', b'Linux 6.12.121 aarch64'),
+            (b'Linux 6.12.121-keruba aarch64', b'Linux 6.12.121 aarch64'),
             (b'\n4\r', b'\n1\r'), (b'3.25.1', b'3.25.0'), (b'/bin/busybox', b'/sbin/init'),
             (b'1021994', b'ef53'), (b'Mounting /run', b'Mounting /tmp'),
             (b'status: started', b'status: stopped'), (b'locks-ok', b'lock failed'),

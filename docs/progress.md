@@ -9,11 +9,28 @@ with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
 processes can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+## What Linux programs see
+
+**31 December 2026 UTC.** Both architectures now report `Linux` as the
+system name and `6.12.121-keruba` as the release. The suffix identifies
+Keruba to programs that also run on the pinned Linux 6.12.121 reference.
+The version field still reads `Keruba Linux personality`. `/proc/version`
+uses the same values. Ubuntu's `/proc/sys/kernel` exposes each field
+separately. The release describes the ABI target. It makes no promise
+that every Linux system call exists.
+
+The [Arm serial console](images/alpine-aarch64.png) and
+[local SSH session](images/alpine-aarch64-ssh.png) show this identity
+in Alpine's own `uname -a`. On an x86-64 KVM host, BusyBox printed
+`Linux 6.12.121-keruba Keruba Linux personality x86_64` during the
+one- and four-CPU [terminal tests](../compat/x86_64/check_smoke.py).
+The older recorded results retain the identity of the tested kernels.
+
 ## Alpine on AArch64
 
 **31 December 2026 UTC.** [Alpine 3.25.1](../compat/alpine/README.md)
-boots directly from a writable, journaled ext4 root. The console prints
-`OpenRC 0.64.3 is starting up Keruba 0.1.0 (aarch64)`. Alpine's BusyBox
+boots directly from a writable, journaled ext4 root. The console now prints
+`OpenRC 0.64.3 is starting up Linux 6.12.121-keruba (aarch64)`. Alpine's BusyBox
 runs as PID 1. OpenRC mounts `/proc` and `/run`, sets the hostname and
 starts `local`. Exiting the login shell runs the shutdown services, syncs
 the guest, remounts the root read-only and powers off.

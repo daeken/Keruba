@@ -41,18 +41,34 @@ class Console(unittest.TestCase):
 
     def test_pty_input_stays_open_until_exit(self):
         class Guest:
-            def command(self, test, *, pty=False):
-                command = ("import sys; print('Keruba aarch64\\nalpine\\n4\\n3.25.1\\n/bin/busybox\\n"
-                           "default\\napk-tools 3.0.12-r0, compiled for aarch64.'); sys.exit(37)")
+            def __init__(self, identity, pty_identity=None):
+                self.identity = identity
+                self.pty_identity = identity if pty_identity is None else pty_identity
+
+            def command(self, command_text, *, pty=False):
+                if 'uname -srm' not in command_text:
+                    raise AssertionError('SSH command omits the kernel release')
                 if pty:
+                    output = f'{self.pty_identity}\r\n/dev/pts/0\r\nalpine-pty\r\n'.encode()
                     command = ("import select, sys; assert not select.select([0], [], [], 0.01)[0]; "
-                               "sys.stdout.buffer.write(b'/dev/pts/0\\r\\nalpine-pty\\r\\n')")
+                               f"sys.stdout.buffer.write({output!r})")
+                else:
+                    output = (f'{self.identity}\nalpine\n4\n3.25.1\n/bin/busybox\ndefault\n'
+                              'apk-tools 3.0.12-r0, compiled for aarch64.')
+                    command = f'import sys; print({output!r}); sys.exit(37)'
                 return [sys.executable, '-c', command]
 
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(CONSOLE['check_client'](Guest(), 4, 'Keruba', 5), 0)
+            keruba = Guest('Linux 6.12.121-keruba aarch64')
+            linux = Guest('Linux 6.12.121 aarch64')
+            self.assertEqual(CONSOLE['check_client'](keruba, 4, 'Keruba', 5), 0)
+            self.assertEqual(CONSOLE['check_client'](linux, 4, 'Linux', 5), 0)
             with self.assertRaises(CONSOLE['ERROR']):
-                CONSOLE['check_client'](Guest(), 1, 'Keruba', 5)
+                CONSOLE['check_client'](keruba, 1, 'Keruba', 5)
+            with self.assertRaises(CONSOLE['ERROR']):
+                CONSOLE['check_client'](linux, 4, 'Keruba', 5)
+            with self.assertRaisesRegex(CONSOLE['ERROR'], 'PTY status'):
+                CONSOLE['check_client'](Guest(keruba.identity, linux.identity), 4, 'Keruba', 5)
 
 
 if __name__ == '__main__':

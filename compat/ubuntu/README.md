@@ -11,7 +11,7 @@ Ubuntu's unmodified Bash runs as a login shell. A session on Keruba printed
 
 ```text
 ubuntu# uname -a
-Keruba keruba 0.1.0 Keruba Linux personality aarch64 GNU/Linux
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
 ubuntu# grep PRETTY /etc/os-release
 PRETTY_NAME="Ubuntu 26.04.1 LTS"
 ubuntu# dpkg-query -W bash dash libc6
@@ -61,8 +61,8 @@ will still shut down and will log the unsuccessful exit.
 
 The [screenshot](../../docs/images/ubuntu-aarch64.png) captures the live
 four-CPU session in an xterm.js serial terminal. The header belongs to
-the host terminal. The kernel identifies itself as Keruba 0.1.0, which
-systemd flags as older than its minimum Linux version. Ubuntu reported
+the host terminal. `uname -sr` reports `Linux 6.12.121-keruba`. The
+release matches `/proc/sys/kernel/osrelease`. Ubuntu reported
 `systemd` for PID 1, `active` for journald and `4` for `nproc`.
 
 To keep files after shutdown, choose a new image path once and reuse the

@@ -97,15 +97,17 @@ def ready(process, serial, timeout):
 
 def check_client(guest, cpus, system, timeout):
     env = SSH['HOST_ENV']
-    test = ('set -e; uname -sm; hostname; nproc; cat /etc/alpine-release; '
+    release = REF.LINUX_VERSION if system == 'Linux' else '6.12.121-keruba'
+    identity = f'Linux {release} aarch64'
+    test = ('set -e; uname -srm; hostname; nproc; cat /etc/alpine-release; '
             'readlink /proc/1/exe; cat /run/openrc/softlevel; echo; '
             'echo alpine-pty >/root/ssh-test; apk --version; exit 37')
-    expected = (f'{system} aarch64\nalpine\n{cpus}\n3.25.1\n/bin/busybox\ndefault\n'
+    expected = (f'{identity}\nalpine\n{cpus}\n3.25.1\n/bin/busybox\ndefault\n'
                 'apk-tools 3.0.12-r0, compiled for aarch64.\n').encode()
     result = subprocess.run(guest.command(test), input=b'', capture_output=True, env=env, timeout=timeout)
     require(result.returncode == 37 and result.stdout == expected and not result.stderr,
             f'command status {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}')
-    tty = 'set -e; tty; cat /root/ssh-test; exit 0'
+    tty = 'set -e; uname -srm; tty; cat /root/ssh-test; exit 0'
     # Closing stdin as soon as ssh starts would hang up the guest PTY before
     # its child can acquire a controlling terminal. Hold it open until exit.
     reader, writer = os.pipe()
@@ -115,7 +117,8 @@ def check_client(guest, cpus, system, timeout):
     finally:
         os.close(reader)
         os.close(writer)
-    require(pty.returncode == 0 and pty.stdout == b'/dev/pts/0\r\nalpine-pty\r\n' and not pty.stderr,
+    expected_pty = f'{identity}\r\n/dev/pts/0\r\nalpine-pty\r\n'.encode()
+    require(pty.returncode == 0 and pty.stdout == expected_pty and not pty.stderr,
             f'PTY status {pty.returncode}, stdout {pty.stdout!r}, stderr {pty.stderr!r}')
     print('PASS command, exit 37 and /dev/pts/0', flush=True)
     return 0

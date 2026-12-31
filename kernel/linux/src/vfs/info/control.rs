@@ -8,6 +8,7 @@ pub enum Control {
     Hostname,
     OsType,
     OsRelease,
+    Version,
     PidMax,
     CapLastCap,
     OpenFiles,
@@ -35,6 +36,7 @@ const ENTRIES: &[(usize, &[u8], Control)] = &[
     (KERNEL, b"cap_last_cap", CapLastCap),
     (FS, b"nr_open", OpenFiles),
     (FS, b"file-max", FileMax),
+    (KERNEL, b"version", Version),
 ];
 
 pub(super) const COUNT: usize = ENTRIES.len();
@@ -77,6 +79,14 @@ mod tests {
         let files = fs.lookup(p, b"sys/fs/file-max", true).unwrap();
         assert_eq!(fs.info(old), Ok(Some(Info::Control(BootId))));
         assert_eq!(fs.info(files), Ok(Some(Info::Control(FileMax))));
+        for (name, kind) in [
+            (b"sys/kernel/ostype".as_slice(), OsType),
+            (b"sys/kernel/osrelease", OsRelease),
+            (b"sys/kernel/version", Version),
+        ] {
+            let node = fs.lookup(p, name, true).unwrap();
+            assert_eq!(fs.info(node), Ok(Some(Info::Control(kind))));
+        }
         let last = fs.lookup(p, b"sys/kernel/cap_last_cap", true).unwrap();
         assert_eq!(fs.info(last), Ok(Some(Info::Control(CapLastCap))));
         assert_eq!(fs.chmod(old, 0o600), Err(30));

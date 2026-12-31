@@ -174,6 +174,25 @@ class SmokeEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete or unexpected smoke cases"):
             reviewer.review(out)
 
+    def test_busybox_interrupt_requires_exact_uname_identity(self):
+        out = self.capture()
+        identity = b"Linux 6.12.121-keruba Keruba Linux personality x86_64\r\n"
+        interrupt = reviewer.review(out)["cases"]["interrupt"]["observed"]
+        payload = bytes.fromhex(interrupt["serial_payload_hex"])
+        self.assertIn(b"uname -srvm;", payload)
+        self.assertIn(identity, payload)
+        serial = out / "interrupt" / "serial.bin"
+        original = serial.read_bytes()
+        for wrong in (identity.replace(b"Linux ", b"Keruba ", 1),
+                      identity.replace(b"-keruba", b""),
+                      identity.replace(b"Linux personality", b"Linux"),
+                      identity.replace(b"x86_64", b"aarch64"), b""):
+            with self.subTest(wrong=wrong):
+                serial.write_bytes(original)
+                self.change_serial(out, "interrupt", identity, wrong)
+                with self.assertRaisesRegex(ValueError, "interrupt:"):
+                    reviewer.review(out)
+
     def test_other_cpu_counts_require_the_pinned_linux_pair(self):
         for cpus in (2, 3):
             with self.subTest(cpus=cpus):

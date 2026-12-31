@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Boot Ubuntu Base twice on each kernel and review the retained evidence."""
 import argparse
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -88,9 +89,18 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def drive(phase):
+IDENTITY = r"""uname=$(/usr/bin/uname -srm)
+[[ "$uname" = "$(</proc/sys/kernel/ostype) $(</proc/sys/kernel/osrelease) aarch64" ]]
+[[ "$(/usr/bin/uname -v)" = "$(</proc/sys/kernel/version)" ]]
+[[ "$(</proc/version)" = "Linux version $(</proc/sys/kernel/osrelease) "* ]]
+echo "$uname"
+"""
+
+
+def drive(phase, *, legacy=False):
     script = "shopt -q login_shell && [[ $- == *m* ]] && /bin/bash -euo pipefail -s <<'UBUNTU-CHECK'\n"
-    script += OBSERVE + WORKLOAD[phase]
+    observe = OBSERVE if legacy else OBSERVE.replace('/usr/bin/uname -sm\n', IDENTITY)
+    script += observe + WORKLOAD[phase]
     script += "echo UBUNTU-END\nUBUNTU-CHECK\nprintf '\\nUBUNTU-STATUS:%s\\n' \"$?\"\n"
     return [(CONSOLE['PROMPT'], script.encode()), (b'\r\nUBUNTU-STATUS:', b'exit\n')]
 
@@ -134,9 +144,9 @@ def serial_observation(raw, system, cpus):
     return observed
 
 
-def check_serial(raw, system, cpus, phase):
+def check_serial(raw, system, cpus, phase, *, legacy=False):
     observed = serial_observation(raw, system, cpus)
-    wanted = ['Keruba aarch64' if system == 'keruba' else 'Linux aarch64', *RELEASE,
+    wanted = [CONSOLE['identity'](system, legacy=legacy), *RELEASE,
               'bash=5.3.9(1)-release', 'dash=42', 'bash\t5.3-2ubuntu1', 'dash\t0.5.12-12ubuntu3',
               'libc6:arm64\t2.43-2ubuntu2.3', RELEASE[0], 'apt 3.2.0 (arm64)',
               'UBUNTU-PIPELINE', 'mounts=proc:tmpfs']
@@ -195,6 +205,7 @@ def prepare(args, out):
     shutil.copyfile(linux, out / 'linux.Image')
     shutil.copyfile(keruba, out / 'keruba.Image')
     write_json(out / 'machine.json', {'qemu': qemu, 'qemu_sha256': sha(Path(qemu)),
+                                     'keruba_release': CONSOLE['KERUBA_RELEASE'],
                                      'cpus': [args.cpus] if args.cpus else [1, 4]})
 
 
@@ -204,6 +215,8 @@ def run(args):
         prepare(args, out)
     machine = json.loads((out / 'machine.json').read_text())
     qemu = machine['qemu']
+    legacy = args.review and 'keruba_release' not in machine
+    require(legacy or machine['keruba_release'] == CONSOLE['KERUBA_RELEASE'], 'unexpected uname release')
     require(machine['cpus'] in ([1], [4], [1, 4]), 'unexpected CPU plan')
     require(sha(Path(qemu)) == machine['qemu_sha256'], 'QEMU executable digest changed')
     base = out / 'base.img'
@@ -218,9 +231,11 @@ def run(args):
                 case = out / f'{cpus}cpu-{system}-{phase}'
                 argv = CONSOLE['command'](qemu, out / f'{system}.Image', case / 'root.img', cpus)
                 print(f'Checking {case.name}', flush=True)
+                requests = drive(phase, legacy=legacy)
                 if not args.review:
-                    boot_case(case, previous, argv, phase, args.timeout)
-                record = inspect_case(case, argv, before, system, cpus, phase)
+                    boot_case(case, previous, argv, phase, args.timeout, requests=requests)
+                record = inspect_case(case, argv, before, system, cpus, phase, requests=requests,
+                                      validate=partial(check_serial, legacy=legacy))
                 boots.append(record)
                 previous, before = case / 'root.img', record['after']
     results = {'base_sha256': base_sha, 'keruba_sha256': sha(out / 'keruba.Image'),

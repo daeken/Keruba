@@ -64,7 +64,8 @@ pub use control::Control;
 const CONTROL_SLOTS: usize = control::COUNT;
 #[cfg(not(feature = "large-root"))]
 const CONTROL_SLOTS: usize = 0;
-pub(super) const SLOTS: usize = CMDLINE + 1 + 2 * cfg!(feature = "disk") as usize + CONTROL_SLOTS;
+const VERSION: usize = CMDLINE + 1 + 2 * cfg!(feature = "disk") as usize + CONTROL_SLOTS;
+pub(super) const SLOTS: usize = VERSION + 1;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Info {
@@ -76,6 +77,7 @@ pub enum Info {
     CpuInfo,
     CpuStat,
     BootCommandLine,
+    KernelVersion,
     Process(usize),
     Descriptors(usize),
     Stat(usize),
@@ -165,6 +167,7 @@ impl Vfs<'_> {
             CPUINFO => Ok(Some(Info::CpuInfo)),
             CPUSTAT => Ok(Some(Info::CpuStat)),
             CMDLINE => Ok(Some(Info::BootCommandLine)),
+            VERSION => Ok(Some(Info::KernelVersion)),
             #[cfg(feature = "disk")]
             MOUNTS => Ok(Some(Info::Mounts)),
             #[cfg(feature = "disk")]
@@ -235,6 +238,7 @@ impl Vfs<'_> {
         self.publish(CPUINFO, 1, root, b"cpuinfo", S_IFREG | 0o444);
         self.publish(CPUSTAT, 1, root, b"stat", S_IFREG | 0o444);
         self.publish(CMDLINE, 1, root, b"cmdline", S_IFREG | 0o444);
+        self.publish(VERSION, 1, root, b"version", S_IFREG | 0o444);
         #[cfg(feature = "disk")]
         self.publish(MOUNTS, 1, root, b"mounts", S_IFREG | 0o444);
         #[cfg(feature = "disk")]
@@ -499,6 +503,7 @@ mod tests {
             (b"cpuinfo".as_slice(), Info::CpuInfo),
             (b"stat", Info::CpuStat),
             (b"cmdline", Info::BootCommandLine),
+            (b"version", Info::KernelVersion),
             (b"uptime", Info::Uptime),
         ] {
             let record = fs.lookup(root, name, true).unwrap();

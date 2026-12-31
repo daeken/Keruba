@@ -16,10 +16,18 @@ DISK = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
 SMOKE = runpy.run_path(str(ROOT / 'scripts/linux_smoke.py'))
 NETWORK = runpy.run_path(str(HERE.parent / 'dropbear/run-ssh-reference.py'))
 REF = DISK['REF']
+KERUBA_RELEASE = '6.12.121-keruba'
 LINUX = Path.home() / 'keruba-oracle' / REF.LINUX_VERSION / 'out/Image'
 BASE_SHA = '4b7db6b05adea69142bedb7bccf464b170cabfcc2c5352b5abb037d50a30fa50'
 PROMPT = b'ubuntu# '
 sha = NETWORK['sha']
+
+
+def identity(system, *, legacy=False):
+    if legacy:
+        return 'Keruba aarch64' if system == 'keruba' else 'Linux aarch64'
+    release = KERUBA_RELEASE if system == 'keruba' else REF.LINUX_VERSION
+    return f'Linux {release} aarch64'
 
 
 def qemu_binary(name):

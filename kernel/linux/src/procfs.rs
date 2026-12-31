@@ -4,6 +4,7 @@
 use crate::{
     Kernel, State, Task, memory,
     scheduler::{CpuTimes, Stats},
+    system::{UTS_RELEASE, UTS_SYSNAME, UTS_VERSION},
 };
 use core::fmt::{self, Write};
 use keruba_linux::{
@@ -352,13 +353,17 @@ impl Kernel<'_> {
                         let end=self.hostname.iter().position(|&b|b==0).unwrap_or(self.hostname.len());
                         text.push(&self.hostname[..end]).and_then(|()|text.push(b"\n"))
                     }
-                    Control::OsType=>text.push(b"Keruba\n"),
-                    Control::OsRelease=>text.push(concat!(env!("CARGO_PKG_VERSION"),"\n").as_bytes()),
+                    Control::OsType => writeln!(text, "{UTS_SYSNAME}"),
+                    Control::OsRelease => writeln!(text, "{UTS_RELEASE}"),
+                    Control::Version => writeln!(text, "{UTS_VERSION}"),
                     Control::PidMax=>writeln!(text,"{}",i32::MAX),
                     Control::CapLastCap=>writeln!(text,"{}",crate::system::caps::LAST),
                     Control::OpenFiles=>writeln!(text,"{}",fd::MAX_FDS),
                     Control::FileMax=>writeln!(text,"{}",fd::MAX_OFD),
                 }
+            }
+            Info::KernelVersion => {
+                writeln!(text, "{UTS_SYSNAME} version {UTS_RELEASE} {UTS_VERSION}")
             }
             Info::BootCommandLine => return Ok(slice_at(self.mounts.cmdline.line(), offset, out)),
             Info::CpuInfo => cpuinfo(&mut text, self.cpus),

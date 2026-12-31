@@ -7,6 +7,12 @@ Arm VM. Ubuntu starts its own systemd, runs the journal and gives you a
 local Bash prompt with Python 3.14. Alpine starts OpenRC, lets you log
 in over SSH and can install packages. Both boot from writable ext4 disks.
 
+Both architectures report `Linux 6.12.121-keruba` to `uname -sr`.
+Programs that check for Linux see the expected system name. The release
+suffix identifies Keruba, and `uname -v` prints `Keruba Linux personality`.
+The version names our compatibility target. Some Linux features are
+[still missing](docs/progress.md#boundaries-and-next-work).
+
 [Boot Ubuntu Server](#boot-ubuntu-server-on-aarch64) ·
 [Boot Alpine](#boot-alpine-linux-on-aarch64) ·
 [Try BusyBox on x86-64](docs/running.md#run-busybox-on-x86-64)
@@ -35,7 +41,7 @@ system calls and devices. Separate processes can
 run in parallel, but threads can't share an address space yet. Booting
 directly on physical hardware is untested.
 
-[![Four-CPU Alpine boot showing Keruba in the OpenRC banner and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
+[![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 
 [See the SSH session and package install](docs/images/alpine-aarch64-ssh.png)
 · [Read the test results](compat/results/README.md)
@@ -105,7 +111,7 @@ Here's what the four-CPU guest reported.
 
 ```text
 ubuntu# uname -a
-Keruba ubuntu 0.1.0 Keruba Linux personality aarch64 GNU/Linux
+Linux ubuntu 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
 ubuntu# cat /proc/1/comm
 systemd
 ubuntu# systemctl is-active systemd-journald

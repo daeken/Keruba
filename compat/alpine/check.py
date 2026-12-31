@@ -20,6 +20,8 @@ EXT4 = BASE['MINI']['EXT4']
 REF = DISK['REF']
 ROOT_SHA = '2513f791d9b100d4c776a912165c7a1165d5e197206d05841c3fb2969fdf6516'
 LINUX = Path.home() / 'keruba-oracle' / REF.LINUX_VERSION / 'out/Image'
+SCHEMA = 'keruba-alpine/2'
+BASELINE_SCHEMA = 'keruba-alpine/1'
 STEPS = (('keruba', 'install'), ('keruba', 'verify'), ('linux', 'remove'),
          ('linux', 'install'), ('keruba', 'remove'), ('linux', 'clean'))
 PACKAGES = """alpine-base alpine-baselayout alpine-baselayout-data alpine-conf alpine-keys
@@ -72,14 +74,16 @@ def drive(ticket, action):
     return [(b'alpine:~# ', request), (b'\r\nSTATUS-', b'exit\n')]
 
 
-def system_name(system):
-    return 'Keruba 0.1.0' if system == 'keruba' else 'Linux ' + REF.LINUX_VERSION
+def system_name(system, *, baseline=False):
+    if system == 'keruba':
+        return 'Keruba 0.1.0' if baseline else 'Linux 6.12.121-keruba'
+    return 'Linux ' + REF.LINUX_VERSION
 
 
-def expected(cpus, system, action, history):
+def expected(cpus, system, action, history, *, baseline=False):
     bare = ' '.join(PACKAGES)
     full = ' '.join(sorted(PACKAGES + list(BASE['EXTRAS'])))
-    lines = [f'{system_name(system)} aarch64', 'alpine', str(cpus), '3.25.1', '/bin/busybox',
+    lines = [f'{system_name(system, baseline=baseline)} aarch64', 'alpine', str(cpus), '3.25.1', '/bin/busybox',
              'ef53', '1021994', 'default', ' * status: started', ' * status: started',
              'locks-ok', 'apk-tools 3.0.12-r0, compiled for aarch64.', *BASE_FILES, *APK_LIBS,
              bare if action in ('install', 'clean') else full]
@@ -102,7 +106,7 @@ def linux_notice(line):
                         line) is not None
 
 
-def check_serial(serial, cpus, system, action, history):
+def check_serial(serial, cpus, system, action, history, *, baseline=False):
     """The heredoc echoes format strings. Only its output has these full lines."""
     text = serial.decode().replace('\r', '')
     require(not any(s in text for s in ('[ !! ]', 'Kernel panic', 'panicked at', 'ERROR:', ' BUG: ', 'Oops:')),
@@ -116,7 +120,7 @@ def check_serial(serial, cpus, system, action, history):
     require(start < end < status, 'out-of-order observation')
     first = ('Keruba EL0 /sbin/init entry=' if system == 'keruba'
              else 'Run /sbin/init as init process')
-    markers = [first, f'OpenRC 0.64.3 is starting up {system_name(system)} (aarch64)',
+    markers = [first, f'OpenRC 0.64.3 is starting up {system_name(system, baseline=baseline)} (aarch64)',
                ' * Mounting /proc ... [ ok ]', ' * Mounting /run ... [ ok ]',
                ' * Caching service dependencies ... [ ok ]',
                ' * Setting hostname to alpine from /etc/hostname ... [ ok ]',
@@ -145,7 +149,7 @@ def check_serial(serial, cpus, system, action, history):
             require(match, f'unexpected shared object line {line!r}')
             line = match[1]
         observed.append(line.rstrip())
-    wanted = expected(cpus, system, action, history)
+    wanted = expected(cpus, system, action, history, baseline=baseline)
     for pos, (got, want) in enumerate(zip(observed, wanted), 1):
         require(got == want, f'observation {pos}: got {got!r}, expected {want!r}')
     require(len(observed) == len(wanted), 'extra or missing observation')
@@ -175,7 +179,7 @@ def run_boot(case, disk, qemu, kernel, cpus, action, timeout):
     write_json(case / 'status.json', status)
 
 
-def inspect_boot(case, qemu, kernel, cpus, system, action, history, before):
+def inspect_boot(case, qemu, kernel, cpus, system, action, history, before, *, baseline=False):
     disk = case / 'root.img'
     command = DISK['fixture_command'](qemu, kernel, None, disk, cpus=cpus, root=True)
     require(json.loads((case / 'argv.json').read_text()) == command, 'unexpected QEMU command')
@@ -183,7 +187,8 @@ def inspect_boot(case, qemu, kernel, cpus, system, action, history, before):
     require(not (case / 'qemu-stderr.bin').read_bytes(), 'unexpected QEMU stderr')
     sent = b''.join(data for _, data in drive(case.name, action))
     require((case / 'stdin.bin').read_bytes() == sent, 'wrong serial input')
-    observation = check_serial((case / 'serial.bin').read_bytes(), cpus, system, action, history)
+    observation = check_serial((case / 'serial.bin').read_bytes(), cpus, system, action, history,
+                               baseline=baseline)
     after = sha(disk)
     require(before != after, 'disk unchanged despite guest writes')
     fsck = EXT4['check'](disk)
@@ -216,7 +221,13 @@ def prepare(args, out):
 
 def run(args):
     out = args.out.expanduser().resolve()
-    if not args.review:
+    path = out / 'result.json'
+    schema = SCHEMA
+    if args.review:
+        recorded = json.loads(path.read_text())
+        schema = recorded['schema']
+        require(schema in (SCHEMA, BASELINE_SCHEMA), 'unexpected evidence schema')
+    else:
         prepare(args, out)
     machine = json.loads((out / 'machine.json').read_text())
     qemu = machine['qemu']
@@ -238,17 +249,17 @@ def run(args):
             case = out / ticket
             if not args.review:
                 run_boot(case, previous, qemu, kernel, cpus, action, args.timeout)
-            record = inspect_boot(case, qemu, kernel, cpus, system, action, history, before)
+            record = inspect_boot(case, qemu, kernel, cpus, system, action, history, before,
+                                  baseline=schema == BASELINE_SCHEMA)
             previous, before = case / 'root.img', record['disk_after']
             boots.append(record)
     for system, digest in headers.items():
         verify_file(out / f'{system}.Image', digest)
-    report = {'schema': 'keruba-alpine/1', 'cpus': machine['cpus'], 'qemu_version': REF.QEMU_VERSION,
+    report = {'schema': schema, 'cpus': machine['cpus'], 'qemu_version': REF.QEMU_VERSION,
               'qemu_sha256': machine['sha256'], 'kernel_sha256': headers, 'base_sha256': ROOT_SHA,
               'session_sha256': sha(HERE / 'session.sh'), 'boots': boots}
-    path = out / 'result.json'
     if args.review:
-        require(report == json.loads(path.read_text()), 'record changed on independent review')
+        require(report == recorded, 'record changed on independent review')
     else:
         write_json(path, report)
     print(f'PASS {len(boots)} Alpine boots and filesystem checks ({path})')

@@ -30,8 +30,7 @@ has no password prompt or network interface. Run only one writer at a time.
 The [screenshot](../../docs/images/alpine-aarch64.png) captures a live
 four-CPU boot in an xterm.js serial terminal. Its title bar is part of
 the host terminal. Keruba, OpenRC and the guest shell produced the output.
-The development image used the same Alpine versions and services as
-the published recipe. The recipe omits the timestamped package staging log.
+The guest booted a private copy of the pinned disk from this recipe.
 
 ## Use the disk
 
@@ -100,7 +99,10 @@ existing SSH identities or agent. Access is limited to a single trusted
 root account. QEMU restricts the guest network and forwards one ephemeral
 port on `127.0.0.1`. It offers no package mirror or Internet access.
 
-Run `uname -a`, `tty` and `rc-status` in the resulting login shell.
+Run `uname -srm`, `uname -v`, `tty` and `rc-status` in the resulting login
+shell. Keruba reports `Linux 6.12.121-keruba aarch64` and the version string
+`Keruba Linux personality`. The pinned Linux reference reports
+`Linux 6.12.121 aarch64` from `uname -srm`.
 On exit the launcher requests normal shutdown through the serial console.
 OpenRC [stops the server](console.stop), the guest syncs and powers off,
 and the launcher checks the volume and removes the private directory.
@@ -109,7 +111,8 @@ Use the [serial disk](#use-the-disk) for work that should persist.
 To check this setup without an interactive login, run the commands
 below. The second requires the pinned Linux reference. Each test runs
 a command that exits with status 37, then reads its file back through
-a second connection with a PTY. The expected terminal is `/dev/pts/0`.
+a second connection with a PTY. Both connections check `uname -srm`,
+and the expected terminal is `/dev/pts/0`.
 
 ```sh
 python3 -B compat/alpine/console.py --check --cpus 4
@@ -165,6 +168,11 @@ The independent review rereads the raw serial bytes, QEMU commands, host
 statuses and serial inputs. It recalculates hashes and runs `e2fsck -fn`
 on private copies of all retained filesystems. Keep the directory in
 place for review. The invocation records use absolute paths.
+
+The [original disk exchange report](../results/arm64-alpine-2026-12-31.json)
+records the earlier `Keruba 0.1.0` identity under `keruba-alpine/1`.
+`--review` uses the recorded schema to check the original captures. New
+runs use `keruba-alpine/2` and require `Linux 6.12.121-keruba` on Keruba.
 
 ## Isolate program loading
 

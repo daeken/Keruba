@@ -12,7 +12,8 @@ def transcript(system='keruba', phase='write'):
     if system == 'linux':
         before = ['[    0.123] Run /sbin/init as init process']
         after = ['[    1.123] EXT4-fs (vda): re-mounted abc123 ro.', '[    1.234] reboot: Power down']
-    observation = ['Keruba aarch64' if system == 'keruba' else 'Linux aarch64', *CHECK['RELEASE'],
+    uname = 'Linux 6.12.121-keruba aarch64' if system == 'keruba' else 'Linux 6.12.121 aarch64'
+    observation = [uname, *CHECK['RELEASE'],
                    'bash=5.3.9(1)-release', 'dash=42', 'bash\t5.3-2ubuntu1', 'dash\t0.5.12-12ubuntu3',
                    'libc6:arm64\t2.43-2ubuntu2.3', CHECK['RELEASE'][0], 'apt 3.2.0 (arm64)',
                    'UBUNTU-PIPELINE', 'mounts=proc:tmpfs']
@@ -35,6 +36,16 @@ class UbuntuCheck(unittest.TestCase):
             validate(raw, 'keruba', 4, 'reboot')
         with self.assertRaisesRegex(ValueError, 'observations differ'):
             validate(raw.replace(b'cg-child=0::/demo/sub', b'cg-child=0::/'), 'keruba', 4, 'write')
+
+    def test_keruba_release_distinguishes_the_two_linux_identities(self):
+        raw = transcript()
+        for wrong in (b'Linux 6.12.121 aarch64', b'Keruba aarch64', b'Linux 0.1.0 aarch64'):
+            with self.assertRaisesRegex(ValueError, 'observations differ'):
+                CHECK['check_serial'](raw.replace(b'Linux 6.12.121-keruba aarch64', wrong), 'keruba', 4, 'write')
+        old = raw.replace(b'Linux 6.12.121-keruba aarch64', b'Keruba aarch64')
+        CHECK['check_serial'](old, 'keruba', 4, 'write', legacy=True)
+        self.assertIn(b'/proc/sys/kernel/osrelease', CHECK['drive']('write')[0][1])
+        self.assertIn(b'/usr/bin/uname -sm\n', CHECK['drive']('write', legacy=True)[0][1])
 
     def test_busy_workers_are_collected_before_parking(self):
         raw = transcript(phase='reboot')

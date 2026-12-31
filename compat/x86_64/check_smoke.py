@@ -42,7 +42,8 @@ FIXTURE_MESSAGE = b"KERUBA M3\x00\n"
 SMP_OUTPUT = b"".join(line + b"\r\n" for line in smp.MARKERS)
 TTY_OUTPUT = b"TTY-READY\r\nab\x08 \x08c\r\nRAW-READY\r\ntty-input-ok\r\n"
 TTY_DRIVE = ((b"TTY-READY\r\n", b"ab\x7fc\r"), (b"RAW-READY\r\n", b"Q\x03"))
-INTERRUPT_COMMAND = b"echo INTERRUPT_READY; while :; do :; done"
+INTERRUPT_COMMAND = b"uname -srvm; echo INTERRUPT_READY; while :; do :; done"
+UNAME_OUTPUT = b"Linux 6.12.121-keruba Keruba Linux personality x86_64"
 INTERRUPT_MARKER = b"\r\nINTERRUPT_READY\r\n"
 INTERRUPT_RETURN = b"^C\r\nkeruba$ "
 INTERRUPT_DRIVE = (
@@ -50,7 +51,8 @@ INTERRUPT_DRIVE = (
     (INTERRUPT_MARKER, b"\x03"),
     (INTERRUPT_RETURN, b"exit\n"),
 )
-INTERRUPT_OUTPUT = b"keruba$ " + INTERRUPT_COMMAND + INTERRUPT_MARKER + INTERRUPT_RETURN + b"exit\r\n"
+INTERRUPT_OUTPUT = (b"keruba$ " + INTERRUPT_COMMAND + b"\r\n" + UNAME_OUTPUT
+                    + INTERRUPT_MARKER + INTERRUPT_RETURN + b"exit\r\n")
 
 
 @dataclass(frozen=True)

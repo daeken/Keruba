@@ -9,6 +9,12 @@ const EINVAL: i32 = 22;
 const ENOSYS: i32 = 38;
 const EOPNOTSUPP: i32 = 95;
 
+// ABI target shared by uname and procfs on both architectures. This is
+// an advertised compatibility level, independent of the crate version.
+pub(crate) const UTS_SYSNAME: &str = "Linux";
+pub(crate) const UTS_RELEASE: &str = "6.12.121-keruba";
+pub(crate) const UTS_VERSION: &str = "Keruba Linux personality";
+
 pub(crate) const INITIAL_HOSTNAME: [u8; 64] = {
     let mut bytes = [0; 64];
     bytes
@@ -428,18 +434,7 @@ impl Kernel<'_> {
     }
 
     fn uname(&mut self, out: usize) -> Result<usize, i32> {
-        let bytes = uname_bytes([
-            b"Keruba",
-            &self.hostname,
-            env!("CARGO_PKG_VERSION").as_bytes(),
-            b"Keruba Linux personality",
-            if cfg!(keruba_x86) {
-                b"x86_64"
-            } else {
-                b"aarch64"
-            },
-            b"",
-        ]);
+        let bytes = utsname(&self.hostname);
         self.copyout(out, &bytes)?;
         Ok(0)
     }
@@ -601,6 +596,21 @@ fn hostname_bytes(
         copy(prefix)?;
     }
     Ok(name)
+}
+
+fn utsname(hostname: &[u8; 64]) -> [u8; 390] {
+    uname_bytes([
+        UTS_SYSNAME.as_bytes(),
+        hostname,
+        UTS_RELEASE.as_bytes(),
+        UTS_VERSION.as_bytes(),
+        if cfg!(keruba_x86) {
+            b"x86_64"
+        } else {
+            b"aarch64"
+        },
+        b"",
+    ])
 }
 
 fn uname_bytes(fields: [&[u8]; 6]) -> [u8; 390] {
@@ -775,6 +785,31 @@ mod tests {
             }),
             Err(14)
         );
+    }
+
+    #[test]
+    fn uname_advertises_linux_with_the_keruba_release_suffix() {
+        let bytes = utsname(&INITIAL_HOSTNAME);
+        let fields = bytes.as_chunks::<65>().0;
+        let expected: [&[u8]; 6] = [
+            b"Linux",
+            b"keruba",
+            b"6.12.121-keruba",
+            b"Keruba Linux personality",
+            if cfg!(keruba_x86) {
+                b"x86_64"
+            } else {
+                b"aarch64"
+            },
+            b"",
+        ];
+        for (slot, value) in fields.iter().zip(expected) {
+            assert_eq!(&slot[..value.len()], value);
+            assert!(slot[value.len()..].iter().all(|&b| b == 0));
+        }
+        let other = utsname(&[b'x'; 64]);
+        assert_eq!(&other[..65], &bytes[..65]);
+        assert_eq!(&other[130..], &bytes[130..]);
     }
 
     #[test]
