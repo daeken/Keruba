@@ -9,6 +9,68 @@ with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
 processes can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+## Alpine on AArch64
+
+**31 December 2026 UTC.** [Alpine 3.25.1](../compat/alpine/README.md)
+boots directly from a writable, journaled ext4 root. The console prints
+`OpenRC 0.64.3 is starting up Keruba 0.1.0 (aarch64)`. Alpine's BusyBox
+runs as PID 1. OpenRC mounts `/proc` and `/run`, sets the hostname and
+starts `local`. Exiting the login shell runs the shutdown services, syncs
+the guest, remounts the root read-only and powers off.
+
+The [paired results](../compat/results/README.md#alpine-on-aarch64)
+at `b653206` cover the following AArch64 configurations.
+
+- **Writable root.** Two six-boot sequences at one and four CPUs used the
+  same initial image. Keruba installed `ed`, `jq`, `oniguruma` and `tree`.
+  Linux used and removed them. Then the roles reversed. Each guest
+  checked both the package database and the programs. Every shutdown
+  left a clean filesystem. The [serial capture](images/alpine-aarch64.png)
+  shows the kernel banner, `uname -a` and the default runlevel.
+- **Program loading.** Eight further boots ran a musl PIE and a
+  freestanding mapper on both kernels, each at one and four CPUs.
+  The PIE called linked and dynamically loaded code and exited with
+  status 73. The mapper checked executable pages, fixed replacement,
+  partial-page zero fill and the exact `SIGBUS` observation beyond EOF.
+  A terminal drain before exit prevents Linux's PID 1 diagnostic from
+  interrupting the last line of the freestanding test.
+
+Three more boots exercised the [serial launcher](../README.md#boot-alpine-linux-on-aarch64)
+on private copies. A two-CPU boot installed the packages and wrote files
+to `/root` and `/run`. A three-CPU boot of that disk found the file in
+`/root`, a fresh `/run` and a working `jq`. A four-CPU boot repeated the
+screenshot commands on a fresh disk made with the final recipe. All
+three boots passed `e2fsck -fn`. The original image stayed byte-identical.
+
+OpenRC also started Dropbear on temporary disks under both kernels at
+one and four CPUs. Each [local SSH console](../compat/alpine/README.md#local-ssh-console)
+returned exit 37 from one connection, then read back the same file
+through `/dev/pts/0` on a second connection. The [four-CPU session](images/alpine-aarch64-ssh.png)
+shows a separate interactive install. These checks use a trusted root
+account, signed local packages and a restricted loopback forward. The
+profile has no remote package mirror or shared-address-space threads.
+The x86-64 results below still apply to static programs.
+
+### AArch64 regression checks after Alpine
+
+The network-only run passed 29 checks and the combined network and SMP
+run passed 42. Both passed independent review. Two earlier attempts at
+the combined run failed when Linux placed the Ctrl-C echo after the
+newline on two, three or four CPUs. The comparison still checks the
+exact transcript. The retained runs are `check-alpine-20261231-01`
+through `-04` under `~/keruba-oracle/`.
+
+A clean checkout at `d14ed97` produced the same disk kernel bytes as
+the Alpine comparison. Its four-CPU [ext4 run](../compat/results/README.md#persistent-ext4-storage)
+passed all 44 applicable checks and independent review. The 39 guest
+workloads agreed with the earlier four-CPU results after excluding
+disk digests. Of 100 Keruba and 94 Linux boots, 190 left clean disks.
+The four intentional interruptions left the expected recovery markers.
+All five host filesystems were clean. The run passed 268 ordinary Rust
+tests, all 15 fixture-dependent tests and seven formatter tests. All
+16 tests of the reviewer passed. The network-enabled kernel separately
+passed 274 ordinary Rust tests.
+
 ## Native x86-64 userspace
 
 **31 December 2026 UTC.** The [q35 results](../compat/results/README.md#x86-64-on-q35)
@@ -345,6 +407,18 @@ obligations, ten concern the Linux personality and platform. User copies need st
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The full run with the two suites introduced at `6268b0c` passed
+  all 23 source-linked suites. Verus verified 596 items. The controls
+  rejected 182 altered variants, six leaf changes and eight user-copy
+  changes. The [ELF load proof](../verification/elf-load/README.md)
+  accounts for 19 items and 11 variants. The [file mapping
+  proof](../verification/file-tail/README.md) adds 45 items and nine
+  variants. These results cover segment placement, plan admission,
+  reservation words and fault classification. Parsing an entire ELF,
+  running musl, delivering signals and booting Alpine have test evidence
+  only. The standalone byte-range proof, 217 authority items, 60
+  memory-planner items, 28 authority tests, 24 planner tests, 33 tooling
+  tests, external API, identity and structure checks also passed.
 - With the proof and kernel sources at `5303193`, all 21 source-linked
   suites passed. Verus verified 532 items. The negative checks rejected
   162 altered implementations plus six leaf and eight user-copy

@@ -247,6 +247,10 @@ or archives are included here.
 - **M1**: Keruba's serial/boot smoke only. **M2a**: executable authority foundation. **M2b**: hardware-backed frame/translation/retirement foundation. These use their own architecture evidence, not Linux comparisons.
 - **M3 delivery** is governed by [architecture and C8](contracts.md#c8--linux-init-fixture-at-el0-m3): one known AArch64 static Linux init ELF at EL0, a marker through the checked personality, and a controlled exit, subject to the foundation and teardown obligations. No scheduler, broad ELF/ABI conformance, real Linux PID 1 contract, or approval to run untrusted binaries.
 - **M3 paired-observation claim**: the six cases below define the evidence for claiming this differential set, not additional requirements for delivery. All six AArch64 observations must match the Linux reference.
+- **Alpine on AArch64** has separate cases for the OpenRC boot and package
+  exchange, musl program startup and private file mappings. The
+  [results](../compat/results/README.md#alpine-on-aarch64) cover one
+  and four CPUs. All three cases remain open on x86-64.
 - **x86-64** has an independent gate for the six M3 cases, BusyBox, SMP, Dropbear and ext4. Each paired fixture is byte-identical across kernels on the same architecture. Its machine code differs across architectures.
 - Treat matrix rows as behavior-specific, not coverage units. `unknown` means no accepted result, `match` and `mismatch` require paired evidence, `unsupported` requires evidence of an explicit reviewed Keruba rejection, and `out_of_scope` defines an exclusion. Neither a reviewed rejection nor a skipped case is a Linux match. In each row, key `evidence` by profile and reference the accepted manifest(s); never promote an entire syscall family or one architecture on another case's evidence.
 
