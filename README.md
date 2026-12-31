@@ -217,6 +217,11 @@ and a new output directory.
 python3 -B scripts/linux_disk_check.py --all --cpus 4 --out target/integration/disks
 ```
 
+The [reviewed four-CPU run](compat/results/README.md#persistent-ext4-storage)
+covered 100 Keruba boots and 94 Linux boots. The offline checks found
+190 clean filesystems and four intentional interruptions that required
+recovery. Both kernels recovered the expected files and directory names.
+
 ## Run on multiple CPUs
 
 The launchers default to one CPU. Add `--cpus 2`, `--cpus 3` or

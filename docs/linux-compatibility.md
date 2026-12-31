@@ -63,6 +63,17 @@ requires the full requested set of checks to pass. The run manifest
 records the kernel source digests and copied images, including uncommitted
 sources. Changes to either kernel or oracle inputs require new comparisons.
 
+The [ext4 comparison](../compat/results/README.md#persistent-ext4-storage)
+adds one modern VirtIO block device and starts its test clock at
+2025-01-01 UTC. The two kernels share a disk across successive boots.
+The [four-CPU observations](../compat/results/arm64-ext4-2026-12-31.json)
+cover both initrd-free BusyBox roots and separately mounted volumes.
+They include full-disk writes, reuse after truncation, publication by
+file descriptor, atomic name exchange and recovery after selected
+interruptions. The [storage guide](linux-storage.md) gives the supported
+formats, limits and persistence assumptions. General VFS compatibility
+and the x86-64 Linux profile remain unmeasured.
+
 ## Pinned virtual machines
 
 The baseline profiles below cover the offline corpus. See the [separate Keruba boot and DMA contract](linux-initramfs.md). Use QEMU **11.1.4**, full-system emulation with `-accel tcg,thread=single`, one vCPU, 512 MiB RAM, serial only, no networking, no drives, no added PCI or virtio devices, no host passthrough. Boot a matching native 64-bit Linux image and external, uncompressed `newc` initramfs containing a small trusted `/init` collector and the fixture; don't use a distro rootfs. Record hashes of the QEMU executable and boot artifacts for a run.

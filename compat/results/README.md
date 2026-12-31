@@ -83,3 +83,39 @@ checks that the three kernel binaries, QEMU and BusyBox match that run.
 It rebuilds the SMP archive from the saved probes, checks every command
 and parses every raw boot log with the same checks as the integrated
 runner. A failed network run still fails the review.
+
+## Persistent ext4 storage
+
+The [four-CPU disk record](arm64-ext4-2026-12-31.json) covers the
+[ext4 suite](../ext4/CHECK.md) at `552967c`. All 44 applicable checks
+passed. Five format-specific skips are listed with their reasons.
+There were 100 Keruba and 94 Linux boots. Offline checks found 190
+clean guest filesystems. For the four deliberate power cuts, the
+reviewer required a disk marked for recovery. The five separate host
+checks are in `runs.host`.
+
+The [matrix](../linux-matrix.json) refers to `runs` by JSON Pointer.
+For example, `journal-capacity` records byte counts, `journal-publish`
+records the namespace probe and `journal-recovery` records the recovery
+images. `native-tests.fixture_passes` tracks the Rust tests skipped by
+the ordinary host run and exercised with real disk fixtures. The
+reviewer checks the recorded build, source and tool digests, guest
+commands, log contents, disk hashes and offline checker output. The
+compact record omits local paths, raw images and logs.
+
+Use a clean checkout of the tested revision and the
+[pinned offline inputs](../ext4/README.md). Choose a fresh directory.
+The disk tests add modern VirtIO block to the AArch64 QEMU machine
+and use a fixed starting clock. No network device is needed.
+
+```sh
+run="$HOME/keruba-oracle/ext4-four"
+python3 -B scripts/linux_disk_check.py --all --cpus 4 --timeout 600 --out "$run"
+python3 -B compat/test_review_disk_check.py
+python3 -B compat/review-disk-check.py "$run" > "$run/observations.json"
+```
+
+Compare the observations and counts. A new run can have different
+disk and log digests. The separate [installer](../ext4/INSTALL.md)
+and [SSH data volume](../dropbear/README.md#shared-ext4-data-disk)
+checks have their own manifests.

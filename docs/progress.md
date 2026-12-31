@@ -2,7 +2,7 @@
 
 30 December 2026 · Started on main at `b5a64d3`. The original handoff and
 status review stay local. Pinned inputs live under `~/keruba-oracle/`.
-Disk evidence stays outside Git under `target/integration/`.
+Raw disk evidence stays outside Git under `target/integration/`.
 
 The [SMP profile](smp.md) runs BusyBox and Dropbear with one to four
 AArch64 CPUs in QEMU. CPU 0 owns kernel services. Independent processes
@@ -10,6 +10,25 @@ can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
 ## Persistent storage
+
+**31 December 2026 UTC.** The [four-CPU disk comparison](../compat/results/README.md#persistent-ext4-storage)
+at `552967c` passed the offline evidence review. The 100 Keruba boots and 94
+Linux boots include four forced interruptions. All 190 other guest
+checks and five host checks reported clean filesystems. The host suite
+passed 252 ordinary Rust tests, all 15 fixture-dependent Rust tests
+and seven formatter tests. The reviewer passed its 16 tests. Only the
+named ext4 cases have new entries in the [matrix](../compat/linux-matrix.json).
+The earlier `899ce1c` and `761c9a9` checks passed review at 170 and
+182 boots as the test suite grew.
+
+The [SSH disk comparison](../compat/dropbear/README.md#shared-ext4-data-disk)
+passed with one and four CPUs using `552967c` kernel sources.
+Keruba created a 65,539-byte file, Linux appended 8,193 bytes through
+a hard link and both read the same 73,732 bytes under both names.
+Neither read-only boot changed the image. The independent x86-64
+banner and panic-path smoke tests passed.
+
+### Development history
 
 - `4f11572` mounts a single non-journaled ext4 disk on the RAM root.
   `b981cf9` boots `/sbin/init` from the raw disk without an initramfs.
@@ -243,6 +262,9 @@ obligations, nine concern the Linux personality and platform. User copies need s
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- At `f9818ba` all 20 source-linked suites passed. Verus verified 497
+  items and rejected 154 altered variants. The ten storage suites
+  account for 114 items and 85 variants. The 33 tooling tests passed.
 - The [publication proof](../verification/journal-order/README.md)
   covers the sequence from the log flush through the empty header and
   possible persisted writes at each action. For one transaction the
