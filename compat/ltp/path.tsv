@@ -1,0 +1,23 @@
+id	directory	surface	requires	behavior
+fchdir01	fchdir	files-fd	tmpfs	Checks that a directory descriptor can be used to change the working directory.
+fchdir02	fchdir	files-fd	none	Checks that fchdir returns EBADF for an invalid descriptor.
+fdatasync01	fdatasync	files-fd	tmpfs	Checks that fdatasync succeeds on a regular file after a short write.
+fstat02	fstat	files-fd	tmpfs	Checks descriptor metadata for a file with two hard links, including its mode, ownership, size, and link count.
+fstatat01	fstatat	files-fd	tmpfs	Checks metadata lookup by absolute and relative path and verifies errors for invalid descriptors and flags.
+ftruncate01	ftruncate	files-fd	tmpfs	Shrinks and extends an open file and checks its size, preserved bytes, and zero-filled extension.
+futimesat01	futimesat	files-fd	tmpfs	Checks timestamp updates through absolute and relative paths and the errors for unsuitable descriptors.
+getcwd02	getcwd	files-fd	tmpfs TMPDIR and glibc	Checks that getcwd returns the same directory with caller-provided and library-allocated buffers.
+getcwd03	getcwd	files-fd	tmpfs	Checks that entering a directory through its symlink yields the target directory's working path.
+link02	link	files-fd	tmpfs	Creates a hard link and checks that both names report the same increased link count.
+lstat01	lstat	files-fd	tmpfs	Checks that lstat reports the symlink's type, ownership, and target-string length.
+mkdirat01	mkdirat	files-fd	tmpfs	Checks directory creation through absolute and relative paths and rejects unsuitable directory descriptors.
+readlinkat01	readlinkat	files-fd	tmpfs with O_PATH support	Reads the same symlink target using absolute paths, relative paths, and an empty path with a link descriptor.
+readlinkat02	readlinkat	files-fd	tmpfs	Checks errors for a zero buffer size, missing paths, non-symlinks, and unsuitable descriptors.
+renameat201	renameat2	files-fd	tmpfs with exchange and no-replace support	Checks name exchange, no-replace behavior, and error returns for missing paths and conflicting flags.
+rmdir01	rmdir	files-fd	tmpfs	Removes a newly created empty directory and confirms its path is gone.
+stat02	stat	files-fd	tmpfs	Checks that stat reports the total bytes written in fixed-size and varying-size chunks.
+statx02	statx	files-fd	tmpfs and statx ABI	Checks size through an empty path on a file descriptor and verifies that no-follow reports the symlink inode.
+symlink04	symlink	files-fd	tmpfs	Creates symlinks to existing and missing targets and confirms both are symlinks.
+symlinkat01	symlinkat	files-fd	tmpfs and non-directory stdin	Checks link creation through directory descriptors and pathname variants, including ordinary descriptor errors.
+truncate02	truncate	files-fd	tmpfs	Shrinks and extends a file by pathname and checks its contents and unchanged open-file offset.
+unlinkat01	unlinkat	files-fd	tmpfs	Removes regular files and an empty directory and checks errors for unsuitable descriptors and flags.

@@ -1,0 +1,36 @@
+id	directory	surface	requires	behavior
+close02	close	files-fd	Writable tmpfs	Rejects both a negative descriptor and one that has already been closed.
+dup01	dup	files-fd	Writable tmpfs	Duplicates a regular file descriptor and checks that both descriptors report the same inode.
+dup02	dup	files-fd	Descriptor 1500 is closed	Returns EBADF for a negative descriptor and an unused descriptor number.
+dup206	dup2	files-fd	Writable tmpfs	Returns the existing descriptor when both dup2 arguments name the same open file descriptor.
+dup207	dup2	files-fd	Writable tmpfs, descriptor 10 available	Checks that seeking before or after dup2 determines what the duplicate reads.
+dup3_02	dup3	files-fd	None	Returns EINVAL when the descriptor numbers match or the flags are invalid.
+fcntl02	fcntl	files-fd	Writable tmpfs, descriptor limit above 100	Duplicates an open file descriptor at or above each requested minimum.
+fcntl03	fcntl	files-fd	Writable tmpfs	Reads the descriptor flags of a newly opened regular file.
+fcntl04	fcntl	files-fd	Writable tmpfs	Reports read/write access mode for a newly opened read/write file.
+fcntl05	fcntl	files-fd	Writable tmpfs	Reports that a byte-range lock would not conflict and leaves the other lock fields intact.
+fcntl08	fcntl	files-fd	Writable tmpfs	Accepts the append and nonblocking status flags on a read/write file descriptor.
+fcntl29	fcntl	files-fd	Writable tmpfs	Duplicates a file descriptor with the close-on-exec flag set.
+lseek01	lseek	files-fd	Writable tmpfs	Checks the resulting positions and reads for seeks relative to the start, current position, and end of a file.
+lseek11	lseek	files-fd	Writable tmpfs, 4 KiB pages	Checks data and hole positions in a small sparse file and verifies the data read after seeking.
+open03	open	files-fd	Writable tmpfs	Creates and opens a regular file with read/write access.
+open09	open	files-fd	Writable tmpfs	Rejects writes on a read-only descriptor and reads on a write-only descriptor.
+open15	open	files-fd	Writable tmpfs with symlinks	Checks that data written through a symlink is visible through the regular file's original path.
+openat01	openat	files-fd	Writable tmpfs	Checks relative and absolute path lookup and rejects invalid directory descriptors.
+pipe01	pipe	files-fd	Unnamed pipes	Writes a short buffer to an unnamed pipe and reads it back.
+pipe03	pipe	files-fd	Unnamed pipes	Returns EBADF when reading from the write end or writing to the read end.
+pipe08	pipe	files-fd	Unnamed pipes, SIGPIPE handler	Returns EPIPE and delivers SIGPIPE when a writer has no reader.
+pipe10	pipe	files-fd	Unnamed pipes, one forked child	Checks that a child reads bytes queued on the pipe by its parent before the fork.
+pipe14	pipe	files-fd	Unnamed pipes	Returns EOF once the last writer closes and the queued bytes have been consumed.
+pipe2_01	pipe2	files-fd	Unnamed pipes	Checks creation with no flags and inspects close-on-exec, packet-mode, and nonblocking flags.
+pread01	pread	files-fd	Writable tmpfs	Reads known data at several offsets without advancing the current file position.
+pread02	pread	files-fd	Writable tmpfs, unnamed pipes	Checks that a negative offset, an unnamed pipe, and a directory return their documented errors.
+preadv01	preadv	files-fd	Writable tmpfs	Reads file data through valid vectors at explicit offsets without moving the file position.
+preadv201	preadv2	files-fd	Writable tmpfs, glibc preadv2	Checks data and file positions for both explicit offsets and offset -1 with flags set to zero.
+pwrite01	pwrite	files-fd	Writable tmpfs	Writes at several offsets, checks that the current position is preserved, and reads back the resulting data.
+pwrite04	pwrite	files-fd	Writable tmpfs	Checks that Linux appends a positioned write on an append-opened file without changing the current position.
+pwritev01	pwritev	files-fd	Writable tmpfs	Writes a small buffer through valid vectors at explicit offsets and reads it back without a change in file position.
+pwritev201	pwritev2	files-fd	Writable tmpfs, glibc pwritev2	Checks written data and file positions for both explicit offsets and offset -1 with flags set to zero.
+read01	read	files-fd	Writable tmpfs	Reads from a rewound regular file after writing test data.
+read04	read	files-fd	Writable tmpfs	Checks that a read larger than a short file returns exactly its contents and byte count.
+write06	write	files-fd	Writable tmpfs	Checks that a write on an append-opened file extends it at EOF and advances the descriptor position.

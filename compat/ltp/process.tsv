@@ -1,0 +1,26 @@
+id	directory	surface	requires	behavior
+brk02	brk	vm	4 KiB pages and glibc brk/sbrk	The program break can grow three pages, change protection on one page, and shrink back across the resulting regions.
+clock_getres01	clock_getres	time-random	LP64 libc and raw clock APIs	Supported clocks accept clock_getres with or without an output buffer, and an invalid clock ID returns EINVAL.
+clock_nanosleep04	clock_nanosleep	time-random	Real-time and monotonic clocks	A short absolute sleep succeeds on both clocks through the libc and raw syscall variants.
+fork01	fork	process	Writable temporary directory and one child	The PID returned to the parent matches the child's recorded PID and waitpid reports the child's exit status.
+fork08	fork	process	Writable temporary directory and two children	Closing an inherited descriptor in one child leaves the other child able to read and advance the shared offset.
+fork10	fork	process	Writable temporary directory and two sequential children	The parent and children observe offset changes on a file descriptor inherited across fork.
+getpgid01	getpgid	process	/proc/1/stat, a live process group leader, and one child	Process group queries agree with the inherited group and with the group recorded for PID 1.
+getppid01	getppid	process	/proc/sys/kernel/pid_max	The returned parent PID stays within the kernel's configured PID maximum.
+getppid02	getppid	process	One shared anonymous page and one child	The child's parent PID matches its parent's PID and the PID returned by fork matches the child's own PID.
+getpgrp01	getpgrp	process	Current process group	getpgrp returns the same process group ID as getpgid for the calling process.
+gettid01	gettid	process	/proc/self/status	In a single-threaded process, the raw thread ID equals the raw process ID and the PID recorded in procfs.
+mmap17	mmap	vm	Writable temporary directory and MAP_FIXED_NOREPLACE	A second private mapping requested over an existing one fails with EEXIST.
+mmap19	mmap	vm	Writable temporary directory and two 4 KiB mapping pages	Private mappings of two small files read the right contents before and after unmapping and remapping them.
+nanosleep04	nanosleep	time-random	glibc nanosleep	Out-of-range seconds or nanoseconds in an otherwise accessible timespec return EINVAL.
+sched_yield01	sched_yield	process	Normal scheduler policy	A call to sched_yield returns zero.
+time01	time	time-random	glibc time	The call succeeds with or without an output pointer and stores the same value it returns when given one.
+uname01	uname	system-interfaces	Linux UTS identity	uname succeeds and reports Linux as the system name.
+wait01	wait	process	No child processes	wait returns ECHILD when there are no children to reap.
+wait02	wait	process	One child process	wait returns the PID and normal exit status of the child.
+wait401	wait4	process	Parent process state in procfs and one child	wait4 accepts a resource-usage buffer and returns the selected child's PID and normal zero exit status.
+waitid01	waitid	process	One child process	Waiting for an exited child returns its PID, exit status, and normal-exit notification fields.
+waitid03	waitid	process	No child processes	A nonblocking waitid for exited children returns ECHILD when there are no children.
+waitid05	waitid	process	Current process group and one child	waitid finds the exited child in its process group and reports ECHILD for an unrelated group.
+waitid06	waitid	process	One child process	waitid finds the exited child by PID and reports ECHILD for a different PID.
+waitid11	waitid	process	Signal delivery to one child process	waitid reports the child's PID and identifies SIGKILL as the cause of termination.

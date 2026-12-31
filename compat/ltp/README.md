@@ -1,0 +1,106 @@
+# Linux Test Project on Keruba
+
+This is a fixed profile of 82 unmodified Linux Test Project commands.
+Each runs once in a fresh, single-CPU Ubuntu Base VM. Run the Linux
+reference and Keruba against the same input on each architecture.
+The tests never run as host programs. Only a passing Linux reference
+is eligible for a behavioral comparison.
+
+The input is [LTP 20260930](https://github.com/linux-test-project/ltp/releases/tag/20260930),
+[commit 2279d708](https://github.com/linux-test-project/ltp/commit/2279d708c817db657611a30c427c7d06c4360049).
+The [fixture builder](fixture.py) pins the tag, source archive digest,
+Ubuntu Base 26.04.1 and BusyBox. The commands are split into
+[descriptors and pipes](fd.tsv), [paths and metadata](path.tsv) and
+[processes, clocks and memory](process.tsv). Each row names a source
+directory under `testcases/kernel/syscalls`, a
+[compatibility surface](../linux-matrix.json), the prerequisites and
+the behavior under test. The command is exactly the ID, with no arguments.
+The build checks these pairs against upstream `runtest/syscalls`.
+
+## What runs
+
+The build uses pinned Debian 12 containers and compiler packages.
+It configures the official release, builds libltp, then builds only the
+named leaf targets. The binaries dynamically link Ubuntu's glibc.
+BusyBox init mounts procfs and a fresh tmpfs at `/run`, then runs
+[the guest script](guest.sh). It uses `/run/ltp` as its working
+directory and `TMPDIR`. Every VM boots with a private copy of a
+256 MiB ext4 disk, 512 MiB RAM, 4 KiB pages and an isolated QEMU
+user network with no port forwarding. No test needs the network.
+A command-line parameter selects one installed program. Init remounts
+the root read-only and powers off when the command returns.
+
+The scope is ordinary syscall behavior with small, local inputs. It
+excludes stress runs, privilege changes, destructive cases, security
+tests, additional devices and arbitrary commands. The results describe
+this exact profile, without extrapolating to the full LTP suite.
+
+## Prepare the images
+
+Use Python 3.11 or newer, Docker and curl. Start with the [Arm](../ubuntu/README.md)
+or [x86-64](../x86_64/ubuntu/README.md) Ubuntu Base prerequisites, including
+the architecture's pinned BusyBox and cached Ubuntu Base archive. Run
+from the repository root. If building both guests on one host, install
+both BusyBox inputs and use a Docker installation supporting the two
+Linux platforms. The default `--ca-file` is `/etc/ssl/cert.pem`. Debian
+hosts can use `/etc/ssl/certs/ca-certificates.crt`.
+
+```sh
+ltp=compat/ltp
+work="$PWD/target/ltp"
+arch=aarch64                    # or x86_64
+python3 -B "$ltp/prepare.py" fetch "$arch" "$work/cache"
+python3 -B "$ltp/prepare.py" build "$arch" "$work/cache" --out "$work/build-$arch"
+python3 -B "$ltp/fixture.py" "$arch" "$work/build-$arch" "$work/root-$arch"
+```
+
+The fetch step uses the December 1, 2026 Debian snapshot and verifies
+the [Arm](arm64.sha256) or [AMD64](amd64.sha256) package list. The
+build and image preparation run offline once the container and inputs
+are local. The formatter hashes all test binaries, records the configuration,
+normalizes ext4 metadata and runs a read-only filesystem check.
+Transfer the whole `root-$arch` directory when using a different VM host.
+
+## Capture and review
+
+Use the [pinned Arm Linux image](../../docs/linux-compatibility.md#reproduce-the-kernel-configuration)
+with QEMU 11.1.4 TCG or the [x86-64 distro reference](../x86_64/ubuntu/README.md#reproduce-the-comparisons)
+with QEMU 9.2.1 KVM. Build Keruba from a clean revision with the network
+and Server profiles. The image must be built from the recorded revision.
+Each VM has its own 120-second outer deadline. LTP may impose a shorter
+timeout inside the guest.
+
+```sh
+case "$arch" in
+    aarch64) kernel=$(bash scripts/linux_build.sh --network --server-root) ;;
+    x86_64) kernel=$(bash scripts/linux_build.sh --x86_64 --network --server-root) ;;
+esac
+python3 -B "$ltp/run.py" "$work/$arch-linux" --arch "$arch" --system linux \
+    --fixture "$work/root-$arch" --jobs 2
+python3 -B "$ltp/run.py" "$work/$arch-keruba" --arch "$arch" --system keruba \
+    --fixture "$work/root-$arch" --kernel "$kernel" --revision "$(git rev-parse HEAD)" --jobs 2
+python3 -B "$ltp/run.py" "$work/$arch-linux" --review
+python3 -B "$ltp/run.py" "$work/$arch-keruba" --review
+```
+
+`--jobs` sets the number of separate VMs, each with one virtual CPU.
+Use a new output directory for every run. Capture writes the machine
+description before the first boot and keeps each command, serial output,
+QEMU diagnostics, guest exit code, subtest counts, disk hashes and timeout
+state. A failure in one guest does not terminate the list. `--resume`
+only continues an unfinished run with identical inputs and complete
+previous attempts. It refuses to replace an interrupted case. Review
+reconstructs the launch and checks the original bytes without running a VM.
+
+## Interpreting a row
+
+A pass requires a matching kernel identity, expected mounts, a single
+test start and finish, clean guest shutdown, a zero test status and a
+positive LTP result. The runner preserves the five LTP counters when
+present. Older tests may only emit individual result lines.
+`fail` means LTP reported a failed assertion. `broken` means setup or
+execution broke. `skip` means LTP reported an unsupported configuration.
+A mixture of passes and skips is `partial`. Warnings, signals, host
+timeouts, guest failures and missing or malformed evidence have separate
+outcomes. Compare the raw messages before attributing a difference to a
+specific syscall.
