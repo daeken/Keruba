@@ -288,7 +288,7 @@ fn snapshot_capacity_failure_returns_pins_and_preserves_the_old_mapping() {
     assert_eq!(m.alias(&s, VA), before);
     assert_eq!(m.shared.snapshots.used, TEXT_SLOTS - 1);
     assert!(
-        !m.map_text(&mut s, VA..VA + PAGE * 2, ROOT, 0, b"x", true)
+        !m.map_text(&mut s, VA..VA + PAGE * 2, ROOT, 0, b"", true)
             .unwrap()
     );
     assert_eq!(m.alias(&s, VA), before);
@@ -298,4 +298,54 @@ fn snapshot_capacity_failure_returns_pins_and_preserves_the_old_mapping() {
     assert_eq!(got, [0x31; 4]);
     m.destroy(s);
     m.shared.assert_drained();
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn executable_span_shares_only_the_file_prefix_and_preserves_eof_faults() {
+    use crate::memory::FileFault;
+    let mut m = test_bank();
+    let mut s = m.space().unwrap();
+    let base = VA + REGION - PAGE;
+    let tail = base + PAGE;
+    let end = tail + PAGE * 3;
+    let free = m.available();
+    assert!(
+        m.map_text(&mut s, base..end, ROOT, PAGE, b"elf", false)
+            .unwrap()
+    );
+    m.activate(&s);
+    assert_eq!(s.resident(), 1);
+    let mut bytes = [1; 4];
+    m.read(&s, base, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"elf\0");
+    assert!(m.executable(&s, base));
+    assert!(!m.executable(&s, tail));
+    assert_eq!(
+        m.file_fault(&s, tail, false, true),
+        Some(FileFault::BeyondEof)
+    );
+    assert_eq!(
+        m.file_fault(&s, end - 1, true, false),
+        Some(FileFault::Permission)
+    );
+    assert_eq!(m.protect(&mut s, tail, end, Perm::Write), Err(13));
+    assert_eq!(
+        m.map_anonymous(&mut s, tail..end, Perm::None, false),
+        Err(17)
+    );
+    let child = m.duplicate(&s).unwrap();
+    assert_eq!(m.available(), free);
+    m.map_anonymous(&mut s, tail..end, Perm::Write, true)
+        .unwrap();
+    assert_eq!(m.file_fault(&s, tail, false, false), None);
+    assert_eq!(
+        m.file_fault(&child, tail, false, false),
+        Some(FileFault::BeyondEof)
+    );
+    assert_eq!(m.shared.snapshots.used, 1);
+    m.destroy(s);
+    m.destroy(child);
+    m.shared.assert_drained();
+    assert_eq!(m.available(), free);
 }

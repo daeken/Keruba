@@ -119,8 +119,9 @@ impl Store {
 }
 
 impl Memory {
-    /// False lets the caller take the ordinary private path. Whole pages
-    /// beyond EOF still use that path's separate SIGBUS reservations.
+    /// False lets the caller take the ordinary private path. The dynamic
+    /// loader may request a span longer than the file. Share the populated
+    /// prefix and keep the usual SIGBUS reservations for whole tail pages.
     pub(crate) fn map_text(
         &mut self,
         s: &mut Space,
@@ -135,8 +136,8 @@ impl Memory {
         if !Self::valid(start, end) || !offset.is_multiple_of(PAGE) || data.len() > end - start {
             return Err(22);
         }
-        let count = (end - start) / PAGE;
-        if count > TEXT_SLOTS || count != data.len().div_ceil(PAGE) {
+        let count = data.len().div_ceil(PAGE);
+        if count == 0 || count > TEXT_SLOTS {
             return Ok(false);
         }
         offset.checked_add(data.len()).ok_or(75)?;
@@ -173,6 +174,9 @@ impl Memory {
             let entry = Entry::new(SLOTS + i, Perm::Execute, false);
             self.attach_alias(s, start + page * PAGE, entry);
             self.shared.snapshots.release(i, &mut self.mmu);
+        }
+        for va in (start + count * PAGE..end).step_by(PAGE) {
+            self.reserve_unbacked(s, va, Perm::Execute, true);
         }
         Ok(true)
     }
