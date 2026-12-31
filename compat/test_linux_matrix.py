@@ -6,6 +6,7 @@ Raw transcript, command, tool and disk checks belong to the capture reviewers.
 These tests check the links from the matrix, common observations and the
 specific architecture-dependent differences in the December 2026 records.
 """
+from hashlib import sha256
 import json
 from pathlib import Path
 import unittest
@@ -98,6 +99,19 @@ class MatrixTests(unittest.TestCase):
                     self.assertTrue(all(cpu["timer"] for cpu in run["smp"]["per_cpu"]))
         self.assertEqual(len(data["ssh_disk"]["boots"]), 4)
         self.assertEqual({k: len(v["boots"]) for k, v in data["install"].items()}, {"1": 7, "4": 7})
+
+    def test_context_pairs_use_the_recorded_image_set(self):
+        context = result("x86_64-context-2026-12-31")
+        parent = HERE / "results/x86_64-2026-12-31.json"
+        self.assertEqual(context["comparison_sha256"], sha256(parent.read_bytes()).hexdigest())
+        self.assertEqual(context["boots"].keys(), {
+            f"{device}-{cpus}-{guest}-{i}" for device in ("serial", "network")
+            for cpus in range(1, 5) for guest in ("linux", "keruba") for i in (1, 2)
+        })
+        self.assertEqual(bytes.fromhex(context["expected_hex"]).splitlines(), [
+            b"CONTEXT_BEGIN", b"signal-ok", b"signal=0", b"signal-context-ok",
+            b"signal-context=0", b"preempt-ok", b"preempt=0", b"CONTEXT_END",
+        ])
 
     def test_all_39_ext4_workloads(self):
         disk = result("x86_64-ext4-2026-12-31")

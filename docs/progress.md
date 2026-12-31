@@ -4,10 +4,69 @@
 status review stay local. Pinned inputs live under `~/keruba-oracle/`.
 Raw disk evidence stays outside Git under `target/integration/`.
 
-The [SMP profile](smp.md) runs BusyBox and Dropbear with one to four
-AArch64 CPUs in QEMU. CPU 0 owns kernel services. Independent processes
-can run in parallel. See the [multicore results](#multi-cpu-execution)
+The Linux personality runs on [AArch64](smp.md) and [x86-64](x86-linux.md)
+with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
+processes can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
+
+## Native x86-64 userspace
+
+**31 December 2026 UTC.** The [q35 results](../compat/results/README.md#x86-64-on-q35)
+at `00fb8e2` and [signal comparison](../compat/results/x86_64-context-2026-12-31.json)
+at `7851636` passed independent review. The two architectures now have
+paired evidence for the same 19 [behaviors](../compat/linux-matrix.json).
+The guest ran under QEMU 9.2.1 with KVM on a Ryzen 7 3700X. Hardware
+beyond this virtual machine, dynamic linking, threads sharing memory
+and general distribution boot remain open.
+
+- `82a2322` added the PVH entry, private address spaces, CPL3 syscall
+  and interrupt frames, x86-64 ABI and signals, local APIC workers and
+  VirtIO PCI. `cbe3af4` parked idle workers with STI and HLT and added
+  wakeup IPIs. Over an eight-second idle interval with four CPUs, QEMU
+  process usage fell from about 295% to 5% of one host CPU. A shell
+  command after the interval and all worker shutdowns succeeded.
+- `b89d5ac` reproduced the seven pinned guest inputs. The four Keruba
+  images reproduced byte for byte in separate directories on each build
+  host. Linux-built and macOS-built images have different digests.
+  The AMD64 host ran the native Rust suites for the serial, disk,
+  network and combined builds. Their non-fixture counts were 143, 265,
+  161 and 270. All 15 fixture-dependent cases ran with real images.
+- All 34 userspace checks passed with guest programs compiled on Linux.
+  The 21 batch results, raw ash transcript, SSH streams and PTY output
+  match the AArch64 records. All 32 additional signal boots matched.
+  An earlier run at `e09ad0e` failed just the immediate Linux echo on
+  zero-based iteration 486. The byte comparison and timing stayed fixed.
+- All four storage profiles passed with the same disk kernel. Across
+  776 boots, 760 filesystems were clean and 16 deliberately interrupted
+  images required recovery. The seven-boot [journaled round trip](../compat/results/cross-ext4-2026-12-31.json)
+  moved one volume from ARM to x86 and back. The public launchers also
+  passed a five-boot walkthrough from a fresh home directory. Keruba
+  created the root and SSH wrote a reply. Linux read both files with
+  the image attached read-only.
+- A Linux serial shutdown once lost output when the test queued `exit`
+  before the shell reported success. `620675d` waits for the complete
+  status line. The initial KVM wrapper left three test VMs running
+  after deliberate power cuts. All three were stopped. The accepted
+  runs used a launcher that directly executes QEMU so the test owns
+  the process it stops.
+- On Apple Silicon, QEMU 11.1.4 with TCG passed 31 four-CPU smoke boots,
+  a serial BusyBox session, journaled root reboot and all ten SSH
+  launcher tests. Docker Desktop needed the amd64 copy of the pinned
+  Alpine image for the x86 helper. `00fb8e2` documents both platforms
+  and exposes the standalone x86 fixture commands.
+
+### AArch64 regression checks during the port
+
+At `00fb8e2` the 29-check network run and all 12 dedicated SMP boots
+passed review. Both formatter profiles passed seven tests. Earlier
+combined ARM runs each had one Linux reference failure and one skipped
+Keruba pair. Linux reordered the Ctrl-C echo on three CPUs twice and
+on four CPUs once, including the 100 ms pause. The expanded run passed
+both 500-interrupt tests and 25 successive SSH logins. Two separate
+Keruba boots at each affected CPU count matched accepted Linux references
+using the same archive and kernel digests. The combined runs remain
+failed. Raw captures and review logs are kept under the ignored
+`target/integration/x86_64-2026-12-31/` directory.
 
 ## Persistent storage
 
@@ -258,12 +317,18 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **23 verified claims,
+The [inventory](../verification/inventory.json) has **24 verified claims,
 three conditional claims and 18 specified without proof**. Of 32 open
 obligations, nine concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [x86-64 user leaf suite](../verification/x86-leaf/README.md)
+  at `ae40a31` added 35 verified items and eight rejected variants.
+  The 21 source-linked suites now verify 532 items. Native tests
+  covered all 65,536 frame and permission combinations. Page walks,
+  TLB effects, register save and restore, CPU startup and device I/O
+  remain outside this proof.
 - At `f9818ba` all 20 source-linked suites passed. Verus verified 497
   items and rejected 154 altered variants. The ten storage suites
   account for 114 items and 85 variants. The full verifier also passed
@@ -626,8 +691,9 @@ The next steps depend on the [open obligations](../verification/inventory.json).
   `Kernel::run` and restored by `Kernel::collect`. This needs the actual
   task and space identities across signal delivery and retries.
 - The platform owner can connect `workers::switch` to the return receipt.
-  This needs the AArch64 ordering and local invalidation contract. The
-  mailbox proof alone cannot establish that an old translation is gone.
+  This needs the platform ordering and local invalidation contracts for
+  AArch64 and x86-64. The mailbox proof alone cannot establish that an
+  old translation is gone.
 - The memory owner can relate the MMU adapter to `PO-M4-COPY-VIEW`.
   The filesystem owner can model the parent references held by removed
   directories. Shutdown checks that all such references have drained.

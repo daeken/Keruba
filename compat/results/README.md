@@ -4,7 +4,7 @@
 
 The [userspace record](x86_64-2026-12-31.json) and
 [storage record](x86_64-ext4-2026-12-31.json) use source revision
-`e09ad0e`, Rust 1.100.1, x86-64 Linux and a Ryzen 7 3700X.
+`00fb8e2`, Rust 1.100.1, x86-64 Linux and a Ryzen 7 3700X.
 The [guest recipe](../x86_64/README.md#build-the-reference-inputs)
 reproduced all seven pinned outputs. Ubuntu Clang and LLD 18.1.8 built
 the native guest probes. QEMU 9.2.1 used `pc-q35-9.2`, KVM,
@@ -25,7 +25,7 @@ the measured SHA-256 values.
 All 34 userspace checks passed review. The serial and network plans
 each ran 29 smoke boots at one CPU and 31 at each of two, three and
 four CPUs. Those **244 boots** include 12 dedicated SMP boots. At four
-CPUs Keruba recorded 151 migrations on serial and 152 with VirtIO.
+CPUs Keruba recorded 148 migrations on serial and 143 with VirtIO.
 Both runs collected three outstanding worker contexts at shutdown.
 
 The paired BusyBox corpus adds **32 boots** across the same eight
@@ -42,10 +42,17 @@ application archive with Linux in a seven-boot sequence at one CPU and
 again at four CPUs.
 
 The extra immediate-interrupt test passed 500 iterations on each
-kernel. In a separate run of the same revision with prebuilt probes,
+kernel. In a separate run of `e09ad0e` with prebuilt probes,
 Linux returned `\r\n^Ckeruba$ ` at zero-based iteration 486 instead
 of `^C\r\nkeruba$ `. That run failed one of its 34 checks. Keruba
 passed all 500 iterations. Both forms remain distinct in the tests.
+
+The [signal record](x86_64-context-2026-12-31.json) binds the
+[additional runner](../x86_64/README.md#compare-signal-delivery-and-preemption)
+at `7851636` to the userspace record. All 32 boots returned the
+same three success markers and exit codes. The checks cover signal
+delivery on the ordinary and alternate stacks, the interrupted register
+image, context restoration and preemption of two syscall-free loops.
 
 The disk record uses one freshly built kernel for all four CPU counts.
 Its digest matches `kernels.disk.Image` in the userspace record.
@@ -56,8 +63,8 @@ The host passed 265 ordinary Rust tests, all 15 fixture-dependent tests,
 seven formatter tests and five offline filesystem checks. See
 [the reproduction commands](../x86_64/README.md#run-and-review-both-complete-suites).
 
-The [round trip](cross-ext4-2026-12-31.json) records seven more boots
-of a single journaled volume. AArch64 Keruba created a sparse file,
+The [round trip](cross-ext4-2026-12-31.json) at `10703a9` records seven
+more boots of a single journaled volume. AArch64 Keruba created a sparse file,
 a hard link, a relative symlink and a copy of its BusyBox. After Linux
 checked the volume, x86-64 Keruba renamed the directory, appended through
 the hard link and copied its own BusyBox. The two Linux guests appended

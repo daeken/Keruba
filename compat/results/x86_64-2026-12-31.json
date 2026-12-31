@@ -282,10 +282,10 @@
     "1": {
       "accel": "kvm",
       "arch": "x86_64",
-      "archive_root_sha256": "9819088ba19217a4a09ef5a6135326ce722c7bb96fd80d80757833350123bcbd",
+      "archive_root_sha256": "44690ac18ff9673db30b189ad08453f3f3c2015d12ebe807af32c6d1491a8cf5",
       "boots": {
         "install": {
-          "after": "007ac0a48884338151e95f16de8eba1e7ef1b87a78be05840148e2816b19e120",
+          "after": "a604b11155a2be870989a0ba0a31d664522bd46ceb793da9373c2275a627de02",
           "before": "061a0db7ebd23434654e22ea30ebe14110d4bca22a783ed5fdebd039c12f454f",
           "fsck_sha256": "f125f968f79bb5c63e7877bab7efb0642fca71529521de6ef750011d6fb5c7e0",
           "guest": "keruba",
@@ -294,26 +294,26 @@
           "serial_sha256": "28102a7e5f6bd7e70c648de329331855d29ea0b451c2cc9eac60308b8fba4583"
         },
         "keruba": {
-          "after": "ccf0a0c21f0df3b990fb1a30e3e60869e20656343745a50a73c67912f5d6ffc3",
-          "before": "007ac0a48884338151e95f16de8eba1e7ef1b87a78be05840148e2816b19e120",
+          "after": "a8d7a7e4e7786120fc159be11710b75c47c67dac57a4206e4f3d2fce4bea4260",
+          "before": "a604b11155a2be870989a0ba0a31d664522bd46ceb793da9373c2275a627de02",
           "fsck_sha256": "f125f968f79bb5c63e7877bab7efb0642fca71529521de6ef750011d6fb5c7e0",
           "guest": "keruba",
           "initrd": false,
           "read_only": false,
-          "serial_sha256": "486d7688398581601837bb54693fe9a98baf9b007dcbbe338dd4890c58222adf"
+          "serial_sha256": "20a860f6b6d0f30f7db74b6125b9eb3d1b4980272fe0c77638cf174ece374529"
         },
         "keruba-deploy": {
-          "after": "9819088ba19217a4a09ef5a6135326ce722c7bb96fd80d80757833350123bcbd",
-          "before": "0aba19db7918de7e8f5dea712485b5e7761255ba703bc098a060981c06df2e70",
+          "after": "44690ac18ff9673db30b189ad08453f3f3c2015d12ebe807af32c6d1491a8cf5",
+          "before": "4801dd0ab9cdab35fd64583b75963661fd4952952d07d0c8455b1b47de22a54e",
           "fsck_sha256": "5d94898355027edc87a687c2e28a6a4976aaa36f83e9b8c5c33a1bd43fdf5eaf",
           "guest": "keruba",
           "initrd": false,
           "read_only": false,
-          "serial_sha256": "9ba6e9ae7a219bc8bced24f9e9953cd753dc793c24ffc412bca4e5bf2df07fb2"
+          "serial_sha256": "602381e23740fba2f414c0f5df338d91f38a57235c1851c533e787f39cc35e41"
         },
         "keruba-pack": {
-          "after": "2d243e95273206f4ba42ef3aec34937c00287ee4783849572c8e887fba8045b1",
-          "before": "ccf0a0c21f0df3b990fb1a30e3e60869e20656343745a50a73c67912f5d6ffc3",
+          "after": "c634d01ce53a5a043c4f4cda802ccafb53ec8b3ea1a4878aac44af8151c3373d",
+          "before": "a8d7a7e4e7786120fc159be11710b75c47c67dac57a4206e4f3d2fce4bea4260",
           "fsck_sha256": "2c0646010805f3f53881778c0b47b1d8209241ca9df88efb6335b4d812866491",
           "guest": "keruba",
           "initrd": false,
@@ -321,31 +321,31 @@
           "serial_sha256": "a31eff51c5395b3ce23e97374e0c01a3cf30b7b40d8704c698a456a9090726bd"
         },
         "linux": {
-          "after": "ccf0a0c21f0df3b990fb1a30e3e60869e20656343745a50a73c67912f5d6ffc3",
-          "before": "ccf0a0c21f0df3b990fb1a30e3e60869e20656343745a50a73c67912f5d6ffc3",
+          "after": "a8d7a7e4e7786120fc159be11710b75c47c67dac57a4206e4f3d2fce4bea4260",
+          "before": "a8d7a7e4e7786120fc159be11710b75c47c67dac57a4206e4f3d2fce4bea4260",
           "fsck_sha256": "f125f968f79bb5c63e7877bab7efb0642fca71529521de6ef750011d6fb5c7e0",
           "guest": "linux",
           "initrd": false,
           "read_only": true,
-          "serial_sha256": "1ae246921720bc069c39ea29069010b29e8e12e44f19427c20974e23a345b3f7"
+          "serial_sha256": "c968b710c70dc104c7ccf203c2bf1d960f3162b50e58f7a5fb1895cd9a501e22"
         },
         "linux-inspect": {
-          "after": "9819088ba19217a4a09ef5a6135326ce722c7bb96fd80d80757833350123bcbd",
-          "before": "9819088ba19217a4a09ef5a6135326ce722c7bb96fd80d80757833350123bcbd",
+          "after": "44690ac18ff9673db30b189ad08453f3f3c2015d12ebe807af32c6d1491a8cf5",
+          "before": "44690ac18ff9673db30b189ad08453f3f3c2015d12ebe807af32c6d1491a8cf5",
           "fsck_sha256": "5d94898355027edc87a687c2e28a6a4976aaa36f83e9b8c5c33a1bd43fdf5eaf",
           "guest": "linux",
           "initrd": false,
           "read_only": true,
-          "serial_sha256": "7a9e25d4d76fc11d5f13303b73f74bf7ec3e212bddfbf7f9ff28705d178f3385"
+          "serial_sha256": "ec5f9bfaf343d71d6c6186c8f1f25a5a1d8fc4b4d967ca1c105802232cb9e915"
         },
         "linux-repack": {
-          "after": "0aba19db7918de7e8f5dea712485b5e7761255ba703bc098a060981c06df2e70",
-          "before": "2d243e95273206f4ba42ef3aec34937c00287ee4783849572c8e887fba8045b1",
+          "after": "4801dd0ab9cdab35fd64583b75963661fd4952952d07d0c8455b1b47de22a54e",
+          "before": "c634d01ce53a5a043c4f4cda802ccafb53ec8b3ea1a4878aac44af8151c3373d",
           "fsck_sha256": "2c0646010805f3f53881778c0b47b1d8209241ca9df88efb6335b4d812866491",
           "guest": "linux",
           "initrd": false,
           "read_only": false,
-          "serial_sha256": "6df2837285fe52415a35888cc121614335dc0dee2c8f544af32c6021878d5fa0"
+          "serial_sha256": "9b82a301a5f8da184916c12c056802df92184ab194a52d0dd3788f5087436f70"
         }
       },
       "busybox_sha256": "37a231ea6e957223e8961bcca06bdeafb13587a6530b5ff21fb8240ecd352346",
@@ -353,78 +353,78 @@
       "install_archive_sha256": "795b80af662f3253182b9273b92dfd316bb88c5cdb25f9ebbb8c24e4b2a07d8a",
       "kernel_sha256": "db5ca86e5570f5707722b836426df4f28392ce1c44e3916508ee8ebefb843434",
       "linux_sha256": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
-      "manifest_sha256": "60e51d0c1abff35fe1f7ed25eee8dc06b6c40a1dcb0105771f04760a7d33dde3",
-      "root_sha256": "ccf0a0c21f0df3b990fb1a30e3e60869e20656343745a50a73c67912f5d6ffc3",
+      "manifest_sha256": "2c8b24f5b411d511813cbcfef5f854619aa79d3558ac21965aa1b92c0bddbc68",
+      "root_sha256": "a8d7a7e4e7786120fc159be11710b75c47c67dac57a4206e4f3d2fce4bea4260",
       "schema": "keruba-x86-install-review/1",
       "size_mib": 16
     },
     "4": {
       "accel": "kvm",
       "arch": "x86_64",
-      "archive_root_sha256": "f92832932f9a2cf9f2c1c76bca48ad449914cddd8e30c2ed021056f9c632b6d5",
+      "archive_root_sha256": "4a9ee1af744811213d3ddeeb46972722aa4aa22825f329d80b2c21f5dc11b9ca",
       "boots": {
         "install": {
-          "after": "ad599aab5edc1b83d41739dd9fe1f8dd9163e750674acbb625c7bbb6ad4ef4e0",
+          "after": "c0d5b832464e9705255d3cb4a64570085cb168ce75150d908acc19a18f15df75",
           "before": "061a0db7ebd23434654e22ea30ebe14110d4bca22a783ed5fdebd039c12f454f",
           "fsck_sha256": "f125f968f79bb5c63e7877bab7efb0642fca71529521de6ef750011d6fb5c7e0",
           "guest": "keruba",
           "initrd": true,
           "read_only": false,
-          "serial_sha256": "f85d9c2bf636d5fd84c27d12c449909af6264611db758253ea526a431a78e078"
+          "serial_sha256": "6735bd2834a043c0e29a5f430767f6f0b9662037bac6f59f5b6f86f950baff76"
         },
         "keruba": {
-          "after": "0826aed2b03b0257951379d51e46274a03e6cf96968112c0684ada36d68d1f72",
-          "before": "ad599aab5edc1b83d41739dd9fe1f8dd9163e750674acbb625c7bbb6ad4ef4e0",
+          "after": "2d564bb2ede98e60a24d9c6a35fe74057292fc27a33214116c24fcca2f8a1a86",
+          "before": "c0d5b832464e9705255d3cb4a64570085cb168ce75150d908acc19a18f15df75",
           "fsck_sha256": "f125f968f79bb5c63e7877bab7efb0642fca71529521de6ef750011d6fb5c7e0",
           "guest": "keruba",
           "initrd": false,
           "read_only": false,
-          "serial_sha256": "93c6b4c8618fee5118786aeed425c884b53f2c22bd30684f5baf827f52861e49"
+          "serial_sha256": "f4a826399d7114ffbafa5632fd540808bc84a77cc7c5d74b8900a345dca8af1d"
         },
         "keruba-deploy": {
-          "after": "f92832932f9a2cf9f2c1c76bca48ad449914cddd8e30c2ed021056f9c632b6d5",
-          "before": "d34717d4effe222b2a7b3fb7ac6c74e6ace723e23578418789bb319d5ff400e5",
+          "after": "4a9ee1af744811213d3ddeeb46972722aa4aa22825f329d80b2c21f5dc11b9ca",
+          "before": "4df444752834ea4ceb31c4499f8bbcec4ee3c17df710d34b90b2bb4cd16eba7e",
           "fsck_sha256": "5d94898355027edc87a687c2e28a6a4976aaa36f83e9b8c5c33a1bd43fdf5eaf",
           "guest": "keruba",
           "initrd": false,
           "read_only": false,
-          "serial_sha256": "ebd26010c340bc8495d58dd05149f4009a855782e238ac59e924142479e4c955"
+          "serial_sha256": "5727bc96bfec70f51f36a57e373ce91a5bf01734f63b3975ec3a5fb7d9fd00e9"
         },
         "keruba-pack": {
-          "after": "4a5fe38714ac3adc4110407950503bf2c2be274565c43f9099e3a76cab422fe1",
-          "before": "0826aed2b03b0257951379d51e46274a03e6cf96968112c0684ada36d68d1f72",
+          "after": "29e50a2a2e17e6d2a1644cbe8185daff2fbed00298432a9a5a9b647c17dcccbe",
+          "before": "2d564bb2ede98e60a24d9c6a35fe74057292fc27a33214116c24fcca2f8a1a86",
           "fsck_sha256": "2c0646010805f3f53881778c0b47b1d8209241ca9df88efb6335b4d812866491",
           "guest": "keruba",
           "initrd": false,
           "read_only": false,
-          "serial_sha256": "4fa7cdfa647c3dc0a8af2e3da2e26d861eb4c25a3ddde0e0cffd336f72aa0113"
+          "serial_sha256": "9344bc2ad406ef4147c51d96e3a7674538b8195aff8c0be25570d4001f102e0e"
         },
         "linux": {
-          "after": "0826aed2b03b0257951379d51e46274a03e6cf96968112c0684ada36d68d1f72",
-          "before": "0826aed2b03b0257951379d51e46274a03e6cf96968112c0684ada36d68d1f72",
+          "after": "2d564bb2ede98e60a24d9c6a35fe74057292fc27a33214116c24fcca2f8a1a86",
+          "before": "2d564bb2ede98e60a24d9c6a35fe74057292fc27a33214116c24fcca2f8a1a86",
           "fsck_sha256": "f125f968f79bb5c63e7877bab7efb0642fca71529521de6ef750011d6fb5c7e0",
           "guest": "linux",
           "initrd": false,
           "read_only": true,
-          "serial_sha256": "2da44a69e4c09e5ab68842ddf6d065a54553824c27f9fed3b3c5991db61248c8"
+          "serial_sha256": "a2f027b29f0366e7613d765608a2082e267b45428a51c6622de67317bfc40a05"
         },
         "linux-inspect": {
-          "after": "f92832932f9a2cf9f2c1c76bca48ad449914cddd8e30c2ed021056f9c632b6d5",
-          "before": "f92832932f9a2cf9f2c1c76bca48ad449914cddd8e30c2ed021056f9c632b6d5",
+          "after": "4a9ee1af744811213d3ddeeb46972722aa4aa22825f329d80b2c21f5dc11b9ca",
+          "before": "4a9ee1af744811213d3ddeeb46972722aa4aa22825f329d80b2c21f5dc11b9ca",
           "fsck_sha256": "5d94898355027edc87a687c2e28a6a4976aaa36f83e9b8c5c33a1bd43fdf5eaf",
           "guest": "linux",
           "initrd": false,
           "read_only": true,
-          "serial_sha256": "72512f92b0cdbd8c771609dbc910b5683707f7a3e10e125fe01f98308521bdbf"
+          "serial_sha256": "e30c4471079fd528b2da3b9681cf55849716b3d0bd2f3bdad8e9a01cee983bfc"
         },
         "linux-repack": {
-          "after": "d34717d4effe222b2a7b3fb7ac6c74e6ace723e23578418789bb319d5ff400e5",
-          "before": "4a5fe38714ac3adc4110407950503bf2c2be274565c43f9099e3a76cab422fe1",
+          "after": "4df444752834ea4ceb31c4499f8bbcec4ee3c17df710d34b90b2bb4cd16eba7e",
+          "before": "29e50a2a2e17e6d2a1644cbe8185daff2fbed00298432a9a5a9b647c17dcccbe",
           "fsck_sha256": "2c0646010805f3f53881778c0b47b1d8209241ca9df88efb6335b4d812866491",
           "guest": "linux",
           "initrd": false,
           "read_only": false,
-          "serial_sha256": "485086206ef4a953d81dad6fd0ef2eadbd3f06805300605271fe56a20a7606f7"
+          "serial_sha256": "04a3567543fc323ccbc29d00fe5cddffafb1a52c62e314b1eab585e7e6b5f396"
         }
       },
       "busybox_sha256": "37a231ea6e957223e8961bcca06bdeafb13587a6530b5ff21fb8240ecd352346",
@@ -432,8 +432,8 @@
       "install_archive_sha256": "795b80af662f3253182b9273b92dfd316bb88c5cdb25f9ebbb8c24e4b2a07d8a",
       "kernel_sha256": "db5ca86e5570f5707722b836426df4f28392ce1c44e3916508ee8ebefb843434",
       "linux_sha256": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
-      "manifest_sha256": "58f070d6e4d9f2e71e0bc70d3e09a34cb0cd3646a153b0531b61a70868e1effa",
-      "root_sha256": "0826aed2b03b0257951379d51e46274a03e6cf96968112c0684ada36d68d1f72",
+      "manifest_sha256": "1b6f62e4714a3da4cae9d8ad0b5b9dfebdcd56f82197a65681afee74ca7f644f",
+      "root_sha256": "2d564bb2ede98e60a24d9c6a35fe74057292fc27a33214116c24fcca2f8a1a86",
       "schema": "keruba-x86-install-review/1",
       "size_mib": 16
     }
@@ -444,7 +444,7 @@
     "network-disk.Image": "921ea464930fd24651f3efda7210e45f8aaf5a2745c15c0be60d5ac3ad609fa8",
     "network.Image": "e8944e5dd03edf22a89c7d403cf70587bafec07302f86d1b0ac83dbddfd563df"
   },
-  "manifest_sha256": "d47909b6b33e44008c800ac4cb1cf95b62b61dec57d96c4be0de905acb7f2fae",
+  "manifest_sha256": "85a03454c14c306c66bfb4855b4ea2d24b73d2e2ea7de9bf200c9298e5544f9f",
   "probe_archives": {
     "bad-newc-magic": "074071568ba38e4c7659e37eb8e8e7a544eae13c03c964b0f90ae2ed387be1ee",
     "clock": "6f0c5d6d871553e1527cd659019c5be6c2c2f712bd403df74ce0ffe6ce3ab8c3",
@@ -482,41 +482,41 @@
     "network": {
       "1": {
         "paired_boots_per_kernel": 2,
-        "paired_sha256": "813eaab35bb0a8dc3f1caa791a452332b106191a3a4bed9e2e300a60d09c66c2",
+        "paired_sha256": "27d53df1d5d846dc5f982767c37241586dae7031b922c465d5775161bc9c5c1c",
         "smoke_boots": {
           "cases": 29,
           "keruba": 29,
           "linux": 0
         },
-        "smoke_sha256": "0ae213e97221a9ecc4d35fa1d3a24044d49c42a783cc5d6ba939790a4c495a3d"
+        "smoke_sha256": "0fd25e42ba753b128dd9237fa28e93b57067d5b4284312fba15de841c9adda88"
       },
       "2": {
         "paired_boots_per_kernel": 2,
-        "paired_sha256": "988a01c72ee13813fe6218ed487ac41c0f6082085cf0e2b979a096ea62f21d0d",
+        "paired_sha256": "e56055f296f2dbd65a80f7ac9d97ea140e4af76ef73db143b848a40eae092de4",
         "smoke_boots": {
           "cases": 31,
           "keruba": 30,
           "linux": 1
         },
-        "smoke_sha256": "00b1adba22ddd922238ba0610bbfb2ff250ba5b70fb6823395429041271405b3",
+        "smoke_sha256": "a1617764a1646e0568fe45f05e686f4072f6c62c445d6af1cce4f6414d6c660b",
         "smp": {
           "entry": 4425926,
           "frame": 528,
           "fresh_lease": 14297,
-          "migrations": 116,
+          "migrations": 115,
           "old_lease": 14293,
           "online": 2,
           "outstanding_at_stop": 1,
-          "overlap_ns": 1099,
+          "overlap_ns": 948896,
           "parked": 1,
           "per_cpu": [
             {
-              "runs": 656,
-              "timer": 37
+              "runs": 647,
+              "timer": 35
             },
             {
-              "runs": 351,
-              "timer": 21
+              "runs": 347,
+              "timer": 15
             }
           ],
           "retired": 7090
@@ -524,35 +524,35 @@
       },
       "3": {
         "paired_boots_per_kernel": 2,
-        "paired_sha256": "8a0f49ce0b493deec6f73162406896d93144bcb19df2fc057496d85ec44e0379",
+        "paired_sha256": "0b70ade0dcfdcccac934a365a2d6b267379e72990c7edc7f1cbad432a9cc7d5e",
         "smoke_boots": {
           "cases": 31,
           "keruba": 30,
           "linux": 1
         },
-        "smoke_sha256": "7d0b7950de0d0486969f07cf08757fc4cf9a981a0a02afb301e3194f8c57f20a",
+        "smoke_sha256": "30d50680fa3459c35d97ce5bd1d122b2718e666319a02d158d067822dc2e41b2",
         "smp": {
           "entry": 4425926,
-          "frame": 1319,
+          "frame": 1055,
           "fresh_lease": 15627,
-          "migrations": 125,
+          "migrations": 131,
           "old_lease": 15623,
           "online": 3,
           "outstanding_at_stop": 2,
-          "overlap_ns": 1962119,
+          "overlap_ns": 1939693,
           "parked": 2,
           "per_cpu": [
             {
-              "runs": 722,
-              "timer": 33
+              "runs": 877,
+              "timer": 29
             },
             {
-              "runs": 315,
-              "timer": 15
+              "runs": 304,
+              "timer": 11
             },
             {
-              "runs": 192,
-              "timer": 8
+              "runs": 188,
+              "timer": 6
             }
           ],
           "retired": 7750
@@ -560,39 +560,39 @@
       },
       "4": {
         "paired_boots_per_kernel": 2,
-        "paired_sha256": "430dd37a8e69d4eb2c3e193d0d121ee4673b03e2284a48dcf270289992b23d6a",
+        "paired_sha256": "d0dd7d78b836291ea58dadeb33b2e0a096e15fbf5e47bb515d80637212f6c953",
         "smoke_boots": {
           "cases": 31,
           "keruba": 30,
           "linux": 1
         },
-        "smoke_sha256": "973bd92495e5dd838a427ab3efdfb5d4d687314c2bdd7d9c3f08d1057de32dbd",
+        "smoke_sha256": "4634c75b745c38e8f47cdf6be141aaa563fb8513703c01d584072e04d6812919",
         "smp": {
           "entry": 4425926,
-          "frame": 967,
+          "frame": 1319,
           "fresh_lease": 16957,
-          "migrations": 152,
+          "migrations": 143,
           "old_lease": 16953,
           "online": 4,
           "outstanding_at_stop": 3,
-          "overlap_ns": 1973363,
+          "overlap_ns": 1957262,
           "parked": 3,
           "per_cpu": [
             {
-              "runs": 1107,
-              "timer": 45
+              "runs": 986,
+              "timer": 33
             },
             {
-              "runs": 295,
-              "timer": 17
+              "runs": 312,
+              "timer": 9
             },
             {
-              "runs": 206,
-              "timer": 13
+              "runs": 202,
+              "timer": 10
             },
             {
-              "runs": 197,
-              "timer": 13
+              "runs": 190,
+              "timer": 6
             }
           ],
           "retired": 8410
@@ -602,41 +602,41 @@
     "serial": {
       "1": {
         "paired_boots_per_kernel": 2,
-        "paired_sha256": "982efc7d64d500808cce5c345deeb47056e6acd8d88b94a0369a9ee99b6ad358",
+        "paired_sha256": "d79f5726e2098a4e60534e768532a5f1e44c9a5c03aa172f926f9b5261f2f8fd",
         "smoke_boots": {
           "cases": 29,
           "keruba": 29,
           "linux": 0
         },
-        "smoke_sha256": "f0974bc6baaaf7c13a819067173da19c929d3ab8bbeec58f82c3e91ce9f62f7c"
+        "smoke_sha256": "cee7a9f4b325bd8b70cfeddf12a546af70626897090e380019015b90ec98a9af"
       },
       "2": {
         "paired_boots_per_kernel": 2,
-        "paired_sha256": "2e8f2d5d26382935e7d524f5996f334f67478030f69f8ff37d8ecab3a5a6dbe1",
+        "paired_sha256": "3c57e6cb603aa6c4ea302892e4b146b206c7ce95d6d7f727c7013ec281c14048",
         "smoke_boots": {
           "cases": 31,
           "keruba": 30,
           "linux": 1
         },
-        "smoke_sha256": "80f4721fcfc309e50f6dbccbf8ac2e405d05d65c9081e21743fb11612278fb7a",
+        "smoke_sha256": "694a14e3bcb34f6fbf64cf7d79125e25253435645c16067f30eab60ab84663b8",
         "smp": {
           "entry": 4425926,
           "frame": 528,
           "fresh_lease": 14297,
-          "migrations": 102,
+          "migrations": 109,
           "old_lease": 14293,
           "online": 2,
           "outstanding_at_stop": 1,
-          "overlap_ns": 950,
+          "overlap_ns": 969,
           "parked": 1,
           "per_cpu": [
             {
-              "runs": 657,
+              "runs": 617,
               "timer": 37
             },
             {
               "runs": 349,
-              "timer": 22
+              "timer": 17
             }
           ],
           "retired": 7090
@@ -644,35 +644,35 @@
       },
       "3": {
         "paired_boots_per_kernel": 2,
-        "paired_sha256": "224b849955e17c93f5500d0d44311287c103a240ffbf21a2f8c3ab4280692c7d",
+        "paired_sha256": "63a2f5dededc218513ca14987c780d1d6847178bfe6120db6b2ff37a90075d74",
         "smoke_boots": {
           "cases": 31,
           "keruba": 30,
           "linux": 1
         },
-        "smoke_sha256": "d74e23f2926110eb948fd6880f0856edb17552a395fb070955b4d61455da5c77",
+        "smoke_sha256": "843a3766ed118ff1825a57dcafc28d0bebcaf2bd64916659a43af8864e5dd7e1",
         "smp": {
           "entry": 4425926,
-          "frame": 1055,
+          "frame": 660,
           "fresh_lease": 15627,
-          "migrations": 132,
+          "migrations": 129,
           "old_lease": 15623,
           "online": 3,
           "outstanding_at_stop": 2,
-          "overlap_ns": 1988517,
+          "overlap_ns": 1954956,
           "parked": 2,
           "per_cpu": [
             {
-              "runs": 747,
-              "timer": 54
+              "runs": 760,
+              "timer": 34
             },
             {
-              "runs": 311,
-              "timer": 20
+              "runs": 305,
+              "timer": 13
             },
             {
-              "runs": 197,
-              "timer": 15
+              "runs": 191,
+              "timer": 7
             }
           ],
           "retired": 7750
@@ -680,39 +680,39 @@
       },
       "4": {
         "paired_boots_per_kernel": 2,
-        "paired_sha256": "e991c4fa278675edb98dbc967d47120ae88939991dd93d6e5a35496c0726cbe7",
+        "paired_sha256": "7ce41a813d2795ceb2ad47f2783ebf822aa5dd61ceb9eeec0ffeca5879c4b526",
         "smoke_boots": {
           "cases": 31,
           "keruba": 30,
           "linux": 1
         },
-        "smoke_sha256": "d968e15825a1d0f0b63c74497742b37c157abc99822e6ddd88dd67bdb7b4e2d4",
+        "smoke_sha256": "1a25f2402ca910c17834c056231917be4d0d3a341f64b31521fbcd8c0b8a594c",
         "smp": {
           "entry": 4425926,
-          "frame": 967,
+          "frame": 1187,
           "fresh_lease": 16957,
-          "migrations": 151,
+          "migrations": 148,
           "old_lease": 16953,
           "online": 4,
           "outstanding_at_stop": 3,
-          "overlap_ns": 1935883,
+          "overlap_ns": 1976364,
           "parked": 3,
           "per_cpu": [
             {
-              "runs": 1038,
-              "timer": 39
+              "runs": 1000,
+              "timer": 32
             },
             {
-              "runs": 284,
-              "timer": 7
+              "runs": 302,
+              "timer": 12
             },
             {
-              "runs": 198,
-              "timer": 6
+              "runs": 199,
+              "timer": 8
             },
             {
               "runs": 191,
-              "timer": 9
+              "timer": 7
             }
           ],
           "retired": 8410
@@ -744,7 +744,7 @@
       "profile_sha256": "f0add46e63e3389542492bd1e307dcf0585aaca4ce1e16cd4044c1fe248fd232"
     },
     "system-cpio": {
-      "archive_sha256": "5e088ba187383e299de378aa22f2f21f09f774a5e4160087ca18076faed2ba65",
+      "archive_sha256": "7f9ace33f4d084a86899eda4d5920af0b43900a6381f258a853741c48cd7b200",
       "boots_per_kernel": 2,
       "init_sha256": "1b03abab79455a1855f1902e747371e05580d477fcfad7dd019a92ba48887e59",
       "packer": "cpio (GNU cpio) 2.15",
@@ -765,12 +765,12 @@
   "smp_payload_hex": "736d702d6f6b0d0a736d702d7374617475733d300d0a736d702d636f6e746578742d6f6b0d0a736d702d636f6e746578742d7374617475733d300d0a736d702d6c69666574696d652d6f6b0d0a736d702d6c69666574696d652d7374617475733d300d0a736d702d6a6f622d636f6e74726f6c2d6f6b0d0a736d702d6a6f622d636f6e74726f6c2d7374617475733d300d0a736d702d74696d65732d6f6b0d0a736d702d74696d65732d7374617475733d300d0a736d702d73746f702d72656164790d0a",
   "sources": {
     "kernel_sources": "5ef92d7c218648b6d9c62e0606f94d775525afbc32db563d985adad02058ba95",
-    "test_sources": "b270e88c16010ca02b5167b82e8360b5fabaf83a550463ac9eefe8c3368feb07"
+    "test_sources": "fdee746fb682c53fc45c8c349f7a3bc0dd407b7654f2d67d07c6c6dc60af509b"
   },
   "ssh": {
     "archive": {
       "bytes": 1680896,
-      "sha256": "8226947fe1000c9b8085a367919165ec5eda94d07eec4312de5e54286f0769b0"
+      "sha256": "6cf367dc32239938a1983238f70020ae1559b8e1e9f6dd225a06a04a373dcbad"
     },
     "binaries": {
       "busybox": "37a231ea6e957223e8961bcca06bdeafb13587a6530b5ff21fb8240ecd352346",
@@ -838,7 +838,7 @@
     "arch": "x86_64",
     "boots": {
       "keruba-create": {
-        "after": "fccd7934c4efe04342975cf906def3da7da93029cb27a53d49b4c0a51e3eda4c",
+        "after": "d58143452243de1ca41adbb46cab714a79fe8a613f270db173a0567ae9a32190",
         "before": "061a0db7ebd23434654e22ea30ebe14110d4bca22a783ed5fdebd039c12f454f",
         "fsck_sha256": "50d4031de1ba7241c9c97659c36b57f4c6d3820dd6949a0b858835c9d64ad30f",
         "guest": "keruba",
@@ -848,11 +848,11 @@
         "output_sha256": "d411a314ec63a05e6b712319d9a129f2e0394398ac0f7a26f87cfc9d08f15658",
         "phase": "create",
         "read_only": false,
-        "serial_sha256": "6f8aab3848e6fab3f07ee66117f1a4d82b61ee1e3d9923722dfeaac8abfed2a6"
+        "serial_sha256": "1ac23ec0b81e840d6de0daaf915108055cbe36123b3032f818c8a5a3fb9adada"
       },
       "keruba-inspect": {
-        "after": "b5442e5c41188adbe0694a70b9e4b711b45613d8fd0529933caff19ffdbbe13f",
-        "before": "b5442e5c41188adbe0694a70b9e4b711b45613d8fd0529933caff19ffdbbe13f",
+        "after": "9e44598e43fcf8dd096e18e87fee035b25a70a7d90161a49b99bb96ced205404",
+        "before": "9e44598e43fcf8dd096e18e87fee035b25a70a7d90161a49b99bb96ced205404",
         "fsck_sha256": "1bcc91af2f7df09ea629fdd7ff245261acdd5c0409aa8760b14200a85ca78369",
         "guest": "keruba",
         "input_bytes": 0,
@@ -861,11 +861,11 @@
         "output_sha256": "91e3687299f914d7b84a43b4945645440af4e444309f99496c81ddcdbb95f03a",
         "phase": "inspect",
         "read_only": true,
-        "serial_sha256": "36a3e50bfa95f02723ad85835d69d41964811d3091e4c00f0dc5d56d5fd0df60"
+        "serial_sha256": "bd7392db56270d3ed40b9adfe582dfd02c10b98fc09d0fc481879c7d0245bde4"
       },
       "linux-append": {
-        "after": "b5442e5c41188adbe0694a70b9e4b711b45613d8fd0529933caff19ffdbbe13f",
-        "before": "fccd7934c4efe04342975cf906def3da7da93029cb27a53d49b4c0a51e3eda4c",
+        "after": "9e44598e43fcf8dd096e18e87fee035b25a70a7d90161a49b99bb96ced205404",
+        "before": "d58143452243de1ca41adbb46cab714a79fe8a613f270db173a0567ae9a32190",
         "fsck_sha256": "1bcc91af2f7df09ea629fdd7ff245261acdd5c0409aa8760b14200a85ca78369",
         "guest": "linux",
         "input_bytes": 8193,
@@ -874,11 +874,11 @@
         "output_sha256": "978c4556812afd60efabc4b5712076e462cf76fbf06c54c803ba631682506285",
         "phase": "append",
         "read_only": false,
-        "serial_sha256": "8a794b31b5a28366e9b96aeb038855b770ad20a6a4cf771f3d842f0b0c3ed940"
+        "serial_sha256": "39767c0117a238c00bb3fc2c16b03123375d0524c3e562a9b1a197bc5ec0d299"
       },
       "linux-inspect": {
-        "after": "b5442e5c41188adbe0694a70b9e4b711b45613d8fd0529933caff19ffdbbe13f",
-        "before": "b5442e5c41188adbe0694a70b9e4b711b45613d8fd0529933caff19ffdbbe13f",
+        "after": "9e44598e43fcf8dd096e18e87fee035b25a70a7d90161a49b99bb96ced205404",
+        "before": "9e44598e43fcf8dd096e18e87fee035b25a70a7d90161a49b99bb96ced205404",
         "fsck_sha256": "1bcc91af2f7df09ea629fdd7ff245261acdd5c0409aa8760b14200a85ca78369",
         "guest": "linux",
         "input_bytes": 0,
@@ -887,17 +887,17 @@
         "output_sha256": "91e3687299f914d7b84a43b4945645440af4e444309f99496c81ddcdbb95f03a",
         "phase": "inspect",
         "read_only": true,
-        "serial_sha256": "b1ecac4a163637f0fafd700e31ef44e150ad737e40b80784deacbee21e9c7ad4"
+        "serial_sha256": "f14eceff9a505b2a8ed2744d4ac7eeaa8a4899e1ebc5352b094ace91a0ad3294"
       }
     },
     "busybox_sha256": "37a231ea6e957223e8961bcca06bdeafb13587a6530b5ff21fb8240ecd352346",
     "cpus": 4,
-    "data_sha256": "b5442e5c41188adbe0694a70b9e4b711b45613d8fd0529933caff19ffdbbe13f",
+    "data_sha256": "9e44598e43fcf8dd096e18e87fee035b25a70a7d90161a49b99bb96ced205404",
     "dropbear_sha256": "4ad0212d7a68ceada18af4cfbc9206e2eb2af4e2d01c204c88f657eb55543709",
     "dropbearkey_sha256": "c4bc293d745377bc245cd1b1a9c7b5d05a298c945c2647bf30ffcccf372e5cf6",
     "kernel_sha256": "921ea464930fd24651f3efda7210e45f8aaf5a2745c15c0be60d5ac3ad609fa8",
     "linux_sha256": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
-    "manifest_sha256": "0b86f668688abb58ac7aaeb93728b4b6307398f1d54db5279b1461db76ee3c5a",
+    "manifest_sha256": "5f7629baaa98bf88d44e846ecf804076e8ddc90a7f5715eb9fbd31f4c1b3383e",
     "schema": "keruba-x86-ssh-disk-review/1"
   }
 }
