@@ -10,6 +10,7 @@ use keruba_linux::{
 };
 
 mod events;
+mod record_lock;
 #[cfg(feature = "disk")]
 mod inotify;
 
@@ -783,6 +784,7 @@ impl Kernel<'_> {
                         }
                         self.files.setfl(fds, fd, flags).map(|_| 0)
                     }
+                    command @ 5..=7 => self.record_fcntl(fd, command, a[2]),
                     1032 if matches!(
                         self.files.target(fds, fd)?,
                         Target::PipeRead(_) | Target::PipeWrite(_)

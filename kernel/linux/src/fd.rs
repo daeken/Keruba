@@ -3,6 +3,8 @@ use super::vfs::{DirectoryEntry, Node, Vfs};
 use event::{ClockSample, Control, Delivery, Events, Key, MAX_WATCHES, Readiness, TimerSpec};
 
 pub mod event;
+mod record_lock;
+pub use record_lock::{FileRange, RecordKind, RecordLock};
 #[cfg(feature = "large-root")]
 pub mod mount_context;
 #[cfg(feature = "disk")]
@@ -95,13 +97,20 @@ impl Pipe {
 pub struct Fds {
     entries: [Option<Descriptor>; MAX_FDS],
     nofile: [u8; 2],
+    record_owner: i32,
 }
 impl Fds {
     pub const fn new() -> Self {
         Self {
             entries: [None; MAX_FDS],
             nofile: [MAX_FDS as u8; 2],
+            record_owner: 0,
         }
+    }
+
+    pub fn set_record_owner(&mut self, pid: i32) {
+        assert!(pid > 0 && self.record_owner == 0);
+        self.record_owner = pid;
     }
 
     pub fn nofile(&self) -> (u64, u64) {
@@ -134,6 +143,7 @@ pub struct Files {
     ofds: [Option<Ofd>; MAX_OFD],
     pipes: [Pipe; MAX_PIPES],
     events: Events,
+    records: record_lock::RecordLocks,
     #[cfg(feature = "large-root")]
     mount_contexts: [Option<mount_context::Context>; mount_context::CONTEXTS],
 }
@@ -144,6 +154,7 @@ impl Files {
             ptys: crate::pty::Ptys::new(),
             pipes: [Pipe::EMPTY; MAX_PIPES],
             events: Events::new(),
+            records: record_lock::RecordLocks::new(),
             #[cfg(feature = "large-root")]
             mount_contexts: [const { None }; mount_context::CONTEXTS],
         }
@@ -441,6 +452,7 @@ impl Files {
         Ok(Fds {
             entries: fds.entries,
             nofile: fds.nofile,
+            record_owner: 0,
         })
     }
     pub fn close(
@@ -452,6 +464,11 @@ impl Files {
     ) -> Result<()> {
         let i = usize::try_from(fd).map_err(|_| EBADF)?;
         let d = fds.entries.get_mut(i).and_then(Option::take).ok_or(EBADF)?;
+        if fds.record_owner > 0
+            && let Some(Target::File(node)) = self.ofds[d.ofd].as_ref().map(|ofd| ofd.target)
+        {
+            self.records.close_file(node, fds.record_owner);
+        }
         self.release_description(d.ofd, fs, socket_closed)
     }
 

@@ -324,6 +324,7 @@ fn start(boot: memory::Boot) -> ! {
     };
     fs.retain(ROOT).unwrap();
     fs.retain_executable(&img.file).unwrap();
+    init.fds.set_record_owner(init.pid);
     for fd in 0..3 {
         assert_eq!(
             files.install(&mut init.fds, Target::Console, 2, false),

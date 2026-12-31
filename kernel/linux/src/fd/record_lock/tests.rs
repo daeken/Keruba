@@ -1,0 +1,258 @@
+use super::*;
+use crate::{
+    fd::{LOCK_NB, O_CLOEXEC},
+    vfs::{OpenOptions, ROOT, Vfs},
+};
+
+fn bytes(start: i64, length: i64) -> FileRange {
+    FileRange::from_relative(0, start, length).unwrap()
+}
+
+fn owner(pid: i32) -> Fds {
+    let mut fds = Fds::new();
+    fds.set_record_owner(pid);
+    fds
+}
+
+fn file(files: &mut Files, fs: &mut Vfs<'_>, fds: &mut Fds, path: &[u8], flags: u32) -> i32 {
+    let node = fs
+        .open(
+            ROOT,
+            path,
+            OpenOptions {
+                read: true,
+                write: true,
+                create: true,
+                mode: 0o600,
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap();
+    files
+        .install(fds, Target::File(node), flags, flags & O_CLOEXEC != 0)
+        .unwrap()
+}
+
+#[test]
+fn relative_ranges_check_negative_lengths_infinity_and_overflow() {
+    let reverse = FileRange::from_relative(30, -10, -6).unwrap();
+    assert_eq!((reverse.start(), reverse.length()), (14, 6));
+    let whole = FileRange::from_relative(10, -3, 0).unwrap();
+    assert_eq!((whole.start(), whole.length(), whole.end), (7, 0, EOF));
+    assert_eq!(FileRange::from_relative(0, -1, 5), Err(EINVAL));
+    assert_eq!(FileRange::from_relative(0, 3, -4), Err(EINVAL));
+    assert_eq!(
+        FileRange::from_relative(0, i64::MAX, 1),
+        Ok(bytes(i64::MAX, 0))
+    );
+    assert_eq!(FileRange::from_relative(0, i64::MAX, 2), Err(EOVERFLOW));
+    assert_eq!(FileRange::from_relative(EOF, 0, 1), Err(EOVERFLOW));
+}
+
+#[test]
+fn separate_processes_share_reads_and_report_an_exact_write_conflict() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let mut files = Files::new();
+    let (mut a, mut b, mut c) = (owner(101), owner(102), owner(103));
+    let ra = file(&mut files, &mut fs, &mut a, b"lock", 2);
+    let rb = file(&mut files, &mut fs, &mut b, b"lock", 0);
+    let wc = file(&mut files, &mut fs, &mut c, b"lock", 1);
+    files
+        .set_record_lock(&a, ra, Some(RecordKind::Read), bytes(8, 12))
+        .unwrap();
+    files
+        .set_record_lock(&b, rb, Some(RecordKind::Read), bytes(12, 12))
+        .unwrap();
+    assert_eq!(
+        files.get_record_lock(&c, wc, RecordKind::Read, bytes(0, 0)),
+        Ok(None)
+    );
+    let conflict = files
+        .get_record_lock(&c, wc, RecordKind::Write, bytes(5, 24))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (conflict.pid, conflict.kind, conflict.range),
+        (101, RecordKind::Read, bytes(8, 12))
+    );
+    assert_eq!(
+        files.set_record_lock(&c, wc, Some(RecordKind::Write), bytes(5, 24)),
+        Err(EAGAIN)
+    );
+    assert_eq!(
+        files.set_record_lock(&b, rb, Some(RecordKind::Write), bytes(120, 1)),
+        Err(EBADF)
+    );
+    assert_eq!(
+        files.set_record_lock(&c, wc, Some(RecordKind::Read), bytes(120, 1)),
+        Err(EBADF)
+    );
+    files.flock(&c, wc, 2 | LOCK_NB).unwrap();
+    files.close(&mut a, ra, &mut fs, |_| {}).unwrap();
+    files.close(&mut b, rb, &mut fs, |_| {}).unwrap();
+    files
+        .set_record_lock(&c, wc, Some(RecordKind::Write), bytes(5, 24))
+        .unwrap();
+    assert_eq!(
+        files.get_record_lock(&c, wc, RecordKind::Write, bytes(5, 24)),
+        Ok(None)
+    );
+}
+
+#[test]
+fn changing_a_lock_splits_and_coalesces_ranges_without_touching_other_owners() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let mut files = Files::new();
+    let (mut a, mut b) = (owner(2), owner(3));
+    let left = file(&mut files, &mut fs, &mut a, b"lock", 2);
+    let right = file(&mut files, &mut fs, &mut b, b"lock", 2);
+    files
+        .set_record_lock(&a, left, Some(RecordKind::Write), bytes(10, 20))
+        .unwrap();
+    files.set_record_lock(&a, left, None, bytes(16, 4)).unwrap();
+    let conflict = |files: &Files, kind, range| {
+        files
+            .get_record_lock(&b, right, kind, range)
+            .unwrap()
+            .map(|lock| (lock.kind, lock.range))
+    };
+    assert_eq!(conflict(&files, RecordKind::Write, bytes(16, 4)), None);
+    assert_eq!(
+        conflict(&files, RecordKind::Read, bytes(10, 1)),
+        Some((RecordKind::Write, bytes(10, 6)))
+    );
+    assert_eq!(
+        conflict(&files, RecordKind::Read, bytes(20, 1)),
+        Some((RecordKind::Write, bytes(20, 10)))
+    );
+    files
+        .set_record_lock(&a, left, Some(RecordKind::Write), bytes(16, 4))
+        .unwrap();
+    assert_eq!(
+        conflict(&files, RecordKind::Read, bytes(21, 1)),
+        Some((RecordKind::Write, bytes(10, 20)))
+    );
+    files
+        .set_record_lock(&a, left, Some(RecordKind::Read), bytes(15, 10))
+        .unwrap();
+    files
+        .set_record_lock(&b, right, Some(RecordKind::Read), bytes(18, 4))
+        .unwrap();
+    files.set_record_lock(&a, left, None, bytes(0, 0)).unwrap();
+    assert_eq!(
+        files
+            .get_record_lock(&a, left, RecordKind::Write, bytes(0, 0))
+            .unwrap()
+            .unwrap()
+            .pid,
+        3
+    );
+}
+
+#[test]
+fn close_fork_replacement_and_cloexec_follow_process_inode_ownership() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let mut files = Files::new();
+    let mut parent = owner(1);
+    let lock = file(&mut files, &mut fs, &mut parent, b"lock", 2);
+    let copy = files.dup_min(&mut parent, lock, 0, true).unwrap();
+    let other = file(&mut files, &mut fs, &mut parent, b"other", 2);
+    files
+        .set_record_lock(&parent, lock, Some(RecordKind::Write), bytes(0, 0))
+        .unwrap();
+
+    let mut child = files.fork(&parent).unwrap();
+    child.set_record_owner(2);
+    files.close(&mut child, lock, &mut fs, |_| {}).unwrap();
+    assert_eq!(
+        files
+            .get_record_lock(&child, copy, RecordKind::Read, bytes(0, 0))
+            .unwrap()
+            .unwrap()
+            .pid,
+        1
+    );
+
+    files
+        .dup_to(&mut parent, other, copy, false, &mut fs, |_| {})
+        .unwrap();
+    assert_eq!(
+        files.get_record_lock(&child, copy, RecordKind::Read, bytes(0, 0)),
+        Ok(None)
+    );
+
+    let cloexec = file(&mut files, &mut fs, &mut parent, b"lock", 2 | O_CLOEXEC);
+    files
+        .set_record_lock(&parent, lock, Some(RecordKind::Write), bytes(0, 0))
+        .unwrap();
+    files.close_exec(&mut parent, &mut fs, |_| {}).unwrap();
+    assert_eq!(files.target(&parent, cloexec), Err(EBADF));
+    assert_eq!(
+        files.get_record_lock(&child, copy, RecordKind::Read, bytes(0, 0)),
+        Ok(None)
+    );
+
+    files
+        .set_record_lock(&child, copy, Some(RecordKind::Write), bytes(0, 0))
+        .unwrap();
+    files.close_all(&mut child, &mut fs, |_| {}).unwrap();
+    assert_eq!(
+        files.get_record_lock(&parent, lock, RecordKind::Read, bytes(0, 0)),
+        Ok(None)
+    );
+}
+
+#[test]
+fn exhaustion_rejects_an_unrepresentable_split_without_losing_the_lock() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let node = fs
+        .open(
+            ROOT,
+            b"lock",
+            OpenOptions {
+                read: true,
+                write: true,
+                create: true,
+                mode: 0o600,
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap();
+    let mut locks = RecordLocks::new();
+    for slot in 0..CAPACITY {
+        locks
+            .update(
+                node,
+                slot as i32 + 1,
+                Some(RecordKind::Write),
+                bytes(4 * slot as i64, 3),
+            )
+            .unwrap();
+    }
+    assert_eq!(locks.update(node, 1, None, bytes(1, 1)), Err(ENOLCK));
+    assert_eq!(
+        locks
+            .conflict(node, 2, RecordKind::Read, bytes(1, 1))
+            .unwrap()
+            .range,
+        bytes(0, 3)
+    );
+    locks.update(node, 2, None, bytes(4, 3)).unwrap();
+    locks.update(node, 1, None, bytes(1, 1)).unwrap();
+    assert!(
+        locks
+            .conflict(node, 2, RecordKind::Read, bytes(1, 1))
+            .is_none()
+    );
+    assert_eq!(
+        locks
+            .conflict(node, 2, RecordKind::Read, bytes(2, 1))
+            .unwrap()
+            .range,
+        bytes(2, 1)
+    );
+}

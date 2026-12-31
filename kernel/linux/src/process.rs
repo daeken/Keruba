@@ -143,6 +143,7 @@ impl Kernel<'_> {
                 .write(&ctx.space, ctid, &pid.to_le_bytes())
                 .unwrap()
         }
+        fds.set_record_owner(pid);
         self.tasks[i] = Task {
             state: State::Live,
             pid,
