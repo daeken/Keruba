@@ -33,9 +33,9 @@ at that CPU count. The runner still collects independent comparisons
 and returns failure. See the [development log](progress.md#multi-cpu-execution)
 for observed variations.
 
-The [reviewed six-program run](../compat/results/arm64-smp-2026-12-30.json)
-used the same serial and network images as the successful one-CPU
-`check-smp-10` run. All 12 dedicated boots passed. Every Keruba boot
+The [reviewed six-program run](../compat/results/arm64-smp-2026-12-31.json)
+used the serial and network images from the [one-CPU network run](../compat/results/arm64-2026-12-31.json)
+at `63e70f5`. All 12 dedicated boots passed. Every Keruba boot
 collected an outstanding context from each secondary before shutdown.
 The [review instructions](../compat/results/README.md#standalone-smp-probes)
 cover these checks separately from the full interactive comparison.

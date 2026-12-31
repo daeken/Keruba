@@ -397,6 +397,32 @@ maintenance, interrupts and userspace services remain unproved.
 
 ## Multi-CPU execution
 
+### Regression checks after ext4
+
+- At `63e70f5`, the [one-CPU network run](../compat/results/arm64-2026-12-31.json)
+  passed all 29 checks. Its serial and network images were byte-identical
+  to those used at `c0d8772`. The [standalone SMP comparison](../compat/results/arm64-smp-2026-12-31.json)
+  with these images passed all 12 boots. Eight applicable review tests
+  passed. The test for integrated SMP evidence was skipped.
+- The combined `--network --smp` run at `c0d8772` passed 38 of 42 checks.
+  The two Linux references at two and four CPUs failed. Both two-CPU
+  boots and the first four-CPU boot returned `\r\n^C` instead of
+  `^C\r\n` at byte offset 87. The other 170 transcript bytes, exit 7
+  and all 21 batch cases agreed. The runner skipped the two dependent
+  pairs. The evidence reviewer rejected the run. All 104 guest probes,
+  12 dedicated SMP boots and concurrent SSH comparisons passed.
+- Two new Keruba boots at each skipped CPU count matched the accepted
+  Linux observations from `check-smp-09`. This used the unchanged runner,
+  identical CPIO and the `c0d8772` image. All 174 transcript bytes and
+  21 batch cases matched. These separate comparisons leave the combined
+  run failed.
+- An earlier `8b8498e` run under load also failed. Linux inserted a timer
+  diagnostic in the three-CPU transcript and unexpected output in the
+  four-CPU batch. Metadata and concurrent Linux SSH tests timed out.
+  Both passed in the later `c0d8772` run.
+
+### Development history on multiple CPUs
+
 - `9b1be88` validates the topology and starts per-CPU timers. All three
   M2 entry scenarios and the unchanged pinned frame probe passed.
 - `3818e34` runs separate EL0 processes on up to four CPUs. The same

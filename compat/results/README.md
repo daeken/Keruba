@@ -1,6 +1,12 @@
 # Reading the AArch64 observations
 
-The [integrated record](arm64-2026-12-30.json) is the 32-check run
+The [one-CPU network record](arm64-2026-12-31.json) covers all 29
+`--network` checks at `63e70f5`. The [separate SMP record](arm64-smp-2026-12-31.json)
+uses those two kernel images. It covers the 12 dedicated SMP boots.
+The combined interactive `--network --smp` run at `c0d8772` failed
+the Linux reference on two and four CPUs.
+
+The [earlier integrated record](arm64-2026-12-30.json) is the 32-check run
 `check-smp-02` recorded at `b64cf0e`. The suite has since grown to 42
 checks. See the [development log](../../docs/progress.md#multi-cpu-execution)
 for later comparisons, including the failed Linux reference boots.
@@ -56,11 +62,12 @@ are null. A failed run cannot be substituted for a passing record. See
 
 ## Standalone SMP probes
 
-The [six-program record](arm64-smp-2026-12-30.json) covers the dedicated
-[SMP archive](../../docs/smp.md#run-and-measure). It has its own schema,
-`keruba-arm64-smp-probes/1`. It records twelve fresh boots of that archive
-and identifies a successful network run by its manifest digest. It makes
-no claim about the separate interactive comparisons or stress checks.
+The [latest](arm64-smp-2026-12-31.json) and [earlier](arm64-smp-2026-12-30.json)
+six-program records cover the dedicated
+[SMP archive](../../docs/smp.md#run-and-measure). Each uses the schema
+`keruba-arm64-smp-probes/1` and identifies a successful network run by its
+manifest digest. The twelve fresh boots in each record are separate from
+the interactive comparisons and stress checks.
 
 To reproduce it, choose two empty output paths. On the development Mac
 with the pinned inputs, run
