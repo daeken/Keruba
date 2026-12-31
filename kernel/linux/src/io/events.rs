@@ -24,6 +24,14 @@ mod pid;
 mod tests;
 
 impl Kernel<'_> {
+    #[cfg(feature = "disk")]
+    pub(crate) fn proc_poll_epochs(&self) -> fd::ProcEpochs {
+        fd::ProcEpochs {
+            mounts: self.mounts.epoch,
+            hostname: self.hostname_epoch,
+        }
+    }
+
     fn event_clock(&self) -> ClockSample {
         ClockSample {
             monotonic: memory::nanos(),
@@ -74,9 +82,11 @@ impl Kernel<'_> {
             return;
         }
         let mut observed = [None; MAX_WATCHES];
+        #[cfg(feature = "disk")]
+        let epochs = self.proc_poll_epochs();
         for (slot, target, registration) in self.files.event_watch_targets() {
             #[cfg(feature = "disk")]
-            if let Some(ready) = self.files.mount_poll_watch(slot, self.mounts.epoch) {
+            if let Some(ready) = self.files.proc_poll_watch(slot, epochs) {
                 observed[slot] = Some(ready.into());
                 continue;
             }
@@ -115,18 +125,20 @@ impl Kernel<'_> {
             return Err(super::EBADF);
         }
         #[cfg(feature = "disk")]
-        let mount_ready = self.files.mount_poll_fd(&self.task().fds, fd, self.mounts.epoch)?;
+        let proc_ready = self
+            .files
+            .proc_poll_fd(&self.task().fds, fd, self.proc_poll_epochs())?;
         #[cfg(not(feature = "disk"))]
-        let mount_ready = None::<u16>;
+        let proc_ready = None::<u16>;
         if matches!(target, Target::File(_))
-            && mount_ready.is_none()
+            && proc_ready.is_none()
             && !self.is_tty(target)?
             && !matches!(self.device(target)?, Some((1, 8 | 9)))
         {
             return Err(EPERM);
         }
         self.refresh_events();
-        let ready = match (target, mount_ready) {
+        let ready = match (target, proc_ready) {
             (_, Some(ready)) => ready.into(),
             (Target::Event(event), None) => self.event_readiness(event, None)?,
             _ => self.ready_target(target)?.into(),
@@ -187,7 +199,8 @@ impl Kernel<'_> {
 
     fn epoll_delivered(&mut self, poller: usize, events: &[Delivery]) {
         #[cfg(feature = "disk")]
-        self.files.mount_poll_delivered(events, self.task().pid, self.mounts.epoch);
+        self.files
+            .proc_poll_delivered(events, self.task().pid, self.proc_poll_epochs());
         self.files.epoll_delivered(poller, events);
     }
 

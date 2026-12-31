@@ -379,15 +379,22 @@ impl Kernel<'_> {
         #[cfg(feature = "disk")]
         if !path_only {
             use vfs::info::Info;
-            let info = self.fs.info(node);
-            let is_mount_table = matches!(info, Ok(Some(Info::Mounts)));
-            #[cfg(feature = "large-root")]
-            let is_mount_table = is_mount_table || matches!(info, Ok(Some(Info::MountInfo)));
-            if is_mount_table {
-                self.files.watch_mounts(
+            let source = match self.fs.info(node) {
+                Ok(Some(Info::Mounts)) => Some(fd::ProcSource::Mounts),
+                #[cfg(feature = "large-root")]
+                Ok(Some(Info::MountInfo)) => Some(fd::ProcSource::Mounts),
+                #[cfg(feature = "large-root")]
+                Ok(Some(Info::Control(vfs::info::Control::Hostname))) => {
+                    Some(fd::ProcSource::Hostname)
+                }
+                _ => None,
+            };
+            if let Some(source) = source {
+                self.files.watch_proc(
                     &self.tasks[self.current].fds,
                     installed?,
-                    self.mounts.epoch,
+                    source,
+                    self.proc_poll_epochs(),
                 )?;
             }
         }

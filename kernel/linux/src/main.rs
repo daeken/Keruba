@@ -187,6 +187,8 @@ struct Kernel<'a> {
     realtime_offset: u64,
     load: system::LoadAverage,
     hostname: [u8; 64],
+    #[cfg(feature = "disk")]
+    hostname_epoch: u64,
 }
 #[cfg(not(test))]
 fn start(boot: memory::Boot) -> ! {
@@ -364,6 +366,8 @@ fn start(boot: memory::Boot) -> ! {
             .saturating_sub(memory::nanos()),
         load: system::LoadAverage::new(memory::nanos()),
         hostname: system::INITIAL_HOSTNAME,
+        #[cfg(feature = "disk")]
+        hostname_epoch: 0,
     };
     #[cfg(feature = "large-root")]
     {

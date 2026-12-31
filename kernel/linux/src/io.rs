@@ -455,9 +455,11 @@ impl Kernel<'_> {
     }
     fn ready(&mut self, fd: i32) -> Result<u16> {
         #[cfg(feature = "disk")]
+        let epochs = self.proc_poll_epochs();
+        #[cfg(feature = "disk")]
         if let Some(ready) =
             self.files
-                .mount_poll(&self.tasks[self.current].fds, fd, self.mounts.epoch)?
+                .proc_poll(&self.tasks[self.current].fds, fd, epochs)?
         {
             return Ok(ready);
         }
@@ -468,7 +470,7 @@ impl Kernel<'_> {
             && let Target::Event(fd::EventTarget::Poller(poller)) = target
         {
             self.files
-                .mount_poll_poller(poller, self.task().pid, self.mounts.epoch);
+                .proc_poll_poller(poller, self.task().pid, epochs);
         }
         Ok(ready)
     }

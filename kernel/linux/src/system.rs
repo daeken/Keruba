@@ -419,6 +419,11 @@ impl Kernel<'_> {
         // The current personality has a single UTS namespace and runs as
         // root. Publish the new name only after copying the full input.
         self.hostname = hostname_bytes(len, |dst| self.copyin(name, dst))?;
+        #[cfg(feature = "disk")]
+        {
+            // Successful sethostname calls notify even when the name is unchanged.
+            self.hostname_epoch = self.hostname_epoch.wrapping_add(1);
+        }
         Ok(0)
     }
 

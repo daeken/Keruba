@@ -9,6 +9,8 @@ pub use record_lock::{FileRange, RecordKind, RecordLock};
 pub mod mount_context;
 #[cfg(feature = "disk")]
 mod mount_poll;
+#[cfg(feature = "disk")]
+pub use mount_poll::{ProcEpochs, ProcSource};
 #[cfg(keruba_network)]
 mod scm;
 #[cfg(keruba_network)]
@@ -73,7 +75,7 @@ struct Ofd {
     offset: u64,
     refs: u32,
     #[cfg(feature = "disk")]
-    mount_epoch: Option<u64>,
+    proc_watch: Option<mount_poll::ProcWatch>,
 }
 #[derive(Clone, Copy)]
 struct Pipe {
@@ -265,7 +267,7 @@ impl Files {
             refs: 1,
             lock: None,
             #[cfg(feature = "disk")]
-            mount_epoch: None,
+            proc_watch: None,
         });
         fds.entries[fd] = Some(Descriptor { ofd, cloexec });
         Ok(fd as i32)
@@ -591,7 +593,7 @@ impl Files {
             refs: 1,
             lock: None,
             #[cfg(feature = "disk")]
-            mount_epoch: None,
+            proc_watch: None,
         });
         self.ofds[wo] = Some(Ofd {
             target: Target::PipeWrite(id),
@@ -601,7 +603,7 @@ impl Files {
             refs: 1,
             lock: None,
             #[cfg(feature = "disk")]
-            mount_epoch: None,
+            proc_watch: None,
         });
         fds.entries[r] = Some(Descriptor {
             ofd: ro,
