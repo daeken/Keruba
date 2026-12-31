@@ -189,6 +189,8 @@ impl Kernel<'_> {
                     .unwrap_or(EINTR),
             )
         };
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::signal(self.current, errno);
         let task = self.task_mut();
         task.pending.deadline = None;
         if operation == Operation::Linux(137) {

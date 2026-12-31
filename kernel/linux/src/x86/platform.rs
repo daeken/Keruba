@@ -275,6 +275,8 @@ unsafe fn run_user(regs: &mut Registers) -> bool {
 }
 #[panic_handler]
 fn panic(info: &PanicInfo<'_>) -> ! {
+    #[cfg(feature = "diagnostics")]
+    crate::diagnostics::panic();
     cpu::emergency(format_args!("Keruba panic {info}\n"))
 }
 

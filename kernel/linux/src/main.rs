@@ -8,6 +8,8 @@
 mod blocking;
 #[cfg(feature = "large-root")]
 mod cgroup;
+#[cfg(feature = "diagnostics")]
+mod diagnostics;
 #[cfg(feature = "disk")]
 mod disk;
 mod exec;
@@ -175,6 +177,8 @@ struct Kernel<'a> {
 }
 #[cfg(not(test))]
 fn start(boot: memory::Boot) -> ! {
+    #[cfg(feature = "diagnostics")]
+    diagnostics::start(boot.cpus);
     let mut fs = Vfs::new(
         boot.files,
         #[cfg(feature = "disk")]

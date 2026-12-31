@@ -187,6 +187,8 @@ impl Kernel<'_> {
                     // The response precedes SEV. The event is a hint,
                     // so collect again on every wake, including timer wakes.
                     self.tick.wait_for_worker();
+                    #[cfg(feature = "diagnostics")]
+                    crate::diagnostics::idle_wait(start);
                 } else {
                     self.tick.idle();
                 }
@@ -230,6 +232,8 @@ impl Kernel<'_> {
                 assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
                 if serial {
                     self.memory.await_trap(cpu, i);
+                    #[cfg(feature = "diagnostics")]
+                    crate::diagnostics::waited(sent);
                     let (owner, slice) = self.collect(cpu).expect("returned worker");
                     assert_eq!(owner, i);
                     self.memory.activate(self.spaces[mm].space());
@@ -360,6 +364,8 @@ impl Kernel<'_> {
         }
         self.fs.set_now(self.now());
         self.fs.set_caller(self.task().group.slot);
+        #[cfg(feature = "diagnostics")]
+        let diagnostic_start = crate::diagnostics::begin(self, call, _fresh);
         let start = memory::nanos();
         #[cfg(keruba_x86)]
         let result = self.dispatch_x86(call.num, call.args);
@@ -389,6 +395,8 @@ impl Kernel<'_> {
                 task.ctx_mut().regs.x[0] = value
             }
         }
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::finish(self, i, result, diagnostic_start);
     }
 }
 

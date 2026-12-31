@@ -594,7 +594,12 @@ impl Memory {
         if self.shared.pending {
             // A failed writeback must leave pages and inode pins intact.
             // A later sync or retirement can retry without user aliases.
-            self.drain_unmapped(fs, disk)?;
+            let result = self.drain_unmapped(fs, disk);
+            #[cfg(feature = "diagnostics")]
+            if let Err(errno) = result {
+                crate::diagnostics::deferred(errno);
+            }
+            result?;
             self.release_idle(fs);
         }
         Ok(())

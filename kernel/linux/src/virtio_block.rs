@@ -287,13 +287,24 @@ impl Block {
     }
 
     fn request(&mut self, sector: u64, transfer: Transfer<'_>) -> Result<(), i32> {
-        match self.perform(sector, transfer) {
+        #[cfg(feature = "diagnostics")]
+        let (op, bytes) = match &transfer {
+            Transfer::Read(data) => (0, data.len()),
+            Transfer::Write(data) => (1, data.len()),
+            Transfer::Flush => (2, 0),
+        };
+        #[cfg(feature = "diagnostics")]
+        let start = crate::diagnostics::device_begin(op);
+        let result = match self.perform(sector, transfer) {
             Ok(completion) => completion.result(),
             Err(error) => {
                 self.stop();
                 Err(error)
             }
-        }
+        };
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::device_end(op, bytes, start, result);
+        result
     }
 
     fn perform(&mut self, sector: u64, transfer: Transfer<'_>) -> Result<Completion, i32> {

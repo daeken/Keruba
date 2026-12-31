@@ -9,6 +9,7 @@ disk=
 large=
 server=
 trace=
+diagnostics=
 for arg; do
     case "$arg" in
         --network) profile=network ;;
@@ -17,7 +18,8 @@ for arg; do
         --large-root) disk=,disk; large=,large-root ;;
         --server-root) disk=,disk; large=,large-root; server=,server-root ;;
         --trace) trace=,trace ;;
-        *) echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root] [--trace]" >&2; exit 2 ;;
+        --diagnostics) diagnostics=,diagnostics ;;
+        *) echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root] [--trace] [--diagnostics]" >&2; exit 2 ;;
     esac
 done
 if [[ $target != x86_64-unknown-none ]]; then
@@ -30,7 +32,7 @@ print(tool)
 PY
 )"
 fi
-dest="$PWD/target/linux/$profile$disk$large$server$trace"
+dest="$PWD/target/linux/$profile$disk$large$server$trace$diagnostics"
 if [[ $target == x86_64-unknown-none ]]; then dest="$dest/x86_64"; fi
 if [[ $profile == network ]]; then
     build=(--manifest-path kernel/linux-net/Cargo.toml)
@@ -52,20 +54,24 @@ PY
 )"
     build+=(--config "$registry_flags")
     if [[ -n $trace ]]; then build+=(--features trace); fi
+    if [[ -n $diagnostics ]]; then build+=(--features diagnostics); fi
     if [[ -n $disk ]]; then build+=(--features disk); fi
     if [[ -n $large ]]; then build+=(--features large-root); fi
     if [[ -n $server ]]; then build+=(--features server-root); fi
 else
-    build=(-p keruba-linux --features "image$disk$large$server$trace")
+    build=(-p keruba-linux --features "image$disk$large$server$trace$diagnostics")
 fi
 CARGO_TARGET_DIR="$dest" cargo build --offline --locked --release --target "$target" --bin keruba-linux "${build[@]}"
 elf="$dest/$target/release/keruba-linux"
-if [[ $target == x86_64-unknown-none ]]; then
-    printf "%s\n" "$elf"
-    exit 0
+image="$elf"
+if [[ $target != x86_64-unknown-none ]]; then
+    tmp="$(mktemp "$dest/Image.XXXXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    "$objcopy" -O binary "$elf" "$tmp"
+    mv "$tmp" "$dest/Image"
+    image="$dest/Image"
 fi
-tmp="$(mktemp "$dest/Image.XXXXXXXX")"
-trap 'rm -f "$tmp"' EXIT
-"$objcopy" -O binary "$elf" "$tmp"
-mv "$tmp" "$dest/Image"
-printf "%s\n" "$dest/Image"
+if [[ -n $diagnostics ]]; then
+    python3 -B scripts/linux_diagnostics.py layout "$elf" "$image"
+fi
+printf "%s\n" "$image"

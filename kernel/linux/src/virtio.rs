@@ -298,6 +298,8 @@ fn deadline() -> u64 {
 #[cfg(not(test))]
 fn wait_step(limit: u64) -> Result<(), i32> {
     if crate::memory::nanos() >= limit {
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::timeout();
         return Err(ETIMEDOUT);
     }
     core::hint::spin_loop();

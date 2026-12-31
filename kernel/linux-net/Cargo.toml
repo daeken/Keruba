@@ -23,6 +23,7 @@ test = true
 bench = false
 
 [features]
+diagnostics = []
 trace = []
 disk = []
 large-root = ["disk"]

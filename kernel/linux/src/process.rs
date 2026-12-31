@@ -382,6 +382,8 @@ impl Kernel<'_> {
         Err(RESUME)
     }
     fn release_task(&mut self, i: usize) {
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::canceled(i);
         let task = &mut self.tasks[i];
         if let Some(mut fds) = self.tables.release(task.fd_table) {
             self.files
@@ -410,6 +412,8 @@ impl Kernel<'_> {
         self.reap_unix_rights();
     }
     pub(crate) fn shutdown(&mut self) -> ! {
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::stopping();
         self.flush_serial();
         self.drain_workers();
         for i in 0..self.tasks.len() {
@@ -425,6 +429,8 @@ impl Kernel<'_> {
         if let Err(e) = self.memory.reap_shared(&mut self.fs, &mut self.disk) {
             // No further guest can run. Leave the volume unclean and
             // report the failure instead of publishing a clean shutdown.
+            #[cfg(feature = "diagnostics")]
+            crate::diagnostics::shutdown(false);
             self.disk.media.stop();
             #[cfg(keruba_network)]
             self.net.stop();
@@ -436,6 +442,8 @@ impl Kernel<'_> {
         self.fs.assert_drained();
         #[cfg(feature = "disk")]
         if let Err(e) = self.disk.shutdown(&mut self.fs) {
+            #[cfg(feature = "diagnostics")]
+            crate::diagnostics::shutdown(false);
             self.uart.write_args(format_args!(
                 "Keruba disk shutdown errno {e}, offline check required\n"
             ));
@@ -449,6 +457,8 @@ impl Kernel<'_> {
         }
         #[cfg(keruba_network)]
         self.net.stop();
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::shutdown(true);
         self.uart.write_line("Keruba power down");
         memory::poweroff()
     }

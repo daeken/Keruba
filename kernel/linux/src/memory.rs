@@ -181,6 +181,11 @@ pub struct ThreadContext {
 }
 
 impl ThreadContext {
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn diagnostic_principal(&self) -> u64 {
+        self.principal
+    }
+
     /// Only the matching address space can accompany these registers onto
     /// a worker. Neither the registers nor the space can be cloned here.
     pub fn pair(self, space: Space) -> Context {
@@ -417,6 +422,15 @@ impl Memory {
         let Ok(ticket) = self.runs.issue(request, self.cpus, sent, context) else {
             panic!("exclusive execution reservation");
         };
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::issued(
+            cpu,
+            task,
+            ticket.epoch,
+            ticket.principal,
+            ticket.generation,
+            sent,
+        );
         platform::post(ticket, table, regs);
         sent
     }
@@ -439,6 +453,8 @@ impl Memory {
         assert_eq!(ticket.generation, ctx.binding.generation);
         self.authorize(&ctx.space);
         ctx.regs = regs;
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::collected(cpu, sent, slice.released);
         Some((ticket.task, ctx, slice))
     }
     pub fn park(&mut self) {

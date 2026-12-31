@@ -54,6 +54,8 @@ unsafe extern "C" {
 
 #[panic_handler]
 fn panic(info: &PanicInfo<'_>) -> ! {
+    #[cfg(feature = "diagnostics")]
+    crate::diagnostics::panic();
     if cpu::mpidr_aff0() != 0 {
         workers::fail()
     }

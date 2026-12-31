@@ -46,6 +46,11 @@ impl<T> Pool<T> {
         }
     }
 
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn occupied(&self) -> usize {
+        self.entries.iter().filter(|item| item.refs > 0).count()
+    }
+
     /// Preflight before a fork or other operation with external side effects.
     /// No intervening allocation from the same pool is permitted before put.
     pub fn vacant(&self) -> Result<Key<T>, i32> {

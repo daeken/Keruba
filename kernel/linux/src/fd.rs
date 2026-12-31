@@ -231,6 +231,11 @@ impl Fds {
         self.record_owner = pid;
     }
 
+    #[cfg(feature = "diagnostics")]
+    pub fn diagnostic_usage(&self) -> (usize, usize) {
+        (self.entries.iter().filter(|d| d.is_some()).count(), MAX_FDS)
+    }
+
     pub fn nofile(&self) -> (u64, u64) {
         let [soft, hard] = self.nofile;
         (u64::from(soft), u64::from(hard))
@@ -268,6 +273,14 @@ pub struct Files {
     mount_contexts: [Option<mount_context::Context>; mount_context::CONTEXTS],
 }
 impl Files {
+    #[cfg(feature = "diagnostics")]
+    pub fn diagnostic_usage(&self) -> [(usize, usize); 2] {
+        [
+            (self.ofds.iter().filter(|fd| fd.is_some()).count(), MAX_OFD),
+            (self.pipes.iter().filter(|p| p.used).count(), MAX_PIPES),
+        ]
+    }
+
     pub const fn new() -> Self {
         Self {
             ofds: [None; MAX_OFD],
