@@ -53,6 +53,9 @@ class Console(unittest.TestCase):
                     command = ("import select, sys; assert not select.select([0], [], [], 0.01)[0]; "
                                f"sys.stdout.buffer.write({output!r})")
                 else:
+                    for flag, field in (('s', 'ostype'), ('r', 'osrelease'), ('v', 'version')):
+                        if f'test "$(uname -{flag})" = "$(cat /proc/sys/kernel/{field})"' not in command_text:
+                            raise AssertionError(f'SSH command omits sysctl check for {field}')
                     output = (f'{self.identity}\nalpine\n4\n3.25.1\n/bin/busybox\ndefault\n'
                               'apk-tools 3.0.12-r0, compiled for aarch64.')
                     command = f'import sys; print({output!r}); sys.exit(37)'

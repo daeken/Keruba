@@ -111,8 +111,9 @@ Use the [serial disk](#use-the-disk) for work that should persist.
 To check this setup without an interactive login, run the commands
 below. The second requires the pinned Linux reference. Each test runs
 a command that exits with status 37, then reads its file back through
-a second connection with a PTY. Both connections check `uname -srm`,
-and the expected terminal is `/dev/pts/0`.
+a second connection with a PTY. Both connections check `uname -srm`.
+The first compares the system name, release and version with the
+matching files in `/proc/sys/kernel`. The second checks for `/dev/pts/0`.
 
 ```sh
 python3 -B compat/alpine/console.py --check --cpus 4

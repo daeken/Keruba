@@ -99,7 +99,11 @@ def check_client(guest, cpus, system, timeout):
     env = SSH['HOST_ENV']
     release = REF.LINUX_VERSION if system == 'Linux' else '6.12.121-keruba'
     identity = f'Linux {release} aarch64'
-    test = ('set -e; uname -srm; hostname; nproc; cat /etc/alpine-release; '
+    test = ('set -e; uname -srm; '
+            'test "$(uname -s)" = "$(cat /proc/sys/kernel/ostype)"; '
+            'test "$(uname -r)" = "$(cat /proc/sys/kernel/osrelease)"; '
+            'test "$(uname -v)" = "$(cat /proc/sys/kernel/version)"; '
+            'hostname; nproc; cat /etc/alpine-release; '
             'readlink /proc/1/exe; cat /run/openrc/softlevel; echo; '
             'echo alpine-pty >/root/ssh-test; apk --version; exit 37')
     expected = (f'{identity}\nalpine\n{cpus}\n3.25.1\n/bin/busybox\ndefault\n'
