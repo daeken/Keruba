@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Cross-link AArch64 PIE probes against the pinned Alpine musl loader.
+"""Cross-link native PIE probes against the pinned Alpine musl loader.
 
 build(out, archive) returns guest-relative paths and executable file bytes. All
 intermediate files are confined to out. No download or host mounts are used.
@@ -19,18 +19,22 @@ HERE = Path(__file__).resolve().parent
 FIXTURE = runpy.run_path(str(ROOT / 'compat/alpine/fixture.py'))
 
 
-def build(out: Path, archive: Path) -> dict[str, bytes]:
+def build(out: Path, archive: Path, *, arch='aarch64', archive_sha=FIXTURE['SHA256'],
+          clang='clang') -> dict[str, bytes]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=False)
+    if arch not in ('aarch64', 'x86_64'):
+        raise ValueError('unsupported Alpine probe architecture')
+    loader_path = f'/lib/ld-musl-{arch}.so.1'
     data = Path(archive).expanduser().read_bytes()
-    if hashlib.sha256(data).hexdigest() != FIXTURE['SHA256']:
+    if hashlib.sha256(data).hexdigest() != archive_sha:
         raise ValueError('Alpine archive SHA-256 mismatch')
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
-        loader = tar.getmember('./lib/ld-musl-aarch64.so.1')
+        loader = tar.getmember('.' + loader_path)
         if not loader.isfile():
             raise ValueError('musl loader is not a regular file')
         (out / 'musl.so').write_bytes(tar.extractfile(loader).read())
-    clang = shutil.which('clang')
+    clang = shutil.which(clang)
     if not clang:
         raise RuntimeError('clang is required')
     linker = shutil.which('ld.lld')
@@ -39,9 +43,13 @@ def build(out: Path, archive: Path) -> dict[str, bytes]:
     else:
         smoke = runpy.run_path(str(ROOT / 'scripts/linux_smoke.py'))
         link = [smoke['linker_for'](smoke['executable']('rustc')), '-flavor', 'gnu']
-    common = ['--target=aarch64-linux-gnu', '-march=armv8-a', '-O2', '-ffreestanding',
+    common = [f'--target={arch}-linux-gnu', '-O2', '-ffreestanding',
               '-fno-builtin', '-fno-stack-protector', '-fno-unwind-tables',
               '-fno-asynchronous-unwind-tables', '-Wall', '-Wextra', '-Werror']
+    if arch == 'aarch64':
+        common.insert(1, '-march=armv8-a')
+    else:
+        link += ['-m', 'elf_x86_64']
     def run(command):
         subprocess.run([str(x) for x in command], check=True)
     for name in ('probe.c', 'library.c', 'plugin.c', 'start.S'):
@@ -54,7 +62,7 @@ def build(out: Path, archive: Path) -> dict[str, bytes]:
          out / 'library.c.o', out / 'musl.so', '-o', lib])
     run([*link, *flags, '-shared', '-soname', 'libkeruba-plugin.so',
          out / 'plugin.c.o', out / 'musl.so', '-o', plugin])
-    run([*link, *flags, '-pie', '--dynamic-linker', '/lib/ld-musl-aarch64.so.1',
+    run([*link, *flags, '-pie', '--dynamic-linker', loader_path,
          '-rpath', '/usr/local/lib', out / 'start.S.o', out / 'probe.c.o', lib,
          out / 'musl.so', '-o', exe])
     return {'usr/local/bin/keruba-probe': exe.read_bytes(),

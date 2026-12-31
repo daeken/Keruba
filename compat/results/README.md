@@ -60,6 +60,13 @@ set and complete boot history. The observed program output includes
 `jq`, `tree` and `ed`. The boot record covers the stock loader and
 libraries used by these executables.
 
+The [x86-64 program record](x86_64-alpine-programs-2026-12-31.json)
+covers eight additional boots at `2ada175`. The [Alpine comparison](../x86_64/alpine/README.md)
+checks the native musl interpreter, TLS, dynamic symbols, fork isolation,
+and file mappings. The standalone mapper also checks private page
+replacement and the end of a file. Both tests passed on both kernels
+at one and four CPUs.
+
 ## Ubuntu Server on AArch64
 
 The [Server observations](arm64-ubuntu-server-2026-12-31.json) cover the

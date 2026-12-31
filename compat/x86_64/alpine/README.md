@@ -47,6 +47,29 @@ python3 -B -m unittest compat.x86_64.alpine.test_alpine compat.alpine.test_check
 
 The runner uses the [same six-boot disk exchange as the AArch64 fixture](../../alpine/README.md#repeat-the-disk-exchange) at one and four CPUs. It starts from a pristine base for each CPU count, checks local package installation and removal by both kernels and verifies package files, musl dependencies, OpenRC services and boot history. It records the QEMU invocations, kernel digests, serial bytes and disk digests. The review reconstructs the commands and runs `e2fsck -fn` on private copies of the retained filesystems. Select one CPU count with `--cpus 1` or `--cpus 4`, or supply an existing Keruba `--kernel` built with `--x86_64 --disk`.
 
+## Check musl program loading and private mappings
+
+Prepare the inputs with Clang, LLD or Rust's `rust-lld`, the pinned minirootfs archive and the same offline formatter. The preparation builds a PIE, two shared libraries and a freestanding mapper. It links the dynamic programs against Alpine's pinned musl and places them on a separate read-only ext4 disk.
+
+```sh
+inputs=target/integration/x86-alpine-program-inputs
+python3 -B compat/x86_64/alpine/programs.py --prepare "$inputs"
+```
+
+You can copy the prepared directory to the x86-64 KVM host. Use two Keruba builds and the pinned Linux reference to run both probes at one and four CPUs.
+
+```sh
+out=target/integration/x86-alpine-programs
+disk_kernel=$(scripts/linux_build.sh --x86_64 --disk)
+mapper_kernel=$(scripts/linux_build.sh --x86_64)
+linux="$HOME/keruba-oracle/x86_64/guestbin/bzImage"
+python3 -B compat/x86_64/alpine/programs.py "$out" --inputs "$inputs" \
+  --kernel "$disk_kernel" --mapper-kernel "$mapper_kernel" --linux-image "$linux"
+python3 -B compat/x86_64/alpine/programs.py "$out" --review
+```
+
+The PIE checks interpreter identity, auxiliary entries, TLS, `dlopen`, fork isolation and mapping behavior, then exits with status 73. The freestanding mapper checks executable file data, zero fill at partial EOF, fixed private replacements and `SIGBUS` at a page beyond EOF. The [measured comparison](../../results/x86_64-alpine-programs-2026-12-31.json) records the captures from all eight boots.
+
 ## Open a local SSH console
 
 The SSH launcher uses a temporary disk, the pinned x86-64 Dropbear tools from `guestbin/` and an ephemeral client key. OpenRC starts Dropbear with a guest-generated host key, which the launcher reads from the serial log and pins for the session. QEMU restricts networking and forwards a temporary port on `127.0.0.1`. Changes to this disk are discarded when the launcher exits.

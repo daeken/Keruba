@@ -21,15 +21,16 @@ EXPECTED = [b'PASS PIE interpreter identity', b'PASS auxv', b'PASS tls bss dynam
             b'PASS file mmap SIGBUS', b'PROBE PASS exit=73', b'PROBE-STATUS=73']
 
 
-def image(out, archive):
+def image(out, archive, *, arch='aarch64', archive_sha=FIXTURE['SHA256'], clang='clang',
+          create=FIXTURE['create_from_archive']):
     """Create a probe image in a newly created output directory."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=False)
     image_path = out / 'probe.img'
     archive_path = out / 'probe.tar.gz'
-    programs = BUILD['build'](out / 'build', archive)
+    programs = BUILD['build'](out / 'build', archive, arch=arch, archive_sha=archive_sha, clang=clang)
     data = Path(archive).expanduser().read_bytes()
-    if hashlib.sha256(data).hexdigest() != FIXTURE['SHA256']:
+    if hashlib.sha256(data).hexdigest() != archive_sha:
         raise ValueError('Alpine archive changed while building')
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as source, \
          archive_path.open('xb') as raw, \
@@ -53,7 +54,7 @@ def image(out, archive):
         if pending:
             raise ValueError('probe parent directory missing from archive')
     digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
-    FIXTURE['create_from_archive'](image_path, archive_path, digest)
+    create(image_path, archive_path, digest)
     return image_path
 
 

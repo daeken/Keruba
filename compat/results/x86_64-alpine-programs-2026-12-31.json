@@ -1,0 +1,109 @@
+{
+  "alpine_archive_sha256": "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53",
+  "capture_schema": "keruba-x86-alpine-programs/1",
+  "capture_sha256": "e630721a9bebdfffd06d89fa76070c243eab090d7e0e2825e7ae111bd434be2d",
+  "independent_review": "pass",
+  "keruba_commit": "2ada1755109b3518b32b5379e89ae51ae07c7b64",
+  "linux_commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
+  "linux_sha256": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+  "mapper": {
+    "boots": {
+      "1": {
+        "keruba": {
+          "qemu_status": 0,
+          "serial_sha256": "d2aea148d40e1a4285e72145a8f5ffd635a8af4b043dcb32b86dafbc564809f4"
+        },
+        "linux": {
+          "qemu_status": 0,
+          "serial_sha256": "017a9566c21b501cc816316f27cf84ee3d3ebc191a8ad6fde381e33bc57217ac"
+        }
+      },
+      "4": {
+        "keruba": {
+          "qemu_status": 0,
+          "serial_sha256": "82140585eff82e9ed0f387dd20ceed3e73a52813741b2c83bfce4f2d082e9bd7"
+        },
+        "linux": {
+          "qemu_status": 0,
+          "serial_sha256": "6fb9000fe50979770473fb54b3450020194f1524014cbabb02dd688711a76e7e"
+        }
+      }
+    },
+    "build_options": [
+      "--x86_64"
+    ],
+    "input_sha256": "b3110496477ac04af63f42ced896a0246691789903442226df4b3d286fe40a1c",
+    "kernel_sha256": "6f8affbc103fc15488816c7db4eb42b8f21c0f16614f0a5f29c1bafc5a607150",
+    "output": [
+      "file-mmap-ok"
+    ],
+    "program_sha256": "e8f1d0c958ad5ba35753f019b56a7436c3c4472f94ff5b1a1475a9cdb063f297",
+    "status": 0
+  },
+  "probe": {
+    "boots": {
+      "1": {
+        "keruba": {
+          "qemu_status": 0,
+          "serial_sha256": "a4f24e0ab99a12224543746c6009769919dc427b5f331c82ef4d1192e634a172"
+        },
+        "linux": {
+          "qemu_status": 0,
+          "serial_sha256": "b63632231e47b34fc4e5db3bb4124eaa21756a142253e52947d49ee1b2373026"
+        }
+      },
+      "4": {
+        "keruba": {
+          "qemu_status": 0,
+          "serial_sha256": "20ddba209bd8ffaa8200ade55627fdc1f289fa18ae00a3af17c717707ccaf3a5"
+        },
+        "linux": {
+          "qemu_status": 0,
+          "serial_sha256": "c4a89e33cc5bd4837239a14354dd816b1fa023a7d83d48ebe51a569758e28203"
+        }
+      }
+    },
+    "build_options": [
+      "--x86_64",
+      "--disk"
+    ],
+    "disk_mode": "read-only",
+    "input_sha256": "65d81c2cdd96984287799972ae6f2e55b9e513a6f60b3174c8988aa9cd0d1699",
+    "kernel_sha256": "473d3aeb36204b029a2e9f9204b4265b14383ed3415a392dd84da72e43a938fc",
+    "output": [
+      "PASS PIE interpreter identity",
+      "PASS auxv",
+      "PASS tls bss dynamic",
+      "PASS dlopen dlsym",
+      "PASS fork isolation status",
+      "PASS MAP_FIXED replacement",
+      "PASS file mmap SIGBUS",
+      "PROBE PASS exit=73",
+      "PROBE-STATUS=73"
+    ],
+    "programs": {
+      "keruba-probe": "e3d77ffb8db81aba8ee93a13e819f8f625729973e732d6c9db9a71add77fcc3f",
+      "libkeruba-plugin.so": "0873e0a63b2f357bff18779845877d57a6045a441eab73799fc88edf26c67d00",
+      "libkeruba-probe.so": "e2ff2de766d57bc0974908a3bd5f07ebff380d4a069960cf45b362d2aaa1b226",
+      "musl.so": "cc3e02006173e4d7c11c5d37deded8749cfe7786f71a70a5c87fa6f509714647"
+    },
+    "status": 73,
+    "stdin_sha256": "624990dd21ccebba40f408fe150c8c0641a3d3ac208f777ab3c57eef71b07d8f"
+  },
+  "profile": {
+    "accel": "kvm",
+    "arch": "x86_64-lp64",
+    "cpu": "host,-x2apic",
+    "cpus": [
+      1,
+      4
+    ],
+    "machine": "pc-q35-9.2",
+    "network": "none",
+    "qemu_version": "9.2.1",
+    "ram_mib": 512,
+    "serial": "ttyS0"
+  },
+  "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+  "schema": "keruba-x86-alpine-program-evidence/1"
+}

@@ -32,9 +32,17 @@ extern ssize_t readlink(const char *, char *, size_t);
 extern int memcmp(const void *, const void *, size_t);
 extern int strcmp(const char *, const char *);
 
-static int aarch64_pie(const struct elf64_header *h) {
+#if defined(__x86_64__)
+enum { ELF_MACHINE = 62 };
+#elif defined(__aarch64__)
+enum { ELF_MACHINE = 183 };
+#else
+#error unsupported Alpine probe architecture
+#endif
+
+static int native_pie(const struct elf64_header *h) {
     return h && !memcmp(h->ident, "\177ELF\2\1\1", 7) && h->type == 3 &&
-           h->machine == 183 && h->ehsize == 64 && h->phentsize == 56 && h->phnum;
+           h->machine == ELF_MACHINE && h->ehsize == 64 && h->phentsize == 56 && h->phnum;
 }
 
 static int exec_identity(const char *arg0) {
@@ -45,7 +53,7 @@ static int exec_identity(const char *arg0) {
     static const char expected[] = "/usr/local/bin/keruba-probe";
     char actual[sizeof(expected)];
     ssize_t count = readlink("/proc/self/exe", actual, sizeof(actual));
-    return loader != main_image && aarch64_pie(main_image) && aarch64_pie(loader) &&
+    return loader != main_image && native_pie(main_image) && native_pie(loader) &&
            getauxval(3) == base + main_image->phoff &&
            getauxval(4) == main_image->phentsize && getauxval(5) == main_image->phnum &&
            getauxval(9) == base + main_image->entry &&

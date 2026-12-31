@@ -1,11 +1,19 @@
 /* SPDX-License-Identifier: MIT */
-/* Raw AArch64 Linux mapping and synchronous fault probe. */
+/* Raw Linux mapping and synchronous fault probe. */
 #include "raw-call.h"
 
 enum {
-    IOCTL = 29, TCGETS = 0x5401, TCSETSW = 0x5403,
+#if defined(__x86_64__)
+    IOCTL = 16, OPENAT = 257, CLOSE = 3, WRITE = 1, EXIT = 60,
+    RT_SIGACTION = 13, MOUNT = 165, MUNMAP = 11, CLONE = 56, MMAP = 9, WAIT4 = 61,
+    SA_RESTORER = 0x04000000, CODE_FIRST = 0xb8,
+#else
+    IOCTL = 29,
     OPENAT = 56, CLOSE = 57, WRITE = 64, EXIT = 93, RT_SIGACTION = 134,
     MOUNT = 40, MUNMAP = 215, CLONE = 220, MMAP = 222, WAIT4 = 260,
+    CODE_FIRST = 0x40,
+#endif
+    TCGETS = 0x5401, TCSETSW = 0x5403,
     AT_FDCWD = -100, O_WRONLY = 1, O_PATH = 010000000, MS_NOEXEC = 8,
     READ = 1, EXECUTE = 4, READ_WRITE = 3,
     PRIVATE = 2, FIXED = 0x10, ANONYMOUS = 0x20, FIXED_NOREPLACE = 0x100000,
@@ -23,6 +31,10 @@ struct action {
     void (*handler)(int, const struct siginfo *);
     unsigned long flags, restorer, mask;
 };
+
+#if defined(__x86_64__)
+extern void smoke_sigreturn(void);
+#endif
 
 static volatile unsigned char *expected;
 
@@ -60,7 +72,11 @@ long guest_main(long argc, char **argv) {
             == -EEXIST, "MAP_FIXED_NOREPLACE on past-EOF reservation");
 
     expected = map + PAGE;
+#if defined(__x86_64__)
+    const struct action action = {on_bus, SA_SIGINFO | SA_RESTORER, (unsigned long)smoke_sigreturn, 0};
+#else
     const struct action action = {on_bus, SA_SIGINFO, 0, 0};
+#endif
     REQUIRE(call(RT_SIGACTION, BUS, (long)&action, 0, 8, 0, 0) == 0, "install SIGBUS handler");
     long pid = call(CLONE, CHLD, 0, 0, 0, 0, 0);
     int status = 0;
@@ -73,11 +89,11 @@ long guest_main(long argc, char **argv) {
     REQUIRE(call(MMAP, addr + PAGE, PAGE, READ_WRITE, FIXED | ANONYMOUS | PRIVATE, -1, 0)
             == addr + PAGE && map[PAGE] == 0, "anonymous fixed overlay");
     REQUIRE(call(MMAP, addr + 2 * PAGE, PAGE, READ_WRITE, FIXED | PRIVATE, fd, 0)
-            == addr + 2 * PAGE && map[2 * PAGE] == 0x40, "file private fixed overlay");
+            == addr + 2 * PAGE && map[2 * PAGE] == CODE_FIRST, "file private fixed overlay");
     map[2 * PAGE] = 0;
-    REQUIRE(code() == 42 && map[0] == 0x40, "private overlay isolation");
+    REQUIRE(code() == 42 && map[0] == CODE_FIRST, "private overlay isolation");
     REQUIRE(call(MMAP, addr, PAGE, READ_WRITE, FIXED | PRIVATE, fd, 0) == addr &&
-            map[0] == 0x40, "fixed replacement of resident executable page");
+            map[0] == CODE_FIRST, "fixed replacement of resident executable page");
     map[0] = 0xff;
     REQUIRE(map[2 * PAGE] == 0, "replacement retains neighboring private page");
     REQUIRE(call(MUNMAP, addr, 3 * PAGE, 0, 0, 0, 0) == 0, "munmap overlays");

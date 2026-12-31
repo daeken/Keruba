@@ -91,9 +91,6 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(root['qemu_version'], apps['qemu']['version'])
         self.assertEqual(MATRIX['gates']['alpine']['profile'], ARM)
         for case in ('alpine-musl', 'private-file-mapping'):
-            self.assertEqual(ROWS[case]['status'][X86], 'unknown')
-            self.assertNotIn(X86, ROWS[case]['evidence'])
-        for case in ('alpine-musl', 'private-file-mapping'):
             program = observation(case, ARM)
             self.assertEqual(program['serial_sha256'].keys(), {'1', '4'})
             for pair in program['serial_sha256'].values():
@@ -118,6 +115,44 @@ class MatrixTests(unittest.TestCase):
                 self.assertEqual(record['sha256']['status.json'], sha256(b'0\n').hexdigest())
                 self.assertEqual(record['sha256']['qemu-stderr.bin'], sha256(b'').hexdigest())
                 previous = record['disk_after']
+
+    def test_x86_alpine_programs_on_both_kernels_and_cpu_counts(self):
+        record = result('x86_64-alpine-programs-2026-12-31')
+        profile = record['profile']
+        ref = MATRIX['reference']['profiles'][X86]
+        for key in ('machine', 'cpu', 'accel', 'qemu_version'):
+            self.assertEqual(profile[key], ref[key])
+        self.assertEqual(profile['arch'], X86)
+        self.assertEqual(profile['ram_mib'], 512)
+        self.assertEqual((profile['cpus'], profile['network'], profile['serial']), ([1, 4], 'none', 'ttyS0'))
+        self.assertEqual(record['schema'], 'keruba-x86-alpine-program-evidence/1')
+        self.assertEqual(record['capture_schema'], 'keruba-x86-alpine-programs/1')
+        self.assertEqual(record['independent_review'], 'pass')
+        self.assertRegex(record['capture_sha256'], r'^[0-9a-f]{64}$')
+        self.assertRegex(record['keruba_commit'], r'^2ada175[0-9a-f]{33}$')
+        self.assertEqual(record['linux_commit'], MATRIX['reference']['commit'])
+        alpine = result('x86_64-alpine-2026-12-31')
+        self.assertEqual(record['linux_sha256'], alpine['kernel_sha256']['linux'])
+        self.assertEqual(record['qemu_sha256'], alpine['qemu_sha256'])
+        self.assertEqual(record['alpine_archive_sha256'], alpine['inputs']['archive']['sha256'])
+        self.assertEqual(record['probe']['programs']['musl.so'], alpine['base_file_sha256']['/lib/ld-musl-x86_64.so.1'])
+        self.assertEqual(record['probe']['disk_mode'], 'read-only')
+        self.assertEqual(record['probe']['build_options'], ['--x86_64', '--disk'])
+        self.assertEqual(record['mapper']['build_options'], ['--x86_64'])
+        self.assertNotEqual(record['probe']['kernel_sha256'], record['mapper']['kernel_sha256'])
+        for case, section, status in (('alpine-musl', 'probe', 73), ('private-file-mapping', 'mapper', 0)):
+            self.assertEqual(ROWS[case]['status'], {ARM: 'match', X86: 'match'})
+            program = observation(case, X86)
+            self.assertEqual(program, record[section])
+            self.assertEqual(program['status'], status)
+            self.assertEqual(program['output'], observation(case, ARM)['output'])
+            self.assertEqual(program['boots'].keys(), {'1', '4'})
+            for count, pair in program['boots'].items():
+                self.assertEqual(pair.keys(), {'linux', 'keruba'})
+                for system, boot in pair.items():
+                    with self.subTest(case=case, count=count, system=system):
+                        self.assertEqual(boot['qemu_status'], 0)
+                        self.assertRegex(boot['serial_sha256'], r'^[0-9a-f]{64}$')
 
     def test_x86_alpine_openrc_and_package_exchange(self):
         record = result('x86_64-alpine-2026-12-31')
