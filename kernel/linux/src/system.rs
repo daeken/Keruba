@@ -63,6 +63,7 @@ impl Kernel<'_> {
             122 | 123 => self.affinity(num == 122, a[0] as i32, a[1] as u32 as usize, a[2]),
             // Every syscall returns through the round-robin dispatcher.
             124 => Ok(0),
+            140 | 141 => self.priority_call(num == 140, a),
             142 => self.reboot(a[0] as u32, a[1] as u32, a[2] as u32),
             143 | 145 => keep_ids(&a[..2], true),
             144 | 146 => keep_ids(&a[..1], false),

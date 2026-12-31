@@ -103,6 +103,8 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         131 => 132,           // sigaltstack
         137 => 43,            // statfs
         138 => 44,            // fstatfs
+        140 => 141,           // getpriority
+        141 => 140,           // setpriority
         157 => 167,           // prctl
         160 => 164,           // setrlimit
         162 => 81,            // sync

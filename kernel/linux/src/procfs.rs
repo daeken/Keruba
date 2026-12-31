@@ -294,9 +294,11 @@ impl Task {
         let rss = self.rss();
         write!(
             text,
-            "{} {} 0 0 20 0 1 0 {} {} {}",
+            "{} {} 0 0 {} {} 1 0 {} {} {}",
             self.usage.user / TICK_NS,
             self.usage.kernel / TICK_NS,
+            i32::from(self.priority.nice()) + 20,
+            self.priority.nice(),
             self.usage.start / TICK_NS,
             rss * PAGE,
             rss

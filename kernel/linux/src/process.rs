@@ -151,6 +151,7 @@ impl Kernel<'_> {
             sid: parent.sid,
             context: Some(ctx),
             affinity: parent.affinity,
+            priority: parent.priority.inherited(),
             last_cpu: parent.last_cpu,
             fds,
             cwd,

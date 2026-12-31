@@ -174,7 +174,9 @@ impl Kernel<'_> {
                 }
             }
             let free = self.memory.free_cpus();
-            let (next, selected) = selection::select(&self.tasks, &blocked, cursor, free);
+            let (weighted_blocked, cost) =
+                crate::priority::candidates(&mut self.tasks, &blocked, free);
+            let (next, selected) = selection::select(&self.tasks, &weighted_blocked, cursor, free);
             cursor = next;
             let Some(i) = selected else {
                 self.flush_serial();
@@ -191,6 +193,7 @@ impl Kernel<'_> {
                 blocked.fill(false);
                 continue;
             };
+            crate::priority::charge(&mut self.tasks[i], cost);
             self.current = i;
             self.expire_alarm(i, now);
             self.memory.activate(&self.tasks[i].ctx().space);

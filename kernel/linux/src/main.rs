@@ -16,6 +16,7 @@ mod memory;
 mod mount;
 #[cfg(keruba_network)]
 mod net;
+mod priority;
 mod process;
 mod procfs;
 mod scheduler;
@@ -86,6 +87,7 @@ struct Task {
     pgid: i32,
     context: Option<Context>,
     affinity: usize,
+    priority: priority::Priority,
     last_cpu: usize,
     has_run: bool,
     remote_pages: usize,
@@ -125,6 +127,7 @@ impl Task {
             pgid: 0,
             context: None,
             affinity: 1,
+            priority: priority::Priority::NORMAL,
             last_cpu: 0,
             has_run: false,
             remote_pages: 0,
