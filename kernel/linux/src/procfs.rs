@@ -88,6 +88,19 @@ impl Usage {
             ..Self::EMPTY
         }
     }
+    /// Linux rusage starts with two 64-bit timevals. Counters for
+    /// resources Keruba does not track are reported as zero.
+    pub(crate) fn rusage(self) -> [u8; 144] {
+        let mut result = [0; 144];
+        for (time, field) in [self.user, self.kernel]
+            .into_iter()
+            .zip(result.chunks_exact_mut(16))
+        {
+            field[..8].copy_from_slice(&(time / 1_000_000_000).to_le_bytes());
+            field[8..].copy_from_slice(&(time % 1_000_000_000 / 1_000).to_le_bytes());
+        }
+        result
+    }
     pub fn charge_user(&mut self, start: u64, end: u64) {
         self.user = self.user.saturating_add(end.saturating_sub(start))
     }

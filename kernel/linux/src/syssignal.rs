@@ -423,8 +423,8 @@ impl Kernel<'_> {
     fn deliver_aarch64(&mut self, info: SignalInfo, action: Action) {
         let pending = self.task_mut().pending.take();
         if let Some(call) = pending {
-            let restart =
-                action.flags & signal::SA_RESTART != 0 && matches!(call.num, 32 | 63 | 64 | 260);
+            let restart = action.flags & signal::SA_RESTART != 0
+                && matches!(call.num, 32 | 63 | 64 | 95 | 260);
             let errno = self
                 .sleep_remainder(call.num, call.args)
                 .err()

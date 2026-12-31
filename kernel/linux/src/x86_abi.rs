@@ -104,6 +104,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         157 => 167,           // prctl
         160 => 164,           // setrlimit
         162 => 81,            // sync
+        164 => 170,           // settimeofday
         165 => 40,            // mount
         166 => 39,            // umount2
         169 => 142,           // reboot
@@ -115,12 +116,14 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         204 => 123,           // sched_getaffinity
         217 => 61,            // getdents64
         218 => 96,            // set_tid_address
+        227 => 112,           // clock_settime
         228 => 113,           // clock_gettime
         229 => 114,           // clock_getres
         230 => 115,           // clock_nanosleep
         231 => 94,            // exit_group
         233 => 21,            // epoll_ctl (packed native layout selected in io)
         234 => 131,           // tgkill
+        247 => 95,            // waitid
         #[cfg(feature = "disk")]
         254 => 27,            // inotify_add_watch
         #[cfg(feature = "disk")]

@@ -102,6 +102,7 @@ struct Task {
     groups: system::Groups,
     signals: Signals,
     stop_event: Option<u32>,
+    parent_death_signal: u8,
     deadline: Option<u64>,
     saved_mask: Option<u64>,
     alarm: Option<u64>,
@@ -138,6 +139,7 @@ impl Task {
             groups: system::Groups::EMPTY,
             signals: Signals::new(),
             stop_event: None,
+            parent_death_signal: 0,
             deadline: None,
             saved_mask: None,
             alarm: None,
@@ -432,7 +434,7 @@ impl Kernel<'_> {
             #[cfg(feature = "disk")]
             26..=28 => self.inotify_call(num, a),
             23..=25 | 29 | 32 | 57 | 59 | 63..=68 | 71..=73 => self.io_call(num, a),
-            93 | 94 | 96 | 154..=157 | 172 | 173 | 178 | 220 | 221 | 260 | 281 => {
+            93..=96 | 154..=157 | 172 | 173 | 178 | 220 | 221 | 260 | 281 => {
                 self.process_call(num, a)
             }
             129..=139 => self.signal_call(num, a),

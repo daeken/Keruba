@@ -48,6 +48,12 @@ impl Kernel<'_> {
             101 => self.nanosleep(CLOCK_MONOTONIC, 0, a[0]),
             102 => self.getitimer(a[0] as i32, a[1]),
             103 => self.setitimer(a[0] as i32, a[1], a[2]),
+            112 => {
+                if a[0] as i32 != CLOCK_REALTIME {
+                    return Err(EINVAL);
+                }
+                self.set_realtime(self.read_timespec(a[1])?)
+            }
             113 => self.clock_gettime(a[0] as i32, a[1]),
             114 => self.clock_getres(a[0] as i32, a[1]),
             115 => self.nanosleep(a[0] as i32, a[1] as u32, a[2]),
@@ -71,6 +77,7 @@ impl Kernel<'_> {
             167 => self.prctl(a[0] as i32, a[1]),
             168 => self.getcpu(a[0], a[1]),
             169 => self.gettimeofday(a[0], a[1]),
+            170 => self.settimeofday(a[0], a[1]),
             174..=177 => Ok(0),
             179 => self.sysinfo(a[0]),
             261 => self.prlimit(a[0] as i32, a[1] as u32, a[2], a[3]),
@@ -133,9 +140,22 @@ impl Kernel<'_> {
     }
 
     fn prctl(&mut self, option: i32, arg: usize) -> Result<usize, i32> {
+        const PR_SET_PDEATHSIG: i32 = 1;
+        const PR_GET_PDEATHSIG: i32 = 2;
         const PR_SET_NAME: i32 = 15;
         const PR_GET_NAME: i32 = 16;
         match (option, arg) {
+            (PR_SET_PDEATHSIG, 0..=64) => {
+                self.task_mut().parent_death_signal = arg as u8;
+                Ok(0)
+            }
+            (PR_GET_PDEATHSIG, _) => {
+                self.copyout(
+                    arg,
+                    &u32::from(self.task().parent_death_signal).to_le_bytes(),
+                )?;
+                Ok(0)
+            }
             (3, _) | (4, 0) => Ok(0), // PR_GET_DUMPABLE / PR_SET_DUMPABLE
             (4, 1) => Err(EOPNOTSUPP),
             (PR_SET_NAME, _) => {
@@ -157,6 +177,38 @@ impl Kernel<'_> {
 
     pub(crate) fn now(&self) -> Timespec {
         split_time(memory::nanos().saturating_add(self.realtime_offset))
+    }
+
+    /// Keruba's initial user namespace has only UID 0. Move the guest
+    /// wall clock independently of uptime, the host and the hardware RTC.
+    fn set_realtime(&mut self, time: u64) -> Result<usize, i32> {
+        let offset = realtime_adjustment(time, memory::nanos())?;
+        // Record ticks due under the old offset before canceling or
+        // expiring absolute realtime timerfds against the new sample.
+        self.advance_event_timers();
+        self.realtime_offset = offset;
+        self.advance_event_timers();
+        Ok(0)
+    }
+
+    fn settimeofday(&mut self, tv: usize, tz: usize) -> Result<usize, i32> {
+        let mut time = [0; 16];
+        if tv != 0 {
+            self.copyin(tv, &mut time)?;
+        }
+        if tz != 0 {
+            // The virtual RTC is UTC. Do not silently accept a local RTC
+            // offset or change the clock if the timezone is unsupported.
+            let mut zone = [0; 8];
+            self.copyin(tz, &mut zone)?;
+            if zone != [0; 8] {
+                return Err(EOPNOTSUPP);
+            }
+        }
+        if tv == 0 {
+            return Ok(0);
+        }
+        self.set_realtime(decode_time(&time, NS_PER_USEC)?)
     }
 
     fn clock_gettime(&mut self, clock: i32, out: usize) -> Result<usize, i32> {
@@ -209,13 +261,19 @@ impl Kernel<'_> {
         {
             return Err(EINVAL);
         }
-        let now = memory::nanos();
+        // Keep absolute deadlines in their original clock domain across
+        // retries. Relative sleeps must survive a wall-clock adjustment.
+        let now = if flags == TIMER_ABSTIME {
+            memory::nanos().saturating_add(self.clock_offset(clock)?)
+        } else {
+            memory::nanos()
+        };
         let deadline = match self.task().deadline {
             Some(deadline) => deadline,
             None => {
                 let duration = self.read_timespec(request)?;
                 let deadline = if flags == TIMER_ABSTIME {
-                    duration.saturating_sub(self.clock_offset(clock)?)
+                    duration
                 } else {
                     now.saturating_add(duration)
                 };
@@ -481,6 +539,15 @@ fn time_bytes(nanos: u64, unit: u64) -> [u8; 16] {
     bytes
 }
 
+fn realtime_adjustment(time: u64, monotonic: u64) -> Result<u64, i32> {
+    // The wall clock cannot be set before uptime. Leave a full second
+    // of headroom in the signed nanosecond domain as Linux does.
+    if time / NS_PER_SEC >= i64::MAX as u64 / NS_PER_SEC {
+        return Err(EINVAL);
+    }
+    time.checked_sub(monotonic).ok_or(EINVAL)
+}
+
 fn decode_time(bytes: &[u8], unit: u64) -> Result<u64, i32> {
     let sec = read_u64(&bytes[..8]) as i64;
     let subsec = read_u64(&bytes[8..]);
@@ -637,6 +704,17 @@ fn sysinfo_bytes(uptime: u64, load: [u64; 3], total: u64, free: u64, procs: u16)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setting_realtime_preserves_uptime_and_rejects_overflow() {
+        assert_eq!(realtime_adjustment(42, 41), Ok(1));
+        assert_eq!(realtime_adjustment(42, 42), Ok(0));
+        assert_eq!(realtime_adjustment(41, 42), Err(EINVAL));
+        let edge = i64::MAX as u64 / NS_PER_SEC * NS_PER_SEC;
+        assert_eq!(realtime_adjustment(edge - 1, 0), Ok(edge - 1));
+        assert_eq!(realtime_adjustment(edge, 0), Err(EINVAL));
+        assert_eq!(realtime_adjustment(u64::MAX, 0), Err(EINVAL));
+    }
 
     #[test]
     fn time_abi_checks_signed_seconds_and_distinct_subsecond_units() {

@@ -10,6 +10,8 @@ use keruba_linux::{
     vfs::Result,
 };
 
+mod wait;
+
 const SIGCHLD: u8 = 17;
 const VM: usize = 0x100;
 const VFORK: usize = 0x4000;
@@ -347,12 +349,14 @@ impl Kernel<'_> {
             tty.fg = 0;
         }
         let mut reap = false;
-        for t in &mut self.tasks {
+        let mut orphaned = [(0, 0); crate::TASKS];
+        for (t, notice) in self.tasks.iter_mut().zip(&mut orphaned) {
             if t.state == State::Free {
                 continue;
             }
             if t.ppid == pid {
-                t.ppid = 1
+                t.ppid = 1;
+                *notice = (t.pid, t.parent_death_signal);
             }
             if t.pid == ppid {
                 let disposition = t.signals.action(SIGCHLD).unwrap();
@@ -367,6 +371,13 @@ impl Kernel<'_> {
                     .queue(SignalInfo::child(code, pid, 0, value as i32));
             }
         }
+        // Use the ordinary signal path so SIGCONT and SIGKILL also wake
+        // stopped children. Fork resets this setting and exec retains it.
+        for (child, signal) in orphaned {
+            if signal != 0 {
+                let _ = self.send(child, SignalInfo::user(signal, 0, pid, 0));
+            }
+        }
         self.task_mut().state = if reap {
             self.fs.unpublish_task(self.current);
             State::Free
@@ -375,61 +386,6 @@ impl Kernel<'_> {
         };
         #[cfg(feature = "large-root")]
         self.cgroup_task_exited(self.current);
-    }
-    fn wait(&mut self, a: [usize; 6]) -> Result<usize> {
-        let pid = a[0] as i32;
-        let options = a[2] as u32;
-        if options & !(1 | 2 | 8 | 0xe0000000) != 0 {
-            return Err(22);
-        }
-        let mut eligible = false;
-        for i in 0..self.tasks.len() {
-            let child = &self.tasks[i];
-            if child.state == State::Free || child.ppid != self.task().pid {
-                continue;
-            }
-            if !match pid {
-                -1 => true,
-                0 => child.pgid == self.task().pgid,
-                n if n < 0 => n.checked_neg() == Some(child.pgid),
-                n => child.pid == n,
-            } {
-                continue;
-            }
-            eligible = true;
-            let (status, reap) = match child.state {
-                State::Zombie(status) => (status, true),
-                _ => match child.stop_event {
-                    Some(0xffff) if options & 8 != 0 => (0xffff, false),
-                    Some(s) if s != 0xffff && options & 2 != 0 => (s, false),
-                    _ => continue,
-                },
-            };
-            let id = child.pid;
-            if a[1] != 0 {
-                self.check_write(a[1], 4)?
-            }
-            if a[3] != 0 {
-                return Err(95);
-            }
-            if a[1] != 0 {
-                self.copyout(a[1], &status.to_le_bytes())?
-            }
-            if reap {
-                self.fs.unpublish_task(i);
-                self.tasks[i] = Task::empty()
-            } else {
-                self.tasks[i].stop_event = None
-            }
-            return Ok(id as usize);
-        }
-        if !eligible {
-            Err(10)
-        } else if options & 1 != 0 {
-            Ok(0)
-        } else {
-            Err(RETRY)
-        }
     }
     fn setpgid(&mut self, pid: i32, group: i32) -> Result<usize> {
         if group < 0 {
@@ -506,7 +462,7 @@ impl Kernel<'_> {
             220 => self.clone_process(a),
             221 => self.execve(-100, a[0], a[1], a[2], 0),
             281 => self.execve(a[0] as i32, a[1], a[2], a[3], a[4] as u32),
-            260 => self.wait(a),
+            95 | 260 => self.wait(num == 95, a),
             _ => Err(38),
         }
     }
