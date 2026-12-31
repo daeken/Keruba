@@ -304,6 +304,7 @@ impl Vfs<'_> {
             refs: 0,
             linkable: false,
             data,
+            memfd_seals: None,
             backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
             tmpfs: None,
             #[cfg(feature = "large-root")]

@@ -753,6 +753,9 @@ impl Kernel<'_> {
                     {
                         Ok(fd::PIPE_CAPACITY)
                     }
+                    command @ (vfs::memfd::ADD_SEALS | vfs::memfd::GET_SEALS) => {
+                        self.memfd_fcntl(fd, command, a[2] as u32)
+                    }
                     _ => Err(EINVAL),
                 }
             }

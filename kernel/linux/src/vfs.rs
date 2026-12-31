@@ -15,6 +15,7 @@ pub mod disk;
 pub mod info;
 #[cfg(feature = "disk")]
 pub mod inotify;
+pub mod memfd;
 #[path = "vfs/pages.rs"]
 mod pages;
 mod publish;
@@ -235,6 +236,7 @@ struct Inode {
     metadata: Stat,
     parent: Node,
     data: Extent,
+    memfd_seals: Option<memfd::Seals>,
     #[cfg(feature = "disk")]
     backing: Option<disk::Backing>,
     #[cfg(feature = "disk")]
@@ -263,6 +265,7 @@ impl Inode {
         },
         parent: ROOT,
         data: Extent::EMPTY,
+        memfd_seals: None,
         #[cfg(feature = "disk")]
         backing: None,
         #[cfg(feature = "disk")]
@@ -386,6 +389,12 @@ impl<'a> Vfs<'a> {
     }
 
     pub fn noexec(&self, node: Node) -> bool {
+        if self
+            .inode(node)
+            .is_ok_and(|inode| inode.memfd_seals.is_some())
+        {
+            return true;
+        }
         #[cfg(feature = "disk")]
         if let Some(mount) = self.tmpfs_for(node) {
             return mount.flags & MS_NOEXEC != 0;
@@ -938,6 +947,7 @@ impl<'a> Vfs<'a> {
             linkable: false,
             metadata,
             parent,
+            memfd_seals: None,
             #[cfg(feature = "disk")]
             backing: disk_ino.map(|_| disk::Backing::NEW),
             #[cfg(feature = "disk")]
@@ -1356,6 +1366,12 @@ impl<'a> Vfs<'a> {
         if inode.kind() == S_IFLNK {
             return Err(EINVAL);
         }
+        if inode
+            .memfd_seals
+            .is_some_and(|seals| !seals.allows_mode(mode, inode.metadata.mode))
+        {
+            return Err(EPERM);
+        }
         inode.metadata.mode = inode.kind() | (mode & PERMS);
         inode.metadata.ctime = self.now;
         inode.changed(false);
@@ -1561,6 +1577,7 @@ impl<'a> Vfs<'a> {
         if buf.is_empty() {
             return Ok((0, offset));
         }
+        self.check_memfd_write(index, offset, buf.len())?;
         let offset = usize::try_from(offset).map_err(|_| ENOSPC)?;
         let end = offset
             .checked_add(buf.len())
@@ -1590,6 +1607,12 @@ impl<'a> Vfs<'a> {
         self.writable(node)?;
         let index = self.inode_index(node)?;
         check_regular(&self.inodes[index])?;
+        if self.inodes[index]
+            .memfd_seals
+            .is_some_and(|seals| !seals.allows_resize(len, self.inodes[index].metadata.size))
+        {
+            return Err(EPERM);
+        }
         #[cfg(feature = "large-root")]
         if self.inodes[index].cgroup_field.is_some() {
             return Err(ENXIO);

@@ -159,6 +159,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         309 => 168,           // getcpu
         316 => 276,           // renameat2
         318 => 278,           // getrandom
+        319 => 279,           // memfd_create
         322 => 281,           // execveat
         332 => 291,           // statx
         424 => n,             // pidfd_send_signal
