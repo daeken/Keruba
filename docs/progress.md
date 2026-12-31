@@ -187,6 +187,23 @@ and [open work](#boundaries-and-next-work).
   returned on close, with and without an initial sync. All 243 ordinary
   disk tests passed.
 
+- `909de7c` handles some writes that would otherwise need a new extent
+  leaf on a full disk. A four-extent case now initializes the reserved
+  page in place. If the extra metadata still cannot fit, the failed
+  plan leaves the disk unchanged. See the [limits](../compat/ext4/FALLOCATE.md).
+- `db0e404` adds unnamed files. `dab61d6` adds atomic name exchange.
+  [Publication](../compat/ext4/PUBLISH.md) passed a four-CPU journaled
+  run and a one-CPU classic run. Both compared zero-link inode writes,
+  link-by-descriptor, last unlink, space reservation and directory swaps
+  with Linux. A four-CPU modern run also passed the extended checks for
+  publication through proc and failed exchange requests. Twelve offline
+  checks passed. The disk build passed all 252 ordinary tests with the
+  default host stack and Clippy with warnings denied.
+- During development one parallel native run at high host load reached
+  the 15-second deadline in `two_threads_round_trip_every_word`. The same
+  test took 2.34 seconds in isolation. The full suite passed sequentially
+  and again in parallel with the original deadline and checks.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **23 verified claims,

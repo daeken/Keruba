@@ -28,7 +28,7 @@ class DiskReviewTests(unittest.TestCase):
             self.assertEqual(len(boots), len({b.label for b in boots}))
             counts.update(b.guest for b in boots)
             counts['forced'] += sum(b.label.endswith('forced') for b in boots)
-        self.assertEqual(counts, {'linux': 82, 'keruba': 88, 'forced': 4})
+        self.assertEqual(counts, {'linux': 88, 'keruba': 94, 'forced': 4})
 
     def test_serial_markers_and_shutdown(self):
         boot = BOOT('example', 'keruba', 'disk.img')
@@ -41,6 +41,9 @@ class DiskReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(GOOD, boot, 'fileio')
         check(b'fileio-ok\n' + GOOD, boot, 'fileio')
+        check(b'publish-ok\n' + GOOD, boot, 'publish')
+        with self.assertRaises(ValueError):
+            check(b'fileio-ok\n' + GOOD, boot, 'publish')
         interop = b"+ trap 'echo INTEROP-FAIL' EXIT\nINTEROP-PASS\nKeruba power down\n"
         check(interop, boot, 'interop')
         with self.assertRaises(ValueError):

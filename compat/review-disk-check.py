@@ -49,7 +49,7 @@ def expected_boots(suite, cpus):
     elif suite == 'capacity':
         yield Boot('phase-0', KERUBA, 'capacity.img', root=False)
         yield Boot('phase-1', LINUX, 'capacity.img', root=False, readonly=True)
-    elif suite in ('interop', 'xattr', 'fileio', 'range', 'fallocate'):
+    elif suite in ('interop', 'xattr', 'fileio', 'range', 'fallocate', 'publish'):
         for phase, guest in enumerate((LINUX, KERUBA, LINUX, KERUBA)):
             yield Boot(f'phase-{phase}', guest, 'disk.img' if suite == 'interop' else suite + '.img',
                        root=False, readonly=phase == 3 and suite != 'interop')
@@ -99,7 +99,7 @@ def check_serial(data, boot, suite):
                 'missing held-file interruption point')
         return
     markers = [b'INTEROP-PASS'] if suite == 'interop' else [b'ROOT-TEST-PASS', b'ROOT-STATUS:0']
-    if suite in ('xattr', 'capacity', 'fileio', 'range', 'fallocate'):
+    if suite in ('xattr', 'capacity', 'fileio', 'range', 'fallocate', 'publish'):
         markers.append(suite.encode() + b'-ok')
     if suite == 'applets':
         markers.append(b'applets-ok-402')
@@ -245,7 +245,7 @@ def orphan_counts(image):
 
 def review_effects(directory, suite, busybox_size, cpus=1):
     facts = {}
-    if suite in ('root', 'groups', 'cache', 'applets', 'xattr', 'fileio', 'range', 'fallocate', 'capacity'):
+    if suite in ('root', 'groups', 'cache', 'applets', 'xattr', 'fileio', 'range', 'fallocate', 'publish', 'capacity'):
         label = 'boot' if suite in ('root', 'groups', 'cache', 'applets') else 'phase'
         disk = 'root.img' if suite in ('root', 'groups', 'cache') else suite + '.img'
         phases = (0, 1) if suite == 'capacity' else (2, 3)

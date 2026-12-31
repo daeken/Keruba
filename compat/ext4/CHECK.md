@@ -28,8 +28,9 @@ reports each execution count. The runner also exercises the fixture
 and host tests once. For
 each profile it runs [direct root](ROOT.md), [interoperability](INTEROP.md),
 [mount lifecycle](MOUNT.md), [remounts](REMOUNT.md), [file I/O](FILEIO.md),
-[large sparse files](RANGE.md), [space reservation](FALLOCATE.md)
-and [full-disk writes](CAPACITY.md). The modern and
+[large sparse files](RANGE.md), [space reservation](FALLOCATE.md),
+[unnamed files and atomic exchange](PUBLISH.md) and
+[full-disk writes](CAPACITY.md). The modern and
 journal profiles also exercise [indexed directories](INDEXED.md),
 [inline user attributes](XATTR.md) and [multi-group allocation](GROUPS.md).
 The journal profile adds [a complete BusyBox installation](APPLETS.md),

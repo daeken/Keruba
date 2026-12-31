@@ -193,7 +193,13 @@ The 16 MiB arena holds RAM files and cached data. Larger regular files
 support [range reads and writes](compat/ext4/RANGE.md), including sparse
 writes up to a logical size of 512 MiB. Programs can [reserve space,
 zero a range or punch a hole](compat/ext4/FALLOCATE.md) with `fallocate`.
-Executables still need to fit in the arena. Use `sync` to flush changes and `exit` to power down cleanly.
+Executables still need to fit in the arena.
+
+Programs can [publish an unnamed file](compat/ext4/PUBLISH.md) with
+`O_TMPFILE` and `linkat` or swap two names with
+`renameat2(RENAME_EXCHANGE)`. This works across directories on the same
+filesystem. Open descriptors retain their original files. Use `sync` to
+flush changes and `exit` to power down cleanly.
 
 Run the [disk checks](compat/ext4/CHECK.md) with the pinned inputs
 and a new output directory.

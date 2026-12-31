@@ -19,7 +19,7 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 ORACLE = Path.home() / 'keruba-oracle'
 PROFILES = ('classic', 'modern', 'journal')
-BOOT_TESTS = ('root', 'interop', 'mount', 'remount', 'fileio', 'range', 'fallocate', 'capacity', 'indexed', 'xattr', 'groups')
+BOOT_TESTS = ('root', 'interop', 'mount', 'remount', 'fileio', 'range', 'fallocate', 'publish', 'capacity', 'indexed', 'xattr', 'groups')
 MODERN_FEATURES = {'indexed': 'directory indexes', 'xattr': 'extended attributes',
                    'groups': 'multi-group allocation'}
 
@@ -103,7 +103,7 @@ def plan(profiles, cpus, timeout=None, build=False):
                     '--out', f'$OUT/{profile}-{name}', *mode]
             if name == 'groups':
                 argv.append('--cross-groups')
-            if name in ('remount', 'xattr', 'fileio', 'range', 'fallocate', 'capacity'):
+            if name in ('remount', 'xattr', 'fileio', 'range', 'fallocate', 'publish', 'capacity'):
                 argv += ['--clang', '$CLANG']
             if timeout is not None:
                 argv += ['--timeout', str(timeout)]
@@ -174,7 +174,7 @@ def selftest():
                 assert ('--modern' in command) == (profile == 'modern')
                 assert ('4096' in command) == (profile != 'classic')
                 assert ('--cross-groups' in command) == entry['name'].endswith('-groups')
-                assert ('--clang' in command) == entry['name'].endswith(('-remount', '-xattr', '-fileio', '-range', '-fallocate', '-capacity'))
+                assert ('--clang' in command) == entry['name'].endswith(('-remount', '-xattr', '-fileio', '-range', '-fallocate', '-publish', '-capacity'))
         assert checks[-1]['status'] == ('planned' if profile == 'journal' else 'skipped')
         assert all(not arg.startswith('/') for item in checks for arg in item.get('command', []))
     all_checks = plan(PROFILES, 4, build=True)
