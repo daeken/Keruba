@@ -29,4 +29,7 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "scheduler::selection::tests::", 4)
+    tests = "scheduler::selection::tests::"
+    verify(SOURCE, PROOF, MUTATIONS, tests, 4)
+    verify(SOURCE, PROOF, MUTATIONS, tests, 4, cfg="server_root",
+           profile=("--features", "image,server-root", "--bin", "keruba-linux"))

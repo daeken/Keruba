@@ -167,7 +167,8 @@ requires revisiting the [ownership and retirement contracts](contracts.md).
 
 The [scheduling proof](../verification/selection/README.md) checks the
 first eligible task and the choice of CPU. If a slot stays eligible and
-the dispatcher carries the cursor forward, it wins within 16 decisions.
+the dispatcher carries the cursor forward, it wins within 16 decisions
+on the default build or 32 on the Arm Server build.
 These decisions may see different task tables and CPU masks. The proof
 gives no wall-clock bound.
 

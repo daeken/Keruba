@@ -8,6 +8,10 @@ mod retirement;
 #[macro_use]
 #[path = "../../kernel/linux/src/user_leaf.rs"]
 mod user_leaf;
+#[cfg(not(retirement_two_banks))]
+#[macro_use]
+#[path = "../../kernel/linux/src/server_leaf.rs"]
+mod server_leaf;
 
 mod checked {
     use vstd::prelude::*;
@@ -36,6 +40,8 @@ mod checked {
 
     retirement_source!(checked_data, checked_step);
     include!("leaf.rs");
+    #[cfg(not(retirement_two_banks))]
+    include!("server.rs");
 
     verus! {
 

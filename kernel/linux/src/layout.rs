@@ -30,13 +30,23 @@ pub const WORKSPACE: Range<usize> = if cfg!(feature = "server-root") {
 };
 #[cfg(keruba_shared)]
 const _: () = assert!(WORKSPACE.start <= WORKSPACE.end && WORKSPACE.end <= RAM.end);
+/// Two more private 64 MiB banks above the CPU 0 workspace on Server.
+/// They are never identity mapped in a supervisor page table.
+#[cfg(keruba_shared)]
+pub const SERVER_POOL: Range<usize> = if cfg!(feature = "server-root") {
+    WORKSPACE.end..WORKSPACE.end + 128 * 1024 * 1024
+} else {
+    WORKSPACE.end..WORKSPACE.end
+};
+#[cfg(keruba_shared)]
+const _: () = assert!(SERVER_POOL.end <= RAM.end);
 
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 const _: () = assert!(POOL.end < POOL_EXTRA.start && POOL_EXTRA.end <= RAM.end);
 
 pub const fn user_pool_bytes() -> usize {
     #[cfg(all(feature = "large-root", not(keruba_x86)))]
-    let extra = POOL_EXTRA.end - POOL_EXTRA.start;
+    let extra = POOL_EXTRA.end - POOL_EXTRA.start + (SERVER_POOL.end - SERVER_POOL.start);
     #[cfg(not(all(feature = "large-root", not(keruba_x86))))]
     let extra = 0;
     POOL.end - POOL.start + extra
@@ -61,7 +71,7 @@ pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
 
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 fn extra_overlaps(start: usize, end: usize) -> bool {
-    start < end && start < WORKSPACE.end && POOL_EXTRA.start < end
+    start < end && start < SERVER_POOL.end && POOL_EXTRA.start < end
 }
 
 /// The whole linked image, including tables, RAM filesystem arena, guard,
@@ -117,7 +127,10 @@ mod tests {
         let plan = admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap();
         assert_eq!(plan.pool, POOL);
         assert_eq!(plan.extra_pool, POOL_EXTRA);
-        assert_eq!(user_pool_bytes(), POOL.len() + POOL_EXTRA.len());
+        assert_eq!(
+            user_pool_bytes(),
+            POOL.len() + POOL_EXTRA.len() + SERVER_POOL.len()
+        );
         assert_eq!(dtb_range(POOL_EXTRA.start - 32, 40), Err(Error::Dtb));
         assert_eq!(dtb_range(POOL_EXTRA.end - 8, 40), Err(Error::Dtb));
         assert_eq!(dtb_range(SHARED.start, 40), Err(Error::Dtb));
@@ -126,7 +139,14 @@ mod tests {
             assert_eq!(dtb_range(WORKSPACE.start, 40), Err(Error::Dtb));
             assert_eq!(dtb_range(WORKSPACE.end - 8, 40), Err(Error::Dtb));
         }
-        assert_eq!(dtb_range(WORKSPACE.end, 40).unwrap().start, WORKSPACE.end);
+        if !SERVER_POOL.is_empty() {
+            assert_eq!(dtb_range(SERVER_POOL.start, 40), Err(Error::Dtb));
+            assert_eq!(dtb_range(SERVER_POOL.end - 8, 40), Err(Error::Dtb));
+        }
+        assert_eq!(
+            dtb_range(SERVER_POOL.end, 40).unwrap().start,
+            SERVER_POOL.end
+        );
         assert_eq!(
             admit(&boot, IMAGE.end, POOL_EXTRA.start, 40).unwrap_err(),
             Error::Dtb
@@ -156,8 +176,16 @@ mod tests {
                     Error::Initrd
                 );
             }
-            boot.initrd_start = WORKSPACE.end;
-            boot.initrd_end = WORKSPACE.end + PAGE;
+            if !SERVER_POOL.is_empty() {
+                boot.initrd_start = SERVER_POOL.start;
+                boot.initrd_end = SERVER_POOL.end;
+                assert_eq!(
+                    admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap_err(),
+                    Error::Initrd
+                );
+            }
+            boot.initrd_start = SERVER_POOL.end;
+            boot.initrd_end = SERVER_POOL.end + PAGE;
             assert!(admit(&boot, IMAGE.end, INPUTS.start, 40).is_ok());
         }
     }

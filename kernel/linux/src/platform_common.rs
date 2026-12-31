@@ -1,8 +1,10 @@
 // Shared boot resources and leaf life cycle. Each platform supplies its
 // own root switch, leaf encoding, withdrawal barrier and entry assembly.
+#[cfg(feature = "server-root")]
+use super::server_leaf::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
 #[cfg(not(all(feature = "large-root", not(keruba_x86))))]
 use user_leaf::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
-#[cfg(all(feature = "large-root", not(keruba_x86)))]
+#[cfg(all(feature = "large-root", not(keruba_x86), not(feature = "server-root")))]
 use user_leaf::{
     profile_address as frame_address, profile_decode as decode_leaf, profile_encode as encode_leaf,
 };

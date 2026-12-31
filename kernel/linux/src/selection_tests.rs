@@ -26,9 +26,11 @@ const RETRY: Call = Call {
 };
 
 #[test]
-fn every_readiness_set_and_cursor_select_the_first_in_rotation() {
+fn readiness_masks_and_every_cursor_select_the_first_in_rotation() {
     with_tasks(|tasks| {
-        for ready in 0..=u16::MAX {
+        // Duplicate the low half for a 16-slot rotation. On the wider
+        // profile also test each half on its own and mixed bits across it.
+        let check = |ready: u32| {
             let blocked = core::array::from_fn(|i| ready & (1 << i) == 0);
             for start in 0..TASKS {
                 let expected = if ready == 0 {
@@ -40,12 +42,20 @@ fn every_readiness_set_and_cursor_select_the_first_in_rotation() {
                 };
                 assert_eq!(select(tasks, &blocked, start, 1), expected);
             }
+        };
+        for bits in 0..=u32::from(u16::MAX) {
+            check(bits | bits << 16);
+            if TASKS == 32 {
+                check(bits);
+                check(bits << 16);
+                check(bits | bits.reverse_bits());
+            }
         }
     });
 }
 
 #[test]
-fn one_continuously_eligible_slot_can_win_on_the_sixteenth_decision() {
+fn one_continuously_eligible_slot_can_win_on_the_last_decision() {
     with_tasks(|tasks| {
         for target in 0..TASKS {
             let mut cursor = (target + 1) % TASKS;
@@ -98,9 +108,9 @@ fn every_mask_pair_selects_an_allowed_cpu_with_and_without_a_local_peer() {
             t.state = State::Stopped;
         }
         tasks[7].state = State::Live;
-        tasks[15].state = State::Live;
+        tasks[TASKS - 1].state = State::Live;
         for peer in [false, true] {
-            tasks[15].pending = (!peer).then_some(RETRY);
+            tasks[TASKS - 1].pending = (!peer).then_some(RETRY);
             for mask in 0..16 {
                 tasks[7].affinity = mask;
                 for free in 0..16 {

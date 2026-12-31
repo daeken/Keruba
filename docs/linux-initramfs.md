@@ -103,15 +103,20 @@ launcher, memory topology or peripherals.
 | `0x44000000..0x48000000` | 16,384 separately leased 4 KiB user frames. No identity map |
 | `0x48000000..0x60000000` | Privileged read-only XN input reservation, including the FDT and initrd, withheld for the entire boot |
 
-The optional Arm `--large-root` profile gives Ubuntu a second 64 MiB bank
-of private user frames at `0x4a000000..0x4e000000` and 16 MiB of
-shared file frames at `0x4e000000..0x4f000000`. It excludes both ranges
-from the input mapping and rejects any FDT or initrd that overlaps them.
-Only CPU 0 has a privileged writable, non-executable mapping of the file
-frames. The default layout above and x86-64's layout are unchanged. The
-[descriptor tests](../kernel/linux/src/user_leaf.rs) check every frame
-and permission in the two-bank profile. The [descriptor proof](../verification/retirement/README.md)
-covers the original bank.
+The optional Arm `--large-root` build adds a second 64 MiB bank of
+private frames at `0x4a000000..0x4e000000` and 16 MiB of shared file
+frames at `0x4e000000..0x4f000000`. The Arm `--server-root` build also
+reserves `0x4f000000..0x55c00000` for the VFS tables and staging area.
+It adds two more private banks at `0x55c00000..0x5dc00000` for a total
+of 256 MiB of private memory. CPU 0 has a 40 MiB stack on Server.
+
+All additional regions are excluded from the input mapping. Overlapping
+FDT or initrd inputs are rejected. Only CPU 0 maps the shared file frames
+and VFS workspace writable and non-executable in its privileged map.
+Private banks have no identity mapping. The [descriptor proof](../verification/retirement/README.md)
+covers private frame words in the one-, two- and four-bank builds.
+The boot checks, shared mappings and hardware interpretation need
+separate evidence.
 
 The bootstrap first establishes the fixed privileged mappings and range
 checks the FDT header and declared size before reading through them.
@@ -275,7 +280,8 @@ back, scrubs it and drops its reference to the file, even after close
 and unlink. A failed disk writeback leaves frames pinned for retry.
 Anonymous shared mappings are unsupported.
 
-One thread runs per process, with 16 task slots. Fork eagerly copies private pages.
+One thread runs per process. There are 16 task slots by default and 32 in
+the Server build. Fork eagerly copies private pages.
 Vfork parks the parent and transfers the exclusive context until exec or
 exit. Each CPU saves general registers, TLS, FP and SIMD on a trap.
 The dispatcher rotates eligible tasks and respects their affinity masks.
@@ -290,8 +296,8 @@ checks its user buffers again. After a full pass with all live calls
 blocked, the scheduler waits for a short timer tick, polling serial and
 optional devices again about 2 ms later. The services are serialized.
 The [selection rule](../verification/selection/README.md) gives a continuously
-eligible slot a turn within 16 decisions with connected cursors. No time
-bound is promised for an actual process.
+eligible slot a turn within one table length of decisions with connected
+cursors (16 by default, 32 on Server). This gives no wall-clock bound.
 
 The raw AArch64 affinity calls use a one-word mask. Fork inherits it and
 exec preserves it. Changing a peer's mask waits for an excluded processor

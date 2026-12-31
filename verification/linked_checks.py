@@ -53,11 +53,13 @@ def pinned():
 
 
 def verify(source, proof, mutations, test_filter, minimum, *,
-           profile=("--features", "image", "--bin", "keruba-linux")):
+           profile=("--features", "image", "--bin", "keruba-linux"), cfg=None):
     try:
         verus, host, env = pinned()
         inputs = {path: (ROOT / path).read_text() for path in (source, proof)}
         command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(proof)]
+        if cfg is not None:
+            command[1:1] = ["--cfg", cfg]
         subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=60)
         with tempfile.TemporaryDirectory(prefix=f"keruba-{source.stem}-") as directory:
             check_mutations(command, env, Path(directory), inputs, mutations)

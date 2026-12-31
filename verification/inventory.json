@@ -318,9 +318,9 @@
     },
     {
       "id": "M4-USER-LEAF",
-      "scope": "kernel/linux/src/user_leaf.rs and verification/retirement/leaf.rs, 64 MiB pool and four AArch64 L3 word formats",
+      "scope": "kernel/linux/src/user_leaf.rs, kernel/linux/src/server_leaf.rs and verification/retirement/{leaf,server}.rs, private AArch64 L3 words for the one-, two- and four-bank profiles",
       "status": "verified",
-      "claim": "For all indices and software permissions, encoding succeeds exactly for the 16384 managed frames. Decoding classifies every 64-bit word, distinguishes zero from a hidden frame, and admits only the unique exact encodings. Given a word, effect and record, exact word comparison combined with software access agrees with the decoded frame, permission and active record. Hardware interpretation and table selection remain open.",
+      "claim": "For each profile, address, encoding and decoding exactly cover the admitted frames and four software permissions. A vacant zero word is distinct from a hidden frame, and every accepted occupied word has one canonical encoding. For a supplied word, space, effect and record, exact word comparison with software access agrees with decoded frame, permission and record authorization. Boot admission, shared mappings, table selection and hardware effects require separate evidence.",
       "check": "python3 -B verification/retirement/verify.py",
       "depends_on": [
         "TOOL-VERUS",
@@ -393,7 +393,7 @@
       "id": "M4-SCHEDULER-SELECTION",
       "scope": "kernel/linux/src/selection.rs, the three scans over the observed task fields, blocked flags, cursor and free mask",
       "status": "verified",
-      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over 16 decisions using each previous result's cursor, every continuously eligible slot wins. Placement exactly implements the local peer preference and first permitted free worker policy. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. The bound counts decisions, without any time or whole-scheduler progress claim.",
+      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16 or 32) using each previous result's cursor, every continuously eligible slot wins. Placement exactly implements the local peer preference and first permitted free worker policy. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. The bound counts decisions, without any time or whole-scheduler progress claim.",
       "check": "python3 -B verification/selection/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },

@@ -124,7 +124,7 @@ macro_rules! native_proof {
 }
 
 use super::{MAX_CPUS, State, TASKS, Task};
-const _: () = assert!(TASKS == 16 && MAX_CPUS == 4);
+const _: () = assert!(matches!(TASKS, 16 | 32) && MAX_CPUS == 4);
 selection_source!(native_scan, native_proof);
 
 #[cfg(test)]

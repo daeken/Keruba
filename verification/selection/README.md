@@ -12,7 +12,8 @@ from the same bodies. The image passes its actual task table. The proof
 represents just the observable fields of each slot. These are its state,
 the presence of a context and a pending call, and the affinity mask.
 Option payloads are opaque to all three scans. The kernel build checks
-the constants of 16 slots and four CPUs.
+the table size and the four-CPU limit. The verifier runs separately for
+16 slots and for the 32-slot Arm Server build.
 
 ## What is verified
 
@@ -27,7 +28,8 @@ regardless of user affinity.
   in that case restores the original cursor.
 - Every eligible slot other than the winner gets strictly closer to
   the next cursor, counting forward around the ring. The proof composes
-  this result across 16 arbitrary decisions with connected cursors.
+  this result across a table length of arbitrary decisions with connected
+  cursors (16 or 32 depending on the build).
   A slot eligible throughout must win at least once. Other slots, masks,
   pending calls and blocked sets may change between decisions.
   The bound needs only the decrease in distance proved for each scan.
@@ -44,13 +46,15 @@ regardless of user affinity.
   separate proof relates each worker bit to the issue decision on the
   same snapshot, given the other requirements for issuing a ticket.
 
-The runner requires 15 changes to the executable code to produce contract
-failures. [Host tests](../../kernel/linux/src/selection_tests.rs) use
-the full task and context types. They compare all 65,536 ready sets at
-all 16 cursors against a rotated bit mask, check every pair of four-CPU
-masks with and without a peer, and distinguish retry from EL0 entry.
-A changing set of competitors exercises the tight bound with each of
-the 16 slots winning on the last possible turn.
+For each table size the runner requires 15 changes to the executable
+code to produce contract failures. [Host tests](../../kernel/linux/src/selection_tests.rs)
+use the full task and context types. They compare the winner at every
+cursor against a rotated bit mask. The 16-slot tests cover all 65,536
+ready sets. The 32-slot tests put each of those patterns in the low half,
+the high half, both halves and a mirrored pair of halves. They also
+check every pair of four-CPU masks with and without a peer and distinguish
+retry from EL0 entry. A changing set of competitors exercises the tight
+bound with each slot winning on the last possible turn.
 
 ## Boundary
 

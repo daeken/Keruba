@@ -33,8 +33,9 @@ Keruba alpine 0.1.0 Keruba Linux personality aarch64 Linux
 | [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | Untested |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
-runs as root. The test machines have 512 MiB of RAM and room for 16
-processes. CPU 0 handles system calls and devices. Separate processes can
+runs as root. The test machines have 512 MiB of RAM. Keruba has room for
+16 processes by default and 32 in the Arm Server build. CPU 0 handles
+system calls and devices. Separate processes can
 run in parallel, but threads can't share an address space yet. Booting
 directly on physical hardware is untested.
 

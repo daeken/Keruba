@@ -28,7 +28,7 @@ impl Default for CommandLine {
     }
 }
 
-pub const TASKS: usize = 16;
+pub const TASKS: usize = if cfg!(feature = "server-root") { 32 } else { 16 };
 const SELF: usize = 0;
 const UPTIME: usize = 1;
 const START: usize = 2;

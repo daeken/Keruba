@@ -31,7 +31,10 @@ selection_source!(checked_scan, facts);
 
 verus! {
 
+#[cfg(not(server_root))]
 const TASKS: usize = 16;
+#[cfg(server_root)]
+const TASKS: usize = 32;
 const MAX_CPUS: usize = 4;
 
 #[derive(PartialEq, Eq)]

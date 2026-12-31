@@ -53,7 +53,7 @@ the same Rust bodies as the corresponding images.
 | --- | --- |
 | [Shared window](../verification/frame-window/README.md) | One scratch window, exact publication or uncertainty, matching withdrawal and acknowledgement, and checked counter advancement |
 | [Retirement](../verification/retirement/README.md) | Exact effect matching in a single software record, revocation, acknowledgement, scrub, reissue and permission change |
-| [User page descriptors](../verification/retirement/README.md#user-page-descriptors) | Exact software encoding, classification, uniqueness and agreement with a supplied current record |
+| [User page descriptors](../verification/retirement/README.md#user-page-descriptors) | Exact software encoding, classification, uniqueness and agreement with a supplied current record in the one-, two- and four-bank Arm builds |
 | [x86-64 user leaves](../verification/x86-leaf/README.md) | Exact 64-bit word classification, physical and permission fields, round trips and uniqueness in the x86-64 frame bank |
 | [ELF load segments](../verification/elf-load/README.md) | Role and window selection, checked relocation, exact file and virtual ranges, permissions, prefix overlap and segment limit |
 | [Private file mappings](../verification/file-tail/README.md) | Address-to-bit selection, reservation changes and the access classification for pages wholly beyond EOF |
@@ -75,7 +75,7 @@ the same Rust bodies as the corresponding images.
 | [ext4 directory records](../verification/ext4-record/README.md) | Exact record acceptance and forward progress, aligned placement and legal final padding for both 4 KiB directory layouts |
 | [SMP reservations](../verification/handoff/README.md) | Exclusive CPU, task, principal and space slot, exact free CPU mask, context recovery, stale receipt rejection and the exact conditions for a collection pass to clear all reservations |
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission, correct initialization and exact values at publication and claim, conditional on the raw atomic and cell adapters |
-| [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions for every continuously eligible slot, local peer preference and permitted free CPU selection |
+| [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions by default or 32 on Server for every continuously eligible slot, local peer preference and permitted free CPU selection |
 
 The space runner also checks user copies. All suites use the pinned
 Verus with `--no-cheating`. Standalone suites repeat some definitions, so

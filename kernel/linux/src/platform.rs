@@ -76,7 +76,11 @@ const UXN: u64 = 1 << 54;
 const KERNEL: u64 = ACCESS | PXN | UXN;
 const DEVICE: u64 = 0x405 | PXN | UXN;
 const SCRATCH: usize = 0x6000_0000;
-pub const SPACES: usize = 24;
+pub const SPACES: usize = if cfg!(feature = "server-root") {
+    40
+} else {
+    24
+};
 pub const REGIONS: usize = 32;
 pub const FRAMES: usize = layout::user_pool_bytes() / PAGE;
 
@@ -190,7 +194,7 @@ impl Tables {
         self.worker_ram = self.ram;
         for pa in (INPUTS.start..INPUTS.end).step_by(BLOCK) {
             #[cfg(feature = "large-root")]
-            if layout::POOL_EXTRA.contains(&pa) {
+            if layout::POOL_EXTRA.contains(&pa) || layout::SERVER_POOL.contains(&pa) {
                 continue;
             }
             // Only CPU 0 sees the file-cache window and high VFS tables.
@@ -348,7 +352,13 @@ const _: () = {
         assert!(layout::SHARED.start.is_multiple_of(BLOCK));
         assert!(layout::SHARED.end.is_multiple_of(BLOCK));
         assert!(layout::WORKSPACE.end.is_multiple_of(BLOCK));
-        assert!(FRAMES == user_leaf::FRAME_COUNT + user_leaf::EXTRA_FRAMES);
+        assert!(layout::SERVER_POOL.end.is_multiple_of(BLOCK));
+        assert!(
+            FRAMES
+                == user_leaf::FRAME_COUNT
+                    + user_leaf::EXTRA_FRAMES
+                    + (layout::SERVER_POOL.end - layout::SERVER_POOL.start) / PAGE
+        );
     }
     #[cfg(not(feature = "large-root"))]
     assert!(FRAMES == user_leaf::FRAME_COUNT);

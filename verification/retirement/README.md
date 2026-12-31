@@ -8,11 +8,13 @@ VERUS=/absolute/path/to/verus python3 verification/retirement/verify.py
 ```
 
 The runner checks the Verus release and commit and invokes `--no-cheating`.
-It compiles host tests directly against
+It compiles host tests against
 [`retirement.rs`](../../kernel/linux/src/retirement.rs) and
-[`user_leaf.rs`](../../kernel/linux/src/user_leaf.rs). The proof expands the
-same Rust declarations, initial record and function bodies with Verus
-contracts. The production expansion requires no verifier dependency.
+the private codecs in [`user_leaf.rs`](../../kernel/linux/src/user_leaf.rs)
+and [`server_leaf.rs`](../../kernel/linux/src/server_leaf.rs). The proof
+expands the same Rust declarations, initial record and function bodies
+with Verus contracts. The production expansion requires no verifier
+dependency.
 
 A record accepts exact publication of a reservation, then an exact cut and
 withdrawal. Acknowledged withdrawal permits either physical scrub and release
@@ -54,26 +56,32 @@ word. For every mode the next frame adds 4096.
 | Write | `0x0060000044000f43` |
 | Execute | `0x0020000044000fc3` |
 
-The Arm `--large-root` wrapper also maps 16,384 frames starting at
-`0x4a000000` by translating the second bank into the first bank's
-encoding domain. Exhaustive host tests cover this wrapper for valid
-frames and permissions. Its address translation and the boot-time
-exclusion of that bank from the input map remain outside this proof.
+The Arm `--large-root` codec also maps 16,384 frames starting at
+`0x4a000000`. The `server-root` codec adds two more banks of 16,384
+frames each in the range `0x55c00000..0x5dc00000`. Compile-time
+assertions match the proved bounds to the layout. Each additional bank
+translates its addresses into the original encoding domain for the complete
+tag check.
 
-The [reference specification](leaf.rs) tests membership in these four
-sets by distance from the first word. The implementation removes the
-fourteen frame-index bits and checks all remaining bits. Only zero
-represents a vacant slot. An address-only word records a hidden frame
-for `PROT_NONE`. Any other word outside the four sets is an error.
+The [reference specification](leaf.rs) tests membership in each bank's
+four sets by distance from its frame-zero word. The primary decoder
+removes the fourteen frame-index bits and checks all remaining bits.
+Only zero represents a vacant slot. An address-only word records a
+hidden frame for `PROT_NONE`. Other words outside the admitted sets
+produce an error.
 
-Verus checks total classification of a 64-bit input, exact encoding,
-round trips and uniqueness. A composed check relates comparison with the
-encoded word and the software access decision to the decoded frame,
-permission and current record. Its inputs are the supplied record and
-word. The selection of the actual slot, table reads and stores, hardware
-interpretation of the bits, barriers and TLBI remain open.
+Verus checks the exact physical address, encoding and total 64-bit
+classification for each profile. Each admissible frame and permission
+round-trips, and each accepted occupied word has a unique encoding.
+For each profile, a composed check relates exact word comparison and the
+software access decision to the decoded frame, permission and supplied
+current record. The scope is the private descriptor codec. Frame-bank
+admission, shared mappings, table selection, hardware interpretation,
+barriers and TLBI require separate evidence.
 
-The host tests enumerate all 65,536 frame and permission combinations and
-check explicit out-of-pool and reserved-bit examples. The runner also
-requires the solver to reject six changes to frame bounds, permission
-bits, stride, vacancy, readback and handling of unknown words.
+The default host tests exercise all 65,536 frame and permission pairs.
+The large-root host test uses the actual linked layout and exercises
+131,072 pairs across two banks, and the Server test exercises 262,144 pairs
+across four banks. The runner checks six deliberate errors for each of the
+primary, supplemental and Server codecs. They exercise frame and bank bounds,
+permission choice, address extraction, translation and frame index.

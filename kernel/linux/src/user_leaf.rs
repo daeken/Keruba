@@ -1,9 +1,9 @@
-//! Pure user L3 descriptor encoding for the 64 MiB bank. The hardware
+//! Pure user L3 descriptor encoding for the private frame banks. The hardware
 //! adapter checks each observed word against the exact recorded effect.
 use super::retirement::Perm;
 
 macro_rules! user_leaf_source {
-    ($data:ident, $step:ident) => {
+    ($data:ident, $step:ident, $facts:ident) => {
         $data! {
             pub(super) const BASE: u64 = 0x4400_0000;
             pub(super) const PAGE_BYTES: u64 = 4096;
@@ -64,7 +64,9 @@ macro_rules! user_leaf_source {
                 // The bank is aligned to its size. Remove only the fourteen
                 // frame bits. All remaining bits must match a complete tag.
                 let frame = word / PAGE_BYTES % FRAME_COUNT as u64;
+                $facts! { primary_frame_bound(word, frame); }
                 let tag = word - frame * PAGE_BYTES;
+                $facts! { primary_tag_matches(word, frame, tag); }
                 let perm = if tag == BASE {
                     Perm::None
                 } else if tag == BASE + READ {
@@ -88,56 +90,101 @@ macro_rules! leaf_data {
 macro_rules! leaf_step {
     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
         [$($contracts:tt)*] $body:block) => {
+        // Verus consumes the same explicit inequalities in the decoder.
+        #[allow(clippy::manual_range_contains)]
         $vis fn $name($($args)*) -> $ret $body
     };
 }
 
-user_leaf_source!(leaf_data, leaf_step);
+macro_rules! no_leaf_facts {
+    ($($facts:tt)*) => {};
+}
+
+user_leaf_source!(leaf_data, leaf_step, no_leaf_facts);
+
+#[cfg_attr(not(feature = "large-root"), allow(unused_macros))]
+macro_rules! profile_user_leaf_source {
+    ($data:ident, $step:ident, $facts:ident) => {
+        $data! {
+            pub(super) const EXTRA_BASE: u64 = 0x4a00_0000;
+            pub(super) const EXTRA_END: u64 = 0x4e00_0000;
+            const EXTRA_DELTA: u64 = EXTRA_BASE - BASE;
+            pub(super) const EXTRA_FRAMES: usize = ((EXTRA_END - EXTRA_BASE) / PAGE_BYTES) as usize;
+            const ADDRESS_MASK: u64 = 0x0000_ffff_ffff_f000;
+        }
+
+        $step! {
+            pub(super) fn profile_address(frame: usize) -> (out: Option<u64>)
+            [ensures out == profile_address_spec(frame),]
+            {
+                if frame < FRAME_COUNT {
+                    return address(frame);
+                }
+                let index = frame - FRAME_COUNT;
+                if index >= EXTRA_FRAMES {
+                    return None;
+                }
+                let pa = address(index)?;
+                Some(pa + EXTRA_DELTA)
+            }
+        }
+
+        $step! {
+            pub(super) fn profile_encode(frame: usize, perm: Perm) -> (out: Option<u64>)
+            [ensures out == if frame < 32768 {
+                Some(profile_word(frame, perm) as u64)
+            } else { None },]
+            {
+                if frame < FRAME_COUNT {
+                    return encode(frame, perm);
+                }
+                let index = frame - FRAME_COUNT;
+                if index >= EXTRA_FRAMES {
+                    return None;
+                }
+                let word = encode(index, perm)?;
+                Some(word + EXTRA_DELTA)
+            }
+        }
+
+        $step! {
+            pub(super) fn profile_decode(word: u64) -> (out: Result<Option<(usize, Perm)>, ()>)
+            [ensures out == profile_classify(word),]
+            {
+                // Translate the second bank into the checked primary domain.
+                // The primary decoder still checks all descriptor bits.
+                let pa = word & ADDRESS_MASK;
+                if pa < EXTRA_BASE || pa >= EXTRA_END {
+                    $facts! { primary_readback(word, pa); }
+                    return decode(word);
+                }
+                $facts! { extra_subtraction(word, pa); }
+                let shifted = word.checked_sub(EXTRA_DELTA).ok_or(())?;
+                $facts! { translated_readback(word, pa, shifted); }
+                let Some((index, perm)) = decode(shifted)? else {
+                    return Err(());
+                };
+                let frame = FRAME_COUNT + index;
+                $facts! { exact_extra_address(word, pa, frame, perm); }
+                if profile_address(frame) != Some(pa) {
+                    return Err(());
+                }
+                Ok(Some((frame, perm)))
+            }
+        }
+    };
+}
+
+#[cfg(feature = "large-root")]
+profile_user_leaf_source!(leaf_data, leaf_step, no_leaf_facts);
 
 #[cfg(feature = "large-root")]
 use keruba_linux::layout::POOL_EXTRA;
 #[cfg(feature = "large-root")]
-pub(super) const EXTRA_FRAMES: usize = (POOL_EXTRA.end - POOL_EXTRA.start) / PAGE_BYTES as usize;
-#[cfg(feature = "large-root")]
-const EXTRA_DELTA: u64 = POOL_EXTRA.start as u64 - BASE;
-#[cfg(feature = "large-root")]
-const _: () = assert!(EXTRA_FRAMES <= FRAME_COUNT && EXTRA_DELTA.is_multiple_of(PAGE_BYTES));
-
-// Translate the second bank into the existing checked leaf domain. Shifting
-// a page-aligned address preserves the permission/tag bits checked there.
-#[cfg(feature = "large-root")]
-pub(super) fn profile_address(frame: usize) -> Option<u64> {
-    if frame < FRAME_COUNT {
-        return address(frame);
-    }
-    let index = frame - FRAME_COUNT;
-    (index < EXTRA_FRAMES).then_some(())?;
-    address(index).map(|pa| pa + EXTRA_DELTA)
-}
-
-#[cfg(feature = "large-root")]
-pub(super) fn profile_encode(frame: usize, perm: Perm) -> Option<u64> {
-    if frame < FRAME_COUNT {
-        return encode(frame, perm);
-    }
-    let index = frame - FRAME_COUNT;
-    (index < EXTRA_FRAMES).then_some(())?;
-    encode(index, perm).map(|word| word + EXTRA_DELTA)
-}
-
-#[cfg(feature = "large-root")]
-pub(super) fn profile_decode(word: u64) -> Result<Option<(usize, Perm)>, ()> {
-    let pa = word & 0x0000_ffff_ffff_f000;
-    if !POOL_EXTRA.contains(&(pa as usize)) {
-        return decode(word);
-    }
-    let (index, perm) = decode(word.checked_sub(EXTRA_DELTA).ok_or(())?)?.ok_or(())?;
-    let frame = FRAME_COUNT + index;
-    if profile_address(frame) != Some(pa) {
-        return Err(());
-    }
-    Ok(Some((frame, perm)))
-}
+const _: () = {
+    assert!(POOL_EXTRA.start as u64 == EXTRA_BASE && POOL_EXTRA.end as u64 == EXTRA_END);
+    assert!(EXTRA_FRAMES <= FRAME_COUNT && EXTRA_DELTA.is_multiple_of(PAGE_BYTES));
+};
 
 #[cfg(test)]
 mod tests {

@@ -35,6 +35,9 @@ mod range;
 mod registers;
 #[path = "retirement.rs"]
 mod retirement;
+#[cfg(feature = "server-root")]
+#[path = "server_leaf.rs"]
+mod server_leaf;
 #[cfg_attr(keruba_x86, path = "x86/user_leaf.rs")]
 #[cfg_attr(not(keruba_x86), path = "user_leaf.rs")]
 mod user_leaf;
