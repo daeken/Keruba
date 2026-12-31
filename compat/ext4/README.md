@@ -121,6 +121,13 @@ remounts Linux's writable root read-only before poweroff; the initramfs tests
 unmount their test filesystem. Those clean runs are distinct from the replay
 specimen below, which intentionally preserves an unclean journal image.
 
+Clean guest runs require a successful shutdown as well as a clean offline
+check. A `Keruba disk shutdown errno` diagnostic fails the run even if
+the guest later prints `Keruba power down` and QEMU exits successfully.
+The raw serial capture is retained. A planned interruption requires its
+own readiness and journal recovery evidence. Published source-pinned captures
+can be reproduced from the revision recorded with the run.
+
 ```sh
 python3 -B compat/ext4/fixture.py create --journal --boot --inodes 4096 target/integration/journal-root.img
 python3 -B compat/ext4/test_root.py --linux-only --journal --inodes 4096 --cpus 4 --out target/integration/journal-root-test

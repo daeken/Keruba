@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GATE = runpy.run_path(str(ROOT / 'scripts/linux_disk_check.py'))
 DRIVER = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
 REF = runpy.run_path(str(ROOT / 'compat/run-busybox-reference.py'))
+disk_shutdown_error = runpy.run_path(str(ROOT / 'compat/disk_shutdown.py'))['disk_shutdown_error']
 SHA = GATE['sha']
 LINUX, KERUBA = 'linux', 'keruba'
 KERNELS = {LINUX: 'linux.Image', KERUBA: 'kernel.Image'}
@@ -91,6 +92,8 @@ def expected_boots(suite, cpus):
 
 
 def check_serial(data, boot, suite):
+    error = disk_shutdown_error(data)
+    require(error is None, f'{boot.label}: {error}')
     lines = data.replace(b'\r', b'').splitlines()
     if suite == 'held' and boot.label == 'forced':
         require(boot.guest == KERUBA and lines.count(b'HELD-CRASH-READY') == 1

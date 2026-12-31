@@ -21,6 +21,7 @@ CONSOLE = runpy.run_path(str(ROOT / 'scripts/linux_ssh.py'))
 SSH = CONSOLE['DRIVER']
 REF = DISK['REF']
 ERROR = SSH['RunError']
+disk_shutdown_error = runpy.run_path(str(HERE.parent / 'disk_shutdown.py'))['disk_shutdown_error']
 DROPBEAR = Path.home() / 'keruba-oracle/dropbear/build-c'
 PINS = HERE.parent / 'dropbear/artifacts.sha256'
 LINUX = Path.home() / 'keruba-oracle' / REF.LINUX_VERSION / 'out/Image'
@@ -136,6 +137,17 @@ def check_client(guest, cpus, system, timeout, *, arch='aarch64'):
     return 0
 
 
+def check_shutdown(raw, system, cpus, qemu_status, stderr_size):
+    error = disk_shutdown_error(raw)
+    require(error is None, error)
+    done = b'Keruba power down' if system == 'Keruba' else b'reboot: Power down'
+    require(qemu_status == 0 and not stderr_size and done in raw
+            and b'Alpine console stopped' in raw and b'[ !! ]' not in raw, 'incomplete guest shutdown')
+    if system == 'Keruba' and cpus > 1:
+        require(b'Keruba SMP outstanding_at_stop=0' in raw and
+                f'Keruba SMP parked={cpus-1} '.encode() in raw, 'incomplete SMP shutdown')
+
+
 def run(args, directory, *, x86=False, make_image=make_disk):
     profile = DISK['X86']
     qemu = SSH['tool'](args.qemu if x86 else 'qemu-system-aarch64')
@@ -190,13 +202,7 @@ def run(args, directory, *, x86=False, make_image=make_disk):
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
-    raw = serial.read_bytes()
-    done = b'Keruba power down' if system == 'Keruba' else b'reboot: Power down'
-    require(process.returncode == 0 and not errors.stat().st_size and done in raw
-            and b'Alpine console stopped' in raw and b'[ !! ]' not in raw, 'incomplete guest shutdown')
-    if not args.linux and args.cpus > 1:
-        require(b'Keruba SMP outstanding_at_stop=0' in raw and
-                f'Keruba SMP parked={args.cpus-1} '.encode() in raw, 'incomplete SMP shutdown')
+    check_shutdown(serial.read_bytes(), system, args.cpus, process.returncode, errors.stat().st_size)
     BASE['MINI']['EXT4']['check'](disk, x86=x86)
     print('Clean shutdown and filesystem check', flush=True)
     return status

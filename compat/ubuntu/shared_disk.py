@@ -10,6 +10,7 @@ import stat
 import subprocess
 
 HERE = Path(__file__).resolve().parent
+disk_shutdown_error = runpy.run_path(str(HERE.parent / 'disk_shutdown.py'))['disk_shutdown_error']
 CONSOLE = runpy.run_path(str(HERE / 'console.py'))
 SMOKE, REF, sha = (CONSOLE[key] for key in ('SMOKE', 'REF', 'sha'))
 EXT4 = CONSOLE['BASE']['EXT4']
@@ -39,6 +40,8 @@ def build_initramfs(out):
 
 
 def check_serial(raw, system, cpus, phase):
+    if error := disk_shutdown_error(raw):
+        raise RuntimeError(error)
     lines = raw.replace(b'\r', b'').splitlines()
     observed = [line for line in lines if line.startswith(PREFIX)]
     success = PREFIX + phase.upper().encode() + b'-PASS'

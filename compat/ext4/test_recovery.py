@@ -58,7 +58,6 @@ def cargo_generator(source, directory, out, timeout):
     env['KERUBA_EXT4_JOURNAL_IMAGES'] = os.pathsep.join(
         str(path.resolve(strict=True)) for path in (source, source.with_name('recovered.img'))
     )
-    env.setdefault('RUST_MIN_STACK', str(16 * 1024 * 1024))
     # Rustup shims and toolchain executables may be installed outside PATH.
     env['PATH'] = str(Path(cargo).parent) + os.pathsep + env.get('PATH', '')
     (out / 'checkpoint.command.txt').write_text(shlex.join(cmd) + '\n')

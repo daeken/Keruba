@@ -122,6 +122,16 @@ def archive(phase, driver):
     return REF['pack_newc'](entries)
 
 
+def check_serial(raw, status):
+    if error := guest_profile.disk_shutdown_error(raw):
+        raise RuntimeError(error)
+    lines = raw.replace(b'\r', b'').splitlines()
+    if (status or lines.count(b'INTEROP-PASS') != 1 or b'INTEROP-FAIL' in lines
+            or not any(b'Power down' in line or b'Keruba power down' in line for line in lines)
+            or any(bad in raw for bad in (b'Kernel panic', b'Oops:', b'BUG:'))):
+        raise RuntimeError(f'guest failed (QEMU {status})')
+
+
 def run(args):
     driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
@@ -149,11 +159,10 @@ def run(args):
             raise RuntimeError(f'phase {phase} timed out') from exc
         (out / f'phase-{phase}.serial.log').write_bytes(completed.stdout)
         (out / f'phase-{phase}.stderr.log').write_bytes(completed.stderr)
-        lines = completed.stdout.replace(b'\r', b'').splitlines()
-        if (completed.returncode or lines.count(b'INTEROP-PASS') != 1 or b'INTEROP-FAIL' in lines
-                or not any(b'Power down' in line or b'Keruba power down' in line for line in lines)
-                or any(bad in completed.stdout for bad in (b'Kernel panic', b'Oops:', b'BUG:'))):
-            raise RuntimeError(f'phase {phase} failed (QEMU {completed.returncode}); see logs in {out}')
+        try:
+            check_serial(completed.stdout, completed.returncode)
+        except RuntimeError as error:
+            raise RuntimeError(f'phase {phase}: {error}; see logs in {out}') from error
         report = driver.check(disk)
         (out / f'phase-{phase}.e2fsck.log').write_text(report)
         print(f'phase {phase}: clean', flush=True)

@@ -16,6 +16,7 @@ BUILD = runpy.run_path(str(Path(__file__).with_name('build.py')))
 FIXTURE = BUILD['FIXTURE']
 DISK = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
 SMOKE = runpy.run_path(str(ROOT / 'scripts/linux_smoke.py'))
+disk_shutdown_error = runpy.run_path(str(ROOT / 'compat/disk_shutdown.py'))['disk_shutdown_error']
 EXPECTED = [b'PASS PIE interpreter identity', b'PASS auxv', b'PASS tls bss dynamic', b'PASS dlopen dlsym',
             b'PASS fork isolation status', b'PASS MAP_FIXED replacement',
             b'PASS file mmap SIGBUS', b'PROBE PASS exit=73', b'PROBE-STATUS=73']
@@ -84,6 +85,8 @@ def run(out, archive, keruba, linux, cpus=4, timeout=60):
                 command, timeout, case,
                 drive=((b':~# ', b'/usr/local/bin/keruba-probe; echo PROBE-STATUS=$?; exit\n'),))
             (case / 'process.json').write_text(json.dumps({'argv': command, 'status': status}) + '\n')
+            if error := disk_shutdown_error(raw):
+                raise SMOKE['SmokeError'](error)
             ok = status == 0 and not stderr and check_output(raw)
         except (SMOKE['SmokeError'], OSError) as error:
             print(f'{name}: {error}', flush=True)

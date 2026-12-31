@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DISK = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
 SMOKE = runpy.run_path(str(ROOT / 'scripts/linux_smoke.py'))
+disk_shutdown_error = runpy.run_path(str(HERE.parent / 'disk_shutdown.py'))['disk_shutdown_error']
 BASE = runpy.run_path(str(HERE / 'base.py'))
 EXT4 = BASE['MINI']['EXT4']
 REF = DISK['REF']
@@ -127,6 +128,8 @@ def linux_notice(line):
 
 def check_serial(serial, cpus, system, action, history, *, baseline=False, guest=ARM):
     """The heredoc echoes format strings. Only its output has these full lines."""
+    error = disk_shutdown_error(serial)
+    require(error is None, error)
     text = serial.decode().replace('\r', '')
     require(not any(s in text for s in ('[ !! ]', 'Kernel panic', 'panicked at', 'ERROR:', ' BUG: ', 'Oops:')),
             'unexpected boot or guest diagnostic')

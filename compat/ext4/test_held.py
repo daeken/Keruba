@@ -82,6 +82,8 @@ def forced_boot(command, out, timeout):
                             reached = any(line == READY + b'\n' for line in lines)
                 if not sent or not reached or proc.poll() is not None:
                     raise RuntimeError('forced guest exited before the held-file marker')
+                if error := guest_profile.disk_shutdown_error(data):
+                    raise RuntimeError(error)
                 if any(bad in data for bad in (b'Kernel panic', b'Oops:', b'BUG:')):
                     raise RuntimeError('forced guest reported a kernel failure')
             finally:

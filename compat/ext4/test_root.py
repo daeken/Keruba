@@ -131,11 +131,13 @@ def boot(command, steps, log, err, timeout):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+    if error := guest_profile.disk_shutdown_error(raw):
+        raise RuntimeError(f'{error}; see {log}')
     lines = bytes(raw).replace(b'\r', b'').splitlines()
     if (not exiting or status != 0 or lines.count(b'ROOT-TEST-PASS') != 1
             or lines.count(b'ROOT-STATUS:0') != 1
             or not any(b'Power down' in line or b'Keruba power down' in line for line in lines)
-            or any(bad in raw for bad in (b'Kernel panic', b'Oops:', b'BUG:', b'Keruba disk shutdown errno'))):
+            or any(bad in raw for bad in (b'Kernel panic', b'Oops:', b'BUG:'))):
         raise RuntimeError(f'guest failed (QEMU status {status}); see {log}')
 
 

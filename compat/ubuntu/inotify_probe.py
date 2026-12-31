@@ -12,6 +12,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path(__file__).with_suffix('.c')
+disk_shutdown_error = runpy.run_path(str(ROOT / 'compat/disk_shutdown.py'))['disk_shutdown_error']
 
 
 def main():
@@ -63,7 +64,7 @@ def main():
         result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=stream,
                                 stderr=subprocess.STDOUT, timeout=45)
     serial = log.read_bytes()
-    if result.returncode != 0 or b'KERUBA-INOTIFY-PASS' not in serial.splitlines():
+    if result.returncode != 0 or b'KERUBA-INOTIFY-PASS' not in serial.splitlines() or disk_shutdown_error(serial):
         cli.exit(1, serial.decode(errors='replace') + f'\nProbe failed. Transcript in {log}\n')
     print(f'{arch} inotify probe passed. Transcript in {log}')
 

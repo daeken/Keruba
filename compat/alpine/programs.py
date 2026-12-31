@@ -60,6 +60,8 @@ def verify_guest(path, name, system, cpus):
     require(type(status) is int and status == 0, f'{path}: QEMU status {status}')
     serial = (path / 'serial.bin').read_bytes()
     require(not (path / 'qemu-stderr.bin').read_bytes(), f'{path}: unexpected emulator diagnostic')
+    error = CHECK['disk_shutdown_error'](serial)
+    require(error is None, f'{path}: {error}')
     if system == 'linux':
         require(f'Linux version {REF.LINUX_VERSION} '.encode() in serial, 'Linux banner mismatch')
         count = f'smp: Brought up 1 node, {cpus} CPU' + ('s' if cpus != 1 else '')

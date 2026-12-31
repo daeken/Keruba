@@ -6,20 +6,23 @@ import tempfile
 import unittest
 
 CHECK = runpy.run_path(str(Path(__file__).with_name('check.py')))
+X86 = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'x86_64/alpine/check.py'))['GUEST']
 TICKET = '4cpu-01-keruba-install'
 
 
-def sample():
+def sample(guest=CHECK['ARM']):
+    entry = 'CPL3' if guest.arch == 'x86_64' else 'EL0'
     lines = [
-        'Keruba EL0 /sbin/init entry=0xc069ddc sp=0x3feffe90', 'Keruba SMP online=4',
-        '   OpenRC 0.64.3 is starting up Linux 6.12.121-keruba (aarch64)',
+        f'Keruba {entry} /sbin/init entry=0xc069ddc sp=0x3feffe90', 'Keruba SMP online=4',
+        f'   OpenRC 0.64.3 is starting up Linux 6.12.121-keruba ({guest.arch})',
         ' * Mounting /proc ... [ ok ]', ' * Mounting /run ... [ ok ]',
         ' * Caching service dependencies ... [ ok ]',
         ' * Setting hostname to alpine from /etc/hostname ... [ ok ]',
         ' * Starting local ... [ ok ]', "alpine:~# sh -eu", 'ALPINE-BEGIN',
     ]
-    for item in CHECK['expected'](4, 'keruba', 'install', [TICKET]):
-        if item in CHECK['APK_LIBS'] or item in CHECK['JQ_LIBS']:
+    libraries = [item.replace('aarch64', guest.arch) for item in CHECK['APK_LIBS'] + CHECK['JQ_LIBS']]
+    for item in CHECK['expected'](4, 'keruba', 'install', [TICKET], guest=guest):
+        if item in libraries:
             item = f'\t{item} (0x400000)'
         lines.append(item)
     lines += ['ALPINE-END', 'STATUS-0', ' * Stopping local ... [ ok ]',
@@ -52,6 +55,20 @@ class AlpineComparison(unittest.TestCase):
     def test_compare_loader_names_but_allow_different_addresses(self):
         raw = sample()
         self.assertEqual(self.check(raw), self.check(raw.replace(b'0x400000', b'0xff003000')))
+
+    def test_disk_shutdown_error_fails_on_both_architectures_and_the_baseline(self):
+        for guest, baseline in ((CHECK['ARM'], False), (CHECK['ARM'], True), (X86, False)):
+            raw = sample(guest)
+            if baseline:
+                raw = raw.replace(b'Linux 6.12.121-keruba', b'Keruba 0.1.0')
+            args = (4, 'keruba', 'install', [TICKET])
+            CHECK['check_serial'](raw, *args, guest=guest, baseline=baseline)
+            for error in (b'Keruba disk shutdown errno 5, offline check required\r\n',
+                          b'Keruba disk shutdown errno 28, shared writeback failed, offline check required\n'):
+                with self.subTest(arch=guest.arch, baseline=baseline, error=error):
+                    dirty = raw.replace(b'Keruba power down', error + b'Keruba power down')
+                    with self.assertRaisesRegex(ValueError, 'Keruba disk shutdown errno'):
+                        CHECK['check_serial'](dirty, *args, guest=guest, baseline=baseline)
 
     def test_baseline_and_current_review_require_their_own_release(self):
         current = sample()

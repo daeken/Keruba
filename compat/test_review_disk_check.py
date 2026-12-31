@@ -13,6 +13,7 @@ REVIEW = runpy.run_path(str(Path(__file__).with_name('review-disk-check.py')))
 GATE = REVIEW['GATE']
 BOOT = REVIEW['Boot']
 GOOD = b'ROOT-TEST-PASS\r\nROOT-STATUS:0\r\nKeruba power down\n'
+DISK_ERROR = b'Keruba disk shutdown errno 28, offline check required\n'
 REPORT = 'e2fsck 1.47.0\n' + ''.join(f'Pass {n}: checked\n' for n in range(1, 6)) + '/tmp/image: 2 blocks\n'
 
 
@@ -54,6 +55,14 @@ class DiskReviewTests(unittest.TestCase):
             check(readback, linux, 'recovery')
         check(b'EXT4-fs: recovery complete\n' + readback, linux, 'recovery')
 
+    def test_disk_shutdown_failure_invalidates_otherwise_clean_boots(self):
+        boot = BOOT('boot-3', 'keruba', 'disk.img', readonly=True)
+        for suite, clean in (('root', GOOD), ('interop', b'INTEROP-PASS\r\nKeruba power down\n')):
+            REVIEW['check_serial'](clean, boot, suite)
+            bad = clean.replace(b'Keruba power down', DISK_ERROR + b'Keruba power down')
+            with self.subTest(suite=suite), self.assertRaisesRegex(ValueError, 'Keruba disk shutdown errno 28'):
+                REVIEW['check_serial'](bad, boot, suite)
+
     def test_publication_inode_identity(self):
         read = REVIEW['publication_inode']
         old = b'PUBLICATION-prior-50\r\n'
@@ -78,7 +87,7 @@ class DiskReviewTests(unittest.TestCase):
         check = REVIEW['check_serial']
         data = b'HELD-INODES:102:103\r\nHELD-CRASH-READY\r\n'
         check(data, boot, 'held')
-        for bad in (data[:-2], data + GOOD, GOOD, data + data, b'Kernel panic\n' + data):
+        for bad in (data[:-2], data + GOOD, GOOD, data + data, b'Kernel panic\n' + data, DISK_ERROR + data):
             with self.assertRaises(ValueError):
                 check(bad, boot, 'held')
 

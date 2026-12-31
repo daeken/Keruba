@@ -11,6 +11,7 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 CONSOLE = runpy.run_path(str(HERE / 'console.py'))
 SMOKE = CONSOLE['SMOKE']
+disk_shutdown_error = runpy.run_path(str(HERE.parent / 'disk_shutdown.py'))['disk_shutdown_error']
 
 
 def build_probe(out):
@@ -47,6 +48,8 @@ def boot(out, qemu, kernel, base, program, cpus):
     command = CONSOLE['command'](qemu, kernel, disk, cpus)
     (out / 'argv.json').write_text(json.dumps(command, indent=2) + '\n')
     serial, errors, status = SMOKE['boot'](command, 240, out, drive=list(serial_input(program)))
+    if error := disk_shutdown_error(serial):
+        raise RuntimeError(f'{out / "serial.bin"}: {error}')
     lines = serial.replace(b'\r', b'').splitlines()
     shutdown = b'Keruba power down' if out.name == 'keruba' else b'reboot: Power down'
     if (status != 0 or errors or lines.count(b'UNIX-GUEST-PASS') != 1

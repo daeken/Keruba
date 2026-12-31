@@ -15,6 +15,7 @@ CONSOLE = runpy.run_path(str(ROOT / "scripts/linux_ssh.py"))
 SSH = CONSOLE["DRIVER"]
 DISK = runpy.run_path(str(ROOT / "compat/ext4/fixture.py"))
 RunError = SSH["RunError"]
+disk_shutdown_error = runpy.run_path(str(ROOT / "compat/disk_shutdown.py"))["disk_shutdown_error"]
 INITIAL = SSH["BULK"][:65539]
 APPEND = SSH["BULK"][-8193:]
 
@@ -61,6 +62,14 @@ $b umount /mnt
     return SSH["BatchCase"](phase, setup + edit + verify, data, output, b"", 0)
 
 
+def check_poweroff(record, serial):
+    if error := disk_shutdown_error(serial):
+        record["poweroff"].update(graceful=False, detail=error)
+        raise RunError(error)
+    if record["qemu_exit_before_cleanup"] != 0 or not record["poweroff"]["graceful"]:
+        raise RunError("missing guest poweroff")
+
+
 def boot(args, fixture, out, case, record, previous):
     out.mkdir(mode=0o700)
     record["kernel_sha256"] = SSH["sha"](args.kernel)
@@ -79,8 +88,7 @@ def boot(args, fixture, out, case, record, previous):
         record["output_sha256"] = hashlib.sha256(run.stdout).hexdigest()
         SSH["compare"](run, case)
         SSH["request_poweroff"](guest.command(SSH["POWEROFF"]), guest.process, out, record)
-    if record["qemu_exit_before_cleanup"] != 0 or not record["poweroff"]["graceful"]:
-        raise RunError("missing guest poweroff")
+    check_poweroff(record, (out / "serial.log").read_bytes())
     record["after"] = SSH["sha"](args.disk)
     if args.read_only and record["after"] != record["before"]:
         raise RunError("read-only guest changed the disk")

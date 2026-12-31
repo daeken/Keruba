@@ -67,6 +67,16 @@ class TestX86Programs(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(LINUX + cmdline.replace(b' ro ', b' rw ') + PIE + shutdown, 'linux', 'probe', 4)
 
+    def test_keruba_pie_rejects_shutdown_error_even_with_exact_payload(self):
+        check = PROGRAMS['check_serial']
+        start = (b'Keruba x86_64 / PVH 0x1580\nKeruba root /dev/vda ext4 read_only=true\n'
+                 b'Keruba CPL3 /sbin/init entry=0xc06c189 sp=0x3feffe90\n')
+        end = b'Keruba power down\n'
+        check(start + PIE + end, 'keruba', 'probe', 1)
+        failed = b'Keruba disk shutdown errno 5, offline check required\n'
+        with self.assertRaisesRegex(ValueError, 'Keruba disk shutdown errno 5'):
+            check(start + PIE + failed + end, 'keruba', 'probe', 1)
+
     def test_pie_exits_only_after_a_second_prompt(self):
         start, exit_message = PROGRAMS['DRIVE']
         self.assertEqual(start[0], b':~# ')

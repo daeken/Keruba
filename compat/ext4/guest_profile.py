@@ -6,6 +6,9 @@ import subprocess
 
 import fixture
 
+disk_shutdown_error = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'disk_shutdown.py'))[
+    'disk_shutdown_error']
+
 
 def parse_args(parser):
     x = fixture.X86

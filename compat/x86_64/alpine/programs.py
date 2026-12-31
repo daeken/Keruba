@@ -125,6 +125,8 @@ def command(qemu, kernel, boot, name, cpus, accel):
 
 
 def check_serial(serial, system, name, cpus, *, entry=None, archive_size=None):
+    error = CHECK['disk_shutdown_error'](serial)
+    require(error is None, error)
     lines = serial.splitlines()
     require(not any(text in serial for text in (b'FAIL ', b'panicked at', b' BUG: ', b'Oops:')),
             'unexpected guest diagnostic')

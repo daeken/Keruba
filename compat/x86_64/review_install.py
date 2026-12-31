@@ -24,6 +24,7 @@ SSH_FILES = {
     "ssh-poweroff-stdout.bin", "ssh-poweroff-stderr.bin",
 }
 SSH_SOURCES = (
+    "compat/disk_shutdown.py",
     "compat/dropbear/run-ssh-disk.py", "compat/dropbear/run-ssh-reference.py",
     "scripts/linux_ssh.py", "scripts/linux_disk.py", "compat/ext4/fixture.py",
 )

@@ -9,6 +9,7 @@ import stat
 import subprocess
 
 HERE = Path(__file__).resolve().parent
+disk_shutdown_error = runpy.run_path(str(HERE.parent / 'disk_shutdown.py'))['disk_shutdown_error']
 CONSOLE = runpy.run_path(str(HERE / 'console.py'))
 SMOKE = CONSOLE['SMOKE']
 REF = SMOKE['reference']
@@ -70,6 +71,8 @@ def run_guest(out, qemu, kernel, archive, empty, cpus, system):
         raise RuntimeError(f'QEMU failed in {out} with status {status}')
     log = out / 'serial.bin'
     try:
+        if error := disk_shutdown_error(serial):
+            raise RuntimeError(error)
         check_serial(serial.replace(b'\r', b'').splitlines(), system, cpus)
     except (RuntimeError, REF.ObservationError) as exc:
         raise RuntimeError(f'{log}: {exc}') from exc
