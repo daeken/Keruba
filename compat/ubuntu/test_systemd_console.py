@@ -96,7 +96,8 @@ class UbuntuSystemdConsole(unittest.TestCase):
         self.assertNotIn('-initrd', argv)
         parameters = argv[argv.index('-append') + 1].split()
         for value in ('root=/dev/vda', 'init=/sbin/init', 'systemd.unit=keruba-console.target',
-                      'cloud-init=disabled', 'systemd.mask=ssh.socket', 'systemd.mask=ssh.service'):
+                      'cloud-init=disabled', 'systemd.mask=ssh.socket', 'systemd.mask=ssh.service',
+                      'systemd.mask=systemd-networkd-wait-online.service'):
             self.assertEqual(parameters.count(value), 1)
         self.assertEqual(disk.read_bytes(), b'existing disk')
 

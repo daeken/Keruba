@@ -32,18 +32,21 @@ linker cache rebuild. At `ubuntu# `, try these commands.
 uname -a
 grep PRETTY_NAME /etc/os-release
 cat /proc/1/comm
+systemctl is-system-running --wait
 systemctl is-active systemd-journald
 nproc
 getconf GNU_LIBC_VERSION
 dpkg-query -W systemd python3.14
-python3 -c 'import os, sys; print(sys.version.split()[0], os.uname().sysname)'
+python3 -c 'import platform; print(platform.python_version(), platform.system())'
 dpkg-query -W -f='${db:Status-Status}\n' | grep -cx installed
 systemctl --failed --no-pager
 exit 0
 ```
 
-The captured session printed `3.14.4 Keruba`. This is the version of
-the interpreter. The `python3` metapackage has a separate version.
+In the captured session, systemd reported `running` and Python printed
+`3.14.4 Linux`. Programs that test the system name see `Linux`. The
+release `6.12.121-keruba` identifies the kernel. The `python3`
+metapackage has its own version.
 `openssh-server` is installed on that image but its service is disabled.
 
 With `--disk` each session uses a private copy of the pinned starting
@@ -81,11 +84,14 @@ private VM. All guest programs run with the same root identity.
 
 [The launcher](systemd_console.py) disables cloud-init, automatic gettys
 and SSH and uses restricted user networking with no host forwards.
-It masks the resolver and its sockets, Netplan configuration, multipath,
-device-mapper and LVM monitoring, keyboard setup, initramfs shutdown
+It masks the resolver and its sockets, Netplan configuration, the wait
+for an online interface, multipath, device-mapper and LVM monitoring,
+keyboard setup, initramfs shutdown
 helpers and the update notification download timer and service. These
-settings apply to both kernels in the comparison. This is a local
-console boot. It does not exercise an installer, cloud provisioning, a
+settings apply to both kernels in the comparison. The guest has no
+provisioned interface. Without that last network setting, Linux waits
+for a connection until the service times out. `running` describes this
+local console target. It does not exercise an installer, cloud provisioning, a
 multi-user login or remote administration.
 
 ## Compare Keruba with Linux
@@ -103,10 +109,32 @@ python3 -B compat/ubuntu/cloud_check.py target/ubuntu-server-check --review
 CPUs. It checks the kernel and release, interactive terminal and job
 control, PID 1, journal service, SSH state, disabled cloud-init, package
 count and versions, clean systemd shutdown and the kernel's poweroff
-records. `--python` adds a native Python arithmetic check. Each stopped
-disk must pass all five read-only `e2fsck` passes. The review command
-rechecks the retained inputs, logs and filesystems without booting.
+records. It compares `uname` to `/proc/version` and the matching kernel
+settings under `/proc/sys/kernel`. Systemd must report `running`, the
+dynamic linker cache must include ICU and Python, and Ubuntu must
+record a message with `systemd-cat` and sync the journal.
+
+`--python` also runs Ubuntu's own interpreter. It checks the kernel name
+and release, calls `select` on file descriptor 255, maps the entire
+33,163,072-byte ICU data library read-only and compares the last page
+with a separate read. Each stopped disk must pass all five read-only
+`e2fsck` passes. The review command rechecks the retained inputs, logs
+and filesystems without booting. The checker still accepts earlier
+version 1 captures in review mode, using their original probes.
 Warnings from other services are kept in `result.json` for inspection.
+
+### Read the journal from Linux
+
+Use a complete version 2 run and the [pinned Arm BusyBox](../m4/README.md#reproduce).
+The verifier boots Linux with each stopped disk attached read-only.
+It runs Ubuntu's own `journalctl --verify`, checks for the message
+`Keruba Ubuntu Server journal check` exactly once before `Journal stopped`
+and compares both disk hashes before and after. Allow space for four
+more 2 GiB copies.
+
+```sh
+python3 -B compat/ubuntu/journal_check.py target/ubuntu-server-journals --cloud-run target/ubuntu-server-check
+```
 
 | Input | SHA-256 |
 | --- | --- |

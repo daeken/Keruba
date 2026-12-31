@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import runpy
@@ -9,10 +10,11 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 CHECK = runpy.run_path(str(HERE / 'journal_check.py'))
 SERVER_SAMPLE = runpy.run_path(str(HERE / 'test_server_check.py'))['transcript']
+CLOUD_SAMPLE = runpy.run_path(str(HERE / 'test_cloud_check.py'))['transcript']
 PATH = b'/var/log/journal/abcdef0123456789abcdef0123456789/system.journal'
 
 
-def transcript():
+def transcript(probe=CHECK['PROBE']):
     return b'\r\n'.join([
         f"[    0.000000] Linux version {CHECK['REF'].LINUX_VERSION} (builder)".encode(),
         b'KERUBA-JOURNAL-MOUNTED-READ-ONLY',
@@ -21,7 +23,7 @@ def transcript():
         b'PASS: ' + PATH,
         b'KERUBA-JOURNAL-VERIFY-END',
         b'KERUBA-JOURNAL-ENTRIES-BEGIN',
-        CHECK['PROBE'],
+        probe,
         b'Journal stopped',
         b'KERUBA-JOURNAL-ENTRIES-END',
         b'KERUBA-JOURNAL-UNMOUNTED',
@@ -49,6 +51,51 @@ def server_fixture(root, systems):
               'boots': boots}
     (root / 'result.json').write_text(json.dumps(report))
     return report
+
+
+@contextmanager
+def cloud_fixture(root, *, python=True):
+    cloud = CHECK['CLOUD']
+    disk_fixture = cloud['CLOUD']
+    digest = disk_fixture['sha']
+    qemu = root / 'qemu'
+    pristine = root / 'pristine.img'
+    qemu.write_bytes(b'fixture qemu')
+    pristine.write_bytes(b'pristine cloud disk')
+    before = digest(pristine)
+    systems, counts = list(cloud['SYSTEMS']), list(cloud['COUNTS'])
+    machine = {'schema': cloud['SCHEMA'], 'qemu': str(qemu), 'qemu_sha256': digest(qemu), 'systems': systems,
+               'cpus': counts, 'python': python}
+    CHECK['write_json'](root / 'machine.json', machine)
+    kernels, boots = {}, []
+    for system in systems:
+        kernel = root / f'{system}.Image'
+        kernel.write_bytes(system.encode())
+        kernels[system] = digest(kernel)
+        for cpus in counts:
+            case = root / f'{cpus}cpu-{system}'
+            case.mkdir()
+            serial = case / 'serial.bin'
+            disk = case / 'root.img'
+            disk.write_bytes(case.name.encode())
+            raw = CLOUD_SAMPLE(system, cpus, python)
+            serial.write_bytes(raw)
+            (case / 'stdin.bin').write_bytes(b''.join(data for _, data in cloud['drive'](python)))
+            (case / 'status.json').write_bytes(b'0\n')
+            (case / 'qemu-stderr.bin').write_bytes(b'')
+            command = cloud['SYSTEMD_CONSOLE']['command'](str(qemu), kernel, disk, cpus, cloud=True)
+            CHECK['write_json'](case / 'launch.json', {'argv': command, 'before': before})
+            boots.append({'case': case.name, 'system': system, 'cpus': cpus, 'before': before,
+                          'after': digest(disk), 'serial_sha256': digest(serial),
+                          'e2fsck': 'cloudimg-rootfs: 100/65536 files, 1000/524288 blocks',
+                          **cloud['check_serial'](raw, system, cpus, python)})
+    report = {'schema': cloud['SCHEMA'], 'partial': False, 'systems': systems, 'cpus': counts,
+              'disk_sha256': before, 'kernels': kernels, 'qemu_sha256': digest(qemu),
+              'python': python, 'boots': boots}
+    CHECK['write_json'](root / 'result.json', report)
+    with (patch.dict(disk_fixture, DISK_SHA=before),
+          patch.object(CHECK['REF'], 'LINUX_IMAGE_SHA', kernels['linux'])):
+        yield report
 
 
 class UbuntuJournalCheck(unittest.TestCase):
@@ -90,6 +137,117 @@ class UbuntuJournalCheck(unittest.TestCase):
                 (root / 'result.json').write_text(json.dumps(report))
                 with self.assertRaisesRegex(ValueError, 'missing Ubuntu Server boots'):
                     CHECK['retained_inputs'](root)
+
+    def test_cloud_probe_is_exact_unique_and_before_shutdown(self):
+        marker = CHECK['CLOUD_PROBE']
+        self.assertEqual(marker, b'Keruba Ubuntu Server journal check')
+        raw = transcript(marker)
+        self.assertEqual(CHECK['check_serial'](raw, marker), PATH.decode())
+        for test, message in (
+            (transcript(), 'exact Ubuntu Server probe'),
+            (raw.replace(marker, b'prefix ' + marker), 'exact Ubuntu Server probe'),
+            (raw.replace(marker, b'Keruba Ubuntu\r Server journal check'), 'exact Ubuntu Server probe'),
+            (raw.replace(marker, marker + b'\r\n' + marker), 'exact Ubuntu Server probe'),
+            (raw.replace(marker + b'\r\nJournal stopped', b'Journal stopped\r\n' + marker),
+             'out-of-order journal shutdown'),
+            (raw.replace(b'PASS: ', b'FAIL: '), 'single PASS'),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                CHECK['check_serial'](test, marker)
+
+    def test_cloud_requires_a_complete_pair_and_matching_manifest(self):
+        for edit, message in (
+            ({'partial': True}, 'complete Ubuntu cloud run'),
+            ({'cpus': [1]}, 'both kernels at both CPU counts'),
+            ({'cpus': [True, 4]}, 'both kernels at both CPU counts'),
+            ({'python': False}, 'matching Python selection'),
+            ({'qemu_sha256': 'other'}, 'QEMU executable digest changed'),
+            ({'disk_sha256': 'other'}, 'pristine disk digest changed'),
+            ({'kernels': {'linux': 'other'}}, 'kernel image digest changed'),
+            ({'boots': []}, 'missing Ubuntu cloud boots'),
+        ):
+            with self.subTest(edit=edit), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                with cloud_fixture(root) as report:
+                    report.update(edit)
+                    CHECK['write_json'](root / 'result.json', report)
+                    with self.assertRaisesRegex(ValueError, message):
+                        CHECK['retained_cloud_inputs'](root)
+
+    def test_cloud_rechecks_all_saved_evidence(self):
+        for relative, replacement, message in (
+            ('qemu', b'other', 'QEMU executable digest changed'),
+            ('linux.Image', b'other', 'kernel image digest changed'),
+            ('keruba.Image', b'other', 'kernel image digest changed'),
+            ('pristine.img', b'other', 'pristine disk digest changed'),
+            ('1cpu-linux/launch.json', b'{}', 'wrong QEMU command'),
+            ('4cpu-linux/stdin.bin', b'other', 'wrong serial input'),
+            ('1cpu-keruba/status.json', b'1\n', 'QEMU failed'),
+            ('4cpu-keruba/qemu-stderr.bin', b'other', 'QEMU failed'),
+            ('4cpu-keruba/serial.bin', b'other', 'serial digest changed'),
+            ('4cpu-keruba/root.img', b'other', 'post-shutdown disk digest changed'),
+        ):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                with cloud_fixture(root, python=False):
+                    (root / relative).write_bytes(replacement)
+                    with self.assertRaisesRegex(ValueError, message):
+                        CHECK['retained_cloud_inputs'](root)
+
+    def test_cloud_revalidates_serial_with_the_correct_cpus_and_records_observations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with cloud_fixture(root) as report:
+                run, inputs = CHECK['retained_cloud_inputs'](root)
+                self.assertEqual(run, root)
+                self.assertEqual(inputs, [
+                    (boot['case'], root / boot['case'] / 'root.img', boot['after'])
+                    for boot in report['boots']
+                ])
+                boot = report['boots'][-1]
+                boot['observations'][-1] = 'wrong'
+                CHECK['write_json'](root / 'result.json', report)
+                with self.assertRaisesRegex(ValueError, 'observations differ'):
+                    CHECK['retained_cloud_inputs'](root)
+                boot['observations'][-1] = 'END'
+                serial = root / boot['case'] / 'serial.bin'
+                serial.write_bytes(CLOUD_SAMPLE('keruba', 1, True))
+                boot['serial_sha256'] = CHECK['CLOUD']['CLOUD']['sha'](serial)
+                CHECK['write_json'](root / 'result.json', report)
+                with self.assertRaisesRegex(ValueError, 'Keruba CPU count'):
+                    CHECK['retained_cloud_inputs'](root)
+
+    def test_cloud_cli_verifies_four_journals_with_pinned_readonly_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = (Path(tmp) / 'retained').resolve()
+            root.mkdir()
+            out = root.parent / 'journals'
+
+            def initramfs(work, _busybox):
+                initrd = work / 'verify.cpio'
+                initrd.write_bytes(b'fixture initramfs')
+                return initrd
+
+            def boot(command, _timeout, work):
+                flags = json.loads(command[command.index('-blockdev') + 1])
+                self.assertTrue(flags['read-only'])
+                self.assertTrue(flags['file']['read-only'])
+                self.assertEqual(Path(flags['file']['filename']), work / 'journal.img')
+                raw = transcript(CHECK['CLOUD_PROBE'])
+                (work / 'serial.bin').write_bytes(raw)
+                return raw, b'', 0
+
+            with (cloud_fixture(root) as report,
+                  patch.dict(CHECK['run'].__globals__, initramfs=initramfs),
+                  patch.dict(CHECK['CONSOLE'], qemu_binary=lambda _: str(root / 'qemu'),
+                             linux_image=lambda _: root / 'linux.Image'),
+                  patch.dict(CHECK['SMOKE'], boot=boot)):
+                CHECK['main']([str(out), '--cloud-run', str(root)])
+            verified = json.loads((out / 'result.json').read_text())
+            self.assertEqual(verified['cloud_run'], str(root))
+            self.assertEqual([result['case'] for result in verified['journals']],
+                             [boot['case'] for boot in report['boots']])
+            self.assertTrue(all(result['journal'] == PATH.decode() for result in verified['journals']))
 
     def test_readonly_guest_arguments_and_copy_digest(self):
         with tempfile.TemporaryDirectory() as tmp:

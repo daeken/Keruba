@@ -114,6 +114,8 @@ ubuntu# uname -a
 Linux ubuntu 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
 ubuntu# cat /proc/1/comm
 systemd
+ubuntu# systemctl is-system-running --wait
+running
 ubuntu# systemctl is-active systemd-journald
 active
 ubuntu# python3 -V

@@ -13,10 +13,12 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 SERVER = runpy.run_path(str(HERE / 'server_check.py'))
+CLOUD = runpy.run_path(str(HERE / 'cloud_check.py'))
 CONSOLE, REF, SMOKE = (SERVER[name] for name in ('CONSOLE', 'REF', 'SMOKE'))
 require, sha, write_json = (SERVER[name] for name in ('require', 'sha', 'write_json'))
 EXT4 = CONSOLE['BASE']['EXT4']
 PROBE = SERVER['PROBE'].encode()
+CLOUD_PROBE = CLOUD['JOURNAL_MESSAGE']
 PREFIX = b'KERUBA-JOURNAL-'
 FILE = PREFIX + b'FILE: '
 JOURNAL = re.compile(rb'/var/log/journal/[0-9a-f]{32}/system\.journal')
@@ -101,8 +103,12 @@ def initramfs(out, busybox):
     return initrd
 
 
-def check_serial(raw):
-    lines = raw.replace(b'\r', b'').splitlines()
+def check_serial(raw, probe=PROBE):
+    if probe == CLOUD_PROBE:
+        # Accept serial CRLF while preserving any CR inside a journal line.
+        lines = [line.rstrip(b'\r') for line in raw.removesuffix(b'\n').split(b'\n')]
+    else:
+        lines = raw.replace(b'\r', b'').splitlines()
     files = [line for line in lines if line.startswith(FILE)]
     require(len(files) == 1 and JOURNAL.fullmatch(files[0][len(FILE):]),
             'expected exactly one persistent system.journal path')
@@ -120,8 +126,8 @@ def check_serial(raw):
     require(lines[verify_start + 1:verify_end] == [b'PASS: ' + path],
             'journalctl --verify did not report a single PASS for the system journal')
     entries = lines[entries_start + 1:entries_end]
-    require(entries.count(PROBE) == 1, 'missing or repeated exact Ubuntu Server probe in the journal')
-    require(entries.count(b'Journal stopped') == 1 and entries.index(PROBE) < entries.index(b'Journal stopped'),
+    require(entries.count(probe) == 1, 'missing or repeated exact Ubuntu Server probe in the journal')
+    require(entries.count(b'Journal stopped') == 1 and entries.index(probe) < entries.index(b'Journal stopped'),
             'missing, repeated or out-of-order journal shutdown entry')
     require(status < len(lines) - 1 and lines[-1].endswith(b'reboot: Power down')
             and not any(b'Kernel panic' in line for line in lines), 'verifier did not power down cleanly')
@@ -155,7 +161,65 @@ def retained_inputs(directory):
     return run, inputs
 
 
-def verify_disk(out, qemu, kernel, initrd, source, expected, timeout):
+def retained_cloud_inputs(directory):
+    run = directory.expanduser().resolve(strict=True)
+    report = json.loads((run / 'result.json').read_text())
+    machine = json.loads((run / 'machine.json').read_text())
+    systems, counts = list(CLOUD['SYSTEMS']), list(CLOUD['COUNTS'])
+    require(report['schema'] == machine['schema'] == CLOUD['SCHEMA'] and report['partial'] is False,
+            'expected a complete Ubuntu cloud run')
+    python = report['python']
+    require(type(python) is bool and machine['python'] is python
+            and all(record['systems'] == systems and record['cpus'] == counts
+                    and all(type(cpus) is int for cpus in record['cpus'])
+                    for record in (machine, report)),
+            'expected both kernels at both CPU counts and matching Python selection')
+
+    cloud = CLOUD['CLOUD']
+    cloud_sha = cloud['sha']
+    qemu = machine['qemu']
+    require(Path(qemu).is_absolute() and Path(qemu).is_file()
+            and cloud_sha(Path(qemu)) == machine['qemu_sha256'] == report['qemu_sha256'],
+            'cloud run QEMU executable digest changed')
+    before = cloud_sha(run / 'pristine.img')
+    require(before == cloud['DISK_SHA'] == report['disk_sha256'], 'cloud run pristine disk digest changed')
+    kernels = {system: cloud_sha(run / f'{system}.Image') for system in systems}
+    require(kernels == report['kernels'] and kernels['linux'] == REF.LINUX_IMAGE_SHA,
+            'cloud run kernel image digest changed')
+
+    stdin = b''.join(data for _, data in CLOUD['drive'](python))
+    remaining = {(system, cpus) for system in systems for cpus in counts}
+    inputs = []
+    for boot in report['boots']:
+        system, cpus = boot['system'], boot['cpus']
+        case = f'{cpus}cpu-{system}'
+        require(type(cpus) is int and (system, cpus) in remaining and boot['case'] == case,
+                'unexpected or repeated cloud boot')
+        remaining.remove((system, cpus))
+        evidence = run / case
+        disk = evidence / 'root.img'
+        command = CLOUD['SYSTEMD_CONSOLE']['command'](qemu, run / f'{system}.Image', disk, cpus, cloud=True)
+        require(boot['before'] == before
+                and json.loads((evidence / 'launch.json').read_text()) == {'argv': command, 'before': before},
+                f'wrong QEMU command or pristine disk in {evidence}')
+        require((evidence / 'stdin.bin').read_bytes() == stdin, f'wrong serial input in {evidence}')
+        require((evidence / 'status.json').read_bytes() == b'0\n'
+                and not (evidence / 'qemu-stderr.bin').read_bytes(), f'QEMU failed in {evidence}')
+        serial = evidence / 'serial.bin'
+        require(cloud_sha(serial) == boot['serial_sha256'], f'cloud run serial digest changed in {evidence}')
+        try:
+            observations = CLOUD['check_serial'](serial.read_bytes(), system, cpus, python)
+        except ValueError as error:
+            raise ValueError(f'{serial}: {error}') from error
+        require(all(boot[key] == value for key, value in observations.items()),
+                f'cloud run observations differ in {evidence}')
+        require(cloud_sha(disk) == boot['after'], f'cloud run post-shutdown disk digest changed in {evidence}')
+        inputs.append((case, disk, boot['after']))
+    require(not remaining, 'missing Ubuntu cloud boots')
+    return run, inputs
+
+
+def verify_disk(out, qemu, kernel, initrd, source, expected, timeout, *, probe=PROBE):
     out.mkdir()
     initial = sha(source)
     require(expected is None or initial == expected, f'post-shutdown disk digest differs for {source}')
@@ -169,7 +233,7 @@ def verify_disk(out, qemu, kernel, initrd, source, expected, timeout):
         raw, stderr, status = SMOKE['boot'](command, timeout, out)
         write_json(out / 'status.json', status)
         require(status == 0 and not stderr, 'verifier QEMU failed')
-        journal = check_serial(raw)
+        journal = check_serial(raw, probe)
     except (SMOKE['SmokeError'], ValueError) as error:
         raise ValueError(f'{serial}: {error}') from error
     finally:
@@ -181,10 +245,12 @@ def verify_disk(out, qemu, kernel, initrd, source, expected, timeout):
 
 
 def run(args):
+    server_run = cloud_run = None
     if args.server_run is not None:
         server_run, inputs = retained_inputs(args.server_run)
+    elif args.cloud_run is not None:
+        cloud_run, inputs = retained_cloud_inputs(args.cloud_run)
     else:
-        server_run = None
         inputs = [(f'input-{i}', source.expanduser().resolve(strict=True), None)
                   for i, source in enumerate(args.disk, 1)]
     out = args.out.expanduser().resolve()
@@ -194,13 +260,18 @@ def run(args):
     initrd = initramfs(out, args.busybox)
     shutil.copyfile(kernel, out / 'linux.Image')
     results = []
+    probe = CLOUD_PROBE if cloud_run is not None else PROBE
     for case, source, expected in inputs:
         print(f'Checking persistent journal in {case}', flush=True)
-        results.append(verify_disk(out / case, qemu, out / 'linux.Image', initrd, source, expected, args.timeout))
+        results.append(verify_disk(out / case, qemu, out / 'linux.Image', initrd,
+                                   source, expected, args.timeout, probe=probe))
     report = out / 'result.json'
-    write_json(report, {'schema': 'keruba-ubuntu-journal/1', 'server_run': str(server_run) if server_run else None,
-                        'linux_sha256': REF.LINUX_IMAGE_SHA, 'qemu_sha256': sha(Path(qemu)),
-                        'initramfs_sha256': sha(initrd), 'journals': results})
+    summary = {'schema': 'keruba-ubuntu-journal/1', 'server_run': str(server_run) if server_run else None,
+               'linux_sha256': REF.LINUX_IMAGE_SHA, 'qemu_sha256': sha(Path(qemu)),
+               'initramfs_sha256': sha(initrd), 'journals': results}
+    if cloud_run is not None:
+        summary['cloud_run'] = str(cloud_run)
+    write_json(report, summary)
     print(f'PASS {len(results)} persistent Ubuntu journal checks ({report})')
 
 
@@ -209,6 +280,7 @@ def main(argv=None):
     cli.add_argument('out', type=Path, help='new directory for private verifier disks and logs')
     inputs = cli.add_mutually_exclusive_group(required=True)
     inputs.add_argument('--server-run', type=Path, help='retained server_check.py run directory')
+    inputs.add_argument('--cloud-run', type=Path, help='complete retained cloud_check.py run directory')
     inputs.add_argument('--disk', type=Path, action='append', help='direct test disk for development, repeatable')
     cli.add_argument('--busybox', type=Path, default=EXT4['BUSYBOX'], help='pinned static AArch64 BusyBox')
     cli.add_argument('--linux-image', type=Path, default=CONSOLE['LINUX'])

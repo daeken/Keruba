@@ -23,7 +23,7 @@ The [Arm serial console](images/alpine-aarch64.png) and
 [local SSH session](images/alpine-aarch64-ssh.png) show this identity
 in Alpine's own `uname -a`. On an x86-64 KVM host, BusyBox printed
 `Linux 6.12.121-keruba Keruba Linux personality x86_64` during the
-one- and four-CPU [terminal tests](../compat/x86_64/check_smoke.py).
+one- through four-CPU [terminal tests](../compat/x86_64/check_smoke.py).
 The older recorded results retain the identity of the tested kernels.
 
 ## Alpine on AArch64

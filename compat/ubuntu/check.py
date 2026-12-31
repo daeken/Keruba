@@ -19,9 +19,7 @@ sha = CONSOLE['sha']
 SYSTEMS = ('keruba', 'linux')
 PHASES = ('write', 'reboot')
 
-OBSERVE = r'''echo UBUNTU-BEGIN
-/usr/bin/uname -sm
-/usr/bin/cat /etc/os-release
+OBSERVE = r'''/usr/bin/cat /etc/os-release
 printf 'bash=%s\n' "$BASH_VERSION"
 /bin/dash -c 'printf "dash=%s\n" "$((6 * 7))"'
 /usr/bin/dpkg-query -W bash dash libc6
@@ -99,8 +97,8 @@ echo "$uname"
 
 def drive(phase, *, legacy=False):
     script = "shopt -q login_shell && [[ $- == *m* ]] && /bin/bash -euo pipefail -s <<'UBUNTU-CHECK'\n"
-    observe = OBSERVE if legacy else OBSERVE.replace('/usr/bin/uname -sm\n', IDENTITY)
-    script += observe + WORKLOAD[phase]
+    script += 'echo UBUNTU-BEGIN\n' + ('/usr/bin/uname -sm\n' if legacy else IDENTITY)
+    script += OBSERVE + WORKLOAD[phase]
     script += "echo UBUNTU-END\nUBUNTU-CHECK\nprintf '\\nUBUNTU-STATUS:%s\\n' \"$?\"\n"
     return [(CONSOLE['PROMPT'], script.encode()), (b'\r\nUBUNTU-STATUS:', b'exit\n')]
 

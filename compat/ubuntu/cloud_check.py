@@ -22,11 +22,16 @@ SYSTEMD_VERSION = SERVER['SYSTEMD_VERSION']
 PYTHON_VERSION = '3.14.3-0ubuntu2'
 PROBE_PREFIX = 'CLOUD-CHECK '
 INSTALLED_PACKAGES = 614
-COMMANDS = (
+SCHEMA = 'keruba-ubuntu-cloud/2'
+BASELINE_SCHEMA = 'keruba-ubuntu-cloud/1'
+JOURNAL_MESSAGE = b'Keruba Ubuntu Server journal check'
+START = (
     b"printf '\\nCLOUD-CHECK BEGIN\\n'; [[ $- == *i* && $- == *m* && -t 0 && -t 1 && -t 2 && $EUID == 0 ]]"
     b" && echo 'CLOUD-CHECK shell=interactive-tty-root'",
     b". /etc/os-release && [[ $ID == ubuntu ]] && printf 'CLOUD-CHECK release=%s\\n' \"$PRETTY_NAME\"",
-    b"IFS= read -r pid1 </proc/1/comm && printf 'CLOUD-CHECK pid1=%s\\n' \"$pid1\"; printf 'CLOUD-CHECK uname='; uname -sm",
+)
+PID = b"IFS= read -r pid1 </proc/1/comm && printf 'CLOUD-CHECK pid1=%s\\n' \"$pid1\""
+COMMANDS = (
     b"systemctl --quiet is-active systemd-journald.service && echo 'CLOUD-CHECK journal=active'",
     b"[[ $(systemctl show -p LoadState --value ssh.socket) == masked ]] && ! systemctl --quiet is-active ssh.socket ssh.service"
     b" && echo 'CLOUD-CHECK ssh=masked-inactive'",
@@ -37,12 +42,38 @@ COMMANDS = (
     b"sleep 1 & fg %1 && echo 'CLOUD-CHECK job-control=ok'",
 )
 PYTHON = b"/usr/bin/python3 -I -S -c 'print(\"CLOUD-CHECK python=\" + str(6 * 7))'"
+# Keep the original input sequence available for review of early boots.
+IDENTITY = (b"uname=$(/usr/bin/uname -srm); [[ $uname = \"$(</proc/sys/kernel/ostype) "
+            b"$(</proc/sys/kernel/osrelease) aarch64\" && $(uname -v) = \"$(</proc/sys/kernel/version)\""
+            b" && $(</proc/version) = \"Linux version $(</proc/sys/kernel/osrelease) \"* ]]"
+            b" && printf 'CLOUD-CHECK uname=%s\\n' \"$uname\"")
+SYSTEM = (
+    b"systemctl is-system-running --wait | grep -qx running && echo 'CLOUD-CHECK system=running'",
+    b"printf '%s\\n' '" + JOURNAL_MESSAGE + b"' | systemd-cat -t keruba-check"
+    b" && journalctl --sync && echo 'CLOUD-CHECK journal=synced'",
+    b"libs=$(/sbin/ldconfig -p) && [[ $libs = *'libicudata.so.78 '* && $libs = *'libpython3.14.so.1.0 '* ]]"
+    b" && echo 'CLOUD-CHECK linker-cache=icu,python'",
+)
+RUNTIME = (b"/usr/bin/python3 -I -S -c 'import os,select,sys; os.dup2(1,255); "
+           b"print(\"CLOUD-CHECK runtime=\" + sys.version.split()[0], os.uname().sysname, "
+           b"os.uname().release, select.select([],[255],[],0)[1])'")
+LARGE_MAP = (b"/usr/bin/python3 -I -S -c 'import mmap,os; "
+             b"f=open(\"/usr/lib/aarch64-linux-gnu/libicudata.so.78\",\"rb\"); "
+             b"m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); "
+             b"print(\"CLOUD-CHECK shared=\"+str(len(m)), m[:4].hex(), "
+             b"m[-4096:]==os.pread(f.fileno(),4096,len(m)-4096))'")
 WARNINGS = re.compile(r'\b(?:failed|warning|warn|ignored|ignoring|not supported|not implemented|timed out)\b', re.I)
 FATAL = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'EXT4-fs error', 'Keruba disk shutdown errno')
 
 
-def drive(python=False):
-    commands = COMMANDS + ((PYTHON,) if python else ()) + (b"echo 'CLOUD-CHECK END'", b'exit 0')
+def drive(python=False, *, legacy=False):
+    if legacy:
+        commands = (*START, PID + b"; printf 'CLOUD-CHECK uname='; uname -sm", *COMMANDS)
+    else:
+        commands = (*START, PID, IDENTITY, *COMMANDS, *SYSTEM)
+    if python:
+        commands += (PYTHON,) if legacy else (PYTHON, RUNTIME, LARGE_MAP)
+    commands += (b"echo 'CLOUD-CHECK END'", b'exit 0')
     return [(CONSOLE['PROMPT'], entry + b'\n') for entry in commands]
 
 
@@ -94,18 +125,23 @@ def check_transport(lines, system, cpus):
     return console, stopped
 
 
-def check_serial(raw, system, cpus, python=False):
+def check_serial(raw, system, cpus, python=False, *, legacy=False):
     lines = serial_lines(raw)
     console, stopped = check_transport(lines, system, cpus)
-    uname = 'Linux aarch64' if system == 'linux' else 'Keruba aarch64'
+    uname = CONSOLE['identity'](system, legacy=legacy)
     fields = [
         'BEGIN', 'shell=interactive-tty-root', 'release=Ubuntu 26.04.1 LTS', 'pid1=systemd',
         f'uname={uname}', 'journal=active', 'ssh=masked-inactive', 'cloud-init=disabled',
         f'packages={INSTALLED_PACKAGES}', f'package=python3 installed {PYTHON_VERSION}',
         f'package=systemd installed {SYSTEMD_VERSION}', 'job-control=ok',
     ]
+    if not legacy:
+        fields.extend(('system=running', 'journal=synced', 'linker-cache=icu,python'))
     if python:
         fields.append('python=42')
+        if not legacy:
+            fields.extend((f'runtime=3.14.4 {uname.removesuffix(" aarch64")} [255]',
+                           'shared=33163072 7f454c46 True'))
     fields.append('END')
     observed = [line.removeprefix(PROBE_PREFIX) for line in lines if line.startswith(PROBE_PREFIX)]
     require(observed == fields, f'wrong full Server observations: {observed!r}')
@@ -123,7 +159,7 @@ def prepare(args, out):
     shutil.copyfile(linux, out / 'linux.Image')
     if keruba is not None:
         shutil.copyfile(keruba, out / 'keruba.Image')
-    write_json(out / 'machine.json', {'qemu': qemu, 'qemu_sha256': CLOUD['sha'](Path(qemu)),
+    write_json(out / 'machine.json', {'schema': SCHEMA, 'qemu': qemu, 'qemu_sha256': CLOUD['sha'](Path(qemu)),
                                      'cpus': [args.cpus] if args.cpus else list(COUNTS),
                                      'systems': ['linux'] if args.linux_only else list(SYSTEMS),
                                      'python': args.python})
@@ -141,7 +177,7 @@ def boot_case(case, pristine, command, timeout, requests):
     write_json(case / 'status.json', status)
 
 
-def inspect_case(case, command, before, system, cpus, python, requests):
+def inspect_case(case, command, before, system, cpus, python, requests, *, legacy=False):
     require(json.loads((case / 'launch.json').read_text()) == {'argv': command, 'before': before},
             f'wrong QEMU command or pristine disk in {case}')
     require((case / 'stdin.bin').read_bytes() == b''.join(data for _, data in requests),
@@ -150,7 +186,7 @@ def inspect_case(case, command, before, system, cpus, python, requests):
             f'QEMU failed in {case}')
     serial = case / 'serial.bin'
     try:
-        observed = check_serial(serial.read_bytes(), system, cpus, python)
+        observed = check_serial(serial.read_bytes(), system, cpus, python, legacy=legacy)
     except ValueError as error:
         raise ValueError(f'{serial}: {error}') from error
     disk = case / 'root.img'
@@ -177,19 +213,22 @@ def run(args):
     kernels = {system: CLOUD['sha'](out / f'{system}.Image') for system in systems}
     require(kernels['linux'] == REF.LINUX_IMAGE_SHA, 'unexpected Linux Image SHA-256')
 
-    requests = drive(python)
+    schema = machine.get('schema', BASELINE_SCHEMA)
+    legacy = args.review and schema == BASELINE_SCHEMA
+    require(legacy or schema == SCHEMA, 'unexpected cloud evidence schema')
+    requests = drive(python, legacy=legacy)
     boots = []
     for system in systems:
         for cpus in cpus_list:
             case = out / f'{cpus}cpu-{system}'
-            command = SYSTEMD_CONSOLE['command'](qemu, out / f'{system}.Image', case / 'root.img', cpus, cloud=True)
+            command = SYSTEMD_CONSOLE['command'](qemu, out / f'{system}.Image', case / 'root.img', cpus, cloud=True, legacy=legacy)
             print(f'Checking full Ubuntu Server on {case.name}', flush=True)
             if not args.review:
                 boot_case(case, pristine, command, args.timeout, requests)
-            boots.append(inspect_case(case, command, before, system, cpus, python, requests))
+            boots.append(inspect_case(case, command, before, system, cpus, python, requests, legacy=legacy))
 
     partial = systems != list(SYSTEMS) or cpus_list != list(COUNTS)
-    results = {'schema': 'keruba-ubuntu-cloud/1', 'partial': partial, 'systems': systems, 'cpus': cpus_list,
+    results = {'schema': schema, 'partial': partial, 'systems': systems, 'cpus': cpus_list,
                'disk_sha256': before, 'kernels': kernels, 'qemu_sha256': machine['qemu_sha256'],
                'python': python, 'boots': boots}
     report = out / 'result.json'
@@ -210,7 +249,7 @@ def main(argv=None):
     images.add_argument('--kernel', type=Path, help='prebuilt network-enabled Keruba Image with --server-root')
     images.add_argument('--linux-only', action='store_true', help='collect a partial run on pinned Linux')
     cli.add_argument('--cpus', type=int, choices=COUNTS, help='CPU count (default: run both counts)')
-    cli.add_argument('--python', action='store_true', help='also run a short native Python arithmetic check')
+    cli.add_argument('--python', action='store_true', help='also exercise native Python, select and a large shared file mapping')
     cli.add_argument('--linux-image', type=Path, default=CONSOLE['LINUX'])
     cli.add_argument('--qemu', default='qemu-system-aarch64')
     cli.add_argument('--timeout', type=int, default=1800, help='seconds per boot (default: 1800)')

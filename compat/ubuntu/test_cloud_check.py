@@ -9,15 +9,15 @@ CHECK = runpy.run_path(str(Path(__file__).with_name('cloud_check.py')))
 WORK = Path(__file__).resolve().parents[2] / 'target/integration'
 
 
-def transcript(system='linux', cpus=1, python=False):
+def transcript(system='linux', cpus=1, python=False, *, legacy=False):
     if system == 'linux':
-        uname = 'Linux aarch64'
+        uname = 'Linux aarch64' if legacy else 'Linux 6.12.121 aarch64'
         before = [f"[    0.000000] Linux version {CHECK['REF'].LINUX_VERSION} (builder)",
                   f"[    0.040000] smp: Brought up 1 node, {cpus} CPU{'s' if cpus > 1 else ''}",
                   '[    0.060000] Run /sbin/init as init process']
         after = ['[    6.080000] reboot: Power down']
     else:
-        uname = 'Keruba aarch64'
+        uname = 'Keruba aarch64' if legacy else 'Linux 6.12.121-keruba aarch64'
         before = ['Keruba EL0 /sbin/init entry=0x401000']
         after = ['Keruba power down']
         if cpus > 1:
@@ -37,8 +37,14 @@ def transcript(system='linux', cpus=1, python=False):
         'CLOUD-CHECK packages=614', f"CLOUD-CHECK package=python3 installed {CHECK['PYTHON_VERSION']}",
         f"CLOUD-CHECK package=systemd installed {CHECK['SYSTEMD_VERSION']}", 'CLOUD-CHECK job-control=ok',
     ]
+    if not legacy:
+        probe.extend(['CLOUD-CHECK system=running', 'CLOUD-CHECK journal=synced',
+                      'CLOUD-CHECK linker-cache=icu,python'])
     if python:
         probe.append('CLOUD-CHECK python=42')
+        if not legacy:
+            probe.extend([f'CLOUD-CHECK runtime=3.14.4 {uname.removesuffix(" aarch64")} [255]',
+                          'CLOUD-CHECK shared=33163072 7f454c46 True'])
     probe.append('CLOUD-CHECK END')
     shutdown = ['keruba-console.service: Deactivated successfully.',
                 '[  OK  ] Reached target poweroff.target - System Power Off.',
@@ -58,7 +64,7 @@ class FullUbuntuServerCheck(unittest.TestCase):
 
     def test_rejects_wrong_or_missing_shell_observations(self):
         raw = transcript()
-        for mark in (b'Ubuntu 26.04.1 LTS', b'pid1=systemd', b'uname=Linux aarch64', b'journal=active',
+        for mark in (b'Ubuntu 26.04.1 LTS', b'pid1=systemd', b'uname=Linux 6.12.121 aarch64', b'journal=active',
                      b'packages=614', b'package=systemd installed', b'package=python3 installed',
                      b'ssh=masked-inactive', b'cloud-init=disabled', b'job-control=ok'):
             with self.subTest(mark=mark), self.assertRaisesRegex(ValueError, 'wrong full Server observations'):
@@ -67,10 +73,25 @@ class FullUbuntuServerCheck(unittest.TestCase):
             duplicate = raw.replace(b'CLOUD-CHECK END', b'CLOUD-CHECK packages=614\r\nCLOUD-CHECK END')
             CHECK['check_serial'](duplicate, 'linux', 1)
 
+    def test_linux_compatibility_identity_and_runtime_are_distinct_from_reference_linux(self):
+        raw = transcript('keruba', 4, True)
+        for tag in (b'6.12.121-keruba', b'system=running', b'journal=synced', b'linker-cache=icu,python',
+                    b'3.14.4 Linux', b'[255]', b'33163072', b'7f454c46', b'True'):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, 'wrong full Server observations'):
+                CHECK['check_serial'](raw.replace(tag, b'wrong', 1), 'keruba', 4, True)
+        old = transcript('keruba', 4, True, legacy=True)
+        CHECK['check_serial'](old, 'keruba', 4, True, legacy=True)
+        with self.assertRaisesRegex(ValueError, 'wrong full Server observations'):
+            CHECK['check_serial'](old, 'keruba', 4, True)
+        commands = b''.join(data for _, data in CHECK['drive'](True))
+        self.assertEqual(commands.count(CHECK['JOURNAL_MESSAGE']), 1)
+        self.assertIn(b'uname -srm', commands)
+        self.assertIn(b'/proc/sys/kernel/osrelease', commands)
+
     def test_python_is_an_independent_probe(self):
         enabled = CHECK['drive'](True)
         disabled = CHECK['drive'](False)
-        self.assertEqual(len(enabled), len(disabled) + 1)
+        self.assertEqual(len(enabled), len(disabled) + 3)
         self.assertIn(CHECK['PYTHON'] + b'\n', [command for _, command in enabled])
         self.assertEqual(enabled[-1][1], b'exit 0\n')
         CHECK['check_serial'](transcript(python=True), 'linux', 1, python=True)

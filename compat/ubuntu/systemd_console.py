@@ -37,10 +37,17 @@ CLOUD_OPTIONS = (
 )
 
 
-def command(qemu, kernel, disk, cpus, *, cloud=False):
+# No interface is provisioned in the local cloud console. Linux otherwise
+# starts an unrelated wait-online job which times out after the shell opens.
+OFFLINE_CONSOLE = 'systemd.mask=systemd-networkd-wait-online.service'
+
+
+def command(qemu, kernel, disk, cpus, *, cloud=False, legacy=False):
     argv = SERVER['command'](CONSOLE, qemu, kernel, disk, cpus)
     if cloud:
         argv[argv.index('-append') + 1] += ' ' + CLOUD_OPTIONS
+        if not legacy:
+            argv[argv.index('-append') + 1] += ' ' + OFFLINE_CONSOLE
     return argv
 
 
