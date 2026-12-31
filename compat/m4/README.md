@@ -19,7 +19,17 @@ Linux-only collector remains independently runnable.
 | BusyBox executable SHA-256 | `825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5` |
 | BusyBox config SHA-256 | `010fd8684baa74f5d917ab21070208c956346f12c6210c26996a3027236f9ea3` |
 | Freestanding executables | Homebrew LLVM Clang 21.1.6 and Rust 1.100.1 LLD 23.1.5 on the original host |
-| Verified archive SHA-256 | `bf9c49191d2fae520b67e4e9f864bd0a1bdef017310de274362f4c66e2bc506c` |
+| Original archive SHA-256 | `bf9c49191d2fae520b67e4e9f864bd0a1bdef017310de274362f4c66e2bc506c` |
+
+The current AArch64 archive has SHA-256
+`f6abcc3dc6269c92adf03026dd194238d1f52fe1415688e00fe9cd5a3e275a3b`.
+The collector pins the interactive shell to CPU 0 before exec. Its
+children inherit this affinity. The batch cases, SMP probes and x86
+collector keep their original scheduling. Some multithreaded TCG
+Linux controls emitted the echo of Ctrl-C after the shell's new line.
+Pinning keeps the shell's part of that exchange on one CPU. We still
+require the original byte order, including the echo, on both kernels.
+The original archive above remains the input for the historical results.
 
 For [SMP](../../docs/smp.md), pass the same `--cpus 2`, `--cpus 3` or
 `--cpus 4` option to the `linux` and `paired` subcommands. Each switches

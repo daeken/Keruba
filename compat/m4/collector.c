@@ -14,6 +14,9 @@ enum {
     SYS_dup3 = 24, SYS_ioctl = 29, SYS_openat = 56, SYS_close = 57,
     SYS_pipe2 = 59, SYS_read = 63, SYS_write = 64, SYS_ppoll = 73,
     SYS_readlinkat = 78, SYS_newfstatat = 79,
+#if defined(__aarch64__)
+    SYS_sched_setaffinity = 122,
+#endif
     SYS_exit = 93, SYS_reboot = 142, SYS_setsid = 157, SYS_clone = 220,
     SYS_execve = 221, SYS_wait4 = 260,
 #endif
@@ -388,6 +391,11 @@ static void interactive(void)
         dup_or_fail((int)tty, 2);
         if (tty >= 3)
             CALL1(close, tty);
+#if defined(__aarch64__)
+        const usize cpu0 = 1;
+        if (CALL3(sched_setaffinity, 0, sizeof(cpu0), &cpu0) != 0)
+            child_error("collector: sched_setaffinity CPU 0 failed\n");
+#endif
         const char *const argv[] = {"sh", "-i", 0};
         CALL3(execve, "/bin/sh", argv, environment);
         child_error("collector: interactive execve failed\n");

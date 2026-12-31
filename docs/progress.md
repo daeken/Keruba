@@ -9,6 +9,21 @@ with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
 processes can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+## Arm console reproducibility
+
+Two fresh multithreaded TCG series at `308d00b` found Linux control
+failures before the comparison could finish. Three boots in the first
+series included unsolicited hrtimer lines. Two more had absent or late
+Ctrl-C echo. In the repeat one boot each at three and four CPUs printed
+the newline before the echo. No such output was accepted or filtered.
+
+With [only the Arm interactive child pinned to CPU 0](../compat/m4/README.md),
+six fresh Linux boots and two paired Keruba boots at **each** of three
+and four CPUs matched the original expected bytes. The only changed
+archive member was `/init`. The control does not constrain the other
+tests or establish an IRQ routing guarantee. Unsolicited kernel lines
+can still fail a strict comparison.
+
 ## Native glibc threads
 
 **31 December 2026 UTC.** At `cdfbd2d`, all 13 cases of the
