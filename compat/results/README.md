@@ -10,6 +10,25 @@ include offline replay of the native boot transcripts and commands for
 a fresh paired run. The Python results contain observations and hashes
 from the full Ubuntu Server guests. The native tests used Ubuntu Base.
 
+## Repeated Ubuntu service
+
+The [service record](ubuntu-service-20261231.json) covers 16 boots at
+`cdfbd2d`, including both cross-boot directions on each architecture and
+CPU count. It keeps the first failed `ctypes` import separate from the
+paired results. The [workload and reproduction steps](../ubuntu/service.md)
+describe the signal handshake, descriptor pressure, memory samples,
+SQLite checks and differences from the Linux and earlier Keruba warnings.
+
+## Anonymous address reservations
+
+[Eight reservation cases](reservations-20261231.json) matched Linux on
+both architectures with initramfs and Server kernels at `e724129`. Each
+pair ran twice on one CPU, 16 boots in total. The
+[probe](../reservations/README.md) includes a 96 MiB reservation, 33
+spaced mappings, partial changes and a fork. It touches only selected
+pages, so this measures address space behavior under a small physical
+memory budget.
+
 ## Raw blocking calls
 
 The [34-case comparison](blocking-20261231.json) ran two repetitions on

@@ -1,0 +1,227 @@
+{
+  "schema": "keruba-reservations/1",
+  "revision": "e724129473b83d9d6bb8eeb7d17263a271441420",
+  "probe_sha256": "6c1597d2cbfa336a0ed4d658599646b4d1e29e0583caf346761165f7df18276d",
+  "runner_sha256": "633960a0a58db19a66a14a58b256eb284d1ae2710fc68a07bd2997fb89928e67",
+  "common_runner_sha256": "8861801b03ed428950ae2591ee3aa27b8667e0d09e274630b7e0e555778e5b94",
+  "profiles": [
+    {
+      "arch": "aarch64",
+      "profile": "initramfs",
+      "cpus": 1,
+      "inputs": {
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "keruba": "edde7f1fcbf7db6068283e5f7371d320a734b53c425a2a0af2407ced04f7388b",
+        "payload": "5dd7f8d47e4f5ba92de53c899d7d2f8ff891518fc42c770ef2a74cec013f1b99"
+      },
+      "qemu": {
+        "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+        "version": "QEMU emulator version 11.1.4"
+      },
+      "boots": [
+        {
+          "name": "linux-1",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "1db163bf895d4489e59eee0b48c39ab7113a193aaacba69ef8c94684db24a661",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "linux-2",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "8b228d6e275bfc4eb6adc9f209ebf0f609d4254331834fcdf154b2bf934111ac",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "keruba-1",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "6696998bf5ba2154699df720cf459157bdb3435f0318ea50a1426d6f7d0593a1",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "keruba-2",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "6696998bf5ba2154699df720cf459157bdb3435f0318ea50a1426d6f7d0593a1",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        }
+      ]
+    },
+    {
+      "arch": "aarch64",
+      "profile": "server",
+      "cpus": 1,
+      "inputs": {
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "keruba": "c7030d155a749dc16e9d41c2c045c52e866188c384a179ef5a04cb2808d5a32c",
+        "payload": "7c8ca859114dc9b909e0e7bd62c297938cef95718870f57dd1739dc568ba29ab"
+      },
+      "qemu": {
+        "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+        "version": "QEMU emulator version 11.1.4"
+      },
+      "boots": [
+        {
+          "name": "linux-1",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "57ae3f397a717d444feb8867323eabb865265f66b5acbc4f146c6bb8c3029b9c",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "linux-2",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "4464e678c3c5bda90ef74e8c9929ea62d5eb0c4f325eecae388ce77d8a23303d",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "keruba-1",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "7af279613e38029eaf77fa9865a459f0a05a001cdc5e6292d7fcfa11f98e9a60",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "keruba-2",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "7af279613e38029eaf77fa9865a459f0a05a001cdc5e6292d7fcfa11f98e9a60",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        }
+      ]
+    },
+    {
+      "arch": "x86_64",
+      "profile": "initramfs",
+      "cpus": 1,
+      "inputs": {
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "keruba": "880305a113d95371e6a2ad65909526d955060867faa94a13b336ef143b989121",
+        "payload": "96979d1ac6f24409cd73bbb3cd68002f36b93f713fbd6be3dfe6752dddc08d1a"
+      },
+      "qemu": {
+        "sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)"
+      },
+      "boots": [
+        {
+          "name": "linux-1",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "d1d43e740150ca31649bfb1dd0510ddd8d6b8c8c9467a39f995d03315927d531",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "linux-2",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "b6c78c1e5daf2b00efdf94e3d3bbbfc6e4ab344c447c28f18bf59f75dc331590",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "keruba-1",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "5d4bd4a91c567c36ac09ebfd86b446863e9ce57ff357247fe4f3203808e9e96b",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "keruba-2",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "5d4bd4a91c567c36ac09ebfd86b446863e9ce57ff357247fe4f3203808e9e96b",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        }
+      ]
+    },
+    {
+      "arch": "x86_64",
+      "profile": "server",
+      "cpus": 1,
+      "inputs": {
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "keruba": "6a2d6a47c82dc45e6cedbfe4a1e88c65c9e4fbc76582bda6e99fab3971bd051c",
+        "payload": "11a1fd7c8b4e64556c1bf8db09835af13cc324678e2b79d625f4bd16c10ab59d"
+      },
+      "qemu": {
+        "sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)"
+      },
+      "boots": [
+        {
+          "name": "linux-1",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "e80a192c1d5c2fc31703e3b2db5ed94052d61d7552235da432c5538fdf4339e3",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "linux-2",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "9f13fb94e379958b19f23af271b15e7c089ead2c91dce01e491e02847b17d4e7",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "keruba-1",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "95d0bca451334ff3da582be96b5b1ae1aa5486d445fb70487a1d69da71fea858",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        },
+        {
+          "name": "keruba-2",
+          "qemu_status": 0,
+          "logs": {
+            "serial.log": "95d0bca451334ff3da582be96b5b1ae1aa5486d445fb70487a1d69da71fea858",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "matched_linux": 8
+        }
+      ]
+    }
+  ],
+  "cases": {
+    "reserve_96_mib": 96,
+    "adjacent_33": 33,
+    "spaced_33": 33,
+    "noreplace_conflict_release": 1,
+    "activate_subrange_zeroes": 3,
+    "hide_restore_preserves": 3,
+    "partial_unmap_replace": 1,
+    "fork_snapshot_independence": 1
+  }
+}

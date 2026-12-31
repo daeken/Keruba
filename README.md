@@ -64,6 +64,12 @@ batches, both Python and `/proc/self/status` report one thread again.
 [All eight boots](compat/results/threads-20261231/python.json) passed
 on the paired Linux and Keruba machines at one and four CPUs.
 
+We also ran a [Python service under systemd](compat/ubuntu/service.md)
+five times per boot. It handles a signal during a pipe read, recovers from
+running out of file descriptors and commits a row to SQLite on each start.
+After a clean shutdown, Linux and Keruba could each read the other's five
+rows and previous boot journal on both architectures.
+
 [![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 
 [See the SSH session and package install](docs/images/alpine-aarch64-ssh.png)

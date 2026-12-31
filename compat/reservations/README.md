@@ -17,6 +17,10 @@ large resident allocations or a particular address-space table size.
 | `partial_unmap_replace` | A fixed replacement spans a hole, a backed page and an untouched reservation. Its new pages are zeroed, and the pages outside the replacement keep their data. |
 | `fork_snapshot_independence` | The child sees the inherited reservations and data, then changes its own copies. The parent checks the child's wait status and observes its original bytes and reservation boundaries. |
 
+The [recorded comparison](../results/reservations-20261231.json) at
+`e724129` matched all eight observations in each of the four profiles,
+twice per kernel on one CPU. The record keeps the input and log hashes.
+
 ## Build and run
 
 Use the toolchain and pinned reference inputs described by the
