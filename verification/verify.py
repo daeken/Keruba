@@ -10,7 +10,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parent.parent
-LINKED = ("frame-window", "retirement", "frame-ids", "space", "geometry",
+LINKED = ("frame-window", "retirement", "x86-leaf", "frame-ids", "space", "geometry",
           "range", "virtqueue", "handoff", "exchange", "selection", "ext4-record",
           "block-range", "journal-plan", "journal-order", "journal-replay", "ext4-groups", "ext4-search", "ext4-packing",
           "ext4-window", "ext4-length")

@@ -287,6 +287,16 @@
       ]
     },
     {
+      "id": "X86-USER-LEAF",
+      "scope": "kernel/linux/src/x86/user_leaf.rs and verification/x86-leaf/proof.rs, 16,384 managed frames at physical 64–128 MiB",
+      "status": "verified",
+      "claim": "The x86-64 leaf codec admits exactly the managed frame indices. Its physical addresses and four permission encodings have the stated bits. Decoding classifies every u64 as vacant, one unique frame and permission, or invalid. Both round trips hold. The proof concerns software words. Hardware translation, CR3 invalidation and the correspondence to live mappings are outside it.",
+      "check": "python3 -B verification/x86-leaf/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-USER-LEAF",
       "scope": "kernel/linux/src/user_leaf.rs and verification/retirement/leaf.rs, 64 MiB pool and four AArch64 L3 word formats",
       "status": "verified",

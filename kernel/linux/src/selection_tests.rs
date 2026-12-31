@@ -4,14 +4,16 @@ use crate::{Call, Registers, memory};
 
 fn with_tasks(test: impl FnOnce(&mut [Task; TASKS])) {
     let mut m = memory::test_bank();
-    let mut tasks = [const { Task::empty() }; TASKS];
+    // Keep the full signal queues and saved contexts out of the small
+    // default host test-thread stack, including during teardown.
+    let mut tasks: Vec<Task> = (0..TASKS).map(|_| Task::empty()).collect();
     for t in &mut tasks {
         let space = m.space().unwrap();
         t.state = State::Live;
         t.context = Some(m.bind(space, Registers::default()));
         t.affinity = 1;
     }
-    test(&mut tasks);
+    test(tasks.as_mut_slice().try_into().unwrap());
     for t in tasks {
         m.destroy(t.context.unwrap().space);
     }
