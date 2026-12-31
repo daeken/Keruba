@@ -294,6 +294,8 @@ impl Kernel<'_> {
             self.memory.destroy(ctx.space)
         }
         task.pending = None;
+        #[cfg(keruba_network)]
+        self.reap_unix_rights();
     }
     pub(crate) fn shutdown(&mut self) -> ! {
         self.flush_serial();

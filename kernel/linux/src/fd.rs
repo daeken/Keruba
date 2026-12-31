@@ -3,6 +3,10 @@ use super::vfs::{DirectoryEntry, Node, Vfs};
 use event::{ClockSample, Control, Delivery, Events, Key, MAX_WATCHES, Readiness, TimerSpec};
 
 pub mod event;
+#[cfg(keruba_network)]
+mod scm;
+#[cfg(keruba_network)]
+pub use scm::PassedFd;
 #[cfg(feature = "disk")]
 mod inotify;
 pub use event::EventTarget;
@@ -390,11 +394,20 @@ impl Files {
         fds: &mut Fds,
         fd: i32,
         fs: &mut Vfs<'_>,
-        mut socket_closed: impl FnMut(usize),
+        socket_closed: impl FnMut(usize),
     ) -> Result<()> {
         let i = usize::try_from(fd).map_err(|_| EBADF)?;
         let d = fds.entries.get_mut(i).and_then(Option::take).ok_or(EBADF)?;
-        let ofd = self.ofds[d.ofd].as_mut().ok_or(EBADF)?;
+        self.release_description(d.ofd, fs, socket_closed)
+    }
+
+    fn release_description(
+        &mut self,
+        index: usize,
+        fs: &mut Vfs<'_>,
+        mut socket_closed: impl FnMut(usize),
+    ) -> Result<()> {
+        let ofd = self.ofds[index].as_mut().ok_or(EBADF)?;
         ofd.refs -= 1;
         if ofd.refs != 0 {
             return Ok(());
@@ -413,9 +426,9 @@ impl Files {
         if let Some(link) = &ofd.opened_link {
             fs.release(link.parent)?;
         }
-        self.ofds[d.ofd] = None;
+        self.ofds[index] = None;
         self.events.release(
-            d.ofd,
+            index,
             match target {
                 Target::Event(event) => Some(event),
                 _ => None,

@@ -49,11 +49,92 @@ static const struct addr from = {1, "\0keruba-unix-src\0exact"};
 static const struct addr to = {1, "\0keruba-unix-dst\0exact"};
 enum { STREAM=1, DGRAM=2, SEQ=5, NONBLOCK=0x800, CLOEXEC=0x80000 };
 static int socket(int type) { return ok("socket",S3(198,1,type|NONBLOCK|CLOEXEC,0)); }
+struct rights_cmsg { u64 len; u32 level, type; int fd; u32 pad; };
+struct pollfd { int fd; unsigned short events, revents; };
+struct timespec { long seconds, nsecs; };
+
+static void send_fd(int socket, int fd) {
+    struct rights_cmsg rights = {20,1,1,fd,0};
+    struct vec iov = {"f",1};
+    struct msg msg = {0,0,0,&iov,1,&rights,sizeof rights,0,0};
+    eq("send sole right",S3(211,socket,&msg,0),1);
+}
+
+static int receive_fd(int socket, u32 flags) {
+    char transferred = 0;
+    struct rights_cmsg rights = {0,0,0,-1,0};
+    struct vec iov = {&transferred,1};
+    struct msg msg = {0,0,0,&iov,1,&rights,sizeof rights,0,0};
+    eq("receive sole right",S3(212,socket,&msg,flags),1);
+    eq("right marker",transferred,'f');
+    eq("right cmsg type",rights.type,1);
+    eq("right cmsg len",rights.len,20);
+    eq("right flags",S3(25,rights.fd,1,0),(flags&0x40000000)?1:0);
+    return rights.fd;
+}
+
+static void check_rights(void) {
+    int transport[2], connection[2], pipe[2];
+    char byte=0;
+    eq("transport pair",S(199,1,DGRAM|NONBLOCK,0,transport,0,0),0);
+    const int source=ok("open source",S(56,-100,"/etc/os-release",0,0,0,0));
+    send_fd(transport[0],source);
+    const int peek=receive_fd(transport[1],0x40000002);
+    const int consumed=receive_fd(transport[1],0);
+    eq("peek read",S3(63,peek,&byte,1),1); eq("peek data",byte,'P');
+    eq("source read",S3(63,source,&byte,1),1); eq("source sees shared offset",byte,'R');
+    eq("close first file copy",S1(57,source),0);
+    eq("close peeked file copy",S1(57,peek),0);
+    eq("received read",S3(63,consumed,&byte,1),1); eq("received sees shared offset",byte,'E');
+    eq("close received file copy",S1(57,consumed),0);
+
+    eq("stream pair handoff",S(199,1,STREAM|NONBLOCK,0,connection,0,0),0);
+    send_fd(transport[0],connection[0]);
+    eq("close original stream",S1(57,connection[0]),0);
+    eq("write while peer queued",S3(64,connection[1],"k",1),1);
+    const int peer=receive_fd(transport[1],0x40000000);
+    eq("read from received stream",S3(63,peer,&byte,1),1);
+    eq("stream data",byte,'k');
+    eq("close received stream",S1(57,peer),0);
+    eq("close stream peer",S1(57,connection[1]),0);
+
+    eq("pipe for truncation",S2(59,pipe,NONBLOCK),0);
+    send_fd(transport[0],pipe[0]);
+    eq("close original pipe reader",S1(57,pipe[0]),0);
+    struct pollfd poll={pipe[1],4,0};
+    struct timespec immediate={0,0};
+    eq("poll pipe while reader queued",S(73,&poll,1,&immediate,0,0,0),1);
+    eq("queued reader has no hup",poll.revents&8,0);
+    struct vec iov={&byte,1};
+    struct msg discard={0,0,0,&iov,1,0,0,0,0};
+    eq("discard queued right",S3(212,transport[1],&discard,0),1);
+    eq("discard flag",discard.flags&8,8);
+    eq("poll pipe after discard",S(73,&poll,1,&immediate,0,0,0),1);
+    eq("pipe reader released",poll.revents&8,8);
+    eq("close pipe writer",S1(57,pipe[1]),0);
+
+    eq("pipe for socket close",S2(59,pipe,NONBLOCK),0);
+    send_fd(transport[0],pipe[0]);
+    eq("close queued pipe reader",S1(57,pipe[0]),0);
+    eq("close socket with a queued right",S1(57,transport[1]),0);
+    poll.fd=pipe[1]; poll.revents=0;
+    eq("poll pipe after socket close",S(73,&poll,1,&immediate,0,0,0),1);
+    eq("pipe reader released on socket close",poll.revents&8,8);
+    eq("close remaining pipe",S1(57,pipe[1]),0);
+    eq("close remaining transport",S1(57,transport[0]),0);
+}
+
 void _start(void) {
     const long pid=S1(172,0);
     const int listener=socket(STREAM);
     const int client=socket(STREAM);
     int pathlen=3+length(path.name);
+    int reuse=1;
+    u32 reuse_len=sizeof reuse;
+    eq("set-reuseaddr",S(208,listener,1,2,&reuse,sizeof reuse,0),0);
+    reuse=0;
+    eq("get-reuseaddr",S(209,listener,1,2,&reuse,&reuse_len,0),0);
+    eq("reuseaddr-value",reuse,1);
     eq("bind-path",S3(200,listener,&path,pathlen),0);
     eq("listen",S2(201,listener,1),0);
     eq("empty-accept",S3(202,listener,0,0),-11);
@@ -124,6 +205,7 @@ void _start(void) {
     eq("seq-read-first-byte",data[0],'l');
     eq("seq-peer-close",S1(57,fd[0]),0);
     eq("seq-read-eof",S3(63,fd[1],data,16),0);
+    check_rights();
     show("UNIX-GUEST-PASS\n");
     S1(93,0);
     for (;;) {}

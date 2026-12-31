@@ -293,3 +293,82 @@ fn pathname_identity_follows_rename_and_unlink_detaches_the_socket() {
     unix.close(listener);
     assert_eq!(fs.lookup(ROOT, b"/run/renamed", false), Ok(replacement));
 }
+
+#[test]
+fn ordinary_read_discards_a_queued_right_and_peek_preserves_it() {
+    use keruba_linux::fd::{Fds, Files, Target};
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let (source, dest) = unix.pair(Kind::Stream, Credentials::root(1)).unwrap();
+    let mut files = Files::new();
+    let mut descriptors = Fds::new();
+    let fd = files
+        .install(&mut descriptors, Target::Console, 2, false)
+        .unwrap();
+    let (fd, _) = files.hold_passed(&descriptors, fd).unwrap();
+    let mut rights = Rights::EMPTY;
+    rights.0[0] = Some(Right { fd, socket: None });
+    unix.send_with_rights(source, b"abc", None, Credentials::root(1), rights)
+        .unwrap();
+    unix.send(source, b"def", None, Credentials::root(1))
+        .unwrap();
+    let mut out = [0; 6];
+    for _ in 0..2 {
+        let peeked = unix.receive(dest, &mut out, true, true).unwrap();
+        assert_eq!(peeked.rights, rights);
+        assert_eq!(peeked.copied, 3);
+        assert_eq!(unix.released_fd(), None);
+    }
+    let ordinary = unix.receive(dest, &mut out[..1], false, false).unwrap();
+    assert_eq!(ordinary.rights, Rights::EMPTY);
+    assert_eq!(unix.released_fd(), Some(fd));
+    assert_eq!(unix.released_fd(), None);
+    let rest = unix.receive(dest, &mut out, false, true).unwrap();
+    assert_eq!(&out[..rest.copied], b"bcdef");
+    assert_eq!(rest.rights, Rights::EMPTY);
+}
+
+#[test]
+fn queued_unix_socket_edges_reject_cycles_and_release_on_close() {
+    use keruba_linux::fd::{Fds, Files, Target};
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let cred = Credentials::root(1);
+    let (left, left_sender) = unix.pair(Kind::Seqpacket, cred).unwrap();
+    let (right, right_sender) = unix.pair(Kind::Seqpacket, cred).unwrap();
+    let mut files = Files::new();
+    let mut descriptors = Fds::new();
+    let left_fd = files
+        .install(&mut descriptors, Target::Socket(left), 2, false)
+        .unwrap();
+    let right_fd = files
+        .install(&mut descriptors, Target::Socket(right), 2, false)
+        .unwrap();
+    let (left_fd, _) = files.hold_passed(&descriptors, left_fd).unwrap();
+    let (right_fd, _) = files.hold_passed(&descriptors, right_fd).unwrap();
+    let (mut left_rights, mut right_rights) = (Rights::EMPTY, Rights::EMPTY);
+    left_rights.0[0] = Some(Right {
+        fd: left_fd,
+        socket: Some(left),
+    });
+    right_rights.0[0] = Some(Right {
+        fd: right_fd,
+        socket: Some(right),
+    });
+    assert_eq!(
+        unix.send_with_rights(left_sender, b"self", None, cred, left_rights),
+        Err(40)
+    );
+    assert_eq!(
+        unix.send_with_rights(left_sender, b"first", None, cred, right_rights),
+        Ok(5)
+    );
+    assert_eq!(
+        unix.send_with_rights(right_sender, b"cycle", None, cred, left_rights),
+        Err(40)
+    );
+    assert_eq!(unix.released_fd(), None);
+    unix.close(left);
+    assert_eq!(unix.released_fd(), Some(right_fd));
+    assert_eq!(unix.released_fd(), None);
+}

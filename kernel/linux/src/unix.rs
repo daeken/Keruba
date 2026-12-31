@@ -3,7 +3,7 @@
 #[cfg(feature = "disk")]
 use keruba_linux::vfs::Node;
 use keruba_linux::{
-    fd::{POLLERR, POLLHUP, POLLIN, POLLOUT},
+    fd::{POLLERR, POLLHUP, POLLIN, POLLOUT, PassedFd},
     vfs::Result,
 };
 
@@ -11,6 +11,8 @@ pub(crate) const SOCKETS: usize = 32;
 pub(crate) const BUFFER: usize = 8192;
 pub(crate) const ADDRESS_MAX: usize = 110;
 const RECORDS: usize = 8;
+pub(crate) const MAX_RIGHTS: usize = 8;
+const MAX_IN_FLIGHT: usize = SOCKETS * RECORDS * MAX_RIGHTS;
 const BACKLOG: usize = 8;
 
 const AGAIN: i32 = 11;
@@ -147,11 +149,35 @@ struct Peer {
     generation: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Right {
+    pub(crate) fd: PassedFd,
+    pub(crate) socket: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Rights(pub(crate) [Option<Right>; MAX_RIGHTS]);
+
+impl Rights {
+    pub(crate) const EMPTY: Self = Self([None; MAX_RIGHTS]);
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = Right> {
+        self.0.into_iter().flatten()
+    }
+
+    fn socket_mask(self) -> u32 {
+        self.iter()
+            .filter_map(|right| right.socket)
+            .fold(0, |set, socket| set | (1 << socket))
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Record {
     size: usize,
     from: Address,
     credentials: Credentials,
+    rights: Rights,
 }
 
 impl Record {
@@ -159,6 +185,7 @@ impl Record {
         size: 0,
         from: Address::UNNAMED,
         credentials: Credentials::UNKNOWN,
+        rights: Rights::EMPTY,
     };
 }
 
@@ -183,6 +210,10 @@ impl Queue {
         (self.count != 0).then(|| self.records[self.first])
     }
 
+    fn records(&self) -> impl Iterator<Item = &Record> {
+        (0..self.count).map(|i| &self.records[(self.first + i) % RECORDS])
+    }
+
     fn tail(&self) -> usize {
         (self.first + self.count) % RECORDS
     }
@@ -201,7 +232,9 @@ impl Queue {
     ) -> Result<usize> {
         let merge = !packet
             && self.count != 0
-            && self.records[self.last()].credentials == record.credentials;
+            && self.records[self.last()].credentials == record.credentials
+            && self.records[self.last()].rights == Rights::EMPTY
+            && record.rights == Rights::EMPTY;
         let free = capacity.saturating_sub(self.bytes);
         if packet && payload.len() > capacity {
             return Err(TOO_LARGE);
@@ -243,10 +276,13 @@ impl Queue {
     ) -> Result<Received> {
         let record = self.front().ok_or(AGAIN)?;
         // A credential-bearing stream receive stops at a change of sender.
-        let available = if packet || passcred {
+        let available = if packet || passcred || record.rights != Rights::EMPTY {
             record.size
         } else {
-            self.bytes
+            self.records()
+                .take_while(|packet| packet.rights == Rights::EMPTY)
+                .map(|packet| packet.size)
+                .sum()
         };
         let copied = available.min(out.len());
         let first = copied.min(BUFFER - self.head);
@@ -256,6 +292,9 @@ impl Queue {
             let consumed = if packet { record.size } else { copied };
             self.head = (self.head + consumed) % BUFFER;
             self.bytes -= consumed;
+            if consumed != 0 {
+                self.records[self.first].rights = Rights::EMPTY;
+            }
             if packet {
                 self.pop();
             } else {
@@ -276,6 +315,7 @@ impl Queue {
             size: if packet { available } else { copied },
             from: record.from,
             credentials: passcred.then_some(record.credentials),
+            rights: record.rights,
         })
     }
 
@@ -291,6 +331,7 @@ pub(crate) struct Received {
     pub(crate) size: usize,
     pub(crate) from: Address,
     pub(crate) credentials: Option<Credentials>,
+    pub(crate) rights: Rights,
 }
 
 impl Received {
@@ -299,6 +340,7 @@ impl Received {
         size: 0,
         from: Address::UNNAMED,
         credentials: None,
+        rights: Rights::EMPTY,
     };
 }
 
@@ -361,6 +403,8 @@ pub(crate) struct Unix<'a> {
     entries: [Endpoint; SOCKETS],
     buffers: &'a mut Buffers,
     next_name: u32,
+    released: [Option<PassedFd>; MAX_IN_FLIGHT],
+    released_count: usize,
 }
 
 impl<'a> Unix<'a> {
@@ -369,6 +413,8 @@ impl<'a> Unix<'a> {
             entries: [const { Endpoint::EMPTY }; SOCKETS],
             buffers,
             next_name: 0,
+            released: [None; MAX_IN_FLIGHT],
+            released_count: 0,
         }
     }
 
@@ -408,7 +454,24 @@ impl<'a> Unix<'a> {
         {
             self.entries[peer.slot].error = Some(RESET);
         }
+        let first = self.entries[slot].rx.first;
+        for i in 0..self.entries[slot].rx.count {
+            let rights = self.entries[slot].rx.records[(first + i) % RECORDS].rights;
+            self.defer_release(rights);
+        }
         self.reset(slot);
+    }
+
+    fn defer_release(&mut self, rights: Rights) {
+        for right in rights.iter() {
+            self.released[self.released_count] = Some(right.fd);
+            self.released_count += 1;
+        }
+    }
+
+    pub(crate) fn released_fd(&mut self) -> Option<PassedFd> {
+        self.released_count = self.released_count.checked_sub(1)?;
+        self.released[self.released_count].take()
     }
 
     pub(crate) fn kind(&self, slot: usize) -> Kind {
@@ -650,7 +713,52 @@ impl<'a> Unix<'a> {
         destination: Option<BoundName>,
         credentials: Credentials,
     ) -> Result<usize> {
+        self.send_with_rights(slot, bytes, destination, credentials, Rights::EMPTY)
+    }
+
+    fn ownership_edges(&self, slot: usize) -> u32 {
+        let endpoint = &self.entries[slot];
+        let queued = endpoint
+            .rx
+            .records()
+            .fold(0, |set, record| set | record.rights.socket_mask());
+        endpoint.listener.as_ref().map_or(queued, |listener| {
+            (0..listener.count).fold(queued, |set, i| {
+                set | (1 << listener.queue[(listener.first + i) % BACKLOG])
+            })
+        })
+    }
+
+    // Endpoints own queued references and listeners own unaccepted children.
+    // Peers are weak references. Reject cycles so ordinary close can release
+    // every queued reference without a separate collector.
+    fn creates_cycle(&self, destination: usize, rights: Rights) -> bool {
+        let mut pending = rights.socket_mask();
+        let mut visited = 0;
+        while pending != 0 {
+            let slot = pending.trailing_zeros() as usize;
+            if slot == destination {
+                return true;
+            }
+            visited |= 1 << slot;
+            pending |= self.ownership_edges(slot);
+            pending &= !visited;
+        }
+        false
+    }
+
+    pub(crate) fn send_with_rights(
+        &mut self,
+        slot: usize,
+        bytes: &[u8],
+        destination: Option<BoundName>,
+        credentials: Credentials,
+        rights: Rights,
+    ) -> Result<usize> {
         let kind = self.kind(slot);
+        if kind == Kind::Stream && bytes.is_empty() && rights != Rights::EMPTY {
+            return Err(INVALID);
+        }
         let source = &self.entries[slot];
         if source.write_closed {
             return Err(PIPE);
@@ -687,6 +795,9 @@ impl<'a> Unix<'a> {
         {
             return Err(1);
         }
+        if self.creates_cycle(remote, rights) {
+            return Err(40);
+        }
         let record = Record {
             size: 0,
             from: if kind == Kind::Datagram {
@@ -695,6 +806,7 @@ impl<'a> Unix<'a> {
                 Address::UNNAMED
             },
             credentials,
+            rights,
         };
         let capacity = self.entries[remote].rcvbuf;
         if kind.packet() && bytes.len() > source.sndbuf {
@@ -714,7 +826,7 @@ impl<'a> Unix<'a> {
         slot: usize,
         bytes: &mut [u8],
         peek: bool,
-        read_credentials: bool,
+        read_control: bool,
     ) -> Result<Received> {
         let kind = self.kind(slot);
         let endpoint = &self.entries[slot];
@@ -737,10 +849,21 @@ impl<'a> Unix<'a> {
             }
             return Err(AGAIN);
         }
-        let passcred = read_credentials && endpoint.passcred;
-        self.entries[slot]
-            .rx
-            .receive(&self.buffers[slot], bytes, kind.packet(), peek, passcred)
+        let passcred = read_control && endpoint.passcred;
+        let mut message = self.entries[slot].rx.receive(
+            &self.buffers[slot],
+            bytes,
+            kind.packet(),
+            peek,
+            passcred,
+        )?;
+        if !peek {
+            self.defer_release(message.rights);
+        }
+        if !read_control {
+            message.rights = Rights::EMPTY;
+        }
+        Ok(message)
     }
 
     pub(crate) fn peer_credentials(&self, slot: usize) -> Credentials {

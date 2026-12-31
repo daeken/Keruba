@@ -3,9 +3,13 @@
 use super::{DONTWAIT, INVALID, Kernel, MORE, NOSIGNAL, NOT_SUPPORTED, PEEK, SOCK_FLAGS};
 use crate::{
     net::UNIX_BASE,
-    unix::{ADDRESS_MAX, Address, BUFFER, BoundName, Credentials, Kind},
+    unix::{ADDRESS_MAX, Address, BUFFER, BoundName, Credentials, Kind, MAX_RIGHTS, Right, Rights},
 };
-use keruba_linux::{signal::SignalInfo, vfs::Result};
+use keruba_linux::{
+    fd::{PassedFd, Target},
+    signal::SignalInfo,
+    vfs::Result,
+};
 
 const AF_UNIX: i32 = 1;
 const TRUNC: u32 = 0x20;
@@ -15,6 +19,8 @@ const MAX_IOV: usize = 64;
 const CMSG_HEADER: usize = 16;
 const CMSG_LEN: usize = CMSG_HEADER + 12;
 const CMSG_SPACE: usize = 32;
+const CONTROL_OUT: usize = CMSG_SPACE + CMSG_HEADER + MAX_RIGHTS * 4;
+const CONTROL_IN: usize = MAX_RIGHTS * (CMSG_HEADER + 8) + CMSG_SPACE;
 
 type Views = [(usize, usize); MAX_IOV];
 
@@ -42,6 +48,12 @@ struct Message {
     iov: Views,
     count: usize,
     length: usize,
+}
+
+struct SendControls {
+    credentials: Credentials,
+    fds: [i32; MAX_RIGHTS],
+    count: usize,
 }
 
 impl Kernel<'_> {
@@ -303,30 +315,89 @@ impl Kernel<'_> {
         })
     }
 
-    fn unix_send_credentials(&self, message: &Message) -> Result<Credentials> {
+    fn unix_send_controls(&self, message: &Message) -> Result<SendControls> {
         let actual = self.unix_credentials();
+        let mut controls = SendControls {
+            credentials: actual,
+            fds: [0; MAX_RIGHTS],
+            count: 0,
+        };
         if message.control_len == 0 {
-            return Ok(actual);
+            return Ok(controls);
         }
-        if !(CMSG_HEADER..=CMSG_SPACE).contains(&message.control_len) {
+        if !(CMSG_HEADER..=CONTROL_IN).contains(&message.control_len) {
             return Err(NOT_SUPPORTED);
         }
-        let mut control = [0; CMSG_SPACE];
-        self.copyin(message.control, &mut control[..message.control_len])?;
-        let len = word(&control, 0);
-        if len < CMSG_HEADER || len > message.control_len {
-            return Err(INVALID);
+        let mut raw = [0; CONTROL_IN];
+        self.copyin(message.control, &mut raw[..message.control_len])?;
+        let mut control = &raw[..message.control_len];
+        while control.len() >= CMSG_HEADER {
+            let len = word(control, 0);
+            if len < CMSG_HEADER || len > control.len() {
+                return Err(INVALID);
+            }
+            let bytes = &control[CMSG_HEADER..len];
+            match (number(control, 8), number(control, 12)) {
+                (1, 1) => {
+                    if bytes.len() % 4 != 0 {
+                        return Err(INVALID);
+                    }
+                    if controls.count + bytes.len() / 4 > MAX_RIGHTS {
+                        return Err(90);
+                    }
+                    for fd in bytes.chunks_exact(4) {
+                        controls.fds[controls.count] = i32::from_le_bytes(fd.try_into().unwrap());
+                        controls.count += 1;
+                    }
+                }
+                (1, 2) => {
+                    if len != CMSG_LEN {
+                        return Err(INVALID);
+                    }
+                    if bytes != credentials_bytes(actual) {
+                        return Err(1);
+                    }
+                }
+                _ => return Err(NOT_SUPPORTED),
+            }
+            let next = len.next_multiple_of(8).min(control.len());
+            control = &control[next..];
         }
-        if (number(&control, 8), number(&control, 12)) != (1, 2) {
-            return Err(NOT_SUPPORTED);
+        Ok(controls)
+    }
+
+    fn release_unix_right(&mut self, fd: PassedFd) {
+        self.files
+            .release_passed(fd, &mut self.fs, |id| self.net.close(id))
+            .expect("retained UNIX file description");
+    }
+
+    pub(crate) fn reap_unix_rights(&mut self) {
+        while let Some(fd) = self.net.unix.released_fd() {
+            self.release_unix_right(fd);
         }
-        if len != CMSG_LEN {
-            return Err(INVALID);
+    }
+
+    fn hold_unix_rights(&mut self, fds: &[i32]) -> Result<Rights> {
+        let mut rights = Rights::EMPTY;
+        for (index, &fd) in fds.iter().enumerate() {
+            let (held, target) = match self.files.hold_passed(&self.tasks[self.current].fds, fd) {
+                Ok(value) => value,
+                Err(error) => {
+                    for right in rights.iter() {
+                        self.release_unix_right(right.fd);
+                    }
+                    return Err(error);
+                }
+            };
+            let socket = if let Target::Socket(id) = target {
+                crate::net::unix_slot(id)
+            } else {
+                None
+            };
+            rights.0[index] = Some(Right { fd: held, socket });
         }
-        if control[CMSG_HEADER..CMSG_LEN] != credentials_bytes(actual) {
-            return Err(1);
-        }
-        Ok(actual)
+        Ok(rights)
     }
 
     fn unix_sendmsg(&mut self, slot: usize, address: usize, flags: u32) -> Result<usize> {
@@ -342,7 +413,7 @@ impl Kernel<'_> {
         } else {
             self.unix_destination(message.name, message.name_len, false)?
         };
-        let credentials = self.unix_send_credentials(&message)?;
+        let controls = self.unix_send_controls(&message)?;
         let mut stage = [0; BUFFER];
         let mut copied = 0;
         for &(address, length) in &message.iov[..message.count] {
@@ -354,11 +425,53 @@ impl Kernel<'_> {
             }
         }
         self.net.unix.maybe_autobind(slot)?;
-        let result = self
-            .net
-            .unix
-            .send(slot, &stage[..copied], dest, credentials);
+        let rights = self.hold_unix_rights(&controls.fds[..controls.count])?;
+        let result = self.net.unix.send_with_rights(
+            slot,
+            &stage[..copied],
+            dest,
+            controls.credentials,
+            rights,
+        );
+        if result.is_err() {
+            for right in rights.iter() {
+                self.release_unix_right(right.fd);
+            }
+        }
         self.unix_send_result(result, flags)
+    }
+
+    fn write_unix_rights(
+        &mut self,
+        control: &mut [u8],
+        rights: Rights,
+        cloexec: bool,
+    ) -> (usize, bool) {
+        let space = control.len().saturating_sub(CMSG_HEADER) / 4;
+        let total = rights.iter().count();
+        let mut installed = 0;
+        for right in rights.iter().take(space) {
+            let Ok(fd) =
+                self.files
+                    .install_passed(&mut self.tasks[self.current].fds, right.fd, cloexec)
+            else {
+                break;
+            };
+            let start = CMSG_HEADER + installed * 4;
+            control[start..start + 4].copy_from_slice(&fd.to_le_bytes());
+            installed += 1;
+        }
+        if installed == 0 {
+            return (0, total != 0);
+        }
+        let len = CMSG_HEADER + installed * 4;
+        control[..8].copy_from_slice(&len.to_le_bytes());
+        control[8..12].copy_from_slice(&1u32.to_le_bytes());
+        control[12..16].copy_from_slice(&1u32.to_le_bytes());
+        (
+            len.next_multiple_of(8).min(control.len()),
+            installed != total,
+        )
     }
 
     fn unix_recvmsg(&mut self, slot: usize, address: usize, flags: u32) -> Result<usize> {
@@ -373,8 +486,12 @@ impl Kernel<'_> {
         if with_source {
             self.check_write(message.name, capacity)?;
         }
-        let control_capacity = message.control_len.min(CMSG_SPACE);
-        if message.control != 0 {
+        let control_capacity = if message.control == 0 {
+            0
+        } else {
+            message.control_len.min(CONTROL_OUT)
+        };
+        if control_capacity != 0 {
             self.check_write(message.control, control_capacity)?;
         }
         let mut stage = [0; BUFFER];
@@ -411,20 +528,31 @@ impl Kernel<'_> {
         } else {
             0
         };
+        let mut control = [0; CONTROL_OUT];
         let mut control_len = 0;
         if let Some(credentials) = received.credentials {
-            if message.control == 0 || control_capacity < CMSG_LEN {
+            if control_capacity < CMSG_LEN {
                 out_flags |= CTRUNC;
             }
-            if message.control != 0 && control_capacity >= CMSG_HEADER {
-                let mut control = [0; CMSG_SPACE];
+            if control_capacity >= CMSG_HEADER {
                 control[..8].copy_from_slice(&CMSG_LEN.min(control_capacity).to_le_bytes());
                 control[8..12].copy_from_slice(&1u32.to_le_bytes());
                 control[12..16].copy_from_slice(&2u32.to_le_bytes());
                 control[16..CMSG_LEN].copy_from_slice(&credentials_bytes(credentials));
-                control_len = control_capacity;
-                self.copyout(message.control, &control[..control_len])?;
+                control_len = control_capacity.min(CMSG_SPACE);
             }
+        }
+        let (rights_len, truncated) = self.write_unix_rights(
+            &mut control[control_len..control_capacity],
+            received.rights,
+            flags & CMSG_CLOEXEC != 0,
+        );
+        if truncated {
+            out_flags |= CTRUNC;
+        }
+        control_len += rights_len;
+        if control_len != 0 {
+            self.copyout(message.control, &control[..control_len])?;
         }
         self.copyout(address + 40, &control_len.to_le_bytes())?;
         self.copyout(address + 48, &out_flags.to_le_bytes())?;

@@ -451,6 +451,8 @@ impl Kernel<'_> {
             198..=212 | 242 | 278 => self.socket_call(num, a),
             _ => self.system_call(num, a),
         };
+        #[cfg(keruba_network)]
+        self.reap_unix_rights();
         self.refresh_events();
         result
     }
