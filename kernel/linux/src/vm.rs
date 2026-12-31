@@ -1,6 +1,6 @@
 //! Linux mappings, image protections, and the upward-growing brk.
 //! Private pages are eager snapshots with reservations past EOF.
-//! The large-root profile also supports shared files on tmpfs and ext4.
+//! Large roots support anonymous, tmpfs and ext4 shared mappings.
 
 use crate::{Kernel, memory::Perm, sysfs::O_PATH};
 use keruba_linux::{
@@ -72,7 +72,7 @@ impl Kernel<'_> {
         if len == 0 || !offset.is_multiple_of(PAGE) {
             return Err(22);
         }
-        let shared = cfg!(keruba_shared) && flags & 3 == 1 && flags & ANON == 0;
+        let shared = cfg!(keruba_shared) && flags & 3 == 1;
         if (!shared && flags & 3 != 2)
             || flags & !(3 | FIXED | ANON | NOREPLACE | 0x4000 | 0x20000 | 0x8000 | 0x800) != 0
         {
@@ -131,6 +131,13 @@ impl Kernel<'_> {
             if start > END - bytes {
                 return Err(12);
             }
+        }
+        #[cfg(keruba_shared)]
+        if shared && file.is_none() {
+            let space = &mut self.tasks[self.current].ctx_mut().space;
+            self.memory
+                .map_shared_anonymous(space, start..start + bytes, perm, replace)?;
+            return Ok(start);
         }
         #[cfg(keruba_shared)]
         if let Some(node) = file {

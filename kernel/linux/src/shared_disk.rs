@@ -1,13 +1,13 @@
 //! Live aliases of ext4 files use the disk's range path. The frames are
 //! authoritative until writeback, so ordinary reads overlay them and
 //! ordinary writes update just the accepted prefix in every alias.
-use super::{AliasPlan, Mapping, Memory, Node, PAGE, Range, Result, SLOTS, Space, Vfs};
+use super::{AliasPlan, Backing, Mapping, Memory, Node, PAGE, Range, Result, SLOTS, Space, Vfs};
 use crate::disk::Disk;
 
 impl Memory {
     pub(super) fn clear_unpublished(&mut self, plan: &AliasPlan, count: usize) {
         for (_, slot) in plan.fresh(count) {
-            assert!(self.shared.pages[slot].node.is_none());
+            assert!(self.shared.pages[slot].backing == Backing::Free);
             self.mmu.scrub_cache(slot);
         }
     }
@@ -100,7 +100,7 @@ impl Memory {
         }
         let mut data = [0; PAGE];
         for (slot, page) in self.shared.live_pages().iter().enumerate() {
-            if page.node != Some(node) {
+            if page.backing != Backing::File(node) {
                 continue;
             }
             let start = offset.max(page.offset);
@@ -120,7 +120,7 @@ impl Memory {
         bytes: Option<&[u8]>,
     ) {
         for (slot, page) in self.shared.live_pages().iter().enumerate() {
-            if page.node != Some(node) {
+            if page.backing != Backing::File(node) {
                 continue;
             }
             let start = range.start.max(page.offset);
@@ -169,14 +169,16 @@ impl Memory {
         // with the disk and stages changed bytes in a single transaction.
         let mut done = [false; SLOTS];
         for (slot, page) in pages.iter().enumerate() {
-            let Some(node) = page.node else { continue };
+            let Backing::File(node) = page.backing else {
+                continue;
+            };
             // Never-writable pages cannot contain user changes. No
             // transaction or readback is needed for a read-only scan.
             if done[slot] || !page.user_writable || !include(slot, node) || !fs.on_ext4(node) {
                 continue;
             }
             let selected = pages.iter().enumerate().filter_map(|(i, p)| {
-                if p.node == Some(node) && p.user_writable && include(i, node) {
+                if p.backing == Backing::File(node) && p.user_writable && include(i, node) {
                     done[i] = true;
                     Some((p.offset, i))
                 } else {

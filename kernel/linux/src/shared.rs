@@ -1,7 +1,8 @@
-//! Mutable file pages reside in a disjoint, non-executable pool. Each
-//! (inode generation, page offset) has one copy visible to every alias.
-//! The last withdrawal is followed by writeback, scrub and release.
-//! Kernel access takes place with file-mapping users stopped.
+//! Shared pages reside in a disjoint, non-executable pool. File aliases
+//! share one copy per (inode generation, page offset) until writeback.
+//! Anonymous mappings start with fresh zeroed slots and share them across
+//! fork. Their final withdrawal scrubs and releases the slot immediately.
+//! Kernel access takes place with mutable mapping users stopped.
 //! Server also uses the alias table for immutable executable snapshots.
 //! These have a separate pool, no write permission and no VFS writeback.
 use super::{
@@ -85,9 +86,16 @@ impl Entry {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Backing {
+    Free,
+    Anonymous,
+    File(Node),
+}
+
 #[derive(Clone, Copy)]
 struct Page {
-    node: Option<Node>,
+    backing: Backing,
     offset: usize,
     users: usize,
     // Stays set across mprotect and partial unmaps until the final scrub.
@@ -99,7 +107,7 @@ struct Page {
 }
 impl Page {
     const EMPTY: Self = Self {
-        node: None,
+        backing: Backing::Free,
         offset: 0,
         users: 0,
         user_writable: false,
@@ -121,6 +129,14 @@ const FRESH: u16 = 1 << 15;
 const _: () = assert!(SLOTS < FRESH as usize);
 
 impl AliasPlan {
+    fn empty(count: usize) -> Self {
+        Self {
+            slots: [0; SLOTS],
+            missing: count,
+            writers_outside: 0,
+        }
+    }
+
     fn at(&self, page: usize) -> Option<usize> {
         let entry = self.slots[page];
         if entry & FRESH == 0 {
@@ -172,14 +188,10 @@ impl Tables {
         &self.pages[..self.upper]
     }
     fn plan(&self, node: Node, start: usize, end: usize) -> AliasPlan {
-        let mut plan = AliasPlan {
-            slots: [0; SLOTS],
-            missing: (end - start) / PAGE,
-            writers_outside: 0,
-        };
+        let mut plan = AliasPlan::empty((end - start) / PAGE);
         if self.used != 0 {
             for (slot, page) in self.live_pages().iter().enumerate() {
-                if page.node != Some(node) {
+                if page.backing != Backing::File(node) {
                     continue;
                 }
                 if (start..end).contains(&page.offset) {
@@ -212,7 +224,7 @@ impl Tables {
         let mut free = self.pages[..self.capacity()]
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.node.is_none());
+            .filter(|(_, p)| p.backing == Backing::Free);
         for i in 0..count {
             if plan.at(i).is_none() {
                 let (index, _) = free.next().expect("checked free file-cache capacity");
@@ -221,6 +233,23 @@ impl Tables {
         }
         Ok(())
     }
+    fn occupy(&mut self, index: usize, backing: Backing, offset: usize) {
+        assert!(self.pages[index].backing == Backing::Free);
+        self.pages[index] = Page {
+            backing,
+            offset,
+            ..Page::EMPTY
+        };
+        self.used += 1;
+        self.upper = self.upper.max(index + 1);
+    }
+
+    fn trim(&mut self) {
+        while self.upper > 0 && self.pages[self.upper - 1].backing == Backing::Free {
+            self.upper -= 1;
+        }
+    }
+
     pub(super) fn assert_drained(&self) {
         assert_eq!(self.write_reserved, 0);
         assert_eq!(self.upper, 0);
@@ -234,7 +263,11 @@ impl Tables {
                 .flatten()
                 .all(|e| *e == Entry::EMPTY)
         );
-        assert!(self.pages.iter().all(|p| p.node.is_none() && p.users == 0));
+        assert!(
+            self.pages
+                .iter()
+                .all(|p| p.backing == Backing::Free && p.users == 0)
+        );
     }
 }
 
@@ -261,7 +294,7 @@ impl Memory {
             self.shared.snapshots.assert_live(_i);
         } else {
             let page = self.shared.pages[e.index()];
-            assert!(page.node.is_some() && page.users > 0);
+            assert!(page.backing != Backing::Free && page.users > 0);
         }
         self.mmu.verify_alias(s.key.slot, r, va, e);
         Some(e)
@@ -314,7 +347,8 @@ impl Memory {
             }
         } else {
             let page = &mut self.shared.pages[e.index()];
-            if e.writable() && !page.write_reserved {
+            assert!(page.backing != Backing::Free);
+            if matches!(page.backing, Backing::File(_)) && e.writable() && !page.write_reserved {
                 page.write_reserved = true;
                 self.shared.write_reserved += 1;
                 assert!(self.shared.write_reserved <= self.shared.used);
@@ -341,7 +375,17 @@ impl Memory {
             let page = &mut self.shared.pages[e.index()];
             page.users -= 1;
             if page.users == 0 {
-                self.shared.pending = true;
+                if page.backing == Backing::Anonymous {
+                    // Leaves are gone and this slot cannot be held up by
+                    // (or trigger) writeback on an unrelated file.
+                    assert!(!page.write_reserved);
+                    self.mmu.scrub_cache(e.index());
+                    *page = Page::EMPTY;
+                    self.shared.used -= 1;
+                    self.shared.trim();
+                } else {
+                    self.shared.pending = true;
+                }
             }
         }
         self.release_region_page(s, r);
@@ -357,6 +401,57 @@ impl Memory {
         self.mmu.remove_alias(s.key.slot, r, va, e);
         self.shared.entries[s.key.slot][r][va / PAGE % PAGES] = next;
         self.mmu.add_alias(s.key.slot, r, va, next);
+    }
+
+    fn check_alias_space(&self, s: &Space, start: usize, end: usize, replace: bool) -> Result<()> {
+        if (end - start) / PAGE > self.shared.capacity() {
+            return Err(NO_MEMORY);
+        }
+        if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
+            return Err(17);
+        }
+        let needed = (start & !(REGION - 1)..end)
+            .step_by(REGION)
+            .filter(|&va| s.region(va).is_none())
+            .count();
+        if needed > s.regions.iter().filter(|r| r.base == super::EMPTY).count() {
+            return Err(NO_MEMORY);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn map_shared_anonymous(
+        &mut self,
+        s: &mut Space,
+        range: Range<usize>,
+        perm: Perm,
+        replace: bool,
+    ) -> Result<()> {
+        self.authorize(s);
+        let Range { start, end } = range;
+        if !Self::valid(start, end) {
+            return Err(22);
+        }
+        if perm == Perm::Execute {
+            return Err(13);
+        }
+        self.check_alias_space(s, start, end, replace)?;
+        let count = (end - start) / PAGE;
+        let mut plan = AliasPlan::empty(count);
+        // Anonymous pages consume shared slots, but never writeback space.
+        self.shared.assign(&mut plan, count, false)?;
+        for (_, slot) in plan.fresh(count) {
+            self.mmu.store_cache(slot, 0, &[0; PAGE]);
+        }
+        if replace {
+            self.unmap(s, start, end).expect("checked shared range");
+        }
+        for (i, va) in (start..end).step_by(PAGE).enumerate() {
+            let index = plan.slot(i);
+            self.shared.occupy(index, Backing::Anonymous, 0);
+            self.attach_alias(s, va, Entry::new(index, perm, true));
+        }
+        Ok(())
     }
 
     // All resource checks and fallible I/O precede any MAP_FIXED removal.
@@ -381,19 +476,7 @@ impl Memory {
         if stop > size.checked_next_multiple_of(PAGE).ok_or(75)? {
             return Err(95);
         }
-        if (end - start) / PAGE > self.shared.capacity() {
-            return Err(NO_MEMORY);
-        }
-        if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
-            return Err(17);
-        }
-        let needed = (start & !(REGION - 1)..end)
-            .step_by(REGION)
-            .filter(|&va| s.region(va).is_none())
-            .count();
-        if needed > s.regions.iter().filter(|r| r.base == super::EMPTY).count() {
-            return Err(NO_MEMORY);
-        }
+        self.check_alias_space(s, start, end, replace)?;
         let mut plan = self.shared.plan(node, offset, stop);
         self.shared
             .assign(&mut plan, (end - start) / PAGE, writable)?;
@@ -439,14 +522,8 @@ impl Memory {
         for (i, va) in (start..end).step_by(PAGE).enumerate() {
             let index = plan.slot(i);
             if plan.at(i).is_none() {
-                assert!(self.shared.pages[index].node.is_none());
-                self.shared.pages[index] = Page {
-                    node: Some(node),
-                    offset: offset + i * PAGE,
-                    ..Page::EMPTY
-                };
-                self.shared.used += 1;
-                self.shared.upper = self.shared.upper.max(index + 1);
+                self.shared
+                    .occupy(index, Backing::File(node), offset + i * PAGE);
             }
             self.attach_alias(s, va, Entry::new(index, perm, writable));
         }
@@ -457,7 +534,7 @@ impl Memory {
             return;
         }
         for (i, page) in self.shared.live_pages().iter().enumerate() {
-            if page.node == Some(node)
+            if page.backing == Backing::File(node)
                 && page.offset < range.end
                 && page.offset + PAGE > range.start
             {
@@ -482,7 +559,7 @@ impl Memory {
         }
         let data = fs.regular(node).expect("mapped regular inode");
         for (i, page) in self.shared.live_pages().iter().enumerate() {
-            if page.node != Some(node) {
+            if page.backing != Backing::File(node) {
                 continue;
             }
             let start = range.start.max(page.offset);
@@ -513,7 +590,7 @@ impl Memory {
             .iter_mut()
             .enumerate()
         {
-            if let Some(node) = page.node
+            if let Backing::File(node) = page.backing
                 && page.users == 0
             {
                 if !fs.on_ext4(node) {
@@ -528,9 +605,7 @@ impl Memory {
                 fs.unpin_shared(node);
             }
         }
-        while self.shared.upper > 0 && self.shared.pages[self.shared.upper - 1].node.is_none() {
-            self.shared.upper -= 1;
-        }
+        self.shared.trim();
         self.shared.pending = false;
     }
 
@@ -548,12 +623,15 @@ impl Memory {
                     continue;
                 }
                 let page = self.shared.pages[entry.index()];
-                if fs.on_ext4(page.node.unwrap()) {
+                let Backing::File(node) = page.backing else {
+                    continue;
+                };
+                if fs.on_ext4(node) {
                     continue;
                 }
                 let mut data = [0; PAGE];
                 self.mmu.load_cache(entry.index(), &mut data);
-                fs.writeback_shared(page.node.unwrap(), page.offset, &data);
+                fs.writeback_shared(node, page.offset, &data);
             } else if !self.mapped(s, addr) {
                 return Err(NO_MEMORY);
             }
