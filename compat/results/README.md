@@ -82,6 +82,14 @@ eight fresh boots at `308d00b`. Run
 All four Linux/Keruba pairs matched. The retained Linux serial streams
 have the build identity redacted. Each Keruba serial stream is unchanged.
 
+The [synchronization archive](thread-sync-20261231/sync.json) adds seven
+[glibc synchronization cases](../thread-sync/README.md) at `71023b0`.
+All eight boots matched the expected steps through the final exchange
+between a parent and its child. The three native archives now cover
+29 cases at one and four CPUs on both architectures. Each archive records
+its own kernel revision and input hashes. Replay the third with
+`python3 -B compat/threads/record.py review --suite sync`.
+
 ## Repeated Ubuntu service
 
 The [service record](ubuntu-service-20261231.json) covers 16 boots at

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Retain or replay the native pthread and thread-exit baselines from 2026-12-31."""
+"""Retain or replay the three native pthread baselines from 2026-12-31."""
 import argparse
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -107,7 +107,31 @@ EXIT = Suite(
     capture_prefix='ex0', capture_candidate='t4', disk='exit-agent/{deb}/root.img',
     binary='exit-agent/pthread-{deb}', kernel='t4-server-{short}.kernel', linux_x86='ex0-x86-linux.bzImage',
 )
-SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT)})
+SYNC = Suite(
+    name='sync', result=HERE.parent / 'results/thread-sync-20261231',
+    revision='71023b057cf730b95dbeae0ecce7cdd1765669e9',
+    cases=case_map('once-contention', 'barrier-generations', 'rwlock-transfer', 'semaphore-timed',
+                   'condition-broadcast', 'sigwait-directed', 'process-shared'),
+    inputs=input_map({
+        'aarch64': {
+            **INPUTS['aarch64'],
+            'disk_sha256': '423e819f3a7c3d7292e7b74fb31086cfe820fbf76cb062413e7bcd5ebd334c14',
+            'pthread_sha256': '9e3a81aec6c5d1c4792a15eed3f94415b734e72fc86addf3c3229dbf601e7155',
+            'keruba_sha256': 'd8cc963f99fa36dd9ee73f89ca3b530c2086a528fb49b3aca708be510ca5cf5e',
+        },
+        'x86_64': {
+            **INPUTS['x86_64'],
+            'disk_sha256': 'e55b72222a7e83b2edcf02907d39caa976e058fd4420af4b231dc3abe1cf601f',
+            'pthread_sha256': 'f92e8489f992026cb966e6ad791429e36f118230f2c5b210959201af1f624906',
+            'keruba_sha256': '13c6305f07d26c1966e20d7400a71453452c820661489b1b542bbfcdf16252a1',
+        },
+    }),
+    payload_sha='53219556f29f45ebb352c31b97a26aea3772dabaed789a60fa29c4b6e7bf12e1',
+    capture_prefix='sync0', capture_candidate='gate3', disk='thread-sync-dev/fixtures/{deb}/root.img',
+    binary='thread-sync-dev/fixtures/pthread-{deb}', kernel='gate3-server-{short}.kernel',
+    linux_x86='ex0-x86-linux.bzImage',
+)
+SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT, SYNC)})
 
 
 def require(condition, message):

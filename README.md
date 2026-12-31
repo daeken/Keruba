@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 13 cases on 1 and 4 CPUs | 13 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 29 cases on 1 and 4 CPUs | 29 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
@@ -51,7 +51,7 @@ Processes with separate address spaces can run in parallel. Threads
 sharing an address space run one at a time and can move between CPUs.
 Booting directly on physical hardware is untested.
 
-The [pthread tests](compat/threads/README.md) use Ubuntu's own glibc.
+The first [13 pthread tests](compat/threads/README.md) use Ubuntu's own glibc.
 They cover thread-local storage, shared descriptors, mutexes, condition
 variables, timeouts, signals, and starting a new program from a worker.
 One case creates and joins 128 workers in groups of four. Another has
@@ -63,6 +63,12 @@ They cancel a blocked worker, run its cleanup handler, and exercise robust
 mutexes. If an owner exits or replaces its program while holding a robust
 mutex, a waiter can detect the loss and repair the protected state.
 Priority-inheritance futexes are still unsupported.
+
+[Seven synchronization cases](compat/thread-sync/README.md) bring the
+total to 29. They cover one-time initialization, reusable barriers,
+read/write locks, timed semaphores, condition broadcasts and signals
+directed to individual threads. In the last case, a parent and child use
+a mutex and semaphores in shared memory to exchange a value across `fork`.
 
 On Ubuntu Server, Python 3.14.4 can start a thread, append a value to a
 list and join the thread. A second check starts four workers together,

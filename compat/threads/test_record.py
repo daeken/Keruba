@@ -103,5 +103,30 @@ class ExitRecordTests(unittest.TestCase):
             record.check_boot(changed, b'', 0, 'aarch64', 1, 'keruba', suite=record.EXIT)
 
 
+class SyncRecordTests(unittest.TestCase):
+    def test_replays_all_sync_boots(self):
+        self.assertEqual(record.review(record.SYNC.result, suite=record.SYNC), 8)
+        self.assertEqual(record.SYNC.capture_name('keruba-x4'), 'sync0-gate3-x4')
+        self.assertEqual(record.SYNC.capture_name('linux-a1'), 'sync0-linux-a1')
+
+    def test_sync_requires_the_exact_step(self):
+        raw = (record.SYNC.result / 'sync/keruba-a1.serial.bin').read_bytes()
+        changed = raw.replace(b'each sigwait received its directed', b'each sigwait missed its directed', 1)
+        self.assertNotEqual(changed, raw)
+        with self.assertRaisesRegex(ValueError, 'payload changed'):
+            record.check_boot(changed, b'', 0, 'aarch64', 1, 'keruba', suite=record.SYNC)
+
+    def test_replay_rejects_a_changed_boot_message(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / 'baseline'
+            shutil.copytree(record.SYNC.result, fixture)
+            path = fixture / 'sync/linux-a4.serial.bin'
+            raw = path.read_bytes().replace(b'Quota mode: none.', b'Quota mode: test.', 1)
+            self.assertNotEqual(raw, path.read_bytes())
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, 'record differs from replay'):
+                record.review(fixture, suite=record.SYNC)
+
+
 if __name__ == '__main__':
     unittest.main()
