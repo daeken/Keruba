@@ -43,6 +43,17 @@ The [Alpine guide](compat/alpine/README.md) covers the reference kernel,
 the smaller minirootfs and the limits of this single-user console.
 The Alpine profile is AArch64-only.
 
+For a **local SSH login to Alpine** on a fresh temporary disk, build
+[Dropbear](compat/dropbear/README.md) once and run
+
+```sh
+python3 -B compat/alpine/console.py --cpus 4
+```
+
+OpenRC starts Dropbear. The launcher connects over IPv4 loopback
+and discards that disk on exit. See the [SSH console](compat/alpine/README.md#local-ssh-console)
+and the [repeatable disk exchange](compat/alpine/README.md#repeat-the-disk-exchange).
+
 ## Run BusyBox on x86-64
 
 The x86-64 Linux personality boots on QEMU's `pc-q35-9.2` board with

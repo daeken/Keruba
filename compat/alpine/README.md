@@ -24,8 +24,8 @@ is rebuilt. Only `fetch` goes online. It checks the archive and all
 The [serial inittab](inittab) runs `sysinit`, `boot` and `default`,
 waits for a login shell and invokes `openrc shutdown` when the shell
 exits. The last steps sync, remount the disk read-only and power off.
-A direct root shell assumes a trusted local operator. No password
-prompt or network interface is configured. Run only one writer at a time.
+A direct root shell assumes a trusted local operator. The default serial image
+has no password prompt or network interface. Run only one writer at a time.
 
 The [screenshot](../../docs/images/alpine-aarch64.png) captures a live
 four-CPU boot in an xterm.js serial terminal. Its title bar is part of
@@ -65,6 +65,45 @@ The latter uses the same drive, console, CPU count and `/sbin/init`.
 disk=~/keruba-oracle/alpine/aarch64/root.img
 python3 -B compat/ext4/fixture.py check "$disk"
 python3 -B scripts/linux_disk.py --root --cpus 4 --linux-image ~/keruba-oracle/6.12.121/out/Image "$disk"
+```
+
+## Local SSH console
+
+The [optional launcher](console.py) uses the same Alpine base in a private,
+temporary directory. It requires the cached Alpine inputs, the two pinned
+server tools from the [Dropbear build](../dropbear/README.md) in
+`~/keruba-oracle/dropbear/build-c`, OpenSSH and `ssh-keygen`. The terminal
+uses a separate kernel built with `--network --disk`. Your persistent
+serial image stays untouched. Changes in the SSH guest disappear on exit.
+
+```sh
+python3 -B compat/alpine/console.py --cpus 4
+```
+
+OpenRC's `local` service runs the [startup script](console.start). It
+mounts devpts, sets up the guest's network interface and uses the guest
+RNG to generate a fresh Dropbear host key under `/run`. The launcher
+pins the public key from the guest serial port for this one connection.
+Only the temporary client's public key goes onto the disk. The private
+client key stays in the host's temporary directory. The client uses no
+existing SSH identities or agent. Access is limited to a single trusted
+root account. QEMU restricts the guest network and forwards one ephemeral
+port on `127.0.0.1`. It offers no package mirror or Internet access.
+
+Run `uname -a`, `tty` and `rc-status` in the resulting login shell.
+On exit the launcher requests normal shutdown through the serial console.
+OpenRC [stops the server](console.stop), the guest syncs and powers off,
+and the launcher checks the volume and removes the private directory.
+Use the [serial disk](#use-the-disk) for work that should persist.
+
+To check this setup without an interactive login, run the commands
+below. The second requires the pinned Linux reference. Each test runs
+a command that exits with status 37, then reads its file back through
+a second connection with a PTY. The expected terminal is `/dev/pts/0`.
+
+```sh
+python3 -B compat/alpine/console.py --check --cpus 4
+python3 -B compat/alpine/console.py --check --cpus 4 --linux
 ```
 
 ## Repeat the disk exchange

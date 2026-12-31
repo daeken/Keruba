@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Started by OpenRC local on the disposable Alpine console only.
+set -eu
+exec >/dev/console 2>&1
+echo
+mkdir -p /dev/pts
+mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
+ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
+umask 077
+/sbin/dropbearkey -t ed25519 -f /run/ssh_host_key
+/sbin/dropbear -s -m -r /run/ssh_host_key -P /run/dropbear.pid -p 10.0.2.15:22
+echo 'Alpine console ready'
