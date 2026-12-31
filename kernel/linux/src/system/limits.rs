@@ -1,6 +1,7 @@
 //! The guest's descriptor ceiling and fixed limits for bounded resources.
 use super::{EINVAL, EOPNOTSUPP, EPERM, ESRCH, Kernel, State, read_u64};
 use crate::exec;
+#[cfg(not(feature = "disk"))]
 use keruba_linux::layout;
 
 const EFAULT: i32 = 14;
@@ -82,9 +83,11 @@ fn fixed_limit(resource: u32) -> Result<u64, i32> {
         4 => Ok(0),                       // RLIMIT_CORE, no core dump backend
         6 => Ok(crate::TASKS as u64),     // RLIMIT_NPROC, single guest UID
         8 => Ok(0),                       // RLIMIT_MEMLOCK, no mlock backend
-        9 => Ok(layout::user_pool_bytes() as u64), // RLIMIT_AS, all pages are resident
-        13 => Ok(0),                      // RLIMIT_NICE, only CAP_SYS_NICE may raise priority
-        14 => Ok(0),                      // RLIMIT_RTPRIO, no real-time classes
+        // Sparse reservations consume virtual addresses without consuming
+        // private frames. This ceiling is the end of the user VA window.
+        9 => Ok(crate::memory::USER_LIMIT as u64), // RLIMIT_AS
+        13 => Ok(0), // RLIMIT_NICE, only CAP_SYS_NICE may raise priority
+        14 => Ok(0), // RLIMIT_RTPRIO, no real-time classes
         0..16 => Err(EOPNOTSUPP),
         _ => Err(EINVAL),
     }
@@ -100,7 +103,7 @@ mod tests {
         assert_eq!(fixed_limit(4), Ok(0));
         assert_eq!(fixed_limit(8), Ok(0));
         assert_eq!(fixed_limit(1), Ok(FILE_SIZE_LIMIT));
-        assert_eq!(fixed_limit(9), Ok(layout::user_pool_bytes() as u64));
+        assert_eq!(fixed_limit(9), Ok(crate::memory::USER_LIMIT as u64));
         assert_eq!(fixed_limit(13), Ok(0));
         assert_eq!(fixed_limit(14), Ok(0));
         assert_eq!(fixed_limit(15), Err(EOPNOTSUPP));

@@ -168,7 +168,8 @@ Physical withdrawal, scrub and exclusive ownership are caller obligations.
 
 The page-table backend uses the [verified descriptor functions](../verification/retirement/README.md#user-page-descriptors)
 to form user L3 words and recover the frame index from readback. Zero is
-vacant. A `PROT_NONE` mapping retains the frame address with no valid bit.
+vacant. Changing a resident mapping to `PROT_NONE` retains the frame
+address with no valid bit. A fresh anonymous reservation has no leaf.
 The backend stops on an unknown encoding and checks the entire word
 against the active effect. The proof concerns the supplied software
 values. Selecting the actual hardware table and leaf remains open.
@@ -272,10 +273,16 @@ fit in 32 KiB and 256 strings. The 512 KiB RW/NX stack ends at
 is at `0x3ffff000`. A separate `brk` and private anonymous or file-backed
 mappings in `0x10000000..0x38000000` support musl and glibc. A fresh
 anonymous `PROT_NONE` mapping reserves addresses without allocating
-physical pages. When `mprotect` grants access, Keruba first checks that
-the entire request fits, then supplies zero-filled pages. Removing access
-to resident data preserves its contents. Fork copies untouched reservations
-without allocating frames for them.
+physical pages or attaching leaf tables. A [20 KiB bitmap](../kernel/linux/src/sparse.rs)
+per space covers the 640 MiB mapping arena. A reservation can occupy
+pages in more than 32 regions. When `mprotect` grants access, Keruba
+checks every page and the total demand for tables, private frames and
+mapping identities before modifying permissions or supplying zero-filled
+pages. The 32-region limit applies to attached tables, including those
+holding file tails. Removing access to resident data preserves its contents.
+Fork copies untouched reservations without allocating frames for them.
+The [paired reservation checks](../compat/reservations/README.md)
+include a 96 MiB span, 33 scattered pages, partial replacement and fork.
 `MAP_FIXED` can replace a complete or partial range within this arena.
 `MAP_FIXED_NOREPLACE` also detects [reserved pages](../verification/file-tail/README.md)
 wholly beyond the file, where a permitted access raises `SIGBUS`.
@@ -363,8 +370,11 @@ Independent address spaces can still overlap.
 
 The physical timer uses about 20 ms on a single CPU. With multiple CPUs
 each user entry starts a fresh quantum of about 2 ms.
-Deferred calls retain their number and scalar arguments, with kernel
-state for timeouts, signal masks or futex enrollment as needed. Retries
+[Deferred calls](../kernel/linux/src/blocking.rs) retain their native
+number and scalar arguments together with the decoded operation,
+deadline, temporary signal mask and futex enrollment as needed.
+Both ABIs use the same restart policy. Only a call with no completed
+transfer can be deferred. Retries
 that use descriptors or buffers resolve and check them again. After a
 full pass with all live calls blocked, the scheduler waits for a short
 timer tick, polling serial and optional devices again about 2 ms later.
@@ -397,6 +407,14 @@ including the kernel, boot inputs and separate file storage. The
 allocator counts free frames directly. Shared pages do not reduce the
 free count once per alias. With no swap or reclaimable cache in that
 pool, `MemAvailable` equals `MemFree`. The proc file uses KiB.
+
+The fixed `RLIMIT_AS` reports the 1 GiB user address ceiling. Image,
+heap, interpreter, stack and mmap ranges have separate placement rules.
+A permitted virtual size can still exceed the available tables or frames.
+`/proc/PID/status` reports reserved and resident bytes in `VmSize` and
+only resident pages in `VmRSS`, both converted to KiB. Fields 23 and 24
+of `/proc/PID/stat` use bytes and pages respectively. A remote worker's
+counts are captured when its address space leaves CPU 0.
 
 `clock_gettime` and `clock_getres` support process and thread CPU time,
 coarse realtime and monotonic time, and realtime and boottime alarm

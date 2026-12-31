@@ -2,7 +2,7 @@
 //! offset only narrow the search. Byte equality, including zero padding,
 //! is mandatory. Nothing here holds a mutable file-cache alias or assumes
 //! that the file or its directory entry stays unchanged after mmap.
-use super::super::{EMPTY, Mmu, NO_MEMORY, REGION};
+use super::super::Mmu;
 use super::{Entry, Memory, Node, PAGE, Perm, Range, Result, SLOTS, Space, TEXT_SLOTS};
 
 const BUCKETS: usize = 1024;
@@ -144,13 +144,7 @@ impl Memory {
         if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
         }
-        let regions = (start & !(REGION - 1)..end)
-            .step_by(REGION)
-            .filter(|&va| s.region(va).is_none())
-            .count();
-        if regions > s.regions.iter().filter(|r| r.base == EMPTY).count() {
-            return Err(NO_MEMORY);
-        }
+        s.check_regions(start, end)?;
 
         // Acquire the immutable prefix before installing any alias. A
         // loader often maps an entire library, then replaces a short data

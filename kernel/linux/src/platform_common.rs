@@ -14,7 +14,7 @@ use user_leaf::{
 static mut LEDGER: Ledger = Ledger::EMPTY;
 #[cfg(keruba_shared)]
 static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
-static mut RESERVATIONS: super::ReservationTable = [[super::ReservedPages::EMPTY; REGIONS]; SPACES];
+static mut RESERVATIONS: super::ReservationTable = [super::Reservations::EMPTY; SPACES];
 // The linker includes the entire writeback arena in the kernel-only BSS.
 #[cfg(feature = "disk")]
 #[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_staging"))]

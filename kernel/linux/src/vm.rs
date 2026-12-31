@@ -40,8 +40,8 @@ impl Vm {
     }
 }
 
-const START: usize = INTERP_END;
-const END: usize = 0x3800_0000;
+pub(crate) const START: usize = INTERP_END;
+pub(crate) const END: usize = 0x3800_0000;
 const HEAP_END: usize = 0x0800_0000;
 const FIXED: usize = 0x10;
 const ANON: usize = 0x20;

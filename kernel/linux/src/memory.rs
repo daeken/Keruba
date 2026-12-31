@@ -38,6 +38,9 @@ mod range;
 mod registers;
 #[path = "retirement.rs"]
 mod retirement;
+#[path = "sparse.rs"]
+mod sparse;
+use sparse::Reservations;
 #[cfg(all(not(keruba_x86), feature = "server-root"))]
 #[path = "server_leaf.rs"]
 mod server_leaf;
@@ -101,11 +104,25 @@ const UNUSED: Region = Region {
     count: 0,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PageStats {
+    pub mapped: usize,
+    pub resident: usize,
+}
+
+impl PageStats {
+    pub const EMPTY: Self = Self {
+        mapped: 0,
+        resident: 0,
+    };
+}
+
 pub struct Space {
     key: SpaceKey,
     reserved_principal: u64,
     regions: [Region; REGIONS],
     resident: usize,
+    sparse: usize,
     #[cfg(keruba_shared)]
     shared: usize,
     #[cfg(feature = "server-root")]
@@ -115,6 +132,23 @@ impl Space {
     fn region(&self, addr: usize) -> Option<usize> {
         let base = addr & !(REGION - 1);
         self.regions.iter().position(|r| r.base == base)
+    }
+    fn check_regions(&self, start: usize, end: usize) -> Result<()> {
+        let missing = (start & !(REGION - 1)..end)
+            .step_by(REGION)
+            .filter(|&va| self.region(va).is_none())
+            .count();
+        if missing > self.regions.iter().filter(|r| r.base == EMPTY).count() {
+            return Err(NO_MEMORY);
+        }
+        Ok(())
+    }
+
+    pub fn pages(&self) -> PageStats {
+        PageStats {
+            mapped: self.sparse + self.regions.iter().map(|r| r.count).sum::<usize>(),
+            resident: self.resident(),
+        }
     }
     pub fn resident(&self) -> usize {
         #[cfg(keruba_shared)]
@@ -238,7 +272,7 @@ impl access::PageSource for CopyPages<'_> {
 }
 
 type Ledger = FrameIds<FRAMES>;
-type ReservationTable = [[ReservedPages; REGIONS]; SPACES];
+type ReservationTable = [Reservations; SPACES];
 
 impl Memory {
     fn new(
@@ -289,12 +323,14 @@ impl Memory {
             generation: ids.take(),
         };
         let reserved_principal = ids.take();
+        debug_assert!(self.reservations[slot].empty());
         self.live[slot] = authority::issue(self.live[slot], key).expect("fresh space authority");
         Space {
             key,
             reserved_principal,
             regions: [UNUSED; REGIONS],
             resident: 0,
+            sparse: 0,
             #[cfg(keruba_shared)]
             shared: 0,
             #[cfg(feature = "server-root")]
@@ -454,10 +490,15 @@ impl Memory {
                 return true;
             }
         }
-        self.lookup(s, addr).is_some() || self.reservation(s, addr).is_some()
+        self.lookup(s, addr).is_some()
+            || self.reservation(s, addr).is_some()
+            || self.sparse(s, addr)
+    }
+    fn sparse(&self, s: &Space, addr: usize) -> bool {
+        s.sparse != 0 && self.reservations[s.key.slot].contains(addr)
     }
     fn reservation(&self, s: &Space, addr: usize) -> Option<Perm> {
-        self.reservations[s.key.slot][s.region(addr)?].get(addr)
+        self.reservations[s.key.slot].files[s.region(addr)?].get(addr)
     }
     pub fn file_fault(
         &self,
@@ -467,6 +508,9 @@ impl Memory {
         execute: bool,
     ) -> Option<FileFault> {
         self.authorize(s);
+        if self.sparse(s, addr) {
+            return Some(FileFault::Permission);
+        }
         file_tail::classify(self.reservation(s, addr), write, execute)
     }
 
@@ -540,7 +584,7 @@ impl Memory {
             Some(i) => i,
             None => {
                 let i = s.regions.iter().position(|r| r.base == EMPTY).unwrap();
-                assert!(self.reservations[s.key.slot][i].empty());
+                assert!(self.reservations[s.key.slot].files[i].empty());
                 s.regions[i].base = va & !(REGION - 1);
                 self.mmu.attach(s.key.slot, i, va);
                 i
@@ -549,7 +593,7 @@ impl Memory {
     }
     fn reserve_unbacked(&mut self, s: &mut Space, va: usize, perm: Perm, text: bool) {
         let r = self.ensure_region(s, va);
-        let reservations = &mut self.reservations[s.key.slot][r];
+        let reservations = &mut self.reservations[s.key.slot].files[r];
         assert!(retirement::permitted(text, perm));
         reservations.reserve(va, perm, text);
         s.regions[r].count += 1;
@@ -611,10 +655,23 @@ impl Memory {
             let len = range.len();
             return self.map_private(s, range, perm, len, replace, |_| &[]);
         }
-        self.map_private(s, range.clone(), perm, 0, replace, |_| unreachable!())?;
-        for va in range.step_by(PAGE) {
-            self.reservations[s.key.slot][s.region(va).unwrap()].defer_zero(va);
+        self.authorize(s);
+        let Range { start, end } = range;
+        if !Self::valid(start, end) || start < crate::vm::START || end > crate::vm::END {
+            return Err(22);
         }
+        if replace {
+            self.unmap(s, start, end)?;
+        } else if (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
+            return Err(17);
+        }
+        // Each page in the arena has a dedicated bit. There are no table,
+        // frame, split or identity allocations after a fixed replacement.
+        let reservations = &mut self.reservations[s.key.slot];
+        for va in (start..end).step_by(PAGE) {
+            reservations.insert(va);
+        }
+        s.sparse += (end - start) / PAGE;
         Ok(())
     }
     /// Replace the overlapping private pages only after validating capacity
@@ -649,13 +706,7 @@ impl Memory {
                 return Err(NO_MEMORY);
             }
         }
-        let regions = (start & !(REGION - 1)..end)
-            .step_by(REGION)
-            .filter(|va| s.region(*va).is_none())
-            .count();
-        if regions > s.regions.iter().filter(|r| r.base == EMPTY).count() {
-            return Err(NO_MEMORY);
-        }
+        s.check_regions(start, end)?;
         if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
         }
@@ -704,7 +755,7 @@ impl Memory {
         let r = &mut s.regions[region];
         r.count -= 1;
         if r.count == 0 {
-            assert!(self.reservations[s.key.slot][region].empty());
+            assert!(self.reservations[s.key.slot].files[region].empty());
             self.mmu.detach(s.key.slot, region, r.base);
             *r = UNUSED;
         }
@@ -730,13 +781,17 @@ impl Memory {
         Ok(())
     }
     fn unmap_page(&mut self, s: &mut Space, va: usize) {
+        if s.sparse != 0 && self.reservations[s.key.slot].remove(va) {
+            s.sparse -= 1;
+            return;
+        }
         if let Some(r) = s.region(va) {
             #[cfg(keruba_shared)]
             if let Some(entry) = self.alias(s, va) {
                 self.remove_alias(s, r, va, entry);
                 return;
             }
-            if self.reservations[s.key.slot][r].clear(va) {
+            if self.reservations[s.key.slot].files[r].clear(va) {
                 self.release_region_page(s, r);
             } else if let Some(e) = self.effect(s, va) {
                 let receipt = self.detach(s, r, e);
@@ -752,6 +807,13 @@ impl Memory {
         let mut revisions = 0u64;
         let mut materialize = 0;
         for va in (start..end).step_by(PAGE) {
+            if self.sparse(s, va) {
+                if !retirement::permitted(false, perm) {
+                    return Err(13);
+                }
+                materialize += usize::from(perm != Perm::None);
+                continue;
+            }
             #[cfg(keruba_shared)]
             if let Some(entry) = self.alias(s, va) {
                 if !entry.allows(perm) {
@@ -764,10 +826,7 @@ impl Memory {
                 Some(e) => (e.perm, e.text),
                 None => {
                     let r = s.region(va).ok_or(NO_MEMORY)?;
-                    let reserved = &self.reservations[s.key.slot][r];
-                    if reserved.zero(va) && perm != Perm::None {
-                        materialize += 1;
-                    }
+                    let reserved = &self.reservations[s.key.slot].files[r];
                     (reserved.get(va).ok_or(NO_MEMORY)?, reserved.text(va))
                 }
             };
@@ -781,28 +840,33 @@ impl Memory {
         if materialize > self.available() {
             return Err(NO_MEMORY);
         }
+        // Every address in the range is known to be mapped. A missing
+        // region therefore contains only deferred pages in this span.
+        if materialize != 0 {
+            s.check_regions(start, end)?;
+        }
         let needed = revisions
             .checked_add(Self::mapping_ids(materialize)?)
             .ok_or(NO_MEMORY)?;
         let mut ids = self.reserve_ids(needed)?;
         for va in (start..end).step_by(PAGE) {
+            if self.sparse(s, va) {
+                if perm != Perm::None {
+                    assert!(self.reservations[s.key.slot].remove(va));
+                    s.sparse -= 1;
+                    self.install(s, va, perm, false, &[], &mut ids);
+                }
+                continue;
+            }
             let r = s.region(va).unwrap();
             #[cfg(keruba_shared)]
             if let Some(entry) = self.alias(s, va) {
                 self.protect_alias(s, r, va, entry, perm);
                 continue;
             }
-            let reserved = &mut self.reservations[s.key.slot][r];
+            let reserved = &mut self.reservations[s.key.slot].files[r];
             if reserved.get(va).is_some() {
-                if reserved.zero(va) && perm != Perm::None {
-                    assert!(reserved.clear(va));
-                    // Transfer this slot to install without dropping the
-                    // L3 table, even if this is its only mapped page.
-                    s.regions[r].count -= 1;
-                    self.install(s, va, perm, false, &[], &mut ids);
-                } else {
-                    reserved.set(va, perm);
-                }
+                reserved.set(va, perm);
                 continue;
             }
             let old = self.lookup(s, va).unwrap();
@@ -840,6 +904,14 @@ impl Memory {
             .ok_or(NO_MEMORY)?;
         let mut ids = self.reserve_ids(needed)?;
         let mut child = self.open_space(slot, &mut ids);
+        if s.sparse != 0 {
+            let [source, dest] = self
+                .reservations
+                .get_disjoint_mut([s.key.slot, slot])
+                .unwrap();
+            dest.inherit(source);
+            child.sparse = s.sparse;
+        }
         self.activate(s);
         let mut page = [0u8; PAGE];
         for (i, r) in s.regions.iter().enumerate() {
@@ -852,13 +924,9 @@ impl Memory {
                     self.attach_alias(&mut child, va, entry);
                     continue;
                 }
-                if let Some(perm) = self.reservations[s.key.slot][i].get(va) {
-                    let text = self.reservations[s.key.slot][i].text(va);
+                if let Some(perm) = self.reservations[s.key.slot].files[i].get(va) {
+                    let text = self.reservations[s.key.slot].files[i].text(va);
                     self.reserve_unbacked(&mut child, va, perm, text);
-                    if self.reservations[s.key.slot][i].zero(va) {
-                        let r = child.region(va).unwrap();
-                        self.reservations[child.key.slot][r].defer_zero(va);
-                    }
                     continue;
                 }
                 let Some(e) = self.lookup(s, va) else {
@@ -872,7 +940,7 @@ impl Memory {
                 self.install(&mut child, va, e.perm, e.text, &page, &mut ids);
             }
         }
-        assert_eq!(s.resident(), child.resident());
+        assert_eq!(s.pages(), child.pages());
         debug_assert_eq!(ids.last, ids.end);
         Ok(child)
     }
@@ -906,7 +974,10 @@ impl Memory {
             assert_eq!(s.regions[i].base, EMPTY);
         }
         assert_eq!(s.resident(), 0);
-        assert!(self.reservations[key.slot].iter().all(ReservedPages::empty));
+        if s.sparse != 0 {
+            self.reservations[key.slot].clear_anonymous();
+        }
+        assert!(self.reservations[key.slot].empty());
         let slot = &mut self.live[key.slot];
         *slot = authority::finish(*slot, key).expect("draining space authority");
     }
@@ -933,7 +1004,7 @@ impl Memory {
         #[cfg(keruba_shared)]
         self.shared.assert_drained();
         assert!(self.live.iter().copied().all(authority::vacant));
-        assert!(self.reservations.iter().flatten().all(ReservedPages::empty));
+        assert!(self.reservations.iter().all(Reservations::empty));
         assert!(self.ledger.records().iter().copied().all(retirement::free));
         assert_eq!(self.available(), FRAMES);
     }
@@ -1009,7 +1080,7 @@ impl Memory {
 
 #[cfg(test)]
 pub(crate) fn test_bank() -> Memory {
-    let reservations = vec![[ReservedPages::EMPTY; REGIONS]; SPACES].into_boxed_slice();
+    let reservations = vec![Reservations::EMPTY; SPACES].into_boxed_slice();
     Memory::new(
         Mmu::default(),
         Box::leak(Box::new(Ledger::EMPTY)),

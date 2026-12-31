@@ -430,14 +430,7 @@ impl Memory {
         if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
         }
-        let needed = (start & !(REGION - 1)..end)
-            .step_by(REGION)
-            .filter(|&va| s.region(va).is_none())
-            .count();
-        if needed > s.regions.iter().filter(|r| r.base == super::EMPTY).count() {
-            return Err(NO_MEMORY);
-        }
-        Ok(())
+        s.check_regions(start, end)
     }
 
     pub(crate) fn map_shared_anonymous(

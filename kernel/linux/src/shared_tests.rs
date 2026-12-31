@@ -887,3 +887,34 @@ fn journal_rotation_reserves_each_file_once_and_rejects_later_single_file_overfl
     assert_eq!(&fs.regular(old).unwrap()[..3], b"old");
     assert_eq!(&fs.regular(next).unwrap()[..3], b"new");
 }
+
+#[test]
+fn sparse_and_shared_pages_reject_partial_permission_changes_and_replace_cleanly() {
+    let mut m = test_bank();
+    let mut space = m.space().unwrap();
+    m.activate(&space);
+    let next = VA + PAGE;
+    let end = next + PAGE;
+    m.map_anonymous(&mut space, VA..end, Perm::None, false)
+        .unwrap();
+    m.map_shared_anonymous(&mut space, VA..next, Perm::Write, true)
+        .unwrap();
+    assert_eq!(space.pages().mapped, 2);
+    assert_eq!(space.pages().resident, 1);
+    assert_eq!(space.sparse, 1);
+    m.write(&space, VA, b"A").unwrap();
+    m.serial = u64::MAX - 1;
+    assert_eq!(m.protect(&mut space, VA, end, Perm::Read), Err(NO_MEMORY));
+    m.write(&space, VA, b"B").unwrap();
+    assert_eq!(m.check(&space, next, 1, false), Err(BAD_ADDRESS));
+    m.map_anonymous(&mut space, VA..end, Perm::None, true)
+        .unwrap();
+    assert_eq!(space.pages().resident, 0);
+    assert_eq!(space.sparse, 2);
+    assert_eq!(
+        m.file_fault(&space, VA, false, false),
+        Some(crate::memory::FileFault::Permission)
+    );
+    m.destroy(space);
+    m.assert_drained();
+}

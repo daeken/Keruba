@@ -3,6 +3,7 @@
 """Build the freestanding blocking I/O fixture and compare fresh Linux and Keruba boots."""
 
 import argparse
+from dataclasses import dataclass, field
 import hashlib
 import json
 import math
@@ -23,8 +24,10 @@ PROFILES = ("initramfs", "server")
 PREFIX = b"BLOCKING v1 "
 BEGIN = PREFIX + b"BEGIN"
 END = PREFIX + b"END"
-FRAME = re.compile(PREFIX + rb"CASE ([a-z][a-z0-9_]{0,63}) (0|-?[1-9][0-9]{0,18})")
-FAIL = re.compile(PREFIX + rb"FAIL ([a-z][a-z0-9_]{0,63}) ([1-9][0-9]{0,4})")
+CASE_PATTERN = rb"CASE ([a-z][a-z0-9_]{0,63}) (0|-?[1-9][0-9]{0,18})"
+FAIL_PATTERN = rb"FAIL ([a-z][a-z0-9_]{0,63}) ([1-9][0-9]{0,4})"
+FRAME = re.compile(PREFIX + CASE_PATTERN)
+FAIL = re.compile(PREFIX + FAIL_PATTERN)
 SHUTDOWN = {
     "linux": re.compile(rb"(?:\[ *[0-9]+\.[0-9]+\] )?reboot: Power down"),
     "keruba": re.compile(rb"Keruba power down"),
@@ -91,7 +94,20 @@ class ProbeFailure(ObservationError):
     """The probe reported a failed assertion and then powered down cleanly."""
 
 
-def parse_serial(raw, guest):
+@dataclass(frozen=True)
+class Suite:
+    description: str
+    source: Path
+    schema: str
+    prefix: bytes
+    cases: dict[str, int]
+    initramfs_keruba: dict[str, int] = field(default_factory=dict)
+
+
+BLOCKING = Suite(__doc__, HERE / "probe.c", SCHEMA, PREFIX, EXPECTED, {"shared_anon": -95})
+
+
+def parse_serial(raw, guest, *, suite=BLOCKING):
     if len(raw) > SERIAL_LIMIT:
         raise ObservationError("serial capture exceeds the observation limit")
     if DIAGNOSTIC.search(raw):
@@ -104,18 +120,22 @@ def parse_serial(raw, guest):
     terminal = [i for i, line in enumerate(lines) if SHUTDOWN[guest].fullmatch(line)]
     if terminal != [len(lines) - 1]:
         raise ObservationError("missing, duplicate or nonterminal powerdown")
-    protocol = [i for i, line in enumerate(lines) if line.startswith(PREFIX)]
-    if (len(protocol) < 2 or lines[protocol[0]] != BEGIN
+    begin = suite.prefix + b"BEGIN"
+    end = suite.prefix + b"END"
+    protocol = [i for i, line in enumerate(lines) if line.startswith(suite.prefix)]
+    if (len(protocol) < 2 or lines[protocol[0]] != begin
             or protocol != list(range(protocol[0], protocol[-1] + 1))
-            or lines.count(BEGIN) != 1):
+            or lines.count(begin) != 1):
         raise ObservationError("missing or noncontiguous probe protocol")
     last = lines[protocol[-1]]
-    failure = FAIL.fullmatch(last)
-    if last != END and not failure:
+    prefix = re.escape(suite.prefix)
+    failure = re.fullmatch(prefix + FAIL_PATTERN, last)
+    if last != end and not failure:
         raise ObservationError("probe did not report completion")
     records = {}
+    frame = re.compile(prefix + CASE_PATTERN)
     for line in lines[protocol[0] + 1:protocol[-1]]:
-        match = FRAME.fullmatch(line)
+        match = frame.fullmatch(line)
         if match is None:
             raise ObservationError(f"invalid probe record {line[:160]!r}")
         case = match[1].decode("ascii")
@@ -123,19 +143,19 @@ def parse_serial(raw, guest):
         if case in records or not -(1 << 63) <= value < (1 << 63):
             raise ObservationError(f"duplicate case or invalid result for {case}")
         records[case] = value
-    ids = list(EXPECTED)
+    ids = list(suite.cases)
     if failure and list(records) == ids[:len(records)] and len(records) < len(ids):
         case = failure[1].decode("ascii")
-        raise ProbeFailure(f"guest assertion in {case} at probe.c:{failure[2].decode('ascii')}")
+        raise ProbeFailure(f"guest assertion in {case} at {suite.source.name}:{failure[2].decode('ascii')}")
     if failure or list(records) != ids:
         raise ObservationError("missing, reordered or unexpected probe cases")
     return records
 
 
-def expected(guest, profile):
+def expected(guest, profile, *, suite=BLOCKING):
     if guest == "keruba" and profile == "initramfs":
-        return {**EXPECTED, "shared_anon": -95}
-    return EXPECTED
+        return {**suite.cases, **suite.initramfs_keruba}
+    return suite.cases
 
 
 def differences(required, observed):
@@ -177,7 +197,7 @@ def version(command, *options):
     return subprocess.check_output([command, *options, "--version"], text=True).splitlines()[0]
 
 
-def build(args):
+def build(args, *, suite=BLOCKING):
     directory = fresh(args.out)
     arm = arm_tools()
     x86 = args.arch == "x86_64"
@@ -188,7 +208,7 @@ def build(args):
     flags = tool["LINK"] if x86 else arm["LINK"][2:]
     compile_flags = tool["COMPILE"] if x86 else arm["COMPILE"]
     smoke = ROOT / ("compat/x86_64/smoke" if x86 else "compat/smoke")
-    sources = (smoke / "guest-start.S", HERE / "probe.c")
+    sources = (smoke / "guest-start.S", suite.source)
     objects = [directory / (source.stem + ".o") for source in sources]
     for source, obj in zip(sources, objects):
         subprocess.run([clang, *compile_flags, "-c", source, "-o", obj], check=True)
@@ -241,7 +261,7 @@ def command(qemu, kernel, payload, arch, profile, cpus, accel):
     return argv
 
 
-def boot(directory, argv, guest, timeout):
+def boot(directory, argv, guest, timeout, *, suite=BLOCKING):
     directory.mkdir()
     serial, stderr = directory / "serial.log", directory / "qemu-stderr.log"
     observed = {"guest": guest, "command": argv}
@@ -256,7 +276,7 @@ def boot(directory, argv, guest, timeout):
             raise ObservationError("QEMU wrote to stderr")
         if serial.stat().st_size > SERIAL_LIMIT:
             raise ObservationError("serial capture exceeds the observation limit")
-        observed["cases"] = parse_serial(serial.read_bytes(), guest)
+        observed["cases"] = parse_serial(serial.read_bytes(), guest, suite=suite)
     except subprocess.TimeoutExpired:
         observed["error"] = f"QEMU exceeded the {timeout:g} second deadline"
     except ProbeFailure as error:
@@ -269,7 +289,7 @@ def boot(directory, argv, guest, timeout):
     return observed
 
 
-def run(args):
+def run(args, *, suite=BLOCKING):
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         raise ValueError("--timeout must be positive and finite")
     x86 = args.arch == "x86_64"
@@ -284,7 +304,7 @@ def run(args):
     qemu = executable(args.qemu or f"qemu-system-{args.arch}")
     directory = fresh(args.out)
     manifest = {
-        "schema": SCHEMA, "arch": args.arch, "profile": args.profile, "cpus": args.cpus,
+        "schema": suite.schema, "arch": args.arch, "profile": args.profile, "cpus": args.cpus,
         "timeout_seconds": args.timeout, "boots_per_kernel": args.boots,
         "qemu": {"path": qemu, "sha256": digest(Path(qemu)), "version": version(qemu)},
         "runner_sha256": digest(Path(__file__)), "boots": [], "result": "incomplete",
@@ -297,10 +317,11 @@ def run(args):
         argv = command(qemu, kernel, payload, args.arch, args.profile, args.cpus, args.accel)
         for index in range(1, args.boots + 1):
             name = f"{guest}-{index}"
-            captured = boot(directory / name, argv, guest, args.timeout)
+            captured = boot(directory / name, argv, guest, args.timeout, suite=suite)
             captured["name"] = name
             if "cases" in captured:
-                captured["differences"] = differences(expected(guest, args.profile), captured["cases"])
+                required = expected(guest, args.profile, suite=suite)
+                captured["differences"] = differences(required, captured["cases"])
             manifest["boots"].append(captured)
             write_json(output, manifest)
     changed = [name for name, identity in manifest["inputs"].items()
@@ -334,8 +355,8 @@ def classify(boots, changed):
     return "pass"
 
 
-def main(argv=None):
-    cli = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, suite=BLOCKING):
+    cli = argparse.ArgumentParser(description=suite.description)
     tasks = cli.add_subparsers(required=True)
     compiler = tasks.add_parser("build", help="build an archive or a read-only-testable ext4 root")
     compare = tasks.add_parser("run", help="run the same fixture on reference Linux and Keruba")
@@ -357,9 +378,9 @@ def main(argv=None):
     compare.set_defaults(action=run)
     args = cli.parse_args(argv)
     try:
-        return args.action(args)
+        return args.action(args, suite=suite)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        cli.exit(2, f"blocking check: {error}\n")
+        cli.exit(2, f"{suite.source.parent.name} check: {error}\n")
 
 
 if __name__ == "__main__":

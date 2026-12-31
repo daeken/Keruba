@@ -123,7 +123,7 @@ impl Kernel<'_> {
         let (thread, space) = context.split();
         assert!(self.spaces[t.mm].space.replace(space).is_none());
         assert!(t.context.replace(thread).is_none());
-        t.remote_pages = 0;
+        t.remote_pages = memory::PageStats::EMPTY;
         self.stats.returned(cpu, t.tid, slice);
         Some((i, slice))
     }
@@ -219,7 +219,7 @@ impl Kernel<'_> {
                 let mm = task.mm;
                 let root = self.spaces[mm].space.take().expect("root on worker");
                 let ctx = task.context.take().unwrap().pair(root);
-                task.remote_pages = ctx.space.resident();
+                task.remote_pages = ctx.space.pages();
                 // Siblings may run on any allowed CPU, one at a time.
                 // A remote slice must return its entire root before CPU 0
                 // can touch it or a mutable file alias through another task.

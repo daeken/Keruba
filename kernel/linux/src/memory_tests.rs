@@ -909,3 +909,143 @@ fn protect_reserves_new_and_existing_page_identities_together() {
     assert_eq!(m.available(), FRAMES - 2);
     m.destroy(s);
 }
+
+#[test]
+fn sparse_whole_window_and_fragmented_reservations_do_not_need_leaf_tables() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+    let serial = m.serial;
+    let start = crate::vm::START;
+    let end = crate::vm::END;
+    m.map_anonymous(&mut s, start..end, Perm::None, false)
+        .unwrap();
+    assert_eq!(
+        s.pages(),
+        PageStats {
+            mapped: (end - start) / PAGE,
+            resident: 0
+        }
+    );
+    assert!(s.regions.iter().all(|r| r.base == EMPTY));
+    assert_eq!(m.available(), FRAMES);
+    assert_eq!(m.serial, serial);
+    for va in [start, start + 63 * PAGE, start + 64 * PAGE, end - PAGE] {
+        assert!(m.mapped(&s, va) && m.mapped(&s, va + PAGE - 1));
+        assert_eq!(
+            m.file_fault(&s, va, false, false),
+            Some(FileFault::Permission)
+        );
+        assert_eq!(m.check(&s, va, 1, false), Err(BAD_ADDRESS));
+        assert_eq!(m.check(&s, va, 1, true), Err(BAD_ADDRESS));
+        assert_eq!(
+            m.map_anonymous(&mut s, va..va + PAGE, Perm::None, false),
+            Err(17)
+        );
+    }
+    assert!(!m.mapped(&s, start - 1) && !m.mapped(&s, end));
+    m.unmap(&mut s, start + PAGE, end - PAGE).unwrap();
+    for i in 1..=33 {
+        let va = start + i * REGION;
+        m.map_anonymous(&mut s, va..va + PAGE, Perm::None, false)
+            .unwrap();
+        assert!(m.mapped(&s, va));
+    }
+    assert_eq!(s.sparse, 35);
+    assert!(s.regions.iter().all(|r| r.base == EMPTY));
+    let slot = s.key.slot;
+    let old = s.key.generation;
+    m.destroy(s);
+    let fresh = m.space().unwrap();
+    assert_eq!(fresh.key.slot, slot);
+    assert!(fresh.key.generation > old);
+    assert_eq!(fresh.pages(), PageStats::EMPTY);
+    assert!(!m.mapped(&fresh, start) && !m.mapped(&fresh, end - 1));
+    m.destroy(fresh);
+    m.assert_drained();
+}
+
+#[test]
+fn sparse_activation_preflights_region_capacity_before_changing_the_first_page() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+    // 31 and then 32 occupied regions, plus a sparse page in region 33.
+    for i in 0..REGIONS - 1 {
+        let va = VA + i * REGION;
+        m.map(&mut s, va, va + PAGE, Perm::Read, &[]).unwrap();
+    }
+    let last = VA + REGIONS * REGION - PAGE;
+    let end = last + 3 * PAGE;
+    m.map_anonymous(&mut s, last..end, Perm::None, false)
+        .unwrap();
+    let before = s.pages();
+    let serial = m.serial;
+    assert_eq!(m.protect(&mut s, last, end, Perm::Write), Err(NO_MEMORY));
+    assert_eq!(m.serial, serial);
+    assert_eq!(s.pages(), before);
+    assert_eq!(s.sparse, 3);
+    m.protect(&mut s, last, last + PAGE, Perm::Write).unwrap();
+    m.write(&s, last, b"kept").unwrap();
+    assert_eq!(s.pages().resident, REGIONS);
+    let serial = m.serial;
+    assert_eq!(m.protect(&mut s, last, end, Perm::Read), Err(NO_MEMORY));
+    assert_eq!(m.serial, serial);
+    assert_eq!(m.check(&s, last, 4, true), Ok(()));
+    assert_eq!(m.check(&s, last + PAGE, 1, false), Err(BAD_ADDRESS));
+    assert_eq!(s.sparse, 2);
+    assert_eq!(
+        m.map_anonymous(&mut s, last..end, Perm::Write, true),
+        Err(NO_MEMORY)
+    );
+    let mut buf = [0; 4];
+    m.read(&s, last, &mut buf).unwrap();
+    assert_eq!(&buf, b"kept");
+    m.unmap(&mut s, VA, VA + PAGE).unwrap();
+    m.protect(&mut s, last, end, Perm::Read).unwrap();
+    assert_eq!(s.sparse, 0);
+    assert_eq!(m.check(&s, last, 1, true), Err(BAD_ADDRESS));
+    m.read(&s, last + PAGE, &mut buf).unwrap();
+    assert_eq!(buf, [0; 4]);
+    m.destroy(s);
+    m.assert_drained();
+}
+
+#[test]
+fn sparse_partial_replacement_preserves_holes_and_fork_snapshots() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+    let end = VA + 96 * 1024 * 1024;
+    m.map_anonymous(&mut s, VA..end, Perm::None, false).unwrap();
+    let mid = VA + REGION - PAGE;
+    m.protect(&mut s, mid, mid + 2 * PAGE, Perm::Write).unwrap();
+    m.write(&s, mid + PAGE - 2, b"seen").unwrap();
+    m.protect(&mut s, mid, mid + 2 * PAGE, Perm::None).unwrap();
+    let mut child = m.duplicate(&s).unwrap();
+    m.activate(&child);
+    m.unmap(&mut child, mid + PAGE, mid + 2 * PAGE).unwrap();
+    let serial = m.serial;
+    assert_eq!(
+        m.protect(&mut child, mid - PAGE, mid + 3 * PAGE, Perm::Read),
+        Err(NO_MEMORY)
+    );
+    assert_eq!(m.serial, serial);
+    assert!(m.sparse(&child, mid - PAGE));
+    assert_eq!(m.check(&child, mid, 1, false), Err(BAD_ADDRESS));
+    assert!(!m.mapped(&child, mid + PAGE));
+    m.map_anonymous(&mut child, mid..mid + 2 * PAGE, Perm::None, true)
+        .unwrap();
+    m.protect(&mut child, mid, mid + 2 * PAGE, Perm::Read)
+        .unwrap();
+    let mut buf = [7; 4];
+    m.read(&child, mid + PAGE - 2, &mut buf).unwrap();
+    assert_eq!(buf, [0; 4]);
+    m.activate(&s);
+    m.protect(&mut s, mid, mid + 2 * PAGE, Perm::Read).unwrap();
+    m.read(&s, mid + PAGE - 2, &mut buf).unwrap();
+    assert_eq!(&buf, b"seen");
+    m.destroy(child);
+    m.destroy(s);
+    m.assert_drained();
+}

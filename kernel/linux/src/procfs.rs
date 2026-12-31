@@ -271,13 +271,18 @@ impl Task {
             State::Free => unreachable!("unpublished task"),
         }
     }
-    pub(crate) fn rss(&self, spaces: &crate::resources::Pool<crate::vm::Vm>) -> usize {
+    fn pages(&self, spaces: &crate::resources::Pool<crate::vm::Vm>) -> memory::PageStats {
         spaces
             .get(self.mm)
             .and_then(|vm| vm.space.as_ref())
-            .map_or(self.remote_pages, memory::Space::resident)
+            .map_or(self.remote_pages, memory::Space::pages)
     }
-    fn status(&self, text: &mut Text, process: &crate::Process, rss: usize) -> fmt::Result {
+    fn status(
+        &self,
+        text: &mut Text,
+        process: &crate::Process,
+        pages: memory::PageStats,
+    ) -> fmt::Result {
         text.push(b"Name:\t")?;
         for b in self.command.name() {
             match b {
@@ -309,10 +314,11 @@ impl Task {
             c.ambient,
             u8::from(c.no_new_privs)
         )?;
-        let kb = rss * (PAGE / 1024);
+        let virtual_kb = pages.mapped * (PAGE / 1024);
+        let resident_kb = pages.resident * (PAGE / 1024);
         writeln!(
             text,
-            "\nVmSize:\t{kb} kB\nVmRSS:\t{kb} kB\nThreads:\t{}",
+            "\nVmSize:\t{virtual_kb} kB\nVmRSS:\t{resident_kb} kB\nThreads:\t{}",
             process.threads.max(1)
         )?;
         writeln!(
@@ -332,10 +338,10 @@ impl Task {
         process: &crate::Process,
         tty: usize,
         fg: i32,
-        rss: usize,
+        pages: memory::PageStats,
         usage: Usage,
     ) -> fmt::Result {
-        // All mappings are eager, so VSZ and RSS agree.
+        // Field 23 is in bytes, field 24 in resident pages.
         write!(text, "{} (", process.pid)?;
         text.push(self.command.name())?;
         write!(
@@ -357,8 +363,8 @@ impl Task {
             self.priority.nice(),
             process.threads.max(1),
             self.usage.start / TICK_NS,
-            rss * PAGE,
-            rss
+            pages.mapped * PAGE,
+            pages.resident
         )?;
         // Keep the Linux field positions for the unreported fields before
         // processor (field 39).
@@ -453,9 +459,9 @@ impl Kernel<'_> {
                 let task = &self.tasks[i];
                 let process=&self.processes[task.group];
                 let (tty, fg) = self.terminal(process.sid);
-                task.stat(&mut text, process, tty, fg, task.rss(&self.spaces),self.process_usage(task.group))
+                task.stat(&mut text, process, tty, fg, task.pages(&self.spaces),self.process_usage(task.group))
             }
-            Info::Status(i) => self.tasks[i].status(&mut text, &self.processes[self.tasks[i].group], self.tasks[i].rss(&self.spaces)),
+            Info::Status(i) => self.tasks[i].status(&mut text, &self.processes[self.tasks[i].group], self.tasks[i].pages(&self.spaces)),
             Info::OomScoreAdj(i) => writeln!(text, "{}", self.processes[self.tasks[i].group].oom_score_adj.value()),
             Info::Cmdline(i) | Info::Auxv(i) => {
                 let task = &self.tasks[i];
@@ -631,8 +637,15 @@ mod tests {
             task.state = state;
             task.last_cpu = cpu;
             let mut text = Text::new();
-            task.stat(&mut text, &process, 0, -1, 0, task.usage)
-                .unwrap();
+            task.stat(
+                &mut text,
+                &process,
+                0,
+                -1,
+                memory::PageStats::EMPTY,
+                task.usage,
+            )
+            .unwrap();
             let record = std::str::from_utf8(&text.bytes[..text.len]).unwrap();
             let prefix =
                 format!("45 (real) {flag} 21 36 6 0 -1 0 0 0 0 0 7 11 0 0 20 0 1 0 4 0 0 ");
@@ -646,21 +659,30 @@ mod tests {
     fn remote_task_rss_and_user_time_are_reported_without_a_local_context() {
         let mut task = Task::empty();
         task.state = State::Live;
-        task.remote_pages = 5;
+        task.remote_pages = memory::PageStats {
+            mapped: 9,
+            resident: 5,
+        };
         task.usage.charge_user(3 * TICK_NS, 6 * TICK_NS);
         task.usage.charge_user(8 * TICK_NS, 7 * TICK_NS);
         assert_eq!(task.usage.user, 3 * TICK_NS);
-        assert_eq!(task.rss(&crate::resources::Pool::new()), 5);
+        assert_eq!(
+            task.pages(&crate::resources::Pool::new()),
+            task.remote_pages
+        );
         let mut text = Text::new();
         task.status(
             &mut text,
             &crate::Process::new(1, 0),
-            task.rss(&crate::resources::Pool::new()),
+            task.pages(&crate::resources::Pool::new()),
         )
         .unwrap();
         let record = std::str::from_utf8(&text.bytes[..text.len]).unwrap();
-        let kb = 5 * (PAGE / 1024);
-        assert!(record.contains(&format!("VmSize:\t{kb} kB\nVmRSS:\t{kb} kB\n")));
+        let virtual_kb = 9 * (PAGE / 1024);
+        let resident_kb = 5 * (PAGE / 1024);
+        assert!(record.contains(&format!(
+            "VmSize:\t{virtual_kb} kB\nVmRSS:\t{resident_kb} kB\n"
+        )));
     }
 
     #[test]
@@ -680,7 +702,7 @@ mod tests {
             task.status(
                 &mut text,
                 &crate::Process::new(1, 0),
-                task.rss(&crate::resources::Pool::new()),
+                task.pages(&crate::resources::Pool::new()),
             )
             .unwrap();
             assert!(text.bytes[..text.len].ends_with(expected.as_bytes()));
