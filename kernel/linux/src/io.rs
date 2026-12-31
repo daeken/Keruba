@@ -425,7 +425,13 @@ impl Kernel<'_> {
         }
         Ok(done)
     }
-    fn ready(&self, fd: i32) -> Result<u16> {
+    fn ready(&mut self, fd: i32) -> Result<u16> {
+        #[cfg(feature = "disk")]
+        if let Some(ready) =
+            self.files.mount_poll(&self.tasks[self.current].fds, fd, self.mounts.epoch)?
+        {
+            return Ok(ready);
+        }
         self.ready_target(self.fd_target(fd)?)
     }
     fn ready_target(&self, target: Target) -> Result<u16> {

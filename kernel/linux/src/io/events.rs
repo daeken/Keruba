@@ -75,6 +75,11 @@ impl Kernel<'_> {
         }
         let mut observed = [None; MAX_WATCHES];
         for (slot, target, registration) in self.files.event_watch_targets() {
+            #[cfg(feature = "disk")]
+            if let Some(ready) = self.files.mount_poll_watch(slot, self.mounts.epoch) {
+                observed[slot] = Some(ready.into());
+                continue;
+            }
             let ready = match target {
                 Target::Event(event) => self.event_readiness(event, registration),
                 _ => self.ready_target(target).map(Readiness::from),
@@ -109,15 +114,21 @@ impl Kernel<'_> {
         if self.files.getfl(&self.task().fds, fd)? & super::O_PATH != 0 {
             return Err(super::EBADF);
         }
+        #[cfg(feature = "disk")]
+        let mount_ready = self.files.mount_poll_fd(&self.task().fds, fd, self.mounts.epoch)?;
+        #[cfg(not(feature = "disk"))]
+        let mount_ready = None::<u16>;
         if matches!(target, Target::File(_))
+            && mount_ready.is_none()
             && !self.is_tty(target)?
             && !matches!(self.device(target)?, Some((1, 8 | 9)))
         {
             return Err(EPERM);
         }
         self.refresh_events();
-        let ready = match target {
-            Target::Event(event) => self.event_readiness(event, None)?,
+        let ready = match (target, mount_ready) {
+            (_, Some(ready)) => ready.into(),
+            (Target::Event(event), None) => self.event_readiness(event, None)?,
             _ => self.ready_target(target)?.into(),
         };
         let signal_pid =
@@ -166,12 +177,18 @@ impl Kernel<'_> {
                 .and_then(|()| self.copyout(at, &event.mask.to_le_bytes()))
                 .and_then(|()| self.copyout(at + DATA_OFFSET, &event.data.to_le_bytes()));
             if let Err(err) = write {
-                self.files.epoll_delivered(poller, &events[..i]);
+                self.epoll_delivered(poller, &events[..i]);
                 return if i == 0 { Err(err) } else { Ok(i) };
             }
         }
-        self.files.epoll_delivered(poller, &events[..count]);
+        self.epoll_delivered(poller, &events[..count]);
         Ok(count)
+    }
+
+    fn epoll_delivered(&mut self, poller: usize, events: &[Delivery]) {
+        #[cfg(feature = "disk")]
+        self.files.mount_poll_delivered(events, self.mounts.epoch);
+        self.files.epoll_delivered(poller, events);
     }
 
     pub(crate) fn event_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {

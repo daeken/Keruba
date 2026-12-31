@@ -5,6 +5,8 @@ use event::{ClockSample, Control, Delivery, Events, Key, MAX_WATCHES, Readiness,
 pub mod event;
 #[cfg(feature = "large-root")]
 pub mod mount_context;
+#[cfg(feature = "disk")]
+mod mount_poll;
 #[cfg(keruba_network)]
 mod scm;
 #[cfg(keruba_network)]
@@ -67,6 +69,8 @@ struct Ofd {
     flags: u32,
     offset: u64,
     refs: u32,
+    #[cfg(feature = "disk")]
+    mount_epoch: Option<u64>,
 }
 #[derive(Clone, Copy)]
 struct Pipe {
@@ -248,6 +252,8 @@ impl Files {
             offset: 0,
             refs: 1,
             lock: None,
+            #[cfg(feature = "disk")]
+            mount_epoch: None,
         });
         fds.entries[fd] = Some(Descriptor { ofd, cloexec });
         Ok(fd as i32)
@@ -564,6 +570,8 @@ impl Files {
             offset: 0,
             refs: 1,
             lock: None,
+            #[cfg(feature = "disk")]
+            mount_epoch: None,
         });
         self.ofds[wo] = Some(Ofd {
             target: Target::PipeWrite(id),
@@ -572,6 +580,8 @@ impl Files {
             offset: 0,
             refs: 1,
             lock: None,
+            #[cfg(feature = "disk")]
+            mount_epoch: None,
         });
         fds.entries[r] = Some(Descriptor {
             ofd: ro,

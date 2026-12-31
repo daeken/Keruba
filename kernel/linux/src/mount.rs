@@ -14,6 +14,8 @@ pub(crate) struct Mounts {
     pts: Option<Node>,
     #[cfg(feature = "disk")]
     pub pts_flags: usize,
+    #[cfg(feature = "disk")]
+    pub(crate) epoch: u64,
     pub cmdline: vfs::info::CommandLine,
     #[cfg(feature = "large-root")]
     pub boot_id: Option<[u8; 16]>,
@@ -26,6 +28,8 @@ impl Mounts {
             cmdline,
             #[cfg(feature = "disk")]
             pts_flags: 0,
+            #[cfg(feature = "disk")]
+            epoch: 0,
             #[cfg(feature = "large-root")]
             boot_id: None,
         }
@@ -34,6 +38,10 @@ impl Mounts {
 impl Mounts {
     pub(crate) fn pts(&self) -> Option<Node> {
         self.pts
+    }
+    #[cfg(feature = "disk")]
+    pub(crate) fn changed(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
     }
 }
 pub(crate) struct ProcLink {
@@ -230,6 +238,8 @@ impl Kernel<'_> {
             }
             _ => return Err(19),
         }
+        #[cfg(feature = "disk")]
+        self.mounts.changed();
         Ok(0)
     }
 
@@ -253,6 +263,7 @@ impl Kernel<'_> {
         let readonly = flags & MS_RDONLY != 0;
         let writers = readonly && self.files.has_ext4_writers(&self.fs);
         self.disk.remount(&mut self.fs, root, readonly, writers)?;
+        self.mounts.changed();
         Ok(0)
     }
 
@@ -275,6 +286,7 @@ impl Kernel<'_> {
                 return Err(BUSY);
             }
             self.fs.detach_tmpfs(root)?;
+            self.mounts.changed();
             return Ok(0);
         }
         if self.fs.tmpfs_for(root).is_some_and(|m| m.root == root) {
@@ -310,6 +322,7 @@ impl Kernel<'_> {
             }
             self.disk.umount(&mut self.fs, root)?;
         }
+        self.mounts.changed();
         Ok(0)
     }
 

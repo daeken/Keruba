@@ -245,6 +245,7 @@ impl Kernel<'_> {
             return Err(BUSY);
         }
         self.fs.attach_tmpfs(root, covered)?;
+        self.mounts.changed();
         Ok(0)
     }
 
@@ -289,6 +290,9 @@ impl Kernel<'_> {
             return Err(BUSY);
         }
         self.fs.set_tmpfs_flags(root, set_flags, clear_flags)?;
+        if (set | clear) != 0 && !self.fs.on_detached_tmpfs(root) {
+            self.mounts.changed();
+        }
         Ok(0)
     }
 }

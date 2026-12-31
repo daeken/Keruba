@@ -614,6 +614,16 @@ impl Events {
         }
         self.refresh_nested(0);
     }
+
+    #[cfg(feature = "disk")]
+    pub(super) fn delivered_ofd(&self, event: &Delivery) -> usize {
+        self.watch_ofd(event.slot)
+    }
+
+    #[cfg(feature = "disk")]
+    pub(super) fn watch_ofd(&self, slot: usize) -> usize {
+        self.watches[slot].expect("live epoll watch").key.ofd
+    }
 }
 
 #[cfg(test)]

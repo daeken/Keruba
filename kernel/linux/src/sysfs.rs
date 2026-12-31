@@ -365,6 +365,21 @@ impl Kernel<'_> {
             }
             return installed;
         }
+        #[cfg(feature = "disk")]
+        if !path_only {
+            use vfs::info::Info;
+            let info = self.fs.info(node);
+            let is_mount_table = matches!(info, Ok(Some(Info::Mounts)));
+            #[cfg(feature = "large-root")]
+            let is_mount_table = is_mount_table || matches!(info, Ok(Some(Info::MountInfo)));
+            if is_mount_table {
+                self.files.watch_mounts(
+                    &self.tasks[self.current].fds,
+                    installed?,
+                    self.mounts.epoch,
+                )?;
+            }
+        }
         // A session leader acquires an unowned serial port or PTY slave on
         // open. Neither /dev/console nor a lookup via /dev/tty can assign it.
         let sid = self.task().sid;
