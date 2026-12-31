@@ -57,14 +57,19 @@ test each reboot their private disks under the opposite kernel.
 2. Retain a [paired Ubuntu Server cloud run](../ubuntu/cloud.md) including
    its pristine disk, exact Linux image and QEMU executable. Use those
    same inputs for the native comparisons.
-3. Build a standard `--network --server-root` kernel for the chosen ABI.
-   Set the five input paths in the command to those files and directories.
+3. Finish building the standard `--network --server-root` kernel for
+   the chosen ABI. Use a fresh filename. On the **build host**, save
+   the first field from `shasum -a 256 "$KERNEL"` as `KERNEL_SHA256`.
+   Pass that value to the QEMU host along with the image. The optional
+   pin catches an old copy before the first boot. Set the input paths
+   in the command to the selected files and directories.
    Choose a new output directory with space for twenty private Server disks.
 
 ```sh
 arch=aarch64  # or x86_64
 out="target/integration/thread-gate-$arch/run"
-set -- "$arch" "$out" --kernel "$KERNEL" --linux "$LINUX" --qemu "$QEMU" \
+set -- "$arch" "$out" --kernel "$KERNEL" --kernel-sha256 "$KERNEL_SHA256" \
+    --linux "$LINUX" --qemu "$QEMU" \
     --fixtures "$FIXTURES" --cloud-run "$CLOUD_RUN"
 python3 -B compat/threads/gate.py "$@"
 python3 -B compat/threads/gate.py "$@" --review --report "$out.json"

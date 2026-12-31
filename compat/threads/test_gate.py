@@ -100,6 +100,20 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SMP shutdown mismatch'):
             check()
 
+    def test_build_host_pin_rejects_an_older_kernel_even_at_the_same_path(self):
+        kernel = self.folder / 'kernel'
+        kernel.write_bytes(b'new build')
+        args = SimpleNamespace(kernel=kernel, kernel_sha256=gate.digest(kernel), arch='aarch64',
+                               linux=self.folder / 'linux', qemu=self.folder / 'qemu')
+        args.linux.write_bytes(b'reference')
+        args.qemu.write_bytes(b'launcher')
+        pins = {'aarch64': {'linux_sha256': gate.digest(args.linux)}}
+        with patch.dict(gate.REC, INPUTS=pins):
+            self.assertEqual(gate.inputs_for(args)['kernels']['keruba'], args.kernel_sha256)
+            kernel.write_bytes(b'old build')
+            with self.assertRaisesRegex(ValueError, 'differs from the selected build'):
+                gate.inputs_for(args)
+
     def test_resume_checks_all_parts_before_starting_a_missing_boot(self):
         args = SimpleNamespace(part='all', resume=True)
         with patch.object(gate, 'native') as native, patch.object(gate, 'server') as server:

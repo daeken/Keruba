@@ -159,8 +159,11 @@ def server(args, inputs, *, existing_only=False):
 def inputs_for(args):
     linux = digest(args.linux)
     require(linux == REC['INPUTS'][args.arch]['linux_sha256'], 'unexpected Linux reference')
+    keruba = digest(args.kernel)
+    require(args.kernel_sha256 is None or keruba == args.kernel_sha256,
+            f'Keruba image differs from the selected build (found {keruba})')
     return {'arch': args.arch, 'accel': 'tcg' if args.arch == 'aarch64' else 'kvm',
-            'kernels': {'linux': linux, 'keruba': digest(args.kernel)}, 'qemu_sha256': digest(args.qemu)}
+            'kernels': {'linux': linux, 'keruba': keruba}, 'qemu_sha256': digest(args.qemu)}
 
 
 def compare(args, inputs):
@@ -182,6 +185,7 @@ def main(argv=None):
     cli.add_argument('arch', choices=('aarch64', 'x86_64'))
     cli.add_argument('out', type=Path)
     cli.add_argument('--kernel', required=True, type=Path)
+    cli.add_argument('--kernel-sha256', help='expected digest from the build host, checked before launch')
     cli.add_argument('--linux', required=True, type=Path)
     cli.add_argument('--qemu')
     cli.add_argument('--fixtures', type=Path, help='directory containing one native image per suite')

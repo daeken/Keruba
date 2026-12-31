@@ -56,6 +56,23 @@ line 330 and matched all 21 cases and the interactive bytes against
 boot 1. That replay leaves the original failed run and its skipped
 Keruba pair out of the pass count.
 
+## Keeping the selected guest build
+
+An x86-64 run intended for `43a679c` started with a copy made before
+the new build finished. The launch record identifies the
+[earlier requeue image](../compat/results/thread-requeue-20261231/requeue.json)
+from `2d9c8b9`. Five procfs cases reported absent paths, and the run
+stopped. Its one-CPU procfs console has SHA-256
+`8bd94b879f411e0aa0beb3b9a1e3cfdf75bccc0d16ec6ab29b8e7143ee74d317`.
+The entire attempt is excluded from the membership comparison.
+
+A clean rebuild produced the intended x86-64 image with SHA-256
+`9406d16f213ff2386df3404871e154d4fca357d71b260e5268bb85823c15c9cb`.
+The [thread runner](../compat/threads/README.md#run-the-thread-gate)
+can now check a build-host digest before launching QEMU. Supplying the
+older Arm build with the new digest rejected the run before it created
+a capture directory.
+
 ## Native glibc threads
 
 **31 December 2026 UTC.** At `cdfbd2d`, all 13 cases of the
