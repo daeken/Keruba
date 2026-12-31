@@ -104,3 +104,30 @@ A mixture of passes and skips is `partial`. Warnings, signals, host
 timeouts, guest failures and missing or malformed evidence have separate
 outcomes. Compare the raw messages before attributing a difference to a
 specific syscall.
+
+## Save a paired record
+
+The [first run](../results/ltp-20260930/README.md) includes every guest
+transcript and a side-by-side result for each command. A record requires
+all four completed captures. Use a fresh destination for every run.
+To publish results from separate VM hosts, copy the capture directories
+without changing their contents. The guest disks aren't needed for replay.
+
+```sh
+record=compat/results/ltp-20260930/first
+python3 -B compat/ltp/record.py "$record" --review
+python3 -B compat/ltp/record.py "$record" --show aarch64 keruba close02
+python3 -B compat/ltp/record.py "$record" --show x86_64 linux close02
+
+# For a subsequent measurement, supply the four run.py output directories.
+python3 -B compat/ltp/record.py "$work/next" --capture \
+  "$work/arm-linux" "$work/arm-keruba" "$work/x86-linux" "$work/x86-keruba"
+```
+
+The publisher replays the original launches before replacing the three
+local executable and disk paths in the published command. It requires
+the same VM settings, disk and test binaries for each pair and one
+Keruba source revision across architectures. Review reconstructs the
+table and summary from the recorded console bytes and exit statuses.
+It needs only Python and the checkout containing the corresponding
+runner, fixture recipe and command list.

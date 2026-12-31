@@ -54,6 +54,15 @@ directly on physical hardware is untested.
 · [Read the test results](compat/results/README.md)
 · [Follow development](docs/progress.md)
 
+## Linux Test Project
+
+Our [first comparison](compat/results/ltp-20260930/README.md) ran 82
+commands per architecture. Six passed on Arm and seven on x86-64. On
+both architectures, 75 stopped in setup while reading a missing
+`/proc/meminfo` file. One further command was unsupported on Arm on
+both kernels. The [table](compat/results/ltp-20260930/first/cases.csv)
+and original console logs preserve those starting results.
+
 ## Boot Alpine Linux on AArch64
 
 Keruba starts Alpine's `/sbin/init` directly from writable ext4.

@@ -1,5 +1,11 @@
 # Reading the Linux observations
 
+## Linux Test Project
+
+The [first LTP run](ltp-20260930/README.md) pairs each of 82 commands
+on Keruba with the same command on Linux for AArch64 and x86-64. It
+includes all 328 guest consoles, a comparison table and replay instructions.
+
 ## Ubuntu and Alpine on x86-64
 
 The [Ubuntu record](x86_64-ubuntu-server-2026-12-31.json) and

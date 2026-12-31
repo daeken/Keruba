@@ -279,8 +279,21 @@ bounded frames, raw interactive bytes and each child's streams and status.
 
 To record a **reproduced oracle observation**, retain a run manifest for the exact case/profile: tag and commit, archive/config/kernel/ROM/QEMU/initramfs/fixture digests as applicable, toolchain IDs, exact arguments and collector revision, bounded environment and run limits, raw logs and parsed results, and the observation repeated in a fresh Linux guest. No instrumentation may substitute for executing the fixture. A matrix `match` additionally needs the corresponding Keruba revision, launch/fixture provenance and paired observation. Byte comparisons are literal; any later normalization (e.g. addresses, times or PIDs) must be per case with raw values retained and an explicit semantic predicate. Missing results stay unknown; publish unexpected Linux outcomes rather than adjusting the comparator to make Keruba pass.
 
-## LTP later
+## Linux Test Project
 
-After the prerequisite ABI surface exists, pin an upstream [Linux Test Project](https://linux-test-project.readthedocs.io/) release and commit **outside** Keruba. Start with selected fd, memory and process tests whose prerequisites are covered (libc/loader, child lifecycle, clocks, filesystems, privilege and kernel configuration as applicable). For each selected test, record suite version, test ID, args, prerequisites, fixture/rootfs provenance and mapping to a matrix row. Run the same reviewed test on both kernels in disposable offline guests, with timeouts. No broad admission of untrusted test binaries, destructive or stress cases, or network/device tests without a separately reviewed profile. Keep pass, behavioral failure, broken/harness, and unsupported/config skip distinct (e.g. LTP `TPASS`, `TFAIL`, `TBROK`, `TCONF`). Require a passing compatible Linux baseline before treating a discrepancy as a Keruba regression. Add reviewed behavior gates, not a percentage, headline count, or a default full-suite run.
+[The first paired run](../compat/results/ltp-20260930/README.md)
+covers 82 commands from LTP 20260930. The [profile](../compat/ltp/README.md)
+lists the release, source commit, fixtures, VM configuration and reproduction
+steps. The three test lists map command IDs and prerequisites to the
+surfaces in [the matrix](../compat/linux-matrix.json). Only the named
+programs run, each in its own disposable Ubuntu Base VM.
+
+Treat a result as comparable only when the corresponding Linux run
+passes. Keep failed assertions, setup errors, warnings, timeouts and
+configuration skips separate. A setup error can prevent a test from
+ever reaching the syscall it names. Use the transcripts to identify
+the behavior to implement, then add a regression test for that behavior.
+Retain the original run and publish subsequent measurements separately.
+The results apply only to this profile.
 
 Other public references: [upstream stable repo](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git), [kernel.org release archives and checksums](https://cdn.kernel.org/pub/linux/kernel/v6.x/), [Linux Kconfig](https://docs.kernel.org/6.12/kbuild/kconfig.html), [QEMU Arm virt](https://www.qemu.org/docs/master/system/arm/virt.html), [QEMU direct Linux boot](https://www.qemu.org/docs/master/system/linuxboot.html), [Arm ABI specifications](https://github.com/ARM-software/abi-aa), [x86-64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI), and Linux man-pages for [syscall conventions](https://man7.org/linux/man-pages/man2/syscall.2.html), [write](https://man7.org/linux/man-pages/man2/write.2.html), and [wait](https://man7.org/linux/man-pages/man2/wait.2.html). The public material guides the test; only captured behavior at the pin is oracle evidence.

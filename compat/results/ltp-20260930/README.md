@@ -1,0 +1,58 @@
+# Linux Test Project 20260930
+
+## First run on 31 December 2026 UTC
+
+[Per-command results](first/cases.csv) · [Inputs and counts](first/manifest.json) ·
+[Build and run instructions](../../ltp/README.md)
+
+We saved every attempt from the first run of the 82-command profile
+on Keruba [`2ada175`](https://github.com/daeken/Keruba/commit/2ada1755109b3518b32b5379e89ae51ae07c7b64),
+before making any changes in response to LTP. Each cell counts commands.
+The comparison uses Linux 6.12.121 on the same architecture.
+
+| Guest | Passed | Failed assertions | Broken during setup | Configuration skips |
+| --- | ---: | ---: | ---: | ---: |
+| AArch64 Linux | 81 | 0 | 0 | 1 |
+| AArch64 Keruba | 6 | 0 | 75 | 1 |
+| x86-64 Linux | 82 | 0 | 0 | 0 |
+| x86-64 Keruba | 7 | 0 | 75 | 0 |
+
+All 75 broken commands on each architecture stopped in the LTP library
+at `tst_memutils.c:94`. It tried to open `/proc/meminfo` and received
+`ENOENT`. These tests tell us about missing procfs support. They give
+no verdict on the syscall each test was supposed to exercise.
+
+`fdatasync01`, `fstatat01`, `mkdirat01`, `renameat201`, `symlinkat01`
+and `sched_yield01` passed on both kernels on both architectures.
+`futimesat01` passed on x86-64. On AArch64, the upstream test reported
+`TCONF` because it had no `__NR_futimesat` number. Both Arm kernels
+returned the same skip. We exclude it from the Arm comparison.
+
+## Replay the original boots
+
+From the repository root, use Python 3.11 or later. The first command
+rechecks all 328 attempts offline. The second prints the original Arm
+Keruba console for one command.
+
+```sh
+first=compat/results/ltp-20260930/first
+python3 -B compat/ltp/record.py "$first" --review
+python3 -B compat/ltp/record.py "$first" --show aarch64 keruba close02
+```
+
+The four `.json.xz` files in [first/](first/) contain each launch,
+start time, duration, disk hashes, guest output, QEMU diagnostics and
+exit status. Only the three host paths in the launch command are
+replaced with portable names. The manifest includes the test IDs,
+prerequisites, arguments, upstream revision, fixture hashes, machine
+settings and kernel digests. Use the [runner](../../ltp/run.py) and
+fixture recipe at the revision that saved the record when replaying
+historical results.
+
+Both architectures reproduced the test binaries and input disk byte
+for byte in a second build. Each command ran once per kernel and architecture in a separate
+one-CPU, 512 MiB Ubuntu Base 26.04.1 VM. AArch64 used QEMU 11.1.4 TCG
+and x86-64 used QEMU 9.2.1 KVM. The timeout was 120 seconds per boot.
+This is a starting measurement for a selected set of ordinary syscall
+tests. It cannot estimate coverage of LTP as a whole. Keep `first/`
+unchanged and place later measurements in separate directories.
