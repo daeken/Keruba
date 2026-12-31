@@ -10,6 +10,20 @@ pub(super) type Detached<'a> = Table<'a, Name, MAX_INODES>;
 #[cfg(feature = "disk")]
 pub(super) type Attributes<'a> = Table<'a, Option<crate::ext4::Attributes>, MAX_INODES>;
 
+#[cfg(feature = "large-root")]
+pub(super) type DirectorySlots<'a> =
+    Table<'a, super::namespace::SlotLinks, { super::namespace::SLOTS }>;
+
+#[cfg(all(feature = "disk", not(feature = "large-root"), target_os = "none"))]
+type DirectorySlots<'a> = ();
+
+#[cfg(all(feature = "disk", any(test, target_os = "none")))]
+pub(super) const DISK_TABLES_BUDGET: usize = if cfg!(feature = "large-root") {
+    7 * 1024 * 1024
+} else {
+    1024 * 1024
+};
+
 #[cfg(not(feature = "disk"))]
 pub(super) type Table<'a, T, const N: usize> = [T; N];
 
@@ -40,10 +54,12 @@ pub struct DiskTables {
     entries: [Option<DirectoryEntry>; MAX_DIRENTS + info::SLOTS],
     detached: [Name; MAX_INODES],
     attrs: [Option<crate::ext4::Attributes>; MAX_INODES],
+    #[cfg(feature = "large-root")]
+    directory_slots: [super::namespace::SlotLinks; super::namespace::SLOTS],
 }
 
 #[cfg(all(feature = "disk", target_os = "none"))]
-const _: () = assert!(core::mem::size_of::<DiskTables>() <= 1024 * 1024);
+const _: () = assert!(core::mem::size_of::<DiskTables>() <= DISK_TABLES_BUDGET);
 
 #[cfg(all(feature = "disk", target_os = "none"))]
 impl DiskTables {
@@ -52,18 +68,35 @@ impl DiskTables {
         entries: [None; MAX_DIRENTS + info::SLOTS],
         detached: [Name::EMPTY; MAX_INODES],
         attrs: [None; MAX_INODES],
+        #[cfg(feature = "large-root")]
+        directory_slots: [super::namespace::SlotLinks::EMPTY; super::namespace::SLOTS],
     };
 
-    pub(super) fn reset(&mut self) -> (Inodes<'_>, Entries<'_>, Detached<'_>, Attributes<'_>) {
+    pub(super) fn reset(
+        &mut self,
+    ) -> (
+        Inodes<'_>,
+        Entries<'_>,
+        Detached<'_>,
+        Attributes<'_>,
+        DirectorySlots<'_>,
+    ) {
         let inodes = self.inodes.write([Inode::EMPTY; MAX_INODES + info::SLOTS]);
         self.entries.fill(None);
         self.detached.fill(Name::EMPTY);
         self.attrs.fill(None);
+        #[cfg(feature = "large-root")]
+        self.directory_slots
+            .fill(super::namespace::SlotLinks::EMPTY);
         (
             inodes,
             &mut self.entries,
             &mut self.detached,
             &mut self.attrs,
+            #[cfg(feature = "large-root")]
+            &mut self.directory_slots,
+            #[cfg(not(feature = "large-root"))]
+            (),
         )
     }
 }

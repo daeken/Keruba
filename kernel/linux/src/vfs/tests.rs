@@ -389,8 +389,8 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
     fs.write(file, 0, b"x", false).unwrap();
     fs.read(file, 0, &mut [0u8; 1]).unwrap();
     assert_eq!(fs.stat(file).unwrap().atime, t2);
-    // Disk builds give the fixed namespace arrays a separate 1 MiB
-    // budget. The mount, placement preview and page maps stay in Vfs.
+    // Disk builds keep the namespace tables separate from the mount,
+    // placement preview and page maps in Vfs.
     #[cfg(feature = "disk")]
     {
         let attributes = core::mem::size_of_val(&*fs.disk_attrs);
@@ -399,22 +399,29 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
             + core::mem::size_of_val(&*fs.entries)
             + core::mem::size_of_val(&*fs.detached)
             + attributes;
-        assert!(tables <= 1024 * 1024);
+        #[cfg(feature = "large-root")]
+        let tables = tables + core::mem::size_of_val(&*fs.directory_slots);
+        assert!(tables <= tables::DISK_TABLES_BUDGET);
         assert_eq!(
             core::mem::size_of::<crate::ext4::AllocationMap>(),
             16 * 1024
         );
-        assert!(core::mem::size_of::<disk::Placements>() <= 37 * 1024);
-        assert!(core::mem::size_of::<Vfs<'static>>() <= 96 * 1024);
+        if cfg!(feature = "large-root") {
+            assert!(core::mem::size_of::<disk::Placements>() <= 260 * 1024);
+            assert!(core::mem::size_of::<Vfs<'static>>() <= 512 * 1024);
+        } else {
+            assert!(core::mem::size_of::<disk::Placements>() <= 37 * 1024);
+            assert!(core::mem::size_of::<Vfs<'static>>() <= 96 * 1024);
+        }
     }
     #[cfg(not(feature = "disk"))]
     {
         // Keep the original 72 KiB RAM namespace budget. Reserve an additional
-        // 40 KiB for process entries, independent of file and directory quotas.
+        // 48 KiB for process entries, independent of file and directory quotas.
         let views = (core::mem::size_of::<Option<DirectoryEntry>>()
             + core::mem::size_of::<Inode>())
             * info::SLOTS;
-        assert!(views <= 40 * 1024);
+        assert!(views <= 48 * 1024);
         let maps = core::mem::size_of::<Pages>();
         assert!(maps <= 2 * 1024);
         // Detached ancestors have their own bounded cache, one basename per

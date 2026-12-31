@@ -62,7 +62,12 @@ impl Backing {
 
 // One address per file page, plus partial pages, directory blocks and
 // extent nodes. Excess preallocation falls back to staged writeback.
-pub(super) type Placements = ext4::Placements<MAX_INODES, 6144>;
+const PLACEMENT_BLOCKS: usize = if cfg!(feature = "large-root") {
+    40960
+} else {
+    6144
+};
+pub(super) type Placements = ext4::Placements<MAX_INODES, PLACEMENT_BLOCKS>;
 
 pub(super) struct Mount {
     demand: bool,
@@ -130,16 +135,6 @@ impl Vfs<'_> {
             return Err(EBUSY);
         }
         Ok(())
-    }
-
-    fn by_number(&self, ino: u32) -> Option<Node> {
-        self.inodes[..MAX_INODES]
-            .iter()
-            .enumerate()
-            .find_map(|(i, x)| {
-                (x.backing.is_some() && x.metadata.ino == u64::from(ino))
-                    .then(|| Node::new(i as u16, x.generation))
-            })
     }
 
     pub(super) fn reserve_inode(
@@ -225,13 +220,9 @@ impl Vfs<'_> {
     }
 
     fn disk_children(&self, parent: Node) -> impl Iterator<Item = (u32, u32, &[u8])> {
-        self.entries[..MAX_DIRENTS]
-            .iter()
-            .flatten()
-            .filter_map(move |e| {
-                if e.parent != parent {
-                    return None;
-                }
+        self.regular_entry_slots_from(parent, 0)
+            .filter_map(move |slot| {
+                let e = self.entries[slot].as_ref()?;
                 let inode = &self.inodes[usize::from(e.node.index)];
                 inode.backing?;
                 Some((inode.metadata.ino as u32, inode.kind(), e.name.bytes()))

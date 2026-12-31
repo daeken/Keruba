@@ -71,23 +71,27 @@ impl Vfs<'_> {
         let mut cursor = dir::Cursor::new(limit);
         cursor.push(1).expect("dot");
         cursor.push(2).expect("dot-dot");
-        for (slot, entry) in self.entries[..MAX_DIRENTS].iter().enumerate() {
-            let name = if let Some(edit) = edit.filter(|edit| edit.slot == slot) {
-                (edit.parent == node).then_some(edit.name)
-            } else if edit.is_some_and(|edit| edit.replaced == Some(slot)) {
-                None
-            } else {
-                entry
-                    .as_ref()
-                    .filter(|entry| {
-                        entry.parent == node
-                            && self.inodes[usize::from(entry.node.index)].backing.is_some()
-                    })
-                    .map(|entry| &entry.name)
-            };
-            if let Some(name) = name {
-                cursor.push(name.bytes().len()).expect("checked name");
+        let mut insertion = edit.filter(|edit| edit.parent == node);
+        for slot in self.regular_entry_slots_from(node, 0) {
+            if let Some(insert) = insertion.take_if(|insert| insert.slot <= slot) {
+                cursor
+                    .push(insert.name.bytes().len())
+                    .expect("checked name");
             }
+            if edit.is_some_and(|edit| edit.slot == slot || edit.replaced == Some(slot)) {
+                continue;
+            }
+            let entry = self.entries[slot]
+                .as_ref()
+                .expect("indexed directory entry");
+            if self.inodes[usize::from(entry.node.index)].backing.is_some() {
+                cursor.push(entry.name.bytes().len()).expect("checked name");
+            }
+        }
+        if let Some(insert) = insertion {
+            cursor
+                .push(insert.name.bytes().len())
+                .expect("checked name");
         }
         cursor.blocks() as u32
     }

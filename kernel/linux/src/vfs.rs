@@ -59,9 +59,24 @@ pub const MS_NODEV: usize = 4;
 pub const MS_NOEXEC: usize = 8;
 // The disk profile admits a complete BusyBox applet installation plus
 // other userspace. Synthetic /proc entries have their own slots.
-const MAX_INODES: usize = if cfg!(feature = "disk") { 1024 } else { 128 };
-const MAX_DIRENTS: usize = if cfg!(feature = "disk") { 1536 } else { 192 };
+const MAX_INODES: usize = if cfg!(feature = "large-root") {
+    8192
+} else if cfg!(feature = "disk") {
+    1024
+} else {
+    128
+};
+const MAX_DIRENTS: usize = if cfg!(feature = "large-root") {
+    8192
+} else if cfg!(feature = "disk") {
+    1536
+} else {
+    192
+};
 const _: () = assert!(MAX_INODES + info::SLOTS <= u16::MAX as usize);
+#[cfg(feature = "large-root")]
+#[path = "vfs/namespace.rs"]
+mod namespace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Node {
@@ -271,6 +286,8 @@ pub struct Vfs<'a> {
     pages: Pages,
     inodes: tables::Inodes<'a>,
     entries: tables::Entries<'a>,
+    #[cfg(feature = "large-root")]
+    directory_slots: tables::DirectorySlots<'a>,
     // Only removed directories with outstanding references need a name.
     // Never charge them against the live directory entry quota.
     detached: tables::Detached<'a>,
@@ -295,7 +312,9 @@ impl<'a> Vfs<'a> {
         #[cfg(all(feature = "disk", target_os = "none"))] tables: &'a mut DiskTables,
     ) -> Self {
         #[cfg(all(feature = "disk", target_os = "none"))]
-        let (inodes, entries, detached, disk_attrs) = tables.reset();
+        let (inodes, entries, detached, disk_attrs, directory_slots) = tables.reset();
+        #[cfg(all(feature = "disk", not(feature = "large-root"), target_os = "none"))]
+        let () = directory_slots;
         #[cfg(all(feature = "disk", not(target_os = "none")))]
         let (mut inodes, entries, detached, disk_attrs) = (
             tables::filled(Inode::EMPTY),
@@ -310,6 +329,8 @@ impl<'a> Vfs<'a> {
             [Name::EMPTY; MAX_INODES],
         );
         let capacity = ram.len().min(crate::layout::MAX_ARCHIVE);
+        #[cfg(all(feature = "large-root", not(target_os = "none")))]
+        let directory_slots = tables::filled(namespace::SlotLinks::EMPTY);
         // tmpfs defaults until an explicit archive entry for "." or an
         // ext4 root supplies its actual metadata.
         inodes[0].generation = ROOT.generation.get();
@@ -321,6 +342,8 @@ impl<'a> Vfs<'a> {
             pages: Pages::EMPTY,
             inodes,
             entries,
+            #[cfg(feature = "large-root")]
+            directory_slots,
             detached,
             last_entry: 0,
             now: Timespec::ZERO,
@@ -374,11 +397,48 @@ impl<'a> Vfs<'a> {
     }
 
     fn entry_index(&self, parent: Node, name: &[u8]) -> Option<usize> {
-        self.entries.iter().position(|entry| {
-            entry
+        self.entry_slots_from(parent, 0).find(|&slot| {
+            self.entries[slot]
                 .as_ref()
-                .is_some_and(|entry| entry.parent == parent && entry.name.bytes() == name)
+                .is_some_and(|e| e.name.bytes() == name)
         })
+    }
+
+    fn set_entry(&mut self, slot: usize, entry: Option<DirectoryEntry>) {
+        #[cfg(feature = "large-root")]
+        self.update_directory_slots(slot, entry.as_ref().map(|e| e.parent));
+        self.entries[slot] = entry;
+    }
+
+    fn regular_entry_slots_from(
+        &self,
+        parent: Node,
+        from: usize,
+    ) -> impl Iterator<Item = usize> + '_ {
+        #[cfg(not(feature = "large-root"))]
+        let slots = (from..MAX_DIRENTS).filter(move |&slot| {
+            self.entries[slot]
+                .as_ref()
+                .is_some_and(|e| e.parent == parent)
+        });
+        #[cfg(feature = "large-root")]
+        let slots = self.indexed_entry_slots_from(parent, from);
+        slots
+    }
+
+    fn entry_slots_from(&self, parent: Node, from: usize) -> impl Iterator<Item = usize> + '_ {
+        let special_end = if parent.special() || self.proc_root == Some(parent) {
+            self.entries.len()
+        } else {
+            MAX_DIRENTS
+        };
+        self.regular_entry_slots_from(parent, from).chain(
+            (from.max(MAX_DIRENTS)..special_end).filter(move |&slot| {
+                self.entries[slot]
+                    .as_ref()
+                    .is_some_and(|e| e.parent == parent)
+            }),
+        )
     }
 
     fn child(&self, parent: Node, name: &[u8]) -> Option<Node> {
@@ -528,11 +588,7 @@ impl<'a> Vfs<'a> {
         if st.mode & S_IFMT == S_IFDIR && !node.special() && self.proc_root != Some(node) {
             // The Linux shmem directory size counts dot, dot-dot and each
             // live name, independent of the number of links to its target.
-            let count = self.entries[..MAX_DIRENTS]
-                .iter()
-                .flatten()
-                .filter(|e| e.parent == node)
-                .count();
+            let count = self.regular_entry_slots_from(node, 0).count();
             st.size = (count as u64 + 2) * 20;
         }
         Ok(st)
@@ -819,12 +875,15 @@ impl<'a> Vfs<'a> {
             },
         };
         if let Some((slot, name)) = entry {
-            self.entries[slot] = Some(DirectoryEntry {
-                serial: self.last_entry,
-                parent,
-                node,
-                name,
-            });
+            self.set_entry(
+                slot,
+                Some(DirectoryEntry {
+                    serial: self.last_entry,
+                    parent,
+                    node,
+                    name,
+                }),
+            );
             self.touch_dir(parent, if dir { 1 } else { 0 });
         }
         Ok(node)
@@ -900,12 +959,15 @@ impl<'a> Vfs<'a> {
         metadata.nlink += 1;
         metadata.ctime = self.now;
         self.inodes[old_index].changed(false);
-        self.entries[slot] = Some(DirectoryEntry {
-            serial: self.last_entry,
-            parent,
-            node: old_node,
-            name,
-        });
+        self.set_entry(
+            slot,
+            Some(DirectoryEntry {
+                serial: self.last_entry,
+                parent,
+                node: old_node,
+                name,
+            }),
+        );
         self.touch_dir(parent, 0);
         Ok(())
     }
@@ -934,10 +996,7 @@ impl<'a> Vfs<'a> {
     }
 
     fn has_children(&self, dir: Node) -> bool {
-        self.entries
-            .iter()
-            .flatten()
-            .any(|entry| entry.parent == dir)
+        self.entry_slots_from(dir, 0).next().is_some()
     }
 
     fn remove_entry(&mut self, index: usize, entry: DirectoryEntry, dir: bool) {
@@ -948,7 +1007,7 @@ impl<'a> Vfs<'a> {
             self.retain(entry.parent).expect("live directory parent");
             self.detached[entry_inode] = entry.name;
         }
-        self.entries[index] = None;
+        self.set_entry(index, None);
         let metadata = &mut self.inodes[entry_inode].metadata;
         metadata.nlink = if dir { 0 } else { metadata.nlink - 1 };
         metadata.ctime = self.now;
@@ -1020,12 +1079,15 @@ impl<'a> Vfs<'a> {
             self.check_last_link(replacement.node)?;
             self.remove_entry(dest, replacement, dir);
         }
-        self.entries[old_slot] = Some(DirectoryEntry {
-            serial: old.serial,
-            parent: new_parent,
-            node: old.node,
-            name: new_name,
-        });
+        self.set_entry(
+            old_slot,
+            Some(DirectoryEntry {
+                serial: old.serial,
+                parent: new_parent,
+                node: old.node,
+                name: new_name,
+            }),
+        );
         if dir {
             self.inodes[old_index].parent = new_parent;
         }
@@ -1069,10 +1131,9 @@ impl<'a> Vfs<'a> {
             }
             let parent = self.dir(node)?.parent;
             let name = self
-                .entries
-                .iter()
-                .flatten()
-                .find(|entry| entry.parent == parent && entry.node == node)
+                .entry_slots_from(parent, 0)
+                .filter_map(|slot| self.entries[slot].as_ref())
+                .find(|entry| entry.node == node)
                 .map(|entry| &entry.name)
                 .or_else(|| {
                     self.detached
@@ -1145,17 +1206,12 @@ impl<'a> Vfs<'a> {
                 let Ok(offset) = usize::try_from(offset - 2) else {
                     return Ok(None);
                 };
-                let Some(tail) = self.entries.get(offset..) else {
+                let Some(index) = self.entry_slots_from(node, offset).next() else {
                     return Ok(None);
                 };
-                let Some((index, entry)) = tail.iter().enumerate().find_map(|(idx, entry)| {
-                    entry
-                        .as_ref()
-                        .filter(|entry| entry.parent == node)
-                        .map(|entry| (idx + offset, entry))
-                }) else {
-                    return Ok(None);
-                };
+                let entry = self.entries[index]
+                    .as_ref()
+                    .expect("indexed directory entry");
                 (entry.node, entry.name.bytes(), index as u64 + 3)
             }
         };
@@ -1500,18 +1556,10 @@ impl<'a> Vfs<'a> {
     // to build and reload even when all the data was packed in order.
     fn gap_for(&self, requested: usize, ignore: Option<usize>) -> (usize, usize) {
         let mut order = [0u16; MAX_INODES + info::SLOTS];
-        let mut count = 0;
-        for (i, inode) in self.inodes.iter().enumerate() {
-            if Some(i) != ignore && inode.data.capacity != 0 {
-                order[count] = i as u16;
-                count += 1;
-            }
-        }
-        let used = &mut order[..count];
-        used.sort_unstable_by_key(|&i| self.inodes[usize::from(i)].data.start);
+        let used = self.ordered_extents(&mut order, ignore);
         let mut start = 0;
         let mut best = (0, 0);
-        for &i in used.iter() {
+        for &i in used {
             let extent = self.inodes[usize::from(i)].data;
             let available = extent.start - start;
             if available >= requested {
@@ -1524,6 +1572,23 @@ impl<'a> Vfs<'a> {
         }
         let tail = self.ram.len() - start;
         if tail > best.1 { (start, tail) } else { best }
+    }
+
+    fn ordered_extents<'s>(
+        &self,
+        order: &'s mut [u16; MAX_INODES + info::SLOTS],
+        ignore: Option<usize>,
+    ) -> &'s [u16] {
+        let mut count = 0;
+        for (i, inode) in self.inodes.iter().enumerate() {
+            if Some(i) != ignore && inode.data.capacity != 0 {
+                order[count] = i as u16;
+                count += 1;
+            }
+        }
+        let used = &mut order[..count];
+        used.sort_unstable_by_key(|&i| self.inodes[usize::from(i)].data.start);
+        used
     }
 
     pub fn seek(&self, node: Node, offset: u64, delta: i64, whence: i32) -> Result<u64> {

@@ -110,8 +110,8 @@ impl Vfs<'_> {
             serial: left.serial,
             ..right
         };
-        self.entries[a] = Some(at_left);
-        self.entries[b] = Some(at_right);
+        self.set_entry(a, Some(at_left));
+        self.set_entry(b, Some(at_right));
         for (entry, dir) in [(&at_left, right_dir), (&at_right, left_dir)] {
             let inode = &mut self.inodes[usize::from(entry.node.index)];
             if dir && moving {

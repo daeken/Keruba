@@ -6,14 +6,16 @@ export PATH="$HOME/.cargo/bin:$PATH"
 profile=image
 target=aarch64-unknown-none-softfloat
 disk=
+large=
 trace=
 for arg; do
     case "$arg" in
         --network) profile=network ;;
         --x86_64) target=x86_64-unknown-none ;;
         --disk) disk=,disk ;;
+        --large-root) disk=,disk; large=,large-root ;;
         --trace) trace=,trace ;;
-        *) echo "usage: $0 [--x86_64] [--network] [--disk] [--trace]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root] [--trace]" >&2; exit 2 ;;
     esac
 done
 if [[ $target != x86_64-unknown-none ]]; then
@@ -26,7 +28,7 @@ print(tool)
 PY
 )"
 fi
-dest="$PWD/target/linux/$profile$disk$trace"
+dest="$PWD/target/linux/$profile$disk$large$trace"
 if [[ $target == x86_64-unknown-none ]]; then dest="$dest/x86_64"; fi
 if [[ $profile == network ]]; then
     build=(--manifest-path kernel/linux-net/Cargo.toml)
@@ -49,8 +51,9 @@ PY
     build+=(--config "$registry_flags")
     if [[ -n $trace ]]; then build+=(--features trace); fi
     if [[ -n $disk ]]; then build+=(--features disk); fi
+    if [[ -n $large ]]; then build+=(--features large-root); fi
 else
-    build=(-p keruba-linux --features "image$disk$trace")
+    build=(-p keruba-linux --features "image$disk$large$trace")
 fi
 CARGO_TARGET_DIR="$dest" cargo build --offline --locked --release --target "$target" --bin keruba-linux "${build[@]}"
 elf="$dest/$target/release/keruba-linux"

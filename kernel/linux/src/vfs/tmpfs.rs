@@ -185,9 +185,9 @@ impl Vfs<'_> {
         if self.inodes.iter().any(|i| i.tmpfs && i.refs != 0) {
             return Err(EBUSY);
         }
-        for slot in &mut self.entries[..MAX_DIRENTS] {
-            if slot.is_some_and(|e| self.inodes[usize::from(e.parent.index)].tmpfs) {
-                *slot = None;
+        for slot in 0..MAX_DIRENTS {
+            if self.entries[slot].is_some_and(|e| self.inodes[usize::from(e.parent.index)].tmpfs) {
+                self.set_entry(slot, None);
             }
         }
         for (index, inode) in self.inodes[..MAX_INODES].iter_mut().enumerate() {

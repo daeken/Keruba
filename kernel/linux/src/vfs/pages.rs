@@ -134,17 +134,14 @@ mod tests {
     #[test]
     fn arena_bound_covers_one_partial_word_per_inode() {
         let mut m = Pages::EMPTY;
+        let large = MAX_ARCHIVE - (MAX_INODES - 1);
         for i in (0..MAX_INODES).rev() {
-            let len = if i == 1 {
-                MAX_ARCHIVE - (MAX_INODES - 1)
-            } else {
-                1
-            };
+            let len = if i == 1 { large } else { 1 };
             m.resize(i, len);
             m.write(i, 0, len);
         }
         assert_eq!(usize::from(m.ends[MAX_INODES - 1]), WORDS - 1);
-        assert_eq!(m.blocks(1), (MAX_ARCHIVE / 512) as u64);
+        assert_eq!(m.blocks(1), (large.div_ceil(PAGE) * (PAGE / 512)) as u64);
         assert!(
             (0..MAX_INODES)
                 .filter(|i| *i != 1)

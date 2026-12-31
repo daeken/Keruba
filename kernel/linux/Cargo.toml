@@ -9,6 +9,7 @@ rust-version.workspace = true
 [features]
 image = ["dep:arch-aarch64"]
 disk = []
+large-root = ["disk"]
 trace = ["image"]
 
 [target.'cfg(all(target_arch = "aarch64", target_os = "none"))'.dependencies]

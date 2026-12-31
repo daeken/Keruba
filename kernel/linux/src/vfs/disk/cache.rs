@@ -171,17 +171,13 @@ impl Vfs<'_> {
             }
         }
         let mut used = 0;
-        let mut cursor = 0;
-        while let Some(inode) = self
-            .inodes
-            .iter_mut()
-            .filter(|i| i.data.capacity != 0 && i.data.start >= cursor)
-            .min_by_key(|i| i.data.start)
-        {
+        let mut order = [0; MAX_INODES + info::SLOTS];
+        for &i in self.ordered_extents(&mut order, None) {
+            let inode = &mut self.inodes[usize::from(i)];
             let old = inode.data;
-            cursor = old.start + old.capacity;
             if used != old.start {
-                self.ram.copy_within(old.start..cursor, used);
+                self.ram
+                    .copy_within(old.start..old.start + old.capacity, used);
                 inode.data.start = used;
             }
             used += old.capacity;

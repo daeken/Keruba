@@ -190,14 +190,20 @@ impl<const N: usize, const P: usize> Placements<N, P> {
     };
 
     fn get(&self, ino: u32) -> Result<Cached<'_>, i32> {
-        let record = self.records[..self.used]
-            .iter()
-            .find(|r| r.ino == ino)
-            .ok_or(EOPNOTSUPP)?;
+        let records = &self.records[..self.used];
+        let index = records
+            .binary_search_by_key(&ino, |record| record.ino)
+            .map_err(|_| EOPNOTSUPP)?;
+        let record = records[index];
         Ok(Cached {
             data: &self.blocks[record.start as usize..record.data_end as usize],
             nodes: &self.blocks[record.data_end as usize..record.end as usize],
         })
+    }
+
+    /// Seal after recording extents and before using this as a preview source.
+    pub(crate) fn seal(&mut self) {
+        self.records[..self.used].sort_unstable_by_key(|record| record.ino);
     }
 
     fn reserve(&mut self, ino: u32, pages: usize, nodes: &[u32]) -> Option<&mut [u32]> {

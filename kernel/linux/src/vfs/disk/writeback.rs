@@ -34,7 +34,7 @@ impl Mount {
         &mut self,
         batch: Batch<'_>,
         mut volume: Volume,
-        placements: Placements,
+        mut placements: Placements,
     ) -> Result<()> {
         match batch.publish(&mut volume) {
             Ok(()) => {}
@@ -44,6 +44,7 @@ impl Mount {
                 return Err(error);
             }
         }
+        placements.seal();
         self.volume = volume;
         self.placements = placements;
         Ok(())
@@ -52,7 +53,7 @@ impl Mount {
 
 impl Vfs<'_> {
     pub fn sync_ext4(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
-        let Some(mount) = self.disk.as_ref() else {
+        let Some(mount) = self.disk.as_mut() else {
             return Ok(());
         };
         if mount.failed {
@@ -60,6 +61,16 @@ impl Vfs<'_> {
         }
         if mount.readonly {
             return Ok(());
+        }
+        if cfg!(feature = "large-root")
+            && mount.deletes.iter().all(Option::is_none)
+            && self.inodes[..MAX_INODES]
+                .iter()
+                .all(|i| !i.backing.is_some_and(|b| b.dirty))
+        {
+            let result = mount.volume.sync(dev);
+            mount.failed = result.is_err();
+            return result;
         }
         self.writeback(dev, staging)
     }
@@ -119,6 +130,7 @@ impl Vfs<'_> {
         volume.pack_held(dev, &live[..count])
     }
 
+    #[cfg_attr(feature = "large-root", inline(never))]
     fn writeback(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
         let mount = self.disk.as_ref().ok_or(EIO)?;
         let (mut volume, ordered) = mount.volume.stage();
@@ -189,36 +201,56 @@ impl Vfs<'_> {
         let inode = &self.inodes[i];
         let stat = inode.metadata;
         let ino = stat.ino as u32;
-        let mut meta = stat.ext4_metadata()?;
+        let meta = stat.ext4_metadata()?;
         if b.on_disk && !b.contents {
             volume.set_metadata(dev, ino, meta)?;
             return Ok(meta.size);
         }
-        let mut directory = [0; DIR_BYTES];
-        let data = if inode.kind() == S_IFDIR {
-            let node = Node::new(i as u16, inode.generation);
-            let parent = if node == root {
-                ROOT_INO
-            } else {
-                self.dir(inode.parent)?.metadata.ino as u32
-            };
-            let len = dir::encode(
-                ino,
-                parent,
-                self.disk_children(node),
-                volume.dir_limit(),
-                &mut directory,
-            )?;
-            meta.size = len as u64;
-            &directory[..len]
-        } else {
-            self.data(inode)
-        };
+        if inode.kind() == S_IFDIR {
+            return self.write_directory(i, root, volume, dev, b.on_disk, meta);
+        }
+        let data = self.data(inode);
         let data_page = |page: u32| self.pages.initialized(i, page as usize);
         if b.on_disk {
             volume.replace_with_blocks(dev, ino, meta, data, data_page)?;
         } else {
             volume.create_at_with_blocks(dev, ino, meta, data, data_page)?;
+        }
+        Ok(meta.size)
+    }
+
+    // Reserve the maximum directory's scratch on the directory path only.
+    #[cfg_attr(feature = "large-root", inline(never))]
+    fn write_directory(
+        &self,
+        i: usize,
+        root: Node,
+        volume: &mut Volume,
+        dev: &mut dyn Device,
+        on_disk: bool,
+        mut meta: Metadata,
+    ) -> Result<u64> {
+        let inode = &self.inodes[i];
+        let ino = inode.metadata.ino as u32;
+        let node = Node::new(i as u16, inode.generation);
+        let parent = if node == root {
+            ROOT_INO
+        } else {
+            self.dir(inode.parent)?.metadata.ino as u32
+        };
+        let mut directory = [0; DIR_BYTES];
+        let len = dir::encode(
+            ino,
+            parent,
+            self.disk_children(node),
+            volume.dir_limit(),
+            &mut directory,
+        )?;
+        meta.size = len as u64;
+        if on_disk {
+            volume.replace(dev, ino, meta, &directory[..len])?;
+        } else {
+            volume.create_at(dev, ino, meta, &directory[..len])?;
         }
         Ok(meta.size)
     }

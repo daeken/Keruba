@@ -384,11 +384,36 @@ fn malformed_directory_rolls_back_partially_imported_cache() {
 }
 
 #[test]
+fn allocated_inode_missing_from_the_namespace_blocks_a_writable_mount() {
+    let mut disk = image(256);
+    let mut volume = Volume::open(&mut disk).unwrap();
+    volume.begin(&mut disk).unwrap();
+    volume
+        .create(
+            &mut disk,
+            Metadata {
+                mode: (S_IFREG | 0o644) as u16,
+                links: 1,
+                ..Metadata::default()
+            },
+            &[],
+        )
+        .unwrap();
+    volume.finish(&mut disk).unwrap();
+    let writes = disk.writes.len();
+    let mut fs = Vfs::new(&mut []);
+    assert_eq!(fs.mount_ext4_cached(ROOT, &mut disk, false), Err(EIO));
+    assert_eq!(disk.writes.len(), writes);
+    assert_eq!(disk.fs_state(), 1);
+    assert_eq!(fs.ext4_root(), None);
+}
+
+#[test]
 fn large_namespace_uses_its_last_inode_and_last_name_across_remount() {
-    let mut disk = image(4096);
-    let mut ram = vec![0; 32 * 1024];
+    let mut disk = image(4096.max(MAX_INODES as u32 + 16));
+    let mut ram = vec![0; 32_768.max(MAX_INODES * 16)];
     let mut vfs = Vfs::new(&mut ram);
-    let mut staging = vec![[0; BLOCK_SIZE]; 256];
+    let mut staging = vec![[0; BLOCK_SIZE]; 256.max(MAX_INODES / 16 + 64)];
     let root = mounted(&mut vfs, &mut disk);
     // RAM root and mountpoint occupy two slots and one name.
     let files = MAX_INODES - 2;
