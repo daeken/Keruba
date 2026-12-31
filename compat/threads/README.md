@@ -79,8 +79,24 @@ in place for diagnosis. After an interruption, `--resume` checks every
 existing capture in the selected parts before launching any missing
 native boots or Server workloads. It refuses incomplete and failed
 directories. Preserve those separately before starting a new attempt.
-The final review checks all results again. The archived native records above can still be
-replayed on a host without the VM fixtures.
+The final review checks all results again. The archived native records
+above can still be replayed on a host without the VM fixtures.
+
+### Checking shutdown
+
+The glibc and musl guests use BusyBox init. After the tests finish,
+init forks a child to run `poweroff -f`. PID 1 can still be running on
+another CPU when that child asks the kernel to stop. The kernel counts
+outstanding entries **before** collecting them. Each CPU that returns
+one during shutdown reports its `drained_tid`. The final park record comes
+after collection.
+
+Version 3 of the gate records the CPU counters for each four-CPU Keruba
+native boot. It accepts a nonzero count only for a single identified
+return of TID 1. Missing identities, duplicate returns, other TIDs,
+wrong CPU counts and incomplete parking fail review. Historical
+pthread archives and programs where init itself joins and exits still
+require zero outstanding entries.
 
 ## Native pthread probe
 

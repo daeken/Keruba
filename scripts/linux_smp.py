@@ -52,6 +52,17 @@ MARKERS = (
 )
 
 
+def live_workers(match, cpus):
+    try:
+        result = ref.parse_keruba_shutdown(match["shutdown"][:-1].split(b"\n"), cpus)
+    except ref.ObservationError as error:
+        raise smoke.SmokeError(str(error)) from error
+    if (any(not cpu["timer"] for cpu in result["per_cpu"])
+            or not result["migrations"] or not result["overlap_ns"]):
+        raise smoke.SmokeError("invalid SMP timer, migration, overlap or shutdown counters")
+    return result
+
+
 def check_result(raw: bytes, stderr: bytes, status: int, cpus: int, linux: bool):
     if status != 0 or stderr:
         raise smoke.SmokeError(f"QEMU status {status}, stderr {stderr!r}")
@@ -76,27 +87,19 @@ def check_result(raw: bytes, stderr: bytes, status: int, cpus: int, linux: bool)
                + rb"Keruba EL0 /init entry=0x[0-9a-f]+ sp=0x[0-9a-f]+\n"
                + f"Keruba SMP online={cpus}\n".encode()
                + b"".join(line + b"\r\n" for line in MARKERS)
-               + rb"Keruba SMP outstanding_at_stop=(\d+)\n"
-               + b"".join(f"Keruba SMP cpu={cpu} ".encode() + rb"runs=(\d+) timer=(\d+)\n"
-                          for cpu in range(cpus))
-               + rb"Keruba SMP parked=(\d+) migrations=(\d+) overlap_ns=(\d+)\n"
+               + smoke.worker_pattern(cpus)
                + rb"Keruba MMU drained=(\d+) frame=(\d+) old=(\d+) new=(\d+) zero=4096\n"
                + smoke.POST)
     match = re.fullmatch(pattern, raw)
     if not match:
         raise smoke.SmokeError("startup, guest output or shutdown differs from the SMP contract")
-    first, second, reused, pending, *counters = map(int, match.groups())
-    per_cpu = [{"runs": counters[i], "timer": counters[i + 1]} for i in range(0, 2 * cpus, 2)]
-    parked, moves, overlap, retired, frame, old, new = counters[2 * cpus:]
-    if any(not 0 < cpu["timer"] <= cpu["runs"] for cpu in per_cpu):
-        raise smoke.SmokeError(f"invalid per-CPU entry or timer counters {per_cpu}")
-    if parked != cpus - 1 or pending > parked or not moves or not overlap:
-        raise smoke.SmokeError("parking, migration or overlap evidence is missing")
+    first, second, reused = map(int, match.group(1, 2, 3))
+    workers = live_workers(match, cpus)
+    retired, frame, old, new = map(int, match.group(5, 6, 7, 8))
     if (first == second or first != reused or max(first, second, frame) >= 16384
             or not 0 < old < new or not retired):
         raise smoke.SmokeError("wrong frame reuse or lease order")
-    return {"online": cpus, "per_cpu": per_cpu, "parked": parked, "outstanding_at_stop": pending,
-            "migrations": moves, "overlap_ns": overlap, "retired": retired,
+    return {"online": cpus, **workers, "retired": retired,
             "frame": frame, "old_lease": old, "fresh_lease": new}
 
 
@@ -112,6 +115,9 @@ def selftest():
               b"Keruba MMU drained=9 frame=0 old=2 new=3 zero=4096\nKeruba power down\n")
     check_result(linux, b"", 0, 2, True)
     check_result(keruba, b"", 0, 2, False)
+    tagged = keruba.replace(b"timer=2", b"timer=2 drained_tid=17")
+    if check_result(tagged, b"", 0, 2, False)["per_cpu"][1].get("drained_tid") != 17:
+        raise smoke.SmokeError("missing worker return")
     for before, after in (
         (b"timer=1", b"timer=0"), (b"timer=2", b"timer=3"), (b"cpu=1", b"cpu=0"),
         (b"parked=1", b"parked=0"), (b"migrations=1", b"migrations=0"),

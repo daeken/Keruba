@@ -41,6 +41,14 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def native_result(raw, counters):
+    result = {'serial_sha256': REC['sha'](raw),
+              'workers_parked': counters['parked'] if counters is not None else None}
+    if counters is not None and 'per_cpu' in counters:
+        result['smp'] = counters
+    return result
+
+
 def glibc_capture(folder, suite, inputs, cpus, system, disk):
     arch = inputs['arch']
     key = 'qemu_executable_sha256' if arch == 'aarch64' else 'qemu_launcher_sha256'
@@ -50,11 +58,13 @@ def glibc_capture(folder, suite, inputs, cpus, system, disk):
             'keruba_sha256': inputs['kernels']['keruba']}
     current = replace(suite, inputs={arch: pins})
     REC['check_launch'](read(folder / 'launch.json'), arch, cpus, system, suite=current)
-    serial = folder / 'serial.bin'
-    raw = REC['shareable_serial'](serial.read_bytes(), system)
-    parked = REC['check_boot'](raw, (folder / 'stderr.bin').read_bytes(), read(folder / 'status.json'),
-                               arch, cpus, system, suite=current)
-    return {'serial_sha256': digest(serial), 'workers_parked': parked}
+    raw = (folder / 'serial.bin').read_bytes()
+    # BusyBox forks the final poweroff applet. Its parent may still be in
+    # userspace when the child shuts down, even after all test workers joined.
+    counters = REC['check_boot'](REC['shareable_serial'](raw, system), (folder / 'stderr.bin').read_bytes(),
+                                  read(folder / 'status.json'), arch, cpus, system, suite=current,
+                                  init_may_run=True)
+    return native_result(raw, counters)
 
 
 def musl_capture(folder, inputs, cpus, system, disk):
@@ -65,11 +75,11 @@ def musl_capture(folder, inputs, cpus, system, disk):
     expected = MUSL['launch_for'](boot)
     expected['sha256'] = {'disk': disk, 'kernel': inputs['kernels'][system], 'qemu': inputs['qemu_sha256']}
     require(launch == expected, f'wrong Alpine launch for {system}/{cpus}')
-    serial = folder / 'serial.bin'
-    raw = REC['shareable_serial'](serial.read_bytes(), system)
-    _, parked = MUSL['check_serial'](raw, (folder / 'qemu-stderr.bin').read_bytes(),
-                                     read(folder / 'status.json'), boot)
-    return {'serial_sha256': digest(serial), 'workers_parked': parked}
+    raw = (folder / 'serial.bin').read_bytes()
+    _, counters = MUSL['check_serial'](REC['shareable_serial'](raw, system),
+                                       (folder / 'qemu-stderr.bin').read_bytes(),
+                                       read(folder / 'status.json'), boot, init_may_run=True)
+    return native_result(raw, counters)
 
 
 def native(args, inputs, *, existing_only=False):
@@ -194,7 +204,7 @@ def main(argv=None):
         require(qemu := shutil.which(name), f'QEMU not found: {name}')
         args.qemu = Path(qemu).absolute()
         inputs = inputs_for(args)
-        report = {'schema': 'keruba-thread-gate/2', 'inputs': inputs}
+        report = {'schema': 'keruba-thread-gate/3', 'inputs': inputs}
         report.update(compare(args, inputs))
         require(inputs_for(args) == inputs, 'thread gate inputs changed')
         if args.report:

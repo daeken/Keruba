@@ -690,22 +690,54 @@ def check_keruba_transport(raw, status, *, cpus=1):
     check_keruba_shutdown(lines[positions[4] + 1:positions[5]], cpus)
 
 
-def check_keruba_shutdown(shutdown, cpus):
-    """These programs join their children before the init process exits."""
+def parse_keruba_shutdown(shutdown, cpus):
+    """Decode the stop sample, individual CPU returns and final park in order."""
+    if cpus < 2 or len(shutdown) != cpus + 2:
+        raise ObservationError("Keruba SMP shutdown mismatch")
+    start = re.fullmatch(rb"Keruba SMP outstanding_at_stop=(0|[1-9]\d*)", shutdown[0])
+    end = re.fullmatch(f"Keruba SMP parked={cpus-1} ".encode()
+                       + rb"migrations=(\d+) overlap_ns=(\d+)", shutdown[-1])
+    if not start or not end or int(start[1]) >= cpus:
+        raise ObservationError("Keruba SMP shutdown mismatch")
+    pending = int(start[1])
+    per_cpu = []
+    returned = set()
+    for cpu, line in enumerate(shutdown[1:-1]):
+        counters = re.fullmatch(f"Keruba SMP cpu={cpu} ".encode()
+                                + rb"runs=(\d+) timer=(\d+)(?: drained_tid=([1-9]\d*))?", line)
+        if not counters:
+            raise ObservationError("invalid Keruba CPU counters")
+        runs, timer = int(counters[1]), int(counters[2])
+        if timer > runs or (cpu == 0 and not runs):
+            raise ObservationError("invalid Keruba CPU counters")
+        core = {"runs": runs, "timer": timer}
+        if counters[3]:
+            tid = int(counters[3])
+            if not cpu or not runs or tid > 0x7fffffff or tid in returned:
+                raise ObservationError("invalid Keruba worker return")
+            returned.add(tid)
+            core["drained_tid"] = tid
+        per_cpu.append(core)
+    # Earlier SMP stress archives counted entries without identifying them.
+    # Once IDs are present they must account for every outstanding entry.
+    if returned and len(returned) != pending:
+        raise ObservationError("incomplete Keruba worker returns")
+    return {"per_cpu": per_cpu, "parked": cpus - 1, "outstanding_at_stop": pending,
+            "migrations": int(end[1]), "overlap_ns": int(end[2])}
+
+
+def check_keruba_shutdown(shutdown, cpus, *, init_may_run=False):
+    """Joined workloads normally exit from init. Some use a poweroff child."""
     if cpus == 1:
         if shutdown:
             raise ObservationError("unexpected data after collection")
-        return
-    if (len(shutdown) != cpus + 2
-            or shutdown[0] != b"Keruba SMP outstanding_at_stop=0"
-            or not re.fullmatch(f"Keruba SMP parked={cpus-1} ".encode()
-                                + rb"migrations=\d+ overlap_ns=\d+", shutdown[-1])):
+        return {"parked": 0}
+    result = parse_keruba_shutdown(shutdown, cpus)
+    if result["outstanding_at_stop"] and not (
+            init_may_run and result["outstanding_at_stop"] == 1
+            and any(core.get("drained_tid") == 1 for core in result["per_cpu"])):
         raise ObservationError("Keruba SMP shutdown mismatch")
-    for cpu in range(cpus):
-        counters = re.fullmatch(f"Keruba SMP cpu={cpu} ".encode() + rb"runs=(\d+) timer=(\d+)", shutdown[cpu+1])
-        if (not counters or int(counters[2]) > int(counters[1])
-                or (cpu == 0 and int(counters[1]) == 0)):
-            raise ObservationError("invalid Keruba CPU counters")
+    return result
 
 
 def boot_evidence(out, manifest):

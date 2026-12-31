@@ -28,10 +28,13 @@ class ArchiveReview(unittest.TestCase):
                           for role in ('linux', 'before', 'after')},
                          {'linux': 6, 'before': 4, 'after': 6})
         for boot in BOOTS.values():
-            observed, parked = RECORD['check_serial'](serial(boot), b'', 0, boot)
+            observed, counters = RECORD['check_serial'](serial(boot), b'', 0, boot)
             wanted = [('03', 142, False)] if boot.role == 'before' else []
             self.assertEqual([row for row in observed if not row[2]], wanted)
-            self.assertEqual(parked, None if boot.system == 'linux' else boot.cpus - 1)
+            if boot.system == 'linux':
+                self.assertIsNone(counters)
+            else:
+                self.assertEqual(counters['parked'], boot.cpus - 1)
 
     def test_only_pre_fix_broadcast_can_end_at_the_watchdog(self):
         raw = serial(BEFORE)

@@ -289,7 +289,7 @@ def shareable_serial(raw, system):
     return raw[:start] + REDACTION + raw[end:]
 
 
-def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE):
+def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE, init_may_run=False):
     require(type(status) is int and status == 0 and not stderr, 'QEMU exit or stderr failed')
     observed = BASE['observe'](raw, system, arch, suite.cases)
     require(observed == [(case, 0, True) for case in suite.cases], 'pthread case failed')
@@ -314,10 +314,9 @@ def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE):
         require(shutdown[-1:] == [b'Keruba power down'], 'incomplete Keruba shutdown')
         ref = BASE['ARM']['REF']
         try:
-            ref.check_keruba_shutdown(shutdown[:-1], cpus)
+            return ref.check_keruba_shutdown(shutdown[:-1], cpus, init_may_run=init_may_run)
         except ref.ObservationError as exc:
             raise ValueError(str(exc)) from exc
-        return cpus - 1
     banner = [match[2] for line in boot if (match := BANNER.match(line))]
     require(banner == [REDACTION], 'wrong retained Linux build banner')
     count = f'smp: Brought up 1 node, {cpus} CPU'.encode() + (b's' if cpus > 1 else b'')
@@ -332,7 +331,8 @@ def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE):
 
 def observation(raw, stderr, original, launch, status, *, suite=NATIVE):
     arch, cpus, system = (launch[key] for key in ('arch', 'cpus', 'system'))
-    parked = check_boot(raw, stderr, status, arch, cpus, system, suite=suite)
+    counters = check_boot(raw, stderr, status, arch, cpus, system, suite=suite)
+    parked = counters['parked'] if counters is not None else None
     retained = sha(raw)
     require(re.fullmatch('[0-9a-f]{64}', original) and ((retained == original) == (system == 'keruba')),
             'wrong original serial digest or redaction status')

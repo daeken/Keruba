@@ -48,13 +48,18 @@ class SmokeError(Exception):
     pass
 
 
+def worker_pattern(cpus):
+    if cpus == 1:
+        return b""
+    return rb"(?P<shutdown>(?:Keruba SMP [^\n]+\n){%d})" % (cpus + 2)
+
+
 def execution(output, exit_code, cpus):
     """Kernel diagnostics must surround the exact program output and wait status."""
     program = re.escape(output + f"Keruba init wait status {exit_code << 8}\n".encode())
     if cpus == 1:
         return program
-    return (f"Keruba SMP online={cpus}\n".encode() + program
-            + rb"(?P<shutdown>(?:Keruba SMP [^\n]+\n){%d})" % (cpus + 2))
+    return f"Keruba SMP online={cpus}\n".encode() + program + worker_pattern(cpus)
 
 
 def check_workers(match, cpus):

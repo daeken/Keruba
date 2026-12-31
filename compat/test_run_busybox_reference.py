@@ -278,6 +278,26 @@ class ObservationTests(unittest.TestCase):
             with self.assertRaisesRegex(OBS_ERROR, "CPU count"):
                 check(raw.replace(cpu, invalid), 0, cpus=2)
 
+    def test_drained_ids_cover_the_stop_sample_once_per_secondary(self):
+        counters = [
+            b"Keruba SMP outstanding_at_stop=2",
+            b"Keruba SMP cpu=0 runs=10 timer=1",
+            b"Keruba SMP cpu=1 runs=2 timer=0 drained_tid=4",
+            b"Keruba SMP cpu=2 runs=1 timer=0 drained_tid=5",
+            b"Keruba SMP parked=2 migrations=4 overlap_ns=42",
+        ]
+        parse = RUNNER["parse_keruba_shutdown"]
+        self.assertEqual(parse(counters, 3)["per_cpu"][2]["drained_tid"], 5)
+        with self.assertRaises(OBS_ERROR):
+            RUNNER["check_keruba_shutdown"](counters, 3, init_may_run=True)
+        for index, old, new in ((0, b"=2", b"=1"), (3, b" drained_tid=5", b""),
+                                (3, b"=5", b"=4"), (3, b"=5", b"=05"),
+                                (1, b"timer=1", b"timer=1 drained_tid=1")):
+            changed = counters.copy()
+            changed[index] = changed[index].replace(old, new)
+            with self.subTest(changed=changed), self.assertRaises(OBS_ERROR):
+                parse(changed, 3)
+
     def test_smp_requires_exact_cpu_diagnostics_outside_the_frozen_corpus(self):
         raw = (
             b"Keruba arm64 / FDT 0x1234\nKeruba initrd 0x12..0x34, 512 frames\n"

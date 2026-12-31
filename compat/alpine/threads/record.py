@@ -115,7 +115,7 @@ def check_launch(launch, boot):
     return actual
 
 
-def check_serial(raw, stderr, status, boot):
+def check_serial(raw, stderr, status, boot, *, init_may_run=False):
     require(type(status) is int and status == 0 and not stderr, 'QEMU exit or stderr failed')
     observed = RUN['observe'](raw, boot.arch, boot.system, CASES)
     lines = [line.removesuffix(b'\r') for line in raw.split(b'\n')]
@@ -156,10 +156,10 @@ def check_serial(raw, stderr, status, boot):
     require(online == ([b'Keruba SMP online=4'] if boot.cpus == 4 else []), 'wrong Keruba CPU count')
     require(shutdown[-1:] == [b'Keruba power down'], 'incomplete Keruba shutdown')
     try:
-        REF.check_keruba_shutdown(shutdown[:-1], boot.cpus)
+        counters = REF.check_keruba_shutdown(shutdown[:-1], boot.cpus, init_may_run=init_may_run)
     except REF.ObservationError as error:
         raise ValueError(str(error)) from error
-    return observed, boot.cpus - 1
+    return observed, counters
 
 
 def observation(raw, stderr, original_sha, launch, status, boot):
@@ -167,7 +167,8 @@ def observation(raw, stderr, original_sha, launch, status, boot):
     retained_sha = digest(raw)
     require(re.fullmatch('[0-9a-f]{64}', original_sha)
             and (retained_sha == original_sha) == (boot.system == 'keruba'), 'wrong serial redaction or source digest')
-    cases, parked = check_serial(raw, stderr, status, boot)
+    cases, counters = check_serial(raw, stderr, status, boot)
+    parked = counters['parked'] if counters is not None else None
     return {
         'sha256': checked['sha256'], 'qemu_status': status, 'stderr_sha256': digest(stderr),
         'serial_original_sha256': original_sha, 'serial_retained_sha256': retained_sha, 'parked_workers': parked,

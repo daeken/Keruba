@@ -48,6 +48,30 @@ class GateTests(unittest.TestCase):
                 self.write('launch', dict(launch, **{key: value}))
                 self.glibc()
 
+    def test_poweroff_may_collect_only_an_identified_init(self):
+        self.load_glibc()
+        serial = self.folder / 'serial.bin'
+        original = serial.read_bytes()
+        stop = original.replace(b'outstanding_at_stop=0', b'outstanding_at_stop=1')
+        line = next(line for line in stop.splitlines() if line.startswith(b'Keruba SMP cpu=1 '))
+        drained = stop.replace(line, line + b' drained_tid=1')
+        serial.write_bytes(drained)
+        result = self.glibc()
+        self.assertEqual(result['smp']['outstanding_at_stop'], 1)
+        self.assertEqual(result['smp']['per_cpu'][1]['drained_tid'], 1)
+        self.assertEqual(result['workers_parked'], 3)
+        # The historical archive still requires a zero sample.
+        with self.assertRaisesRegex(ValueError, 'SMP shutdown'):
+            gate.REC['check_boot'](drained, b'', 0, 'aarch64', 4, 'keruba', suite=self.suite)
+        for changed in (stop, drained.replace(b'drained_tid=1', b'drained_tid=2'),
+                        drained.replace(b'at_stop=1', b'at_stop=0'),
+                        drained.replace(b'at_stop=1', b'at_stop=2'),
+                        drained.replace(line, b'Keruba SMP cpu=1 runs=0 timer=0'),
+                        drained.replace(b'parked=3', b'parked=2')):
+            with self.subTest(shutdown=changed[-300:]), self.assertRaises(ValueError):
+                serial.write_bytes(changed)
+                self.glibc()
+
     def test_shutdown_error_rejects_successful_cases(self):
         self.load_glibc()
         serial = self.folder / 'serial.bin'

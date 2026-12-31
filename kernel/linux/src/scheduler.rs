@@ -129,12 +129,21 @@ impl Kernel<'_> {
     }
 
     pub(super) fn drain_workers(&mut self) {
+        // A guest may power off with an entry still outstanding. Record
+        // which thread actually returned during the drain, separately from
+        // the last task to run on each already idle CPU.
+        let mut drained = [0; MAX_CPUS];
         let mut outstanding = 0;
-        for cpu in 1..self.cpus {
+        for (cpu, tid) in drained.iter_mut().enumerate().take(self.cpus).skip(1) {
             // No further syscalls or EL0 entries during shutdown.
-            outstanding += usize::from(self.memory.busy(cpu));
-            while self.memory.busy(cpu) && self.collect(cpu).is_none() {
-                core::hint::spin_loop();
+            if self.memory.busy(cpu) {
+                outstanding += 1;
+                *tid = loop {
+                    if let Some((slot, _)) = self.collect(cpu) {
+                        break self.tasks[slot].tid;
+                    }
+                    core::hint::spin_loop();
+                };
             }
         }
         self.memory.park();
@@ -142,12 +151,16 @@ impl Kernel<'_> {
             self.uart.write_args(format_args!(
                 "Keruba SMP outstanding_at_stop={outstanding}\n"
             ));
-            for cpu in 0..self.cpus {
+            for (cpu, tid) in drained.iter().enumerate().take(self.cpus) {
                 let core = &self.stats.cores[cpu];
                 self.uart.write_args(format_args!(
-                    "Keruba SMP cpu={cpu} runs={} timer={}\n",
+                    "Keruba SMP cpu={cpu} runs={} timer={}",
                     core.runs, core.timer
                 ));
+                if *tid != 0 {
+                    self.uart.write_args(format_args!(" drained_tid={tid}"));
+                }
+                self.uart.write_args(format_args!("\n"));
             }
             self.uart.write_args(format_args!(
                 "Keruba SMP parked={} migrations={} overlap_ns={}\n",

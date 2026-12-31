@@ -167,27 +167,6 @@ def audit_counters(match, expected_retired):
     return {"retired": retired, "frame": frame, "old_lease": old, "fresh_lease": new}
 
 
-def worker_pattern(cpus, *, live_workers=False):
-    if cpus == 1:
-        return b""
-    if not live_workers:
-        return rb"(?P<shutdown>(?:Keruba SMP [^\n]+\n){%d})" % (cpus + 2)
-    return (rb"Keruba SMP outstanding_at_stop=(?P<pending>\d+)\n"
-            + b"".join(f"Keruba SMP cpu={cpu} ".encode() + rb"runs=(?P<r%d>\d+) timer=(?P<t%d>\d+)\n"
-                       % (cpu, cpu) for cpu in range(cpus))
-            + rb"Keruba SMP parked=(?P<parked>\d+) migrations=(?P<moves>\d+) overlap_ns=(?P<overlap>\d+)\n")
-
-
-def smp_counters(match, cpus):
-    running = [{"runs": int(match[f"r{cpu}"]), "timer": int(match[f"t{cpu}"])} for cpu in range(cpus)]
-    pending, parked, moves, overlap = map(int, match.group("pending", "parked", "moves", "overlap"))
-    if (any(not 0 < cpu["timer"] <= cpu["runs"] for cpu in running)
-            or parked != cpus - 1 or pending > parked or not moves or not overlap):
-        raise SmokeError("invalid SMP timer, migration, overlap or shutdown counters")
-    return {"per_cpu": running, "parked": parked, "outstanding_at_stop": pending,
-            "migrations": moves, "overlap_ns": overlap}
-
-
 def check_keruba(raw, archive_size, entry, output, *, cpus, status=0,
                  audit=False, retired=None, live_workers=False):
     header = BOOT + (AUDIT_START if audit else b"")
@@ -196,14 +175,14 @@ def check_keruba(raw, archive_size, entry, output, *, cpus, status=0,
         execution = smoke.execution(output, status, cpus)
     else:
         online = f"Keruba SMP online={cpus}\n".encode() if cpus > 1 else b""
-        execution = online + re.escape(output) + worker_pattern(cpus, live_workers=live_workers)
+        execution = online + re.escape(output) + smoke.worker_pattern(cpus)
     match = re.fullmatch(header + execution + (AUDIT_END if audit else b"") + smoke.POST, raw)
     if match is None:
         raise SmokeError(f"unexpected PVH/CPL3 boot, payload, status or shutdown: {raw!r}")
     check_locations(match, archive_size)
     observed = {"online": cpus, "entry": entry, "serial_payload_hex": output.hex()}
     if live_workers:
-        observed.update(smp_counters(match, cpus))
+        observed.update(smp.live_workers(match, cpus))
     else:
         smoke.check_workers(match, cpus)
     if audit:

@@ -70,6 +70,12 @@ class SerialOracles(unittest.TestCase):
         raw = (boot(512) + AUDIT + CPL3 + b"Keruba SMP online=2\n"
                + smoke.SMP_OUTPUT + SMP + RETIRE + AFTER)
         self.assertEqual(check(raw)["outstanding_at_stop"], 1)
+        identified = raw.replace(b"timer=2", b"timer=2 drained_tid=19")
+        self.assertEqual(check(identified)["per_cpu"][1]["drained_tid"], 19)
+        self.rejects(check, identified,
+                     (b"at_stop=1", b"at_stop=0"), (b"drained_tid=19", b"drained_tid=0"),
+                     (b"drained_tid=19", b"drained_tid=2147483648"),
+                     (b"timer=1", b"timer=1 drained_tid=1"))
         self.rejects(check, raw,
                      (b"at_stop=1", b"at_stop=2"), (b"cpu=1", b"cpu=0"),
                      (b"timer=2", b"timer=0"), (b"timer=2", b"timer=4"),
