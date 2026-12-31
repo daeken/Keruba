@@ -165,6 +165,24 @@ pub(super) struct Events {
 }
 
 impl Events {
+    pub(super) fn assert_drained(&self) {
+        assert!(self.counters.iter().all(Option::is_none));
+        assert!(self.cursor.iter().all(Option::is_none));
+        assert!(self.signal_masks.iter().all(Option::is_none));
+        assert!(self.timers.iter().all(Option::is_none));
+        assert!(self.pids.iter().all(Option::is_none));
+        assert!(self.watches.iter().all(Option::is_none));
+        assert_eq!(
+            (
+                self.timer_count,
+                self.watch_count,
+                self.nested_count,
+                self.signal_count
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+
     pub(super) const fn new() -> Self {
         Self {
             counters: [None; MAX_COUNTERS],

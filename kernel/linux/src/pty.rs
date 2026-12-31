@@ -63,6 +63,10 @@ pub struct Ptys {
     slots: [Option<Slot>; PTY_COUNT],
 }
 impl Ptys {
+    pub(crate) fn assert_drained(&self) {
+        assert!(self.slots.iter().all(Option::is_none));
+    }
+
     pub const fn new() -> Self {
         Self {
             slave_mode: 0o620,

@@ -412,20 +412,53 @@ impl Kernel<'_> {
         #[cfg(keruba_network)]
         self.reap_unix_rights();
     }
+    /// Called only after every worker has returned its root. No thread will
+    /// run again, so no user writes, futex wakes or child notifications are
+    /// needed. Keep proc names available until all descriptions have closed.
+    fn drain_tasks(&mut self) {
+        for i in 0..self.tasks.len() {
+            if self.tasks[i].active() {
+                self.release_task(i);
+            }
+            let task = &self.tasks[i];
+            assert!(task.context.is_none());
+            assert!(task.mm == crate::resources::Key::NONE);
+            assert!(task.fd_table == crate::resources::Key::NONE);
+            let wait = &task.pending;
+            assert!(
+                wait.is_none()
+                    && wait.deadline.is_none()
+                    && wait.saved_mask.is_none()
+                    && wait.futex.is_none()
+            );
+        }
+        self.spaces.assert_drained();
+        self.tables.assert_drained();
+        self.files.assert_drained();
+
+        // Workers live below their leader's task directory. Include departed
+        // leaders and unreaped zombies, which still reserve a PID and proc names.
+        for leader in [false, true] {
+            for (i, task) in self.tasks.iter_mut().enumerate() {
+                if task.state == State::Free || task.leader() != leader {
+                    continue;
+                }
+                self.fs.unpublish_task(i);
+                if leader {
+                    self.processes.remove(task.group);
+                }
+                *task = Task::empty();
+            }
+        }
+        assert!(self.processes.iter_mut().next().is_none());
+    }
+
     pub(crate) fn shutdown(&mut self) -> ! {
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::stopping();
         self.flush_serial();
         self.drain_workers();
-        for i in 0..self.tasks.len() {
-            if matches!(
-                self.tasks[i].state,
-                State::Live | State::Stopped | State::Vfork
-            ) {
-                self.release_task(i);
-                self.tasks[i].state = State::Free;
-            }
-        }
+        self.drain_tasks();
         #[cfg(keruba_shared)]
         if let Err(e) = self.memory.reap_shared(&mut self.fs, &mut self.disk) {
             // No further guest can run. Leave the volume unclean and

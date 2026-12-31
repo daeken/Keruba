@@ -273,6 +273,20 @@ pub struct Files {
     mount_contexts: [Option<mount_context::Context>; mount_context::CONTEXTS],
 }
 impl Files {
+    /// Check final close after the last table and any queued UNIX rights.
+    pub fn assert_drained(&self) {
+        assert!(
+            self.ofds.iter().all(Option::is_none),
+            "open description after task drain"
+        );
+        assert!(self.pipes.iter().all(|pipe| !pipe.used));
+        self.ptys.assert_drained();
+        self.events.assert_drained();
+        self.records.assert_drained();
+        #[cfg(feature = "large-root")]
+        assert!(self.mount_contexts.iter().all(Option::is_none));
+    }
+
     #[cfg(feature = "diagnostics")]
     pub fn diagnostic_usage(&self) -> [(usize, usize); 2] {
         [

@@ -51,6 +51,17 @@ impl<T> Pool<T> {
         self.entries.iter().filter(|item| item.refs > 0).count()
     }
 
+    /// Every live task has surrendered its key. A zero refcount on its own
+    /// is insufficient if the last release left a value behind.
+    pub fn assert_drained(&self) {
+        assert!(
+            self.entries
+                .iter()
+                .all(|e| e.refs == 0 && e.value.is_none()),
+            "live resource after task drain"
+        );
+    }
+
     /// Preflight before a fork or other operation with external side effects.
     /// No intervening allocation from the same pool is permitted before put.
     pub fn vacant(&self) -> Result<Key<T>, i32> {

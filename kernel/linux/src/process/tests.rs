@@ -154,6 +154,88 @@ fn recycled_tids_cannot_receive_a_signal_or_leak_process_references() {
 }
 
 #[test]
+fn shutdown_drains_waits_and_shared_tables_even_after_leader_exit() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let dir = k.fs.mkdir(vfs::ROOT, b"proc", 0o555, 0).unwrap();
+    k.fs.mount_proc(dir).unwrap();
+    k.fs.publish_task(0, 1);
+    let fds = k.task().fd_table;
+    let mm = k.task().mm;
+    k.files.pipe2(&mut k.tables[fds], 0).unwrap();
+    syscall(&mut k, (19, 290), [0; 6]).unwrap(); // eventfd2
+    syscall(&mut k, (20, 291), [0; 6]).unwrap(); // epoll_create1
+
+    assert_eq!(fork(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    assert_eq!(spawn(&mut k), Ok(3));
+    k.exit_thread(1 << 8);
+    assert_eq!(k.tasks[1].state, State::LeaderExited(1 << 8));
+    switch_to(&mut k, 2);
+    let args = [USER + 256, 0, 0, 0, 0, 0];
+    assert_eq!(syscall(&mut k, (98, 202), args), Err(RETRY));
+    let pending = &mut k.task_mut().pending;
+    pending.park(crate::Call {
+        num: if cfg!(keruba_x86) { 202 } else { 98 },
+        args,
+    });
+    pending.deadline = Some(u64::MAX);
+    assert!(pending.futex.is_some());
+    assert!(k.fs.lookup(dir, b"2/task/3", true).is_ok());
+
+    switch_to(&mut k, 0);
+    assert_eq!(fork(&mut k), Ok(4));
+    switch_to(&mut k, 3);
+    k.exit_current(0);
+    assert_eq!(k.tasks[3].state, State::Zombie(0));
+    switch_to(&mut k, 0);
+    assert_eq!(spawn(&mut k), Ok(5));
+    k.tasks[4].state = State::Stopped;
+    k.tasks[4].pending.saved_mask = Some(1);
+    assert_eq!(k.clone_process([VM | VFORK | 17, 0, 0, 0, 0, 0]), Ok(6));
+    assert_eq!(k.tasks[0].state, State::Vfork);
+    assert_eq!(k.spaces.refs(mm), 3);
+    assert_eq!(k.tables.refs(fds), 2);
+
+    k.memory.park();
+    k.drain_tasks();
+    assert!(k.spaces.get(mm).is_none() && k.tables.get(fds).is_none());
+    assert!(k.tasks.iter().all(|t| t.state == State::Free));
+    for name in [b"1", b"2", b"3", b"4", b"5", b"6"] {
+        assert_eq!(k.fs.lookup(dir, name, true), Err(2));
+    }
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+#[should_panic(expected = "live resource after task drain")]
+fn shutdown_rejects_an_extra_vm_reference() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    k.spaces.share(k.task().mm);
+    k.drain_tasks();
+}
+
+#[test]
+#[should_panic(expected = "live resource after task drain")]
+fn shutdown_rejects_an_extra_table_reference() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    k.tables.share(k.task().fd_table);
+    k.drain_tasks();
+}
+
+#[test]
+#[should_panic(expected = "open description after task drain")]
+fn shutdown_rejects_orphaned_pipe_descriptions() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    k.files.pipe2(&mut crate::Fds::new(), 0).unwrap();
+    k.drain_tasks();
+}
+
+#[test]
 fn leader_exit_defers_parent_notification_and_usage_until_final_wait() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);

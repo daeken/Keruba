@@ -88,6 +88,7 @@ impl Processes {
     }
 
     pub fn remove(&mut self, id: GroupId) {
+        assert_eq!(self[id].threads, 0);
         assert!(self[id].exe.is_none());
         self[id] = Process::new(0, 0);
     }

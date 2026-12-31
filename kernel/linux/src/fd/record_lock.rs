@@ -115,6 +115,10 @@ pub(super) struct RecordLocks {
 }
 
 impl RecordLocks {
+    pub(super) fn assert_drained(&self) {
+        assert!(self.entries.iter().all(Option::is_none));
+    }
+
     pub(super) const fn new() -> Self {
         Self {
             entries: [None; CAPACITY],

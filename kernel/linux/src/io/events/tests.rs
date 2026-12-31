@@ -391,9 +391,8 @@ fn timerfd_native_interval_and_cancellation_are_readable_through_epoll() {
 fn pidfd_keeps_process_identity_after_reap_and_task_slot_reuse() {
     let mut memory = [0; PAGE];
     let mut kernel = kernel(&mut memory);
-    kernel.tasks[1].tid = 2;
-    kernel.tasks[1].group = kernel.processes.insert(1, crate::Process::new(2, 1));
-    kernel.tasks[1].state = State::Live;
+    let fork = [17, 0, 0, 0, 0, 0];
+    assert_eq!(syscall(&mut kernel, (220, 57), fork), Ok(2));
     assert_eq!(syscall(&mut kernel, (434, 434), [0; 6]), Err(EINVAL));
     assert_eq!(syscall(&mut kernel, (434, 434), [3, 0, 0, 0, 0, 0]), Err(3));
     assert_eq!(
@@ -460,18 +459,38 @@ fn pidfd_keeps_process_identity_after_reap_and_task_slot_reuse() {
     assert_eq!(signal.code, 0);
     assert_eq!(&signal.payload[..4], &1i32.to_le_bytes());
 
-    kernel.tasks[1].state = State::Zombie(0);
+    kernel.current = 1;
+    kernel
+        .memory
+        .activate(kernel.spaces[kernel.task().mm].space());
+    kernel.exit_current(0);
+    kernel.current = 0;
+    kernel
+        .memory
+        .activate(kernel.spaces[kernel.task().mm].space());
+    assert_eq!(kernel.tasks[1].state, State::Zombie(0));
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
     let mut raw = [0; EVENT_SIZE];
     kernel.copyin(out, &mut raw).unwrap();
     assert_eq!(&raw[..4], &watch.to_le_bytes());
     assert_eq!(&raw[DATA_OFFSET..], &100u64.to_le_bytes());
 
-    kernel.tasks[1].state = State::Free;
-    kernel.processes.remove(kernel.tasks[1].group);
-    kernel.tasks[1].tid = 3;
-    kernel.tasks[1].group = kernel.processes.insert(1, crate::Process::new(3, 1));
-    kernel.tasks[1].state = State::Live;
+    assert_eq!(syscall(&mut kernel, (260, 61), [2, 0, 0, 0, 0, 0]), Ok(2));
+    assert_eq!(kernel.tasks[1].state, State::Free);
+    assert_eq!(syscall(&mut kernel, (220, 57), fork), Ok(3));
+    assert_eq!(kernel.tasks[1].tid, 3);
+    // The new child inherited a reference to the old PID. Its own slot
+    // coincides with the reaped task's, but the pidfd remains hung up.
+    kernel.current = 1;
+    kernel
+        .memory
+        .activate(kernel.spaces[kernel.task().mm].space());
+    assert_eq!(kernel.pidfd_target(alias as i32), Ok((2, true)));
+    assert_eq!(syscall(&mut kernel, (57, 3), [alias, 0, 0, 0, 0, 0]), Ok(0));
+    kernel.current = 0;
+    kernel
+        .memory
+        .activate(kernel.spaces[kernel.task().mm].space());
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
     kernel.copyin(out, &mut raw).unwrap();
     assert_eq!(&raw[..4], &(watch | u32::from(fd::POLLHUP)).to_le_bytes());
