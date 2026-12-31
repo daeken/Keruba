@@ -56,17 +56,21 @@ directly on physical hardware is untested.
 
 ## Linux Test Project
 
-Our [first comparison](compat/results/ltp-20260930/README.md) ran 82
-commands per architecture. Six passed on Arm and seven on x86-64. On
-both architectures, 75 stopped in setup while reading a missing
-`/proc/meminfo` file. One further command was unsupported on Arm on
-both kernels. The [table](compat/results/ltp-20260930/first/cases.csv)
-and original console logs preserve those starting results.
+Keruba now passes every command that Linux 6.12.121 passes in our
+[82-command profile](compat/ltp/README.md). We run each command in
+a fresh Ubuntu Base VM.
 
-Adding [the memory report](compat/results/ltp-20260930/README.md#after-adding-procmeminfo)
-on its own let another 68 commands pass per architecture. The same
-seven commands then exposed gaps in vector I/O, pipes, clocks and
-shared anonymous memory on both architectures.
+| Commands passed | [First run](compat/results/ltp-20260930/first/cases.csv) | [With memory reporting](compat/results/ltp-20260930/meminfo/cases.csv) | [After syscall changes](compat/results/ltp-20260930/after/cases.csv) | Linux |
+| --- | ---: | ---: | ---: | ---: |
+| AArch64 | 6 | 74 | 81 | 81 |
+| x86-64 | 7 | 75 | 82 | 82 |
+
+Initially, 75 commands on each architecture stopped in setup because
+`/proc/meminfo` was missing. Once they could run, seven needed more
+work on vector I/O, pipes, clocks and shared memory. Both Arm kernels
+skip `futimesat01` because the test has no syscall number for that ABI.
+The [original logs](compat/results/ltp-20260930/README.md) preserve every
+attempt. These numbers describe the selected commands only.
 
 ## Boot Alpine Linux on AArch64
 

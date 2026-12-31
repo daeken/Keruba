@@ -9,6 +9,22 @@ with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
 processes can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+## Linux Test Project
+
+**31 December 2026 UTC.** We ran [82 commands](../compat/ltp/README.md)
+on Linux 6.12.121 and Keruba for both architectures. The [first record](../compat/results/ltp-20260930/first/)
+at `2ada175` was committed before kernel fixes. It retains all 328 VM
+consoles. Adding `/proc/meminfo` at `708e4f1` moved 68 commands on each
+architecture from broken setup to a pass. Seven more each passed with
+the [subsequent changes](../compat/results/ltp-20260930/README.md#after-the-syscall-changes)
+through `df7defa`. That leaves 81 passes and one configuration skip
+on Arm and 82 passes on x86-64, matching Linux.
+
+The original guest roots, test binaries and command list stayed the
+same. The tests exercise a subset of the Linux ABI. In particular,
+an anonymous page shared across fork does not give the kernel the
+ability to run threads sharing an entire address space.
+
 ## What Linux programs see
 
 **31 December 2026 UTC.** Both architectures now report `Linux` as the

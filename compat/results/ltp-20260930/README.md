@@ -54,6 +54,42 @@ The same seven commands exposed four remaining issues on each architecture.
   lacked the process and thread CPU clocks, both coarse clocks and the
   two alarm clocks. We count this command as partial.
 
+## After the syscall changes
+
+[Per-command results](after/cases.csv) · [Inputs and counts](after/manifest.json)
+
+At [`df7defa`](https://github.com/daeken/Keruba/commit/df7defaecfc162055a308685ca2cdd4a4a2b19a8)
+Keruba passed every command that Linux passed in this profile.
+
+| Architecture | Linux | Keruba | Matching individual `TPASS` lines per kernel |
+| --- | --- | --- | ---: |
+| AArch64 | 81 passed, 1 skipped | 81 passed, 1 skipped | 290 |
+| x86-64 | 82 passed | 82 passed | 295 |
+
+The command outcomes, exit codes and summary counters match. The last
+column counts individual pass messages, including the seven older
+programs without five-counter summaries. It counts the same tests at
+a finer level. It does not add commands to the profile.
+
+We left the tests, input disks and Linux references unchanged. Four
+kernel changes account for the seven cases still open after the
+memory report.
+
+- [Positioned vector I/O](https://github.com/daeken/Keruba/commit/ce98d23)
+  now handles scatter/gather, partial reads at EOF and the v2 offset
+  of −1 that uses the current file position.
+- [Packet-mode pipes](https://github.com/daeken/Keruba/commit/17503ec)
+  preserve message boundaries and discard the unread tail of a packet
+  after a short read. The LTP command checks flags. Separate Rust
+  tests cover data transfer and mode changes.
+- [Clock queries](https://github.com/daeken/Keruba/commit/785c447)
+  cover the caller's CPU time, coarse time and alarm time bases.
+  The clock resolution test passed all 44 checks on each architecture.
+- [Shared anonymous memory](https://github.com/daeken/Keruba/commit/df7defa)
+  lets a child write a PID into a page that its parent can read after
+  the child exits. These mappings are available in both large-root
+  profiles. They use a separate pool from private process memory.
+
 ## Replay the original boots
 
 From the repository root, use Python 3.11 or later. The first command
