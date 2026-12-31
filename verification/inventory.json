@@ -338,6 +338,16 @@
       ]
     },
     {
+      "id": "M4-SHARED-CACHE",
+      "scope": "kernel/linux/src/shared_cache_geometry.rs, Arm shared file cache addresses and two supplied boot ranges",
+      "status": "verified",
+      "claim": "The 4096 base pages and 7680 optional pages have exact aligned addresses within their banks. Distinct indices cover disjoint pages and unsupported indices are rejected. The optional bank is eligible exactly when no byte overlaps the supplied device tree or initrd. Parsing, use of the eligibility result, frame ownership and page table effects require separate evidence.",
+      "check": "python3 -B verification/shared-cache/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-FRAME-INDICES",
       "scope": "kernel/linux/src/frame_ids.rs with the software retirement records",
       "status": "verified",

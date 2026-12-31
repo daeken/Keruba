@@ -6,6 +6,9 @@ use core::ops::Range;
 
 #[path = "geometry.rs"]
 mod geometry;
+#[cfg(keruba_shared)]
+#[path = "shared_cache_geometry.rs"]
+mod shared_cache;
 
 pub use geometry::{Error, MAX_ARCHIVE, MAX_DTB, PAGE};
 
@@ -33,21 +36,21 @@ const _: () = {
     assert!(SHARED_EXTRA.start <= SHARED_EXTRA.end);
     assert!(SHARED_EXTRA.end <= POOL_EXTRA.start && POOL_EXTRA.end <= SHARED.start);
     assert!(SHARED_EXTRA.start.is_multiple_of(PAGE) && SHARED_EXTRA.end.is_multiple_of(PAGE));
+    assert!(PAGE == shared_cache::PAGE);
+    assert!(SHARED.start == shared_cache::BASE_START && SHARED.end == shared_cache::BASE_END);
+    assert!(SHARED_EXTRA.end == shared_cache::EXTRA_END);
+    if cfg!(feature = "server-root") {
+        assert!(SHARED_EXTRA.start == shared_cache::EXTRA_START);
+    } else {
+        assert!(SHARED_EXTRA.start == SHARED_EXTRA.end);
+    }
 };
 
 /// Physical page for a cache index. The caller must enable the optional bank
 /// before using indices beyond the ordinary cache.
 #[cfg(keruba_shared)]
 pub fn shared_cache_address(index: usize) -> Option<usize> {
-    let ordinary = SHARED.len() / PAGE;
-    if index < ordinary {
-        return Some(SHARED.start + index * PAGE);
-    }
-    let extra = index - ordinary;
-    if extra < SHARED_EXTRA.len() / PAGE {
-        return Some(SHARED_EXTRA.start + extra * PAGE);
-    }
-    None
+    shared_cache::address(index, cfg!(feature = "server-root"))
 }
 
 /// Optional supervisor-only VFS tables and staging arena. Contiguous with
@@ -135,10 +138,12 @@ fn extra_overlaps(start: usize, end: usize) -> bool {
 
 #[cfg(feature = "server-root")]
 fn shared_extra_available(dtb: Range<usize>, supplied_initrd: Range<usize>) -> bool {
-    let overlaps = |extent: Range<usize>| {
-        !extent.is_empty() && extent.start < SHARED_EXTRA.end && SHARED_EXTRA.start < extent.end
-    };
-    !overlaps(dtb) && !overlaps(supplied_initrd)
+    shared_cache::extra_available(
+        dtb.start,
+        dtb.end,
+        supplied_initrd.start,
+        supplied_initrd.end,
+    )
 }
 
 /// The whole linked image, including tables, RAM filesystem arena, guard,

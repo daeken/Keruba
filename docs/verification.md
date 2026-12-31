@@ -32,7 +32,7 @@ put that directory on `PATH` or set `VERUS` to its `verus` executable:
 VERUS=/absolute/path/to/verus python3 verification/verify.py
 ```
 
-For kernel development, add `--linked` to run only the 24 suites for
+For kernel development, add `--linked` to run only the 25 suites for
 code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
@@ -55,6 +55,7 @@ the same Rust bodies as the corresponding images.
 | [Retirement](../verification/retirement/README.md) | Exact effect matching in a single software record, revocation, acknowledgement, scrub, reissue and permission change |
 | [User page descriptors](../verification/retirement/README.md#user-page-descriptors) | Exact software encoding, classification, uniqueness and agreement with a supplied current record in the one-, two- and four-bank Arm builds |
 | [Arm immutable text snapshots](../verification/text-leaf/README.md) | Exact physical frame, no writable encoding, bounds and unique recovery for all 4,095 Server text slots |
+| [Arm shared file cache](../verification/shared-cache/README.md) | Exact address, alignment and disjoint pages for 4,096 base and 7,680 optional slots, including the optional bank’s exclusion of boot data |
 | [x86-64 user leaves](../verification/x86-leaf/README.md) | Exact 64-bit word classification, physical and permission fields, round trips and uniqueness in the x86-64 frame bank |
 | [ELF load segments](../verification/elf-load/README.md) | Role and window selection, checked relocation, exact file and virtual ranges, permissions, prefix overlap and segment limit |
 | [Private file mappings](../verification/file-tail/README.md) | Address-to-bit selection, reservation changes and the access classification for pages wholly beyond EOF |
