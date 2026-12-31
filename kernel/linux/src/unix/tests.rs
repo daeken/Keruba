@@ -1,0 +1,278 @@
+use super::*;
+
+fn abstract_name(bytes: &[u8]) -> (Address, BoundName) {
+    assert_eq!(bytes[0], 0);
+    let name = Address::from_name(bytes, false);
+    (name, BoundName::Abstract(name))
+}
+
+fn bind(socket: &mut Unix<'_>, slot: usize, bytes: &[u8]) -> BoundName {
+    let (address, name) = abstract_name(bytes);
+    socket.bind(slot, address, name).unwrap();
+    name
+}
+
+#[test]
+fn sockaddr_retains_abstract_nuls_and_normalizes_path_terminator() {
+    let mut bytes = [0; ADDRESS_MAX];
+    let address = Address::decode(b"\x01\0/run/check\0junk").unwrap();
+    assert_eq!(address.path(), Some(b"/run/check".as_slice()));
+    assert_eq!(address.encoded(&mut bytes), 13);
+    assert_eq!(&bytes[..13], b"\x01\0/run/check\0");
+    let raw = b"\x01\0\0check\0\0";
+    let address = Address::decode(raw).unwrap();
+    assert!(address.path().is_none());
+    assert_eq!(address.encoded(&mut bytes), raw.len());
+    assert_eq!(&bytes[..raw.len()], raw);
+    assert_eq!(Address::decode(&[1]).unwrap_err(), INVALID);
+    assert_eq!(Address::decode(&[2, 0]).unwrap_err(), 97);
+}
+
+#[test]
+fn listener_backlog_preserves_accept_order_and_connection_credentials() {
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let service = unix.open(Kind::Stream).unwrap();
+    let name = bind(&mut unix, service, b"\0service");
+    let a = unix.open(Kind::Stream).unwrap();
+    let b = unix.open(Kind::Stream).unwrap();
+    unix.listen(service, 0, Credentials::root(1)).unwrap();
+    assert_eq!(unix.ready(service), 0);
+    assert_eq!(unix.accept(service), Err(AGAIN));
+    unix.connect(a, Some(name), Credentials::root(22)).unwrap();
+    assert_eq!(
+        unix.connect(b, Some(name), Credentials::root(33)),
+        Err(AGAIN)
+    );
+    assert_eq!(unix.ready(service), POLLIN);
+    assert_eq!(unix.peer_credentials(a), Credentials::root(1));
+    unix.send(a, b"first", None, Credentials::root(22)).unwrap();
+    unix.close(a);
+    assert_eq!(
+        unix.connect(b, Some(name), Credentials::root(33)),
+        Err(AGAIN)
+    );
+    let (accepted, address) = unix.accept(service).unwrap();
+    assert_eq!(address, Address::UNNAMED);
+    assert_eq!(unix.peer_credentials(accepted), Credentials::root(22));
+    let mut output = [0; 10];
+    assert_eq!(
+        unix.receive(accepted, &mut output, false, false)
+            .unwrap()
+            .copied,
+        5
+    );
+    assert_eq!(&output[..5], b"first");
+    assert_eq!(
+        unix.receive(accepted, &mut output, false, false),
+        Ok(Received::EOF)
+    );
+    unix.connect(b, Some(name), Credentials::root(33)).unwrap();
+    let (next, _) = unix.accept(service).unwrap();
+    assert_eq!(unix.peer_credentials(next), Credentials::root(33));
+}
+
+#[test]
+fn stream_recovers_space_wraps_and_drains_after_half_close() {
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let cred = Credentials::root(5);
+    let (a, b) = unix.pair(Kind::Stream, cred).unwrap();
+    let input = [0x55; BUFFER];
+    let mut output = [0; BUFFER];
+    assert_eq!(unix.send(a, &input, None, cred), Ok(BUFFER));
+    assert_eq!(unix.send(a, b"blocked", None, cred), Err(AGAIN));
+    assert_eq!(unix.ready(a) & POLLOUT, 0);
+    assert_eq!(
+        unix.receive(b, &mut output[..5], false, false)
+            .unwrap()
+            .copied,
+        5
+    );
+    assert_ne!(unix.ready(a) & POLLOUT, 0);
+    assert_eq!(unix.send(a, b"last!", None, cred), Ok(5));
+    unix.shutdown(a, 1).unwrap();
+    assert_eq!(unix.ready(b) & (POLLIN | RDHUP), POLLIN | RDHUP);
+    assert_eq!(
+        unix.receive(b, &mut output, false, false).unwrap().copied,
+        BUFFER
+    );
+    assert_eq!(&output[..BUFFER - 5], &input[..BUFFER - 5]);
+    assert_eq!(&output[BUFFER - 5..], b"last!");
+    assert_eq!(
+        unix.receive(b, &mut output, false, false),
+        Ok(Received::EOF)
+    );
+    assert_eq!(unix.send(b, b"reply", None, cred), Ok(5));
+    assert_eq!(
+        unix.receive(a, &mut output, false, false).unwrap().copied,
+        5
+    );
+    assert_eq!(unix.send(a, b"closed", None, cred), Err(PIPE));
+}
+
+#[test]
+fn stream_credentials_follow_each_writer_and_stop_at_sender_boundary() {
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let first = Credentials::root(1);
+    let second = Credentials::root(2);
+    let (a, b) = unix.pair(Kind::Stream, first).unwrap();
+    unix.set_opt(b, 1, 16, 1).unwrap();
+    unix.send(a, b"ab", None, first).unwrap();
+    unix.send(a, b"cd", None, first).unwrap();
+    unix.send(a, b"ef", None, second).unwrap();
+    let mut output = [0; 6];
+    let first_read = unix.receive(b, &mut output, true, true).unwrap();
+    assert_eq!(first_read.credentials, Some(first));
+    assert_eq!(&output[..first_read.copied], b"abcd");
+    assert_eq!(unix.queued(b), 6);
+    assert_eq!(unix.receive(b, &mut output, false, true), Ok(first_read));
+    let second_read = unix.receive(b, &mut output, false, true).unwrap();
+    assert_eq!(second_read.credentials, Some(second));
+    assert_eq!(&output[..second_read.copied], b"ef");
+    assert_eq!(unix.queued(b), 0);
+}
+
+#[test]
+fn datagram_preserves_packet_source_credentials_and_zero_length() {
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let from = unix.open(Kind::Datagram).unwrap();
+    let to = unix.open(Kind::Datagram).unwrap();
+    bind(&mut unix, from, b"\0from");
+    let dest = bind(&mut unix, to, b"\0to");
+    let credentials = Credentials::root(532);
+    unix.set_opt(to, 1, 16, 1).unwrap();
+    unix.connect(from, Some(dest), credentials).unwrap();
+    assert_eq!(unix.send(from, b"", None, credentials), Ok(0));
+    assert_eq!(unix.send(from, b"second", None, credentials), Ok(6));
+    let mut output = [0; 3];
+    assert_eq!(unix.queued(to), 0);
+    assert_ne!(unix.ready(to) & POLLIN, 0);
+    let empty = unix.receive(to, &mut output, true, true).unwrap();
+    assert_eq!(empty.copied, 0);
+    assert_eq!(empty.credentials, Some(credentials));
+    assert_eq!(empty.from, unix.address(from, false).unwrap());
+    assert_eq!(unix.receive(to, &mut output, false, true), Ok(empty));
+    assert_eq!(unix.queued(to), 6);
+    let next = unix.receive(to, &mut output, false, true).unwrap();
+    assert_eq!((next.copied, next.size), (3, 6));
+    assert_eq!(&output, b"sec");
+    assert_eq!(unix.receive(to, &mut output, false, true), Err(AGAIN));
+    unix.close(to);
+    assert_eq!(unix.send(from, b"orphan", None, credentials), Err(REFUSED));
+    let other = unix.open(Kind::Datagram).unwrap();
+    assert_eq!(other, to);
+    bind(&mut unix, other, b"\0to");
+    assert_eq!(unix.send(from, b"stale", None, credentials), Err(REFUSED));
+    assert_eq!(unix.send(from, b"fresh", Some(dest), credentials), Ok(5));
+    unix.connect(from, None, credentials).unwrap();
+    assert_eq!(
+        unix.send(from, b"disconnected", None, credentials),
+        Err(DEST_REQUIRED)
+    );
+}
+
+#[test]
+fn seqpacket_discards_the_unread_tail_and_does_not_reconnect_reused_slots() {
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let cred = Credentials::root(1);
+    let (a, b) = unix.pair(Kind::Seqpacket, cred).unwrap();
+    assert_eq!(unix.send(a, b"first", None, cred), Ok(5));
+    assert_eq!(unix.send(a, b"next", None, cred), Ok(4));
+    let mut output = [0; 4];
+    let first = unix.receive(b, &mut output, false, false).unwrap();
+    assert_eq!((first.copied, first.size), (4, 5));
+    assert_eq!(&output, b"firs");
+    assert_eq!(
+        unix.receive(b, &mut output, false, false).unwrap().copied,
+        4
+    );
+    assert_eq!(&output, b"next");
+    unix.close(a);
+    assert_eq!(unix.open(Kind::Seqpacket), Ok(a));
+    assert_eq!(unix.send(b, b"stale", None, cred), Err(PIPE));
+    assert_eq!(
+        unix.receive(b, &mut output, false, false),
+        Ok(Received::EOF)
+    );
+}
+
+#[test]
+fn exhausted_table_rolls_back_pair_and_listener_close_releases_pending_child() {
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let cred = Credentials::root(7);
+    for _ in 0..SOCKETS - 1 {
+        unix.open(Kind::Stream).unwrap();
+    }
+    assert_eq!(unix.pair(Kind::Stream, cred), Err(NO_BUFFER));
+    assert_eq!(unix.open(Kind::Stream), Ok(SOCKETS - 1));
+    unix.close(SOCKETS - 1);
+    let service = 0;
+    let name = bind(&mut unix, service, b"\0close-pending");
+    unix.listen(service, 1, cred).unwrap();
+    unix.connect(1, Some(name), cred).unwrap();
+    assert_eq!(unix.open(Kind::Datagram), Err(NO_BUFFER));
+    unix.close(service);
+    assert_ne!(unix.ready(1) & POLLERR, 0);
+    assert_eq!(unix.get_opt(1, 1, 4), Ok(RESET));
+    assert_eq!(unix.get_opt(1, 1, 4), Ok(0));
+    assert_eq!(unix.open(Kind::Datagram), Ok(service));
+    assert_eq!(unix.open(Kind::Datagram), Ok(SOCKETS - 1));
+    assert_eq!(unix.open(Kind::Datagram), Err(NO_BUFFER));
+}
+
+#[test]
+fn closing_with_unread_stream_data_reports_reset_then_eof() {
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let cred = Credentials::root(1);
+    let (a, b) = unix.pair(Kind::Stream, cred).unwrap();
+    unix.send(a, b"not consumed by peer", None, cred).unwrap();
+    unix.close(b);
+    let mut out = [0; 8];
+    assert_eq!(unix.ready(a) & (POLLERR | POLLHUP), POLLERR | POLLHUP);
+    assert_eq!(unix.receive(a, &mut out, false, false), Err(RESET));
+    assert_eq!(unix.receive(a, &mut out, false, false), Ok(Received::EOF));
+}
+
+#[cfg(feature = "large-root")]
+#[test]
+fn pathname_identity_follows_rename_and_unlink_detaches_the_socket() {
+    use keruba_linux::vfs::{ROOT, Vfs, tmpfs};
+
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let mut ram = vec![0; 64 * 1024];
+    let mut fs = Vfs::new(&mut ram);
+    let run = fs.mkdir(ROOT, b"run", 0o755, 0).unwrap();
+    fs.mount_tmpfs(run, b"tmpfs", 0, tmpfs::Options::default())
+        .unwrap();
+    let node = fs.bind_tmpfs_socket(ROOT, b"/run/check", 0o027).unwrap();
+    assert_eq!(fs.stat(node).unwrap().mode, tmpfs::S_IFSOCK | 0o750);
+    let address = Address::from_name(b"/run/check", true);
+    let listener = unix.open(Kind::Stream).unwrap();
+    unix.bind(listener, address, BoundName::Path(node)).unwrap();
+    let cred = Credentials::root(11);
+    unix.listen(listener, 1, cred).unwrap();
+    fs.rename(ROOT, b"/run/check", ROOT, b"/run/renamed")
+        .unwrap();
+    let renamed = fs.lookup(ROOT, b"/run/renamed", true).unwrap();
+    assert_eq!(renamed, node);
+    let client = unix.open(Kind::Stream).unwrap();
+    unix.connect(client, Some(BoundName::Path(renamed)), cred)
+        .unwrap();
+    fs.unlink(ROOT, b"/run/renamed", false).unwrap();
+    let replacement = fs.bind_tmpfs_socket(ROOT, b"/run/renamed", 0).unwrap();
+    assert_ne!(node, replacement);
+    let other = unix.open(Kind::Stream).unwrap();
+    assert_eq!(
+        unix.connect(other, Some(BoundName::Path(replacement)), cred),
+        Err(REFUSED)
+    );
+    unix.close(listener);
+    assert_eq!(fs.lookup(ROOT, b"/run/renamed", false), Ok(replacement));
+}

@@ -260,7 +260,7 @@ impl Kernel<'_> {
                 Ok(n)
             }
             #[cfg(keruba_network)]
-            Target::Socket(id) => self.net.write(id, data),
+            Target::Socket(id) => self.net.write(id, data, self.tasks[self.current].pid),
             Target::PipeWrite(_) => self.files.pipe_write(fds, fd, data),
             _ => Err(EBADF),
         }

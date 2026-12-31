@@ -769,8 +769,8 @@ impl<'a> Vfs<'a> {
         }
         if !options.path_only {
             #[cfg(feature = "disk")]
-            if kind == S_IFBLK {
-                // The block device is a mount source. No raw block file I/O.
+            if matches!(kind, S_IFBLK | tmpfs::S_IFSOCK) {
+                // These inodes are mount or socket names rather than regular I/O endpoints.
                 return Err(ENXIO);
             }
             if kind == S_IFLNK {

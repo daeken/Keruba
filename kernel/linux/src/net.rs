@@ -5,9 +5,9 @@
 #[cfg(test)]
 mod tests;
 
-use crate::memory;
 #[cfg(not(test))]
 use crate::virtio::{Nic, Rng};
+use crate::{memory, unix};
 use keruba_linux::{
     fd::{POLLERR, POLLHUP, POLLIN, POLLOUT},
     vfs::Result,
@@ -28,6 +28,7 @@ use tests::{Nic, Rng};
 const STREAMS: usize = 12;
 const DATAGRAMS: usize = 4;
 const COUNT: usize = STREAMS + DATAGRAMS;
+pub(crate) const UNIX_BASE: usize = COUNT;
 const BUFFER: usize = 16384;
 pub const MAC: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
 const AGAIN: i32 = 11;
@@ -75,6 +76,7 @@ pub struct Storage<'a> {
     sockets: [SocketStorage<'a>; COUNT],
     bytes: [[[u8; BUFFER]; 2]; COUNT],
     packets: [[[udp::PacketMetadata; 8]; 2]; DATAGRAMS],
+    unix: unix::Buffers,
 }
 impl Storage<'_> {
     pub const fn empty() -> Self {
@@ -82,6 +84,7 @@ impl Storage<'_> {
             sockets: [const { SocketStorage::EMPTY }; COUNT],
             bytes: [[[0; BUFFER]; 2]; COUNT],
             packets: [[[udp::PacketMetadata::EMPTY; 8]; 2]; DATAGRAMS],
+            unix: [[0; unix::BUFFER]; unix::SOCKETS],
         }
     }
 }
@@ -144,6 +147,13 @@ pub struct Network<'a> {
     prefix: u8,
     up: bool,
     next_port: u16,
+    pub(crate) unix: unix::Unix<'a>,
+}
+
+pub(crate) fn unix_slot(id: usize) -> Option<usize> {
+    (UNIX_BASE..UNIX_BASE + unix::SOCKETS)
+        .contains(&id)
+        .then(|| id - UNIX_BASE)
 }
 
 fn now(ns: u64) -> Instant {
@@ -186,6 +196,7 @@ impl<'a> Network<'a> {
             prefix: 24,
             up: false,
             next_port: 49152 + (u16::from_le_bytes([seed[0], seed[1]]) & 0x3fff),
+            unix: unix::Unix::new(&mut storage.unix),
         }
     }
     pub fn entropy(&mut self, out: &mut [u8]) -> Result<()> {
@@ -307,6 +318,10 @@ impl<'a> Network<'a> {
         Ok(i)
     }
     pub fn close(&mut self, i: usize) {
+        if let Some(slot) = unix_slot(i) {
+            self.unix.close(slot);
+            return;
+        }
         match self.entries[i].role {
             Role::Free | Role::Closing => unreachable!("duplicate final socket close"),
             Role::Datagram => self.udp_mut(i).close(),
@@ -418,6 +433,9 @@ impl<'a> Network<'a> {
         }
     }
     pub fn ready(&self, i: usize) -> u16 {
+        if let Some(slot) = unix_slot(i) {
+            return self.unix.ready(slot);
+        }
         let entry = self.entries[i];
         match entry.role {
             Role::Listening => {
@@ -451,6 +469,9 @@ impl<'a> Network<'a> {
         }
     }
     pub fn queued(&mut self, i: usize) -> Result<usize> {
+        if let Some(slot) = unix_slot(i) {
+            return Ok(self.unix.queued(slot));
+        }
         match self.entries[i].role {
             // UDP FIONREAD reports the next datagram length. Poll readiness
             // distinguishes an empty queue from a zero-length datagram.
@@ -491,6 +512,12 @@ impl<'a> Network<'a> {
         Ok((n, peer))
     }
     pub fn read(&mut self, i: usize, out: &mut [u8], peek: bool) -> Result<usize> {
+        if let Some(slot) = unix_slot(i) {
+            return self
+                .unix
+                .receive(slot, out, peek, false)
+                .map(|received| received.copied);
+        }
         self.receive(i, out, peek).map(|v| v.0)
     }
     pub fn send(&mut self, i: usize, bytes: &[u8], addr: Option<Address>) -> Result<usize> {
@@ -535,7 +562,13 @@ impl<'a> Network<'a> {
         }
         tcp.send_slice(bytes).map_err(|_| 32)
     }
-    pub fn write(&mut self, i: usize, bytes: &[u8]) -> Result<usize> {
+    pub fn write(&mut self, i: usize, bytes: &[u8], pid: i32) -> Result<usize> {
+        if let Some(slot) = unix_slot(i) {
+            self.unix.maybe_autobind(slot)?;
+            return self
+                .unix
+                .send(slot, bytes, None, unix::Credentials::root(pid));
+        }
         self.send(i, bytes, None)
     }
     pub fn shutdown(&mut self, i: usize, how: i32) -> Result<()> {

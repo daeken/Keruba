@@ -23,6 +23,8 @@ mod socket;
 mod sysfs;
 mod syssignal;
 mod system;
+#[cfg(keruba_network)]
+mod unix;
 #[cfg(any(keruba_network, feature = "disk"))]
 mod virtio;
 mod vm;

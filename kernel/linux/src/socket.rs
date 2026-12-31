@@ -1,6 +1,8 @@
 //! AArch64 Linux socket ABI. Only staged copies cross this boundary. A retry
 //! holds syscall scalars and is resolved against the caller's descriptors.
 
+mod local;
+
 use crate::{
     Kernel, RETRY,
     net::{self, Address},
@@ -80,6 +82,9 @@ impl Kernel<'_> {
         }
     }
     fn create_socket(&mut self, a: [usize; 6]) -> Result<usize> {
+        if a[0] as i32 == 1 {
+            return self.create_unix(a);
+        }
         if a[0] as i32 != i32::from(AF_INET) {
             return Err(97);
         }
@@ -174,7 +179,7 @@ impl Kernel<'_> {
     pub(crate) fn socket_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
         match num {
             198 => return self.create_socket(a),
-            199 => return Err(97),
+            199 => return self.unix_pair(a),
             278 => return self.getrandom(a),
             _ => {}
         }
@@ -183,43 +188,48 @@ impl Kernel<'_> {
             return Err(88);
         };
         let nonblock = self.files.getfl(&self.task().fds, fd)? & O_NONBLOCK != 0
-            || matches!(num, 206 | 207) && a[3] as u32 & DONTWAIT != 0;
-        let result = match num {
-            200 => {
-                let addr = self.socket_address(a[1], a[2])?;
-                self.net.bind(id, addr).map(|_| 0)
-            }
-            201 => self.net.listen(id).map(|_| 0),
-            202 | 242 => {
-                self.accept_socket(id, a[1], a[2], if num == 242 { a[3] as u32 } else { 0 })
-            }
-            203 => Err(NOT_SUPPORTED), // No outbound connect in the restricted profile.
-            204 | 205 => {
-                let addr = self.net.address(id, num == 205)?;
-                let n = self.output_length(a[1], a[2], 16)?;
-                self.output_address(a[1], a[2], n, addr)?;
-                Ok(0)
-            }
-            206 => self.send_to(id, a),
-            207 => self.receive_from(id, a),
-            208 => {
-                if (a[4] as i32) < 4 {
-                    return Err(INVALID);
+            || matches!(num, 206 | 207) && a[3] as u32 & DONTWAIT != 0
+            || matches!(num, 211 | 212) && a[2] as u32 & DONTWAIT != 0;
+        let result = if let Some(slot) = net::unix_slot(id) {
+            self.unix_call(num, slot, a)
+        } else {
+            match num {
+                200 => {
+                    let addr = self.socket_address(a[1], a[2])?;
+                    self.net.bind(id, addr).map(|_| 0)
                 }
-                let value = self.signed32(a[3])?;
-                self.net
-                    .set_opt(id, a[1] as i32, a[2] as i32, value)
-                    .map(|_| 0)
+                201 => self.net.listen(id).map(|_| 0),
+                202 | 242 => {
+                    self.accept_socket(id, a[1], a[2], if num == 242 { a[3] as u32 } else { 0 })
+                }
+                203 => Err(NOT_SUPPORTED), // No outbound connect in the restricted profile.
+                204 | 205 => {
+                    let addr = self.net.address(id, num == 205)?;
+                    let n = self.output_length(a[1], a[2], 16)?;
+                    self.output_address(a[1], a[2], n, addr)?;
+                    Ok(0)
+                }
+                206 => self.send_to(id, a),
+                207 => self.receive_from(id, a),
+                208 => {
+                    if (a[4] as i32) < 4 {
+                        return Err(INVALID);
+                    }
+                    let value = self.signed32(a[3])?;
+                    self.net
+                        .set_opt(id, a[1] as i32, a[2] as i32, value)
+                        .map(|_| 0)
+                }
+                209 => {
+                    let value = self.net.get_opt(id, a[1] as i32, a[2] as i32)?;
+                    let n = self.output_length(a[3], a[4], 4)?;
+                    self.copyout(a[3], &value.to_le_bytes()[..n])?;
+                    self.copyout(a[4], &(n as i32).to_le_bytes())?;
+                    Ok(0)
+                }
+                210 => self.net.shutdown(id, a[1] as i32).map(|_| 0),
+                _ => Err(NOT_SUPPORTED),
             }
-            209 => {
-                let value = self.net.get_opt(id, a[1] as i32, a[2] as i32)?;
-                let n = self.output_length(a[3], a[4], 4)?;
-                self.copyout(a[3], &value.to_le_bytes()[..n])?;
-                self.copyout(a[4], &(n as i32).to_le_bytes())?;
-                Ok(0)
-            }
-            210 => self.net.shutdown(id, a[1] as i32).map(|_| 0),
-            _ => Err(NOT_SUPPORTED),
         };
         if result == Err(AGAIN) && !nonblock {
             Err(RETRY)
@@ -233,6 +243,9 @@ impl Kernel<'_> {
             let n = self.net.queued(id)? as i32;
             self.copyout(ptr, &n.to_le_bytes())?;
             return Ok(0);
+        }
+        if net::unix_slot(id).is_some() {
+            return Err(25);
         }
         if !matches!(
             req,

@@ -3,6 +3,7 @@
 use super::*;
 use crate::layout::{PAGE, RAM};
 
+pub const S_IFSOCK: u32 = 0o140000;
 pub const MS_NOATIME: usize = 1 << 10;
 pub const MS_RELATIME: usize = 1 << 21;
 pub const MS_STRICTATIME: usize = 1 << 24;
@@ -134,6 +135,23 @@ impl Mount {
 }
 
 impl Vfs<'_> {
+    /// Bind a pathname to a volatile socket inode. Its name outlives the
+    /// endpoint and can be managed through ordinary unlink and rename.
+    pub fn bind_tmpfs_socket(&mut self, base: Node, path: &[u8], umask: u32) -> Result<Node> {
+        let (parent, name, trailing) = self.parent_name(base, path)?;
+        if trailing {
+            return Err(EISDIR);
+        }
+        if !self
+            .tmpfs_for(parent)
+            .is_some_and(|m| matches!(m.kind, Kind::Tmpfs | Kind::Devtmpfs))
+        {
+            return Err(EOPNOTSUPP);
+        }
+        let metadata = self.new_mode(parent, S_IFSOCK, 0o777, umask)?;
+        self.add(parent, name, metadata, &[])
+    }
+
     pub fn tmpfs_mounts(&self) -> impl Iterator<Item = &Mount> {
         self.tmpfs.iter().flatten()
     }

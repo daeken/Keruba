@@ -259,14 +259,14 @@ fn listen_hands_off_connections_without_changing_the_listener_identity() {
     assert_eq!(provider.read(child, &mut output, false), Err(AGAIN));
 
     let reply = b"one reply";
-    assert_eq!(provider.write(child, reply), Ok(reply.len()));
+    assert_eq!(provider.write(child, reply, 10), Ok(reply.len()));
     peer.exchange(&mut provider);
     let first_peer = peer.sockets.get_mut::<tcp::Socket>(first);
     assert_eq!(first_peer.recv_slice(&mut output), Ok(reply.len()));
     assert_eq!(&output[..reply.len()], reply);
 
     assert_eq!(provider.shutdown(child, 1), Ok(()));
-    assert_eq!(provider.write(child, b"late"), Err(32));
+    assert_eq!(provider.write(child, b"late", 10), Err(32));
     peer.exchange(&mut provider);
     assert_eq!(
         peer.sockets.get::<tcp::Socket>(first).state(),
