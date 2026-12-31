@@ -67,6 +67,69 @@ python3 -B compat/ext4/fixture.py check "$disk"
 python3 -B scripts/linux_disk.py --root --cpus 4 --linux-image ~/keruba-oracle/6.12.121/out/Image "$disk"
 ```
 
+## Repeat the disk exchange
+
+With Alpine cached and the [pinned Linux Image](../../docs/linux-compatibility.md#reproduce-the-kernel-configuration)
+in `~/keruba-oracle/6.12.121/out/Image`, use a new output directory.
+Allow about 1 GiB for both CPU counts.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+out=target/integration/alpine-check
+python3 -B compat/alpine/check.py "$out"
+python3 -B compat/alpine/check.py --review "$out"
+python3 -B -m unittest compat.alpine.test_check compat.alpine.probe.test_probe
+```
+
+The [runner](check.py) builds Keruba, creates a new root offline, and
+checks the Linux, QEMU and filesystem pins. To reuse a pristine copy, pass
+`--disk ~/keruba-oracle/alpine/aarch64/root.img`. The runner copies it
+and verifies the pinned digest before the first boot. A disk already used
+for a writable boot will have a different digest. To run a shorter sequence,
+choose `--cpus 1` or `--cpus 4`.
+
+Each CPU count starts with the same clean base. Every subsequent step
+boots a copy of the previous disk. A fresh QEMU process runs each kernel.
+
+| Boot | Kernel | What runs after OpenRC starts |
+| --- | --- | --- |
+| 1 | Keruba | Install and execute the four local packages |
+| 2 | Keruba | Execute them again with no installation step |
+| 3 | Linux | Check the Keruba installation, run the programs and remove the packages |
+| 4 | Linux | Reinstall and run the same programs |
+| 5 | Keruba | Check the Linux installation, run the programs and remove the packages |
+| 6 | Linux | Confirm the original package list and the BusyBox `tree` link |
+
+The [shell session](session.sh) compares the installed package names,
+binary hashes, dynamic library paths, `jq` output and tool versions. It
+also checks the kernel and CPU count, Alpine release, PID 1, filesystem
+types, service status, contention on a duplicated file lock, the full
+boot history under `/root` and the absence of the previous marker under
+`/run`. The serial reader separates command echo from observed output.
+It allows variable library addresses, trailing spaces and Linux's
+timestamped entropy readiness line. It requires a successful shell
+status, service shutdown and poweroff. A four-CPU Keruba boot also has
+to return every user context and park the three workers.
+
+The independent review rereads the raw serial bytes, QEMU commands, host
+statuses and serial inputs. It recalculates hashes and runs `e2fsck -fn`
+on private copies of all retained filesystems. Keep the directory in
+place for review. The invocation records use absolute paths.
+
+## Isolate program loading
+
+The [dynamic probe](probe/README.md) builds a PIE and two shared objects
+against Alpine's own musl, runs them on both kernels and checks exit 73.
+The [mapping probe](mapper/mapper.c) uses a separate initramfs to exercise
+private fixed mappings, partial-page zero fill, executable file mappings
+and the signal code and address for a whole page beyond EOF.
+
+```sh
+python3 -B compat/alpine/mapper/run.py target/integration/alpine-mapper \
+  --kernel "$(scripts/linux_build.sh)" \
+  --linux-image ~/keruba-oracle/6.12.121/out/Image --cpus 4
+```
+
 ## Smaller serial image
 
 To isolate dynamic startup from OpenRC, start with the same release

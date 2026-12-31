@@ -7,7 +7,8 @@ can run in parallel under [one dispatcher](smp.md). The original M1, M2b and M3 
 own profiles and acceptance criteria.
 
 The [disk build](linux-storage.md) adds a VirtIO block device and
-persistent ext4 storage. It can also boot directly from a raw disk.
+persistent ext4 storage. It can also boot [Alpine with OpenRC](../compat/alpine/README.md)
+directly from a raw disk.
 The RAM filesystem and initramfs limits below apply to the archive path.
 
 ## Reproduce a boot
@@ -152,7 +153,9 @@ Each frame record retains its lease, revision, owner, VA and permission.
 A first use zeroes the uninitialized suffix through the exclusive privileged
 scratch VA `0x60000000`. A clean reused page already has a verified zero
 suffix. The scratch mapping is retired before publishing the user mapping.
-Only the loader can create executable user pages. Reads and writes check
+The ELF loader and private file mappings can create executable user pages.
+Anonymous mappings cannot request execute access. `mprotect` cannot add
+or remove execute access. Reads and writes check
 the active space, overflow and the exact permissions of every covered
 page. The [range proof](../verification/range/README.md) covers arithmetic
 and iteration. The [copy proof](../verification/space/README.md#user-copies)
@@ -187,11 +190,21 @@ of the last frame without another initialization pass.
 
 ## Process and ABI boundary
 
-[The executable loader](../kernel/linux/src/exec.rs) checks native static
-ELF64 little-endian AArch64 `ET_EXEC` programs with at most 16 load
-segments. Page-rounded load ranges must be disjoint, readable, congruent
-and within `0x10000..0x08000000`. W+X, an executable stack and an
-interpreter segment are refused. A bounded shebang can name a static
+[The executable loader](../kernel/linux/src/exec.rs) checks little-endian
+AArch64 ELF64. Static `ET_EXEC` programs occupy `0x10000..0x08000000`.
+The [segment planner](../verification/elf-load/README.md) also accepts
+position-independent `ET_DYN` executables with a `0x00400000` bias
+and a separate `ET_DYN` interpreter at `0x0c000000..0x10000000`.
+Each image can have up to 16 readable, disjoint, page-congruent load
+segments. Writable executable segments, executable stacks and nested
+ELF interpreters are refused.
+
+For a main image with `PT_INTERP`, the kernel maps both files, reports
+the main image through `AT_PHDR`, `AT_ENTRY` and `/proc/self/exe`,
+sets `AT_BASE` to the interpreter bias and enters the interpreter.
+Alpine's musl loads the libraries and applies relocations in userspace.
+Executing the loader directly uses the main image placement and
+`AT_BASE=0`, as needed by `ldd`. A bounded shebang can name a script
 interpreter. A failed exec destroys any candidate mappings and leaves the
 calling image intact. A successful exec switches the bound context and
 closes close-on-exec descriptors.
@@ -225,9 +238,15 @@ vector and the executable name. Argument and environment storage together
 fit in 32 KiB and 256 strings. The 512 KiB RW/NX stack ends at
 `0x3ff00000` with an unmapped guard below. The RX signal-return trampoline
 is at `0x3ffff000`. A separate `brk` and eager private anonymous or
-file-backed mappings in `0x10000000..0x38000000` support static musl.
-No dynamic linker, copy-on-write, executable mmap, shared memory, futex
-or general Linux thread implementation is included.
+file-backed mappings in `0x10000000..0x38000000` support musl.
+`MAP_FIXED` can replace a complete or partial range within this arena.
+`MAP_FIXED_NOREPLACE` also detects [reserved pages](../verification/file-tail/README.md)
+wholly beyond the file, where a permitted access raises `SIGBUS`.
+The unused tail of a partially populated page reads as zero.
+File mappings are private snapshots. Subsequent changes to file length
+do not update existing mappings. `mprotect` can make relocated data
+read-only in the main image, interpreter and library ranges. Copy-on-write,
+shared mappings, futexes and shared-memory threads remain unsupported.
 
 One thread runs per process, with 16 task slots. Fork eagerly copies pages.
 Vfork parks the parent and transfers the exclusive context until exec or
@@ -262,9 +281,11 @@ implement general credentials, namespaces or resource accounting.
 The RAM filesystem has a 16 MiB data arena, 128 inode slots, 192 directory
 entries and generation-checked node identities. A retained executable,
 working directory or open file can outlive its directory entry. The open
-description owns the offset and status flags. Duplication and fork share
-it, and the final reference releases its backing object. There are 64
-descriptors per task, 256 open descriptions, 16 pipes of 4096 bytes each,
+description owns the offset, status flags and advisory `flock` lock on
+a regular file. Duplication and fork share these. Competing descriptions
+can hold shared locks or one exclusive lock. A nonblocking conflict
+reports `EAGAIN`. The final reference drops any lock and its backing object.
+There are 64 descriptors per task, 256 open descriptions, 16 pipes of 4096 bytes each,
 and four PTYs. Staged transfers are at most 16 KiB. A pipe reader observes
 EOF only after all write descriptions close and buffered data drains.
 
