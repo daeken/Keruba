@@ -1,4 +1,4 @@
-use super::{EFAULT, EINTR, EINVAL, ESRCH, Kernel, RESUME, sig, signal};
+use super::{EFAULT, EINVAL, ESRCH, Kernel, RESUME, sig, signal};
 use crate::memory::Registers;
 use keruba_linux::signal::{Action, SignalInfo, x86};
 
@@ -38,17 +38,6 @@ fn fault_context(regs: &Registers, info: SignalInfo) -> x86::FaultContext {
 }
 
 impl Kernel<'_> {
-    pub(super) fn signal_wait_ready_x86(&self) -> bool {
-        let Some(call) = self.task().pending.filter(|call| call.num == 128) else {
-            return false;
-        };
-        let mut bytes = [0; 8];
-        // On wakeup Linux completes a synchronous wait before choosing a
-        // handler, including when a second signal becomes pending at once.
-        self.copyin(call.args[0], &mut bytes).is_ok()
-            && self.pending_signals() & signal::signalfd_mask(u64::from_le_bytes(bytes)) != 0
-    }
-
     pub(super) fn sigaltstack_x86(&mut self, new: usize, out: usize) -> Result<usize, i32> {
         let sp = self.task().ctx().regs.sp;
         let old = self.task().signals.alternate_stack().status(sp);
@@ -153,9 +142,12 @@ impl Kernel<'_> {
     }
 
     pub(super) fn deliver_x86(&mut self, info: SignalInfo, action: Action) -> Result<(), i32> {
-        self.interrupt_pending_x86(action)?;
+        self.interrupt_pending(action)?;
         let task = self.task();
-        let mask = task.saved_mask.unwrap_or_else(|| task.signals.mask());
+        let mask = task
+            .pending
+            .saved_mask
+            .unwrap_or_else(|| task.signals.mask());
         let regs = &task.ctx().regs;
         let state = state_of(regs);
         let alt = task.signals.alternate_stack();
@@ -181,37 +173,8 @@ impl Kernel<'_> {
         self.copyout(addresses.fp, &fp)?;
         self.begin_handler(info.signal, action)?;
         let task = self.task_mut();
-        task.saved_mask = None;
+        task.pending.saved_mask = None;
         restore(&mut task.ctx_mut().regs, &next);
-        Ok(())
-    }
-
-    fn interrupt_pending_x86(&mut self, action: Action) -> Result<(), i32> {
-        let Some(call) = self.task_mut().pending.take() else {
-            return Ok(());
-        };
-        let restart_futex = self.cancel_futex();
-        if x86::restart_after_handler(call.num, action)
-            || (restart_futex && action.flags & signal::SA_RESTART != 0)
-        {
-            let regs = &mut self.task_mut().ctx_mut().regs;
-            regs.pc = regs.pc.checked_sub(2).ok_or(EFAULT)?;
-            regs.x[0] = call.num;
-            regs.x[1..7].copy_from_slice(&call.args);
-        } else {
-            let errno = self
-                .sleep_remainder_x86(call.num, call.args)
-                .err()
-                .unwrap_or(EINTR);
-            self.task_mut().ctx_mut().regs.x[0] = (-(errno as isize)) as usize;
-        }
-        self.task_mut().deadline = None;
-        if call.num == 128
-            && let Some(old) = self.task_mut().saved_mask.take()
-        {
-            // A timed signal wait restores its mask before interrupt delivery.
-            self.task_mut().signals.set_mask(signal::SIG_SETMASK, old)?;
-        }
         Ok(())
     }
 }

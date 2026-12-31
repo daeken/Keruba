@@ -79,7 +79,11 @@ impl Kernel<'_> {
     /// Marking the result immediately removes the waiter from future wakes.
     fn wake(&mut self, identity: Identity, bits: u32, count: usize) -> usize {
         let now = memory::nanos();
-        for wait in self.tasks.iter_mut().filter_map(|t| t.futex.as_mut()) {
+        for wait in self
+            .tasks
+            .iter_mut()
+            .filter_map(|t| t.pending.futex.as_mut())
+        {
             wait.expire(now, self.realtime_offset);
         }
         let mut delivered = 0;
@@ -87,7 +91,7 @@ impl Kernel<'_> {
             let Some(wait) = self
                 .tasks
                 .iter_mut()
-                .filter_map(|t| t.futex.as_mut())
+                .filter_map(|t| t.pending.futex.as_mut())
                 .filter(|w| w.result.is_none() && w.identity == identity && w.bits & bits != 0)
                 .min_by_key(|w| w.sequence)
             else {
@@ -100,7 +104,7 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn futex_completed(&mut self) -> bool {
-        let Some(wait) = &mut self.tasks[self.current].futex else {
+        let Some(wait) = &mut self.tasks[self.current].pending.futex else {
             return false;
         };
         wait.expire(memory::nanos(), self.realtime_offset);
@@ -110,7 +114,11 @@ impl Kernel<'_> {
     /// A caught signal removes the enrollment. Untimed waits and waits with
     /// an absolute deadline may re-enter at the original syscall instruction.
     pub(crate) fn cancel_futex(&mut self) -> bool {
-        self.task_mut().futex.take().is_some_and(|w| w.restartable)
+        self.task_mut()
+            .pending
+            .futex
+            .take()
+            .is_some_and(|w| w.restartable)
     }
 
     pub(crate) fn clear_child_tid(&mut self, i: usize, address: usize) {
@@ -133,11 +141,18 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn futex(&mut self, a: [usize; 6]) -> Result<usize> {
-        if self.task().futex.is_some() {
+        if self.task().pending.futex.is_some() {
             if !self.futex_completed() {
                 return Err(RETRY);
             }
-            return self.task_mut().futex.take().unwrap().result.unwrap();
+            return self
+                .task_mut()
+                .pending
+                .futex
+                .take()
+                .unwrap()
+                .result
+                .unwrap();
         }
         let [address, flags, value, timeout, _, mask] = a;
         let flags = flags as u32;
@@ -184,7 +199,7 @@ impl Kernel<'_> {
             return done;
         }
         self.futex_seq = sequence;
-        self.task_mut().futex = Some(wait);
+        self.task_mut().pending.futex = Some(wait);
         Err(RETRY)
     }
 }
@@ -226,7 +241,7 @@ mod tests {
         let wake = |n, mask| [USER, (WAKE_BITSET | PRIVATE) as usize, n, 0, 0, mask];
         assert_eq!(k.futex([USER, WAKE as usize, 5, 0, 0, 0]), Ok(0));
         assert_eq!(k.futex(wake(1, 1)), Ok(1));
-        assert!(k.tasks[3].futex.unwrap().result.is_some());
+        assert!(k.tasks[3].pending.futex.unwrap().result.is_some());
         assert_eq!(k.futex(wake(4, 1)), Ok(1));
         assert_eq!(k.futex(wake(4, 1)), Ok(0));
         assert_eq!(k.futex(wake(4, 2)), Ok(1));
@@ -235,7 +250,7 @@ mod tests {
             let args = [USER, (WAIT_BITSET | PRIVATE) as usize, 0, 0, 0, 3];
             assert_eq!(k.futex(args), Ok(0));
             assert_eq!(k.futex(args), Err(AGAIN));
-            assert!(k.tasks[i].futex.is_none());
+            assert!(k.tasks[i].pending.futex.is_none());
             assert!(k.spaces.release(vm).is_none());
         }
     }
@@ -257,7 +272,7 @@ mod tests {
         k.current = 0;
         assert_eq!(k.futex(args), Err(TIMEOUT));
         assert_eq!(k.futex(args), Err(TIMEOUT));
-        assert!(k.task().futex.is_none());
+        assert!(k.task().pending.futex.is_none());
         assert_eq!(k.futex([USER, WAIT as usize, 0, 0, 0, 0]), Err(RETRY));
         assert!(k.cancel_futex());
         k.current = 1;

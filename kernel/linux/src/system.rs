@@ -336,7 +336,7 @@ impl Kernel<'_> {
         } else {
             memory::nanos()
         };
-        let deadline = match self.task().deadline {
+        let deadline = match self.task().pending.deadline {
             Some(deadline) => deadline,
             None => {
                 let duration = self.read_timespec(request)?;
@@ -345,7 +345,7 @@ impl Kernel<'_> {
                 } else {
                     now.saturating_add(duration)
                 };
-                self.task_mut().deadline = Some(deadline);
+                self.task_mut().pending.deadline = Some(deadline);
                 deadline
             }
         };
@@ -355,7 +355,7 @@ impl Kernel<'_> {
     /// Start one relative timeout and keep it across retries.
     pub(crate) fn sleep_deadline(&mut self, timeout: RelativeTimeout) -> Result<bool, i32> {
         let now = memory::nanos();
-        let deadline = match self.task().deadline {
+        let deadline = match self.task().pending.deadline {
             Some(deadline) => deadline,
             None => {
                 let duration = match timeout {
@@ -377,7 +377,7 @@ impl Kernel<'_> {
                     return Ok(true);
                 }
                 let deadline = now.saturating_add(duration);
-                self.task_mut().deadline = Some(deadline);
+                self.task_mut().pending.deadline = Some(deadline);
                 deadline
             }
         };
@@ -412,7 +412,7 @@ impl Kernel<'_> {
     }
 
     fn write_timeout_remainder(&mut self, out: usize, unit: u64) -> Result<(), i32> {
-        if let Some(deadline) = self.task().deadline
+        if let Some(deadline) = self.task().pending.deadline
             && out != 0
         {
             let remaining = deadline.saturating_sub(memory::nanos());

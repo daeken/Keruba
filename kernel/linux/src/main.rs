@@ -5,6 +5,7 @@
 #![cfg_attr(test, allow(dead_code, unused_imports))]
 #![deny(unsafe_code)]
 
+mod blocking;
 #[cfg(feature = "large-root")]
 mod cgroup;
 #[cfg(feature = "disk")]
@@ -98,8 +99,7 @@ struct Task {
     last_cpu: usize,
     has_run: bool,
     remote_pages: usize,
-    pending: Option<Call>,
-    futex: Option<futex::Wait>,
+    pending: blocking::Pending,
     vfork_parent: Option<(usize, i32)>,
     fd_table: resources::Key<Fds>,
     command: procfs::Command,
@@ -108,8 +108,6 @@ struct Task {
     caps: system::caps::Caps,
     signals: Signals,
     parent_death_signal: u8,
-    deadline: Option<u64>,
-    saved_mask: Option<u64>,
     clear_tid: usize,
 }
 impl Task {
@@ -124,8 +122,7 @@ impl Task {
             last_cpu: 0,
             has_run: false,
             remote_pages: 0,
-            pending: None,
-            futex: None,
+            pending: blocking::Pending::EMPTY,
             vfork_parent: None,
             mm: resources::Key::NONE,
             fd_table: resources::Key::NONE,
@@ -135,8 +132,6 @@ impl Task {
             caps: system::caps::Caps::INIT,
             signals: Signals::new(),
             parent_death_signal: 0,
-            deadline: None,
-            saved_mask: None,
             clear_tid: 0,
         }
     }

@@ -114,23 +114,29 @@ fn native_poll_and_select_preserve_the_original_relative_deadline() {
         k.dispatch_x86(7, [0, 0, u32::MAX as usize, 0, 0, 0]),
         Err(crate::RETRY)
     );
-    assert_eq!(k.task().deadline, None);
+    assert_eq!(k.task().pending.deadline, None);
     assert_eq!(k.dispatch_x86(7, [0, 0, 10, 0, 0, 0]), Err(crate::RETRY));
-    assert_eq!(k.task().deadline, Some(memory::nanos() + 10_000_000));
-    k.task_mut().deadline = None;
+    assert_eq!(
+        k.task().pending.deadline,
+        Some(memory::nanos() + 10_000_000)
+    );
+    k.task_mut().pending.deadline = None;
 
     let args = [0, 0, 0, 0, USER, 0];
     k.copyout(USER + 8, &5_000u64.to_le_bytes()).unwrap();
     assert_eq!(k.dispatch_x86(23, args), Err(crate::RETRY));
-    assert_eq!(k.task().deadline, Some(memory::nanos() + 5_000_000));
+    assert_eq!(k.task().pending.deadline, Some(memory::nanos() + 5_000_000));
     k.copyout(USER + 8, &2_000u64.to_le_bytes()).unwrap();
     assert_eq!(k.dispatch_x86(23, args), Err(crate::RETRY));
-    assert_eq!(k.task().deadline, Some(memory::nanos() + 5_000_000));
-    k.sleep_remainder_x86(23, args).unwrap();
+    assert_eq!(k.task().pending.deadline, Some(memory::nanos() + 5_000_000));
+    crate::Call { num: 23, args }
+        .operation()
+        .remainder(&mut k, args)
+        .unwrap();
     let mut remaining = [0; 8];
     k.copyin(USER + 8, &mut remaining).unwrap();
     assert_eq!(u64::from_le_bytes(remaining), 5_000);
-    k.task_mut().deadline = Some(memory::nanos());
+    k.task_mut().pending.deadline = Some(memory::nanos());
     assert_eq!(k.dispatch_x86(23, args), Ok(0));
     k.copyin(USER + 8, &mut remaining).unwrap();
     assert_eq!(u64::from_le_bytes(remaining), 0);

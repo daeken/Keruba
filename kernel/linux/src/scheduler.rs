@@ -380,11 +380,11 @@ impl Kernel<'_> {
             self.uart.write_args(format_args!("{result:?}\n"));
         }
         match result {
-            Err(RETRY) => self.task_mut().pending = Some(call),
+            Err(RETRY) => self.task_mut().pending.park(call),
             Err(RESUME) => {}
             result => {
                 let task = self.task_mut();
-                task.deadline = None;
+                task.finish_wait();
                 let value = result.unwrap_or_else(|errno| (-(errno as isize)) as usize);
                 task.ctx_mut().regs.x[0] = value
             }

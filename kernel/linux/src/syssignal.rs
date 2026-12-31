@@ -12,7 +12,6 @@ mod arm_tests;
 mod x86;
 
 const ESRCH: i32 = 3;
-const EINTR: i32 = 4;
 const EAGAIN: i32 = 11;
 const EFAULT: i32 = 14;
 const EINVAL: i32 = 22;
@@ -114,7 +113,7 @@ impl Kernel<'_> {
                 if a[1] != 8 {
                     return Err(EINVAL);
                 }
-                if self.task().saved_mask.is_none() {
+                if self.task().pending.saved_mask.is_none() {
                     let mut b = [0u8; 8];
                     self.copyin(a[0], &mut b)?;
                     let mask = word(&b, 0);
@@ -122,7 +121,7 @@ impl Kernel<'_> {
                         .task_mut()
                         .signals
                         .set_mask(signal::SIG_SETMASK, mask)?;
-                    self.task_mut().saved_mask = Some(old);
+                    self.task_mut().pending.saved_mask = Some(old);
                 }
                 Err(RETRY)
             }
@@ -232,16 +231,13 @@ impl Kernel<'_> {
                     None
                 };
                 if let Some(info) = self.take_matching_signal(wanted) {
-                    if let Some(old) = self.task_mut().saved_mask.take() {
-                        self.task_mut().signals.set_mask(signal::SIG_SETMASK, old)?;
-                    }
-                    self.task_mut().deadline = None;
+                    self.task_mut().finish_wait();
                     if a[1] != 0 {
                         self.copyout(a[1], &info.encode())?;
                     }
                     return Ok(info.signal as usize);
                 }
-                if self.task().saved_mask.is_none() {
+                if self.task().pending.saved_mask.is_none() {
                     if duration == Some(0) {
                         return Err(EAGAIN);
                     }
@@ -253,17 +249,16 @@ impl Kernel<'_> {
                         .task_mut()
                         .signals
                         .set_mask(signal::SIG_BLOCK, wanted)?;
-                    self.task_mut().saved_mask = Some(old);
-                    self.task_mut().deadline = deadline;
+                    self.task_mut().pending.saved_mask = Some(old);
+                    self.task_mut().pending.deadline = deadline;
                 }
                 if self
                     .task()
+                    .pending
                     .deadline
                     .is_some_and(|d| crate::memory::nanos() >= d)
                 {
-                    let old = self.task_mut().saved_mask.take().unwrap();
-                    self.task_mut().signals.set_mask(signal::SIG_SETMASK, old)?;
-                    self.task_mut().deadline = None;
+                    self.task_mut().finish_wait();
                     return Err(EAGAIN);
                 }
                 Err(RETRY)
@@ -326,7 +321,7 @@ impl Kernel<'_> {
         self.processes[id].dispositions.queue(info, blocked)
     }
 
-    fn pending_signals(&self) -> u64 {
+    pub(crate) fn pending_signals(&self) -> u64 {
         self.task().signals.pending() | self.process().dispositions.shared.pending()
     }
 
@@ -491,8 +486,7 @@ impl Kernel<'_> {
         if self.futex_completed() {
             return;
         }
-        #[cfg(keruba_x86)]
-        if self.signal_wait_ready_x86() {
+        if self.signal_wait_ready() {
             return;
         }
         loop {
@@ -544,28 +538,14 @@ impl Kernel<'_> {
 
     #[cfg(not(keruba_x86))]
     fn deliver_aarch64(&mut self, info: SignalInfo, action: Action) {
-        let pending = self.task_mut().pending.take();
-        if let Some(call) = pending {
-            let restart_futex = self.cancel_futex();
-            let restart = action.flags & signal::SA_RESTART != 0
-                && (restart_futex || matches!(call.num, 32 | 63..=66 | 95 | 260));
-            let errno = self
-                .sleep_remainder(call.num, call.args)
-                .err()
-                .unwrap_or(EINTR);
-            let regs = &mut self.task_mut().ctx_mut().regs;
-            if restart && regs.pc >= 4 {
-                regs.pc -= 4;
-                regs.x[..6].copy_from_slice(&call.args);
-                regs.x[8] = call.num;
-            } else {
-                regs.x[0] = (-errno as isize) as usize;
-            }
-            self.task_mut().deadline = None;
+        if self.interrupt_pending(action).is_err() {
+            self.exit_current(11);
+            return;
         }
         // Return from the handler restores the saved sigsuspend/poll mask.
         let oldmask = self
             .task_mut()
+            .pending
             .saved_mask
             .take()
             .unwrap_or_else(|| self.task().signals.mask());

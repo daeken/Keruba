@@ -453,10 +453,11 @@ impl Kernel<'_> {
         // is the unused high word and arg 5 holds the v2 flags. A v2
         // offset of -1 uses ordinary readv/writev position semantics,
         // including on pipes and event descriptors.
-        let (op, options) = match num {
-            286 => (if a[3] == usize::MAX { 65 } else { 69 }, a[5] as u32),
-            287 => (if a[3] == usize::MAX { 66 } else { 70 }, a[5] as u32),
-            _ => (num, 0),
+        let op = crate::blocking::transfer_number(num, a[3]);
+        let options = if matches!(num, 286 | 287) {
+            a[5] as u32
+        } else {
+            0
         };
         let pos = if matches!(op, 67..=70) {
             if a[3] > i64::MAX as usize {
@@ -576,7 +577,7 @@ impl Kernel<'_> {
         }
     }
     fn poll_mask(&mut self, ptr: usize, len: usize) -> Result<()> {
-        if ptr != 0 && self.task().saved_mask.is_none() {
+        if ptr != 0 && self.task().pending.saved_mask.is_none() {
             if len != 8 {
                 return Err(EINVAL);
             }
@@ -586,15 +587,13 @@ impl Kernel<'_> {
                 .task_mut()
                 .signals
                 .set_mask(SIG_SETMASK, u64::from_le_bytes(buf))?;
-            self.task_mut().saved_mask = Some(old);
+            self.task_mut().pending.saved_mask = Some(old);
         }
         Ok(())
     }
     fn complete_poll(&mut self, result: Result<usize>) -> Result<usize> {
-        if result != Err(RETRY)
-            && let Some(old) = self.task_mut().saved_mask.take()
-        {
-            self.task_mut().signals.set_mask(SIG_SETMASK, old)?;
+        if result != Err(RETRY) {
+            self.task_mut().restore_wait_mask();
         }
         result
     }

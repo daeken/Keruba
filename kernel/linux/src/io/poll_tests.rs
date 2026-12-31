@@ -44,19 +44,19 @@ fn expiry_writes_back_zero_and_restores_the_mask_on_both_native_calls() {
         setup(&mut k);
         assert_eq!(syscall(&mut k, nr, args), Err(RETRY));
         assert_eq!(k.task().signals.mask(), WAIT_MASK);
-        assert_eq!(k.task().saved_mask, Some(ORIGINAL_MASK));
+        assert_eq!(k.task().pending.saved_mask, Some(ORIGINAL_MASK));
         assert_eq!(k.read_timespec(TIMEOUT), Ok(DURATION_NS));
 
         // Host tests use a fixed clock. Set the stored deadline to now.
-        k.task_mut().deadline = Some(memory::nanos());
+        k.task_mut().pending.deadline = Some(memory::nanos());
         assert_eq!(syscall(&mut k, nr, args), Ok(0));
         assert_eq!(k.read_timespec(TIMEOUT), Ok(0));
         assert_eq!(k.task().signals.mask(), ORIGINAL_MASK);
-        assert_eq!(k.task().saved_mask, None);
+        assert_eq!(k.task().pending.saved_mask, None);
 
-        k.task_mut().deadline = None;
+        k.task_mut().pending.deadline = None;
         assert_eq!(syscall(&mut k, nr, args), Ok(0));
-        assert_eq!(k.task().deadline, None);
+        assert_eq!(k.task().pending.deadline, None);
     }
 }
 
@@ -77,16 +77,19 @@ fn fd_readiness_after_retry_writes_the_original_deadline_remainder() {
             [read as usize + 1, FDS, 0, 0, TIMEOUT, MASK_ARG]
         };
         assert_eq!(syscall(&mut k, nr, args), Err(RETRY));
-        assert_eq!(k.task().deadline, Some(memory::nanos() + DURATION_NS));
+        assert_eq!(
+            k.task().pending.deadline,
+            Some(memory::nanos() + DURATION_NS)
+        );
         assert_eq!(k.files.pipe_write(&k.tables[table], write, b"x"), Ok(1));
 
         // Model elapsed time, and verify the retry skips a changed timeout.
-        k.task_mut().deadline = Some(memory::nanos() + REMAINING_NS);
+        k.task_mut().pending.deadline = Some(memory::nanos() + REMAINING_NS);
         k.copyout(TIMEOUT + 8, &0u64.to_le_bytes()).unwrap();
         assert_eq!(syscall(&mut k, nr, args), Ok(1));
         assert_eq!(k.read_timespec(TIMEOUT), Ok(REMAINING_NS));
         assert_eq!(k.task().signals.mask(), ORIGINAL_MASK);
-        assert_eq!(k.task().saved_mask, None);
+        assert_eq!(k.task().pending.saved_mask, None);
         if nr == PPOLL {
             let mut revents = [0; 2];
             k.copyin(FDS + 6, &mut revents).unwrap();
@@ -118,11 +121,11 @@ fn a_read_only_timeout_keeps_the_success_result_and_restores_the_mask() {
             )
             .unwrap();
         assert_eq!(syscall(&mut k, nr, args), Err(RETRY));
-        k.task_mut().deadline = Some(memory::nanos());
+        k.task_mut().pending.deadline = Some(memory::nanos());
         assert_eq!(syscall(&mut k, nr, args), Ok(0));
         assert_eq!(k.read_timespec(READ_ONLY), Ok(DURATION_NS));
         assert_eq!(k.task().signals.mask(), ORIGINAL_MASK);
-        assert_eq!(k.task().saved_mask, None);
+        assert_eq!(k.task().pending.saved_mask, None);
     }
 }
 
@@ -177,18 +180,18 @@ fn interruption_reports_eintr_and_sigreturn_restores_the_original_mask() {
             .unwrap();
         assert_eq!(syscall(&mut k, nr, args), Err(RETRY));
         let native_nr = if cfg!(keruba_x86) { nr.1 } else { nr.0 };
-        k.task_mut().pending = Some(Call {
+        k.task_mut().pending.park(Call {
             num: native_nr,
             args,
         });
-        k.task_mut().deadline = Some(memory::nanos() + REMAINING_NS);
+        k.task_mut().pending.deadline = Some(memory::nanos() + REMAINING_NS);
         k.queue_local(0, SignalInfo::new(SIGNAL, 0)).unwrap();
 
         k.deliver();
         assert_eq!(k.task().ctx().regs.pc, HANDLER);
         assert_eq!(k.read_timespec(TIMEOUT), Ok(REMAINING_NS));
         assert!(k.task().pending.is_none());
-        assert_eq!(k.task().deadline, None);
+        assert_eq!(k.task().pending.deadline, None);
         assert_eq!(k.task().signals.mask(), ORIGINAL_MASK | WAIT_MASK);
 
         // The x86 handler's ret has popped the restorer before sigreturn.
@@ -200,6 +203,6 @@ fn interruption_reports_eintr_and_sigreturn_restores_the_original_mask() {
         assert_eq!(k.task().ctx().regs.pc, RETURN_PC);
         assert_eq!(k.task().ctx().regs.x[0] as isize, -4);
         assert_eq!(k.task().signals.mask(), ORIGINAL_MASK);
-        assert_eq!(k.task().saved_mask, None);
+        assert_eq!(k.task().pending.saved_mask, None);
     }
 }

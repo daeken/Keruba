@@ -94,7 +94,7 @@ fn a_retry_may_use_the_dispatcher_but_user_entry_must_respect_affinity() {
         blocked[5] = true;
         tasks[6].affinity = 8;
         tasks[7].affinity = 8;
-        tasks[7].pending = Some(RETRY);
+        tasks[7].pending.park(RETRY);
         assert_eq!(select(tasks, &blocked, 0, 1), (8, Some(7)));
         assert_eq!(choose_cpu(tasks, 7, 1), None);
         blocked[7] = true;
@@ -113,7 +113,10 @@ fn every_mask_pair_selects_an_allowed_cpu_with_and_without_a_local_peer() {
         tasks[7].state = State::Live;
         tasks[TASKS - 1].state = State::Live;
         for peer in [false, true] {
-            tasks[TASKS - 1].pending = (!peer).then_some(RETRY);
+            tasks[TASKS - 1].pending.take();
+            if !peer {
+                tasks[TASKS - 1].pending.park(RETRY);
+            }
             for mask in 0..16 {
                 tasks[7].affinity = mask;
                 for free in 0..16 {

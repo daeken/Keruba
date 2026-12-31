@@ -394,8 +394,7 @@ impl Kernel<'_> {
             self.memory.destroy(vm.space.expect("retiring remote root"))
         }
         task.mm = crate::resources::Key::NONE;
-        task.pending = None;
-        task.futex = None;
+        task.pending = crate::blocking::Pending::EMPTY;
         #[cfg(keruba_shared)]
         let _ = self.memory.reap_shared(&mut self.fs, &mut self.disk);
         #[cfg(keruba_network)]

@@ -263,18 +263,6 @@ impl Kernel<'_> {
         }
     }
 
-    pub(crate) fn sleep_remainder_x86(&mut self, n: usize, a: [usize; 6]) -> Result<()> {
-        if n == 23 {
-            // The optional timeout update does not change the syscall result.
-            let _ = self.select_remainder(a[4]);
-            return Ok(());
-        }
-        match common_number(n) {
-            Some(common) => self.sleep_remainder(common, a),
-            None => Ok(()),
-        }
-    }
-
     fn arch_prctl(&mut self, code: i32, value: usize) -> Result<usize> {
         match code {
             ARCH_SET_FS | ARCH_SET_GS => {

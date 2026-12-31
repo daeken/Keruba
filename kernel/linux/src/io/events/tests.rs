@@ -86,7 +86,7 @@ fn native_epoll_layout_oneshot_masks_and_wait_timeout() {
     let out = USER + 128;
     let wait = [poller, out, 1, 0, 0, 0];
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
-    kernel.task_mut().deadline = None;
+    kernel.task_mut().pending.deadline = None;
     let timeout = USER + 32;
     let mut raw_time = [0; 16];
     raw_time[8] = 5;
@@ -95,7 +95,7 @@ fn native_epoll_layout_oneshot_masks_and_wait_timeout() {
     kernel.copyout(sigmask, &(1u64 << 9).to_le_bytes()).unwrap();
     let pwait = [poller, out, 1, timeout, sigmask, 8];
     assert_eq!(syscall(&mut kernel, (441, 441), pwait), Err(RETRY));
-    assert_eq!(kernel.task().deadline, Some(memory::nanos() + 5));
+    assert_eq!(kernel.task().pending.deadline, Some(memory::nanos() + 5));
     assert_eq!(kernel.task().signals.mask(), 1 << 9);
 
     kernel.copyout(USER + 96, &1u64.to_le_bytes()).unwrap();
@@ -106,7 +106,7 @@ fn native_epoll_layout_oneshot_masks_and_wait_timeout() {
     kernel.copyout(out, &[0xaa; EVENT_SIZE]).unwrap();
     assert_eq!(syscall(&mut kernel, (441, 441), pwait), Ok(1));
     assert_eq!(kernel.task().signals.mask(), 0);
-    assert!(kernel.task().saved_mask.is_none());
+    assert!(kernel.task().pending.saved_mask.is_none());
     let mut reported = [0; EVENT_SIZE];
     kernel.copyin(out, &mut reported).unwrap();
     assert_eq!(&reported[..4], &u32::from(fd::POLLIN).to_le_bytes());
@@ -115,7 +115,7 @@ fn native_epoll_layout_oneshot_masks_and_wait_timeout() {
     kernel.copyin(timeout, &mut raw_time).unwrap();
     assert_eq!(raw_time[8], 5);
 
-    kernel.task_mut().deadline = None;
+    kernel.task_mut().pending.deadline = None;
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
     register(&mut kernel, poller, 3, source, 7, mask);
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));

@@ -255,19 +255,10 @@ pub fn decode_fpu(mut bytes: [u8; FP_BYTES], mxcsr_mask: u32) -> Result<[u128; F
     Ok(fpu)
 }
 
-pub fn restart_after_handler(syscall: usize, action: Action) -> bool {
-    use super::SA_RESTART;
-    // Blocking I/O, socket calls without timeouts, child waits and file locks
-    // restart with SA_RESTART. Multiplexers, pauses and sleeps return EINTR
-    // even when the handler requests restart.
-    action.flags & SA_RESTART != 0
-        && matches!(syscall, 0 | 1 | 17..=20 | 40 | 42..=47 | 61 | 72 | 73 | 247 | 288 | 295 | 296)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::signal::{SA_RESTART, Signals};
+    use crate::signal::Signals;
 
     const ACTION: Action = Action {
         handler: 0x401013,
@@ -438,18 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn native_restart_policy_preserves_nonrestartable_waits() {
-        let restart = Action {
-            flags: ACTION.flags | SA_RESTART,
-            ..ACTION
-        };
-        for n in [0, 1, 19, 20, 45, 61, 72, 73, 288] {
-            assert!(restart_after_handler(n, restart));
-            assert!(!restart_after_handler(n, ACTION));
-        }
-        for n in [7, 23, 34, 35, 128, 130, 230, 270, 271] {
-            assert!(!restart_after_handler(n, restart));
-        }
+    fn restorer_is_required() {
         assert_eq!(restorer(Action::default()), Err(EFAULT));
     }
 

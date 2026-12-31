@@ -145,7 +145,7 @@ fn recycled_tids_cannot_receive_a_signal_or_leak_process_references() {
         assert_eq!(k.process().threads, 1);
         assert_eq!(k.spaces.refs(k.task().mm), 1);
         assert_eq!(k.tables.refs(k.task().fd_table), 1);
-        assert!(k.tasks[1].futex.is_none());
+        assert!(k.tasks[1].pending.futex.is_none());
         assert_eq!(k.tasks[1].state, State::Free);
     }
     k.release_task(0);
@@ -204,7 +204,7 @@ fn failed_exec_preserves_siblings_and_successful_commit_cancels_waits() {
     k.copyout(USER, b"/missing\0").unwrap();
     assert_eq!(k.process_call(221, [USER, 0, 0, 0, 0, 0]), Err(2));
     assert_eq!(k.process().threads, 2);
-    assert!(k.tasks[0].futex.is_some());
+    assert!(k.tasks[0].pending.futex.is_some());
     k.become_leader();
     assert_eq!(k.current, 0);
     assert_eq!(k.task().tid, 1);
