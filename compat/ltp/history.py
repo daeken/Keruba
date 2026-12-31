@@ -65,13 +65,33 @@ def check_pair(runs, arch):
                     f'{phase}: changed {arch} {key}')
         require(cases[arch, 'linux'] == reference, f'{phase}: changed {arch} Linux behavior')
     if 'repeat' in runs:
-        for system in R['SYSTEMS']:
-            current, repeated = (runs[p][0][arch]['kernels'][system] for p in ('after', 'repeat'))
-            require(all(current[k] == repeated[k] for k in ('kernel_sha256', 'revision')),
-                    f'{arch} {system}: different repeat kernel')
-            before, after = (runs[p][2][arch, system] for p in ('after', 'repeat'))
-            for name in TESTS:
-                require(after[name] > before[name], f'{arch} {system} {name}: reused attempt in repeat')
+        check_repeat(runs['after'], runs['repeat'], arch)
+
+
+def check_repeat(original, repeated, arch):
+    for system in R['SYSTEMS']:
+        kernels = [r[0][arch]['kernels'][system] for r in (original, repeated)]
+        require(all(kernels[0][k] == kernels[1][k] for k in ('kernel_sha256', 'revision')),
+                f'{arch} {system}: different repeat kernel')
+        before, after = (r[2][arch, system] for r in (original, repeated))
+        for name in TESTS:
+            require(after[name] > before[name], f'{arch} {system} {name}: reused attempt in repeat')
+
+
+def check_baseline(path):
+    """Verify a new capture of the pre-fix kernels, including the old setup errors."""
+    first = ROOT / 'first'
+    runs = {'first': inputs(first), 'rebuilt': inputs(path)}
+    for arch in ARCHES:
+        check_pair(runs, arch)
+        check_repeat(runs['first'], runs['rebuilt'], arch)
+        pair = arch, 'keruba'
+        for name in TESTS:
+            require(runs['first'][1][pair][name] == runs['rebuilt'][1][pair][name],
+                    f'{arch} {name}: different baseline result')
+    # The replayed table includes the original diagnostic text for broken cases.
+    require((first / 'cases.csv').read_bytes() == (path / 'cases.csv').read_bytes(),
+            'changed first-run diagnostics')
 
 
 def summary(runs, arch):
@@ -153,8 +173,13 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--save', action='store_true', help='write the comparison once')
     action.add_argument('--check', type=Path, help='compare a new record against the original Linux results')
+    action.add_argument('--baseline', type=Path, help='verify a new reproduction of the first run')
     args = parser.parse_args()
     try:
+        if args.baseline:
+            check_baseline(args.baseline)
+            print(f'First run reproduced on both architectures ({len(TESTS)} commands each)')
+            return
         if args.check:
             if not check_candidate(args.check):
                 parser.exit(1, 'LTP comparison differs from the reference\n')

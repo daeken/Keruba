@@ -155,3 +155,59 @@ different PIDs, file names, inode numbers or timestamps. A difference
 in any checked field, a change to a Linux configuration skip or a
 changed reference fails the comparison. Use a separate profile to investigate changes to the
 release, command list, test environment or Linux version.
+
+## Reproduce the pre-fix run
+
+The original kernel predates this harness. Keep the harness in your
+current checkout and build just the kernel from an archive of the
+recorded revision. This leaves the working tree alone. Use the
+[pinned Rust toolchain](../../rust-toolchain.toml) which includes
+the Arm target and LLVM tools. For x86-64, run
+`rustup target add x86_64-unknown-none`. Cache the network dependencies
+once with `cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml`.
+
+Start with the fixture and variables above. Run this in Bash for
+each architecture on its VM host, setting `arch` to `aarch64` or
+`x86_64`. Use the built `Image` or PVH ELF directly. The hash check
+must pass before recording a reproduction.
+
+```bash
+set -euo pipefail
+record=compat/results/ltp-20260930/first
+read -r rev expected < <(python3 -B - "$record" "$arch" <<'PY'
+import json, sys
+from pathlib import Path
+manifest = json.loads((Path(sys.argv[1]) / 'manifest.json').read_bytes())
+kernel = manifest['platforms'][sys.argv[2]]['kernels']['keruba']
+print(kernel['revision'], kernel['kernel_sha256'])
+PY
+)
+src=$(mktemp -d "$work/kernel-$arch.XXXXXXXX")
+git archive "$rev" | tar -xf - -C "$src"
+case "$arch" in
+    aarch64) kernel=$(cd "$src" && bash scripts/linux_build.sh --network --server-root) ;;
+    x86_64) kernel=$(cd "$src" && bash scripts/linux_build.sh --x86_64 --network --server-root) ;;
+esac
+python3 -B - "$kernel" "$expected" <<'PY'
+import hashlib, sys
+with open(sys.argv[1], 'rb') as image:
+    actual = hashlib.file_digest(image, 'sha256').hexdigest()
+if actual != sys.argv[2]:
+    sys.exit(f"Unexpected kernel digest {actual}")
+print(actual)
+PY
+python3 -B "$ltp/run.py" "$work/first-$arch" --arch "$arch" --system keruba \
+    --fixture "$work/root-$arch" --kernel "$kernel" --revision "$rev" --jobs 2
+```
+
+Collect the two new Keruba runs and the fresh Linux captures from
+[the earlier steps](#capture-and-review) on one host. This check
+compares each observation with the pre-fix run, including the setup
+errors and their exact diagnostic text. The two Linux captures must
+also be newer than the first run.
+
+```sh
+python3 -B compat/ltp/record.py "$work/rebuilt" --capture \
+    "$work/aarch64-linux" "$work/first-aarch64" "$work/x86_64-linux" "$work/first-x86_64"
+python3 -B compat/ltp/history.py --baseline "$work/rebuilt"
+```

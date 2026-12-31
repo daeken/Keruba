@@ -85,6 +85,12 @@ class History(unittest.TestCase):
                 self.assertEqual(check['different'] + check['skips_differ'], [name])
                 obs[name] = saved
 
+    def test_original_capture_and_fixed_kernel_cannot_replace_the_control(self):
+        with self.assertRaisesRegex(ValueError, 'reused attempt'):
+            H['check_baseline'](FIRST)
+        with self.assertRaisesRegex(ValueError, 'different repeat kernel'):
+            H['check_baseline'](FIRST.parent / 'repeat')
+
     def test_repeat_must_be_fresh_for_every_command(self):
         after = H['inputs'](FIRST.parent / 'after')
         repeat = H['inputs'](FIRST.parent / 'repeat')
