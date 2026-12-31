@@ -112,6 +112,39 @@ files. The [published summaries](../results/threads-20261231/python.json)
 record the eight reviewed boots at the same kernel revision as the
 native tests. The full Server disks and consoles stay on the test hosts.
 
+## Threaded SQLite service
+
+[The systemd service](pool_guest.py) runs three batches of four Python
+workers. They open separate SQLite connections to one database in
+write-ahead logging mode. Each worker gets a turn inserting one row.
+While it owns the write transaction, another worker must see
+`SQLITE_BUSY` immediately. Three readers keep their old snapshots
+through the commit. After ending those transactions, all four connections
+must see the new row. The next writer retries on the same connection.
+
+Each batch starts with five live threads including the parent. After
+joining, the service checks for a single thread in `/proc/self/status`,
+a return to its original descriptor set and a successful WAL checkpoint.
+A separate reader checks all 12 rows and runs SQLite's integrity check.
+The [runner](pool.py) validates the five journal messages, then boots a
+copy of each powered-off disk under the other kernel. It checks the
+previous boot's messages, all rows and the integrity result again.
+Each disk must pass an offline filesystem check. This exercises concurrent
+transactions with controlled scheduling and clean shutdowns. Threads in
+one Keruba address space still take turns executing user code.
+
+Use the same paired cloud run as above. Allow room for four disk copies
+per CPU count, and keep the raw results for review.
+
+```sh
+kernel=$(bash scripts/linux_build.sh --network --server-root)
+for n in 1 4; do
+    out="target/ubuntu-thread-pool-$n"
+    python3 -B compat/threads/pool.py "$out" --cloud-run target/ubuntu-server-check --kernel "$kernel" --cpus "$n"
+    python3 -B compat/threads/pool.py "$out" --cloud-run target/ubuntu-server-check --cpus "$n" --review
+done
+```
+
 ## Running one native case by hand
 
 For the [Ubuntu cloud console](../ubuntu/cloud.md), put the matching

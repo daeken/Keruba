@@ -13,7 +13,10 @@ open descriptors. Its reported resident size stayed flat from the second
 sample through the eighth. This measures the service process at the end
 of each round. It cannot rule out a kernel resource leak. The test uses a
 single database client and orderly poweroffs. It does not measure concurrent
-transactions or crash recovery.
+transactions or crash recovery. The separate
+[threaded SQLite service](../threads/README.md#threaded-sqlite-service)
+tests four overlapping clients, lock contention, snapshot visibility and
+a handoff in each direction.
 
 ## How to reproduce
 

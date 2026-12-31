@@ -68,12 +68,16 @@ def resources(line, index):
     return {'fds': fds, 'limit': limit, 'recovered': retries, 'rss_kib': samples}
 
 
-def observations(lines, starts, previous=None):
-    output = WORK['active_output'](lines, 'KERUBA-SERVICE ')
+def check_units(lines):
     for line in lines:
         require(not re.search(r'/system-generators/\S+ (?:failed|was killed)\b|'
                               r'\[\s*FAILED\s*\]|Failed to start |\.service: Failed\b', line),
                 f'unit or generator failure: {line}')
+
+
+def observations(lines, starts, previous=None):
+    output = WORK['active_output'](lines, 'KERUBA-SERVICE ')
+    check_units(lines)
     handoff = previous is not None
     expected = ['fresh-boot'] if handoff else ['reload=0'] + [
         f'start={n} exit=0' for n in range(1, starts + 1)]
@@ -98,15 +102,15 @@ def observations(lines, starts, previous=None):
             'handoff': handoff, 'readings': readings, 'observations': output[:status_lines] + output[-4:]}
 
 
-def console_warnings(record):
+def console_warnings(record, *, guest=GUEST, target=TARGET):
     # cloud_check also sees the echoed copy of our SQLite assertion.
     # Only exact, expected source-transfer commands are input echoes.
     echoes = {'ubuntu# ' + data.decode().removesuffix('\n')
-              for _, data in WORK['send_text'](GUEST.read_text(), TARGET)}
+              for _, data in WORK['send_text'](guest.read_text(), target)}
     return [w for w in record['warnings'] if w not in echoes]
 
 
-def warnings(record, baseline, cpus):
+def warnings(record, baseline, cpus, *, guest=GUEST, target=TARGET):
     def old(system):
         previous = [r['warnings'] for r in baseline['boots'] if r['cpus'] == cpus and r['system'] == system]
         require(len(previous) == 1, 'missing comparison boot')
@@ -114,7 +118,7 @@ def warnings(record, baseline, cpus):
 
     # Only literal console warnings are compared. A daemon reload may
     # repeat a previously observed parser warning. Retain the multiplicity.
-    current = Counter(console_warnings(record))
+    current = Counter(console_warnings(record, guest=guest, target=target))
     reference = old(record['system'])
     new = sorted(current.keys() - reference.keys())
     require(not new, f'unreviewed system warnings: {new!r}')
