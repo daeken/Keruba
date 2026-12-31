@@ -10,6 +10,18 @@ include offline replay of the native boot transcripts and commands for
 a fresh paired run. The Python results contain observations and hashes
 from the full Ubuntu Server guests. The native tests used Ubuntu Base.
 
+## Raw blocking calls
+
+The [34-case comparison](blocking-20261231.json) ran two repetitions on
+both kernels for each architecture and each of two profiles, 16 boots in
+all. At `d7e2140` both Server builds returned the Linux values for all
+34 cases. Each default build differed on one case, anonymous shared
+`mmap`, which returned `EOPNOTSUPP`. The record keeps that difference
+separate from the per-profile regression expectations. The [probe and
+commands](../blocking/README.md) cover restart after a signal, short
+transfers, zero-byte operations on pipes, timeout writeback, alternate
+signal stacks and usage queries.
+
 ## Linux Test Project
 
 The [first LTP run](ltp-20260930/README.md) pairs each of 82 commands
