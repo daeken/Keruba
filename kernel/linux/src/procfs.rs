@@ -10,7 +10,10 @@ use core::fmt::{self, Write};
 use keruba_linux::{
     TASK_COMM_LEN,
     layout::PAGE,
-    vfs::{Result, info::Info},
+    vfs::{
+        Result,
+        info::{Control, Info},
+    },
 };
 
 mod oom;
@@ -166,6 +169,16 @@ pub(crate) fn slice_at(data: &[u8], offset: u64, out: &mut [u8]) -> usize {
     let n = out.len().min(data.len());
     out[..n].copy_from_slice(&data[..n]);
     n
+}
+
+fn write_uts_control(text: &mut Text, control: Control) -> fmt::Result {
+    let value = match control {
+        Control::OsType => UTS_SYSNAME,
+        Control::OsRelease => UTS_RELEASE,
+        Control::Version => UTS_VERSION,
+        _ => unreachable!("expected a UTS sysctl"),
+    };
+    writeln!(text, "{value}")
 }
 
 fn cpuinfo(text: &mut Text, cpus: usize) -> fmt::Result {
@@ -343,23 +356,34 @@ impl Kernel<'_> {
             }
             #[cfg(feature = "large-root")]
             Info::Cgroup(i) => return self.read_proc_cgroup(i, offset, out),
-            #[cfg(feature = "large-root")]
             Info::Control(control) => {
-                use keruba_linux::{fd, vfs::info::Control};
+                #[cfg(feature = "large-root")]
+                use keruba_linux::fd;
                 match control {
-                    Control::Directory=>return Err(21),
-                    Control::BootId=>text.push(&boot_uuid(self.mounts.boot_id.ok_or(61)?)),
-                    Control::Hostname=>{
-                        let end=self.hostname.iter().position(|&b|b==0).unwrap_or(self.hostname.len());
-                        text.push(&self.hostname[..end]).and_then(|()|text.push(b"\n"))
+                    Control::Directory => return Err(21),
+                    #[cfg(feature = "large-root")]
+                    Control::BootId => text.push(&boot_uuid(self.mounts.boot_id.ok_or(61)?)),
+                    #[cfg(feature = "large-root")]
+                    Control::Hostname => {
+                        let end = self
+                            .hostname
+                            .iter()
+                            .position(|&b| b == 0)
+                            .unwrap_or(self.hostname.len());
+                        text.push(&self.hostname[..end])
+                            .and_then(|()| text.push(b"\n"))
                     }
-                    Control::OsType => writeln!(text, "{UTS_SYSNAME}"),
-                    Control::OsRelease => writeln!(text, "{UTS_RELEASE}"),
-                    Control::Version => writeln!(text, "{UTS_VERSION}"),
-                    Control::PidMax=>writeln!(text,"{}",i32::MAX),
-                    Control::CapLastCap=>writeln!(text,"{}",crate::system::caps::LAST),
-                    Control::OpenFiles=>writeln!(text,"{}",fd::MAX_FDS),
-                    Control::FileMax=>writeln!(text,"{}",fd::MAX_OFD),
+                    Control::OsType | Control::OsRelease | Control::Version => {
+                        write_uts_control(&mut text, control)
+                    }
+                    #[cfg(feature = "large-root")]
+                    Control::PidMax => writeln!(text, "{}", i32::MAX),
+                    #[cfg(feature = "large-root")]
+                    Control::CapLastCap => writeln!(text, "{}", crate::system::caps::LAST),
+                    #[cfg(feature = "large-root")]
+                    Control::OpenFiles => writeln!(text, "{}", fd::MAX_FDS),
+                    #[cfg(feature = "large-root")]
+                    Control::FileMax => writeln!(text, "{}", fd::MAX_OFD),
                 }
             }
             Info::KernelVersion => {
@@ -412,6 +436,33 @@ impl Kernel<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uts_controls_render_uname_values_with_newlines_and_byte_offsets() {
+        let mut fs = keruba_linux::vfs::Vfs::new(&mut []);
+        let root = fs
+            .mkdir(keruba_linux::vfs::ROOT, b"proc", 0o755, 0)
+            .unwrap();
+        fs.mount_proc(root).unwrap();
+        for (path, value) in [
+            (b"sys/kernel/ostype".as_slice(), UTS_SYSNAME),
+            (b"sys/kernel/osrelease".as_slice(), UTS_RELEASE),
+            (b"sys/kernel/version".as_slice(), UTS_VERSION),
+        ] {
+            let node = fs.lookup(root, path, true).unwrap();
+            let Some(Info::Control(control)) = fs.info(node).unwrap() else {
+                panic!("expected a UTS sysctl");
+            };
+            let mut text = Text::new();
+            write_uts_control(&mut text, control).unwrap();
+            let data = &text.bytes[..text.len];
+            assert_eq!(data.strip_suffix(b"\n"), Some(value.as_bytes()));
+            let mut tail = [0; 4];
+            assert_eq!(slice_at(data, value.len() as u64, &mut tail), 1);
+            assert_eq!(tail, [b'\n', 0, 0, 0]);
+            assert_eq!(slice_at(data, data.len() as u64, &mut tail), 0);
+        }
+    }
 
     #[test]
     #[cfg(feature = "large-root")]

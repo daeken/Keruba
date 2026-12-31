@@ -15,8 +15,8 @@ and [open work](#boundaries-and-next-work).
 system name and `6.12.121-keruba` as the release. The suffix identifies
 Keruba to programs that also run on the pinned Linux 6.12.121 reference.
 The version field still reads `Keruba Linux personality`. `/proc/version`
-uses the same values. Ubuntu's `/proc/sys/kernel` exposes each field
-separately. The release describes the ABI target. It makes no promise
+uses the same values. All RAM and disk profiles expose each field
+separately under `/proc/sys/kernel`. The release describes the ABI target. It makes no promise
 that every Linux system call exists.
 
 The [Arm serial console](images/alpine-aarch64.png) and
@@ -25,6 +25,43 @@ in Alpine's own `uname -a`. On an x86-64 KVM host, BusyBox printed
 `Linux 6.12.121-keruba Keruba Linux personality x86_64` during the
 one- through four-CPU [terminal tests](../compat/x86_64/check_smoke.py).
 The older recorded results retain the identity of the tested kernels.
+
+## Ubuntu on AArch64
+
+**31 December 2026 UTC.** Ubuntu Server 26.04.1 LTS boots on Keruba
+with one or four CPUs and 512 MiB of RAM. In the
+[live console](images/ubuntu-server-aarch64.png), Ubuntu's systemd
+259.9 is PID 1, `systemctl is-system-running --wait` reports `running`,
+and Python 3.14.4 recognizes Linux. The local target starts Bash after
+basic services and journald. It skips cloud-init, network readiness,
+gettys and SSH. This test covers neither the installer nor a multi-user
+login. [Build the full disk and try it](../compat/ubuntu/cloud.md).
+
+Three images exercise different parts of the kernel.
+
+- [Ubuntu Base](../compat/ubuntu/README.md) checks glibc 2.43, Bash,
+  job control and installing a local package with `dpkg`. The next boot
+  checks the files left on ext4 and the fresh `/run`.
+- [The smaller Server image](../compat/ubuntu/server.md) boots systemd
+  and runs a service. Linux then reads the service message from the
+  journal on a read-only copy of the disk.
+- [The full Server image](../compat/ubuntu/cloud.md#what-changes-for-this-vm)
+  uses Ubuntu's cloud root and package database on a 2 GiB ext4 disk.
+  `dpkg-query` counts 614 installed packages. Only a subset ran.
+  The [paired check](../compat/ubuntu/cloud_check.py) runs the same
+  commands on the pinned Linux reference and Keruba at each CPU count.
+  Python selected descriptor 255, mapped the 33,163,072-byte ICU data
+  library and compared its last page with `pread`. Each guest shut down
+  through systemd and passed all five filesystem checks.
+
+The Arm Server profile has 32 process slots. A read-only text cache
+lets processes share identical executable pages. The shared file cache
+can grow from 16 to 46 MiB when boot data leaves the optional bank
+free. The [proof](../verification/shared-cache/README.md) covers the
+geometry. Running Python and journald still relies on tests.
+Keruba preserves file and directory ACLs on disk without enforcing
+them. All processes run as root in a private VM. Threads that share an
+address space, netlink and several cgroup features remain open.
 
 ## Alpine on AArch64
 

@@ -10,6 +10,7 @@ in over SSH and can install packages. Both boot from writable ext4 disks.
 Both architectures report `Linux 6.12.121-keruba` to `uname -sr`.
 Programs that check for Linux see the expected system name. The release
 suffix identifies Keruba, and `uname -v` prints `Keruba Linux personality`.
+The matching files are `/proc/version` and `/proc/sys/kernel/{ostype,osrelease,version}`.
 The version names our compatibility target. Some Linux features are
 [still missing](docs/progress.md#boundaries-and-next-work).
 
