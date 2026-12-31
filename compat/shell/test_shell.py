@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import pty
+import runpy
 import selectors
 import signal
 import subprocess
@@ -56,6 +57,7 @@ def run_pty(args, end_with_eof=False, terminate=False, *, steps=None):
             if len(data) > (1 << 20):
                 raise AssertionError("PTY output exceeded limit")
 
+    serial = b"/dev/ttyS0" if "--x86_64" in args else b"/dev/ttyAMA0"
     try:
         wait(b"keruba$ ")
         if terminate:
@@ -72,10 +74,10 @@ def run_pty(args, end_with_eof=False, terminate=False, *, steps=None):
             wait(b"\r\n115200\r\n")
             wait(b"keruba$ ")
             os.write(master, b"tty\n")
-            wait(b"\r\n/dev/ttyAMA0\r\n")
+            wait(b"\r\n" + serial + b"\r\n")
             wait(b"keruba$ ")
             os.write(master, b"readlink /proc/self/fd/0\n")
-            wait(b"\r\n/dev/ttyAMA0\r\n")
+            wait(b"\r\n" + serial + b"\r\n")
             wait(b"keruba$ ")
             os.write(master, b"ps\n")
             wait(b"COMMAND\r\n")
@@ -220,14 +222,14 @@ def tool_steps():
     ]
 
 
-def run_tools(args):
+def run_tools(args, busybox_size):
     steps = tool_steps() + [
         (b"if dd if=/bin/busybox of=demo/chunk bs=4096 count=5 conv=fsync 2>/dev/null "
          b"&& test \"$(wc -c < demo/chunk)\" -eq 20480 && sync -f demo/chunk && sync; "
          b"then echo SYNC_OK; else echo SYNC_FAIL; fi", b"SYNC_OK"),
         (b"if cat /bin/busybox > demo/binary && cmp -s /bin/busybox demo/binary "
-         b"&& test \"$(cat demo/binary | wc -c)\" -eq 1312536; "
-         b"then echo CAT_OK; else echo CAT_FAIL; fi", b"CAT_OK"),
+         b"&& test \"$(cat demo/binary | wc -c)\" -eq %d; "
+         b"then echo CAT_OK; else echo CAT_FAIL; fi" % busybox_size, b"CAT_OK"),
     ]
     command = [sys.executable, "-B", str(LAUNCHER), *args]
     data = bytearray()
@@ -354,8 +356,19 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--kernel", type=Path)
     group.add_argument("--linux-image", type=Path)
+    profile = runpy.run_path(str(ROOT / "scripts/linux_x86.py"))
+    profile["options"](parser)
+    parser.add_argument("--qemu")
+    parser.add_argument("--busybox", type=Path)
     args = parser.parse_args()
-    launch_args = ["--kernel", str(args.kernel)] if args.kernel else ["--linux-image", str(args.linux_image)]
+    profile["defaults"](parser, args)
+    launch_args = ["--kernel", str(args.kernel.resolve())] if args.kernel else ["--linux-image", str(args.linux_image.resolve())]
+    if args.x86_64:
+        launch_args.extend(["--x86_64", "--accel", args.accel])
+    if args.busybox:
+        launch_args.extend(["--busybox", str(args.busybox.resolve())])
+    if args.qemu:
+        launch_args.extend(["--qemu", args.qemu])
     smp_cpus = os.environ.get("KERUBA_SMP_CPUS")
     if smp_cpus is not None:
         try:
@@ -366,7 +379,9 @@ def main():
     run_pty(launch_args, end_with_eof=True)
     run_pty(launch_args, terminate=True)
     run_pipe(launch_args)
-    run_tools(launch_args)
+    # The launcher checks the architecture-specific hash before booting.
+    binary = args.busybox or runpy.run_path(str(LAUNCHER))["DEFAULT_BUSYBOX"]
+    run_tools(launch_args, binary.expanduser().stat().st_size)
     run_bulk(launch_args)
     print("PASS stty speed, tty, proc links, ps, job control, Ctrl-C, wait, exit, Ctrl-D, SIGTERM restoration, piped EOF, bulk and canonical input, cp/tar/cmp, zero/full, dd/sync, binary cat and applet pipelines")
     if smp_cpus is not None:

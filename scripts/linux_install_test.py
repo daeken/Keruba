@@ -31,6 +31,22 @@ class InstallerTests(unittest.TestCase):
         stack.enter_context(redirect_stderr(StringIO()))
         stack.enter_context(redirect_stdout(StringIO()))
 
+    def test_installed_binary_matches_the_selected_architecture(self):
+        for digest in (INSTALLER['REF'].BUSYBOX_SHA, INSTALLER['X86']['BUSYBOX_SHA']):
+            with self.subTest(digest=digest):
+                check = INSTALLER['verify_commands'](digest)
+                self.assertEqual([s for s in check if 'sha256sum' in s],
+                                 [f"echo '{digest}  /bin/busybox' | sha256sum -c -"])
+
+    def test_x86_root_uses_pci_and_no_initrd(self):
+        command = DRIVER['fixture_command']('qemu', self.root / 'kernel.elf', None,
+                                            self.root / 'disk.img', cpus=4, root=True,
+                                            x86=True, accel='kvm')
+        self.assertNotIn('-initrd', command)
+        self.assertEqual(command[command.index('-accel') + 1], 'kvm')
+        self.assertIn('root=/dev/vda', command[command.index('-append') + 1].split())
+        self.assertTrue(any(item.startswith('virtio-blk-pci,') for item in command))
+
     def test_never_reuses_output(self):
         self.out.mkdir()
         disk = self.out / 'root.img'

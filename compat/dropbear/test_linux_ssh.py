@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Host PTY regressions for the live SSH console."""
 
+import argparse
 import errno
 import fcntl
 import os
@@ -17,15 +18,56 @@ import termios
 import time
 import tty
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "scripts/linux_ssh.py"
 M = runpy.run_path(str(LAUNCHER))
-KERNEL = os.environ.get("KERUBA_SSH_TEST_KERNEL")
-SMP_CPUS = os.environ.get("KERUBA_SMP_CPUS")
-DISK_KERNEL = os.environ.get("KERUBA_SSH_DISK_KERNEL")
+X86 = M["DRIVER"]["X86"]
 PROMPT = b"keruba-ssh$ "
+
+
+def parse_options(argv, env):
+    parser = argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False,
+        epilog="Standard unittest options and test names are forwarded.",
+    )
+    X86["options"](parser)
+    parser.add_argument("--kernel", default=env.get("KERUBA_SSH_TEST_KERNEL"),
+                        help="prebuilt network kernel, or build")
+    parser.add_argument("--disk-kernel", default=env.get("KERUBA_SSH_DISK_KERNEL"),
+                        help="prebuilt network and disk kernel, or build")
+    parser.add_argument("--cpus", choices=(1, 2, 3, 4), type=int,
+                        default=env.get("KERUBA_SMP_CPUS"),
+                        help="CPU count for the affinity and journal cases")
+    parser.add_argument("--qemu")
+    parser.add_argument("--busybox", type=Path)
+    parser.add_argument("--dropbear", type=Path)
+    parser.add_argument("--dropbearkey", type=Path)
+    args, tests = parser.parse_known_args(argv)
+    if args.cpus is not None and args.cpus not in (1, 2, 3, 4):
+        parser.error("KERUBA_SMP_CPUS must be 1, 2, 3 or 4")
+    X86["defaults"](parser, args)
+    return args, tests
+
+
+def launcher_command(args, *, disk=None, readonly=False, cpus=None):
+    command = [sys.executable, "-B", str(LAUNCHER)]
+    kernel = args.disk_kernel if disk is not None else args.kernel
+    if kernel != "build":
+        command.extend(("--kernel", str(Path(kernel).expanduser())))
+    if args.x86_64:
+        command.extend(("--x86_64", "--accel", args.accel))
+    for name in ("qemu", "busybox", "dropbear", "dropbearkey"):
+        if (value := getattr(args, name)) is not None:
+            command.extend((f"--{name}", os.path.expanduser(value)))
+    if disk is not None:
+        command.extend(("--disk", str(disk)))
+        if readonly:
+            command.append("--read-only")
+    if cpus is not None:
+        command.extend(("--cpus", str(cpus)))
+    return command
 
 
 def terminal_config(fd):
@@ -36,6 +78,12 @@ def terminal_config(fd):
 
 
 class LauncherTests(unittest.TestCase):
+    options = None
+
+    def setUp(self):
+        if self.options is None:
+            self.options, _ = parse_options([], os.environ)
+
     def test_build_selects_network_profile(self):
         with tempfile.TemporaryDirectory() as scratch:
             kernel = Path(scratch) / "Image"
@@ -48,6 +96,60 @@ class LauncherTests(unittest.TestCase):
             with patch.object(subprocess, "run", return_value=build) as mocked:
                 self.assertEqual(M["build_kernel"](disk=True), kernel.resolve())
             self.assertEqual(mocked.call_args.args[0], [*command, "--disk"])
+            with patch.object(subprocess, "run", return_value=build) as mocked:
+                self.assertEqual(M["build_kernel"](disk=True, x86=True), kernel.resolve())
+                self.assertEqual(mocked.call_args.args[0], [*command, "--x86_64", "--disk"])
+
+    def test_native_launch_keeps_tool_paths_and_disk_profile(self):
+        options, tests = parse_options([
+            "--x86_64", "--accel", "kvm", "--kernel", "/images/network",
+            "--disk-kernel", "/images/network disk", "--cpus", "4",
+            "--qemu", "/my tools/qemu", "--busybox", "/my tools/busybox",
+            "--dropbear", "/my tools/dropbear", "--dropbearkey", "/my tools/dropbearkey",
+            "-v", "LauncherTests.test_live_shell_ctrl_c_and_local_terminal_restore",
+        ], {})
+        self.assertEqual(tests, ["-v", "LauncherTests.test_live_shell_ctrl_c_and_local_terminal_restore"])
+        profile = ["--x86_64", "--accel", "kvm", "--qemu", "/my tools/qemu",
+                   "--busybox", "/my tools/busybox", "--dropbear", "/my tools/dropbear",
+                   "--dropbearkey", "/my tools/dropbearkey"]
+        self.assertEqual(launcher_command(options)[3:], ["--kernel", "/images/network", *profile])
+        disk = Path("/scratch/data, volume.img")
+        self.assertEqual(launcher_command(options, disk=disk, readonly=True, cpus=options.cpus)[3:],
+                         ["--kernel", "/images/network disk", *profile,
+                          "--disk", str(disk), "--read-only", "--cpus", "4"])
+
+    def test_legacy_environment_keeps_arm_launcher_arguments(self):
+        options, _ = parse_options([], {
+            "KERUBA_SSH_TEST_KERNEL": "build",
+            "KERUBA_SSH_DISK_KERNEL": "/images/arm-disk",
+            "KERUBA_SMP_CPUS": "3",
+        })
+        self.assertEqual(launcher_command(options)[3:], [])
+        self.assertEqual(launcher_command(options, disk=Path("/scratch/data"), cpus=options.cpus)[3:],
+                         ["--kernel", "/images/arm-disk", "--disk", "/scratch/data", "--cpus", "3"])
+
+    def test_x86_journal_case_uses_the_x86_fixture_for_both_boots(self):
+        options, _ = parse_options(["--x86_64", "--disk-kernel", "/images/network-disk",
+                                    "--cpus", "4"], {})
+
+        def initialize(disk, **kwargs):
+            disk.write_bytes(b"disposable image")
+
+        create = Mock(side_effect=initialize)
+        check = Mock()
+        with (
+            patch.object(runpy, "run_path", return_value={"create": create, "check": check}),
+            patch.object(self, "options", options),
+            patch.object(self, "exercise_terminal") as exercise,
+        ):
+            self.test_live_shell_journal_persists_on_a_readonly_reboot()
+        disk = create.call_args.args[0]
+        create.assert_called_once_with(disk, journal=True, inodes=4096, empty=True, x86=True)
+        self.assertEqual(check.call_args_list, [call(disk, x86=True), call(disk, x86=True)])
+        self.assertEqual(exercise.call_args_list, [
+            call(hangup=False, cpus=4, disk=disk),
+            call(hangup=False, cpus=4, disk=disk, readonly=True),
+        ])
 
     def test_stdio_is_inherited_and_terminal_mode_is_restored(self):
         master, slave = pty.openpty()
@@ -109,35 +211,38 @@ class LauncherTests(unittest.TestCase):
             os.close(master)
             os.close(slave)
 
-    @unittest.skipUnless(KERNEL, "set KERUBA_SSH_TEST_KERNEL to an Image or build")
     def test_live_shell_ctrl_c_and_local_terminal_restore(self):
+        if not self.options.kernel:
+            self.skipTest("set --kernel or KERUBA_SSH_TEST_KERNEL")
         self.exercise_terminal(hangup=False)
 
-    @unittest.skipUnless(KERNEL, "set KERUBA_SSH_TEST_KERNEL to an Image or build")
     def test_live_shell_hangup_stops_the_guest_and_restores_terminal(self):
+        if not self.options.kernel:
+            self.skipTest("set --kernel or KERUBA_SSH_TEST_KERNEL")
         self.exercise_terminal(hangup=True)
 
-    @unittest.skipUnless(KERNEL and SMP_CPUS is not None,
-                         "set KERUBA_SSH_TEST_KERNEL and KERUBA_SMP_CPUS to exercise SMP")
     def test_live_shell_smp_affinity(self):
-        self.exercise_terminal(hangup=False, cpus=SMP_CPUS)
+        if not self.options.kernel or self.options.cpus not in (2, 3, 4):
+            self.skipTest("set --kernel and --cpus 2, 3 or 4")
+        self.exercise_terminal(hangup=False, cpus=self.options.cpus)
 
-    @unittest.skipUnless(DISK_KERNEL, "set KERUBA_SSH_DISK_KERNEL to a network,disk Image or build")
     def test_live_shell_journal_persists_on_a_readonly_reboot(self):
+        if not self.options.disk_kernel:
+            self.skipTest("set --disk-kernel or KERUBA_SSH_DISK_KERNEL")
         fixture = runpy.run_path(str(ROOT / "compat/ext4/fixture.py"))
         with tempfile.TemporaryDirectory() as folder:
             disk = Path(folder) / "data, volume.img"
-            fixture["create"](disk, journal=True, inodes=4096, empty=True)
-            self.exercise_terminal(hangup=False, cpus=SMP_CPUS, disk=disk)
-            fixture["check"](disk)
+            fixture["create"](disk, journal=True, inodes=4096, empty=True, x86=self.options.x86_64)
+            self.exercise_terminal(hangup=False, cpus=self.options.cpus, disk=disk)
+            fixture["check"](disk, x86=self.options.x86_64)
             digest = M["DRIVER"]["sha"](disk)
-            self.exercise_terminal(hangup=False, cpus=SMP_CPUS, disk=disk, readonly=True)
+            self.exercise_terminal(hangup=False, cpus=self.options.cpus, disk=disk, readonly=True)
             self.assertEqual(M["DRIVER"]["sha"](disk), digest)
-            fixture["check"](disk)
+            fixture["check"](disk, x86=self.options.x86_64)
 
     def exercise_terminal(self, *, hangup, cpus=None, disk=None, readonly=False):
         if cpus is not None and disk is None:
-            steps = runpy.run_path(str(ROOT / "compat/shell/test_shell.py"))["smp_steps"](cpus)
+            steps = runpy.run_path(str(ROOT / "compat/shell/test_shell.py"))["smp_steps"](str(cpus))
         master, slave = pty.openpty()
         process = None
         transcript = bytearray()
@@ -165,16 +270,7 @@ class LauncherTests(unittest.TestCase):
             prev = terminal_config(slave)
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
             env = {**os.environ, "TERM": "dumb"}
-            command = [sys.executable, "-B", str(LAUNCHER)]
-            kernel = DISK_KERNEL if disk else KERNEL
-            if kernel != "build":
-                command.extend(("--kernel", kernel))
-            if disk:
-                command.extend(("--disk", str(disk)))
-                if readonly:
-                    command.append("--read-only")
-            if cpus is not None:
-                command.extend(("--cpus", cpus))
+            command = launcher_command(self.options, disk=disk, readonly=readonly, cpus=cpus)
             process = subprocess.Popen(
                 command,
                 stdin=slave, stdout=slave, stderr=slave, env=env,
@@ -212,9 +308,13 @@ class LauncherTests(unittest.TestCase):
                     ["/bin/ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="], text=True,
                 )
                 children = [line.split(maxsplit=2) for line in processes.splitlines()]
+                # Linux may truncate the process name to fifteen bytes.
+                qemu_name = Path(self.options.qemu or "qemu-system-aarch64").name
                 qemu = [
                     int(pid) for pid, parent, binary in children
-                    if int(parent) == process.pid and Path(binary).name.startswith("qemu-system")
+                    if int(parent) == process.pid
+                    and (Path(binary).name.startswith("qemu-system")
+                         or Path(binary).name in (qemu_name, qemu_name[:15]))
                 ]
                 self.assertEqual(len(qemu), 1)
                 process.send_signal(signal.SIGHUP)
@@ -252,4 +352,5 @@ class LauncherTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    LauncherTests.options, remaining = parse_options(sys.argv[1:], os.environ)
+    unittest.main(argv=[sys.argv[0], *remaining])

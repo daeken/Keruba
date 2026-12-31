@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import pty
+import runpy
 import selectors
 import shutil
 import subprocess
@@ -47,6 +48,12 @@ def run(args, out):
     mode = ["--linux-image" if args.linux_image else "--kernel", str(image)]
     command = [sys.executable, "-B", str(LAUNCHER), *mode, "--cpus", str(args.cpus),
                "--archive-out", str(out / "initramfs.cpio")]
+    if args.x86_64:
+        command += ["--x86_64", "--accel", args.accel]
+    if args.busybox:
+        command += ["--busybox", str(args.busybox.resolve())]
+    if args.qemu:
+        command += ["--qemu", args.qemu]
     process = None
     raw = bytearray()
     cursor = 0
@@ -159,7 +166,12 @@ def main():
                         help="ash builtin to print the marker (default: printf)")
     parser.add_argument("--pause-ms", type=float, default=0, help="host delay after marker (default: immediate)")
     parser.add_argument("--out", type=Path, help="new evidence directory outside repository")
+    profile = runpy.run_path(str(ROOT / "scripts/linux_x86.py"))
+    profile["options"](parser)
+    parser.add_argument("--busybox", type=Path)
+    parser.add_argument("--qemu")
     args = parser.parse_args()
+    profile["defaults"](parser, args)
     if not 1 <= args.iterations <= 10000 or not math.isfinite(args.pause_ms) or args.pause_ms < 0:
         parser.error("iterations must be 1..10000 and pause must be finite and nonnegative")
     try:

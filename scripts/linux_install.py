@@ -13,6 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
 REF = DRIVER['REF']
+X86 = DRIVER['X86']
 sys.path.insert(0, str(ROOT / 'compat/ext4'))
 import fixture
 import test_root
@@ -34,17 +35,22 @@ INSTALL = [
     '[ "$(ls -1A /mnt/bin | wc -l)" -eq 403 ]',
     'sync', 'umount /mnt',
 ]
-VERIFY = [
-    '[ "$(stat -f -c %t /)" = ef53 ]', '[ "$(id -u)" = 0 ]',
-    '[ "$(stat -c %a /bin/busybox)" = 755 ]', '[ "$(readlink /sbin/init)" = /bin/busybox ]',
-    '[ "$(stat -c %a /root)" = 700 ]', '[ "$(stat -c %a /tmp)" = 1777 ]',
-    '[ "$(readlink /bin/sh)" = /bin/busybox ]',
-    '[ "$(readlink /proc/1/exe)" = /bin/busybox ]',
-    f"echo '{REF.BUSYBOX_SHA}  /bin/busybox' | sha256sum -c -",
-    '[ "$(ls -1A /bin | wc -l)" -eq 403 ]',
-    '[ "$(/bin/busybox --list | sort)" = "$(ls -1A /bin | grep -vx busybox | sort)" ]',
-    'for l in /bin/*; do [ "$l" = /bin/busybox ] || [ "$(readlink "$l")" = /bin/busybox ] || exit 91; done',
-]
+
+
+def verify_commands(digest):
+    return [
+        '[ "$(stat -f -c %t /)" = ef53 ]', '[ "$(id -u)" = 0 ]',
+        '[ "$(stat -c %a /bin/busybox)" = 755 ]', '[ "$(readlink /sbin/init)" = /bin/busybox ]',
+        '[ "$(stat -c %a /root)" = 700 ]', '[ "$(stat -c %a /tmp)" = 1777 ]',
+        '[ "$(readlink /bin/sh)" = /bin/busybox ]',
+        '[ "$(readlink /proc/1/exe)" = /bin/busybox ]',
+        f"echo '{digest}  /bin/busybox' | sha256sum -c -",
+        '[ "$(ls -1A /bin | wc -l)" -eq 403 ]',
+        '[ "$(/bin/busybox --list | sort)" = "$(ls -1A /bin | grep -vx busybox | sort)" ]',
+        'for l in /bin/*; do [ "$l" = /bin/busybox ] || [ "$(readlink "$l")" = /bin/busybox ] || exit 91; done',
+    ]
+
+
 WRITE = [
     'echo first-boot >/tmp/check', 'sync /tmp/check',
     'mv /tmp/check /tmp/renamed', '[ "$(cat /tmp/renamed)" = first-boot ]',
@@ -60,7 +66,8 @@ def boot(args, kernel, stage, steps, *, initrd=None, readonly=False):
     out = args.out
     disk = out / 'root.img'
     command = DRIVER['fixture_command'](args.qemu, kernel, initrd, disk, cpus=args.cpus,
-                                        root=initrd is None, readonly=readonly)
+                                        root=initrd is None, readonly=readonly,
+                                        x86=getattr(args, 'x86_64', False), accel=getattr(args, 'accel', None))
     if ('-initrd' in command) != (initrd is not None):
         raise RuntimeError(f'{stage}: unexpected boot source')
     marker = f'INSTALL-OK-{stage}'
@@ -73,7 +80,7 @@ def boot(args, kernel, stage, steps, *, initrd=None, readonly=False):
     test_root.boot(command, inputs, serial, out / f'{stage}.stderr.log', args.timeout)
     if serial.read_bytes().splitlines().count(marker.encode()) != 1:
         raise RuntimeError(f'{stage}: guest did not finish the requested operations')
-    (out / f'{stage}.e2fsck.log').write_text(fixture.check(disk))
+    (out / f'{stage}.e2fsck.log').write_text(fixture.check(disk, x86=getattr(args, 'x86_64', False)))
     after = test_root.digest(disk)
     if readonly and before != after:
         raise RuntimeError(f'{stage}: read-only boot changed the disk')
@@ -147,31 +154,36 @@ def install(args, result):
         raise ValueError('missing QEMU')
     version = subprocess.check_output([args.qemu, '--version'], text=True).splitlines()[0]
     expected = 'QEMU emulator version ' + REF.QEMU_VERSION
-    if version != expected and not version.startswith(expected + ' '):
+    if not args.x86_64 and version != expected and not version.startswith(expected + ' '):
         raise ValueError(f'{expected} required, got {version}')
     result['qemu'] = version
+    result['arch'] = 'x86_64' if args.x86_64 else 'aarch64'
     if args.linux_image:
         args.linux_image = args.linux_image.expanduser().resolve(strict=True)
-        if test_root.digest(args.linux_image) != REF.LINUX_IMAGE_SHA:
+        linux_sha = X86['LINUX_SHA'] if args.x86_64 else REF.LINUX_IMAGE_SHA
+        if test_root.digest(args.linux_image) != linux_sha:
             raise ValueError('supply the pinned Linux Image for the reference boot')
     busybox = args.busybox.expanduser().read_bytes()
-    archive = DRIVER['archive'](busybox)
+    archive = DRIVER['archive'](busybox, x86=args.x86_64)
     if not args.kernel:
-        subprocess.run(['bash', 'scripts/linux_build.sh', '--disk'], cwd=ROOT,
-                       stdout=subprocess.PIPE, check=True)
-        args.kernel = ROOT / 'target/linux/image,disk/Image'
+        build = ['bash', 'scripts/linux_build.sh', '--disk']
+        if args.x86_64:
+            build.append('--x86_64')
+        report = subprocess.run(build, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+        args.kernel = Path(report.stdout.splitlines()[-1])
     kernel = args.kernel.expanduser().resolve(strict=True)
     initrd = args.out / 'install.cpio'
     initrd.write_bytes(archive)
     result['archive_sha256'] = test_root.digest(initrd)
-    result['busybox_sha256'] = REF.BUSYBOX_SHA
+    result['busybox_sha256'] = X86['BUSYBOX_SHA'] if args.x86_64 else REF.BUSYBOX_SHA
+    verify = verify_commands(result['busybox_sha256'])
     result['empty_sha256'] = fixture.create(args.out / 'root.img', journal=True, empty=True,
-                                            inodes=4096, size_mib=args.size_mib)
+                                            inodes=4096, size_mib=args.size_mib, x86=args.x86_64)
     records = result['boots']
     records['install'] = boot(args, kernel, 'install', INSTALL, initrd=initrd)
-    records['keruba'] = boot(args, kernel, 'keruba', VERIFY + WRITE)
+    records['keruba'] = boot(args, kernel, 'keruba', verify + WRITE)
     if args.linux_image:
-        records['linux'] = boot(args, args.linux_image, 'linux', VERIFY + READ_ONLY, readonly=True)
+        records['linux'] = boot(args, args.linux_image, 'linux', verify + READ_ONLY, readonly=True)
     previous = result['empty_sha256']
     for stage, record in records.items():
         if record['before'] != previous:
@@ -189,12 +201,16 @@ def main(argv=None):
     parser.add_argument('--linux-image', type=Path, help='also boot the pinned Linux Image read-only')
     parser.add_argument('--check-archive', action='store_true',
                         help='exchange a compressed application tree with Linux on a copy of root.img')
-    parser.add_argument('--busybox', type=Path, default=fixture.BUSYBOX)
+    parser.add_argument('--busybox', type=Path)
+    X86['options'](parser)
     parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     parser.add_argument('--size-mib', type=int, default=16, help='disk capacity from 16 through 512 MiB')
     parser.add_argument('--timeout', type=int, default=600, help='seconds per boot')
-    parser.add_argument('--qemu', default='qemu-system-aarch64')
+    parser.add_argument('--qemu')
     args = parser.parse_args(argv)
+    X86['defaults'](parser, args)
+    args.qemu = args.qemu or 'qemu-system-aarch64'
+    args.busybox = args.busybox or fixture.BUSYBOX
     if not 16 <= args.size_mib <= 512 or args.timeout <= 0:
         parser.error('choose 16 through 512 MiB and a positive timeout')
     if args.check_archive and not args.linux_image:
