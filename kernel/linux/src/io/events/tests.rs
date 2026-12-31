@@ -434,3 +434,131 @@ fn timerfd_native_interval_and_cancellation_are_readable_through_epoll() {
     );
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
 }
+
+#[test]
+fn pidfd_keeps_process_identity_after_reap_and_task_slot_reuse() {
+    let mut memory = [0; PAGE];
+    let mut kernel = kernel(&mut memory);
+    kernel.tasks[1].pid = 2;
+    kernel.tasks[1].ppid = 1;
+    kernel.tasks[1].state = State::Live;
+    assert_eq!(syscall(&mut kernel, (434, 434), [0; 6]), Err(EINVAL));
+    assert_eq!(syscall(&mut kernel, (434, 434), [3, 0, 0, 0, 0, 0]), Err(3));
+    assert_eq!(
+        syscall(&mut kernel, (434, 434), [2, 1, 0, 0, 0, 0]),
+        Err(EINVAL)
+    );
+    let source = syscall(
+        &mut kernel,
+        (434, 434),
+        [2, fd::O_NONBLOCK as usize, 0, 0, 0, 0],
+    )
+    .unwrap();
+    let alias = syscall(&mut kernel, (23, 32), [source, 0, 0, 0, 0, 0]).unwrap();
+    assert_eq!(
+        syscall(&mut kernel, (25, 72), [source, 1, 0, 0, 0, 0]),
+        Ok(1)
+    );
+    assert_eq!(kernel.pidfd_target(alias as i32), Ok((2, true)));
+    let info = USER + 256;
+    assert_eq!(
+        syscall(&mut kernel, (95, 247), [3, alias, info, 4, 0, 0]),
+        Err(11)
+    );
+    kernel.copyout(info, &[0xff; 128]).unwrap();
+    assert_eq!(
+        syscall(&mut kernel, (95, 247), [3, alias, info, 5, 0, 0]),
+        Ok(0)
+    );
+    let mut wait_info = [0xff; 128];
+    kernel.copyin(info, &mut wait_info).unwrap();
+    assert_eq!(wait_info, [0; 128]);
+
+    let poller = syscall(&mut kernel, (20, 291), [0; 6]).unwrap();
+    let watch = u32::from(fd::POLLIN | 0x40);
+    register(&mut kernel, poller, 1, source, 100, watch | (1 << 31));
+    assert_eq!(kernel.pidfd_target(poller as i32), Err(9));
+    let out = USER + 128;
+    let wait = [poller, out, 1, 0, 0, 0];
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
+    assert_eq!(
+        syscall(&mut kernel, (57, 3), [source, 0, 0, 0, 0, 0]),
+        Ok(0)
+    );
+
+    let reap_signal = 10;
+    assert_eq!(
+        syscall(&mut kernel, (424, 424), [alias, 0, 0, 0, 0, 0]),
+        Ok(0)
+    );
+    assert_eq!(kernel.tasks[1].signals.pending(), 0);
+    assert_eq!(
+        syscall(&mut kernel, (424, 424), [alias, 65, 0, 0, 0, 0]),
+        Err(EINVAL)
+    );
+    assert_eq!(
+        syscall(&mut kernel, (424, 424), [alias, reap_signal, 0, 0, 0, 0]),
+        Ok(0)
+    );
+    let signal = kernel.tasks[1]
+        .signals
+        .take_matching(1 << (reap_signal - 1))
+        .unwrap();
+    assert_eq!(signal.code, 0);
+    assert_eq!(&signal.payload[..4], &1i32.to_le_bytes());
+
+    kernel.tasks[1].state = State::Zombie(0);
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
+    let mut raw = [0; EVENT_SIZE];
+    kernel.copyin(out, &mut raw).unwrap();
+    assert_eq!(&raw[..4], &watch.to_le_bytes());
+    assert_eq!(&raw[DATA_OFFSET..], &100u64.to_le_bytes());
+
+    kernel.tasks[1].state = State::Free;
+    kernel.tasks[1].pid = 3;
+    kernel.tasks[1].state = State::Live;
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
+    kernel.copyin(out, &mut raw).unwrap();
+    assert_eq!(&raw[..4], &(watch | u32::from(fd::POLLHUP)).to_le_bytes());
+    assert_eq!(kernel.ready(alias as i32), Ok(watch as u16 | fd::POLLHUP));
+    assert_eq!(
+        syscall(&mut kernel, (424, 424), [alias, reap_signal, 0, 0, 0, 0]),
+        Err(3)
+    );
+    assert_eq!(kernel.tasks[1].signals.pending(), 0);
+    assert_eq!(kernel.pidfd_target(alias as i32), Ok((2, true)));
+    assert_eq!(syscall(&mut kernel, (57, 3), [alias, 0, 0, 0, 0, 0]), Ok(0));
+    let new = syscall(&mut kernel, (434, 434), [3, 0, 0, 0, 0, 0]).unwrap();
+    assert_eq!(kernel.pidfd_target(new as i32), Ok((3, false)));
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
+}
+
+#[test]
+fn pidfd_send_signal_validates_user_siginfo_without_privileged_spoofing() {
+    let mut memory = [0; PAGE];
+    let mut kernel = kernel(&mut memory);
+    kernel.tasks[1].pid = 2;
+    kernel.tasks[1].state = State::Live;
+    let target = syscall(&mut kernel, (434, 434), [2, 0, 0, 0, 0, 0]).unwrap();
+    let mut raw = [0; 48];
+    raw[..4].copy_from_slice(&10u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&1i32.to_le_bytes());
+    kernel.copyout(USER, &raw).unwrap();
+    let args = [target, 10, USER, 0, 0, 0];
+    assert_eq!(syscall(&mut kernel, (424, 424), args), Err(1));
+    raw[8..12].copy_from_slice(&(-6i32).to_le_bytes());
+    kernel.copyout(USER, &raw).unwrap();
+    assert_eq!(syscall(&mut kernel, (424, 424), args), Err(1));
+    assert_eq!(kernel.tasks[1].signals.pending(), 0);
+    raw[8..12].copy_from_slice(&(-1i32).to_le_bytes());
+    raw[24..32].copy_from_slice(&500u64.to_le_bytes());
+    kernel.copyout(USER, &raw).unwrap();
+    assert_eq!(
+        syscall(&mut kernel, (424, 424), [target, 12, USER, 0, 0, 0]),
+        Err(EINVAL)
+    );
+    assert_eq!(syscall(&mut kernel, (424, 424), args), Ok(0));
+    let signal = kernel.tasks[1].signals.take_matching(1 << 9).unwrap();
+    assert_eq!(signal.code, -1);
+    assert_eq!(&signal.payload[8..16], &500u64.to_le_bytes());
+}

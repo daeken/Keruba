@@ -641,6 +641,16 @@ impl Files {
         self.events.signal_mask(id)
     }
 
+    pub fn pidfd_open(&mut self, fds: &mut Fds, pid: i32, flags: u32) -> Result<i32> {
+        self.check_install(fds)?;
+        let event = self.events.pidfd(pid)?;
+        self.install_named(fds, Target::Event(event), 2 | flags, true, None)
+    }
+
+    pub fn pidfd_pid(&self, id: usize) -> Result<i32> {
+        self.events.pidfd_pid(id)
+    }
+
     pub fn timerfd_create(&mut self, fds: &mut Fds, clock: i32, flags: u32) -> Result<i32> {
         if flags & !(O_CLOEXEC | O_NONBLOCK) != 0 {
             return Err(EINVAL);

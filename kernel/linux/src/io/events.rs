@@ -18,6 +18,8 @@ const DATA_OFFSET: usize = if cfg!(keruba_x86) { 4 } else { 8 };
 const EVENT_SIZE: usize = DATA_OFFSET + 8;
 const NS_PER_SEC: u64 = 1_000_000_000;
 
+mod pid;
+
 #[cfg(all(test, not(any(feature = "disk", keruba_network))))]
 mod tests;
 
@@ -38,6 +40,9 @@ impl Kernel<'_> {
         event: EventTarget,
         registration: Option<i32>,
     ) -> Result<Readiness> {
+        if let EventTarget::Pid(id) = event {
+            return self.pidfd_ready(id).map(Readiness::from);
+        }
         #[cfg(feature = "disk")]
         if let EventTarget::Inotify(id) = event {
             return Ok(self.inotify_ready(id).into());
@@ -197,6 +202,8 @@ impl Kernel<'_> {
                 .map(|fd| fd as usize),
             86 => self.timerfd_settime(a),
             87 => self.timerfd_gettime(a[0] as i32, a[1]),
+            424 => self.pidfd_send_signal(a),
+            434 => self.pidfd_open(a[0] as i32, a[1] as u32),
             _ => unreachable!(),
         }
     }
@@ -405,7 +412,12 @@ fn parse_duration(bytes: &[u8]) -> Result<u64> {
 
 fn timer_spec_bytes(spec: TimerSpec) -> [u8; 32] {
     let mut bytes = [0; 32];
-    for (raw, nanos) in bytes.chunks_exact_mut(16).zip([spec.interval, spec.value]) {
+    for (raw, nanos) in bytes
+        .as_chunks_mut::<16>()
+        .0
+        .iter_mut()
+        .zip([spec.interval, spec.value])
+    {
         raw[..8].copy_from_slice(&(nanos / NS_PER_SEC).to_le_bytes());
         raw[8..].copy_from_slice(&(nanos % NS_PER_SEC).to_le_bytes());
     }

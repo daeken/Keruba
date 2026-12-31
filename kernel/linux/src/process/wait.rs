@@ -18,6 +18,7 @@ const EINVAL: i32 = 22;
 enum Which {
     All,
     Pid(i32),
+    PidFd(i32),
     Group(i32),
 }
 
@@ -42,6 +43,7 @@ impl Wait {
                 0 => Which::All,
                 1 if pid > 0 => Which::Pid(pid),
                 2 if pid >= 0 => Which::Group(if pid == 0 { group } else { pid }),
+                3 if pid >= 0 => Which::PidFd(pid),
                 _ => return Err(EINVAL),
             };
             Ok(Self {
@@ -78,6 +80,7 @@ impl Wait {
             && match self.which {
                 Which::All => true,
                 Which::Pid(pid) => pid == child.pid,
+                Which::PidFd(_) => unreachable!("resolve pidfd before matching children"),
                 Which::Group(group) => group == child.pgid,
             }
     }
@@ -103,7 +106,14 @@ impl Wait {
 
 impl Kernel<'_> {
     pub(super) fn wait(&mut self, id: bool, a: [usize; 6]) -> Result<usize> {
-        let request = Wait::from_args(id, a, self.task().pgid)?;
+        let mut request = Wait::from_args(id, a, self.task().pgid)?;
+        let nonblocking = if let Which::PidFd(fd) = request.which {
+            let (pid, nonblocking) = self.pidfd_target(fd)?;
+            request.which = Which::Pid(pid);
+            nonblocking
+        } else {
+            false
+        };
         let mut eligible = false;
         for i in 0..self.tasks.len() {
             let child = &self.tasks[i];
@@ -146,7 +156,7 @@ impl Kernel<'_> {
             return Err(ECHILD);
         }
         if request.flags & NOHANG == 0 {
-            return Err(RETRY);
+            return Err(if nonblocking { 11 } else { RETRY });
         }
         if id && request.out != 0 {
             self.copyout(request.out, &[0; 128])?;
@@ -161,6 +171,8 @@ mod tests {
 
     #[test]
     fn waitid_uses_distinct_selector_and_event_masks() {
+        let req = Wait::from_args(true, [3, 7, 0, 4, 0, 0], 11).unwrap();
+        assert_eq!(req.which, Which::PidFd(7));
         let mut child = Task::empty();
         child.pid = 15;
         child.ppid = 4;

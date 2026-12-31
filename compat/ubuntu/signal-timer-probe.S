@@ -22,7 +22,7 @@
     call 21
     check_zero
 .endm
-.macro wait_for_event tag
+.macro wait_for_event tag, mask=1
     mov x0, x21
     adr x1, event
     mov x2, #1
@@ -33,11 +33,33 @@
     check_equals 1
     adr x9, event
     ldr w10, [x9]
-    cmp w10, #1
+    cmp w10, #\mask
     b.ne fail
     ldr x10, [x9, #8]
     mov x11, #\tag
     cmp x10, x11
+    b.ne fail
+.endm
+.macro wait_pidfd
+    mov x0, #3
+    mov x1, x26
+    adr x2, child_info
+    mov x4, #0
+    call 95
+.endm
+.macro check_child_info
+    adr x9, child_info
+    ldr w10, [x9]
+    cmp w10, #17
+    b.ne fail
+    ldr w10, [x9, #8]
+    cmp w10, #1
+    b.ne fail
+    ldr w10, [x9, #16]
+    cmp w10, w22
+    b.ne fail
+    ldr w10, [x9, #24]
+    cmp w10, #37
     b.ne fail
 .endm
 
@@ -100,17 +122,46 @@ _start:
 
     mov x25, #69
     mov x0, x22
-    adr x1, status
+    mov x1, #0x800
+    call 434
+    check_nonnegative
+    mov x26, x0
+    mov x1, #0
     mov x2, #0
     mov x3, #0
-    call 260
-    cmp x0, x22
+    call 424
+    check_zero
+    interest_set x26, pid_interest
+    wait_for_event 434, 0x41
+
+    // WEXITED | WNOWAIT reports the child without consuming its exit.
+    mov x3, #4
+    movk x3, #0x100, lsl #16
+    wait_pidfd
+    check_zero
+    check_child_info
+    mov x3, #4
+    wait_pidfd
+    check_zero
+    check_child_info
+
+    // The handle stays pollable after reap; it cannot address a task anymore.
+    mov x25, #73
+    mov x3, #4
+    wait_pidfd
+    cmn x0, #10
     b.ne fail
-    adr x9, status
-    ldr w10, [x9]
-    mov w11, #0x2500
-    cmp w10, w11
+    wait_for_event 434, 0x51
+    mov x0, x26
+    mov x1, #0
+    mov x2, #0
+    mov x3, #0
+    call 424
+    cmn x0, #3
     b.ne fail
+    mov x0, x26
+    call 57
+    check_zero
 
     mov x25, #70
     mov x0, #1
@@ -203,6 +254,8 @@ signal_interest:
     .quad 0x80000001, 1717
 timer_interest:
     .quad 0x80000001, 8585
+pid_interest:
+    .quad 0x80000041, 434
 child_delay:
     .quad 0, 20000000
 arm_timer:
@@ -210,7 +263,7 @@ arm_timer:
 timeout:
     .quad 2, 0
 success:
-    .ascii "KERUBA-SIGNAL-TIMER-PASS SIGCHLD epoll timerfd dup\n"
+    .ascii "KERUBA-SIGNAL-TIMER-PASS SIGCHLD epoll timerfd dup pidfd\n"
 .equ success_size, . - success
 
 .section .data
@@ -225,8 +278,8 @@ current:
     .zero 32
 counter:
     .quad 0
-status:
-    .long 0
+child_info:
+    .zero 128
 failure:
     .ascii "KERUBA-SIGNAL-TIMER-FAIL "
 fail_code:

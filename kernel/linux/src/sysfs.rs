@@ -850,6 +850,12 @@ impl Kernel<'_> {
                 AbiStat::special(2, id as u64 + 1, 0o010000 | 0o600, (0, 0))
             }
             fd::Target::Socket(id) => AbiStat::special(3, id as u64 + 1, 0o140000 | 0o777, (0, 0)),
+            fd::Target::Event(fd::EventTarget::Pid(id)) => AbiStat::special(
+                6,
+                self.files.pidfd_pid(id)? as u64 + 1,
+                vfs::S_IFREG | 0o700,
+                (0, 0),
+            ),
             fd::Target::Event(_) => AbiStat::special(5, 1, 0o600, (0, 0)),
         };
         Ok(stat)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Check AArch64 signalfd, timerfd, and epoll on Keruba and Linux."""
+"""Check AArch64 signalfd, timerfd, pidfd, and epoll on Keruba and Linux."""
 import argparse
 from pathlib import Path
 import runpy
@@ -10,7 +10,7 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 CONSOLE = runpy.run_path(str(HERE / 'console.py'))
 ROOT, DISK, REF, SMOKE = (CONSOLE[name] for name in ('ROOT', 'DISK', 'REF', 'SMOKE'))
-MARKER = b'KERUBA-SIGNAL-TIMER-PASS SIGCHLD epoll timerfd dup'
+MARKER = b'KERUBA-SIGNAL-TIMER-PASS SIGCHLD epoll timerfd dup pidfd'
 
 
 def archive(out):
@@ -58,7 +58,7 @@ def main():
             disk.truncate(16 << 20)
         check(DISK['qemu_command'](qemu, kernel, initrd, scratch, readonly=True),
               out / 'keruba.log', b'Keruba power down')
-        print(f'PASS signal and timer descriptors on Linux and Keruba ({out})')
+        print(f'PASS signal, timer, and process descriptors on Linux and Keruba ({out})')
     except (SMOKE['SmokeError'], OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         cli.exit(1, f'event descriptor check failed: {error}\n')
 

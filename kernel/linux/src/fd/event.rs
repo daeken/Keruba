@@ -9,6 +9,7 @@ const MAX_COUNTERS: usize = 32;
 const MAX_POLLERS: usize = 16;
 const MAX_SIGNALFDS: usize = 16;
 const MAX_TIMERFDS: usize = 32;
+const MAX_PIDFDS: usize = 32;
 pub const MAX_WATCHES: usize = 128;
 const MAX_NESTING: usize = 4;
 const EVENTFD_MAX: u64 = u64::MAX - 1;
@@ -24,6 +25,7 @@ pub enum EventTarget {
     Poller(usize),
     Signal(usize),
     Timer(usize),
+    Pid(usize),
     #[cfg(feature = "disk")]
     Inotify(usize),
 }
@@ -35,6 +37,7 @@ impl EventTarget {
             Self::Poller(_) => b"anon_inode:[eventpoll]",
             Self::Signal(_) => b"anon_inode:[signalfd]",
             Self::Timer(_) => b"anon_inode:[timerfd]",
+            Self::Pid(_) => b"anon_inode:[pidfd]",
             #[cfg(feature = "disk")]
             Self::Inotify(_) => b"anon_inode:inotify",
         }
@@ -149,6 +152,7 @@ pub(super) struct Events {
     cursor: [Option<usize>; MAX_POLLERS],
     signal_masks: [Option<u64>; MAX_SIGNALFDS],
     timers: [Option<Timer>; MAX_TIMERFDS],
+    pids: [Option<i32>; MAX_PIDFDS],
     timer_count: usize,
     watches: [Option<Watch>; MAX_WATCHES],
     watch_count: usize,
@@ -163,6 +167,7 @@ impl Events {
             cursor: [None; MAX_POLLERS],
             signal_masks: [None; MAX_SIGNALFDS],
             timers: [None; MAX_TIMERFDS],
+            pids: [None; MAX_PIDFDS],
             timer_count: 0,
             watches: [None; MAX_WATCHES],
             watch_count: 0,
@@ -231,6 +236,16 @@ impl Events {
         Ok(EventTarget::Timer(id))
     }
 
+    pub(super) fn pidfd(&mut self, pid: i32) -> Result<EventTarget> {
+        let id = self.pids.iter().position(Option::is_none).ok_or(ENFILE)?;
+        self.pids[id] = Some(pid);
+        Ok(EventTarget::Pid(id))
+    }
+
+    pub(super) fn pidfd_pid(&self, id: usize) -> Result<i32> {
+        self.pids[id].ok_or(EBADF)
+    }
+
     pub(super) fn advance_timers(&mut self, clock: ClockSample) -> u32 {
         let mut wake = 0;
         if self.timer_count != 0 {
@@ -290,6 +305,7 @@ impl Events {
                 self.timers[id] = None;
                 self.timer_count -= 1;
             }
+            Some(EventTarget::Pid(id)) => self.pids[id] = None,
             #[cfg(feature = "disk")]
             Some(EventTarget::Inotify(_)) => {}
             None => {}
@@ -330,6 +346,7 @@ impl Events {
             }
             EventTarget::Signal(_) => 0,
             EventTarget::Timer(id) => self.timers[id].map_or(0, Timer::ready),
+            EventTarget::Pid(_) => 0,
             #[cfg(feature = "disk")]
             EventTarget::Inotify(_) => 0,
         }
