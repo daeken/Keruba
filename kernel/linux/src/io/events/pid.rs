@@ -31,6 +31,47 @@ impl Kernel<'_> {
         })
     }
 
+    // Linux UAPI include/uapi/linux/pidfd.h. PID and credentials are
+    // unconditional. Extensions are marked only when data is available.
+    pub(in crate::io) fn pidfd_info(
+        &mut self,
+        id: usize,
+        request: u32,
+        arg: usize,
+    ) -> Result<usize> {
+        let size = ((request >> 16) & 0x3fff) as usize;
+        if size < 64 {
+            return Err(EINVAL);
+        }
+        let mut mask = [0; 8];
+        self.copyin(arg, &mut mask)?;
+        let pid = self.files.pidfd_pid(id)?;
+        let task = self
+            .tasks
+            .iter()
+            .find(|task| task.state != State::Free && task.pid == pid)
+            .ok_or(ESRCH)?;
+        #[cfg(feature = "large-root")]
+        let group = task
+            .cgroup
+            .or_else(|| self.fs.cgroup_root())
+            .and_then(|node| self.fs.stat(node).ok())
+            .map(|stat| stat.ino);
+        #[cfg(not(feature = "large-root"))]
+        let group = None;
+        let data = pid_info(
+            task.pid,
+            task.ppid,
+            group,
+            task.state,
+            u64::from_le_bytes(mask),
+        );
+        // The 64-byte and 72-byte layouts share a prefix. As with statx,
+        // callers check the mask before consuming any optional field.
+        self.copyout(arg, &data[..size.min(data.len())])?;
+        Ok(0)
+    }
+
     pub(crate) fn pidfd_target(&self, fd: i32) -> Result<(i32, bool)> {
         let Target::Event(EventTarget::Pid(id)) = self.fd_target(fd)? else {
             return Err(EBADF);
@@ -80,5 +121,49 @@ impl Kernel<'_> {
         // Use the same permission, existence, and signal-queue path as kill().
         self.send(pid, info)?;
         Ok(0)
+    }
+}
+
+fn pid_info(pid: i32, ppid: i32, group: Option<u64>, state: State, wanted: u64) -> [u8; 72] {
+    const PID: u64 = 1;
+    const CREDS: u64 = 2;
+    const CGROUP: u64 = 4;
+    const EXIT: u64 = 8;
+    // The single-UID profile has eight zero-valued UID/GID fields.
+    let mut data = [0; 72];
+    let mut mask = PID | CREDS;
+    if let Some(ino) = group {
+        mask |= CGROUP;
+        data[8..16].copy_from_slice(&ino.to_le_bytes());
+    }
+    data[16..20].copy_from_slice(&pid.to_le_bytes());
+    data[20..24].copy_from_slice(&pid.to_le_bytes());
+    data[24..28].copy_from_slice(&ppid.to_le_bytes());
+    if let State::Zombie(status) = state
+        && wanted & EXIT != 0
+    {
+        mask |= EXIT;
+        data[60..64].copy_from_slice(&status.to_le_bytes());
+    }
+    data[..8].copy_from_slice(&mask.to_le_bytes());
+    data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pidfd_info_marks_only_fields_with_current_data() {
+        let live = pid_info(17, 4, None, State::Live, u64::MAX);
+        assert_eq!(&live[..8], &3u64.to_le_bytes());
+        assert_eq!(&live[16..28], &[17, 0, 0, 0, 17, 0, 0, 0, 4, 0, 0, 0]);
+        assert_eq!(&live[28..], &[0; 44]);
+        let zombie = pid_info(23, 1, Some(0x1203), State::Zombie(37 << 8), 8);
+        assert_eq!(&zombie[..8], &15u64.to_le_bytes());
+        assert_eq!(&zombie[8..16], &0x1203u64.to_le_bytes());
+        assert_eq!(&zombie[60..64], &(37u32 << 8).to_le_bytes());
+        let requested_pid = pid_info(23, 1, None, State::Zombie(15), 1);
+        assert_eq!(requested_pid[0], 3);
+        assert_eq!(requested_pid[60], 0);
     }
 }

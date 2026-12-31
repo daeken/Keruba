@@ -14,6 +14,7 @@ mod wait;
 
 const SIGCHLD: u8 = 17;
 const VM: usize = 0x100;
+const PIDFD: usize = 0x1000;
 const VFORK: usize = 0x4000;
 const SETTLS: usize = 0x80000;
 const PARENT_SETTID: usize = 0x100000;
@@ -24,7 +25,15 @@ impl Kernel<'_> {
     fn clone_process(&mut self, args: [usize; 6]) -> Result<usize> {
         let [flags, sp, ptid, tls, ctid, _] = args;
         if flags & 0xff != SIGCHLD as usize
-            || flags & !(0xff | VM | VFORK | SETTLS | PARENT_SETTID | CHILD_SETTID | CHILD_CLEARTID)
+            || flags
+                & !(0xff
+                    | VM
+                    | VFORK
+                    | PIDFD
+                    | SETTLS
+                    | PARENT_SETTID
+                    | CHILD_SETTID
+                    | CHILD_CLEARTID)
                 != 0
         {
             return Err(22);
@@ -37,7 +46,11 @@ impl Kernel<'_> {
         if flags & SETTLS != 0 {
             crate::x86_abi::validate_tls_base(tls)?;
         }
-        if flags & PARENT_SETTID != 0 {
+        // Legacy clone shares the output slot for PIDFD and PARENT_SETTID.
+        if flags & (PIDFD | PARENT_SETTID) == PIDFD | PARENT_SETTID {
+            return Err(22);
+        }
+        if flags & (PARENT_SETTID | PIDFD) != 0 {
             self.check_write(ptid, 4)?
         }
         if flags & CHILD_SETTID != 0 {
@@ -61,22 +74,47 @@ impl Kernel<'_> {
                 return Err(e);
             }
         };
-        let mut ctx = if vfork {
-            parent.state = State::Vfork;
-            parent.saved_regs = Some(parent.ctx().regs);
-            parent.context.take().unwrap()
+        // Create the process description after copying the descriptor table.
+        // A process must not inherit the handle its parent gets for it.
+        let duplicate = if vfork {
+            None
         } else {
-            let space = match self.memory.duplicate(&parent.ctx().space) {
-                Ok(s) => s,
-                Err(e) => {
+            match self.memory.duplicate(&parent.ctx().space) {
+                Ok(space) => Some(space),
+                Err(error) => {
                     self.files
                         .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
                         .unwrap();
                     self.fs.release(cwd).unwrap();
-                    return Err(e);
+                    return Err(error);
                 }
-            };
+            }
+        };
+        let parent_result = if flags & PIDFD != 0 {
+            match self.files.pidfd_open(&mut parent.fds, pid, 0) {
+                Ok(fd) => fd,
+                Err(error) => {
+                    if let Some(space) = duplicate {
+                        self.memory.destroy(space);
+                    }
+                    self.files
+                        .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
+                        .unwrap();
+                    self.fs.release(cwd).unwrap();
+                    return Err(error);
+                }
+            }
+        } else {
+            pid
+        };
+        // No operation below this point can fail. In particular, a failed
+        // pidfd allocation never leaves a vfork parent parked.
+        let mut ctx = if let Some(space) = duplicate {
             self.memory.bind(space, parent.ctx().regs)
+        } else {
+            parent.state = State::Vfork;
+            parent.saved_regs = Some(parent.ctx().regs);
+            parent.context.take().unwrap()
         };
         self.fs
             .retain_executable(parent.exe.as_ref().expect("live executable"))
@@ -89,13 +127,15 @@ impl Kernel<'_> {
         if flags & SETTLS != 0 {
             ctx.regs.tls = tls
         }
-        if flags & PARENT_SETTID != 0 {
+        if flags & (PARENT_SETTID | PIDFD) != 0 {
             let space = if vfork {
                 &ctx.space
             } else {
                 &parent.ctx().space
             };
-            self.memory.write(space, ptid, &pid.to_le_bytes()).unwrap()
+            self.memory
+                .write(space, ptid, &parent_result.to_le_bytes())
+                .unwrap()
         }
         if flags & CHILD_SETTID != 0 {
             self.memory.activate(&ctx.space);

@@ -737,15 +737,34 @@ impl Kernel<'_> {
         let node = self.fs_fd_node(fd, ENOTDIR)?;
         let mut cookie = self.files.offset(&self.task().fds, fd)?;
         let mut used = 0usize;
-        while let Some(entry) = self.fs.next_dirent(node, cookie)? {
-            let (bytes, len) = dirent_bytes(layout, entry.ino, entry.next, entry.kind, entry.name);
+        // Magic fd links live in the calling task's table, not in the VFS
+        // dentry array. Cookies 0 and 1 still name "." and "..". A later
+        // read resumes at the next descriptor number even after closes.
+        let list_fds = self.fs.info(node)? == Some(vfs::info::Info::Descriptors(self.current));
+        loop {
+            let ((bytes, len), next) = if list_fds && cookie >= 2 {
+                let Some(n) =
+                    (cookie - 2..fd::MAX_FDS as u64).find(|&n| self.fd_target(n as i32).is_ok())
+                else {
+                    break;
+                };
+                let next = n + 3;
+                (descriptor_dirent(layout, self.task().pid, n), next)
+            } else {
+                let Some(entry) = self.fs.next_dirent(node, cookie)? else {
+                    break;
+                };
+                (
+                    dirent_bytes(layout, entry.ino, entry.next, entry.kind, entry.name),
+                    entry.next,
+                )
+            };
             if len > size - used {
                 if used == 0 {
                     return Err(EINVAL);
                 }
                 break;
             }
-            let next = entry.next;
             let result = out
                 .checked_add(used)
                 .ok_or(EFAULT)
@@ -1186,6 +1205,22 @@ enum DirentLayout {
     Legacy,
 }
 
+fn descriptor_dirent(layout: DirentLayout, pid: i32, fd: u64) -> ([u8; DIRENT_MAX], usize) {
+    let mut digits = [0; 20];
+    let mut i = digits.len();
+    let mut n = fd;
+    loop {
+        i -= 1;
+        digits[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let ino = (1u64 << 61) | ((pid as u64) << 16) | fd;
+    dirent_bytes(layout, ino, fd + 3, 10, &digits[i..])
+}
+
 fn dirent_bytes(
     layout: DirentLayout,
     ino: u64,
@@ -1363,6 +1398,18 @@ mod tests {
         assert_eq!(&bytes[136..140], &0u32.to_le_bytes());
         assert_eq!(&bytes[140..144], &123u32.to_le_bytes());
         assert!(bytes[144..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn proc_descriptor_records_resume_after_the_current_fd() {
+        for (fd, name) in [(0, b"0".as_slice()), (9, b"9"), (10, b"10"), (63, b"63")] {
+            let (record, len) = descriptor_dirent(DirentLayout::Wide, 123, fd);
+            assert_eq!(&record[8..16], &(fd + 3).to_le_bytes());
+            assert_eq!(record[18], 10);
+            assert_eq!(&record[19..19 + name.len()], name);
+            assert_eq!(record[19 + name.len()], 0);
+            assert_eq!(len, 24);
+        }
     }
 
     #[test]

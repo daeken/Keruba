@@ -568,6 +568,12 @@ impl Kernel<'_> {
         if self.files.getfl(&self.task().fds, fd)? & O_PATH != 0 {
             return Err(EBADF);
         }
+        // PIDFD_GET_INFO has an extensible size in the ioctl command.
+        if request & 0xc000_ffff == 0xc000_ff0b
+            && let Target::Event(fd::EventTarget::Pid(id)) = target
+        {
+            return self.pidfd_info(id, request, arg);
+        }
         if request == 0x5421 {
             // FIONBIO
             let mut raw = [0; 4];
