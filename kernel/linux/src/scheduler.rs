@@ -216,8 +216,17 @@ impl Kernel<'_> {
             if cpu != 0 {
                 let ctx = task.context.take().unwrap();
                 task.remote_pages = ctx.space.resident();
+                // File aliases share mutable bytes with other user roots.
+                // Let affinity select a worker, but wait for its return
+                // before touching the file cache or admitting another alias.
+                #[cfg(keruba_shared)]
+                let shared = ctx.space.has_shared();
                 let sent = self.memory.assign(cpu, i, ctx);
                 assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
+                #[cfg(keruba_shared)]
+                if shared {
+                    self.memory.await_trap(cpu, i);
+                }
                 continue;
             }
             if self.cpus > 1 {

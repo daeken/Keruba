@@ -1,0 +1,98 @@
+//! Arm file-cache window. Only the management CPU has a privileged mapping.
+//! Each published alias must agree with the software page table, including
+//! its access bits. File pages can never be executed.
+use super::super::shared::Entry;
+use super::{KERNEL, Mmu, PAGE, Perm, RO, clear, layout, publish};
+
+fn location(index: usize) -> usize {
+    assert!(index < layout::SHARED.len() / PAGE);
+    layout::SHARED.start + index * PAGE
+}
+
+fn descriptor(entry: Entry) -> u64 {
+    let base = location(entry.index()) as u64;
+    // EL0 data, non-global, inner-shareable, UXN and PXN.
+    const USER_PAGE: u64 = KERNEL | 0x843;
+    match entry.perm() {
+        Perm::None => base,
+        Perm::Read => base | USER_PAGE | RO,
+        Perm::Write => base | USER_PAGE,
+        Perm::Execute => unreachable!(),
+    }
+}
+
+impl Mmu {
+    pub(in super::super) fn verify_alias(
+        &self,
+        slot: usize,
+        region: usize,
+        va: usize,
+        entry: Entry,
+    ) {
+        let u = &self.tables.users[slot];
+        assert_eq!(u.l2.get(va / super::BLOCK), u.leaves[region].descriptor());
+        assert_eq!(u.leaves[region].get(va / PAGE % 512), descriptor(entry));
+    }
+
+    pub(in super::super) fn add_alias(
+        &mut self,
+        slot: usize,
+        region: usize,
+        va: usize,
+        entry: Entry,
+    ) {
+        let leaf = &mut self.tables.users[slot].leaves[region];
+        let i = va / PAGE % 512;
+        assert_eq!(leaf.get(i), 0);
+        leaf.set(i, descriptor(entry));
+        publish();
+        self.verify_alias(slot, region, va, entry);
+    }
+
+    pub(in super::super) fn remove_alias(
+        &mut self,
+        slot: usize,
+        region: usize,
+        va: usize,
+        entry: Entry,
+    ) {
+        self.verify_alias(slot, region, va, entry);
+        clear(&mut self.tables.users[slot].leaves[region], va / PAGE % 512);
+    }
+
+    pub(in super::super) fn load_cache(&self, index: usize, out: &mut [u8; PAGE]) {
+        // SAFETY: location checks the entire dedicated frame. CPU 0 alone
+        // can access file bytes while user aliases are stopped.
+        unsafe {
+            core::ptr::copy_nonoverlapping(location(index) as *const u8, out.as_mut_ptr(), PAGE)
+        };
+    }
+
+    pub(in super::super) fn store_cache(&mut self, index: usize, offset: usize, bytes: &[u8]) {
+        assert!(offset <= PAGE && bytes.len() <= PAGE - offset);
+        // SAFETY: caller holds the file-cache service on CPU 0 with all
+        // alias users stopped. The source is ordinary kernel storage.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                (location(index) + offset) as *mut u8,
+                bytes.len(),
+            )
+        };
+    }
+
+    pub(in super::super) fn scrub_cache(&mut self, index: usize) {
+        let ptr = location(index) as *mut u8;
+        // SAFETY: every leaf for this frame has been withdrawn. The
+        // physical window is disjoint from the image and boot inputs.
+        unsafe { core::ptr::write_bytes(ptr, 0, PAGE) };
+        super::sync_zero();
+        for i in 0..PAGE / 8 {
+            // SAFETY: a checked, aligned, privileged file frame.
+            assert_eq!(
+                unsafe { core::ptr::read_volatile(ptr.cast::<u64>().add(i)) },
+                0
+            );
+        }
+    }
+}

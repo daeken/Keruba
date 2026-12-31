@@ -2,6 +2,9 @@
 //! dereferences stay here. The Linux personality only receives checked copies.
 #![allow(unsafe_code)]
 use super::{Effect, Ledger, Memory, Perm, Registers, user_leaf};
+#[cfg(keruba_shared)]
+#[path = "shared_leaf.rs"]
+mod shared_leaf;
 use arch_aarch64::{
     console::Uart,
     cpu, emergency,
@@ -186,6 +189,13 @@ impl Tables {
             if layout::POOL_EXTRA.contains(&pa) {
                 continue;
             }
+            // Only CPU 0 sees the file-cache window. Its kernel alias
+            // is privileged and execute-never, including between leases.
+            #[cfg(keruba_shared)]
+            if layout::SHARED.contains(&pa) {
+                self.ram.set((pa / BLOCK) % 512, pa as u64 | KERNEL | 1);
+                continue;
+            }
             self.ram
                 .set((pa / BLOCK) % 512, pa as u64 | KERNEL | RO | 1);
         }
@@ -325,6 +335,8 @@ const _: () = {
     {
         assert!(layout::POOL_EXTRA.start.is_multiple_of(BLOCK));
         assert!(layout::POOL_EXTRA.end.is_multiple_of(BLOCK));
+        assert!(layout::SHARED.start.is_multiple_of(BLOCK));
+        assert!(layout::SHARED.end.is_multiple_of(BLOCK));
         assert!(FRAMES == user_leaf::FRAME_COUNT + user_leaf::EXTRA_FRAMES);
     }
     #[cfg(not(feature = "large-root"))]

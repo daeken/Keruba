@@ -1,0 +1,166 @@
+use super::*;
+use crate::memory::test_bank;
+use keruba_linux::vfs::{OpenOptions, ROOT, tmpfs::Options};
+
+const VA: usize = 0x1800_0000;
+
+fn file(ram: &mut [u8]) -> (Vfs<'_>, Node) {
+    let mut fs = Vfs::new(ram);
+    let covered = fs.mkdir(ROOT, b"run", 0o755, 0).unwrap();
+    fs.mount_tmpfs(covered, b"tmpfs", 0, Options::parse(b"size=64K").unwrap())
+        .unwrap();
+    let node = fs
+        .open(
+            ROOT,
+            b"run/seqnum",
+            OpenOptions {
+                write: true,
+                read: true,
+                create: true,
+                mode: 0o600,
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap();
+    fs.fallocate_tmpfs(node, 0, 0, 24).unwrap();
+    (fs, node)
+}
+
+fn mapping(node: Node, va: usize) -> Mapping {
+    Mapping {
+        range: va..va + PAGE,
+        node,
+        offset: 0,
+        perm: Perm::Write,
+        writable: true,
+        replace: false,
+    }
+}
+
+#[test]
+fn shared_tail_and_aliases_keep_one_pinned_page_until_the_last_exit() {
+    let mut ram = [0; PAGE * 3];
+    let (mut fs, node) = file(&mut ram);
+    let mut mem = test_bank();
+    let mut space = mem.space().unwrap();
+    mem.activate(&space);
+    for va in [VA, VA + PAGE] {
+        mem.map_shared(&mut space, &mut fs, mapping(node, va))
+            .unwrap();
+    }
+    assert_eq!(mem.shared.used, 1);
+    assert_eq!(space.resident(), 2);
+    mem.write(&space, VA, b"one").unwrap();
+    let mut out = [0; 3];
+    mem.read(&space, VA + PAGE, &mut out).unwrap();
+    assert_eq!(&out, b"one");
+    mem.write(&space, VA + 24, b"tail").unwrap();
+    mem.sync_mapping(&mut fs, &space, VA, VA + PAGE).unwrap();
+    assert_eq!(fs.regular(node).unwrap().len(), 24);
+    assert_eq!(&fs.regular(node).unwrap()[..3], b"one");
+    let child = mem.duplicate(&space).unwrap();
+    assert_eq!(child.resident(), 2);
+    mem.destroy(space);
+    mem.reap_shared(&mut fs);
+    assert!(fs.has_shared_pages(node));
+    mem.activate(&child);
+    mem.write(&child, VA + PAGE, b"two").unwrap();
+    mem.destroy(child);
+    mem.reap_shared(&mut fs);
+    assert!(!fs.has_shared_pages(node));
+    assert_eq!(&fs.regular(node).unwrap()[..3], b"two");
+    assert_eq!(fs.regular(node).unwrap().len(), 24);
+    fs.release(node).unwrap();
+    fs.assert_drained();
+    mem.assert_drained();
+}
+
+#[test]
+fn read_only_file_authority_applies_to_every_mixed_page_before_a_copy_or_protect() {
+    let mut ram = [0; PAGE * 2];
+    let (mut fs, node) = file(&mut ram);
+    let mut mem = test_bank();
+    let mut s = mem.space().unwrap();
+    mem.activate(&s);
+    mem.map(&mut s, VA, VA + PAGE, Perm::Write, &[]).unwrap();
+    mem.write(&s, VA + PAGE - 1, b"a").unwrap();
+    let mut map = mapping(node, VA + PAGE);
+    map.writable = false;
+    assert_eq!(mem.map_shared(&mut s, &mut fs, map), Err(13));
+    assert!(!fs.has_shared_pages(node));
+    mem.map_shared(
+        &mut s,
+        &mut fs,
+        Mapping {
+            perm: Perm::Read,
+            writable: false,
+            ..mapping(node, VA + PAGE)
+        },
+    )
+    .unwrap();
+    assert_eq!(mem.write(&s, VA + PAGE - 1, b"bc"), Err(BAD_ADDRESS));
+    let mut bytes = [0; 2];
+    mem.read(&s, VA + PAGE - 1, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"a\0");
+    assert_eq!(mem.protect(&mut s, VA, VA + 2 * PAGE, Perm::Write), Err(13));
+    assert_eq!(
+        mem.protect(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::Execute),
+        Err(13)
+    );
+    assert_eq!(mem.check(&s, VA + PAGE, 1, true), Err(BAD_ADDRESS));
+    mem.protect(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::None)
+        .unwrap();
+    assert_eq!(mem.read(&s, VA + PAGE, &mut bytes), Err(BAD_ADDRESS));
+    assert_eq!(mem.check(&s, usize::MAX, 2, false), Err(BAD_ADDRESS));
+    assert_eq!(mem.check(&s, usize::MAX, 0, false), Ok(()));
+    mem.destroy(s);
+    mem.reap_shared(&mut fs);
+    fs.release(node).unwrap();
+    fs.assert_drained();
+    mem.assert_drained();
+}
+
+#[test]
+fn fixed_replacements_clean_up_only_superseded_pages() {
+    let mut ram = [0; PAGE * 3];
+    let (mut fs, node) = file(&mut ram);
+    let mut mem = test_bank();
+    let mut s = mem.space().unwrap();
+    mem.activate(&s);
+    mem.map_shared(&mut s, &mut fs, mapping(node, VA)).unwrap();
+    assert_eq!(fs.truncate(node, 0), Err(16));
+    mem.write(&s, VA, b"store").unwrap();
+    assert_eq!(mem.map_shared(&mut s, &mut fs, mapping(node, VA)), Err(17));
+    let invalid = Mapping {
+        offset: PAGE,
+        replace: true,
+        ..mapping(node, VA)
+    };
+    assert_eq!(mem.map_shared(&mut s, &mut fs, invalid), Err(95));
+    mem.map_shared(
+        &mut s,
+        &mut fs,
+        Mapping {
+            replace: true,
+            ..mapping(node, VA)
+        },
+    )
+    .unwrap();
+    mem.reap_shared(&mut fs);
+    assert_eq!(mem.shared.used, 1);
+    let mut bytes = [0; 5];
+    mem.read(&s, VA, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"store");
+    mem.map_private(&mut s, VA..VA + PAGE, Perm::Write, PAGE, true, |_| b"local")
+        .unwrap();
+    mem.reap_shared(&mut fs);
+    assert_eq!(mem.shared.used, 0);
+    assert_eq!(&fs.regular(node).unwrap()[..5], b"store");
+    mem.read(&s, VA, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"local");
+    fs.truncate(node, 0).unwrap();
+    fs.release(node).unwrap();
+    fs.assert_drained();
+    mem.destroy(s);
+    mem.assert_drained();
+}

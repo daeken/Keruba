@@ -84,7 +84,13 @@ impl Kernel<'_> {
                 let node = self.fs_fd_node(fd, ESPIPE)?;
                 self.fs.set_now(self.now());
                 if self.fs.on_tmpfs(node) {
-                    self.fs.fallocate_tmpfs(node, a[1] as u32, a[2] as i64, a[3] as i64)?;
+                    #[cfg(keruba_shared)]
+                    let previous = self.fs.stat(node)?.size as usize;
+                    self.fs
+                        .fallocate_tmpfs(node, a[1] as u32, a[2] as i64, a[3] as i64)?;
+                    #[cfg(keruba_shared)]
+                    self.memory
+                        .update_shared(&self.fs, node, previous..usize::MAX);
                     return Ok(0);
                 }
                 self.fs.fallocate_ext4(
@@ -249,10 +255,11 @@ impl Kernel<'_> {
                     fd::Target::File(dir) if !options.nofollow => dir,
                     _ => return Err(ENOTDIR),
                 },
-                None => self
-                    .fs
-                    .lookup_named_resolved(base, path, !options.nofollow, resolve)?
-                    .0,
+                None => {
+                    self.fs
+                        .lookup_named_resolved(base, path, !options.nofollow, resolve)?
+                        .0
+                }
             };
             let name = self.fs.tmpfile(directory, options)?;
             (name.node(), Some(name))
@@ -702,8 +709,13 @@ impl Kernel<'_> {
             _ => return Err(EINVAL),
         }
         self.fs.set_now(self.now());
+        #[cfg(keruba_shared)]
+        let previous = self.fs.stat(node)?.size as usize;
         #[cfg(feature = "disk")]
         self.disk.truncate(&mut self.fs, node, len as u64)?;
+        #[cfg(keruba_shared)]
+        self.memory
+            .update_shared(&self.fs, node, previous..len as usize);
         #[cfg(not(feature = "disk"))]
         self.fs.truncate(node, len as u64)?;
         Ok(0)
@@ -721,8 +733,13 @@ impl Kernel<'_> {
             return Err(EINVAL);
         }
         self.fs.set_now(self.now());
+        #[cfg(keruba_shared)]
+        let previous = self.fs.stat(node)?.size as usize;
         #[cfg(feature = "disk")]
         self.disk.truncate(&mut self.fs, node, len as u64)?;
+        #[cfg(keruba_shared)]
+        self.memory
+            .update_shared(&self.fs, node, previous..len as usize);
         #[cfg(not(feature = "disk"))]
         self.fs.truncate(node, len as u64)?;
         Ok(0)

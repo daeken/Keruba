@@ -1,6 +1,6 @@
-//! Linux private mappings, image protections, and the upward-growing brk.
-//! Backed pages are eager snapshots. File ranges beyond EOF reserve address
-//! space with no accessible page.
+//! Linux mappings, image protections, and the upward-growing brk.
+//! Private pages are eager snapshots with reservations past EOF. Arm
+//! large-root can also map resident tmpfs pages from the shared cache.
 
 use crate::{Kernel, memory::Perm, sysfs::O_PATH};
 use keruba_linux::{
@@ -72,7 +72,8 @@ impl Kernel<'_> {
         if len == 0 || !offset.is_multiple_of(PAGE) {
             return Err(22);
         }
-        if flags & 3 != 2
+        let shared = cfg!(keruba_shared) && flags & 3 == 1 && flags & ANON == 0;
+        if (!shared && flags & 3 != 2)
             || flags & !(3 | FIXED | ANON | NOREPLACE | 0x4000 | 0x20000 | 0x8000 | 0x800) != 0
         {
             return Err(95);
@@ -106,7 +107,7 @@ impl Kernel<'_> {
         let fixed = flags & (FIXED | NOREPLACE) != 0;
         let replace = flags & FIXED != 0 && flags & NOREPLACE == 0;
         let mut start = if fixed { hint } else { hint & !(PAGE - 1) };
-        let s = &self.task().ctx().space;
+        let s = &self.tasks[self.current].ctx().space;
         let clear = |at: usize| {
             bounds(at, bytes)
                 .is_ok_and(|end| (at..end).step_by(PAGE).all(|v| !self.memory.mapped(s, v)))
@@ -130,6 +131,29 @@ impl Kernel<'_> {
             if start > END - bytes {
                 return Err(12);
             }
+        }
+        #[cfg(keruba_shared)]
+        if let Some(node) = file {
+            let range = start..start + bytes;
+            if shared {
+                let access = self.files.getfl(&self.task().fds, fd as i32)?;
+                let writable = access & 3 == 2;
+                self.memory.map_shared(
+                    &mut self.tasks[self.current].ctx_mut().space,
+                    &mut self.fs,
+                    crate::memory::Mapping {
+                        range,
+                        node,
+                        offset,
+                        perm,
+                        writable,
+                        replace,
+                    },
+                )?;
+                return Ok(start);
+            }
+            self.memory
+                .flush_shared(&mut self.fs, node, offset..offset.saturating_add(bytes));
         }
         #[cfg(feature = "disk")]
         if let Some(node) = file
@@ -222,6 +246,29 @@ impl Kernel<'_> {
                 Ok(0)
             }
             222 => self.mmap(a),
+            #[cfg(keruba_shared)]
+            227 => {
+                const ASYNC: usize = 1;
+                const INVALIDATE: usize = 2;
+                const SYNC: usize = 4;
+                let [start, len, flags, ..] = a;
+                if !start.is_multiple_of(PAGE)
+                    || flags & !(ASYNC | INVALIDATE | SYNC) != 0
+                    || flags & (ASYNC | SYNC) == ASYNC | SYNC
+                {
+                    return Err(22);
+                }
+                if len != 0 {
+                    let end = bounds(start, len)?;
+                    self.memory.sync_mapping(
+                        &mut self.fs,
+                        &self.tasks[self.current].ctx().space,
+                        start,
+                        end,
+                    )?;
+                }
+                Ok(0)
+            }
             226 => {
                 if a[1] == 0 {
                     return Ok(0);

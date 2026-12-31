@@ -27,6 +27,8 @@ pub(super) struct Mmu {
     pages: BTreeMap<usize, Box<[u8; PAGE]>>,
     roots: BTreeMap<(usize, usize), usize>,
     leaves: BTreeMap<(usize, usize), Effect>,
+    #[cfg(keruba_shared)]
+    aliases: BTreeMap<(usize, usize), super::shared::Entry>,
     pub(super) forged: Option<Effect>,
     pub(super) dirty: Option<usize>,
 }
@@ -53,6 +55,44 @@ impl Mmu {
                 .keys()
                 .any(|&(s, v)| s == slot && v / super::REGION == va / super::REGION)
         )
+    }
+    #[cfg(keruba_shared)]
+    pub(super) fn verify_alias(&self, slot: usize, r: usize, va: usize, e: super::shared::Entry) {
+        assert_eq!(self.roots.get(&(slot, r)), Some(&(va / super::REGION)));
+        assert_eq!(self.aliases.get(&(slot, va)), Some(&e));
+        assert!(!self.leaves.contains_key(&(slot, va)));
+    }
+    #[cfg(keruba_shared)]
+    pub(super) fn add_alias(&mut self, slot: usize, r: usize, va: usize, e: super::shared::Entry) {
+        assert!(self.aliases.insert((slot, va), e).is_none());
+        self.verify_alias(slot, r, va, e)
+    }
+    #[cfg(keruba_shared)]
+    pub(super) fn remove_alias(
+        &mut self,
+        slot: usize,
+        r: usize,
+        va: usize,
+        e: super::shared::Entry,
+    ) {
+        self.verify_alias(slot, r, va, e);
+        self.aliases.remove(&(slot, va)).unwrap();
+    }
+    #[cfg(keruba_shared)]
+    pub(super) fn load_cache(&self, i: usize, out: &mut [u8; PAGE]) {
+        out.copy_from_slice(self.pages[&(FRAMES + i)].as_ref())
+    }
+    #[cfg(keruba_shared)]
+    pub(super) fn store_cache(&mut self, i: usize, offset: usize, bytes: &[u8]) {
+        self.pages
+            .entry(FRAMES + i)
+            .or_insert_with(|| Box::new([0xba; PAGE]))[offset..offset + bytes.len()]
+            .copy_from_slice(bytes)
+    }
+    #[cfg(keruba_shared)]
+    pub(super) fn scrub_cache(&mut self, i: usize) {
+        assert!(!self.aliases.values().any(|e| e.index() == i));
+        self.pages.get_mut(&(FRAMES + i)).unwrap().fill(0)
     }
     pub(super) fn frame(&self, slot: usize, r: usize, va: usize) -> Option<usize> {
         assert_eq!(self.roots.get(&(slot, r)), Some(&(va / super::REGION)));
@@ -96,26 +136,35 @@ impl Mmu {
         assert_eq!(e.perm, Perm::None);
         out.copy_from_slice(self.pages[&e.frame].as_ref())
     }
-    fn translate(&self, addr: usize) -> (Effect, usize) {
+    fn translate(&self, addr: usize) -> (usize, Perm, usize) {
+        #[cfg(keruba_shared)]
+        if let Some(entry) = self
+            .aliases
+            .get(&(self.active.unwrap(), addr & !(PAGE - 1)))
+        {
+            assert_ne!(entry.perm(), Perm::None);
+            return (FRAMES + entry.index(), entry.perm(), addr % PAGE);
+        }
         let e = self.leaves[&(self.active.unwrap(), addr & !(PAGE - 1))];
         assert_ne!(e.perm, Perm::None);
-        (e, addr % PAGE)
+        (e.frame, e.perm, addr % PAGE)
     }
     pub(super) fn read(&self, mut addr: usize, mut out: &mut [u8]) {
         while !out.is_empty() {
-            let (e, off) = self.translate(addr);
+            let (frame, perm, off) = self.translate(addr);
             let n = out.len().min(PAGE - off);
-            out[..n].copy_from_slice(&self.pages[&e.frame][off..off + n]);
+            assert_ne!(perm, Perm::None);
+            out[..n].copy_from_slice(&self.pages[&frame][off..off + n]);
             out = &mut out[n..];
             addr += n;
         }
     }
     pub(super) fn write(&mut self, mut addr: usize, mut bytes: &[u8]) {
         while !bytes.is_empty() {
-            let (e, off) = self.translate(addr);
-            assert_eq!(e.perm, Perm::Write);
+            let (frame, perm, off) = self.translate(addr);
+            assert_eq!(perm, Perm::Write);
             let n = bytes.len().min(PAGE - off);
-            self.pages.get_mut(&e.frame).unwrap()[off..off + n].copy_from_slice(&bytes[..n]);
+            self.pages.get_mut(&frame).unwrap()[off..off + n].copy_from_slice(&bytes[..n]);
             bytes = &bytes[n..];
             addr += n;
         }

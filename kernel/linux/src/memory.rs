@@ -24,6 +24,11 @@ mod platform;
 #[cfg(test)]
 #[path = "test_platform.rs"]
 mod platform;
+#[cfg(keruba_shared)]
+#[path = "shared.rs"]
+mod shared;
+#[cfg(keruba_shared)]
+pub(crate) use shared::Mapping;
 #[path = "range.rs"]
 mod range;
 #[path = "registers.rs"]
@@ -92,6 +97,8 @@ pub struct Space {
     reserved_principal: u64,
     regions: [Region; REGIONS],
     resident: usize,
+    #[cfg(keruba_shared)]
+    shared: usize,
 }
 impl Space {
     fn region(&self, addr: usize) -> Option<usize> {
@@ -99,7 +106,15 @@ impl Space {
         self.regions.iter().position(|r| r.base == base)
     }
     pub fn resident(&self) -> usize {
-        self.resident
+        #[cfg(keruba_shared)]
+        let shared = self.shared;
+        #[cfg(not(keruba_shared))]
+        let shared = 0;
+        self.resident + shared
+    }
+    #[cfg(keruba_shared)]
+    pub(crate) fn has_shared(&self) -> bool {
+        self.shared != 0
     }
 }
 
@@ -140,6 +155,8 @@ pub struct Memory {
     mmu: Mmu,
     ledger: &'static mut Ledger,
     reservations: &'static mut ReservationTable,
+    #[cfg(keruba_shared)]
+    shared: &'static mut shared::Tables,
     serial: u64,
     live: [Authority; SPACES],
     retired: u64,
@@ -171,11 +188,14 @@ impl Memory {
         mmu: Mmu,
         ledger: &'static mut Ledger,
         reservations: &'static mut ReservationTable,
+        #[cfg(keruba_shared)] shared: &'static mut shared::Tables,
     ) -> Self {
         Self {
             mmu,
             ledger,
             reservations,
+            #[cfg(keruba_shared)]
+            shared,
             serial: 0,
             live: [Authority::EMPTY; SPACES],
             retired: 0,
@@ -218,6 +238,8 @@ impl Memory {
             reserved_principal,
             regions: [UNUSED; REGIONS],
             resident: 0,
+            #[cfg(keruba_shared)]
+            shared: 0,
         }
     }
     fn authorize(&self, space: &Space) {
@@ -330,6 +352,10 @@ impl Memory {
         assert!(authority::owns_effects(self.live[s.key.slot], s.key));
         let va = addr & !(PAGE - 1);
         let region = s.region(va)?;
+        #[cfg(keruba_shared)]
+        if self.alias(s, va).is_some() {
+            return None;
+        }
         let frame = self.mmu.frame(s.key.slot, region, va)?;
         let e = retirement::current(self.ledger.records()[frame]).expect("leaf without live lease");
         assert!(e.space == s.key && e.va == va && e.frame == frame);
@@ -340,6 +366,13 @@ impl Memory {
         access::selected(&self.live, self.ledger.records(), space, e, write)
     }
     pub fn mapped(&self, s: &Space, addr: usize) -> bool {
+        #[cfg(keruba_shared)]
+        if s.has_shared() {
+            self.authorize(s);
+            if self.alias(s, addr).is_some() {
+                return true;
+            }
+        }
         self.lookup(s, addr).is_some() || self.beyond_eof(s, addr).is_some()
     }
     fn beyond_eof(&self, s: &Space, addr: usize) -> Option<Perm> {
@@ -361,6 +394,10 @@ impl Memory {
     pub fn check(&self, s: &Space, addr: usize, len: usize, write: bool) -> Result<()> {
         if len != 0 {
             self.authorize(s);
+        }
+        #[cfg(keruba_shared)]
+        if s.has_shared() {
+            return self.check_mixed(s, addr, len, write);
         }
         let pages = CopyPages {
             memory: self,
@@ -593,6 +630,11 @@ impl Memory {
     }
     fn unmap_page(&mut self, s: &mut Space, va: usize) {
         if let Some(r) = s.region(va) {
+            #[cfg(keruba_shared)]
+            if let Some(entry) = self.alias(s, va) {
+                self.remove_alias(s, r, va, entry);
+                return;
+            }
             if self.reservations[s.key.slot][r].clear(va) {
                 self.release_region_page(s, r);
             } else if let Some(e) = self.effect(s, va) {
@@ -608,6 +650,13 @@ impl Memory {
         }
         let mut revisions = 0;
         for va in (start..end).step_by(PAGE) {
+            #[cfg(keruba_shared)]
+            if let Some(entry) = self.alias(s, va) {
+                if !entry.allows(perm) {
+                    return Err(13);
+                }
+                continue;
+            }
             let effect = self.lookup(s, va);
             let (old, text) = match effect {
                 Some(e) => (e.perm, e.text),
@@ -625,6 +674,11 @@ impl Memory {
         let mut ids = self.reserve_ids(revisions)?;
         for va in (start..end).step_by(PAGE) {
             let r = s.region(va).unwrap();
+            #[cfg(keruba_shared)]
+            if let Some(entry) = self.alias(s, va) {
+                self.protect_alias(s, r, va, entry, perm);
+                continue;
+            }
             let beyond_eof = &mut self.reservations[s.key.slot][r];
             if beyond_eof.get(va).is_some() {
                 beyond_eof.set(va, perm);
@@ -672,6 +726,11 @@ impl Memory {
                 continue;
             }
             for va in (r.base..r.base + REGION).step_by(PAGE) {
+                #[cfg(keruba_shared)]
+                if let Some(entry) = self.alias(s, va) {
+                    self.attach_alias(&mut child, va, entry);
+                    continue;
+                }
                 if let Some(perm) = self.reservations[s.key.slot][i].get(va) {
                     let text = self.reservations[s.key.slot][i].text(va);
                     self.reserve_unbacked(&mut child, va, perm, text);
@@ -688,7 +747,7 @@ impl Memory {
                 self.install(&mut child, va, e.perm, e.text, &page, &mut ids);
             }
         }
-        assert_eq!(s.resident, child.resident);
+        assert_eq!(s.resident(), child.resident());
         debug_assert_eq!(ids.last, ids.end);
         Ok(child)
     }
@@ -721,7 +780,7 @@ impl Memory {
             }
             assert_eq!(s.regions[i].base, EMPTY);
         }
-        assert_eq!(s.resident, 0);
+        assert_eq!(s.resident(), 0);
         assert!(self.reservations[key.slot].iter().all(ReservedPages::empty));
         let slot = &mut self.live[key.slot];
         *slot = authority::finish(*slot, key).expect("draining space authority");
@@ -738,6 +797,8 @@ impl Memory {
 impl Memory {
     pub fn assert_drained(&self) {
         self.no_flights();
+        #[cfg(keruba_shared)]
+        self.shared.assert_drained();
         assert!(self.live.iter().copied().all(authority::vacant));
         assert!(self.reservations.iter().flatten().all(ReservedPages::empty));
         assert!(self.ledger.records().iter().copied().all(retirement::free));
@@ -820,6 +881,8 @@ pub(crate) fn test_bank() -> Memory {
         Mmu::default(),
         Box::leak(Box::new(Ledger::EMPTY)),
         Box::leak(reservations.try_into().ok().unwrap()),
+        #[cfg(keruba_shared)]
+        Box::leak(Box::new(shared::Tables::EMPTY)),
     )
 }
 

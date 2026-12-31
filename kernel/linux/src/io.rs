@@ -10,9 +10,9 @@ use keruba_linux::{
 };
 
 mod events;
-mod record_lock;
 #[cfg(feature = "disk")]
 mod inotify;
+mod record_lock;
 
 const STAGE: usize = 16384;
 const MAX_IOV: usize = 64;
@@ -159,6 +159,12 @@ impl Kernel<'_> {
         match target {
             Target::File(n) => {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
+                #[cfg(keruba_shared)]
+                self.memory.flush_shared(
+                    &mut self.fs,
+                    n,
+                    off as usize..(off as usize).saturating_add(out.len()),
+                );
                 let size = match self.fs.info(n)? {
                     Some(info) => self.read_proc(info, off, out)?,
                     #[cfg(feature = "large-root")]
@@ -241,10 +247,22 @@ impl Kernel<'_> {
             Target::File(n) => {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
                 let append = flags & O_APPEND != 0;
+                #[cfg(keruba_shared)]
+                let previous = if self.fs.has_shared_pages(n) {
+                    self.fs.stat(n)?.size as usize
+                } else {
+                    0
+                };
                 #[cfg(feature = "disk")]
                 let (size, next) = self.disk.write(&mut self.fs, n, off, data, append)?;
                 #[cfg(not(feature = "disk"))]
                 let (size, next) = self.fs.write(n, off, data, append)?;
+                #[cfg(keruba_shared)]
+                if size != 0 && previous > 0 {
+                    let end = next as usize;
+                    self.memory
+                        .update_shared(&self.fs, n, (end - size).min(previous)..end);
+                }
                 #[cfg(feature = "disk")]
                 if flags & crate::sysfs::O_DSYNC != 0 && self.fs.on_ext4(n) {
                     self.disk.sync(&mut self.fs)?;
@@ -270,9 +288,10 @@ impl Kernel<'_> {
                 Ok(n)
             }
             #[cfg(keruba_network)]
-            Target::Socket(id) => self
-                .net
-                .write(id, data, self.tasks[self.current].pid, self.now()),
+            Target::Socket(id) => {
+                self.net
+                    .write(id, data, self.tasks[self.current].pid, self.now())
+            }
             Target::PipeWrite(_) => self.files.pipe_write(fds, fd, data),
             _ => Err(EBADF),
         }
@@ -321,6 +340,12 @@ impl Kernel<'_> {
         }
         let output = self.fd_target(dst)?;
         let mut stage = [0; STAGE];
+        #[cfg(keruba_shared)]
+        self.memory.flush_shared(
+            &mut self.fs,
+            file,
+            start as usize..(start as usize).saturating_add(count.min(STAGE)),
+        );
         let size = match self.fs.regular(file) {
             Ok(data) => {
                 let remaining = data.get(start as usize..).unwrap_or_default();
@@ -431,15 +456,19 @@ impl Kernel<'_> {
     fn ready(&mut self, fd: i32) -> Result<u16> {
         #[cfg(feature = "disk")]
         if let Some(ready) =
-            self.files.mount_poll(&self.tasks[self.current].fds, fd, self.mounts.epoch)?
+            self.files
+                .mount_poll(&self.tasks[self.current].fds, fd, self.mounts.epoch)?
         {
             return Ok(ready);
         }
         let target = self.fd_target(fd)?;
         let ready = self.ready_target(target)?;
         #[cfg(feature = "disk")]
-        if ready & POLLIN != 0 && let Target::Event(fd::EventTarget::Poller(poller)) = target {
-            self.files.mount_poll_poller(poller, self.task().pid, self.mounts.epoch);
+        if ready & POLLIN != 0
+            && let Target::Event(fd::EventTarget::Poller(poller)) = target
+        {
+            self.files
+                .mount_poll_poller(poller, self.task().pid, self.mounts.epoch);
         }
         Ok(ready)
     }

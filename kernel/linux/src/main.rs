@@ -462,12 +462,16 @@ impl Kernel<'_> {
                 self.process_call(num, a)
             }
             129..=139 => self.signal_call(num, a),
+            #[cfg(keruba_shared)]
+            227 => self.vm_call(num, a),
             214 | 215 | 222 | 226 => self.vm_call(num, a),
             279 => self.memfd_create(a[0], a[1] as u32),
             #[cfg(keruba_network)]
             198..=212 | 242 | 278 => self.socket_call(num, a),
             _ => self.system_call(num, a),
         };
+        #[cfg(keruba_shared)]
+        self.memory.reap_shared(&mut self.fs);
         #[cfg(keruba_network)]
         self.reap_unix_rights();
         self.refresh_events();

@@ -119,7 +119,7 @@ pub struct Mount {
     pub inodes: usize,
     pub mode: u32,
     pub(super) covered: Option<Node>,
-    slot: Slot,
+    pub(super) slot: Slot,
     id: u32,
     readonly: bool,
     label: Name,
@@ -349,6 +349,10 @@ impl Vfs<'_> {
 
     #[cfg(feature = "large-root")]
     pub fn set_tmpfs_flags(&mut self, root: Node, set: usize, clear: usize) -> Result<()> {
+        #[cfg(keruba_shared)]
+        if set & MS_RDONLY != 0 && self.has_mapped_files(root) {
+            return Err(16);
+        }
         let mount = self.tmpfs_at_root_mut(root)?;
         if mount.kind != Kind::Tmpfs || (set | clear) & !(FLAGS | MS_RDONLY) != 0 {
             return Err(EINVAL);
@@ -359,6 +363,10 @@ impl Vfs<'_> {
 
     #[cfg(feature = "large-root")]
     pub fn reconfigure_tmpfs(&mut self, root: Node, readonly: bool) -> Result<()> {
+        #[cfg(keruba_shared)]
+        if readonly && self.has_mapped_files(root) {
+            return Err(16);
+        }
         let mount = self.tmpfs_at_root_mut(root)?;
         if mount.kind != Kind::Tmpfs {
             return Err(EINVAL);

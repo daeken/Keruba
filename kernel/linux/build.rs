@@ -16,6 +16,10 @@ fn main() {
     if x86 {
         println!("cargo:rustc-cfg=keruba_x86");
     }
+    println!("cargo:rustc-check-cfg=cfg(keruba_shared)");
+    if !x86 && std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_some() {
+        println!("cargo:rustc-cfg=keruba_shared");
+    }
     let linker = root.join(if x86 { "linker-x86_64.ld" } else { "linker.ld" });
     println!("cargo:rerun-if-changed={}", linker.display());
     if guest {

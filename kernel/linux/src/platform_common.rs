@@ -8,6 +8,8 @@ use user_leaf::{
 };
 
 static mut LEDGER: Ledger = Ledger::EMPTY;
+#[cfg(keruba_shared)]
+static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
 static mut RESERVATIONS: super::ReservationTable = [[super::ReservedPages::EMPTY; REGIONS]; SPACES];
 // The linker includes the entire writeback arena in the kernel-only BSS.
 #[cfg(feature = "disk")]
@@ -91,6 +93,9 @@ unsafe fn start_personality(
         },
         ledger,
         reservations,
+        // SAFETY: one boot invocation, disjoint zero-initialized table.
+        #[cfg(keruba_shared)]
+        unsafe { &mut *addr_of_mut!(SHARED_TABLES) },
     );
     // SAFETY: one bootstrap entry, transport pages mapped above. The
     // disk profile reserves a distinct queue and DMA storage for the disk.

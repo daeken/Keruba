@@ -14,6 +14,8 @@ pub mod disk;
 #[path = "vfs/info.rs"]
 pub mod info;
 pub mod resolve;
+#[cfg(keruba_shared)]
+mod shared;
 #[cfg(feature = "disk")]
 pub mod inotify;
 pub mod memfd;
@@ -299,6 +301,8 @@ enum Walk<'a> {
 pub struct Vfs<'a> {
     ram: &'a mut [u8],
     pages: Pages,
+    #[cfg(keruba_shared)]
+    pinned: [u16; MAX_INODES],
     inodes: tables::Inodes<'a>,
     entries: tables::Entries<'a>,
     #[cfg(feature = "large-root")]
@@ -361,6 +365,8 @@ impl<'a> Vfs<'a> {
         Self {
             ram: &mut ram[..capacity],
             pages: Pages::EMPTY,
+            #[cfg(keruba_shared)]
+            pinned: [0; MAX_INODES],
             inodes,
             entries,
             #[cfg(feature = "large-root")]
@@ -702,6 +708,8 @@ impl<'a> Vfs<'a> {
 
     /// Shutdown has closed all tasks, descriptions, and terminal endpoints.
     pub fn assert_drained(&self) {
+        #[cfg(keruba_shared)]
+        assert!(self.pinned.iter().all(|&count| count == 0));
         assert!(self.inodes.iter().all(|inode| inode.refs == 0));
         assert!(self.detached.iter().all(|name| name.len == 0));
     }
@@ -1687,6 +1695,11 @@ impl<'a> Vfs<'a> {
         }
         let len = usize::try_from(len).map_err(|_| ENOSPC)?;
         let old_len = self.inodes[index].data.len;
+        // This eager file cache cannot invalidate live aliases on shrink.
+        #[cfg(keruba_shared)]
+        if len < old_len && self.has_shared_pages(node) {
+            return Err(16);
+        }
         #[cfg(feature = "disk")]
         if len != 0 && self.inodes[index].unloaded() {
             return Err(ENOSPC);

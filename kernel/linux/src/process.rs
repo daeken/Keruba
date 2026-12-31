@@ -284,6 +284,8 @@ impl Kernel<'_> {
             len += start;
         }
         let args = exec::Arguments::from_user(&self.memory, &self.task().ctx().space, argv, env)?;
+        #[cfg(keruba_shared)]
+        self.memory.flush_shared(&mut self.fs, file, 0..usize::MAX);
         let image = exec::load_node(
             &mut self.memory,
             &mut self.fs,
@@ -339,6 +341,8 @@ impl Kernel<'_> {
             self.memory.destroy(ctx.space)
         }
         task.pending = None;
+        #[cfg(keruba_shared)]
+        self.memory.reap_shared(&mut self.fs);
         #[cfg(keruba_network)]
         self.reap_unix_rights();
     }

@@ -15,6 +15,11 @@ pub const POOL: Range<usize> = geometry::POOL_START..geometry::POOL_END;
 pub const INPUTS: Range<usize> = geometry::INPUTS_START..geometry::INPUTS_END;
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 pub const POOL_EXTRA: Range<usize> = 0x4a00_0000..0x4e00_0000;
+/// File cache frames are distinct from private leases and the linked image.
+#[cfg(keruba_shared)]
+pub const SHARED: Range<usize> = POOL_EXTRA.end..0x4f00_0000;
+#[cfg(keruba_shared)]
+const _: () = assert!(SHARED.start < SHARED.end && SHARED.end <= RAM.end);
 
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 const _: () = assert!(POOL.end < POOL_EXTRA.start && POOL_EXTRA.end <= RAM.end);
@@ -46,7 +51,7 @@ pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
 
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 fn extra_overlaps(start: usize, end: usize) -> bool {
-    start < end && start < POOL_EXTRA.end && POOL_EXTRA.start < end
+    start < end && start < SHARED.end && POOL_EXTRA.start < end
 }
 
 /// The whole linked image, including tables, RAM filesystem arena, guard,
@@ -105,7 +110,9 @@ mod tests {
         assert_eq!(user_pool_bytes(), POOL.len() + POOL_EXTRA.len());
         assert_eq!(dtb_range(POOL_EXTRA.start - 32, 40), Err(Error::Dtb));
         assert_eq!(dtb_range(POOL_EXTRA.end - 8, 40), Err(Error::Dtb));
-        assert_eq!(dtb_range(POOL_EXTRA.end, 40).unwrap().start, POOL_EXTRA.end);
+        assert_eq!(dtb_range(SHARED.start, 40), Err(Error::Dtb));
+        assert_eq!(dtb_range(SHARED.end - 32, 40), Err(Error::Dtb));
+        assert_eq!(dtb_range(SHARED.end, 40).unwrap().start, SHARED.end);
         assert_eq!(
             admit(&boot, IMAGE.end, POOL_EXTRA.start, 40).unwrap_err(),
             Error::Dtb
@@ -121,8 +128,14 @@ mod tests {
                 admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap_err(),
                 Error::Initrd
             );
-            boot.initrd_start = POOL_EXTRA.end;
-            boot.initrd_end = POOL_EXTRA.end + PAGE;
+            boot.initrd_start = SHARED.start;
+            boot.initrd_end = SHARED.start + PAGE;
+            assert_eq!(
+                admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap_err(),
+                Error::Initrd
+            );
+            boot.initrd_start = SHARED.end;
+            boot.initrd_end = SHARED.end + PAGE;
             assert!(admit(&boot, IMAGE.end, INPUTS.start, 40).is_ok());
         }
     }

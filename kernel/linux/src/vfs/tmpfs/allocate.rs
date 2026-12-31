@@ -142,9 +142,20 @@ mod tests {
         let mut ram = [0; 4 * PAGE];
         let (mut fs, _, first) = fixture(&mut ram);
         let covered = fs.mkdir(ROOT, b"other", 0o755, 0).unwrap();
-        fs.mount_tmpfs(covered, b"tmpfs", 0, Options::parse(b"size=12K").unwrap()).unwrap();
+        fs.mount_tmpfs(covered, b"tmpfs", 0, Options::parse(b"size=12K").unwrap())
+            .unwrap();
         let mount = fs.lookup(ROOT, b"other", true).unwrap();
-        let second = fs.open(mount, b"second", OpenOptions { create: true, write: true, ..OpenOptions::default() }).unwrap();
+        let second = fs
+            .open(
+                mount,
+                b"second",
+                OpenOptions {
+                    create: true,
+                    write: true,
+                    ..OpenOptions::default()
+                },
+            )
+            .unwrap();
         let len = (3 * PAGE) as i64;
         fs.fallocate_tmpfs(first, KEEP_SIZE, 0, len).unwrap();
         assert_eq!(fs.fallocate_tmpfs(second, 0, 0, len), Err(ENOSPC));
