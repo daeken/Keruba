@@ -66,19 +66,23 @@ fn two_threads_round_trip_every_word() {
         core::array::from_fn(|i| id.wrapping_mul(107).wrapping_add(i as u64))
     }
     let slot = Exchange::new();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let wait = || {
-        assert!(Instant::now() < deadline, "stalled exchange");
+    // Detect a stall in an individual handoff. The host scheduler may
+    // deschedule either thread for much of the complete 8192-round run.
+    let end = Instant::now() + Duration::from_secs(120);
+    let deadline = || end.min(Instant::now() + Duration::from_secs(15));
+    let wait = |until: Instant, id: u64| {
+        assert!(Instant::now() < until, "stalled exchange at round {id}");
         thread::yield_now();
     };
     thread::scope(|scope| {
         scope.spawn(|| {
             for id in 0..ROUNDS {
+                let until = deadline();
                 let mut work = loop {
                     if let Some(w) = slot.begin() {
                         break w;
                     }
-                    wait();
+                    wait(until, id);
                 };
                 assert_eq!(work.value, packet(id));
                 work.value = packet(!id);
@@ -86,9 +90,10 @@ fn two_threads_round_trip_every_word() {
             }
         });
         for id in 0..ROUNDS {
+            let until = deadline();
             assert!(slot.post(packet(id)));
             while !slot.returned() {
-                wait();
+                wait(until, id);
             }
             assert_eq!(slot.collect(), Some(packet(!id)));
         }
