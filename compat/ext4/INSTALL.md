@@ -1,7 +1,7 @@
 # Install BusyBox from a running Keruba guest
 
-Start with the pinned [AArch64](../../README.md#run-busybox-on-aarch64)
-or [x86-64](../../README.md#run-busybox-on-x86-64) inputs and the
+Start with the pinned [AArch64](../../docs/running.md#run-busybox-on-aarch64)
+or [x86-64](../../docs/running.md#run-busybox-on-x86-64) inputs and the
 [offline formatter](README.md). The default commands use AArch64. See
 [the x86-64 example](#install-on-x86-64) for the other platform.
 Use a **new directory**. The installer writes a disposable raw disk under

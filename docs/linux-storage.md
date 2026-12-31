@@ -16,7 +16,7 @@ durable storage, boot through the disk launcher or the SSH disk option.
 
 | Goal | Command or guide | What lives in RAM |
 | --- | --- | --- |
-| Try the filesystem | [Create and boot a disk](../README.md#save-files-on-an-ext4-disk) with `scripts/linux_disk.py --root --create` | Volatile devices, proc and cached contents |
+| Try the filesystem | [Create and boot a disk](running.md#save-files-on-an-ext4-disk) with `scripts/linux_disk.py --root --create` | Volatile devices, proc and cached contents |
 | Populate a blank disk from Keruba | [Run the installer](../compat/ext4/INSTALL.md), then boot `root.img` | The installer starts in RAM. The next boot has no initrd. |
 | Keep a data volume separate | Omit `--root` and run `mount -n -t ext4 /dev/vda /mnt` | BusyBox, init and the rest of the RAM root |
 | Share files with a local SSH session | [Use the SSH disk option](../compat/dropbear/README.md#shared-ext4-data-disk) | The network archive, Dropbear and temporary login material |

@@ -1,7 +1,7 @@
 # Linux userspace on x86-64
 
 Keruba runs native, static x86-64 Linux programs in ring 3. The [launch
-commands](../README.md#run-busybox-on-x86-64) and [reproducible inputs](../compat/x86_64/README.md)
+commands](running.md#run-busybox-on-x86-64) and [reproducible inputs](../compat/x86_64/README.md)
 cover BusyBox, Dropbear and read-write ext4. This is the same Linux
 personality that runs on AArch64. The older [one-line serial
 probe](x86-boot-contract.md) has its own build and acceptance criteria.

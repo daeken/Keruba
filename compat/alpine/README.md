@@ -76,7 +76,11 @@ server tools from the [Dropbear build](../dropbear/README.md) in
 uses a separate kernel built with `--network --disk`. Your persistent
 serial image stays untouched. Changes in the SSH guest disappear on exit.
 
+On a new checkout, cache the dependencies for the network build once.
+The launcher builds the kernel offline.
+
 ```sh
+cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml
 python3 -B compat/alpine/console.py --cpus 4
 ```
 
