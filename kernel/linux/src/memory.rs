@@ -29,15 +29,21 @@ mod platform;
 mod shared;
 #[cfg(keruba_shared)]
 pub(crate) use shared::Mapping;
+#[cfg(all(keruba_x86, feature = "large-root"))]
+#[path = "x86/banks.rs"]
+mod banks;
 #[path = "range.rs"]
 mod range;
 #[path = "registers.rs"]
 mod registers;
 #[path = "retirement.rs"]
 mod retirement;
-#[cfg(feature = "server-root")]
+#[cfg(all(not(keruba_x86), feature = "server-root"))]
 #[path = "server_leaf.rs"]
 mod server_leaf;
+#[cfg(all(keruba_x86, feature = "server-root"))]
+#[path = "x86/text_leaf.rs"]
+mod text_leaf;
 #[cfg_attr(keruba_x86, path = "x86/user_leaf.rs")]
 #[cfg_attr(not(keruba_x86), path = "user_leaf.rs")]
 mod user_leaf;
@@ -846,9 +852,9 @@ impl Memory {
         *slot = authority::finish(*slot, key).expect("draining space authority");
     }
 
-    #[cfg(not(keruba_x86))]
+    #[cfg(any(not(keruba_x86), all(test, feature = "server-root")))]
     pub fn executable(&self, s: &Space, addr: usize) -> bool {
-        if !addr.is_multiple_of(4) {
+        if !cfg!(keruba_x86) && !addr.is_multiple_of(4) {
             return false;
         }
         #[cfg(feature = "server-root")]

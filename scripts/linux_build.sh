@@ -20,10 +20,6 @@ for arg; do
         *) echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root] [--trace]" >&2; exit 2 ;;
     esac
 done
-if [[ -n $server && $target == x86_64-unknown-none ]]; then
-    echo "--server-root needs the Arm memory layout" >&2
-    exit 2
-fi
 if [[ $target != x86_64-unknown-none ]]; then
     objcopy="$(python3 -B - <<'PY'
 from scripts.rust_tools import llvm_tool

@@ -1,4 +1,6 @@
-//! Physical planning for the 512 MiB virt profile. This checks geometry only.
+//! 512 MiB bank geometry. On Arm these are physical addresses. On q35
+//! they name the same regions above the 1 GiB supervisor offset. The
+//! platform translates them and checks the firmware map before use.
 //! Only the single bootstrap entry may consume a plan to mint a RAM bank.
 
 use crate::fdt::Boot;
@@ -16,7 +18,7 @@ pub const RAM: Range<usize> = geometry::RAM_START..geometry::RAM_END;
 pub const IMAGE: Range<usize> = geometry::IMAGE_START..geometry::IMAGE_END;
 pub const POOL: Range<usize> = geometry::POOL_START..geometry::POOL_END;
 pub const INPUTS: Range<usize> = geometry::INPUTS_START..geometry::INPUTS_END;
-#[cfg(all(feature = "large-root", not(keruba_x86)))]
+#[cfg(feature = "large-root")]
 pub const POOL_EXTRA: Range<usize> = 0x4a00_0000..0x4e00_0000;
 /// File cache frames are distinct from private leases and the linked image.
 #[cfg(keruba_shared)]
@@ -101,13 +103,13 @@ pub const FILE_ARENA: usize = if cfg!(feature = "server-root") {
     MAX_ARCHIVE
 };
 
-#[cfg(all(feature = "large-root", not(keruba_x86)))]
+#[cfg(feature = "large-root")]
 const _: () = assert!(POOL.end < POOL_EXTRA.start && POOL_EXTRA.end <= RAM.end);
 
 pub const fn user_pool_bytes() -> usize {
-    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    #[cfg(feature = "large-root")]
     let extra = POOL_EXTRA.end - POOL_EXTRA.start + (SERVER_POOL.end - SERVER_POOL.start);
-    #[cfg(not(all(feature = "large-root", not(keruba_x86))))]
+    #[cfg(not(feature = "large-root"))]
     let extra = 0;
     POOL.end - POOL.start + extra
 }
@@ -115,7 +117,7 @@ pub const fn user_pool_bytes() -> usize {
 #[derive(Debug)]
 pub struct Plan {
     pub pool: Range<usize>,
-    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    #[cfg(feature = "large-root")]
     pub extra_pool: Range<usize>,
     #[cfg(feature = "server-root")]
     pub extra_shared: bool,
@@ -124,14 +126,14 @@ pub struct Plan {
 
 pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
     let tree = geometry::dtb_range(addr, len)?;
-    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    #[cfg(feature = "large-root")]
     if extra_overlaps(tree.start, tree.end) {
         return Err(Error::Dtb);
     }
     Ok(tree.start..tree.end)
 }
 
-#[cfg(all(feature = "large-root", not(keruba_x86)))]
+#[cfg(feature = "large-root")]
 fn extra_overlaps(start: usize, end: usize) -> bool {
     start < end && start < TEXT.end && POOL_EXTRA.start < end
 }
@@ -165,7 +167,7 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
             end: boot.initrd_end,
         }),
     })?;
-    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    #[cfg(feature = "large-root")]
     {
         dtb_range(dtb, len)?;
         // Even a loader-supplied archive unused by disk-root startup must
@@ -176,7 +178,7 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
     }
     Ok(Plan {
         pool: checked.pool.start..checked.pool.end,
-        #[cfg(all(feature = "large-root", not(keruba_x86)))]
+        #[cfg(feature = "large-root")]
         extra_pool: POOL_EXTRA,
         // Use the supplied initrd extent even when the archive is unused.
         #[cfg(feature = "server-root")]
@@ -250,7 +252,7 @@ mod tests {
         ));
     }
 
-    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    #[cfg(feature = "large-root")]
     #[test]
     fn boot_inputs_cannot_cover_the_supplemental_bank() {
         let mut boot = Boot {

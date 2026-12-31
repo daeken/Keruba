@@ -10,6 +10,16 @@ PHDRS {
 }
 OFFSET = 0x40000000;
 SECTIONS {
+    /* Clear high disk arenas only after PVH RAM admission. These are
+       virtual supervisor addresses and do not extend the boot payload. */
+    .server 0x4f000000 (NOLOAD) : {
+        *(.bss.keruba_server)
+    } :NONE
+    ASSERT(SIZEOF(.server) <= 0x6c00000, "server workspace exceeds CPU 0 reservation")
+    .staging 0x5dc00000 (NOLOAD) : {
+        *(.bss.keruba_staging)
+    } :NONE
+    ASSERT(SIZEOF(.staging) <= 0x1400000, "writeback exceeds CPU 0 reservation")
     . = 0x100000;
     .bootstrap : { KEEP(*(.pvh.boot)) } :boot
     . = ALIGN(4);
@@ -40,7 +50,7 @@ SECTIONS {
     .stack (NOLOAD) : AT(ADDR(.stack) - OFFSET) {
         . += 4096;
         __stack_bottom = .;
-        . += 0x800000;
+        . += SIZEOF(.server) ? 0x2800000 : 0x800000;
         __stack_top = .;
         __secondary_stacks = .;
         . += 3 * 0x21000;

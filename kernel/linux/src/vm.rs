@@ -1,6 +1,6 @@
 //! Linux mappings, image protections, and the upward-growing brk.
-//! Private pages are eager snapshots with reservations past EOF. Arm
-//! large-root also supports shared regular files on tmpfs and ext4.
+//! Private pages are eager snapshots with reservations past EOF.
+//! The large-root profile also supports shared files on tmpfs and ext4.
 
 use crate::{Kernel, memory::Perm, sysfs::O_PATH};
 use keruba_linux::{

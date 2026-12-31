@@ -14,14 +14,10 @@ fn main() {
         std::env::var("KERUBA_X86_TEST").as_deref() == Ok("1")
     };
     if x86 {
-        assert!(
-            std::env::var_os("CARGO_FEATURE_SERVER_ROOT").is_none(),
-            "server-root needs the Arm memory layout"
-        );
         println!("cargo:rustc-cfg=keruba_x86");
     }
     println!("cargo:rustc-check-cfg=cfg(keruba_shared)");
-    if !x86 && std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_some() {
+    if std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_some() {
         println!("cargo:rustc-cfg=keruba_shared");
     }
     let linker = root.join(if x86 { "linker-x86_64.ld" } else { "linker.ld" });

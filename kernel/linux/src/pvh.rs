@@ -5,7 +5,15 @@ use crate::layout::{MAX_ARCHIVE, PAGE};
 use core::ops::Range;
 
 pub const RAM_END: usize = 512 << 20;
-const BANK_END: usize = 128 << 20;
+// End of uninterrupted RAM required above the 1 MiB bootstrap. The
+// Server profile leaves the last 2 MiB to q35 firmware and ACPI tables.
+const BANK_END: usize = if cfg!(feature = "server-root") {
+    510 << 20
+} else if cfg!(feature = "large-root") {
+    240 << 20
+} else {
+    128 << 20
+};
 const MAX_CMDLINE: usize = 4096;
 const MAGIC: u32 = 0x336e_c578;
 
@@ -55,7 +63,7 @@ pub fn admit(base: usize, byte: impl Fn(usize) -> u8) -> Result<Plan> {
     };
     let audit = has(b"keruba.audit=memory");
     let (archive, root) = match field(base + 12, 4)? {
-        1 if has(b"rdinit=/init") => {
+        1 if !cfg!(feature = "server-root") && has(b"rdinit=/init") => {
             let module = field(base + 16, 8)?;
             let start = field(module, 8)?;
             let len = field(module + 8, 8)?;
@@ -139,6 +147,7 @@ mod tests {
         b[128..128 + args.len()].copy_from_slice(args);
         b
     }
+    #[cfg(not(feature = "server-root"))]
     #[test]
     fn checks_exact_ram_and_single_module() {
         let b = boot(CMD);
@@ -168,6 +177,27 @@ mod tests {
             assert!(admit(8, |i| bad[i]).is_err(), "offset {p}");
         }
         assert!(admit(usize::MAX, |_| unreachable!()).is_err());
+    }
+    #[cfg(all(feature = "large-root", not(feature = "server-root")))]
+    #[test]
+    fn large_root_archive_starts_above_private_and_cache_frames() {
+        let mut b = boot(CMD);
+        for (start, accepted) in [(BANK_END - PAGE, false), (BANK_END, true)] {
+            b[80..88].copy_from_slice(&start.to_le_bytes());
+            assert_eq!(admit(8, |i| b[i]).is_ok(), accepted);
+        }
+    }
+    #[cfg(feature = "server-root")]
+    #[test]
+    fn server_reserves_firmware_space_and_requires_disk_root() {
+        let module = boot(CMD);
+        assert!(admit(8, |i| module[i]).is_err());
+        let mut b = boot(b"root=/dev/vda rootfstype=ext4 init=/sbin/init rw");
+        b[20] = 0;
+        for (end, accepted) in [(BANK_END - PAGE, false), (BANK_END, true)] {
+            b[288..296].copy_from_slice(&(end - 0x10_0000).to_le_bytes());
+            assert_eq!(admit(8, |i| b[i]).is_ok(), accepted);
+        }
     }
     #[cfg(feature = "disk")]
     #[test]

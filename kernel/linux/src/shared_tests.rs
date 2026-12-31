@@ -302,7 +302,8 @@ fn immutable_text_keeps_exact_contents_permissions_and_fork_references() {
     assert_eq!(m.shared.snapshots.used, 2);
     m.activate(&s);
     assert!(m.executable(&s, VA));
-    assert!(!m.executable(&s, VA + 1));
+    // AArch64 requires aligned instruction starts, x86 permits byte offsets.
+    assert_eq!(m.executable(&s, VA + 1), cfg!(keruba_x86));
     assert_eq!(m.write(&s, VA, b"change"), Err(BAD_ADDRESS));
     assert_eq!(m.protect(&mut s, VA, end, Perm::Write), Err(13));
     m.protect(&mut s, VA, end, Perm::None).unwrap();

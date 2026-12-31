@@ -1,11 +1,25 @@
-//! Arm file-cache window. Only the management CPU has a privileged mapping.
+//! File-cache windows. Only the management CPU handles file-cache writes.
 //! Each published alias must agree with the software page table, including
 //! its access bits. Mutable cache pages can never be executed. Immutable
 //! text snapshots have distinct physical storage and no writable user tag.
 use super::super::shared::Entry;
-use super::{KERNEL, Mmu, PAGE, Perm, RO, clear, layout, publish};
+#[cfg(not(keruba_x86))]
+use super::RO;
+use super::{KERNEL, Mmu, PAGE, Perm, clear, layout, publish};
 
 impl Mmu {
+    #[cfg(keruba_x86)]
+    fn location(&self, index: usize) -> usize {
+        let va = layout::shared_cache_address(index).expect("shared cache index");
+        let block = (va - super::OFFSET) / super::BLOCK;
+        assert_eq!(
+            self.tables.ram.get(block),
+            (block * super::BLOCK) as u64 | KERNEL | super::HUGE
+        );
+        va
+    }
+
+    #[cfg(not(keruba_x86))]
     fn location(&self, index: usize) -> usize {
         let pa = layout::shared_cache_address(index).expect("shared cache index");
         #[cfg(feature = "server-root")]
@@ -27,12 +41,22 @@ impl Mmu {
         if let Some(index) = entry.text_index() {
             return super::text_leaf::encode(index, entry.perm()).expect("immutable snapshot");
         }
+        #[cfg(keruba_x86)]
+        let base = (self.location(entry.index()) - super::OFFSET) as u64;
+        #[cfg(not(keruba_x86))]
         let base = self.location(entry.index()) as u64;
+        #[cfg(keruba_x86)]
+        const USER_PAGE: u64 = KERNEL | super::USER;
+        #[cfg(keruba_x86)]
+        const READ_ONLY: u64 = USER_PAGE & !2;
+        #[cfg(not(keruba_x86))]
         // EL0 data, non-global, inner-shareable, UXN and PXN.
         const USER_PAGE: u64 = KERNEL | 0x843;
+        #[cfg(not(keruba_x86))]
+        const READ_ONLY: u64 = USER_PAGE | RO;
         match entry.perm() {
             Perm::None => base,
-            Perm::Read => base | USER_PAGE | RO,
+            Perm::Read => base | READ_ONLY,
             Perm::Write => base | USER_PAGE,
             Perm::Execute => unreachable!(),
         }
@@ -124,8 +148,10 @@ impl Mmu {
 #[cfg(feature = "server-root")]
 impl Mmu {
     pub(in super::super) fn same_text(&self, index: usize, data: &[u8]) -> bool {
-        let address = super::text_leaf::encode(index, Perm::None).expect("text frame");
-        // SAFETY: the whole frame has a read-only CPU 0 identity mapping.
+        assert!(index < layout::TEXT.len() / PAGE);
+        let address = layout::TEXT.start + index * PAGE;
+        // SAFETY: the whole frame has a read-only management mapping.
+        // On q35 the final block has a different physical address.
         // The caller has an active immutable snapshot reference.
         let saved = unsafe { &*(address as *const [u8; PAGE]) };
         saved.starts_with(data) && saved[data.len()..].iter().all(|&b| b == 0)

@@ -12,6 +12,12 @@ use keruba_linux::{
     pvh,
 };
 
+#[cfg(keruba_shared)]
+#[path = "../shared_leaf.rs"]
+mod shared_leaf;
+#[cfg(feature = "server-root")]
+use super::text_leaf;
+
 #[path = "cpu.rs"]
 mod cpu;
 #[path = "workers.rs"]
@@ -35,13 +41,26 @@ const RW: u64 = 2 | 0x40;
 const USER: u64 = 4;
 const HUGE: u64 = 0x80;
 const KERNEL: u64 = NX | PRESENT | RW;
-pub const SPACES: usize = 24;
+pub const SPACES: usize = if cfg!(feature = "server-root") {
+    40
+} else {
+    24
+};
 pub const REGIONS: usize = 32;
-pub const FRAMES: usize = (POOL.end - POOL.start) / PAGE;
+pub const FRAMES: usize = layout::user_pool_bytes() / PAGE;
 const _: () = {
     assert!((POOL.start - OFFSET) as u64 == user_leaf::BASE);
     assert!(PAGE as u64 == user_leaf::PAGE_BYTES);
-    assert!(FRAMES == user_leaf::FRAME_COUNT);
+    let banks = if cfg!(feature = "server-root") {
+        4
+    } else if cfg!(feature = "large-root") {
+        2
+    } else {
+        1
+    };
+    assert!(FRAMES == user_leaf::FRAME_COUNT * banks);
+    #[cfg(feature = "server-root")]
+    assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
     assert!(layout::INPUTS.start == POOL.end);
     assert!(layout::INPUTS.end == OFFSET + pvh::RAM_END);
 };
@@ -151,9 +170,37 @@ impl Tables {
         for (i, pt) in self.image.iter().enumerate() {
             self.ram.set(i, pt.supervisor());
         }
+        // Keep private frames unmapped in the supervisor window. PVH
+        // admits archives only above the last reserved bank.
+        #[cfg(not(feature = "server-root"))]
         for va in layout::INPUTS.step_by(BLOCK) {
+            #[cfg(keruba_shared)]
+            if va < layout::SHARED.end {
+                continue;
+            }
             let pa = va - OFFSET;
             self.ram.set(pa / BLOCK, pa as u64 | PRESENT | NX | HUGE);
+        }
+        #[cfg(keruba_shared)]
+        for range in [
+            layout::SHARED,
+            layout::SHARED_EXTRA,
+            layout::WORKSPACE,
+            layout::WRITEBACK,
+        ] {
+            assert!(range.start.is_multiple_of(BLOCK) && range.end.is_multiple_of(BLOCK));
+            for va in range.step_by(BLOCK) {
+                let pa = va - OFFSET;
+                self.ram.set(pa / BLOCK, pa as u64 | KERNEL | HUGE);
+            }
+        }
+        #[cfg(feature = "server-root")]
+        for va in layout::TEXT.step_by(BLOCK) {
+            let index = (va - layout::TEXT.start) / PAGE;
+            let pa = text_leaf::encode(index, Perm::None).expect("snapshot mapping");
+            assert!(pa.is_multiple_of(BLOCK as u64));
+            self.ram
+                .set((va - OFFSET) / BLOCK, pa | PRESENT | NX | HUGE);
         }
         self.ram
             .set((SCRATCH - OFFSET) / BLOCK, self.scratch.supervisor());
@@ -264,6 +311,8 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
     unsafe { tables.activate() };
     let tick = unsafe { cpu::init(0) };
     let inputs = Inputs {
+        #[cfg(feature = "server-root")]
+        extra_shared: true,
         cmdline: plan.cmdline,
         cpus,
         audit: plan.audit,

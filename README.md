@@ -6,8 +6,10 @@ Rust. Its goal is to run ordinary Linux programs unchanged. Today you can
 Arm VM. Ubuntu starts its own systemd, runs the journal and gives you a
 local Bash prompt with Python 3.14. Alpine starts OpenRC, lets you log
 in over SSH and can install packages. Both boot from writable ext4 disks.
-On x86-64, [Alpine](compat/x86_64/alpine/README.md) also boots to OpenRC,
-runs its own package manager and accepts local SSH sessions.
+On x86-64, [Alpine](compat/x86_64/alpine/README.md) also runs OpenRC,
+its own package manager and SSH. Ubuntu Base runs Bash and `dpkg`.
+The smaller Ubuntu Server disk starts systemd and journald, runs a service
+and powers off.
 
 Both architectures report `Linux 6.12.121-keruba` to `uname -sr`.
 Programs that check for Linux see the expected system name. The release
@@ -30,16 +32,16 @@ The version names our compatibility target. Some Linux features are
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
-| Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static and musl programs |
+| Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static, musl and glibc programs |
 | [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Shell, SSH and offline packages | [Shell, SSH and offline packages](compat/x86_64/alpine/README.md) |
 | [Ubuntu Server 26.04.1 LTS](compat/ubuntu/cloud.md) | Full cloud root, systemd, Bash and Python 3.14.4 | Untested |
-| [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | Untested |
+| [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | Same |
 | [Smaller Ubuntu systemd console](compat/ubuntu/README.md#start-a-systemd-console) | Boots to Bash with journald active | Untested |
-| [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | Untested |
+| [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | Same |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
 runs as root. The test machines have 512 MiB of RAM. Keruba has room for
-16 processes by default and 32 in the Arm Server build. CPU 0 handles
+16 processes by default and 32 in the Server build. CPU 0 handles
 system calls and devices. Separate processes can
 run in parallel, but threads can't share an address space yet. Booting
 directly on physical hardware is untested.
