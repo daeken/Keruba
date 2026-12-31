@@ -12,6 +12,8 @@ use keruba_linux::{
 mod events;
 #[cfg(feature = "disk")]
 mod inotify;
+#[cfg(all(test, not(any(feature = "disk", keruba_network))))]
+mod poll_tests;
 mod record_lock;
 mod select;
 #[cfg(all(test, not(any(feature = "disk", keruba_network))))]
@@ -936,12 +938,18 @@ impl Kernel<'_> {
             71 => self.sendfile(fd, a[1] as i32, a[2], a[3]),
             72 | 73 => {
                 use crate::system::RelativeTimeout::Timespec;
+                let timeout = if num == 72 { a[4] } else { a[2] };
                 let result = if num == 72 {
-                    self.pselect(a, Timespec(a[4]))
+                    self.pselect(a, Timespec(timeout))
                 } else {
-                    self.ppoll(a, Timespec(a[2]))
+                    self.ppoll(a, Timespec(timeout))
                 };
-                self.complete_poll(result)
+                let result = self.complete_poll(result);
+                if result.is_ok() {
+                    // Linux preserves the result if optional timeout writeback fails.
+                    let _ = self.timeout_remainder(timeout);
+                }
+                result
             }
             _ => Err(38),
         }

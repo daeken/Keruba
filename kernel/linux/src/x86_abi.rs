@@ -253,11 +253,7 @@ impl Kernel<'_> {
                 // pselect6 takes a signed int count, ppoll an unsigned int.
                 let count = usize::from(n == 271);
                 args[count] = args[count] as u32 as usize;
-                let result = self.dispatch(common_number(n).unwrap(), args);
-                if result.is_ok() {
-                    let _ = self.sleep_remainder_x86(n, a);
-                }
-                result
+                self.dispatch(common_number(n).unwrap(), args)
             }
             282 => self.dispatch(74, [a0, a1, a2, 0, 0, 0]), // signalfd
             284 => self.dispatch(19, [a0, 0, 0, 0, 0, 0]),   // eventfd

@@ -372,6 +372,10 @@ impl Kernel<'_> {
                     RelativeTimeout::Milliseconds(ms) if ms < 0 => return Ok(false),
                     RelativeTimeout::Milliseconds(ms) => ms as u64 * 1_000_000,
                 };
+                // A zero-duration poll has no deadline or timeout writeback.
+                if duration == 0 {
+                    return Ok(true);
+                }
                 let deadline = now.saturating_add(duration);
                 self.task_mut().deadline = Some(deadline);
                 deadline
