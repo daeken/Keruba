@@ -21,9 +21,12 @@ PROBE = SERVER['PROBE'].encode()
 CLOUD_PROBE = CLOUD['JOURNAL_MESSAGE']
 PREFIX = b'KERUBA-JOURNAL-'
 FILE = PREFIX + b'FILE: '
+BOOT_BEGIN = PREFIX + b'BOOT-BEGIN: '
+BOOT_END = PREFIX + b'BOOT-END: '
 JOURNAL = re.compile(rb'/var/log/journal/[0-9a-f]{32}/system\.journal')
+BOOT_ID = re.compile(r'[0-9a-f]{32}')
 
-INIT = b'''#!/bin/busybox sh
+INIT_MOUNT = b'''#!/bin/busybox sh
 set -eu
 export LC_ALL=C TERM=dumb SYSTEMD_COLORS=0 TMPDIR=/var/tmp
 mounted=0
@@ -62,18 +65,48 @@ test -f "$1"
 test ! -L "$1"
 journal=${1#/mnt}
 printf 'KERUBA-JOURNAL-FILE: %s\\n' "$journal"
+set -- --file="$journal"
+'''
 
+INIT_ROTATED = b'''\
+for archive in "/mnt${journal%/*}"/system@*.journal; do
+    [ -e "$archive" ] || [ -L "$archive" ] || continue
+    test -f "$archive"
+    test ! -L "$archive"
+    printf 'KERUBA-JOURNAL-FILE: %s\\n' "${archive#/mnt}"
+    set -- "$@" --file="${archive#/mnt}"
+done
+'''
+
+INIT_VERIFY = b'''
 printf 'KERUBA-JOURNAL-VERIFY-BEGIN\\n'
 verify_status=0
-/bin/busybox chroot /mnt /usr/bin/journalctl --no-pager --file="$journal" --verify \
+/bin/busybox chroot /mnt /usr/bin/journalctl --no-pager "$@" --verify \
     >/mnt/var/tmp/verify.log 2>&1 || verify_status=$?
 /bin/busybox cat /mnt/var/tmp/verify.log
 test "$verify_status" -eq 0
 printf 'KERUBA-JOURNAL-VERIFY-END\\n'
-printf 'KERUBA-JOURNAL-ENTRIES-BEGIN\\n'
-/bin/busybox chroot /mnt /usr/bin/journalctl --no-pager --file="$journal" -o cat
-printf 'KERUBA-JOURNAL-ENTRIES-END\\n'
+'''
 
+INIT_FRESH = b'''\
+printf 'KERUBA-JOURNAL-ENTRIES-BEGIN\\n'
+/bin/busybox chroot /mnt /usr/bin/journalctl --no-pager "$@" -o cat
+printf 'KERUBA-JOURNAL-ENTRIES-END\\n'
+'''
+
+INIT_HANDOFF = b'''\
+# Enumerate boot IDs directly. Their wall-clock ordering can differ from boot order.
+/bin/busybox chroot /mnt /usr/bin/journalctl --no-pager "$@" --field=_BOOT_ID >/mnt/var/tmp/boots
+while IFS= read -r boot; do
+    printf 'KERUBA-JOURNAL-BOOT-BEGIN: %s\\n' "$boot"
+    /bin/busybox chroot /mnt /usr/bin/journalctl --no-pager "$@" -o json \
+        --output-fields=SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,MESSAGE "_BOOT_ID=$boot" \
+        SYSLOG_IDENTIFIER=keruba-check SYSLOG_IDENTIFIER=systemd-journald SYSLOG_IDENTIFIER=keruba-example
+    printf 'KERUBA-JOURNAL-BOOT-END: %s\\n' "$boot"
+done </mnt/var/tmp/boots
+'''
+
+INIT_UNMOUNT = b'''
 /bin/busybox umount /mnt/var/tmp
 scratch_mounted=0
 /bin/busybox umount /mnt/proc
@@ -84,12 +117,14 @@ printf 'KERUBA-JOURNAL-UNMOUNTED\\n'
 '''
 
 
-def initramfs(out, busybox):
+def initramfs(out, busybox, *, handoff=False):
     image = Path(busybox).expanduser().read_bytes()
     require(hashlib.sha256(image).hexdigest() == EXT4['BUSYBOX_SHA256'],
             'unexpected pinned AArch64 BusyBox digest')
     entry = REF.Entry
     initrd = out / 'verify.cpio'
+    init = INIT_MOUNT + (INIT_ROTATED if handoff else b'') + INIT_VERIFY
+    init += (INIT_HANDOFF if handoff else INIT_FRESH) + INIT_UNMOUNT
     initrd.write_bytes(REF.pack_newc([
         entry('bin', stat.S_IFDIR | 0o755),
         entry('bin/busybox', stat.S_IFREG | 0o755, image),
@@ -98,40 +133,94 @@ def initramfs(out, busybox):
         entry('dev/null', stat.S_IFCHR | 0o666, major=1, minor=3),
         entry('dev/vda', stat.S_IFBLK | 0o600, major=CONSOLE['DISK']['VDA_MAJOR'], minor=0),
         entry('mnt', stat.S_IFDIR | 0o755),
-        entry('init', stat.S_IFREG | 0o755, INIT),
+        entry('init', stat.S_IFREG | 0o755, init),
     ]))
     return initrd
 
 
-def check_serial(raw, probe=PROBE):
-    if probe == CLOUD_PROBE:
-        # Accept serial CRLF while preserving any CR inside a journal line.
-        lines = [line.rstrip(b'\r') for line in raw.removesuffix(b'\n').split(b'\n')]
-    else:
-        lines = raw.replace(b'\r', b'').splitlines()
-    files = [line for line in lines if line.startswith(FILE)]
-    require(len(files) == 1 and JOURNAL.fullmatch(files[0][len(FILE):]),
-            'expected exactly one persistent system.journal path')
-    path = files[0][len(FILE):]
-    expected = [PREFIX + b'MOUNTED-READ-ONLY', files[0],
-                PREFIX + b'VERIFY-BEGIN', PREFIX + b'VERIFY-END',
-                PREFIX + b'ENTRIES-BEGIN', PREFIX + b'ENTRIES-END',
+def check_stages(lines, files, entry_stages):
+    mounted = PREFIX + b'MOUNTED-READ-ONLY'
+    verify_start, verify_end = PREFIX + b'VERIFY-BEGIN', PREFIX + b'VERIFY-END'
+    expected = [mounted, *files, verify_start, verify_end, *entry_stages,
                 PREFIX + b'UNMOUNTED', PREFIX + b'STATUS:0']
     require([line for line in lines if line.startswith(PREFIX)] == expected,
             'unexpected verifier stages or nonzero guest status')
-    mounted, _, verify_start, verify_end, entries_start, entries_end, _, status = (
-        lines.index(marker) for marker in expected)
     require(any(line.partition(b'] ')[2].startswith(f'Linux version {REF.LINUX_VERSION} '.encode())
-                for line in lines[:mounted]), 'missing pinned reference Linux startup')
-    require(lines[verify_start + 1:verify_end] == [b'PASS: ' + path],
-            'journalctl --verify did not report a single PASS for the system journal')
-    entries = lines[entries_start + 1:entries_end]
+                for line in lines[:lines.index(mounted)]), 'missing pinned reference Linux startup')
+    reported = lines[lines.index(verify_start) + 1:lines.index(verify_end)]
+    require(sorted(reported) == sorted(b'PASS: ' + file[len(FILE):] for file in files),
+            'journalctl --verify did not report a single PASS for each system journal')
+    require(lines.index(expected[-1]) < len(lines) - 1 and lines[-1].endswith(b'reboot: Power down')
+            and not any(b'Kernel panic' in line for line in lines), 'verifier did not power down cleanly')
+
+
+def serial_lines(raw):
+    # Accept serial CRLF while preserving any CR inside a journal line.
+    return [line.rstrip(b'\r') for line in raw.removesuffix(b'\n').split(b'\n')]
+
+
+def check_serial(raw, probe=PROBE):
+    lines = serial_lines(raw) if probe == CLOUD_PROBE else raw.replace(b'\r', b'').splitlines()
+    files = [line for line in lines if line.startswith(FILE)]
+    require(len(files) == 1 and JOURNAL.fullmatch(files[0][len(FILE):]),
+            'expected exactly one persistent system.journal path')
+    begin, end = PREFIX + b'ENTRIES-BEGIN', PREFIX + b'ENTRIES-END'
+    check_stages(lines, files, [begin, end])
+    entries = lines[lines.index(begin) + 1:lines.index(end)]
     require(entries.count(probe) == 1, 'missing or repeated exact Ubuntu Server probe in the journal')
     require(entries.count(b'Journal stopped') == 1 and entries.index(probe) < entries.index(b'Journal stopped'),
             'missing, repeated or out-of-order journal shutdown entry')
-    require(status < len(lines) - 1 and lines[-1].endswith(b'reboot: Power down')
-            and not any(b'Kernel panic' in line for line in lines), 'verifier did not power down cleanly')
-    return path.decode()
+    return files[0][len(FILE):].decode()
+
+
+def check_handoff_entries(lines, boot, python):
+    entries = [json.loads(line) for line in lines]
+    require(all(isinstance(entry, dict) and entry.get('_BOOT_ID') == boot for entry in entries),
+            f'unexpected journal record boot ID for {boot}')
+    markers = [(i, entry.get('MESSAGE')) for i, entry in enumerate(entries)
+               if entry.get('SYSLOG_IDENTIFIER') == 'keruba-check']
+    stops = [i for i, entry in enumerate(entries)
+             if entry.get('SYSLOG_IDENTIFIER') == 'systemd-journald' and entry.get('MESSAGE') == 'Journal stopped']
+    service = [(i, entry) for i, entry in enumerate(entries)
+               if entry.get('SYSLOG_IDENTIFIER') == 'keruba-example']
+    require(len(markers) == 1 and markers[0][1] == CLOUD_PROBE.decode(),
+            f'missing or repeated exact keruba-check marker for boot {boot}')
+    require(len(stops) == 1 and markers[0][0] < stops[0],
+            f'missing, repeated or out-of-order journal shutdown for boot {boot}')
+    if python is None:
+        require(not service, f'unexpected Python service in previous boot {boot}')
+    else:
+        require(len(service) == 1 and service[0][1].get('MESSAGE') == python
+                and service[0][1].get('_SYSTEMD_UNIT') == 'keruba-example.service'
+                and markers[0][0] < service[0][0] < stops[0],
+                f'missing, repeated or unexpected Python systemd service message for boot {boot}')
+
+
+def check_handoff_serial(raw, previous_boot, current_boot, expected_python):
+    require(BOOT_ID.fullmatch(previous_boot) and BOOT_ID.fullmatch(current_boot) and previous_boot != current_boot,
+            'expected distinct handoff boot IDs')
+    python = expected_python.decode()
+    require(python in (f'Linux {REF.LINUX_VERSION}', f"Linux {CONSOLE['KERUBA_RELEASE']}"),
+            'unexpected handoff Python identity')
+    lines = serial_lines(raw)
+    files = [line for line in lines if line.startswith(FILE)]
+    paths = [file[len(FILE):] for file in files]
+    require(paths and JOURNAL.fullmatch(paths[0]), 'expected exactly one persistent system.journal path')
+    directory = paths[0].rsplit(b'/', 1)[0]
+    require(len(set(paths)) == len(paths) and all(
+        re.fullmatch(re.escape(directory) + rb'/system@[^/\x00-\x20]+\.journal', path) for path in paths[1:]),
+        'unexpected or repeated rotated system journal path')
+    boot_ids = [line[len(BOOT_BEGIN):] for line in lines if line.startswith(BOOT_BEGIN)]
+    require(sorted(boot_ids) == sorted([previous_boot.encode(), current_boot.encode()]),
+            'journal did not contain exactly the two recorded handoff boot IDs')
+    boot_stages = [(BOOT_BEGIN + boot, BOOT_END + boot) for boot in boot_ids]
+    check_stages(lines, files, [stage for pair in boot_stages for stage in pair])
+    for boot, (begin, end) in zip(boot_ids, boot_stages):
+        boot = boot.decode()
+        check_handoff_entries(lines[lines.index(begin) + 1:lines.index(end)], boot,
+                              python if boot == current_boot else None)
+    return {'journal': paths[0].decode(), 'rotated_journals': [path.decode() for path in paths[1:]],
+            'previous_boot': previous_boot, 'current_boot': current_boot, 'python': python}
 
 
 def retained_inputs(directory):
@@ -219,7 +308,7 @@ def retained_cloud_inputs(directory):
     return run, inputs
 
 
-def verify_disk(out, qemu, kernel, initrd, source, expected, timeout, *, probe=PROBE):
+def verify_disk(out, qemu, kernel, initrd, source, expected, timeout, *, probe=PROBE, handoff=None):
     out.mkdir()
     initial = sha(source)
     require(expected is None or initial == expected, f'post-shutdown disk digest differs for {source}')
@@ -233,20 +322,24 @@ def verify_disk(out, qemu, kernel, initrd, source, expected, timeout, *, probe=P
         raw, stderr, status = SMOKE['boot'](command, timeout, out)
         write_json(out / 'status.json', status)
         require(status == 0 and not stderr, 'verifier QEMU failed')
-        journal = check_serial(raw, probe)
+        journal = check_handoff_serial(raw, *handoff) if handoff is not None else {'journal': check_serial(raw, probe)}
     except (SMOKE['SmokeError'], ValueError) as error:
         raise ValueError(f'{serial}: {error}') from error
     finally:
         source_after, copy_after = sha(source), sha(copy)
         require(source_after == copy_after == initial, f'disk digest changed during verification of {source}')
-    return {'case': out.name, 'source': str(source), 'journal': journal, 'before_sha256': initial,
+    return {'case': out.name, 'source': str(source), **journal, 'before_sha256': initial,
             'source_after_sha256': source_after, 'verifier_after_sha256': copy_after,
             'serial_sha256': sha(serial)}
 
 
 def run(args):
-    server_run = cloud_run = None
-    if args.server_run is not None:
+    server_run = cloud_run = handoff_run = None
+    if args.handoff_run is not None:
+        handoff = runpy.run_path(str(HERE / 'cloud_handoff.py'))
+        handoff_run, inputs = handoff['retained_handoff_inputs'](args.handoff_run, args.cloud_run, args.qemu)
+        cloud_run = args.cloud_run.expanduser().resolve(strict=True)
+    elif args.server_run is not None:
         server_run, inputs = retained_inputs(args.server_run)
     elif args.cloud_run is not None:
         cloud_run, inputs = retained_cloud_inputs(args.cloud_run)
@@ -257,20 +350,22 @@ def run(args):
     qemu = CONSOLE['qemu_binary'](args.qemu)
     kernel = CONSOLE['linux_image'](args.linux_image)
     out.mkdir(mode=0o700, parents=True)
-    initrd = initramfs(out, args.busybox)
+    initrd = initramfs(out, args.busybox, handoff=handoff_run is not None)
     shutil.copyfile(kernel, out / 'linux.Image')
     results = []
     probe = CLOUD_PROBE if cloud_run is not None else PROBE
-    for case, source, expected in inputs:
+    for case, source, expected, *boot in inputs:
         print(f'Checking persistent journal in {case}', flush=True)
         results.append(verify_disk(out / case, qemu, out / 'linux.Image', initrd,
-                                   source, expected, args.timeout, probe=probe))
+                                   source, expected, args.timeout, probe=probe, handoff=boot or None))
     report = out / 'result.json'
     summary = {'schema': 'keruba-ubuntu-journal/1', 'server_run': str(server_run) if server_run else None,
                'linux_sha256': REF.LINUX_IMAGE_SHA, 'qemu_sha256': sha(Path(qemu)),
                'initramfs_sha256': sha(initrd), 'journals': results}
     if cloud_run is not None:
         summary['cloud_run'] = str(cloud_run)
+    if handoff_run is not None:
+        summary['handoff_run'] = str(handoff_run)
     write_json(report, summary)
     print(f'PASS {len(results)} persistent Ubuntu journal checks ({report})')
 
@@ -282,11 +377,14 @@ def main(argv=None):
     inputs.add_argument('--server-run', type=Path, help='retained server_check.py run directory')
     inputs.add_argument('--cloud-run', type=Path, help='complete retained cloud_check.py run directory')
     inputs.add_argument('--disk', type=Path, action='append', help='direct test disk for development, repeatable')
+    cli.add_argument('--handoff-run', type=Path, help='retained cloud_handoff.py run directory, requires --cloud-run')
     cli.add_argument('--busybox', type=Path, default=EXT4['BUSYBOX'], help='pinned static AArch64 BusyBox')
     cli.add_argument('--linux-image', type=Path, default=CONSOLE['LINUX'])
     cli.add_argument('--qemu', default='qemu-system-aarch64')
     cli.add_argument('--timeout', type=int, default=90, help='seconds per verifier boot')
     args = cli.parse_args(argv)
+    if args.handoff_run is not None and args.cloud_run is None:
+        cli.error('--handoff-run requires --cloud-run')
     if not 1 <= args.timeout <= 900:
         cli.error('choose a boot timeout between 1 and 900 seconds')
     try:

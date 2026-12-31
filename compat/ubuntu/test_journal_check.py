@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
+import io
 import json
 from pathlib import Path
 import runpy
@@ -12,6 +13,9 @@ CHECK = runpy.run_path(str(HERE / 'journal_check.py'))
 SERVER_SAMPLE = runpy.run_path(str(HERE / 'test_server_check.py'))['transcript']
 CLOUD_SAMPLE = runpy.run_path(str(HERE / 'test_cloud_check.py'))['transcript']
 PATH = b'/var/log/journal/abcdef0123456789abcdef0123456789/system.journal'
+ARCHIVE = PATH.replace(b'system.journal',
+                       b'system@abcdef0123456789abcdef0123456789-0000000000000001-0000000000000002.journal')
+PREVIOUS, CURRENT = '1234567890abcdef1234567890abcdef', '0123456789abcdef0123456789abcdef'
 
 
 def transcript(probe=CHECK['PROBE']):
@@ -30,6 +34,31 @@ def transcript(probe=CHECK['PROBE']):
         b'KERUBA-JOURNAL-STATUS:0',
         b'[    4.000000] reboot: Power down',
     ])
+
+
+def event(boot, identifier, message, **fields):
+    return json.dumps({'_BOOT_ID': boot, 'SYSLOG_IDENTIFIER': identifier, 'MESSAGE': message, **fields}).encode()
+
+
+def handoff_transcript(python=b'Linux 6.12.121-keruba', *, archives=(ARCHIVE,)):
+    prefix = CHECK['PREFIX']
+    lines = [f"[    0.000000] Linux version {CHECK['REF'].LINUX_VERSION} (builder)".encode(),
+             prefix + b'MOUNTED-READ-ONLY']
+    files = [PATH, *archives]
+    lines.extend(CHECK['FILE'] + file for file in files)
+    lines.append(prefix + b'VERIFY-BEGIN')
+    lines.extend(b'PASS: ' + file for file in reversed(files))
+    lines.append(prefix + b'VERIFY-END')
+    # The second boot can be enumerated before the first when the clock moves backwards.
+    for boot in (CURRENT, PREVIOUS):
+        lines.append(CHECK['BOOT_BEGIN'] + boot.encode())
+        lines.append(event(boot, 'keruba-check', CHECK['CLOUD_PROBE'].decode()))
+        if boot == CURRENT:
+            lines.append(event(boot, 'keruba-example', python.decode(), _SYSTEMD_UNIT='keruba-example.service'))
+        lines.append(event(boot, 'systemd-journald', 'Journal stopped'))
+        lines.append(CHECK['BOOT_END'] + boot.encode())
+    lines.extend([prefix + b'UNMOUNTED', prefix + b'STATUS:0', b'[    4.000000] reboot: Power down'])
+    return b'\r\n'.join(lines)
 
 
 def server_fixture(root, systems):
@@ -155,6 +184,103 @@ class UbuntuJournalCheck(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 CHECK['check_serial'](test, marker)
 
+    def test_handoff_checks_both_boot_ids_and_all_system_journal_paths(self):
+        second_archive = ARCHIVE.replace(b'0000000000000002.journal', b'0000000000000003.journal')
+        cases = (b'Linux 6.12.121', ()), (b'Linux 6.12.121-keruba', (ARCHIVE, second_archive))
+        for identity, archives in cases:
+            with self.subTest(identity=identity):
+                observation = CHECK['check_handoff_serial'](handoff_transcript(identity, archives=archives),
+                                                            PREVIOUS, CURRENT, identity)
+                self.assertEqual(observation, {'journal': PATH.decode(),
+                                               'rotated_journals': [path.decode() for path in archives],
+                                               'previous_boot': PREVIOUS, 'current_boot': CURRENT,
+                                               'python': identity.decode()})
+
+    def test_handoff_rejects_unverified_files_or_wrong_boot_observations(self):
+        identity = b'Linux 6.12.121-keruba'
+        raw = handoff_transcript(identity)
+        marker = event(PREVIOUS, 'keruba-check', CHECK['CLOUD_PROBE'].decode())
+        stopped = event(PREVIOUS, 'systemd-journald', 'Journal stopped')
+        service = event(CURRENT, 'keruba-example', identity.decode(), _SYSTEMD_UNIT='keruba-example.service')
+        for candidate, message in (
+            (raw.replace(b'PASS: ' + ARCHIVE, b'PASS: ' + PATH), 'single PASS'),
+            (raw.replace(ARCHIVE, ARCHIVE.replace(b'/journal/', b'/other/')), 'rotated system journal path'),
+            (raw.replace(CHECK['FILE'] + ARCHIVE, CHECK['FILE'] + PATH), 'repeated rotated system journal path'),
+            (raw.replace(CHECK['BOOT_BEGIN'] + PREVIOUS.encode(), CHECK['BOOT_BEGIN'] + CURRENT.encode()),
+             'two recorded handoff boot IDs'),
+            (raw.replace(marker, marker.replace(PREVIOUS.encode(), CURRENT.encode())), 'record boot ID'),
+            (raw.replace(marker, marker + b'\r\n' + marker), 'keruba-check marker'),
+            (raw.replace(marker, marker.replace(b'keruba-check', b'other')), 'keruba-check marker'),
+            (raw.replace(marker + b'\r\n' + stopped, stopped + b'\r\n' + marker), 'out-of-order journal shutdown'),
+            (raw.replace(service, service + b'\r\n' + service), 'Python systemd service message'),
+            (raw.replace(service, service.replace(identity, b'Linux 6.12.121')), 'Python systemd service message'),
+            (raw.replace(service, service.replace(b'keruba-example.service', b'wrong.service')),
+             'Python systemd service message'),
+            (raw.replace(marker, marker + b'\r\n' + service.replace(CURRENT.encode(), PREVIOUS.encode())),
+             'unexpected Python service in previous boot'),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                CHECK['check_handoff_serial'](candidate, PREVIOUS, CURRENT, identity)
+
+    def test_handoff_cli_requires_cloud_run(self):
+        with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as error:
+            CHECK['main'](['out', '--disk', 'root.img', '--handoff-run', 'handoff'])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn('--handoff-run requires --cloud-run', stderr.getvalue())
+
+    def test_handoff_cli_revalidates_then_checks_the_copied_disk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            cloud, handoff, out = (root / name for name in ('cloud', 'handoff', 'journals'))
+            cloud.mkdir()
+            case = '1cpu-linux-to-keruba'
+            source = handoff / case / 'root.img'
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b'post-handoff fixture')
+            digest = CHECK['sha'](source)
+            qemu, kernel = root / 'qemu', root / 'linux.Image'
+            qemu.write_bytes(b'fixture qemu')
+            kernel.write_bytes(b'fixture kernel')
+
+            def retained(directory, cloud_run, executable):
+                self.assertEqual((directory, cloud_run, executable), (handoff, cloud, str(qemu)))
+                self.assertFalse(out.exists())
+                return handoff, [(case, source, digest, PREVIOUS, CURRENT, b'Linux 6.12.121-keruba')]
+
+            def initramfs(work, _busybox, *, handoff):
+                self.assertTrue(handoff)
+                initrd = work / 'verify.cpio'
+                initrd.write_bytes(b'fixture initramfs')
+                return initrd
+
+            def boot(command, _timeout, work):
+                flags = json.loads(command[command.index('-blockdev') + 1])
+                self.assertTrue(flags['read-only'])
+                self.assertTrue(flags['file']['read-only'])
+                copy = Path(flags['file']['filename'])
+                self.assertEqual(copy, work / 'journal.img')
+                self.assertEqual(copy.read_bytes(), source.read_bytes())
+                raw = handoff_transcript()
+                (work / 'serial.bin').write_bytes(raw)
+                return raw, b'', 0
+
+            with (patch.object(runpy, 'run_path', return_value={'retained_handoff_inputs': retained}) as load,
+                  patch.dict(CHECK['run'].__globals__, initramfs=initramfs),
+                  patch.dict(CHECK['CONSOLE'], qemu_binary=lambda _: str(qemu), linux_image=lambda _: kernel),
+                  patch.dict(CHECK['SMOKE'], boot=boot)):
+                CHECK['main']([str(out), '--cloud-run', str(cloud), '--handoff-run', str(handoff),
+                               '--qemu', str(qemu)])
+            load.assert_called_once_with(str(HERE / 'cloud_handoff.py'))
+            report = json.loads((out / 'result.json').read_text())
+            self.assertEqual((report['cloud_run'], report['handoff_run']), (str(cloud), str(handoff)))
+            journal, = report['journals']
+            self.assertEqual((journal['case'], journal['previous_boot'], journal['current_boot']),
+                             (case, PREVIOUS, CURRENT))
+            self.assertEqual(journal['python'], 'Linux 6.12.121-keruba')
+            self.assertEqual(journal['rotated_journals'], [ARCHIVE.decode()])
+            self.assertEqual(journal['source_after_sha256'], journal['verifier_after_sha256'])
+            self.assertEqual(journal['source_after_sha256'], digest)
+
     def test_cloud_requires_a_complete_pair_and_matching_manifest(self):
         for edit, message in (
             ({'partial': True}, 'complete Ubuntu cloud run'),
@@ -223,7 +349,8 @@ class UbuntuJournalCheck(unittest.TestCase):
             root.mkdir()
             out = root.parent / 'journals'
 
-            def initramfs(work, _busybox):
+            def initramfs(work, _busybox, *, handoff):
+                self.assertFalse(handoff)
                 initrd = work / 'verify.cpio'
                 initrd.write_bytes(b'fixture initramfs')
                 return initrd
