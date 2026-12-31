@@ -3,6 +3,7 @@
 #include "raw-call.h"
 
 enum {
+    IOCTL = 29, TCGETS = 0x5401, TCSETSW = 0x5403,
     OPENAT = 56, CLOSE = 57, WRITE = 64, EXIT = 93, RT_SIGACTION = 134,
     MOUNT = 40, MUNMAP = 215, CLONE = 220, MMAP = 222, WAIT4 = 260,
     AT_FDCWD = -100, O_WRONLY = 1, O_PATH = 010000000, MS_NOEXEC = 8,
@@ -88,6 +89,12 @@ long guest_main(long argc, char **argv) {
     REQUIRE(proc >= 0, "open file on noexec mount");
     REQUIRE(call(MMAP, 0, PAGE, EXECUTE | READ, PRIVATE, proc, 0) == -EPERM, "noexec mmap");
     REQUIRE(call(CLOSE, proc, 0, 0, 0, 0, 0) == 0, "close noexec file");
-    SAY("file-mmap-ok\n");
+    // Linux announces the end of PID 1 on this same UART immediately.
+    // Reapply the unchanged termios with drain so the final CRLF reaches
+    // the host before the kernel starts printing the exit status.
+    unsigned terminal[9];
+    REQUIRE(call(IOCTL, 1, TCGETS, (long)terminal, 0, 0, 0) == 0, "console attributes");
+    REQUIRE(SAY("file-mmap-ok\n") == sizeof("file-mmap-ok\n") - 1, "console write");
+    REQUIRE(call(IOCTL, 1, TCSETSW, (long)terminal, 0, 0, 0) == 0, "console drain");
     return 0;
 }

@@ -1,0 +1,57 @@
+{
+  "linux_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+  "mapper": {
+    "input_sha256": "b6b490e5954d94ad641920f15e8f00d8310cc60f2a9cde647b1febd0da0d968b",
+    "kernel_sha256": "25ac556426e19b801d2e93e689336c87465fe5b42c94b956618514c139ad012f",
+    "output": [
+      "file-mmap-ok"
+    ],
+    "serial_sha256": {
+      "1": {
+        "keruba": "98885f8ddd7443cf59ac27ffc0f80b9d14298cc2ba8d9b57cd964a81c31793f9",
+        "linux": "c3549a08719132a420ee622a2032bb6691e765b2e6865a8e538a183962d2b5c8"
+      },
+      "4": {
+        "keruba": "7baf72c57382209a3eb601ecb78eabe958ed5821f1fc6073894c8b7e102f33c7",
+        "linux": "7c6b27b4c760c4def9f7e752b93be9716317b8468499cbb44f6701a3bcf273a6"
+      }
+    },
+    "status": 0
+  },
+  "probe": {
+    "input_sha256": "8be110ec6842bc686803ca639cf55a6f1576b981b877945e010183fe82191c9f",
+    "kernel_sha256": "bae7e0f0c6e249dc129eaf3765cf5d40a755f0023ebb5f65e0bff939865bd9e4",
+    "output": [
+      "PASS PIE interpreter identity",
+      "PASS auxv",
+      "PASS tls bss dynamic",
+      "PASS dlopen dlsym",
+      "PASS fork isolation status",
+      "PASS MAP_FIXED replacement",
+      "PASS file mmap SIGBUS",
+      "PROBE PASS exit=73",
+      "PROBE-STATUS=73"
+    ],
+    "programs": {
+      "keruba-probe": "496cd5d12d29ccc8d612b17da2240e5d759f03eb7a7bf79a7adf9104e7eecfb6",
+      "libkeruba-plugin.so": "45331968613950648678899b25d3ac650f678a27328e40889f65435095983453",
+      "libkeruba-probe.so": "e1c0bfa43e9329b8308038d8afb6c0edb752c8cdd6153a73ea182dbfc53dfaa7",
+      "musl.so": "4723e4caefd84b40d4164d62762360d3e7ab0b968eae16ea4aa6781e6d59141e"
+    },
+    "serial_sha256": {
+      "1": {
+        "keruba": "9e22fead616213356fce938c007f6448b6fbcc5300158a555589c7ce97e19d41",
+        "linux": "81066eca2df05797700a1aebe66eb77e54a6be2a19c7e2ae865488f470260bef"
+      },
+      "4": {
+        "keruba": "0122438fa650c8b3b539cca0be343799fb87cecc04837d21ac9fcf017ac3c2eb",
+        "linux": "304a37e7161a26c08e309586cfe667370700c1fbfb36e2c285cf5567e0577df8"
+      }
+    }
+  },
+  "qemu": {
+    "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+    "version": "11.1.4"
+  },
+  "schema": "keruba-alpine-programs/1"
+}

@@ -164,11 +164,28 @@ place for review. The invocation records use absolute paths.
 
 ## Isolate program loading
 
+Run both programs on the pinned AArch64 Linux and Keruba images at
+one and four CPUs. This builds fresh inputs and keeps all eight captures.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+out=target/integration/alpine-programs
+python3 -B compat/alpine/programs.py "$out"
+python3 -B compat/alpine/programs.py --review "$out"
+python3 -B -m unittest compat.alpine.test_programs compat.alpine.probe.test_probe
+```
+
 The [dynamic probe](probe/README.md) builds a PIE and two shared objects
 against Alpine's own musl, runs them on both kernels and checks exit 73.
 The [mapping probe](mapper/mapper.c) uses a separate initramfs to exercise
 private fixed mappings, partial-page zero fill, executable file mappings
-and the signal code and address for a whole page beyond EOF.
+and the signal code and address for a whole page beyond EOF. It restores
+the unchanged terminal settings with `TCSETSW` to drain the last write
+before PID 1 exits. In this freestanding test only, Linux reports the
+status in its termination diagnostic for PID 1. Normal Alpine disk boots
+shut down through OpenRC and power off.
+
+To exercise only the mapping probe, run
 
 ```sh
 python3 -B compat/alpine/mapper/run.py target/integration/alpine-mapper \

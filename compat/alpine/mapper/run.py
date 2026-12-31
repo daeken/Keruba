@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Compare the Linux file mapping behavior used by Alpine's dynamic loader."""
 import argparse
+import json
 from pathlib import Path
 import stat
 import struct
@@ -47,6 +48,7 @@ def run(args):
         logs.mkdir()
         command = REFERENCE.qemu_command(qemu, kernel.resolve(strict=True), archive, cpus=args.cpus)
         serial, stderr, status = smoke.boot(command, 30, logs)
+        (logs / "process.json").write_text(json.dumps({"argv": command, "status": status}) + "\n")
         if stderr or status:
             raise smoke.SmokeError(f"{name} QEMU failed; see {logs}")
         if name == "keruba":

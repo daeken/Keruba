@@ -1,5 +1,52 @@
 # Reading the Linux observations
 
+## Alpine on AArch64
+
+The [OpenRC observations](arm64-alpine-2026-12-31.json) and
+[program observations](arm64-alpine-programs-2026-12-31.json) cover three
+AArch64 rows in the [compatibility matrix](../linux-matrix.json). The
+x86-64 gate still uses its existing 19 cases. These measurements use the
+same AArch64 Linux 6.12.121 Image, QEMU 11.1.4 and Keruba disk kernel.
+The mapping program uses Keruba's separate initramfs build.
+
+### Disk root
+
+The [OpenRC sequence](../alpine/README.md#repeat-the-disk-exchange) runs
+six boots at one CPU and another six at four. Both start with the same
+64 MiB root built from pinned Alpine inputs. Each subsequent record
+contains the previous disk digest, the new disk digest and the final
+line of a successful five-pass filesystem check. The first boot starts
+at 26 packages, installs four, and leaves 30. Keruba runs the programs
+again after reboot. Linux consumes that installation and removes it.
+Linux then installs the same packages, Keruba removes them and Linux
+confirms the original list.
+
+The recorded observation hash covers the checked lines of the shell
+session. It includes the kernel name, CPU count, installed files and
+boot history. Compare the corresponding expected stage, since these
+values intentionally differ between boots. The [reviewer](../alpine/check.py)
+checks the serial frames, process result, QEMU command, exact shell input
+and filesystem again. It retains raw captures locally. The guest has no
+NIC. The [SSH console](../alpine/README.md#local-ssh-console) uses separate
+disposable disks with an explicit local network.
+
+### Programs
+
+[Eight boots](../alpine/programs.py) use two different user programs.
+Each runs once under each kernel at one and four CPUs. The inputs for
+one and four CPUs have identical digests within each program. The
+dynamic program runs under musl on a read-only Alpine root. It reports
+the same sequence of assertions and the shell sees exit 73. The raw
+mapper runs as PID 1 and reports `file-mmap-ok`. Keruba reports wait
+status zero. Linux reports the zero exit code as it stops on PID 1
+termination. This is the expected end of the freestanding probe.
+
+The [program reviewer](../alpine/README.md#isolate-program-loading)
+rechecks the input and output hashes, CPU counts, commands and exit
+status. The differing serial hashes include kernel and timing diagnostics.
+No claim about other loaders, shared-memory threads, unrestricted package
+operations or native hardware follows from these cases.
+
 ## x86-64 on q35
 
 The [userspace record](x86_64-2026-12-31.json) and

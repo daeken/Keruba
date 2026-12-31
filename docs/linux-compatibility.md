@@ -27,6 +27,14 @@ uses a different machine and has its own acceptance criteria.
 
 ## Measured AArch64 behavior
 
+The [Alpine profile](../compat/alpine/README.md) tests dynamic loading
+and OpenRC on one and four CPUs. The two kernels share a bootable
+ext4 image and exchange package database changes. Each disk boot checks
+its own kernel name and CPU count, then the same userspace and service
+state for that stage. The program checks use identical user binaries
+on both kernels. See the [scope and evidence](../compat/results/README.md#alpine-on-aarch64).
+The existing BusyBox and x86-64 gates keep their original cases.
+
 The [recorded comparison](../compat/results/arm64-2026-12-30.json) maps to
 the finite rows in the [matrix](../compat/linux-matrix.json). The
 [BusyBox corpus](../compat/m4/README.md) used one external archive for

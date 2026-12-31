@@ -41,7 +41,9 @@ exit
 After shutdown, boot the same disk again. The installed packages persist.
 The [Alpine guide](compat/alpine/README.md) covers the reference kernel,
 the smaller minirootfs and the limits of this single-user console.
-The Alpine profile is AArch64-only.
+The [AArch64 results](compat/results/README.md#alpine-on-aarch64) cover
+12 OpenRC boots and eight program tests across Keruba and Linux at one
+and four CPUs. Alpine on x86-64 remains untested.
 
 For a **local SSH login to Alpine** on a fresh temporary disk, build
 [Dropbear](compat/dropbear/README.md) once and run

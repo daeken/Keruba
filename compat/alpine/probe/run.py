@@ -5,6 +5,7 @@ import argparse
 import gzip
 import hashlib
 import io
+import json
 import math
 from pathlib import Path
 import runpy
@@ -81,6 +82,7 @@ def run(out, archive, keruba, linux, cpus=4, timeout=60):
             raw, stderr, status = SMOKE['boot'](
                 command, timeout, case,
                 drive=((b':~# ', b'/usr/local/bin/keruba-probe; echo PROBE-STATUS=$?; exit\n'),))
+            (case / 'process.json').write_text(json.dumps({'argv': command, 'status': status}) + '\n')
             ok = status == 0 and not stderr and check_output(raw)
         except (SMOKE['SmokeError'], OSError) as error:
             print(f'{name}: {error}', flush=True)

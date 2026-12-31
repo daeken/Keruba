@@ -78,6 +78,47 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(ssh[key], other[key], key)
         self.assertEqual(other["consecutive_logins"], 25)
 
+    def test_alpine_disk_and_programs(self):
+        root = result('arm64-alpine-2026-12-31')
+        apps = result('arm64-alpine-programs-2026-12-31')
+        self.assertEqual(root['cpus'], [1, 4])
+        self.assertEqual(root['kernel_sha256']['keruba'], apps['probe']['kernel_sha256'])
+        self.assertEqual(root['kernel_sha256']['linux'], apps['linux_sha256'])
+        self.assertEqual(root['kernel_sha256']['linux'], result('arm64-2026-12-31')['corpus']['linux']['image_sha256'])
+        self.assertEqual(root['session_sha256'], sha256((HERE / 'alpine/session.sh').read_bytes()).hexdigest())
+        self.assertEqual(root['qemu_sha256'], apps['qemu']['sha256'])
+        self.assertEqual(root['qemu_version'], MATRIX['reference']['profiles'][ARM]['qemu_version'])
+        self.assertEqual(root['qemu_version'], apps['qemu']['version'])
+        self.assertEqual(MATRIX['gates']['alpine']['profile'], ARM)
+        for case in MATRIX['gates']['alpine']['linux_cases']:
+            self.assertEqual(ROWS[case]['status'][X86], 'unknown')
+            self.assertNotIn(X86, ROWS[case]['evidence'])
+        for case in ('alpine-musl', 'private-file-mapping'):
+            program = observation(case, ARM)
+            self.assertEqual(program['serial_sha256'].keys(), {'1', '4'})
+            for pair in program['serial_sha256'].values():
+                self.assertEqual(pair.keys(), {'linux', 'keruba'})
+                for value in pair.values():
+                    self.assertRegex(value, r'^[a-f0-9]{64}$')
+        self.assertEqual(apps['probe']['output'][-1], 'PROBE-STATUS=73')
+        self.assertEqual(apps['mapper']['output'], ['file-mmap-ok'])
+        self.assertEqual(apps['mapper']['status'], 0)
+        boots = observation('alpine-boot', ARM)
+        self.assertEqual(len(boots), 12)
+        sequence = ['keruba-install', 'keruba-verify', 'linux-remove',
+                    'linux-install', 'keruba-remove', 'linux-clean']
+        for group, n in enumerate(root['cpus']):
+            previous = root['base_sha256']
+            for i, action in enumerate(sequence):
+                record = boots[group * 6 + i]
+                self.assertEqual(record['boot'], f'{n}cpu-{i+1:02}-{action}')
+                self.assertEqual(record['disk_before'], previous)
+                self.assertNotEqual(record['disk_after'], previous)
+                self.assertRegex(record['e2fsck'], r'/4096 files .+ \d+/16384 blocks$')
+                self.assertEqual(record['sha256']['status.json'], sha256(b'0\n').hexdigest())
+                self.assertEqual(record['sha256']['qemu-stderr.bin'], sha256(b'').hexdigest())
+                previous = record['disk_after']
+
     def test_q35_coverage(self):
         data = result("x86_64-2026-12-31")
         self.assertEqual(data["corpus"]["linux"]["commit"], MATRIX["reference"]["commit"])
