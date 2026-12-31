@@ -10,6 +10,13 @@ include offline replay of the native boot transcripts and commands for
 a fresh paired run. The Python results contain observations and hashes
 from the full Ubuntu Server guests. The native tests used Ubuntu Base.
 
+The [thread-exit archive](thread-exit-20261231/exit.json) adds nine
+[glibc cancellation and robust mutex cases](../thread-exit/README.md) on
+eight fresh boots at `308d00b`. Run
+`python3 -B compat/threads/record.py review --suite exit` to replay it.
+All four Linux/Keruba pairs matched. The retained Linux serial streams
+have the build identity redacted. Each Keruba serial stream is unchanged.
+
 ## Repeated Ubuntu service
 
 The [service record](ubuntu-service-20261231.json) covers 16 boots at

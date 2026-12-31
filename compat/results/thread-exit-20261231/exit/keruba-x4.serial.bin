@@ -1,0 +1,76 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready x86_64 01,02,03,04,05,06,07,08,09
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN cancel-read
+KERUBA-PTHREAD 01 STEP 01 reader remains live while the empty pipe stays open
+KERUBA-PTHREAD 01 STEP 02 deferred read cancellation ran cleanup once and joined as canceled
+KERUBA-PTHREAD 01 PASS cancel-read
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN cancel-condition
+KERUBA-PTHREAD 02 STEP 01 condition wait released the mutex to the canceling thread
+KERUBA-PTHREAD 02 STEP 02 condition cancellation reacquired the mutex before its cleanup and join
+KERUBA-PTHREAD 02 PASS cancel-condition
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN robust-recover
+KERUBA-PTHREAD 03 STEP 01 worker returned while owning a robust mutex
+KERUBA-PTHREAD 03 STEP 02 peer received EOWNERDEAD and recovered and reused the mutex
+KERUBA-PTHREAD 03 PASS robust-recover
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN robust-unrecovered
+KERUBA-PTHREAD 04 STEP 01 peer unlocked an inconsistent robust mutex without recovery
+KERUBA-PTHREAD 04 STEP 02 timed lock and trylock both returned ENOTRECOVERABLE
+KERUBA-PTHREAD 04 PASS robust-unrecovered
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN robust-multiple
+KERUBA-PTHREAD 05 STEP 01 pthread_exit left three robust mutexes and one ordinary mutex owned
+KERUBA-PTHREAD 05 STEP 02 all robust mutexes recovered and the ordinary mutex stayed busy
+KERUBA-PTHREAD 05 PASS robust-multiple
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN robust-blocked-waiter
+KERUBA-PTHREAD 06 STEP 01 contending peer remained live while the robust owner held the mutex
+KERUBA-PTHREAD 06 STEP 02 owner exit released the timed waiter with EOWNERDEAD and it recovered
+KERUBA-PTHREAD 06 PASS robust-blocked-waiter
+
+K-THREADS end 06 0
+K-THREADS start 07
+KERUBA-PTHREAD 07 BEGIN robust-list
+KERUBA-PTHREAD 07 STEP 01 self and live worker queries matched their distinct registered heads and lengths
+KERUBA-PTHREAD 07 PASS robust-list
+
+K-THREADS end 07 0
+K-THREADS start 08
+KERUBA-PTHREAD 08 BEGIN robust-owner-exit
+KERUBA-PTHREAD 08 STEP 01 parent reaped status 61 and recovered the process-shared mutex
+KERUBA-PTHREAD 08 PASS robust-owner-exit
+
+K-THREADS end 08 0
+K-THREADS start 09
+KERUBA-PTHREAD 09 BEGIN robust-owner-exec
+KERUBA-PTHREAD 09 STEP 01 parent recovered the process-shared mutex while the replacement process was alive
+KERUBA-PTHREAD 09 STEP 02 parent released the replacement process and reaped status 62
+KERUBA-PTHREAD 09 PASS robust-owner-exec
+
+K-THREADS end 09 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=2576 timer=17
+Keruba SMP cpu=1 runs=165 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=78 overlap_ns=1179
+Keruba power down

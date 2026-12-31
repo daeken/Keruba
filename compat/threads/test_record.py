@@ -77,5 +77,31 @@ class NativeRecordTests(unittest.TestCase):
                 record.review(fixture)
 
 
+class ExitRecordTests(unittest.TestCase):
+    def test_replays_exit_without_changing_the_native_default(self):
+        self.assertEqual(record.review(record.EXIT.result, suite=record.EXIT), 8)
+        self.assertEqual(record.review(record.RESULT), 8)
+
+    def test_exit_capture_uses_its_own_inputs_and_source_names(self):
+        suite = record.EXIT
+        arch, cpus, system = 'x86_64', 4, 'keruba'
+        pins = suite.inputs[arch]
+        launch = {'arch': arch, 'cpus': cpus, 'system': system, 'cases': list(suite.cases),
+                  'argv': record.command(arch, cpus, suite=suite), 'kernel_sha256': pins['keruba_sha256'],
+                  'disk_sha256': pins['disk_sha256'], 'qemu_sha256': pins['qemu_launcher_sha256']}
+        self.assertEqual(record.check_launch(launch, arch, cpus, system, suite=suite), launch)
+        with self.assertRaisesRegex(ValueError, 'launch changed'):
+            record.check_launch(launch, arch, cpus, system)
+        self.assertEqual(suite.capture_name('keruba-x4'), 'ex0-t4-x4')
+        self.assertEqual(suite.capture_name('linux-x4'), 'ex0-linux-x4')
+
+    def test_exit_requires_its_exact_payload(self):
+        raw = (record.EXIT.result / 'exit/keruba-a1.serial.bin').read_bytes()
+        changed = raw.replace(b'peer received EOWNERDEAD', b'peer received another result', 1)
+        self.assertNotEqual(changed, raw)
+        with self.assertRaisesRegex(ValueError, 'payload changed'):
+            record.check_boot(changed, b'', 0, 'aarch64', 1, 'keruba', suite=record.EXIT)
+
+
 if __name__ == '__main__':
     unittest.main()

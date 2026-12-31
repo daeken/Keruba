@@ -7,6 +7,17 @@ robust mutexes in an anonymous shared mapping. Use a Keruba build with the
 Server profile for the full workload.
 [Base fixture and launch runner](../threads/README.md#run-the-ubuntu-base-comparison).
 
+The [retained baseline](../results/thread-exit-20261231/exit.json) records all
+nine cases on Linux 6.12.121 and Keruba at `308d00b` at one and four vCPUs
+on both architectures. Each pair emitted identical case payloads and shut
+down cleanly. The four-CPU Keruba runs parked three workers with zero
+outstanding contexts. The Linux serial streams redact only the build-banner
+identity. Replay checks the stored streams and launch metadata offline.
+
+```sh
+python3 -B compat/threads/record.py review --suite exit
+```
+
 | Case | Expected result |
 | --- | --- |
 | `01 cancel-read` | Cancel a live reader on an empty pipe. Its cleanup runs once and join returns `PTHREAD_CANCELED`. |

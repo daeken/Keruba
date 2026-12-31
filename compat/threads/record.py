@@ -1,29 +1,60 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Retain or replay the eight native pthread baseline boots from 2026-12-31."""
+"""Retain or replay the native pthread and thread-exit baselines from 2026-12-31."""
 import argparse
+from collections.abc import Mapping
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
 import re
 import runpy
 import subprocess
+from types import MappingProxyType
 
 HERE = Path(__file__).resolve().parent
 BASE = runpy.run_path(str(HERE / 'base.py'))
 RESULT = HERE.parent / 'results/threads-20261231'
-REVISION = 'cdfbd2d9c77478bf18b0474707b5db64d7fb0799'
 LINUX = '6.12.121'
-CASE_NAMES = (
-    'identity-tls', 'shared-fd', 'mutex', 'condition-wake', 'condition-timeout',
-    'thread-signal', 'thread-exit', 'join-wake', 'repeat', 'worker-exec',
-    'worker-exit-group', 'leader-exit', 'worker-fork',
-)
-CASES = {f'{number:02d}': name for number, name in enumerate(CASE_NAMES, 1)}
 ARCHES = {'a': 'aarch64', 'x': 'x86_64'}
 CPUS = (1, 4)
 SYSTEMS = ('linux', 'keruba')
-INPUTS = {
+STAMP = rb'\[\s*[0-9]+\.[0-9]+\] '
+BANNER = re.compile(rb'(?m)^(' + STAMP + rb'Linux version 6\.12\.121 \()([^()\r\n]+)(\))')
+REDACTION = b'build identity redacted'
+
+
+@dataclass(frozen=True)
+class Suite:
+    name: str
+    result: Path
+    revision: str
+    cases: Mapping[str, str]
+    inputs: Mapping[str, Mapping[str, str]]
+    payload_sha: str
+    capture_prefix: str
+    capture_candidate: str
+    disk: str
+    binary: str
+    kernel: str
+    linux_x86: str | None = None
+
+    def capture_name(self, key):
+        system, profile = key.split('-', 1)
+        if system == 'keruba':
+            system = self.capture_candidate
+        return f'{self.capture_prefix}-{system}-{profile}'
+
+
+def case_map(*names):
+    return MappingProxyType({f'{number:02d}': name for number, name in enumerate(names, 1)})
+
+
+def input_map(inputs):
+    return MappingProxyType({arch: MappingProxyType(pins.copy()) for arch, pins in inputs.items()})
+
+
+INPUTS = input_map({
     'aarch64': {
         'machine': 'virt-10.0', 'accel': 'tcg', 'qemu_version': '11.1.4',
         'qemu_executable_sha256': 'bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522',
@@ -40,11 +71,43 @@ INPUTS = {
         'linux_sha256': '8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b',
         'keruba_sha256': '8bcbc799b7bf50c1555012900cda395f242380c26ce5cfebbc4e8070d7b04c58',
     },
-}
-PAYLOAD_SHA = '3380f2f27f1d58e4b62c91505f5034dfab459f7b8b97b509bc42daf121ba64b2'
-STAMP = rb'\[\s*[0-9]+\.[0-9]+\] '
-BANNER = re.compile(rb'(?m)^(' + STAMP + rb'Linux version 6\.12\.121 \()([^()\r\n]+)(\))')
-REDACTION = b'build identity redacted'
+})
+CASES = case_map(
+    'identity-tls', 'shared-fd', 'mutex', 'condition-wake', 'condition-timeout',
+    'thread-signal', 'thread-exit', 'join-wake', 'repeat', 'worker-exec',
+    'worker-exit-group', 'leader-exit', 'worker-fork',
+)
+NATIVE = Suite(
+    name='native', result=RESULT, revision='cdfbd2d9c77478bf18b0474707b5db64d7fb0799',
+    cases=CASES, inputs=INPUTS, payload_sha='3380f2f27f1d58e4b62c91505f5034dfab459f7b8b97b509bc42daf121ba64b2',
+    capture_prefix='v2', capture_candidate='keruba', disk='base-v2-{deb}/root.img',
+    binary='pthread-{deb}', kernel='boot0-server-{short}.kernel',
+)
+EXIT = Suite(
+    name='exit', result=HERE.parent / 'results/thread-exit-20261231',
+    revision='308d00b872aea5d88458a3298487112fabf6dfed',
+    cases=case_map('cancel-read', 'cancel-condition', 'robust-recover', 'robust-unrecovered',
+                   'robust-multiple', 'robust-blocked-waiter', 'robust-list', 'robust-owner-exit',
+                   'robust-owner-exec'),
+    inputs=input_map({
+        'aarch64': {
+            **INPUTS['aarch64'],
+            'disk_sha256': '0c1377a8f2f2da9655eb8f999ad080c3069f33eb751ce930be4b85afa25f7c8f',
+            'pthread_sha256': 'f23461913c47b9d499342867fdb572cbfb1a09dcc191691ba3bc53ff8ba66c2f',
+            'keruba_sha256': '8d47e3480ae74ff9f60dce99157f33ecd45750c319e4c6a5866cada3ae7fb927',
+        },
+        'x86_64': {
+            **INPUTS['x86_64'],
+            'disk_sha256': 'b17c25f6e9497f8b1d2f462c1d87e1737e3bc5ef1e45acfb82cda0e9dc236991',
+            'pthread_sha256': 'd84b99784962ff050b948b02c40cdaf001f7fbfb285f6746a70859db5a8aed14',
+            'keruba_sha256': '96091580235e305516d876eeeff9353c4e661a11ad0f2140f1b74dab742d3600',
+        },
+    }),
+    payload_sha='0d4a7c3a6be59f7437ea28f3d2b096979cec0e46e4124b0ce461adef1417a0a5',
+    capture_prefix='ex0', capture_candidate='t4', disk='exit-agent/{deb}/root.img',
+    binary='exit-agent/pthread-{deb}', kernel='t4-server-{short}.kernel', linux_x86='ex0-x86-linux.bzImage',
+)
+SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT)})
 
 
 def require(condition, message):
@@ -82,17 +145,17 @@ def portable_argv(argv):
     return argv
 
 
-def command(arch, cpus):
-    return portable_argv(BASE['command'](arch, '$QEMU', '$KERNEL', '/root.img', cpus, CASES,
-                                         INPUTS[arch]['accel']))
+def command(arch, cpus, *, suite=NATIVE):
+    return portable_argv(BASE['command'](arch, '$QEMU', '$KERNEL', '/root.img', cpus, suite.cases,
+                                         suite.inputs[arch]['accel']))
 
 
-def check_launch(launch, arch, cpus, system):
-    inputs = INPUTS[arch]
+def check_launch(launch, arch, cpus, system, *, suite=NATIVE):
+    inputs = suite.inputs[arch]
     qemu = 'qemu_executable_sha256' if arch == 'aarch64' else 'qemu_launcher_sha256'
-    expected = {'arch': arch, 'cpus': cpus, 'system': system, 'cases': list(CASES),
+    expected = {'arch': arch, 'cpus': cpus, 'system': system, 'cases': list(suite.cases),
                 'disk_sha256': inputs['disk_sha256'], 'kernel_sha256': inputs[f'{system}_sha256'],
-                'qemu_sha256': inputs[qemu], 'argv': command(arch, cpus)}
+                'qemu_sha256': inputs[qemu], 'argv': command(arch, cpus, suite=suite)}
     actual = dict(launch, argv=portable_argv(launch['argv']))
     require(json_text(actual) == json_text(expected), f'launch changed for {arch}/{cpus}/{system}')
     return actual
@@ -108,19 +171,19 @@ def shareable_serial(raw, system):
     return raw[:start] + REDACTION + raw[end:]
 
 
-def check_boot(raw, stderr, status, arch, cpus, system):
+def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE):
     require(type(status) is int and status == 0 and not stderr, 'QEMU exit or stderr failed')
-    observed = BASE['observe'](raw, system, arch, CASES)
-    require(observed == [(case, 0, True) for case in CASES], 'pthread case failed')
+    observed = BASE['observe'](raw, system, arch, suite.cases)
+    require(observed == [(case, 0, True) for case in suite.cases], 'pthread case failed')
     lines = raw.splitlines()
     markers = [line for line in lines if line.startswith(b'KERUBA-PTHREAD ') and b' STEP ' not in line]
     expected = [f'KERUBA-PTHREAD {case} {event} {name}'.encode()
-                for case, name in CASES.items() for event in ('BEGIN', 'PASS')]
+                for case, name in suite.cases.items() for event in ('BEGIN', 'PASS')]
     require(markers == expected, 'wrong pthread case numbers or names')
     payload = b'\n'.join(line for line in lines if line.startswith(
         (b'KERUBA-PTHREAD ', b'K-THREADS start ', b'K-THREADS end ')))
-    require(sha(payload) == PAYLOAD_SHA, 'pthread comparison payload changed')
-    ready = f'K-THREADS ready {arch} {",".join(CASES)}'.encode()
+    require(sha(payload) == suite.payload_sha, 'pthread comparison payload changed')
+    ready = f'K-THREADS ready {arch} {",".join(suite.cases)}'.encode()
     boot = lines[:lines.index(ready)]
     shutdown = lines[lines.index(b'K-THREADS done') + 1:]
     if system == 'keruba':
@@ -149,9 +212,9 @@ def check_boot(raw, stderr, status, arch, cpus, system):
     return None
 
 
-def observation(raw, stderr, original, launch, status):
+def observation(raw, stderr, original, launch, status, *, suite=NATIVE):
     arch, cpus, system = (launch[key] for key in ('arch', 'cpus', 'system'))
-    parked = check_boot(raw, stderr, status, arch, cpus, system)
+    parked = check_boot(raw, stderr, status, arch, cpus, system, suite=suite)
     retained = sha(raw)
     require(re.fullmatch('[0-9a-f]{64}', original) and ((retained == original) == (system == 'keruba')),
             'wrong original serial digest or redaction status')
@@ -161,10 +224,12 @@ def observation(raw, stderr, original, launch, status):
             'stderr_sha256': sha(stderr), 'parked_workers': parked}
 
 
-def packed(boots):
-    return {'schema': 'keruba-pthread-native/1', 'keruba_revision': REVISION, 'linux_release': LINUX,
-            'ubuntu_base': '26.04.1', 'cases': CASES, 'profiles': INPUTS, 'case_payload_sha256': PAYLOAD_SHA,
-            'commands': {f'{short}{cpus}': command(arch, cpus) for short, arch in ARCHES.items() for cpus in CPUS},
+def packed(boots, *, suite=NATIVE):
+    return {'schema': f'keruba-pthread-{suite.name}/1', 'keruba_revision': suite.revision, 'linux_release': LINUX,
+            'ubuntu_base': '26.04.1', 'cases': dict(suite.cases), 'case_payload_sha256': suite.payload_sha,
+            'profiles': {arch: dict(pins) for arch, pins in suite.inputs.items()},
+            'commands': {f'{short}{cpus}': command(arch, cpus, suite=suite)
+                         for short, arch in ARCHES.items() for cpus in CPUS},
             'serial_redaction': 'Linux build banner user@host field only', 'boots': boots}
 
 
@@ -173,70 +238,76 @@ def artifact(path, expected):
         require(hashlib.file_digest(stream, 'sha256').hexdigest() == expected, f'changed input {path.name}')
 
 
-def check_files(source, linux_x86):
+def check_files(source, linux_x86, *, suite=NATIVE):
     """Check the preserved input bytes and the actual executable in each ext4 disk."""
     for short, arch in ARCHES.items():
         deb = BASE['ARCHES'][arch][0]
-        pins = INPUTS[arch]
-        disk = source / f'base-v2-{deb}/root.img'
+        pins = suite.inputs[arch]
+        disk = source / suite.disk.format(deb=deb)
         artifact(disk, pins['disk_sha256'])
-        artifact(source / f'pthread-{deb}', pins['pthread_sha256'])
-        artifact(source / f'boot0-server-{short}.kernel', pins['keruba_sha256'])
+        artifact(source / suite.binary.format(deb=deb), pins['pthread_sha256'])
+        artifact(source / suite.kernel.format(short=short), pins['keruba_sha256'])
         cloud = BASE['CLOUD']
         bind = cloud['_bind'](disk, '/disk')
         argv = cloud['_container'](bind, "debugfs -R 'cat /opt/keruba/pthread' /disk")
         embedded = subprocess.run(argv, capture_output=True, check=True).stdout
         require(sha(embedded) == pins['pthread_sha256'], f'wrong {deb} pthread executable in root disk')
-    artifact(BASE['LINUX']['aarch64'], INPUTS['aarch64']['linux_sha256'])
-    if linux_x86 or BASE['LINUX']['x86_64'].is_file():
-        artifact(linux_x86 or BASE['LINUX']['x86_64'], INPUTS['x86_64']['linux_sha256'])
+    artifact(BASE['LINUX']['aarch64'], suite.inputs['aarch64']['linux_sha256'])
+    if linux_x86 is not None:
+        artifact(linux_x86.expanduser(), suite.inputs['x86_64']['linux_sha256'])
+    elif suite.linux_x86 is not None:
+        artifact(source / suite.linux_x86, suite.inputs['x86_64']['linux_sha256'])
+    elif BASE['LINUX']['x86_64'].is_file():
+        artifact(BASE['LINUX']['x86_64'], suite.inputs['x86_64']['linux_sha256'])
 
 
-def capture(source, out, linux_x86):
-    require(not (out / 'native.json').exists(), 'native baseline already exists')
-    check_files(source, linux_x86)
+def capture(source, out, linux_x86, *, suite=NATIVE):
+    index = out / f'{suite.name}.json'
+    require(not index.exists(), f'{suite.name} baseline already exists')
+    check_files(source, linux_x86, suite=suite)
     boots, captures = {}, {}
     for key, arch, cpus, system in profiles():
-        folder = source / f'v2-{key}'
+        folder = source / suite.capture_name(key)
         try:
-            launch = check_launch(json.loads((folder / 'launch.json').read_text()), arch, cpus, system)
+            launch = check_launch(json.loads((folder / 'launch.json').read_text()), arch, cpus, system, suite=suite)
             status = json.loads((folder / 'status.json').read_text())
             original = (folder / 'serial.bin').read_bytes()
             raw = shareable_serial(original, system)
             stderr = (folder / 'stderr.bin').read_bytes()
-            boots[key] = observation(raw, stderr, sha(original), launch, status)
+            boots[key] = observation(raw, stderr, sha(original), launch, status, suite=suite)
         except (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError) as exc:
             raise ValueError(f'{key}: {exc}') from exc
         captures[f'{key}.serial.bin'] = raw
         captures[f'{key}.stderr.bin'] = stderr
-    raw_dir = out / 'native'
+    raw_dir = out / suite.name
     raw_dir.mkdir(parents=True)
     for name, data in captures.items():
         (raw_dir / name).write_bytes(data)
-    with (out / 'native.json').open('x') as index:
-        index.write(json_text(packed(boots)))
+    with index.open('x') as stream:
+        stream.write(json_text(packed(boots, suite=suite)))
 
 
-def review(out):
-    original = (out / 'native.json').read_text()
+def review(out, *, suite=NATIVE):
+    original = (out / f'{suite.name}.json').read_text()
     report = json.loads(original)
-    raw_dir = out / 'native'
+    raw_dir = out / suite.name
     expected_files = {f'{key}.{stream}.bin' for key, *_ in profiles() for stream in ('serial', 'stderr')}
-    require({path.name for path in raw_dir.iterdir()} == expected_files, 'wrong native capture file set')
+    require({path.name for path in raw_dir.iterdir()} == expected_files, f'wrong {suite.name} capture file set')
     boots = {}
     for key, arch, cpus, system in profiles():
         try:
             row = report['boots'][key]
-            launch = check_launch({'arch': arch, 'cpus': cpus, 'system': system, 'cases': list(CASES),
+            launch = check_launch({'arch': arch, 'cpus': cpus, 'system': system, 'cases': list(suite.cases),
                                    'argv': report['commands'][key.rsplit('-', 1)[1]],
                                    **{field: row[field] for field in ('kernel_sha256', 'disk_sha256', 'qemu_sha256')}},
-                                  arch, cpus, system)
+                                  arch, cpus, system, suite=suite)
             raw = (raw_dir / f'{key}.serial.bin').read_bytes()
             stderr = (raw_dir / f'{key}.stderr.bin').read_bytes()
-            boots[key] = observation(raw, stderr, row['serial_original_sha256'], launch, row['qemu_status'])
+            boots[key] = observation(raw, stderr, row['serial_original_sha256'], launch, row['qemu_status'],
+                                     suite=suite)
         except (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError) as exc:
             raise ValueError(f'{key}: {exc}') from exc
-    require(original == json_text(packed(boots)), 'native record differs from replay')
+    require(original == json_text(packed(boots, suite=suite)), f'{suite.name} record differs from replay')
     return len(boots)
 
 
@@ -244,19 +315,23 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest='action', required=True)
     check = sub.add_parser('review', help='revalidate the retained bytes offline')
-    check.add_argument('out', type=Path, nargs='?', default=RESULT)
-    make = sub.add_parser('capture', help='retain eight v2 captures from the local integration directory')
+    check.add_argument('out', type=Path, nargs='?', help='defaults to the selected suite’s result directory')
+    make = sub.add_parser('capture', help='retain eight captures from the local integration directory')
     make.add_argument('source', type=Path)
     make.add_argument('out', type=Path)
-    make.add_argument('--x86-linux', type=Path, help='optional local copy of the pinned x86 Linux bzImage')
+    make.add_argument('--x86-linux', type=Path, help='path to the pinned x86 Linux bzImage')
+    for parser in (check, make):
+        parser.add_argument('--suite', choices=SUITES, default=NATIVE.name, help='baseline suite (default: native)')
     args = cli.parse_args(argv)
+    suite = SUITES[args.suite]
+    out = args.out or suite.result
     try:
         if args.action == 'capture':
-            capture(args.source.expanduser().resolve(), args.out, args.x86_linux)
-        total = review(args.out)
+            capture(args.source.expanduser().resolve(), out, args.x86_linux, suite=suite)
+        total = review(out, suite=suite)
     except (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
-        cli.exit(1, f'native pthread baseline: {exc}\n')
-    print(f'{total} native boots verified, {len(CASES)} cases per boot')
+        cli.exit(1, f'{suite.name} pthread baseline: {exc}\n')
+    print(f'{total} {suite.name} boots verified, {len(suite.cases)} cases per boot')
 
 
 if __name__ == '__main__':
