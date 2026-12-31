@@ -61,7 +61,11 @@ Three images and a reboot test exercise different parts of the kernel.
   [Python service](../compat/ubuntu/cloud.md#run-a-python-service).
   A separate read-only Linux guest verified the active and archived
   journals by boot ID. The service's recorded release always matched the
-  kernel running the second boot.
+  kernel running the second boot. Each time, `dpkg` returned `arm64`
+  and Python selected `linux-aarch64` with the same native extension
+  suffix. Linux verified four active and three rotated journals after
+  the second boots. All eight shutdown disks passed `e2fsck` and
+  independent review.
 
 The Arm Server profile has 32 process slots. A read-only cache lets
 processes share identical executable pages. Ubuntu exposed a problem
@@ -78,6 +82,12 @@ verity generators needed 98 and 96 private frames for it during reload.
 Both exited successfully. The VM still has 512 MiB of RAM. The tests
 cover replacing a reservation, preserving the old data on allocation
 failure, and the final cleanup after fork.
+
+On a separate one-CPU boot at `16a3ae6`, three successive reloads each
+started the Python service. Its three journal messages identified
+`6.12.121-keruba`. Systemd reported zero failed units, and the disk
+passed `e2fsck` after shutdown. No generator failure appeared in that
+run or in the four cross-kernel reboots.
 
 The separate shared file cache can grow from 16 to 46 MiB when boot
 data leaves the optional bank free. The [proof](../verification/shared-cache/README.md)

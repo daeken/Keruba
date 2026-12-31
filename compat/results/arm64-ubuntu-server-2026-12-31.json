@@ -2,7 +2,7 @@
   "console": {
     "boots": [
       {
-        "after": "50d2e7f88a1f22b23d636a83b587460082d3e05180e15979a3526967eed56132",
+        "after": "1a6de9bdec32cd4fc2084ca62ce538392eaaa49a87ea529a84d0b9ccad5b868b",
         "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
         "case": "1cpu-linux",
         "cpus": 1,
@@ -28,7 +28,7 @@
           "shared=33163072 7f454c46 True",
           "END"
         ],
-        "serial_sha256": "f47801a9a105196555b981a055da0efd011a98f512274e2dc696579af6324cf7",
+        "serial_sha256": "a53a23a78c281e542dcdcf214d94f26dca698d1d455f7b7037f261003db4cea4",
         "system": "linux",
         "warnings": [
           "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
@@ -37,7 +37,7 @@
         ]
       },
       {
-        "after": "913ec14496a481e45b77dd5e06aa51cd4baa391cff40b9ef6ee2b75445e258bb",
+        "after": "c9bc2322ba3024b9dcac3803ddfacebf11f9f913e4a6e943aec9fe4e534ec283",
         "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
         "case": "4cpu-linux",
         "cpus": 4,
@@ -63,7 +63,7 @@
           "shared=33163072 7f454c46 True",
           "END"
         ],
-        "serial_sha256": "714ac5f94efef7d3d3acdaf9ce94bd9a67a44867444f33e6f28997af6aac8568",
+        "serial_sha256": "34818ce0fef1acbc8465f7d67bd2ad18cd01f498694f36b023a0b39e403ef511",
         "system": "linux",
         "warnings": [
           "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
@@ -72,7 +72,7 @@
         ]
       },
       {
-        "after": "67229d2ebfb153f03e238a15d3940bb763122d209909e954db9ab0584dc9f3a0",
+        "after": "3ea6109aaf0376ca979e76bbdae95b972f5b6e38300479625b5d2a3b53b4a785",
         "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
         "case": "1cpu-keruba",
         "cpus": 1,
@@ -98,7 +98,7 @@
           "shared=33163072 7f454c46 True",
           "END"
         ],
-        "serial_sha256": "c5a8f7a6b71c5ae01d06529bf3dba0d5bb0910cc5ff4b7c6804ca1c2c334d6e0",
+        "serial_sha256": "19ececf8d342d6fd03c5c005ca772aa603b655fb4f9d28086160a06735623ce9",
         "system": "keruba",
         "warnings": [
           "Failed to set RLIMIT_CORE: Operation not permitted",
@@ -112,7 +112,7 @@
         ]
       },
       {
-        "after": "a0b99cecae25f3c0a49103254df0b54fb5be0b2cd646b86c5df5066da0bdd17b",
+        "after": "10fa6c42f12dff5525bc5a7c54437b935624603645fb83363b59b67cca9fffe7",
         "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
         "case": "4cpu-keruba",
         "cpus": 4,
@@ -138,7 +138,7 @@
           "shared=33163072 7f454c46 True",
           "END"
         ],
-        "serial_sha256": "07e127a172b55d0e344d5b3a017e45f4efc97b51786e1c9a53c3f4fe2c4e2862",
+        "serial_sha256": "ea2cad0df04a8ec8ea2c472ff0eac5c8af9033252c3a54371dce08cc3dac55c3",
         "system": "keruba",
         "warnings": [
           "Failed to set RLIMIT_CORE: Operation not permitted",
@@ -158,7 +158,7 @@
     ],
     "disk_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
     "kernels": {
-      "keruba": "53fceeec1b5299bc459f85dc6d9f980ea2df1a3bbe3713d403688e8f0796f9dc",
+      "keruba": "a2ef4af1b5d98a573f2f7f37dd329214657324bc39c02074b7a8c717830a94d5",
       "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
     },
     "partial": false,
@@ -170,19 +170,21 @@
       "keruba"
     ]
   },
-  "console_result_sha256": "8a23e902e83b9d0f76e0b1356757f0f9455d6845340560389f8ed5b63713fb4a",
+  "console_result_sha256": "ec356c5fde3fef72ba68975ec4c672ba6e283e1aab77f9c01bd25cddfe64b88b",
   "handoff": {
     "boots": [
       {
-        "after": "bc1117a34ba758534205e092610454f6600138b3b586649a9d3aec440703ba9b",
-        "before": "50d2e7f88a1f22b23d636a83b587460082d3e05180e15979a3526967eed56132",
+        "after": "f6979e593c797e3f62872033039d8438a0d8d06b2b4f346c49a078fcb12fc3f1",
+        "before": "1a6de9bdec32cd4fc2084ca62ce538392eaaa49a87ea529a84d0b9ccad5b868b",
         "case": "1cpu-linux-to-keruba",
         "cpus": 1,
-        "current_boot": "bcf6dc39670949a196321484ddb97b5e",
+        "current_boot": "3a0320a3f559408389717ccc68c2aa08",
         "e2fsck": "cloudimg-rootfs: 54649/65536 files (0.1% non-contiguous), 315707/524288 blocks",
         "from": "linux",
         "handoff": [
           "previous=Keruba Ubuntu Server journal check",
+          "package-arch=arm64",
+          "platform=linux-aarch64 aarch64-linux-gnu .cpython-314-aarch64-linux-gnu.so",
           "unit=installed",
           "unit=started",
           "python=Linux 6.12.121-keruba",
@@ -209,8 +211,8 @@
           "shared=33163072 7f454c46 True",
           "END"
         ],
-        "previous_boot": "a08a14fde8e4491cbc9a022b2399a551",
-        "serial_sha256": "25f71551314c26462a42a884509c559b32e00bf7fd6f405a03ca6137615a8b23",
+        "previous_boot": "a612f8ef59d84e079a3e34eb53bf2605",
+        "serial_sha256": "a860daad0b846abf93d340bc32925ce85fcc3365c3171c82533f11edc6a9ca13",
         "system": "keruba",
         "warnings": [
           "Failed to set RLIMIT_CORE: Operation not permitted",
@@ -221,23 +223,22 @@
           "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
           "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
           "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
-          "/usr/lib/systemd/system-generators/systemd-sysv-generator failed with exit status 127.",
-          "/usr/lib/systemd/system-generators/systemd-veritysetup-generator failed with exit status 127.",
-          "/usr/lib/systemd/system-generators/systemd-tpm2-generator failed with exit status 127.",
           "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
           "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
         ]
       },
       {
-        "after": "df2b8b7f2f34fc0296f1869ae044ddc69300dc8a1519e6d045f66e8aad941bbd",
-        "before": "913ec14496a481e45b77dd5e06aa51cd4baa391cff40b9ef6ee2b75445e258bb",
+        "after": "a3fc37146e7d15b9ff153f943942145c8eda14b42e259b4100590a4155bec329",
+        "before": "c9bc2322ba3024b9dcac3803ddfacebf11f9f913e4a6e943aec9fe4e534ec283",
         "case": "4cpu-linux-to-keruba",
         "cpus": 4,
-        "current_boot": "4fd6ccc59efd47af866a7ee3e7a8c33e",
-        "e2fsck": "cloudimg-rootfs: 54649/65536 files (0.1% non-contiguous), 315707/524288 blocks",
+        "current_boot": "238ad3682a7c490ca232cf9e8009ca5e",
+        "e2fsck": "cloudimg-rootfs: 54650/65536 files (0.1% non-contiguous), 317755/524288 blocks",
         "from": "linux",
         "handoff": [
           "previous=Keruba Ubuntu Server journal check",
+          "package-arch=arm64",
+          "platform=linux-aarch64 aarch64-linux-gnu .cpython-314-aarch64-linux-gnu.so",
           "unit=installed",
           "unit=started",
           "python=Linux 6.12.121-keruba",
@@ -264,8 +265,8 @@
           "shared=33163072 7f454c46 True",
           "END"
         ],
-        "previous_boot": "a8542d2283e9490494018a7bb658538d",
-        "serial_sha256": "411b242716ea81ef07a7f1f32c9edab93e363e9e956852c77d20935c04cac91f",
+        "previous_boot": "51378cb820e54eb2b28a87e35df00906",
+        "serial_sha256": "2b032c3e7a63dfee03bf2e83422a54d1401c53bf12dc4aa68a0ce1105e0716df",
         "system": "keruba",
         "warnings": [
           "Failed to set RLIMIT_CORE: Operation not permitted",
@@ -276,22 +277,22 @@
           "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
           "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
           "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
-          "/usr/lib/systemd/system-generators/systemd-sysv-generator failed with exit status 127.",
-          "/usr/lib/systemd/system-generators/systemd-veritysetup-generator failed with exit status 127.",
           "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
           "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
         ]
       },
       {
-        "after": "34830a311759b60f8fb04f481dcb78dc8534d70f18c0bd098a661d9399ee781c",
-        "before": "67229d2ebfb153f03e238a15d3940bb763122d209909e954db9ab0584dc9f3a0",
+        "after": "17fb9ac9943b4d09fca3b5cbce5f42085441ce046bd0793a84c13ebee3b06aee",
+        "before": "3ea6109aaf0376ca979e76bbdae95b972f5b6e38300479625b5d2a3b53b4a785",
         "case": "1cpu-keruba-to-linux",
         "cpus": 1,
-        "current_boot": "7fa490b8fdc8453c96392efe8cbd5459",
+        "current_boot": "1b82c4985c50474c960af983540aeb06",
         "e2fsck": "cloudimg-rootfs: 54650/65536 files (0.1% non-contiguous), 315891/524288 blocks",
         "from": "keruba",
         "handoff": [
           "previous=Keruba Ubuntu Server journal check",
+          "package-arch=arm64",
+          "platform=linux-aarch64 aarch64-linux-gnu .cpython-314-aarch64-linux-gnu.so",
           "unit=installed",
           "unit=started",
           "python=Linux 6.12.121",
@@ -318,8 +319,8 @@
           "shared=33163072 7f454c46 True",
           "END"
         ],
-        "previous_boot": "05ce615b8277417fbe6dc0c7a72cc0c2",
-        "serial_sha256": "42ba6dc48652798276623d5fc9252c118396eee272035b78a7a11a8e90917d67",
+        "previous_boot": "ac7c364684204ee689ed7ee638dbea8f",
+        "serial_sha256": "57df743eb7cee11c942c3f77e5800e1067c7ccd4414445df4b409e408ecf41c4",
         "system": "linux",
         "warnings": [
           "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
@@ -330,15 +331,17 @@
         ]
       },
       {
-        "after": "4768129cafe0b9a01e670993378bd13f8cccf5addbdbd533191a8fd1dafed000",
-        "before": "a0b99cecae25f3c0a49103254df0b54fb5be0b2cd646b86c5df5066da0bdd17b",
+        "after": "471ee166d99aaf02ba5a003aa1b60f96d24057709469ebcf341ab0ca0cc08f6e",
+        "before": "10fa6c42f12dff5525bc5a7c54437b935624603645fb83363b59b67cca9fffe7",
         "case": "4cpu-keruba-to-linux",
         "cpus": 4,
-        "current_boot": "46871e3cddc3490aa4abc9e69dea045c",
+        "current_boot": "1190160fb67446ecad6d047da42e0931",
         "e2fsck": "cloudimg-rootfs: 54650/65536 files (0.1% non-contiguous), 315891/524288 blocks",
         "from": "keruba",
         "handoff": [
           "previous=Keruba Ubuntu Server journal check",
+          "package-arch=arm64",
+          "platform=linux-aarch64 aarch64-linux-gnu .cpython-314-aarch64-linux-gnu.so",
           "unit=installed",
           "unit=started",
           "python=Linux 6.12.121",
@@ -365,8 +368,8 @@
           "shared=33163072 7f454c46 True",
           "END"
         ],
-        "previous_boot": "8e11b5178c5c4668af0d8b9d79295e07",
-        "serial_sha256": "25a575228648f185d715605317690bb534103935a6bba8a40bc8b67da568f5b7",
+        "previous_boot": "078c8f9652ba48f69a2865108447cdf0",
+        "serial_sha256": "b0f8773788c0b791c55dc561b0a907836aebec9d08f1ee7117c175e06357aeda",
         "system": "linux",
         "warnings": [
           "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
@@ -377,59 +380,59 @@
         ]
       }
     ],
-    "cloud_result_sha256": "8a23e902e83b9d0f76e0b1356757f0f9455d6845340560389f8ed5b63713fb4a",
+    "cloud_result_sha256": "ec356c5fde3fef72ba68975ec4c672ba6e283e1aab77f9c01bd25cddfe64b88b",
     "kernels": {
-      "keruba": "53fceeec1b5299bc459f85dc6d9f980ea2df1a3bbe3713d403688e8f0796f9dc",
+      "keruba": "a2ef4af1b5d98a573f2f7f37dd329214657324bc39c02074b7a8c717830a94d5",
       "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
     },
     "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
-    "schema": "keruba-ubuntu-cloud-handoff/1"
+    "schema": "keruba-ubuntu-cloud-handoff/2"
   },
   "handoff_journal": {
     "boots": [
       {
-        "before_sha256": "bc1117a34ba758534205e092610454f6600138b3b586649a9d3aec440703ba9b",
+        "before_sha256": "f6979e593c797e3f62872033039d8438a0d8d06b2b4f346c49a078fcb12fc3f1",
         "case": "1cpu-linux-to-keruba",
-        "current_boot": "bcf6dc39670949a196321484ddb97b5e",
-        "previous_boot": "a08a14fde8e4491cbc9a022b2399a551",
+        "current_boot": "3a0320a3f559408389717ccc68c2aa08",
+        "previous_boot": "a612f8ef59d84e079a3e34eb53bf2605",
         "python": "Linux 6.12.121-keruba",
         "rotated_journals": 0,
-        "serial_sha256": "920d9d57be2588717d2cd22174f64a39779c6469638b68ba68e9fbdb67aa9922",
-        "source_after_sha256": "bc1117a34ba758534205e092610454f6600138b3b586649a9d3aec440703ba9b",
-        "verifier_after_sha256": "bc1117a34ba758534205e092610454f6600138b3b586649a9d3aec440703ba9b"
+        "serial_sha256": "f096a33118568a201cd058efe3f4ed89f418cbdb86a17ff556cacb6aae0c4cd1",
+        "source_after_sha256": "f6979e593c797e3f62872033039d8438a0d8d06b2b4f346c49a078fcb12fc3f1",
+        "verifier_after_sha256": "f6979e593c797e3f62872033039d8438a0d8d06b2b4f346c49a078fcb12fc3f1"
       },
       {
-        "before_sha256": "df2b8b7f2f34fc0296f1869ae044ddc69300dc8a1519e6d045f66e8aad941bbd",
+        "before_sha256": "a3fc37146e7d15b9ff153f943942145c8eda14b42e259b4100590a4155bec329",
         "case": "4cpu-linux-to-keruba",
-        "current_boot": "4fd6ccc59efd47af866a7ee3e7a8c33e",
-        "previous_boot": "a8542d2283e9490494018a7bb658538d",
+        "current_boot": "238ad3682a7c490ca232cf9e8009ca5e",
+        "previous_boot": "51378cb820e54eb2b28a87e35df00906",
         "python": "Linux 6.12.121-keruba",
-        "rotated_journals": 0,
-        "serial_sha256": "39425b56ef0a1cf7c6e357207d3013d5737463e4c5e1166da34d975cc8aad604",
-        "source_after_sha256": "df2b8b7f2f34fc0296f1869ae044ddc69300dc8a1519e6d045f66e8aad941bbd",
-        "verifier_after_sha256": "df2b8b7f2f34fc0296f1869ae044ddc69300dc8a1519e6d045f66e8aad941bbd"
+        "rotated_journals": 1,
+        "serial_sha256": "bc6082967e25547f708346a35527042b4dec85153321d48e0ff8b7525c511f67",
+        "source_after_sha256": "a3fc37146e7d15b9ff153f943942145c8eda14b42e259b4100590a4155bec329",
+        "verifier_after_sha256": "a3fc37146e7d15b9ff153f943942145c8eda14b42e259b4100590a4155bec329"
       },
       {
-        "before_sha256": "34830a311759b60f8fb04f481dcb78dc8534d70f18c0bd098a661d9399ee781c",
+        "before_sha256": "17fb9ac9943b4d09fca3b5cbce5f42085441ce046bd0793a84c13ebee3b06aee",
         "case": "1cpu-keruba-to-linux",
-        "current_boot": "7fa490b8fdc8453c96392efe8cbd5459",
-        "previous_boot": "05ce615b8277417fbe6dc0c7a72cc0c2",
+        "current_boot": "1b82c4985c50474c960af983540aeb06",
+        "previous_boot": "ac7c364684204ee689ed7ee638dbea8f",
         "python": "Linux 6.12.121",
         "rotated_journals": 1,
-        "serial_sha256": "f4c37957e38c98ee2532ad7fad82a509c8d85e72c266c5982a1be40aedd2d25d",
-        "source_after_sha256": "34830a311759b60f8fb04f481dcb78dc8534d70f18c0bd098a661d9399ee781c",
-        "verifier_after_sha256": "34830a311759b60f8fb04f481dcb78dc8534d70f18c0bd098a661d9399ee781c"
+        "serial_sha256": "89248d0cd2ca45245b12844ee90bf094f4756175a8ff43c0d49d99e20bb64466",
+        "source_after_sha256": "17fb9ac9943b4d09fca3b5cbce5f42085441ce046bd0793a84c13ebee3b06aee",
+        "verifier_after_sha256": "17fb9ac9943b4d09fca3b5cbce5f42085441ce046bd0793a84c13ebee3b06aee"
       },
       {
-        "before_sha256": "4768129cafe0b9a01e670993378bd13f8cccf5addbdbd533191a8fd1dafed000",
+        "before_sha256": "471ee166d99aaf02ba5a003aa1b60f96d24057709469ebcf341ab0ca0cc08f6e",
         "case": "4cpu-keruba-to-linux",
-        "current_boot": "46871e3cddc3490aa4abc9e69dea045c",
-        "previous_boot": "8e11b5178c5c4668af0d8b9d79295e07",
+        "current_boot": "1190160fb67446ecad6d047da42e0931",
+        "previous_boot": "078c8f9652ba48f69a2865108447cdf0",
         "python": "Linux 6.12.121",
         "rotated_journals": 1,
-        "serial_sha256": "1416818d894c2342f7c3a1da6eab11509a3b0e10c8354f6aefbc7f42d3d642ff",
-        "source_after_sha256": "4768129cafe0b9a01e670993378bd13f8cccf5addbdbd533191a8fd1dafed000",
-        "verifier_after_sha256": "4768129cafe0b9a01e670993378bd13f8cccf5addbdbd533191a8fd1dafed000"
+        "serial_sha256": "2bb36b12d0fe4da713664f1c7a80bea076f13372f3a4f2611c71fd60c4fed966",
+        "source_after_sha256": "471ee166d99aaf02ba5a003aa1b60f96d24057709469ebcf341ab0ca0cc08f6e",
+        "verifier_after_sha256": "471ee166d99aaf02ba5a003aa1b60f96d24057709469ebcf341ab0ca0cc08f6e"
       }
     ],
     "by_boot_id": true,
@@ -441,39 +444,39 @@
     "mounted_read_only": true,
     "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
     "qemu_status": 0,
-    "result_sha256": "7fb30a31608c4ff388c6a5d712cc205c2cfe5564b208bca110ed9a62ffff5ec1",
+    "result_sha256": "da021cae9e791cc87fbdba3ca27bfbac9ca2387c856cb924618c0e46ea228e23",
     "service": "keruba-example.service"
   },
-  "handoff_result_sha256": "0ca008b33e8c3673e7d8e3e210d59a500bc868cf963e01b7fc3f6d18405ca6a4",
+  "handoff_result_sha256": "1541867026d0fd374894a043b1e894a1cf8b2e036abde5bf66a9258baa2ba778",
   "journal": {
     "boots": [
       {
-        "before_sha256": "50d2e7f88a1f22b23d636a83b587460082d3e05180e15979a3526967eed56132",
+        "before_sha256": "1a6de9bdec32cd4fc2084ca62ce538392eaaa49a87ea529a84d0b9ccad5b868b",
         "case": "1cpu-linux",
-        "serial_sha256": "7001ce53789a7c02ad68540e82a4dce09f8784bcbc0b7ea7dc4bb652f1a2ec36",
-        "source_after_sha256": "50d2e7f88a1f22b23d636a83b587460082d3e05180e15979a3526967eed56132",
-        "verifier_after_sha256": "50d2e7f88a1f22b23d636a83b587460082d3e05180e15979a3526967eed56132"
+        "serial_sha256": "4e1ce21b221e317f03462ab15015a571cf05bee76116ab3d2a9dfe6b2fb8a2c2",
+        "source_after_sha256": "1a6de9bdec32cd4fc2084ca62ce538392eaaa49a87ea529a84d0b9ccad5b868b",
+        "verifier_after_sha256": "1a6de9bdec32cd4fc2084ca62ce538392eaaa49a87ea529a84d0b9ccad5b868b"
       },
       {
-        "before_sha256": "913ec14496a481e45b77dd5e06aa51cd4baa391cff40b9ef6ee2b75445e258bb",
+        "before_sha256": "c9bc2322ba3024b9dcac3803ddfacebf11f9f913e4a6e943aec9fe4e534ec283",
         "case": "4cpu-linux",
-        "serial_sha256": "6fc1c435c42ba52883bef70738e46eda3e356b0569f0e3d391d7e78d0d940a39",
-        "source_after_sha256": "913ec14496a481e45b77dd5e06aa51cd4baa391cff40b9ef6ee2b75445e258bb",
-        "verifier_after_sha256": "913ec14496a481e45b77dd5e06aa51cd4baa391cff40b9ef6ee2b75445e258bb"
+        "serial_sha256": "270ef78ba498f043501d754589543920a2e490184e552e82fc264bf0f605d3f3",
+        "source_after_sha256": "c9bc2322ba3024b9dcac3803ddfacebf11f9f913e4a6e943aec9fe4e534ec283",
+        "verifier_after_sha256": "c9bc2322ba3024b9dcac3803ddfacebf11f9f913e4a6e943aec9fe4e534ec283"
       },
       {
-        "before_sha256": "67229d2ebfb153f03e238a15d3940bb763122d209909e954db9ab0584dc9f3a0",
+        "before_sha256": "3ea6109aaf0376ca979e76bbdae95b972f5b6e38300479625b5d2a3b53b4a785",
         "case": "1cpu-keruba",
-        "serial_sha256": "56c4033be4c3b2b97d14aa39579b94ac030d68911b85a41f4aa9a8f93f8635a1",
-        "source_after_sha256": "67229d2ebfb153f03e238a15d3940bb763122d209909e954db9ab0584dc9f3a0",
-        "verifier_after_sha256": "67229d2ebfb153f03e238a15d3940bb763122d209909e954db9ab0584dc9f3a0"
+        "serial_sha256": "ee080aff8b2f851d1c20133f259b5b4d4eeb677574d62a912f20a76d8be53e96",
+        "source_after_sha256": "3ea6109aaf0376ca979e76bbdae95b972f5b6e38300479625b5d2a3b53b4a785",
+        "verifier_after_sha256": "3ea6109aaf0376ca979e76bbdae95b972f5b6e38300479625b5d2a3b53b4a785"
       },
       {
-        "before_sha256": "a0b99cecae25f3c0a49103254df0b54fb5be0b2cd646b86c5df5066da0bdd17b",
+        "before_sha256": "10fa6c42f12dff5525bc5a7c54437b935624603645fb83363b59b67cca9fffe7",
         "case": "4cpu-keruba",
-        "serial_sha256": "def8b417ec8e65b64fb0854f873ab1f2df4d5ac0a57380a5ce61259597071e1b",
-        "source_after_sha256": "a0b99cecae25f3c0a49103254df0b54fb5be0b2cd646b86c5df5066da0bdd17b",
-        "verifier_after_sha256": "a0b99cecae25f3c0a49103254df0b54fb5be0b2cd646b86c5df5066da0bdd17b"
+        "serial_sha256": "308707f1df2c21bb5cb641dc8af5e5da8ba94b2308d6ce5f9b95519428f3ca4a",
+        "source_after_sha256": "10fa6c42f12dff5525bc5a7c54437b935624603645fb83363b59b67cca9fffe7",
+        "verifier_after_sha256": "10fa6c42f12dff5525bc5a7c54437b935624603645fb83363b59b67cca9fffe7"
       }
     ],
     "capture_schema": "keruba-ubuntu-journal/1",
@@ -488,9 +491,9 @@
     "mounted_read_only": true,
     "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
     "qemu_status": 0,
-    "result_sha256": "00ae600c6d555ea56649f7539ebc75650b204d8aa4d23f8204f3e3b55d2dfd8d"
+    "result_sha256": "9b2dd54f1ca0247a438dd4aa22de0fd8be0ea6dc92a3db7d4a1125da036df685"
   },
-  "keruba_commit": "17af9ae8c3c7a71f4ec8291c8e455c5e8d9870da",
+  "keruba_commit": "16a3ae6c59385b4e4001150a6d816d9064994d5c",
   "linux_commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
   "profile": {
     "accel": {

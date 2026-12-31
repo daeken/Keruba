@@ -136,7 +136,7 @@ class MatrixTests(unittest.TestCase):
         self.assertIn("restrict=on", profile["network"].split(","))
         self.assertIn("systemd.unit=keruba-console.target", profile["kernel_args"])
         self.assertEqual(evidence["linux_commit"], MATRIX["reference"]["commit"])
-        self.assertRegex(evidence["keruba_commit"], r"^17af9ae[0-9a-f]{33}$")
+        self.assertRegex(evidence["keruba_commit"], r"^16a3ae6[0-9a-f]{33}$")
 
         console = evidence["console"]
         canonical = (json.dumps(console, sort_keys=True, indent=2) + "\n").encode()
@@ -207,7 +207,7 @@ class MatrixTests(unittest.TestCase):
         console, handoff, journal = (evidence[k] for k in ("console", "handoff", "handoff_journal"))
         self.assertEqual(ROWS[case]["status"], {ARM: "match", X86: "unknown"})
         self.assertNotIn(X86, ROWS[case]["evidence"])
-        self.assertEqual(handoff["schema"], "keruba-ubuntu-cloud-handoff/1")
+        self.assertEqual(handoff["schema"], "keruba-ubuntu-cloud-handoff/2")
         self.assertEqual(handoff["cloud_result_sha256"], evidence["console_result_sha256"])
         canonical = (json.dumps(handoff, sort_keys=True, indent=2) + "\n").encode()
         self.assertEqual(sha256(canonical).hexdigest(), evidence["handoff_result_sha256"])
@@ -234,9 +234,13 @@ class MatrixTests(unittest.TestCase):
                 self.assertRegex(boot["e2fsck"], r"^cloudimg-rootfs: \d+/65536 files .+ \d+/524288 blocks$")
                 self.assertEqual(boot["observations"], first[target, cpus]["observations"])
                 identity = "Linux 6.12.121-keruba" if target == "keruba" else "Linux 6.12.121"
-                self.assertEqual(boot["handoff"], ["previous=Keruba Ubuntu Server journal check",
-                                                  "unit=installed", "unit=started", f"python={identity}",
-                                                  "system=running"])
+                self.assertEqual(boot["handoff"], [
+                    "previous=Keruba Ubuntu Server journal check", "package-arch=arm64",
+                    "platform=linux-aarch64 aarch64-linux-gnu .cpython-314-aarch64-linux-gnu.so",
+                    "unit=installed", "unit=started", f"python={identity}", "system=running",
+                ])
+                for warning in boot["warnings"]:
+                    self.assertNotRegex(warning, r"/system-generators/\S+ (?:failed|was killed)\b")
                 final = checked[boot["case"]]
                 self.assertNotEqual(boot["previous_boot"], boot["current_boot"])
                 for key in ("previous_boot", "current_boot"):

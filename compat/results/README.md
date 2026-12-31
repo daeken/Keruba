@@ -5,7 +5,7 @@
 The [Server observations](arm64-ubuntu-server-2026-12-31.json) cover the
 `ubuntu-server-console` and `ubuntu-server-handoff` rows in the
 [compatibility matrix](../linux-matrix.json).
-[Keruba at `17af9ae`](https://github.com/daeken/Keruba/commit/17af9ae8c3c7a71f4ec8291c8e455c5e8d9870da)
+[Keruba at `16a3ae6`](https://github.com/daeken/Keruba/commit/16a3ae6c59385b4e4001150a6d816d9064994d5c)
 and Linux 6.12.121 each booted the same 2 GiB Ubuntu Server 26.04.1 LTS
 image twice, once per CPU count. Each boot used a fresh writable copy.
 The [local console](../ubuntu/cloud.md#what-changes-for-this-vm) starts
@@ -52,15 +52,20 @@ followed the running kernel.
 
 Each second boot repeated the console checks, shut down through systemd
 and passed `e2fsck`. Four more read-only Linux guests verified the
-active and rotated journals. Each pair of boot IDs matched the serial
-observations. Both boots recorded orderly shutdowns. Only the second
-boot recorded the service's Python message.
+four active and three rotated journals. Each pair of boot IDs matched
+the serial observations. Both boots recorded orderly shutdowns. Only
+the second boot recorded the service's Python message.
 
-In this run, systemd also logged status 127 for several optional
-generators on Keruba during `daemon-reload`. The SysV and verity
-generators were affected on both CPU counts, and the TPM2 generator
-on one CPU. The observations retain those warnings. The comparison
-only checks the local console and the specified service.
+On all four reboots, `dpkg` reported `arm64`. Python selected
+`linux-aarch64` and `aarch64-linux-gnu`, with the extension suffix
+`.cpython-314-aarch64-linux-gnu.so`. No systemd generator failure
+appeared on the console.
+
+An [earlier run](https://github.com/daeken/Keruba/blob/d66831fa03456557c1cf1b17053db0bbf565b202/compat/results/arm64-ubuntu-server-2026-12-31.json)
+recorded several generators exiting with status 127 on Keruba even
+though `systemctl daemon-reload` succeeded. Sharing the already loaded
+part of a library [fixed the allocation failure](../../docs/linux-initramfs.md#process-and-abi-boundary).
+The [handoff test](../ubuntu/cloud_handoff.py) now rejects those messages.
 
 The `handoff` records link each starting image to the corresponding
 `console` disk by SHA-256. The `handoff_journal` records link each

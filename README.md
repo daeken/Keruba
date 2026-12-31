@@ -135,6 +135,7 @@ keep changes.
 Keruba booted Ubuntu disks last used by Linux, and Linux booted disks
 last used by Keruba. Both could read the previous boot's journal.
 A Python service logged the release of the kernel it was running on.
+Linux verified the journals on read-only copies of all eight disks.
 On both kernels, `dpkg` identifies the architecture as `arm64` and
 Python selects the `linux-aarch64` platform for binary packages.
 
