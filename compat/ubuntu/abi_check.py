@@ -44,7 +44,8 @@ def check_probe(raw):
     return output
 
 
-def run(out, source, cpus, review, timeout):
+def inputs(source, cpus):
+    """Revalidate a complete cloud run before using its pristine disk and Linux control."""
     machine = json.loads((source / 'machine.json').read_bytes())
     original = json.loads((source / 'result.json').read_bytes())
     x86 = machine['schema'] == AMD['SCHEMA']
@@ -67,6 +68,13 @@ def run(out, source, cpus, review, timeout):
     require(sha(pristine) == disk_sha == original['disk_sha256'], 'changed Ubuntu disk')
     kernels = {key: sha(source / name) for key, name in names.items()}
     require(kernels == original['kernels'] and kernels['linux'] == linux_sha, 'changed guest kernel')
+    return machine, platform, names, kernels, disk_sha, check_disk
+
+
+def run(out, source, cpus, review, timeout):
+    machine, platform, names, kernels, disk_sha, check_disk = inputs(source, cpus)
+    pristine, qemu = source / 'pristine.img', machine['qemu']
+    x86 = machine['schema'] == AMD['SCHEMA']
     requests = drive(platform)
     if not review:
         out.mkdir(mode=0o700, parents=True)

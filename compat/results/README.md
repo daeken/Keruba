@@ -1,5 +1,15 @@
 # Reading the Linux observations
 
+## Threads on Ubuntu
+
+[Native pthreads](threads-20261231/native.json) and
+[Python threads](threads-20261231/python.json) cover sixteen boots at
+Keruba `cdfbd2d`. Each workload ran on Linux and Keruba at one and four
+CPUs on AArch64 and x86-64. [Reproduction instructions](../threads/README.md)
+include offline replay of the native boot transcripts and commands for
+a fresh paired run. The Python results contain observations and hashes
+from the full Ubuntu Server guests. The native tests used Ubuntu Base.
+
 ## Linux Test Project
 
 The [first LTP run](ltp-20260930/README.md) pairs each of 82 commands

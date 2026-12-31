@@ -69,7 +69,38 @@ and QEMU stderr in a new directory. Use `--cases 01 04` to isolate cases
 and `--timeout` to bound a boot. The fixture waits one second for serial
 output to drain before powering off.
 
-## Inside the guest
+## Ubuntu Server Python
+
+The [Python workload](python_guest.py) uses the installed interpreter on
+the [Ubuntu Server cloud root](../ubuntu/cloud.md). It checks a timed join
+and shared list, then runs eight batches of four workers. Each batch has
+five simultaneous live native TIDs including the main thread. Each worker
+gets a private thread-local value and a CPU affinity mask. The workload
+checks timeout behavior, waits for the native thread count to return to
+one and compares thread and process CPU usage. The host checks that the
+work ran between the console markers and the interpreter exited with zero.
+
+Start with a completed paired `cloud_check.py` directory from the same
+host and architecture. For [x86-64](../x86_64/ubuntu/README.md), use its
+KVM cloud run and add `--x86_64` to the kernel build command.
+
+```sh
+kernel=$(bash scripts/linux_build.sh --network --server-root)
+for n in 1 4; do
+    out="target/ubuntu-threads-$n"
+    python3 -B compat/threads/check.py "$out" --cloud-run target/ubuntu-server-check --kernel "$kernel" --cpus "$n"
+    python3 -B compat/threads/check.py "$out" --cloud-run target/ubuntu-server-check --cpus "$n" --review
+done
+```
+
+Each pair uses private copies of the pristine root. The runner keeps the
+candidate kernel, VM arguments, serial input and output, shutdown states,
+disk hashes and offline filesystem checks. Review revalidates these
+files. The [published summaries](../results/threads-20261231/python.json)
+record the eight reviewed boots at the same kernel revision as the
+native tests. The full Server disks and consoles stay on the test hosts.
+
+## Running one native case by hand
 
 For the [Ubuntu cloud console](../ubuntu/cloud.md), put the matching
 executable in an executable guest directory such as `/run`. A serial

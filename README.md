@@ -33,6 +33,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
 | [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 13 cases on 1 and 4 CPUs | 13 cases on 1 and 4 CPUs |
+| [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static, musl and glibc programs |
@@ -55,6 +56,13 @@ They cover thread-local storage, shared descriptors, mutexes, condition
 variables, timeouts, signals, and starting a new program from a worker.
 One case creates and joins 128 workers in groups of four. Another has
 the main thread exit while a worker stays alive.
+
+On Ubuntu Server, Python 3.14.4 can start a thread, append a value to a
+list and join the thread. A second check starts four workers together,
+gives each one a private value and sets its CPU affinity. After eight
+batches, both Python and `/proc/self/status` report one thread again.
+[All eight boots](compat/results/threads-20261231/python.json) passed
+on the paired Linux and Keruba machines at one and four CPUs.
 
 [![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 

@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: MIT
+"""Run additional console workloads against fresh copies of a retained Server root."""
+import json
+from pathlib import Path
+import runpy
+import shlex
+import shutil
+
+HERE = Path(__file__).resolve().parent
+ABI = runpy.run_path(str(HERE / 'abi_check.py'))
+AMD, CHECK, HANDOFF, require, sha = (ABI[key] for key in ('AMD', 'CHECK', 'HANDOFF', 'require', 'sha'))
+PROMPT = CHECK['CONSOLE']['PROMPT']
+
+
+def console(commands):
+    steps = [(PROMPT, command.encode() + b'\n') for command in commands]
+    require(all(len(data) < 512 and data.count(b'\n') == 1 for _, data in steps),
+            'invalid or oversized console command')
+    return steps
+
+
+def send_text(text, target):
+    """Send literal source over the serial console without a guest network."""
+    require(bool(text) and text.endswith('\n') and not any(c in text for c in ('\0', '\r', '\t')),
+            'expected LF-terminated text without control characters')
+    lines = text.split('\n')[:-1]
+    commands = []
+    for index in range(0, len(lines), 3):
+        args = shlex.join(lines[index:index + 3])
+        commands.append(f"printf '%s\\n' {args} {'>>' if index else '>'} {shlex.quote(target)}")
+    return console(commands)
+
+
+def active_output(lines, prefix):
+    begin = CHECK['one_line'](lines, r'CLOUD-CHECK shared=.+', 'missing or repeated mapping check')
+    end = CHECK['one_line'](lines, r'CLOUD-CHECK END', 'missing or repeated end of console')
+    output = []
+    for index, line in enumerate(lines):
+        if line.startswith(prefix):
+            require(begin < index < end, 'workload observation outside the active console')
+            output.append(line.removeprefix(prefix))
+        require('Traceback (most recent call last)' not in line, 'guest traceback')
+    return output
+
+
+class Server:
+    def __init__(self, source, out, kernel, cpus, review, timeout):
+        machine, platform, names, kernels, digest, self.check_disk = ABI['inputs'](source, cpus)
+        self.source, self.out = source, out
+        self.reference = json.loads((source / 'result.json').read_bytes())
+        self.pristine = source / 'pristine.img'
+        self.before = digest
+        self.platform = platform
+        self.cpus, self.timeout, self.review = cpus, timeout, review
+        self.x86 = machine['schema'] == AMD['SCHEMA']
+        self.qemu = machine['qemu']
+        self.names = names
+        if not review:
+            out.mkdir(parents=True, mode=0o700)
+            shutil.copyfile(kernel or source / names['keruba'], out / names['keruba'])
+        candidate = out / names['keruba']
+        kernels['keruba'] = sha(candidate)
+        if kernel:
+            require(kernels['keruba'] == sha(kernel), 'candidate changed')
+        self.kernels = {'linux': source / names['linux'], 'keruba': candidate}
+        self.report = {'arch': platform.machine, 'cpus': cpus, 'qemu_sha256': machine['qemu_sha256'],
+                       'disk_sha256': digest, 'kernels': kernels, 'boots': []}
+
+    def boot(self, label, system, extra, *, source=None, before=None):
+        kernel = self.kernels[system]
+        case = self.out / label
+        disk = case / 'root.img'
+        original = source or self.pristine
+        digest = before or self.before
+        require(sha(kernel) == self.report['kernels'][system], 'changed boot kernel')
+        require(sha(Path(self.qemu)) == self.report['qemu_sha256'], 'changed QEMU')
+        print(f"Checking {self.platform.machine} {self.cpus} CPU {label}", flush=True)
+        if self.x86:
+            command = AMD['BOOT']['command']('cloud', self.qemu, kernel, disk, self.cpus)
+        else:
+            command = CHECK['SYSTEMD_CONSOLE']['command'](self.qemu, kernel, disk, self.cpus, cloud=True)
+        standard = CHECK['drive'](True, platform=self.platform)
+        requests = standard[:-2] + extra + standard[-2:]
+        if not self.review:
+            HANDOFF['boot_case'](case, original, digest, command, self.timeout, requests)
+        record = CHECK['inspect_case'](case, command, digest, system, self.cpus, True, requests,
+                                       platform=self.platform, check_disk=self.check_disk)
+        require(not disk.samefile(original) and record['after'] != digest, 'expected a private written disk')
+        require(sha(kernel) == self.report['kernels'][system], 'boot kernel changed')
+        require(sha(original) == digest, 'source disk changed')
+        self.report['boots'].append(record)
+        return record, CHECK['serial_lines']((case / 'serial.bin').read_bytes())
+
+    def finish(self, workload, source):
+        path = self.out / 'result.json'
+        self.report.update(workload=workload, guest_sha256=sha(source))
+        if self.review:
+            require(json.loads(path.read_bytes()) == self.report, 'changed observations')
+        else:
+            CHECK['write_json'](path, self.report)
+        print(f'PASS {self.platform.machine} Ubuntu {workload} ({path})')
