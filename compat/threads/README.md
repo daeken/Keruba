@@ -98,6 +98,15 @@ wrong CPU counts and incomplete parking fail review. Historical
 pthread archives and programs where init itself joins and exits still
 require zero outstanding entries.
 
+The [Arm shutdown record](../results/thread-stop-20261231/manifest.json)
+includes the original rejection on four CPUs at ca2ee8d and a clean
+repeat with the same kernel. All five process cases passed in both.
+The first capture cannot identify the thread. A separate instrumented
+run saw PID 1 return from CPU 1 while PID 121 requested poweroff. Of
+three fresh runs at 665d0d2, the third collected TID 1 there. All three parked every worker.
+Replay the six retained transcripts with
+`python3 -B -m unittest compat.threads.test_gate.StopEvidenceTests`.
+
 ## Native pthread probe
 
 Build the amd64 and arm64 executables using the cached Debian Bookworm

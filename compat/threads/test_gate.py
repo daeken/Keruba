@@ -176,5 +176,49 @@ class GateTests(unittest.TestCase):
                 check(bad)
 
 
+class StopEvidenceTests(unittest.TestCase):
+    def test_original_rejection_and_identified_worker_return(self):
+        root = gate.HERE.parent / 'results/thread-stop-20261231'
+        manifest = gate.read(root / 'manifest.json')
+        self.assertEqual(manifest['schema'], 'keruba-thread-stop/1')
+        suite = gate.SUITES['process']
+        boots = manifest['boots']
+        self.assertEqual(set(boots), {'first', 'repeat', 'trace', 'identified-1', 'identified-2', 'identified-3'})
+        self.assertEqual(boots['first']['kernel_sha256'], boots['repeat']['kernel_sha256'])
+        self.assertEqual(len({boots[f'identified-{i}']['kernel_sha256'] for i in range(1, 4)}), 1)
+        for label, boot in boots.items():
+            with self.subTest(label=label):
+                pins = dict(suite.inputs['aarch64'], keruba_sha256=boot['kernel_sha256'])
+                launch = dict(manifest['launch'], kernel_sha256=boot['kernel_sha256'])
+                gate.REC['check_launch'](launch, 'aarch64', 4, 'keruba',
+                                         suite=gate.replace(suite, inputs={'aarch64': pins}))
+                raw = (root / f'{label}.serial.bin').read_bytes()
+                self.assertEqual(gate.REC['sha'](raw), boot['serial_sha256'])
+                self.assertEqual((boot['status'], boot['stderr_bytes']), (0, 0))
+
+                def review():
+                    return gate.REC['check_boot'](raw, b'', 0, 'aarch64', 4, 'keruba',
+                                                  suite=suite, init_may_run=True)
+
+                if label == 'first':
+                    self.assertEqual(boot['result'], 'rejected')
+                    self.assertIn(b'Keruba SMP outstanding_at_stop=1\n', raw)
+                    self.assertNotIn(b'drained_tid=', raw)
+                    with self.assertRaisesRegex(ValueError, boot['error']):
+                        review()
+                elif label == 'trace':
+                    self.assertEqual(boot['result'], 'diagnostic')
+                    self.assertIn(b'TEMP stop cpu=1 returned_pid=1 returned_tid=1 stopping_pid=121\n', raw)
+                    with self.assertRaisesRegex(ValueError, 'SMP shutdown'):
+                        review()
+                else:
+                    self.assertEqual(boot['result'], 'accepted')
+                    counters = review()
+                    self.assertEqual(counters['parked'], 3)
+                    self.assertEqual(counters['outstanding_at_stop'], int(label == 'identified-3'))
+                    if label == 'identified-3':
+                        self.assertEqual(counters['per_cpu'][1]['drained_tid'], 1)
+
+
 if __name__ == '__main__':
     unittest.main()

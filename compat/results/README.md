@@ -126,6 +126,12 @@ found all four committed rows, discarded 32 pending rows and preserved
 a fifth row after checkpointing. The first interrupted console review
 is recorded separately.
 
+The [shutdown record](thread-stop-20261231/manifest.json) keeps an
+unidentified return that failed review, its repeat, a diagnostic trace
+and three fresh Arm process boots. The
+[reviewer](../threads/README.md#checking-shutdown) still rejects the
+unidentified return.
+
 ## Threads on Alpine
 
 The [musl archive](alpine-threads-20261231/manifest.json) keeps all

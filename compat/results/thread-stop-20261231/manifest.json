@@ -1,0 +1,113 @@
+{
+  "boots": {
+    "first": {
+      "base_revision": "ca2ee8d6c2ceff4589fc4174bc2294229fca0e8f",
+      "error": "Keruba SMP shutdown mismatch",
+      "kernel_sha256": "6acd9e7fd19964533bf4ed296a03aaacdd45d9213bc93180cb20515953506077",
+      "result": "rejected",
+      "serial_sha256": "943272b0559267780fd58df113a2082891b427f250ba470602503dff97340eeb",
+      "status": 0,
+      "stderr_bytes": 0
+    },
+    "identified-1": {
+      "base_revision": "665d0d2ede517f5b257c3d61c4ff2fd144da4075",
+      "kernel_sha256": "4c566f13d4dc2e845adce893a1e34320af30b3ae4699c6e601736a84d45fda1b",
+      "result": "accepted",
+      "serial_sha256": "d956a578923c5a4b538d0b3dbf427fd5983aa2d7218be423fe3803d645cf826b",
+      "status": 0,
+      "stderr_bytes": 0
+    },
+    "identified-2": {
+      "base_revision": "665d0d2ede517f5b257c3d61c4ff2fd144da4075",
+      "kernel_sha256": "4c566f13d4dc2e845adce893a1e34320af30b3ae4699c6e601736a84d45fda1b",
+      "result": "accepted",
+      "serial_sha256": "6fc711dcd9989868ed5340558626560ba01b1805caec60457f7881953ad6ddcb",
+      "status": 0,
+      "stderr_bytes": 0
+    },
+    "identified-3": {
+      "base_revision": "665d0d2ede517f5b257c3d61c4ff2fd144da4075",
+      "kernel_sha256": "4c566f13d4dc2e845adce893a1e34320af30b3ae4699c6e601736a84d45fda1b",
+      "result": "accepted",
+      "serial_sha256": "514edab75f7b22090983a081cff781a73db0df3cffdc19d7492dcd3e3dbaa94b",
+      "status": 0,
+      "stderr_bytes": 0
+    },
+    "repeat": {
+      "base_revision": "ca2ee8d6c2ceff4589fc4174bc2294229fca0e8f",
+      "kernel_sha256": "6acd9e7fd19964533bf4ed296a03aaacdd45d9213bc93180cb20515953506077",
+      "result": "accepted",
+      "serial_sha256": "86a3e8ded0f13d03dec9387f8a8ecedb4c0ab701e95ff8482d3cff1fe2c55402",
+      "status": 0,
+      "stderr_bytes": 0
+    },
+    "trace": {
+      "base_revision": "ca2ee8d6c2ceff4589fc4174bc2294229fca0e8f",
+      "instrumentation_diff_sha256": "f689be97c2e7e30edc72a871f9eeed814010be57fabd69540bf42f4f8c58d9fe",
+      "kernel_sha256": "bee5c3fc1fa1fe91d8519662258a34efb0a63967f69ce92d190761eabdaa89b6",
+      "result": "diagnostic",
+      "serial_sha256": "4fb6e917154e74d8b74ca7d082c21e39de3666414e5bad22c00958a6ad690d8d",
+      "status": 0,
+      "stderr_bytes": 0
+    }
+  },
+  "launch": {
+    "arch": "aarch64",
+    "argv": [
+      "$QEMU",
+      "-machine",
+      "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+      "-global",
+      "fw_cfg_mem.dma_enabled=off",
+      "-no-user-config",
+      "-cpu",
+      "cortex-a72",
+      "-accel",
+      "tcg,thread=multi",
+      "-smp",
+      "4",
+      "-m",
+      "512M",
+      "-nodefaults",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-device,rng=rng0",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-append",
+      "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03,04,05",
+      "-global",
+      "virtio-mmio.force-legacy=false",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+      "-device",
+      "virtio-blk-device,drive=rootfs",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ],
+    "cases": [
+      "01",
+      "02",
+      "03",
+      "04",
+      "05"
+    ],
+    "cpus": 4,
+    "disk_sha256": "919c1a607a0e7b3fdff9cc4adaba9e75037e56b97ed097e5864a4aa64607c1aa",
+    "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+    "system": "keruba"
+  },
+  "schema": "keruba-thread-stop/1"
+}
