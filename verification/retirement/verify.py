@@ -33,7 +33,9 @@ MUTATIONS = (
     ("wrong frame stride", "frame as u64 * PAGE_BYTES", "frame as u64 * 2048"),
     ("empty leaf as hidden frame", "return Ok(None);", "return Ok(Some((0, Perm::None)));"),
     ("wrong permission on readback", "tag == BASE + WRITE", "tag == BASE + READ"),
-    ("unknown word ignored", "return Err(());", "return Ok(None);"),
+    ("unknown word ignored",
+     "return Err(());\n                };\n                Ok(Some((frame as usize, perm)))",
+     "return Ok(None);\n                };\n                Ok(Some((frame as usize, perm)))"),
 )
 
 
