@@ -448,6 +448,7 @@ impl Kernel<'_> {
             | 267
             | 276
             | 291
+            | 437
             | 439
             | 452 => self.fs_call(num, a),
             19..=22 | 74 | 85..=87 | 424 | 434 | 441 => self.event_call(num, a),

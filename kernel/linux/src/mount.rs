@@ -31,7 +31,6 @@ impl Mounts {
         }
     }
 }
-#[cfg(feature = "disk")]
 impl Mounts {
     pub(crate) fn pts(&self) -> Option<Node> {
         self.pts

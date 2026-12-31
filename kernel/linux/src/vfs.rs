@@ -13,6 +13,7 @@ pub mod cgroup;
 pub mod disk;
 #[path = "vfs/info.rs"]
 pub mod info;
+pub mod resolve;
 #[cfg(feature = "disk")]
 pub mod inotify;
 pub mod memfd;
@@ -486,7 +487,17 @@ impl<'a> Vfs<'a> {
         path: &[u8],
         follow_final: bool,
     ) -> Result<(Node, Option<DirectoryEntry>)> {
-        match self.walk(base, path, follow_final, false, &mut [0; PATH_MAX])? {
+        self.lookup_named_resolved(base, path, follow_final, resolve::Resolve::default())
+    }
+
+    pub fn lookup_named_resolved(
+        &self,
+        base: Node,
+        path: &[u8],
+        follow_final: bool,
+        resolve: resolve::Resolve,
+    ) -> Result<(Node, Option<DirectoryEntry>)> {
+        match self.walk(base, path, follow_final, false, resolve, &mut [0; PATH_MAX])? {
             Walk::Found(node, name) => Ok((node, name.copied())),
             Walk::Missing(..) => Err(ENOENT),
         }
@@ -498,13 +509,18 @@ impl<'a> Vfs<'a> {
         path: &[u8],
         follow_final: bool,
         allow_missing: bool,
+        resolve: resolve::Resolve,
         buffer: &mut [u8; PATH_MAX],
     ) -> Result<Walk<'_>> {
         validate_path(path)?;
         buffer[..path.len()].copy_from_slice(path);
         let mut len = path.len();
         let mut cursor = 0;
-        let mut current = if path[0] == b'/' { ROOT } else { base };
+        let mut current = if path[0] == b'/' {
+            resolve.absolute(base)?
+        } else {
+            base
+        };
         let mut followed = 0;
 
         loop {
@@ -532,7 +548,7 @@ impl<'a> Vfs<'a> {
             let mut dirent = None;
             let node = match component {
                 b"." => Some(current),
-                b".." => Some(parent.parent),
+                b".." => Some(resolve.parent(base, current, parent.parent)?),
                 _ => {
                     dirent = self
                         .entry_index(current, component)
@@ -547,14 +563,17 @@ impl<'a> Vfs<'a> {
                 }
             };
             let Some(node) = node else {
+                resolve.check_magic(self, current, component, trailing || follow_final)?;
                 if allow_missing && !trailing {
                     return Ok(Walk::Missing(current, start..end));
                 }
                 return Err(ENOENT);
             };
 
+            resolve.check_mount(self, current, node)?;
             let inode = self.inode(node)?;
             if inode.kind() == S_IFLNK && (trailing || follow_final) {
+                resolve.check_symlink()?;
                 #[cfg(feature = "disk")]
                 if self.tmpfs_for(node).is_some_and(|mount| mount.flags & tmpfs::MS_NOSYMFOLLOW != 0) {
                     return Err(ELOOP);
@@ -572,7 +591,9 @@ impl<'a> Vfs<'a> {
                     return Err(ENAMETOOLONG);
                 }
                 if target[0] == b'/' {
-                    current = ROOT;
+                    let root = resolve.absolute(base)?;
+                    resolve.check_mount(self, current, root)?;
+                    current = root;
                 }
                 buffer.copy_within(end..len, target.len());
                 buffer[..target.len()].copy_from_slice(target);
@@ -754,13 +775,24 @@ impl<'a> Vfs<'a> {
         path: &[u8],
         options: OpenOptions,
     ) -> Result<(Node, Option<DirectoryEntry>)> {
+        self.open_named_resolved(base, path, options, resolve::Resolve::default())
+    }
+
+    pub fn open_named_resolved(
+        &mut self,
+        base: Node,
+        path: &[u8],
+        options: OpenOptions,
+        resolve: resolve::Resolve,
+    ) -> Result<(Node, Option<DirectoryEntry>)> {
         let create = options.create && !options.path_only;
         if create && options.directory {
             return Err(EINVAL);
         }
         let follow = !(options.nofollow || create && options.exclusive);
         let mut buffer = [0; PATH_MAX];
-        let (node, name, created) = match self.walk(base, path, follow, create, &mut buffer)? {
+        let walked = self.walk(base, path, follow, create, resolve, &mut buffer)?;
+        let (node, name, created) = match walked {
             Walk::Found(node, name) => {
                 if create && options.exclusive {
                     return Err(EEXIST);

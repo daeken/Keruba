@@ -170,6 +170,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         429..=432 | 442 => n, // move_mount through fsmount, mount_setattr
         434 => n,             // pidfd_open
         436 => n,             // close_range
+        437 => n,             // openat2 (embedded flags converted in sysfs)
         439 => n,             // faccessat2
         441 => n,             // epoll_pwait2
         452 => n,             // fchmodat2

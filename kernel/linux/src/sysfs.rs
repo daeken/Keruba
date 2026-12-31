@@ -1,8 +1,12 @@
 //! AArch64 Linux filesystem syscall entry points.
 
 use crate::Kernel;
-use keruba_linux::{fd, vfs};
+use keruba_linux::{
+    fd,
+    vfs::{self, resolve::Resolve},
+};
 
+mod openat2;
 #[cfg(feature = "disk")]
 mod xattr;
 
@@ -163,6 +167,7 @@ impl Kernel<'_> {
                 self.copyout(a[4], &statx_bytes(stat))?;
                 Ok(0)
             }
+            437 => self.fs_openat2(a[0] as i32, a[1], a[2], a[3]),
             439 => self.fs_accessat(a[0] as i32, a[1], a[2] as u32, a[3] as u32),
             452 => self.fs_chmodat(a[0] as i32, a[1], a[2] as u32, a[3] as u32),
             _ => Err(ENOSYS),
@@ -205,22 +210,45 @@ impl Kernel<'_> {
         flags: u32,
         mode: u32,
     ) -> Result<usize, i32> {
+        self.fs_openat_resolved(dirfd, address, flags, mode, Resolve::default())
+    }
+
+    fn fs_openat_resolved(
+        &mut self,
+        dirfd: i32,
+        address: usize,
+        flags: u32,
+        mode: u32,
+        resolve: Resolve,
+    ) -> Result<usize, i32> {
         let (mut options, saved_flags) = open_flags(flags, mode, self.task().umask)?;
         options.require_owner =
             saved_flags & O_NOATIME != 0 && !self.task().caps.has(crate::system::caps::FOWNER);
         let mut input = [0; PATH_MAX];
         let (base, path) = self.fs_path_at(dirfd, address, &mut input)?;
+        let base = if resolve.in_root() && path.starts_with(b"/") {
+            self.at(dirfd, b".")?
+        } else {
+            base
+        };
         self.files.check_install(&self.task().fds)?;
 
         self.fs.set_now(self.now());
-        let magic = self.proc_link(base, path)?;
+        let magic = if resolve.unrestricted() {
+            self.proc_link(base, path)?
+        } else {
+            None
+        };
         let (node, name) = if saved_flags & O_TMPFILE_BIT != 0 {
             let directory = match magic {
                 Some(link) => match link.target {
                     fd::Target::File(dir) if !options.nofollow => dir,
                     _ => return Err(ENOTDIR),
                 },
-                None => self.fs.lookup(base, path, !options.nofollow)?,
+                None => self
+                    .fs
+                    .lookup_named_resolved(base, path, !options.nofollow, resolve)?
+                    .0,
             };
             let name = self.fs.tmpfile(directory, options)?;
             (name.node(), Some(name))
@@ -248,7 +276,7 @@ impl Kernel<'_> {
                 self.fs.open_named(base, &resolved[..n], options)?
             }
         } else {
-            self.fs.open_named(base, path, options)?
+            self.fs.open_named_resolved(base, path, options, resolve)?
         };
         let result = self.install_open_node(node, name, flags, saved_flags, options.path_only);
         match result {
