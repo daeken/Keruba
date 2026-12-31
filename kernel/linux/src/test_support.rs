@@ -72,6 +72,7 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
         processes,
         current: 0,
         next_pid: 2,
+        futex_seq: 0,
         realtime_offset: 0,
         load: system::LoadAverage::new(memory::nanos()),
         hostname: system::INITIAL_HOSTNAME,

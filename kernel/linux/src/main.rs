@@ -10,6 +10,7 @@ mod cgroup;
 #[cfg(feature = "disk")]
 mod disk;
 mod exec;
+mod futex;
 mod io;
 mod memfd;
 mod memory;
@@ -97,6 +98,7 @@ struct Task {
     has_run: bool,
     remote_pages: usize,
     pending: Option<Call>,
+    futex: Option<futex::Wait>,
     vfork_parent: Option<(usize, i32)>,
     fd_table: resources::Key<Fds>,
     command: procfs::Command,
@@ -122,6 +124,7 @@ impl Task {
             has_run: false,
             remote_pages: 0,
             pending: None,
+            futex: None,
             vfork_parent: None,
             mm: resources::Key::NONE,
             fd_table: resources::Key::NONE,
@@ -165,6 +168,7 @@ struct Kernel<'a> {
     processes: Processes,
     current: usize,
     next_pid: i32,
+    futex_seq: u64,
     realtime_offset: u64,
     load: system::LoadAverage,
     hostname: [u8; 64],
@@ -358,6 +362,7 @@ fn start(boot: memory::Boot) -> ! {
         tasks: [const { Task::empty() }; TASKS],
         current: 0,
         next_pid: 2,
+        futex_seq: 0,
         realtime_offset: (memory::realtime_seconds() * 1_000_000_000)
             .saturating_sub(memory::nanos()),
         load: system::LoadAverage::new(memory::nanos()),

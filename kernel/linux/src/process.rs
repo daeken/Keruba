@@ -378,6 +378,7 @@ impl Kernel<'_> {
         }
         task.mm = crate::resources::Key::NONE;
         task.pending = None;
+        task.futex = None;
         #[cfg(keruba_shared)]
         let _ = self.memory.reap_shared(&mut self.fs, &mut self.disk);
         #[cfg(keruba_network)]
@@ -433,7 +434,7 @@ impl Kernel<'_> {
             self.task().clear_tid,
         );
         if tid != 0 {
-            let _ = self.copyout(tid, &0u32.to_le_bytes());
+            self.clear_child_tid(self.current, tid);
         }
         if pid == 1 {
             self.flush_serial();

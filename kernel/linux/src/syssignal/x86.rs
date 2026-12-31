@@ -190,7 +190,10 @@ impl Kernel<'_> {
         let Some(call) = self.task_mut().pending.take() else {
             return Ok(());
         };
-        if x86::restart_after_handler(call.num, action) {
+        let restart_futex = self.cancel_futex();
+        if x86::restart_after_handler(call.num, action)
+            || (restart_futex && action.flags & signal::SA_RESTART != 0)
+        {
             let regs = &mut self.task_mut().ctx_mut().regs;
             regs.pc = regs.pc.checked_sub(2).ok_or(EFAULT)?;
             regs.x[0] = call.num;

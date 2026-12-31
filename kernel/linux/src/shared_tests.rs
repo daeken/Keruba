@@ -38,6 +38,25 @@ fn mapping(node: Node, va: usize) -> Mapping {
 }
 
 #[test]
+fn futex_identity_survives_aliasing_but_not_recycling_an_anonymous_page() {
+    let mut m = test_bank();
+    let mut s = m.space().unwrap();
+    m.map_shared_anonymous(&mut s, VA..VA + PAGE, Perm::Write, false)
+        .unwrap();
+    let first = m.shared_word(&s, VA + 4).unwrap();
+    let other = m.duplicate(&s).unwrap();
+    assert!(m.shared_word(&other, VA + 4) == Some(first));
+    assert!(m.shared_word(&s, VA + 8) != Some(first));
+    m.destroy(other);
+    m.unmap(&mut s, VA, VA + PAGE).unwrap();
+    m.map_shared_anonymous(&mut s, VA..VA + PAGE, Perm::Write, false)
+        .unwrap();
+    assert!(m.shared_word(&s, VA + 4).unwrap() != first);
+    m.destroy(s);
+    m.assert_drained();
+}
+
+#[test]
 fn anonymous_shared_pages_survive_fork_and_scrub_on_last_unmap() {
     let mut m = test_bank();
     let mut parent = m.space().unwrap();

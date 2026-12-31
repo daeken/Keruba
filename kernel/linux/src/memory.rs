@@ -28,7 +28,7 @@ mod platform;
 #[path = "shared.rs"]
 mod shared;
 #[cfg(keruba_shared)]
-pub(crate) use shared::Mapping;
+pub(crate) use shared::{Mapping, SharedWord};
 #[cfg(all(keruba_x86, feature = "large-root"))]
 #[path = "x86/banks.rs"]
 mod banks;

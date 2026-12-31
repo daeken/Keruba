@@ -96,7 +96,7 @@ impl Kernel<'_> {
     pub(crate) fn system_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
         match num {
             90 | 91 => self.capability_call(num, a),
-            98 => self.local_futex(a),
+            98 => self.futex(a),
             101 => self.nanosleep(CLOCK_MONOTONIC, 0, a[0]),
             102 => self.getitimer(a[0] as i32, a[1]),
             103 => self.setitimer(a[0] as i32, a[1], a[2]),
@@ -418,7 +418,7 @@ impl Kernel<'_> {
         Ok(())
     }
 
-    fn read_timespec(&self, addr: usize) -> Result<u64, i32> {
+    pub(crate) fn read_timespec(&self, addr: usize) -> Result<u64, i32> {
         let mut bytes = [0; 16];
         self.copyin(addr, &mut bytes)?;
         decode_time(&bytes, 1)

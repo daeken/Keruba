@@ -89,8 +89,16 @@ impl Entry {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Backing {
     Free,
-    Anonymous,
+    Anonymous(u64),
     File(Node),
+}
+
+/// Shared futex matching is by backing object and byte, independent
+/// of virtual placement. No reference to an alias or cache slot escapes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SharedWord {
+    Anonymous(u64, usize),
+    File(Node, usize),
 }
 
 #[derive(Clone, Copy)]
@@ -278,6 +286,18 @@ impl Memory {
         self.shared.extra = true;
     }
 
+    pub(crate) fn shared_word(&self, space: &Space, address: usize) -> Option<SharedWord> {
+        self.authorize(space);
+        let entry = self.alias(space, address)?;
+        let page = self.shared.pages.get(entry.index())?;
+        let within = address % PAGE;
+        match page.backing {
+            Backing::File(node) => Some(SharedWord::File(node, page.offset.checked_add(within)?)),
+            Backing::Anonymous(generation) => Some(SharedWord::Anonymous(generation, within)),
+            Backing::Free => unreachable!("alias without a backing page"),
+        }
+    }
+
     pub(super) fn alias(&self, s: &Space, addr: usize) -> Option<Entry> {
         if s.shared == 0 {
             return None;
@@ -375,7 +395,7 @@ impl Memory {
             let page = &mut self.shared.pages[e.index()];
             page.users -= 1;
             if page.users == 0 {
-                if page.backing == Backing::Anonymous {
+                if matches!(page.backing, Backing::Anonymous(_)) {
                     // Leaves are gone and this slot cannot be held up by
                     // (or trigger) writeback on an unrelated file.
                     assert!(!page.write_reserved);
@@ -440,6 +460,7 @@ impl Memory {
         let mut plan = AliasPlan::empty(count);
         // Anonymous pages consume shared slots, but never writeback space.
         self.shared.assign(&mut plan, count, false)?;
+        let mut identities = self.reserve_ids(count as u64)?;
         for (_, slot) in plan.fresh(count) {
             self.mmu.store_cache(slot, 0, &[0; PAGE]);
         }
@@ -448,7 +469,8 @@ impl Memory {
         }
         for (i, va) in (start..end).step_by(PAGE).enumerate() {
             let index = plan.slot(i);
-            self.shared.occupy(index, Backing::Anonymous, 0);
+            self.shared
+                .occupy(index, Backing::Anonymous(identities.take()), 0);
             self.attach_alias(s, va, Entry::new(index, perm, true));
         }
         Ok(())

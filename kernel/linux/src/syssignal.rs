@@ -455,6 +455,11 @@ impl Kernel<'_> {
     /// Deliver pending signals before executing the current task or retrying a
     /// blocked syscall. The caller handles task selection after a stop/exit.
     pub(crate) fn deliver(&mut self) {
+        // A completed futex operation wins over a later signal. The next
+        // selection will deliver it before the thread reenters userspace.
+        if self.futex_completed() {
+            return;
+        }
         #[cfg(keruba_x86)]
         if self.signal_wait_ready_x86() {
             return;
@@ -510,8 +515,9 @@ impl Kernel<'_> {
     fn deliver_aarch64(&mut self, info: SignalInfo, action: Action) {
         let pending = self.task_mut().pending.take();
         if let Some(call) = pending {
+            let restart_futex = self.cancel_futex();
             let restart = action.flags & signal::SA_RESTART != 0
-                && matches!(call.num, 32 | 63 | 64 | 95 | 260);
+                && (restart_futex || matches!(call.num, 32 | 63..=66 | 95 | 260));
             let errno = self
                 .sleep_remainder(call.num, call.args)
                 .err()
