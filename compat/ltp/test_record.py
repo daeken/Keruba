@@ -85,6 +85,9 @@ class History(unittest.TestCase):
                 self.assertEqual(check['different'] + check['skips_differ'], [name])
                 obs[name] = saved
 
+    def test_rebuilt_baseline_retains_the_original_diagnostics(self):
+        H['check_baseline'](FIRST.parent / 'rebuilt')
+
     def test_original_capture_and_fixed_kernel_cannot_replace_the_control(self):
         with self.assertRaisesRegex(ValueError, 'reused attempt'):
             H['check_baseline'](FIRST)

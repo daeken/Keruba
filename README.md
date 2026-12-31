@@ -72,6 +72,8 @@ skip `futimesat01` because the test has no syscall number for that ABI.
 We rebuilt the guest images and repeated all four runs. Every command
 gave the same verdict and pass count. [Compare the 82 commands](compat/results/ltp-20260930/history.csv)
 or [inspect the original logs](compat/results/ltp-20260930/README.md).
+We also [rebuilt the original kernels](compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels)
+and reproduced the first results, including the setup errors.
 These numbers describe the selected commands only.
 
 ## Boot Alpine Linux on AArch64

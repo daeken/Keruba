@@ -12,9 +12,10 @@ and [open work](#boundaries-and-next-work).
 ## Linux Test Project
 
 **31 December 2026 UTC.** We ran [82 commands](../compat/ltp/README.md)
-on Linux 6.12.121 and Keruba for both architectures. The [first record](../compat/results/ltp-20260930/first/)
-at `2ada175` was committed before kernel fixes. It retains all 328 VM
-consoles. Adding `/proc/meminfo` at `708e4f1` moved 68 commands on each
+on Linux 6.12.121 and Keruba for both architectures. The first
+Keruba kernel was `2ada175`. We saved [all 328 VM consoles](../compat/results/ltp-20260930/first/)
+in `e8ee438` before changing the kernel in response to LTP.
+Adding `/proc/meminfo` at `708e4f1` moved 68 commands on each
 architecture from broken setup to a pass. Seven more each passed with
 the [subsequent changes](../compat/results/ltp-20260930/README.md#after-the-syscall-changes)
 through `df7defa`. That leaves 81 passes and one configuration skip
@@ -25,9 +26,13 @@ kernels. The input hashes matched. In the [comparison table](../compat/results/l
 each row follows one command from its first attempt to its repeat.
 Every eligible command matched Linux on both final runs, down to
 the sequence of individual pass messages by source line or subtest
-number. All 984 distinct attempts remain available for offline review.
-The [comparison script](../compat/ltp/history.py) also checks new
-captures against the same Linux reference.
+number. The [comparison script](../compat/ltp/history.py) also
+checks new captures against the same Linux reference.
+
+We repeated the original test with [rebuilt pre-fix kernels](../compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels).
+The first and rebuilt tables are byte-identical. This adds 164
+Keruba boots to the 984 attempts in the four measurements. All
+1,148 distinct attempts remain available for offline review.
 
 The tests exercise a subset of the Linux ABI. In particular, an
 anonymous page shared across fork does not give the kernel the
@@ -40,7 +45,9 @@ passed, including the data checks across a fork, short packet reads,
 offset handling and clean disk shutdown. These checks stand apart
 from the 82 LTP commands. The Server host suites passed 445 tests
 in the Arm configuration and 454 in the x86-64 configuration,
-including 15 disk fixture tests in each.
+including 15 disk fixture tests in each. The smaller disk builds
+passed another 12 Alpine package-exchange boots on each architecture.
+All 24 filesystems passed their offline checks.
 
 ## What Linux programs see
 

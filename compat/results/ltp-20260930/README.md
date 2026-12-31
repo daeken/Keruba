@@ -105,7 +105,7 @@ all 82 commands per architecture, including the Arm configuration skip.
 Each individual pass and skip came from the same source line or legacy
 subtest number, in the same order.
 
-There were 984 separate VM boots. The first and last measurements
+The four measurements cover 984 VM boots. The first and last
 each have 328 fresh attempts. The two intermediate measurements each
 add 164 new Keruba attempts and reuse the first Linux observations.
 The [history checker](../../ltp/history.py) compares each command
@@ -114,6 +114,36 @@ a later start time for every repeat attempt on the same kernel image.
 
 ```sh
 python3 -B compat/ltp/history.py
+```
+
+## Rebuilding the first kernels
+
+[New attempts](rebuilt/cases.csv) · [Rebuilt inputs](rebuilt/manifest.json) ·
+[Reproduction instructions](../../ltp/README.md#reproduce-the-pre-fix-run)
+
+We exported each recorded Keruba revision with `git archive`, then
+built both architectures with `--network --server-root`. All six
+binaries matched their recorded SHA-256 digests.
+
+| Revision | AArch64 Image | x86-64 PVH ELF |
+| --- | --- | --- |
+| [First](first/manifest.json) | `62104113bbb2…` | `cda9dd806d9a…` |
+| [Memory reporting](meminfo/manifest.json) | `65a8d392a6d4…` | `bd27a5d92226…` |
+| [Syscall changes](after/manifest.json) | `0f324dac20f0…` | `0fa474d159e3…` |
+
+After the fixes, we booted the two rebuilt **original** kernels with
+the independently rebuilt disks. The [new table](rebuilt/cases.csv)
+is byte-for-byte identical to [the first one](first/cases.csv),
+including the 75 setup errors on each architecture. The first capture
+is still the one published in [`e8ee438`](https://github.com/daeken/Keruba/commit/e8ee438d62a60d3fbdcb4cc6077aa02e458413a2).
+
+This check adds 164 Keruba boots and uses the Linux captures from the
+independent repeat. The four measurements and this reproduction
+together preserve 1,148 distinct boots. To compare the original and
+rebuilt kernels offline, run the following from the repository root.
+
+```sh
+python3 -B compat/ltp/history.py --baseline compat/results/ltp-20260930/rebuilt
 ```
 
 ## Replay the original boots

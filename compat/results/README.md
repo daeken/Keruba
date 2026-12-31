@@ -7,7 +7,8 @@ on Keruba with the same command on Linux for AArch64 and x86-64. It
 includes all 328 guest consoles, a comparison table and replay instructions.
 The [side-by-side table](ltp-20260930/history.csv) follows each command
 through the fixes and an [independent repeat](ltp-20260930/README.md#independent-repeat)
-on rebuilt images.
+on rebuilt images. A separate [reproduction of the first run](ltp-20260930/README.md#rebuilding-the-first-kernels)
+confirmed the original results after rebuilding the old kernels.
 
 The [Ubuntu Server syscall results](ubuntu-syscalls-2026-12-31.json)
 record eight additional boots with the same kernels on one and four
