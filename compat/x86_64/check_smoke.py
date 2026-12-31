@@ -22,6 +22,8 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+TCG_SERIAL_PATH = HERE / "linux_tcg_serial.py"
+without_calibration_lines = runpy.run_path(str(TCG_SERIAL_PATH))["without_calibration_lines"]
 sys.path.insert(0, str(ROOT / "scripts"))
 import linux_x86
 
@@ -209,10 +211,12 @@ def check_keruba(raw, archive_size, entry, output, *, cpus, status=0,
     return observed
 
 
-def check_linux_smp(raw, cpus):
+def check_linux_smp(raw, cpus, *, tcg_diagnostics=False):
     # Preserve byte-exact guest markers while admitting timestamped kernel
     # diagnostics around them. No non-printk text may precede or follow them.
-    before, markers, after = raw.partition(SMP_OUTPUT)
+    payload = (without_calibration_lines(raw, smp.MARKERS[0] + b"\r\n", smp.MARKERS[-1] + b"\r\n")
+               if tcg_diagnostics else raw)
+    before, markers, after = payload.partition(SMP_OUTPUT)
     if not markers:
         raise SmokeError("Linux SMP payload did not match byte for byte")
     printk = rb"\[\s*[0-9]+\.[0-9]+\] "
@@ -305,7 +309,7 @@ def probe_cases(probes, cpus):
             Case("wrong-rdinit", smoke.archive_init(simple), early, ("rdinit=/other",))]
 
 
-def busybox_cases(out, busybox, *, cpus, linux):
+def busybox_cases(out, busybox, *, cpus, linux, tcg_diagnostics=False):
     data = busybox.read_bytes()
     entry = elf_info(data, busybox).entry
     shell = runpy.run_path(str(ROOT / "scripts/linux_shell.py"))
@@ -321,7 +325,8 @@ def busybox_cases(out, busybox, *, cpus, linux):
         check = partial(check_keruba, archive_size=len(archive), entry=entry, output=SMP_OUTPUT,
                         cpus=cpus, status=None, audit=True, live_workers=True)
         if linux:
-            yield Case("smp-linux", archive, partial(check_linux_smp, cpus=cpus), options, linux=True)
+            linux_check = partial(check_linux_smp, cpus=cpus, tcg_diagnostics=tcg_diagnostics)
+            yield Case("smp-linux", archive, linux_check, options, linux=True)
         yield Case("smp-keruba", archive, check, options)
 
 
@@ -379,6 +384,9 @@ def guest_command(qemu, image, archive, args, extra):
 
 
 def run_suite(args, out):
+    diagnostics = getattr(args, "tcg_diagnostics", False)
+    if diagnostics and (args.accel != "tcg" or not args.linux):
+        raise SmokeError("--tcg-diagnostics requires --accel tcg and a Linux SMP reference")
     qemu = smoke.executable(args.qemu)
     images = {False: out / "keruba.elf"}
     hashes = {False: smp.snapshot(args.kernel.expanduser(), images[False])}
@@ -394,11 +402,12 @@ def run_suite(args, out):
     if args.busybox:
         busybox = directory / "busybox"
         busybox_hash = smp.snapshot(args.busybox.expanduser(), busybox, linux_x86.BUSYBOX_SHA)
-        cases.extend(busybox_cases(directory, busybox, cpus=args.cpus, linux=args.linux is not None))
+        cases.extend(busybox_cases(directory, busybox, cpus=args.cpus, linux=args.linux is not None,
+                                   tcg_diagnostics=diagnostics))
     archives = out / "archives"
     archives.mkdir()
     metadata = {
-        "schema": "keruba-x86-smoke/1",
+        "schema": "keruba-x86-smoke-tcg-diagnostic/1" if diagnostics else "keruba-x86-smoke/1",
         "runner_sha256": ref.digest(Path(__file__)),
         "qemu_version": tool_version(qemu),
         "qemu_sha256": ref.digest(Path(qemu)),
@@ -411,6 +420,8 @@ def run_suite(args, out):
         "probes": {path.name: ref.digest(path) for path in sorted(directory.glob("*.elf"))},
         "cases": {},
     }
+    if diagnostics:
+        metadata["tcg_serial_sha256"] = ref.digest(TCG_SERIAL_PATH)
     failures = []
     for case in cases:
         target = out / case.name
@@ -440,9 +451,11 @@ def run_suite(args, out):
             record["result"] = "pass"
             print(f"PASS {case.name}", flush=True)
         except (SmokeError, OSError, subprocess.SubprocessError) as error:
-            record.update(result="fail", error=str(error))
+            result = "reference-error" if case.linux else "fail"
+            detail = f"Linux reference capture failed: {error}" if case.linux else str(error)
+            record.update(result=result, error=detail)
             failures.append(case.name)
-            print(f"FAIL {case.name}: {error}", file=sys.stderr, flush=True)
+            print(f"FAIL {case.name}: {detail}", file=sys.stderr, flush=True)
         metadata["cases"][case.name] = record
         (out / "results.json").write_text(json.dumps(metadata, indent=2) + "\n")
     if failures:
@@ -458,6 +471,7 @@ def main():
     parser.add_argument("--busybox", type=Path, help="pinned x86-64 BusyBox for interrupt and SMP cases")
     parser.add_argument("--cpus", type=int, choices=range(1, 5), default=1)
     parser.add_argument("--accel", choices=("kvm", "tcg"), default=linux_x86.DEFAULT_ACCEL)
+    parser.add_argument("--tcg-diagnostics", action="store_true", help="admit known Linux batch printk lines in a local TCG run")
     parser.add_argument("--network", action="store_true", help="attach VirtIO net and entropy devices")
     parser.add_argument("--clang", default="clang")
     parser.add_argument("--ld", help="path to ld.lld or rust-lld")

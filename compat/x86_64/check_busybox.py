@@ -18,7 +18,9 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 REFERENCE_PATH = ROOT / "compat/run-busybox-reference.py"
+TCG_SERIAL_PATH = HERE / "linux_tcg_serial.py"
 REFERENCE = runpy.run_path(str(REFERENCE_PATH))
+without_calibration_lines = runpy.run_path(str(TCG_SERIAL_PATH))["without_calibration_lines"]
 PROFILE = runpy.run_path(str(ROOT / "scripts/linux_x86.py"))
 BUILDER = runpy.run_path(str(HERE / "m4/build.py"))
 RunError = REFERENCE["RunError"]
@@ -110,7 +112,7 @@ def check_keruba_transport(raw, cpus, archive_bytes, entry):
     REFERENCE["check_keruba_shutdown"](counters.splitlines(), cpus)
 
 
-def validate_boot(boot, raw, status, *, guest, cpus, archive_bytes, entry, expected):
+def validate_boot(boot, raw, status, *, guest, cpus, archive_bytes, entry, expected, tcg_diagnostics=False):
     if status != 0:
         raise ObservationError(f"QEMU exited with status {status}")
     if (boot / "qemu-stderr.log").read_bytes():
@@ -118,7 +120,13 @@ def validate_boot(boot, raw, status, *, guest, cpus, archive_bytes, entry, expec
     if json.loads((boot / "serial-input.json").read_bytes()) != STDIN_HEX:
         raise ObservationError("interactive input differs from the pinned transcript")
     REFERENCE["validate_timings"](json.loads((boot / "serial-timing.json").read_bytes()))
-    actual = REFERENCE["parse_serial"](raw)
+    payload = raw
+    if guest == "linux" and tcg_diagnostics:
+        if len(raw) > REFERENCE["SERIAL_LIMIT"]:
+            raise ObservationError("serial log exceeds limit")
+        terminal_start = REFERENCE["INTERACTIVE_START"] + b"\r\n"
+        payload = without_calibration_lines(raw, BEGIN, terminal_start)
+    actual = REFERENCE["parse_serial"](payload)
     if guest == "linux":
         check_linux_transport(raw, cpus)
     else:
@@ -180,6 +188,9 @@ def snapshot(source, destination, expected=None):
 
 
 def run(args):
+    diagnostics = getattr(args, "tcg_diagnostics", False)
+    if diagnostics and args.accel != "tcg":
+        raise RunError("--tcg-diagnostics requires --accel tcg")
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
@@ -202,7 +213,8 @@ def run(args):
                               accel=args.accel, network=args.network)
                 for name, kernel in (("linux", linux), ("keruba", keruba))}
     manifest = {
-        "schema": "keruba-m4-x86-paired-observation/1", "cpus": args.cpus,
+        "schema": "keruba-m4-x86-tcg-diagnostic/1" if diagnostics else "keruba-m4-x86-paired-observation/1",
+        "cpus": args.cpus,
         "accel": args.accel, "network": args.network, "archive": {**archive_info, "bytes": archive_bytes},
         "linux": {**linux, "release": REFERENCE["LINUX_VERSION"], "commit": REFERENCE["LINUX_COMMIT"]},
         "keruba": keruba, "qemu": qemu, "qemu_argv": launches, "host_env": REFERENCE["ENV"],
@@ -210,6 +222,8 @@ def run(args):
         "runner_sha256": REFERENCE["digest"](Path(__file__)),
         "oracle_sha256": REFERENCE["digest"](REFERENCE_PATH), "result": "incomplete", "observations": [],
     }
+    if diagnostics:
+        manifest["tcg_serial_sha256"] = REFERENCE["digest"](TCG_SERIAL_PATH)
     record = REFERENCE["record_json"]
     require_digest = REFERENCE["require_digest"]
     record(out / "manifest.json", manifest)
@@ -229,15 +243,21 @@ def run(args):
                 evidence["qemu_status"] = status
                 require_digest(archive, archive_info["sha256"])
                 actual = validate_boot(boot, raw, status, guest=guest, cpus=args.cpus,
-                                       archive_bytes=archive_bytes, entry=entry, expected=expected)
+                                       archive_bytes=archive_bytes, entry=entry, expected=expected,
+                                       tcg_diagnostics=diagnostics)
                 if baseline is None and guest == "linux":
                     baseline = actual
                 elif baseline is not None:
                     REFERENCE["compare"](baseline, actual)
-                evidence["result"] = "pass"
+                evidence["result"] = "reference-unavailable" if baseline is None else "pass"
             except (RunError, OSError, ValueError, subprocess.SubprocessError) as error:
                 REFERENCE["record_failure"](evidence, error)
-                failures.append(f"{name}: {error}")
+                if guest == "linux":
+                    evidence["result"] = "reference-error"
+                    evidence["detail"] = f"Linux reference capture failed: {error}"
+                elif baseline is None and evidence["result"] == "mismatch":
+                    evidence["result"] = "reference-unavailable"
+                failures.append(f"{name} ({evidence['result']}): {evidence['detail']}")
             finally:
                 REFERENCE["finish_evidence"](out, manifest, boot, evidence)
     manifest["result"] = "fail" if failures else "pass"
@@ -256,6 +276,7 @@ def main(argv=None):
     parser.add_argument("--archive", type=Path, help="existing x86 M4 archive. Builds one when omitted")
     parser.add_argument("--cpus", type=int, choices=range(1, 5), default=1)
     parser.add_argument("--accel", choices=("kvm", "tcg"), default=PROFILE["DEFAULT_ACCEL"])
+    parser.add_argument("--tcg-diagnostics", action="store_true", help="admit known Linux batch printk lines in a local TCG run")
     parser.add_argument("--network", action="store_true", help="attach restricted VirtIO net and RNG to both kernels")
     parser.add_argument("--busybox", type=Path)
     parser.add_argument("--busybox-config", type=Path)

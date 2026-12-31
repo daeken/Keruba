@@ -92,6 +92,20 @@ SSH uses OpenSSH, ephemeral keys and a restricted loopback forward.
 Serial and SSH archive tests require system `cpio`. Keep private key
 material and raw SSH archives out of public evidence.
 
+### Diagnose Linux batch output under TCG
+
+For a local SMP smoke or BusyBox comparison, add `--accel tcg --tcg-diagnostics`
+to the corresponding command above. The diagnostic comparison omits one
+complete timestamped line per known Linux TSC calibration message inside
+the batch, in the observed order. The raw `serial.bin` or `serial.log`
+still contains every byte. Boot and shutdown checks and the BusyBox
+interactive transcript use the original capture.
+
+The diagnostic uses a separate evidence schema. KVM release comparisons
+retain the strict capture rules. In either mode, `reference-error` marks a
+Linux capture that failed validation. For BusyBox, `mismatch` records a
+Keruba result that differs from an accepted Linux reference.
+
 ## Check storage
 
 Install e2fsprogs on Linux. The x86-64 guest tests format and check private

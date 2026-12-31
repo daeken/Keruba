@@ -34,6 +34,7 @@ def fingerprints():
     harness.update(GATE["fingerprint"]([
         "compat/x86_64/artifacts.sha256", "compat/x86_64/check.py", "compat/x86_64/review.py",
         "compat/x86_64/check_busybox.py", "compat/x86_64/check_smoke.py",
+        "compat/x86_64/linux_tcg_serial.py", "compat/disk_shutdown.py",
         "compat/x86_64/review_busybox.py", "compat/x86_64/review_smoke.py",
         "compat/x86_64/review_install.py", "compat/x86_64/m4/**/*", "compat/x86_64/smoke/**/*",
         "compat/x86_64/smp/**/*", "compat/review-linux-check.py", "compat/ext4/fixture.py",
