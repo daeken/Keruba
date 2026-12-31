@@ -54,6 +54,11 @@ the 16 slots winning on the last possible turn.
 
 ## Boundary
 
+When a live task has a nonzero nice value, the [priority code](../../kernel/linux/src/priority.rs)
+restricts the scan to the ready tasks with the most scheduling credit.
+The proof takes that blocked mask as input. It covers the scan after
+weighting. The credit computation and long-term shares are outside it.
+
 The bound counts selections of a continuously eligible **slot**. It
 does not assert that a PID survives slot reuse or that the dispatcher
 reaches the next decision by a deadline. A worker may remain busy,

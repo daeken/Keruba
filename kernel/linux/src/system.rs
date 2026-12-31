@@ -469,7 +469,7 @@ impl Kernel<'_> {
     }
 
     fn sysinfo(&mut self, out: usize) -> Result<usize, i32> {
-        let total = layout::POOL.len() as u64;
+        let total = layout::user_pool_bytes() as u64;
         let resident =
             self.tasks.iter().map(|task| task.rss() as u64).sum::<u64>() * layout::PAGE as u64;
         let procs = self

@@ -71,7 +71,7 @@ const DEVICE: u64 = 0x405 | PXN | UXN;
 const SCRATCH: usize = 0x6000_0000;
 pub const SPACES: usize = 24;
 pub const REGIONS: usize = 32;
-pub const FRAMES: usize = (POOL.end - POOL.start) / PAGE;
+pub const FRAMES: usize = layout::user_pool_bytes() / PAGE;
 
 #[derive(Clone, Copy)]
 #[repr(C, align(4096))]
@@ -182,6 +182,10 @@ impl Tables {
         // reservation and transient scratch alias belong only to CPU 0.
         self.worker_ram = self.ram;
         for pa in (INPUTS.start..INPUTS.end).step_by(BLOCK) {
+            #[cfg(feature = "large-root")]
+            if layout::POOL_EXTRA.contains(&pa) {
+                continue;
+            }
             self.ram
                 .set((pa / BLOCK) % 512, pa as u64 | KERNEL | RO | 1);
         }
@@ -264,6 +268,10 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         if plan.pool != POOL {
             return Err("pool mismatch");
         }
+        #[cfg(feature = "large-root")]
+        if plan.extra_pool != layout::POOL_EXTRA {
+            return Err("supplemental pool mismatch");
+        }
         #[cfg(feature = "disk")]
         let root = info.disk_root();
         #[cfg(not(feature = "disk"))]
@@ -312,8 +320,15 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
 const _: () = {
     assert!(POOL.start as u64 == user_leaf::BASE);
     assert!(PAGE as u64 == user_leaf::PAGE_BYTES);
+    assert!(POOL.end == POOL.start + user_leaf::FRAME_COUNT * PAGE);
+    #[cfg(feature = "large-root")]
+    {
+        assert!(layout::POOL_EXTRA.start.is_multiple_of(BLOCK));
+        assert!(layout::POOL_EXTRA.end.is_multiple_of(BLOCK));
+        assert!(FRAMES == user_leaf::FRAME_COUNT + user_leaf::EXTRA_FRAMES);
+    }
+    #[cfg(not(feature = "large-root"))]
     assert!(FRAMES == user_leaf::FRAME_COUNT);
-    assert!(POOL.end == POOL.start + FRAMES * PAGE);
 };
 
 fn clear(table: &mut Table, i: usize) {

@@ -42,7 +42,7 @@ DMA exclusion, require linked composition and platform evidence.
 ## User page descriptors
 
 The [platform](../../kernel/linux/src/platform.rs) stores one 64-bit L3
-word per user page. The physical pool has 16,384 frames starting at
+word per user page. The original pool has 16,384 frames starting at
 `0x44000000`. Compile-time checks tie the pool, 4 KiB stride and capacity
 to the descriptor implementation. Each mode has a distinct frame-zero
 word. For every mode the next frame adds 4096.
@@ -53,6 +53,12 @@ word. For every mode the next frame adds 4096.
 | Read | `0x0060000044000fc3` |
 | Write | `0x0060000044000f43` |
 | Execute | `0x0020000044000fc3` |
+
+The Arm `--large-root` wrapper also maps 16,384 frames starting at
+`0x4a000000` by translating the second bank into the first bank's
+encoding domain. Exhaustive host tests cover this wrapper for valid
+frames and permissions. Its address translation and the boot-time
+exclusion of that bank from the input map remain outside this proof.
 
 The [reference specification](leaf.rs) tests membership in these four
 sets by distance from the first word. The implementation removes the

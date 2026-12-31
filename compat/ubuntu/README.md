@@ -68,8 +68,10 @@ The network build includes VirtIO entropy for glibc's `AT_RANDOM`. QEMU
 uses a restricted user network with no forwarded ports. The larger disk
 profile has 8,192 inode slots and 8,192 directory entry slots. The 16 MiB
 file data arena is shared between cached ext4 files and RAM filesystems.
-It loads file contents on demand. The machine has 512 MiB of RAM and a
-16-process limit.
+It loads file contents on demand. Of the VM's 512 MiB of RAM, this
+Arm build reserves 128 MiB for user pages in [two separate banks](../../docs/linux-initramfs.md).
+Multiple systemd helpers can be loading their libraries at once.
+The process limit is 16 and each process has at most 64 descriptors.
 
 ## Compare with Linux
 

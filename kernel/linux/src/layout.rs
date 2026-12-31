@@ -13,21 +13,45 @@ pub const RAM: Range<usize> = geometry::RAM_START..geometry::RAM_END;
 pub const IMAGE: Range<usize> = geometry::IMAGE_START..geometry::IMAGE_END;
 pub const POOL: Range<usize> = geometry::POOL_START..geometry::POOL_END;
 pub const INPUTS: Range<usize> = geometry::INPUTS_START..geometry::INPUTS_END;
+#[cfg(all(feature = "large-root", not(keruba_x86)))]
+pub const POOL_EXTRA: Range<usize> = 0x4a00_0000..0x4e00_0000;
+
+#[cfg(all(feature = "large-root", not(keruba_x86)))]
+const _: () = assert!(POOL.end < POOL_EXTRA.start && POOL_EXTRA.end <= RAM.end);
+
+pub const fn user_pool_bytes() -> usize {
+    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    let extra = POOL_EXTRA.end - POOL_EXTRA.start;
+    #[cfg(not(all(feature = "large-root", not(keruba_x86))))]
+    let extra = 0;
+    POOL.end - POOL.start + extra
+}
 
 #[derive(Debug)]
 pub struct Plan {
     pub pool: Range<usize>,
+    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    pub extra_pool: Range<usize>,
     pub archive: Range<usize>,
 }
 
 pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
     let tree = geometry::dtb_range(addr, len)?;
+    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    if extra_overlaps(tree.start, tree.end) {
+        return Err(Error::Dtb);
+    }
     Ok(tree.start..tree.end)
 }
 
+#[cfg(all(feature = "large-root", not(keruba_x86)))]
+fn extra_overlaps(start: usize, end: usize) -> bool {
+    start < end && start < POOL_EXTRA.end && POOL_EXTRA.start < end
+}
+
 /// The whole linked image, including tables, RAM filesystem arena, guard,
-/// and kernel stack, is withheld. So are the loader prefix and every byte
-/// beyond the pool, even after the archive has been copied.
+/// and kernel stack, is withheld. The loader prefix and every byte outside
+/// the admitted user banks stay reserved after the archive has been copied.
 pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Result<Plan, Error> {
     #[cfg(feature = "disk")]
     let disk_root = boot.disk_root().is_some();
@@ -44,8 +68,19 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
             end: boot.initrd_end,
         }),
     })?;
+    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    {
+        dtb_range(dtb, len)?;
+        // Even a loader-supplied archive unused by disk-root startup must
+        // never occupy storage handed to the frame allocator.
+        if extra_overlaps(boot.initrd_start, boot.initrd_end) {
+            return Err(Error::Initrd);
+        }
+    }
     Ok(Plan {
         pool: checked.pool.start..checked.pool.end,
+        #[cfg(all(feature = "large-root", not(keruba_x86)))]
+        extra_pool: POOL_EXTRA,
         archive: checked.archive.start..checked.archive.end,
     })
 }
@@ -53,6 +88,44 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(feature = "large-root", not(keruba_x86)))]
+    #[test]
+    fn boot_inputs_cannot_cover_the_supplemental_bank() {
+        let mut boot = Boot {
+            ram_start: RAM.start,
+            ram_size: RAM.len(),
+            initrd_start: 0,
+            initrd_end: 0,
+            bootargs: b"root=/dev/vda rootfstype=ext4 rw init=/sbin/init",
+        };
+        let plan = admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap();
+        assert_eq!(plan.pool, POOL);
+        assert_eq!(plan.extra_pool, POOL_EXTRA);
+        assert_eq!(user_pool_bytes(), POOL.len() + POOL_EXTRA.len());
+        assert_eq!(dtb_range(POOL_EXTRA.start - 32, 40), Err(Error::Dtb));
+        assert_eq!(dtb_range(POOL_EXTRA.end - 8, 40), Err(Error::Dtb));
+        assert_eq!(dtb_range(POOL_EXTRA.end, 40).unwrap().start, POOL_EXTRA.end);
+        assert_eq!(
+            admit(&boot, IMAGE.end, POOL_EXTRA.start, 40).unwrap_err(),
+            Error::Dtb
+        );
+
+        for bootargs in [boot.bootargs, b"rdinit=/init".as_slice()] {
+            boot.bootargs = bootargs;
+            boot.initrd_start = POOL_EXTRA.start - PAGE;
+            boot.initrd_end = POOL_EXTRA.start;
+            assert!(admit(&boot, IMAGE.end, INPUTS.start, 40).is_ok());
+            boot.initrd_end += 1;
+            assert_eq!(
+                admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap_err(),
+                Error::Initrd
+            );
+            boot.initrd_start = POOL_EXTRA.end;
+            boot.initrd_end = POOL_EXTRA.end + PAGE;
+            assert!(admit(&boot, IMAGE.end, INPUTS.start, 40).is_ok());
+        }
+    }
 
     #[cfg(feature = "disk")]
     #[test]

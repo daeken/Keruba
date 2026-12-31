@@ -103,6 +103,14 @@ launcher, memory topology or peripherals.
 | `0x44000000..0x48000000` | 16,384 separately leased 4 KiB user frames. No identity map |
 | `0x48000000..0x60000000` | Privileged read-only XN input reservation, including the FDT and initrd, withheld for the entire boot |
 
+The optional Arm `--large-root` profile gives Ubuntu a second 64 MiB bank
+of user frames at `0x4a000000..0x4e000000`. It leaves that range out of
+the input mapping and rejects any FDT or initrd that overlaps it. The
+default layout above and x86-64's layout are unchanged. The
+[descriptor tests](../kernel/linux/src/user_leaf.rs) check every frame
+and permission in the two-bank profile. The [descriptor proof](../verification/retirement/README.md)
+covers the original bank.
+
 The bootstrap first establishes the fixed privileged mappings and range
 checks the FDT header and declared size before reading through them.
 [The parser](../kernel/linux/src/fdt.rs) requires one available memory bank,

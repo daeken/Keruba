@@ -94,6 +94,51 @@ macro_rules! leaf_step {
 
 user_leaf_source!(leaf_data, leaf_step);
 
+#[cfg(feature = "large-root")]
+use keruba_linux::layout::POOL_EXTRA;
+#[cfg(feature = "large-root")]
+pub(super) const EXTRA_FRAMES: usize = (POOL_EXTRA.end - POOL_EXTRA.start) / PAGE_BYTES as usize;
+#[cfg(feature = "large-root")]
+const EXTRA_DELTA: u64 = POOL_EXTRA.start as u64 - BASE;
+#[cfg(feature = "large-root")]
+const _: () = assert!(EXTRA_FRAMES <= FRAME_COUNT && EXTRA_DELTA.is_multiple_of(PAGE_BYTES));
+
+// Translate the second bank into the existing checked leaf domain. Shifting
+// a page-aligned address preserves the permission/tag bits checked there.
+#[cfg(feature = "large-root")]
+pub(super) fn profile_address(frame: usize) -> Option<u64> {
+    if frame < FRAME_COUNT {
+        return address(frame);
+    }
+    let index = frame - FRAME_COUNT;
+    (index < EXTRA_FRAMES).then_some(())?;
+    address(index).map(|pa| pa + EXTRA_DELTA)
+}
+
+#[cfg(feature = "large-root")]
+pub(super) fn profile_encode(frame: usize, perm: Perm) -> Option<u64> {
+    if frame < FRAME_COUNT {
+        return encode(frame, perm);
+    }
+    let index = frame - FRAME_COUNT;
+    (index < EXTRA_FRAMES).then_some(())?;
+    encode(index, perm).map(|word| word + EXTRA_DELTA)
+}
+
+#[cfg(feature = "large-root")]
+pub(super) fn profile_decode(word: u64) -> Result<Option<(usize, Perm)>, ()> {
+    let pa = word & 0x0000_ffff_ffff_f000;
+    if !POOL_EXTRA.contains(&(pa as usize)) {
+        return decode(word);
+    }
+    let (index, perm) = decode(word.checked_sub(EXTRA_DELTA).ok_or(())?)?.ok_or(())?;
+    let frame = FRAME_COUNT + index;
+    if profile_address(frame) != Some(pa) {
+        return Err(());
+    }
+    Ok(Some((frame, perm)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +208,36 @@ mod tests {
         for word in [1, 2, 3, 0xfff, u64::MAX] {
             assert_eq!(decode(word), Err(()));
         }
+    }
+
+    #[cfg(feature = "large-root")]
+    #[test]
+    fn profile_frames_round_trip_in_both_banks_only() {
+        let count = FRAME_COUNT + EXTRA_FRAMES;
+        let mut words = HashSet::with_capacity(count * MODES.len());
+        for frame in 0..count {
+            let pa = if frame < FRAME_COUNT {
+                START + frame as u64 * PAGE
+            } else {
+                POOL_EXTRA.start as u64 + (frame - FRAME_COUNT) as u64 * PAGE
+            };
+            assert_eq!(profile_address(frame), Some(pa));
+            for (perm, flags) in MODES {
+                let word = pa | flags;
+                assert_eq!(profile_encode(frame, perm), Some(word));
+                assert_eq!(profile_decode(word), Ok(Some((frame, perm))));
+                assert!(words.insert(word));
+            }
+        }
+        assert_eq!(profile_decode(0), Ok(None));
+        assert_eq!(profile_address(count), None);
+        for (perm, flags) in MODES {
+            assert_eq!(profile_encode(count, perm), None);
+            for pa in [END, POOL_EXTRA.start as u64 - PAGE, POOL_EXTRA.end as u64] {
+                assert_eq!(profile_decode(pa | flags), Err(()));
+            }
+        }
+        let word = profile_encode(FRAME_COUNT, Perm::Write).unwrap();
+        assert_eq!(profile_decode(word ^ (1 << 55)), Err(()));
     }
 }
