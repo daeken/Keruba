@@ -191,6 +191,42 @@ for n in 1 4; do
 done
 ```
 
+## Recover a SQLite log after the writer exits
+
+[This separate comparison](wal_exit.py) exercises process exit with live
+threads. Its [guest](wal_exit_guest.py) first writes an empty schema to
+the main database. One worker holds a read transaction. A second worker
+commits four rows, starts a larger transaction and checks that its pending
+pages have spilled into the write-ahead log. While the main thread waits
+in `join`, the writer calls `os._exit(23)` with both connections open.
+
+The parent checks the process status, both sidecars and an independent
+copy of the main file. The copy must have zero rows. The guest shuts
+down cleanly, leaving the original SQLite files for the other kernel.
+Recovery must find the four committed payloads and none of the 32
+pending rows. A fifth insert, truncating checkpoint and immutable reopen
+must yield all five rows with a clean integrity check. Both kernels
+produce a disk and recover the other's disk.
+
+This covers abrupt **process exit**. It assumes successful filesystem
+shutdown and says nothing about durability on power loss. As in the pool
+check, use a private Ubuntu Server cloud comparison on each architecture.
+
+```sh
+for n in 1 4; do
+    out="target/ubuntu-wal-exit-$n"
+    set -- "$out" --cloud-run "$CLOUD_RUN" --kernel "$KERNEL" --cpus "$n"
+    python3 -B compat/threads/wal_exit.py "$@" || exit 1
+    python3 -B compat/threads/wal_exit.py "$@" --review || exit 1
+done
+```
+
+The guest and capture tests can also run without a VM.
+
+```sh
+python3 -B -m unittest compat.threads.test_wal_exit_guest compat.threads.test_wal_exit
+```
+
 ## Running one native case by hand
 
 For the [Ubuntu cloud console](../ubuntu/cloud.md), put the matching

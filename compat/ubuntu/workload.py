@@ -43,6 +43,20 @@ def active_output(lines, prefix):
     return output
 
 
+def handoffs(vm, drive):
+    """Start each kernel from pristine, then boot each result under its peer."""
+    primary = {}
+    for label, system, source in [('linux', 'linux', None), ('keruba', 'keruba', None),
+                                  ('linux-to-keruba', 'keruba', 'linux'),
+                                  ('keruba-to-linux', 'linux', 'keruba')]:
+        prior = primary[source] if source else None
+        options = dict(source=vm.out / source / 'root.img', before=prior['after']) if prior else {}
+        record, lines = vm.boot(label, system, drive(source is not None), **options)
+        if source is None:
+            primary[system] = record
+        yield record, lines, prior
+
+
 class Server:
     def __init__(self, source, out, kernel, cpus, review, timeout):
         machine, platform, names, kernels, digest, self.check_disk = ABI['inputs'](source, cpus)
@@ -89,7 +103,8 @@ class Server:
         require(sha(kernel) == self.report['kernels'][system], 'boot kernel changed')
         require(sha(original) == digest, 'source disk changed')
         self.report['boots'].append(record)
-        return record, CHECK['serial_lines']((case / 'serial.bin').read_bytes())
+        self.serial = (case / 'serial.bin').read_bytes()
+        return record, CHECK['serial_lines'](self.serial)
 
     def finish(self, workload, source):
         path = self.out / 'result.json'

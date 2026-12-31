@@ -102,15 +102,41 @@ def observations(lines, starts, previous=None):
             'handoff': handoff, 'readings': readings, 'observations': output[:status_lines] + output[-4:]}
 
 
-def console_warnings(record, *, guest=GUEST, target=TARGET):
-    # cloud_check also sees the echoed copy of our SQLite assertion.
-    # Only exact, expected source-transfer commands are input echoes.
-    echoes = {'ubuntu# ' + data.decode().removesuffix('\n')
-              for _, data in WORK['send_text'](guest.read_text(), target)}
-    return [w for w in record['warnings'] if w not in echoes]
+def wrapped_echoes(raw, expected):
+    # Readline can emit a space and carriage return at a right margin.
+    # Require those exact bytes on the wire, at 80-column boundaries, with
+    # the complete command on either side. Never join different lines.
+    for line in raw.split(b'\n'):
+        if b' \r' not in line:
+            continue
+        start = line.find(b'ubuntu# printf ')
+        if start < 0:
+            continue
+        parts = line[start:].rstrip(b'\r').split(b' \r')
+        if len(parts) < 2 or not parts[-1] or any(not p or len(p) % 80 for p in parts[:-1]):
+            continue
+        if b''.join(parts) not in expected:
+            continue
+        visible = b' '.join(parts).decode()
+        if WORK['CHECK']['serial_lines'](line) == [visible]:
+            yield visible
 
 
-def warnings(record, baseline, cpus, *, guest=GUEST, target=TARGET):
+def console_warnings(record, *, guest=GUEST, target=TARGET, raw=b''):
+    echoes = {b'ubuntu# ' + data.removesuffix(b'\n') for _, data in WORK['send_text'](guest.read_text(), target)}
+    wrapped = Counter(wrapped_echoes(raw, echoes))
+    warnings = []
+    for line in record['warnings']:
+        if line.encode() in echoes:
+            continue
+        if wrapped[line]:
+            wrapped[line] -= 1
+            continue
+        warnings.append(line)
+    return warnings
+
+
+def warnings(record, baseline, cpus, *, guest=GUEST, target=TARGET, raw=b''):
     def old(system):
         previous = [r['warnings'] for r in baseline['boots'] if r['cpus'] == cpus and r['system'] == system]
         require(len(previous) == 1, 'missing comparison boot')
@@ -118,7 +144,7 @@ def warnings(record, baseline, cpus, *, guest=GUEST, target=TARGET):
 
     # Only literal console warnings are compared. A daemon reload may
     # repeat a previously observed parser warning. Retain the multiplicity.
-    current = Counter(console_warnings(record, guest=guest, target=target))
+    current = Counter(console_warnings(record, guest=guest, target=target, raw=raw))
     reference = old(record['system'])
     new = sorted(current.keys() - reference.keys())
     require(not new, f'unreviewed system warnings: {new!r}')
@@ -128,18 +154,9 @@ def warnings(record, baseline, cpus, *, guest=GUEST, target=TARGET):
 
 
 def run(vm, starts):
-    primary = {}
-    for system in ('linux', 'keruba'):
-        record, lines = vm.boot(system, system, drive(starts, False))
-        record['service'] = observations(lines, starts)
-        record['warning_changes'] = warnings(record, vm.reference, vm.cpus)
-        primary[system] = record
-    for source, system in [('linux', 'keruba'), ('keruba', 'linux')]:
-        origin = primary[source]
-        record, lines = vm.boot(f'{source}-to-{system}', system, drive(starts, True),
-                                source=vm.out / source / 'root.img', before=origin['after'])
-        record['service'] = observations(lines, starts, origin['service'])
-        record['warning_changes'] = warnings(record, vm.reference, vm.cpus)
+    for record, lines, prior in WORK['handoffs'](vm, lambda handoff: drive(starts, handoff)):
+        record['service'] = observations(lines, starts, prior['service'] if prior else None)
+        record['warning_changes'] = warnings(record, vm.reference, vm.cpus, raw=vm.serial)
     vm.finish('service', GUEST)
 
 

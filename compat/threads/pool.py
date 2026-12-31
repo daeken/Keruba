@@ -62,18 +62,10 @@ def observations(lines, previous=None):
 
 
 def run(vm):
-    primary = {}
-    for label, system, source in [('linux', 'linux', None), ('keruba', 'keruba', None),
-                                  ('linux-to-keruba', 'keruba', 'linux'),
-                                  ('keruba-to-linux', 'linux', 'keruba')]:
-        prior = primary[source] if source else None
-        options = dict(source=vm.out / source / 'root.img', before=prior['after']) if prior else {}
-        record, lines = vm.boot(label, system, drive(bool(prior)), **options)
+    for record, lines, prior in WORK['handoffs'](vm, drive):
         record['pool'] = observations(lines, prior['pool'] if prior else None)
         record['warning_changes'] = SERVICE['warnings'](record, vm.reference, vm.cpus,
-                                                       guest=GUEST, target=TARGET)
-        if prior is None:
-            primary[system] = record
+                                                       guest=GUEST, target=TARGET, raw=vm.serial)
     vm.finish('thread-pool', GUEST)
 
 
