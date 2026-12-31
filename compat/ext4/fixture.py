@@ -96,7 +96,7 @@ def _tar_input(empty, busybox, boot=False, *, x86=False):
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode='w') as archive:
         if not empty:
-            executable = Path(busybox).read_bytes()
+            executable = Path(busybox).expanduser().read_bytes()
             expected = X86['BUSYBOX_SHA'] if x86 else BUSYBOX_SHA256
             if hashlib.sha256(executable).hexdigest() != expected:
                 raise ValueError('busybox does not match the pinned SHA-256')
@@ -162,7 +162,7 @@ def _check_generated_geometry(source, size_mib, group_blocks, groups):
         raise RuntimeError('formatter changed the requested filesystem geometry')
 
 
-def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=False, modern=False, journal=False, blocks_per_group=None, *, x86=False):
+def create(output, size_mib=16, inodes=256, empty=False, busybox=None, boot=False, modern=False, journal=False, blocks_per_group=None, *, x86=False):
     """Create a new image exclusively; return its SHA-256. Never overwrite a file."""
     group_blocks, groups = _geometry(size_mib, modern, journal, blocks_per_group)
     if inodes not in ((256, 512, 4096) if modern or journal else (256, 512)):
@@ -172,6 +172,8 @@ def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=F
     features = JOURNAL_FEATURES if journal else MODERN_FEATURES if modern else FEATURES
     if use_native(x86) and (modern or journal):
         features = NATIVE_MODERN + (',has_journal' if journal else '')
+    if busybox is None:
+        busybox = X86['GUESTBIN'] / 'busybox' if x86 else BUSYBOX
     payload = _tar_input(empty, busybox, boot, x86=x86)
     output = Path(output)
     # Build elsewhere first, then exclusively create the requested output.
@@ -229,7 +231,7 @@ def check(image, *, x86=False):
     return output
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     gen = sub.add_parser('create')
@@ -242,10 +244,13 @@ def main():
     choice = gen.add_mutually_exclusive_group()
     choice.add_argument('--empty', action='store_true')
     choice.add_argument('--boot', action='store_true')
-    gen.add_argument('--busybox', type=Path, default=BUSYBOX)
+    gen.add_argument('--busybox', type=Path)
     verify = sub.add_parser('check')
     verify.add_argument('image', type=Path)
-    args = parser.parse_args()
+    for mode in (gen, verify):
+        mode.add_argument('--x86_64', action='store_true',
+                          help='select the x86-64 profile with native e2fsprogs on Linux')
+    args = parser.parse_args(argv)
     if args.command == 'create':
         if args.inodes == 4096 and not (args.modern or args.journal):
             parser.error('--inodes 4096 requires --modern or --journal')
@@ -253,9 +258,11 @@ def main():
             _geometry(args.size_mib, args.modern, args.journal, args.blocks_per_group)
         except ValueError as error:
             parser.error(str(error))
-        print(create(args.output, args.size_mib, args.inodes, args.empty, args.busybox, args.boot, modern=args.modern, journal=args.journal, blocks_per_group=args.blocks_per_group))
+        print(create(args.output, size_mib=args.size_mib, inodes=args.inodes, empty=args.empty,
+                     busybox=args.busybox, boot=args.boot, modern=args.modern, journal=args.journal,
+                     blocks_per_group=args.blocks_per_group, x86=args.x86_64))
     else:
-        print(check(args.image), end='')
+        print(check(args.image, x86=args.x86_64), end='')
 
 
 if __name__ == '__main__':

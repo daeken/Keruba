@@ -37,6 +37,26 @@ The Linux [config fragment](linux-6.12.121.defconfig) is applied with
 failed build for comparison. The binary inputs and build trees stay
 outside Git. Copy only `guestbin/` if building on a separate machine.
 
+## Use Apple Silicon
+
+Copy the pinned `guestbin/` directory to `~/keruba-oracle/x86_64/`.
+With the Rust target and QEMU installed, the x86-64 launchers choose
+TCG by default on macOS. The serial shell needs no container. For disk
+creation and SSH, start Docker Desktop and cache both helper images.
+
+```sh
+docker --context desktop-linux pull --platform linux/arm64 \
+  debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f
+docker --context desktop-linux pull --platform linux/amd64 \
+  alpine@sha256:4b7ce07002c69e8f3d704a9c5d6fd3053be500b7f1c69fc0d80990c2ad8dd412
+```
+
+The disk formatter uses the default Docker context and runs Debian
+e2fsprogs on a copy. The SSH helper uses `desktop-linux` and needs
+the **amd64** Alpine variant to execute the pinned x86-64 `dropbearkey`.
+An ARM-only cache of the same digest is insufficient. The helper runs
+offline. The guest itself runs in QEMU.
+
 ## Run a comparison
 
 Use Python 3.11 or newer, the pinned Rust toolchain, Clang with x86-64

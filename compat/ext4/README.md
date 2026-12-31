@@ -1,11 +1,15 @@
 # Offline ext4 fixture
 
 `fixture.py` creates disposable, unpartitioned ext4 images for Keruba's QEMU
-experiments. It invokes the locally cached Debian arm64 image
+experiments. For x86-64 guests, `create --x86_64` selects the native
+BusyBox and `ttyS0` console. Use `check --x86_64` on the resulting
+image. Both commands use local e2fsprogs on Linux with this flag.
+
+The ARM profile and both profiles on macOS use the cached Debian image
 `debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f`
-with `--network none --pull never`, without mounts or privileges. Docker must
-already have that image; the script never downloads it. Input and output travel
-through standard streams, and all filesystem tools run on container-side copies.
+with `--network none --pull never` and no mounts or privileges.
+[Cache it first](../x86_64/README.md#use-apple-silicon). Input and output
+travel through standard streams. Filesystem tools use private copies.
 
 ```sh
 python3 compat/ext4/fixture.py create target/integration/root.img

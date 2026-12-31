@@ -41,7 +41,15 @@ Use a fresh path with `--create`. Each session owns the disk until it
 shuts down. The SSH command boots from RAM, mounts the image at `/mnt`
 and uses disposable keys with a loopback-only port. Linux hosts use
 local e2fsprogs on private copies and the pinned native `dropbearkey`.
-Keep `dropbear` and `dropbearkey` alongside the x86-64 BusyBox.
+Keep `dropbear` and `dropbearkey` alongside the x86-64 BusyBox. On
+Apple Silicon, [cache the two Docker images](compat/x86_64/README.md#use-apple-silicon)
+before creating a disk or starting SSH.
+
+For a quick persistence check, type `echo from-serial >/root/hello`,
+`sync` and `exit` in the first session. Run `cat /root/hello` in the
+second and `cat /mnt/root/hello` over SSH. After shutdown,
+`python3 -B compat/ext4/fixture.py check --x86_64 x64.img` checks a
+private copy.
 
 On a Ryzen 7 3700X with KVM, Keruba and Linux 6.12.121 matched all
 **21 batch cases and the interactive shell transcript** on both the

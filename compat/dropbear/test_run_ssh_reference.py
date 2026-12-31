@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 DRIVER = runpy.run_path(str(Path(__file__).with_name("run-ssh-reference.py")))
 
@@ -159,6 +161,21 @@ else:
 
 
 class LaunchTests(unittest.TestCase):
+    def test_docker_start_failure_names_the_platform_without_printing_helper_output(self):
+        for x86, platform in ((True, "linux/amd64"), (False, "linux/arm64")):
+            args = SimpleNamespace(x86_64=x86, docker=sys.executable, docker_context="desktop-linux",
+                                   dropbearkey=Path("/guest/dropbearkey"))
+            responses = [subprocess.CompletedProcess([], 0, stdout=b"unix:///tmp/docker.sock\n"),
+                         subprocess.CompletedProcess([], 125, stdout=b"private output", stderr=b"private error")]
+            with self.subTest(platform=platform), patch.object(subprocess, "run", side_effect=responses) as run:
+                with self.assertRaisesRegex(DRIVER["RunError"], platform) as failure:
+                    DRIVER["container_host_key"](args, Path("/tmp/key helper"), {})
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[argv.index("--platform") + 1], platform)
+                self.assertIn("--pull=never", argv)
+                self.assertIn(DRIVER["CONTAINER"], str(failure.exception))
+                self.assertNotIn("private", str(failure.exception))
+
     def test_qemu_has_only_restricted_loopback_host_forward(self):
         launch = DRIVER["qemu_command"]("qemu", Path("/kernel"), "/temp/boot", "/logs/serial", 30022)
         self.assertEqual(launch[launch.index("-netdev") + 1], (

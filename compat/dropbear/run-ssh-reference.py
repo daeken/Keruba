@@ -232,12 +232,15 @@ def tool(name):
     return str(Path(executable).resolve())
 
 
-def quiet_key_command(command, env):
-    # Key helper output stays in memory. A failure exposes only its exit status.
+def quiet_key_command(command, env, *, platform=None):
+    # Keep helper output private even when Docker fails before starting it.
     try:
         result = subprocess.run(command, env=env, capture_output=True, timeout=20)
     except subprocess.TimeoutExpired as error:
         raise RunError("disposable key helper timed out") from error
+    if platform and result.returncode == 125:
+        raise RunError(f"Docker could not start the key helper (125). Check that {CONTAINER} "
+                       f"is cached for {platform} in the selected context.")
     if result.returncode != 0:
         raise RunError(f"disposable key helper exited {result.returncode}")
     return result.stdout
@@ -258,8 +261,9 @@ def container_host_key(args, isolated, env):
          "--platform", platform, "--user", f"{os.getuid()}:{os.getgid()}",
          "-v", f"{isolated}:/keys", "-v", f"{args.dropbearkey}:/dropbearkey:ro",
          CONTAINER, "/dropbearkey", "-t", "ed25519", "-f", "/keys/host"],
-        env,
+        env, platform=platform,
     )
+
 
 def native_helper(args):
     return (getattr(args, "x86_64", False) and sys.platform == "linux"
