@@ -104,9 +104,11 @@ launcher, memory topology or peripherals.
 | `0x48000000..0x60000000` | Privileged read-only XN input reservation, including the FDT and initrd, withheld for the entire boot |
 
 The optional Arm `--large-root` profile gives Ubuntu a second 64 MiB bank
-of user frames at `0x4a000000..0x4e000000`. It leaves that range out of
-the input mapping and rejects any FDT or initrd that overlaps it. The
-default layout above and x86-64's layout are unchanged. The
+of private user frames at `0x4a000000..0x4e000000` and 16 MiB of
+shared file frames at `0x4e000000..0x4f000000`. It excludes both ranges
+from the input mapping and rejects any FDT or initrd that overlaps them.
+Only CPU 0 has a privileged writable, non-executable mapping of the file
+frames. The default layout above and x86-64's layout are unchanged. The
 [descriptor tests](../kernel/linux/src/user_leaf.rs) check every frame
 and permission in the two-bank profile. The [descriptor proof](../verification/retirement/README.md)
 covers the original bank.
@@ -256,15 +258,29 @@ file-backed mappings in `0x10000000..0x38000000` support musl.
 `MAP_FIXED_NOREPLACE` also detects [reserved pages](../verification/file-tail/README.md)
 wholly beyond the file, where a permitted access raises `SIGBUS`.
 The unused tail of a partially populated page reads as zero.
-File mappings are private snapshots. Subsequent changes to file length
-do not update existing mappings. `mprotect` can make relocated data
-read-only in the main image, interpreter and library ranges. Copy-on-write,
-shared mappings, futexes and shared-memory threads remain unsupported.
+Private file mappings are snapshots. Subsequent changes to file length
+do not update them. `mprotect` can make relocated data read-only in the
+main image, interpreter and library ranges. Copy-on-write, futexes and
+shared-memory threads remain unsupported.
 
-One thread runs per process, with 16 task slots. Fork eagerly copies pages.
+On Arm with `--large-root`, `MAP_SHARED` works for regular files on
+mounted tmpfs filesystems. [The file cache](../kernel/linux/src/shared.rs)
+keeps one frame per file page. Mappings of the same page see each
+other's writes, including after fork. File I/O and `msync` synchronize
+with those frames. Each mapped page must begin before the end of the
+file. The tail of the last page starts at zero. Mappings cannot execute
+code. Shrinking a mapped file or remounting the filesystem read-only
+while pages are pinned returns `EBUSY`. The last unmap writes the page
+back, scrubs it and drops its reference to the file, even after close
+and unlink. Anonymous and ext4 shared mappings are unsupported.
+
+One thread runs per process, with 16 task slots. Fork eagerly copies private pages.
 Vfork parks the parent and transfers the exclusive context until exec or
 exit. Each CPU saves general registers, TLS, FP and SIMD on a trap.
 The dispatcher rotates eligible tasks and respects their affinity masks.
+It waits for a worker running a process with shared mappings to return
+before running another such process or accessing the shared frames.
+Other independent processes may still run in parallel.
 The physical timer uses about 20 ms on a single CPU. With multiple CPUs
 each user entry starts a fresh quantum of about 2 ms.
 Every blocked call retains only its number and scalar arguments plus any

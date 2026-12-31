@@ -129,3 +129,20 @@ review repeated the serial checks and `e2fsck -fn` on all 12 saved disks.
 This exercises the package database and local file installation. It
 doesn't cover downloads, dependency resolution, maintainer scripts or
 a distribution upgrade.
+
+## Check the shared pages used by journald
+
+The [small Arm test](shared_probe.c) boots as `/init` on both kernels.
+It creates files in tmpfs, including a 24-byte file like journald's
+sequence counter. It checks that a second mapping, a child process and
+ordinary file reads see the same writes. It also tests private copies,
+protection changes and access after the file is unlinked and closed.
+The test needs the reference kernel, QEMU and the Arm build tools.
+It runs on one and four CPUs without an Ubuntu download.
+
+```sh
+python3 -B compat/ubuntu/shared_probe.py target/ubuntu-shared
+```
+
+All four boots passed on 31 December 2026 UTC. See the
+[Arm memory layout](../../docs/linux-initramfs.md) for the mapping limits.
