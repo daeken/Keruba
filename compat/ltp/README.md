@@ -121,7 +121,7 @@ python3 -B compat/ltp/record.py "$record" --show x86_64 linux close02
 
 # For a subsequent measurement, supply the four run.py output directories.
 python3 -B compat/ltp/record.py "$work/next" --capture \
-  "$work/arm-linux" "$work/arm-keruba" "$work/x86-linux" "$work/x86-keruba"
+  "$work/aarch64-linux" "$work/aarch64-keruba" "$work/x86_64-linux" "$work/x86_64-keruba"
 ```
 
 The publisher replays the original launches before replacing the three
@@ -131,3 +131,27 @@ Keruba source revision across architectures. Review reconstructs the
 table and summary from the recorded console bytes and exit statuses.
 It needs only Python and the checkout containing the corresponding
 runner, fixture recipe and command list.
+
+## Compare the runs
+
+[View all 82 commands side by side](../results/ltp-20260930/history.csv).
+To reproduce the [counts](../results/ltp-20260930/history.json) from
+the saved output, run the first command below. It needs no VM or
+download. Use the second command to compare a new paired record with
+the original Linux results.
+
+```sh
+python3 -B compat/ltp/history.py
+python3 -B compat/ltp/history.py --check "$work/next"
+```
+
+The comparison checks the first manifest against its pinned digest
+and replays all the consoles. It requires the same fixture, QEMU binary
+and VM settings on each architecture. For each command it checks the
+outcome, exit status, available summary counters and sequence of
+individual `TPASS` and `TCONF` results. Each result must come from the
+same source line or legacy subtest number. Message text may contain
+different PIDs, file names, inode numbers or timestamps. A difference
+in any checked field, a change to a Linux configuration skip or a
+changed reference fails the comparison. Use a separate profile to investigate changes to the
+release, command list, test environment or Linux version.

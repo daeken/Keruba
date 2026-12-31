@@ -58,7 +58,16 @@
       "policy_cases": [],
       "criterion": "On q35 compare the six native probes, 15 BusyBox cases and exact interactive session on serial and VirtIO images at one to four CPUs. Require paired SMP programs at two to four CPUs, the independent cpio and Dropbear checks, and all three ext4 formats at every CPU count."
     },
-    "ltp-later": {"linux_cases": [], "criterion": "Select tests by admitted behavior surface and prerequisites, not pass counts; no default full-suite claim."}
+    "ltp-aarch64": {
+      "profile": "aarch64-lp64",
+      "linux_cases": ["ltp-20260930"],
+      "criterion": "Match all 81 passing Linux commands in the pinned profile and the futimesat01 configuration skip on a second set of fresh one-CPU boots."
+    },
+    "ltp-x86_64": {
+      "profile": "x86_64-lp64",
+      "linux_cases": ["ltp-20260930"],
+      "criterion": "Match all 82 passing Linux commands in the pinned profile on a second set of fresh one-CPU boots."
+    }
   },
   "surfaces": [
     {"id": "m3-static-entry", "surface": "ELF and process entry", "behavior": "Curated, native, little-endian LP64 static ET_EXEC transfers to the user entry under the declared minimal process image, with no PT_INTERP.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "match"}, "evidence": {"aarch64-lp64": "compat/results/arm64-2026-12-30.json#/corpus/matched_cases/m3-static-entry", "x86_64-lp64": "compat/results/x86_64-2026-12-31.json#/corpus/matched_cases/m3-static-entry"}},
@@ -89,6 +98,7 @@
     {"id": "ubuntu-base-packages", "surface": "Ubuntu Base 26.04.1 LTS local package exchange", "behavior": "At one and four CPUs, each x86-64 kernel builds and installs a local package under Ubuntu Base. The other kernel reads the installed payload and package database and purges the package. The installing kernel then boots again and confirms its absence and a clean dpkg audit. All twelve filesystems pass e2fsck.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "match"}, "evidence": {"x86_64-lp64": "compat/results/x86_64-ubuntu-server-2026-12-31.json#/base/boots"}},
     {"id": "ubuntu-systemd-console", "surface": "Ubuntu Base with selected Ubuntu Server systemd files", "behavior": "At one and four CPUs, both x86-64 kernels bring up journald and interactive root Bash under stock systemd with job control. The console service exits successfully and systemd syncs and unmounts the root before poweroff. All four filesystems pass e2fsck.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "match"}, "evidence": {"x86_64-lp64": "compat/results/x86_64-ubuntu-server-2026-12-31.json#/small_console/boots"}},
     {"id": "ubuntu-systemd-service", "surface": "Reduced Ubuntu Server systemd service root", "behavior": "At one and four CPUs, both x86-64 kernels start systemd and journald and finish the Ubuntu service probe, which reports PID 1 and glibc 2.43. The filesystems pass e2fsck after an orderly shutdown. Linux verifies the probe message and shutdown entry in each journal on a read-only disk copy.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "match"}, "evidence": {"x86_64-lp64": "compat/results/x86_64-ubuntu-server-2026-12-31.json#/service/boots"}},
+    {"id": "ltp-20260930", "surface": "Selected Linux Test Project syscall commands", "behavior": "In one Ubuntu Base guest per command, compare the outcome, exit status, available LTP summary counters and sequence of TPASS and TCONF sites for each of the 82 listed commands. Track configuration skips separately and repeat the comparison with rebuilt inputs.", "status": {"aarch64-lp64": "match", "x86_64-lp64": "match"}, "evidence": {"aarch64-lp64": "compat/results/ltp-20260930/history.json#/architectures/aarch64", "x86_64-lp64": "compat/results/ltp-20260930/history.json#/architectures/x86_64"}},
     {"id": "dynamic-exec", "surface": "General dynamic linking and exec", "behavior": "ELF interpreters, relocations, execve and loader integration beyond the specified AArch64 Alpine cases.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "out_of_scope"}, "evidence": {}},
     {"id": "vm", "surface": "User virtual memory", "behavior": "mmap, munmap, mprotect, brk, demand faults, sharing and page permissions as seen from userspace; not the internal frame lifecycle.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},
     {"id": "process", "surface": "Process and signal lifecycle", "behavior": "PID/credentials, process creation, wait/reparenting, exit_group, real Linux PID 1 semantics, signal masks, delivery and disposition.", "status": {"aarch64-lp64": "unknown", "x86_64-lp64": "unknown"}, "evidence": {}},

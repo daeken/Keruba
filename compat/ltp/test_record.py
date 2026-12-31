@@ -4,10 +4,12 @@ import json
 import lzma
 from pathlib import Path
 import runpy
+from tempfile import TemporaryDirectory
 import unittest
 
 HERE = Path(__file__).resolve().parent
-R = runpy.run_path(str(HERE / 'record.py'))
+H = runpy.run_path(str(HERE / 'history.py'))
+R = H['R']
 FIRST = HERE.parent / 'results/ltp-20260930/first'
 
 
@@ -44,6 +46,53 @@ class Record(unittest.TestCase):
         cases[0]['capture']['observation']['outcome'] = 'pass'
         with self.assertRaisesRegex(ValueError, 'changed evidence'):
             replay(cases)
+
+
+class History(unittest.TestCase):
+    def test_replay_frozen_history(self):
+        report = H['publish'](FIRST.parent)
+        self.assertEqual(report['manifests']['first'], H['FIRST_SHA'])
+        for arch, counts in [('aarch64', [6, 74, 81, 81]), ('x86_64', [7, 75, 82, 82])]:
+            measures = report['architectures'][arch]['keruba']
+            self.assertEqual([measures[key]['match'] for key in H['PHASES']], counts)
+            self.assertFalse(any(m['skips_differ'] for m in measures.values()))
+            self.assertEqual(measures['repeat'], measures['after'])
+        with self.assertRaisesRegex(ValueError, 'refusing to replace'):
+            H['publish'](FIRST.parent, save=True)
+
+    def test_changed_first_manifest_is_rejected_before_decoding(self):
+        # A different record renamed to first must never become a new baseline.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'first'
+            root.mkdir()
+            (root / 'manifest.json').write_bytes(b'{}')
+            with self.assertRaisesRegex(ValueError, 'first-run manifest changed'):
+                H['inputs'](root)
+
+    def test_each_observation_matters_even_if_pass_totals_hold(self):
+        first = H['inputs'](FIRST)
+        candidate = H['inputs'](FIRST.parent / 'after')
+        runs = {'first': first, 'candidate': candidate}
+        arch = 'aarch64'
+        obs = candidate[1][arch, 'keruba']
+        for name, index, value in [('close02', 1, 1), ('close02', 2, {}),
+                                   ('fdatasync01', 3, 0), ('dup01', 4, ('dup01.c:999: TPASS',)),
+                                   ('futimesat01', 0, 'pass')]:
+            with self.subTest(name=name, field=index):
+                saved = obs[name]
+                obs[name] = (*saved[:index], value, *saved[index + 1:])
+                check = H['summary'](runs, arch)['keruba']['candidate']
+                self.assertEqual(check['different'] + check['skips_differ'], [name])
+                obs[name] = saved
+
+    def test_repeat_must_be_fresh_for_every_command(self):
+        after = H['inputs'](FIRST.parent / 'after')
+        repeat = H['inputs'](FIRST.parent / 'repeat')
+        runs = {'first': H['inputs'](FIRST), 'after': after, 'repeat': repeat}
+        pair = 'x86_64', 'linux'
+        repeat[2][pair]['close02'] = after[2][pair]['close02']
+        with self.assertRaisesRegex(ValueError, 'reused attempt'):
+            H['check_pair'](runs, pair[0])
 
 
 if __name__ == '__main__':

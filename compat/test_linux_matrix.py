@@ -30,7 +30,8 @@ ROWS = {row["id"]: row for row in MATRIX["surfaces"]}
 
 def observation(case, arch):
     path, pointer = ROWS[case]["evidence"][arch].split("#")
-    if Path(path).parent != Path("compat/results") or not pointer.startswith("/"):
+    allowed = Path(path).parent == Path("compat/results") or path == "compat/results/ltp-20260930/history.json"
+    if not allowed or not pointer.startswith("/"):
         raise ValueError(f"invalid observation path for {case} on {arch}")
     doc = read(HERE.parent / path)
     for key in pointer.split("/")[1:]:
@@ -58,6 +59,27 @@ class MatrixTests(unittest.TestCase):
         for name, gate in MATRIX["gates"].items():
             for case in gate["linux_cases"]:
                 self.assertEqual(ROWS[case]["status"][gate["profile"]], "match", name)
+
+    def test_ltp_profile_matches_per_command_on_both_runs(self):
+        history = result("ltp-20260930/history")
+        self.assertEqual(history["commands"], 82)
+        directory = HERE / "results/ltp-20260930"
+        self.assertEqual(history["history_sha256"], sha256((directory / "history.csv").read_bytes()).hexdigest())
+        for arch, eligible, skips, lines in ((ARM, 81, ["futimesat01"], 290), (X86, 82, [], 295)):
+            name = arch.removesuffix("-lp64")
+            gate = MATRIX["gates"]["ltp-" + name]
+            self.assertEqual(gate["profile"], arch)
+            self.assertEqual(gate["linux_cases"], ["ltp-20260930"])
+            report = observation("ltp-20260930", arch)
+            self.assertEqual(report["reference_passed"], eligible)
+            self.assertEqual(report["reference_skipped"], skips)
+            self.assertEqual(report["reference_tpass_lines"], lines)
+            for stage in ("after", "repeat"):
+                observed = report["keruba"][stage]
+                self.assertEqual(observed["match"], eligible)
+                self.assertEqual(observed["different"], [])
+                self.assertEqual(observed["skips_differ"], [])
+                self.assertEqual(observed["tpass_lines"], lines)
 
     def test_same_workloads_and_outcomes(self):
         gate = MATRIX["gates"]["x86_64"]

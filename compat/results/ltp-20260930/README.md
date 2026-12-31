@@ -1,5 +1,8 @@
 # Linux Test Project 20260930
 
+[All 82 commands across runs](history.csv) · [Comparison data](history.json) ·
+[First published snapshot](https://github.com/daeken/Keruba/tree/e8ee438d62a60d3fbdcb4cc6077aa02e458413a2/compat/results/ltp-20260930)
+
 ## First run on 31 December 2026 UTC
 
 [Per-command results](first/cases.csv) · [Inputs and counts](first/manifest.json) ·
@@ -89,6 +92,29 @@ memory report.
   lets a child write a PID into a page that its parent can read after
   the child exits. These mappings are available in both large-root
   profiles. They use a separate pool from private process memory.
+
+## Independent repeat
+
+[Per-command results](repeat/cases.csv) · [Inputs and counts](repeat/manifest.json)
+
+We rebuilt the guest fixtures on both architectures. All test programs
+and both input disks were byte-identical to their originals. With one
+VM running at a time per capture, we booted new guests for every
+Linux and Keruba command. The repeat matched the preceding run on
+all 82 commands per architecture, including the Arm configuration skip.
+Each individual pass and skip came from the same source line or legacy
+subtest number, in the same order.
+
+There were 984 separate VM boots. The first and last measurements
+each have 328 fresh attempts. The two intermediate measurements each
+add 164 new Keruba attempts and reuse the first Linux observations.
+The [history checker](../../ltp/history.py) compares each command
+individually. It verifies the original manifest digest and requires
+a later start time for every repeat attempt on the same kernel image.
+
+```sh
+python3 -B compat/ltp/history.py
+```
 
 ## Replay the original boots
 

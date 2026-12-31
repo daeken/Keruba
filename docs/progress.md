@@ -20,9 +20,17 @@ the [subsequent changes](../compat/results/ltp-20260930/README.md#after-the-sysc
 through `df7defa`. That leaves 81 passes and one configuration skip
 on Arm and 82 passes on x86-64, matching Linux.
 
-The original guest roots, test binaries and command list stayed the
-same. The tests exercise a subset of the Linux ABI. In particular,
-an anonymous page shared across fork does not give the kernel the
+We rebuilt both guest images and repeated the full profile on both
+kernels. The input hashes matched. In the [comparison table](../compat/results/ltp-20260930/history.csv),
+each row follows one command from its first attempt to its repeat.
+Every eligible command matched Linux on both final runs, down to
+the sequence of individual pass messages by source line or subtest
+number. All 984 distinct attempts remain available for offline review.
+The [comparison script](../compat/ltp/history.py) also checks new
+captures against the same Linux reference.
+
+The tests exercise a subset of the Linux ABI. In particular, an
+anonymous page shared across fork does not give the kernel the
 ability to run threads sharing an entire address space.
 
 ## What Linux programs see

@@ -294,6 +294,11 @@ configuration skips separate. A setup error can prevent a test from
 ever reaching the syscall it names. Use the transcripts to identify
 the behavior to implement, then add a regression test for that behavior.
 Retain the original run and publish subsequent measurements separately.
-The results apply only to this profile.
+The results apply only to this profile. The two LTP entries in the
+matrix require [a second run](../compat/results/ltp-20260930/README.md#independent-repeat)
+on both kernels, including the matching Arm skip. Run
+`python3 -B compat/ltp/history.py` to rebuild the comparisons from the
+saved logs and check the [per-command table](../compat/results/ltp-20260930/history.csv).
+General behavior outside these commands remains unmeasured.
 
 Other public references: [upstream stable repo](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git), [kernel.org release archives and checksums](https://cdn.kernel.org/pub/linux/kernel/v6.x/), [Linux Kconfig](https://docs.kernel.org/6.12/kbuild/kconfig.html), [QEMU Arm virt](https://www.qemu.org/docs/master/system/arm/virt.html), [QEMU direct Linux boot](https://www.qemu.org/docs/master/system/linuxboot.html), [Arm ABI specifications](https://github.com/ARM-software/abi-aa), [x86-64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI), and Linux man-pages for [syscall conventions](https://man7.org/linux/man-pages/man2/syscall.2.html), [write](https://man7.org/linux/man-pages/man2/write.2.html), and [wait](https://man7.org/linux/man-pages/man2/wait.2.html). The public material guides the test; only captured behavior at the pin is oracle evidence.

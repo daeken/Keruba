@@ -1,0 +1,289 @@
+{
+  "architectures": {
+    "aarch64": {
+      "keruba": {
+        "after": {
+          "commands": {
+            "pass": 81,
+            "skip": 1
+          },
+          "different": [],
+          "match": 81,
+          "revision": "df7defaecfc162055a308685ca2cdd4a4a2b19a8",
+          "skips_differ": [],
+          "tpass_lines": 290
+        },
+        "first": {
+          "commands": {
+            "broken": 75,
+            "pass": 6,
+            "skip": 1
+          },
+          "different": [
+            "close02",
+            "dup01",
+            "dup02",
+            "dup206",
+            "dup207",
+            "dup3_02",
+            "fcntl02",
+            "fcntl03",
+            "fcntl04",
+            "fcntl05",
+            "fcntl08",
+            "fcntl29",
+            "lseek01",
+            "lseek11",
+            "open03",
+            "open09",
+            "open15",
+            "openat01",
+            "pipe01",
+            "pipe03",
+            "pipe08",
+            "pipe10",
+            "pipe14",
+            "pipe2_01",
+            "pread01",
+            "pread02",
+            "preadv01",
+            "preadv201",
+            "pwrite01",
+            "pwrite04",
+            "pwritev01",
+            "pwritev201",
+            "read01",
+            "read04",
+            "write06",
+            "fchdir01",
+            "fchdir02",
+            "fstat02",
+            "ftruncate01",
+            "getcwd02",
+            "getcwd03",
+            "link02",
+            "lstat01",
+            "readlinkat01",
+            "readlinkat02",
+            "rmdir01",
+            "stat02",
+            "statx02",
+            "symlink04",
+            "truncate02",
+            "unlinkat01",
+            "brk02",
+            "clock_getres01",
+            "clock_nanosleep04",
+            "fork01",
+            "fork08",
+            "fork10",
+            "getpgid01",
+            "getppid01",
+            "getppid02",
+            "getpgrp01",
+            "gettid01",
+            "mmap17",
+            "mmap19",
+            "nanosleep04",
+            "time01",
+            "uname01",
+            "wait01",
+            "wait02",
+            "wait401",
+            "waitid01",
+            "waitid03",
+            "waitid05",
+            "waitid06",
+            "waitid11"
+          ],
+          "match": 6,
+          "revision": "2ada1755109b3518b32b5379e89ae51ae07c7b64",
+          "skips_differ": [],
+          "tpass_lines": 29
+        },
+        "meminfo": {
+          "commands": {
+            "broken": 2,
+            "fail": 4,
+            "partial": 1,
+            "pass": 74,
+            "skip": 1
+          },
+          "different": [
+            "pipe2_01",
+            "preadv01",
+            "preadv201",
+            "pwritev01",
+            "pwritev201",
+            "clock_getres01",
+            "getppid02"
+          ],
+          "match": 74,
+          "revision": "708e4f1947e5e99dbd4d31d0d12910ca741fa198",
+          "skips_differ": [],
+          "tpass_lines": 249
+        },
+        "repeat": {
+          "commands": {
+            "pass": 81,
+            "skip": 1
+          },
+          "different": [],
+          "match": 81,
+          "revision": "df7defaecfc162055a308685ca2cdd4a4a2b19a8",
+          "skips_differ": [],
+          "tpass_lines": 290
+        }
+      },
+      "reference_passed": 81,
+      "reference_skipped": [
+        "futimesat01"
+      ],
+      "reference_tpass_lines": 290
+    },
+    "x86_64": {
+      "keruba": {
+        "after": {
+          "commands": {
+            "pass": 82
+          },
+          "different": [],
+          "match": 82,
+          "revision": "df7defaecfc162055a308685ca2cdd4a4a2b19a8",
+          "skips_differ": [],
+          "tpass_lines": 295
+        },
+        "first": {
+          "commands": {
+            "broken": 75,
+            "pass": 7
+          },
+          "different": [
+            "close02",
+            "dup01",
+            "dup02",
+            "dup206",
+            "dup207",
+            "dup3_02",
+            "fcntl02",
+            "fcntl03",
+            "fcntl04",
+            "fcntl05",
+            "fcntl08",
+            "fcntl29",
+            "lseek01",
+            "lseek11",
+            "open03",
+            "open09",
+            "open15",
+            "openat01",
+            "pipe01",
+            "pipe03",
+            "pipe08",
+            "pipe10",
+            "pipe14",
+            "pipe2_01",
+            "pread01",
+            "pread02",
+            "preadv01",
+            "preadv201",
+            "pwrite01",
+            "pwrite04",
+            "pwritev01",
+            "pwritev201",
+            "read01",
+            "read04",
+            "write06",
+            "fchdir01",
+            "fchdir02",
+            "fstat02",
+            "ftruncate01",
+            "getcwd02",
+            "getcwd03",
+            "link02",
+            "lstat01",
+            "readlinkat01",
+            "readlinkat02",
+            "rmdir01",
+            "stat02",
+            "statx02",
+            "symlink04",
+            "truncate02",
+            "unlinkat01",
+            "brk02",
+            "clock_getres01",
+            "clock_nanosleep04",
+            "fork01",
+            "fork08",
+            "fork10",
+            "getpgid01",
+            "getppid01",
+            "getppid02",
+            "getpgrp01",
+            "gettid01",
+            "mmap17",
+            "mmap19",
+            "nanosleep04",
+            "time01",
+            "uname01",
+            "wait01",
+            "wait02",
+            "wait401",
+            "waitid01",
+            "waitid03",
+            "waitid05",
+            "waitid06",
+            "waitid11"
+          ],
+          "match": 7,
+          "revision": "2ada1755109b3518b32b5379e89ae51ae07c7b64",
+          "skips_differ": [],
+          "tpass_lines": 34
+        },
+        "meminfo": {
+          "commands": {
+            "broken": 2,
+            "fail": 4,
+            "partial": 1,
+            "pass": 75
+          },
+          "different": [
+            "pipe2_01",
+            "preadv01",
+            "preadv201",
+            "pwritev01",
+            "pwritev201",
+            "clock_getres01",
+            "getppid02"
+          ],
+          "match": 75,
+          "revision": "708e4f1947e5e99dbd4d31d0d12910ca741fa198",
+          "skips_differ": [],
+          "tpass_lines": 254
+        },
+        "repeat": {
+          "commands": {
+            "pass": 82
+          },
+          "different": [],
+          "match": 82,
+          "revision": "df7defaecfc162055a308685ca2cdd4a4a2b19a8",
+          "skips_differ": [],
+          "tpass_lines": 295
+        }
+      },
+      "reference_passed": 82,
+      "reference_skipped": [],
+      "reference_tpass_lines": 295
+    }
+  },
+  "commands": 82,
+  "history_sha256": "34af017ba32d03fd2a3b3c9e253414426bf91aeef93c07b9606025e6a098a3a6",
+  "manifests": {
+    "after": "bc7f14a23e389de29a6222dced2b71e35a591002a0381e6f3039cb3ac6f1fd59",
+    "first": "52763551001265c5f6ada460908d6f9fdf269eee28cf800f75686ac0d67d0a48",
+    "meminfo": "bfbaeb7fa6501bf7505ff8eae6937e79a642db0d2e3d874b73c66dfcb84b7815",
+    "repeat": "f3b145a864d9614810422fd0ee87ef64491943ff17598d5cc8eff7982fda8165"
+  },
+  "schema": "keruba-ltp-history/1"
+}

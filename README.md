@@ -60,17 +60,19 @@ Keruba now passes every command that Linux 6.12.121 passes in our
 [82-command profile](compat/ltp/README.md). We run each command in
 a fresh Ubuntu Base VM.
 
-| Commands passed | [First run](compat/results/ltp-20260930/first/cases.csv) | [With memory reporting](compat/results/ltp-20260930/meminfo/cases.csv) | [After syscall changes](compat/results/ltp-20260930/after/cases.csv) | Linux |
-| --- | ---: | ---: | ---: | ---: |
-| AArch64 | 6 | 74 | 81 | 81 |
-| x86-64 | 7 | 75 | 82 | 82 |
+| Commands passed | [First run](compat/results/ltp-20260930/first/cases.csv) | [With memory reporting](compat/results/ltp-20260930/meminfo/cases.csv) | [After syscall changes](compat/results/ltp-20260930/after/cases.csv) | [Repeat](compat/results/ltp-20260930/repeat/cases.csv) | Linux |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AArch64 | 6 | 74 | 81 | 81 | 81 |
+| x86-64 | 7 | 75 | 82 | 82 | 82 |
 
 Initially, 75 commands on each architecture stopped in setup because
 `/proc/meminfo` was missing. Once they could run, seven needed more
 work on vector I/O, pipes, clocks and shared memory. Both Arm kernels
 skip `futimesat01` because the test has no syscall number for that ABI.
-The [original logs](compat/results/ltp-20260930/README.md) preserve every
-attempt. These numbers describe the selected commands only.
+We rebuilt the guest images and repeated all four runs. Every command
+gave the same verdict and pass count. [Compare the 82 commands](compat/results/ltp-20260930/history.csv)
+or [inspect the original logs](compat/results/ltp-20260930/README.md).
+These numbers describe the selected commands only.
 
 ## Boot Alpine Linux on AArch64
 

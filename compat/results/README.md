@@ -5,8 +5,9 @@
 The [first LTP run](ltp-20260930/README.md) pairs each of 82 commands
 on Keruba with the same command on Linux for AArch64 and x86-64. It
 includes all 328 guest consoles, a comparison table and replay instructions.
-The [later results](ltp-20260930/README.md#after-the-syscall-changes)
-retain the same inputs and show how each command changed.
+The [side-by-side table](ltp-20260930/history.csv) follows each command
+through the fixes and an [independent repeat](ltp-20260930/README.md#independent-repeat)
+on rebuilt images.
 
 ## Ubuntu and Alpine on x86-64
 
