@@ -23,6 +23,18 @@ impl Vfs<'_> {
         ] {
             self.volatile_endpoint(dev, name, mode, major, minor)?;
         }
+        // The combined disk and network image has a live VirtIO RNG. Keep
+        // entropy devices and the PTY namespace in RAM, including on a
+        // read-only root. A devpts mount must be able to allocate slaves.
+        #[cfg(keruba_network)]
+        {
+            self.volatile_endpoint(dev, b"random", S_IFCHR | 0o666, 1, 8)?;
+            self.volatile_endpoint(dev, b"urandom", S_IFCHR | 0o666, 1, 9)?;
+            self.volatile_endpoint(dev, b"ptmx", S_IFCHR | 0o666, 5, 2)?;
+            if self.child(dev, b"pts").is_none() {
+                self.volatile_endpoint(dev, b"pts", S_IFDIR | 0o755, 0, 0)?;
+            }
+        }
         Ok(())
     }
 

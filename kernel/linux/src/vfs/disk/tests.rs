@@ -30,6 +30,49 @@ fn mounted(vfs: &mut Vfs<'_>, disk: &mut Disk) -> Node {
     root
 }
 
+#[cfg(keruba_network)]
+#[test]
+fn network_root_devices_and_pty_slaves_stay_off_disk() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 64 * 1024];
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    let mut fs = Vfs::new(&mut ram);
+    fs.mount_ext4(ROOT, &mut disk, false).unwrap();
+    fs.mkdir(ROOT, b"dev", 0o755, 0).unwrap();
+    fs.finish_ext4(&mut disk, &mut staging).unwrap();
+
+    for readonly in [false, true] {
+        let mut fs = Vfs::new(&mut ram);
+        fs.mount_ext4(ROOT, &mut disk, readonly).unwrap();
+        let dev = fs.chdir(ROOT, b"dev").unwrap();
+        assert_eq!(fs.next_dirent(dev, 2).unwrap().map(|e| e.node), None);
+        let before = fs.stat(dev).unwrap();
+        fs.install_root_devices().unwrap();
+        assert_eq!(fs.stat(dev).unwrap(), before);
+        for (path, id) in [
+            (&b"/dev/random"[..], (1, 8)),
+            (b"/dev/urandom", (1, 9)),
+            (b"/dev/ptmx", (5, 2)),
+        ] {
+            let node = fs.lookup(ROOT, path, true).unwrap();
+            let value = fs.stat(node).unwrap();
+            assert_eq!(value.mode, S_IFCHR | 0o666);
+            assert_eq!((value.major, value.minor), id);
+            assert!(!fs.on_ext4(node));
+        }
+        let pts = fs.chdir(dev, b"pts").unwrap();
+        assert!(!fs.on_ext4(pts));
+        let mut ptys = crate::pty::Ptys::new();
+        let id = ptys.master(&mut fs).unwrap();
+        let slave = ptys.slave_node(id).unwrap();
+        assert!(!fs.on_ext4(slave));
+        assert_eq!(fs.lookup(pts, b"0", false), Ok(slave));
+        ptys.close(id, true, &mut fs).unwrap();
+        assert_eq!(fs.lookup(pts, b"0", false), Err(ENOENT));
+        fs.finish_ext4(&mut disk, &mut staging).unwrap();
+    }
+}
+
 #[test]
 fn tmpfs_covers_nonempty_ext4_without_changing_its_writeback() {
     let mut disk = image(256);

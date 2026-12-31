@@ -58,8 +58,11 @@ volume formatted by a different tool can carry unsupported features.
 - Directory entries on disk represent regular files, directories and
   symlinks. The root needs a `/dev` directory. Keruba adds
   [volatile endpoints](../kernel/linux/src/vfs/disk/devices.rs) such as
-  `/dev/console` in RAM. It does not expose raw block reads and writes to
-  the guest shell. The [XFS decoder](xfs-geometry.md) is a separate
+  `/dev/console` in RAM. The combined network and disk build adds
+  `/dev/random` and `/dev/urandom` backed by VirtIO RNG, `/dev/ptmx` and
+  a volatile `/dev/pts` directory if absent. The Alpine image starts with
+  an empty `/dev` so opening and closing a PTY writes no special files
+  to disk. The guest shell has no raw block access. The [XFS decoder](xfs-geometry.md) is a separate
   offline tool.
 
 ## From a syscall to the device
