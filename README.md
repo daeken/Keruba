@@ -42,10 +42,18 @@ shuts down. The SSH command boots from RAM, mounts the image at `/mnt`
 and uses disposable keys with a loopback-only port. Linux hosts use
 local e2fsprogs on private copies and the pinned native `dropbearkey`.
 Keep `dropbear` and `dropbearkey` alongside the x86-64 BusyBox.
-The x86-64 guest has also passed a four-boot SSH disk exchange with Linux,
-the installer and application archive exchange, and the native process,
-signal, timer and SMP probes on KVM. See the
-[comparison commands](compat/x86_64/README.md#run-a-comparison).
+
+On a Ryzen 7 3700X with KVM, Keruba and Linux 6.12.121 matched all
+**21 batch cases and the interactive shell transcript** on both the
+serial and network images at each CPU count. The x86-64 tests also cover
+process migration, signals, concurrent SSH, ext4 root installation and
+journal recovery. One [seven-boot exchange](compat/x86_64/README.md#exchange-a-filesystem-across-architectures)
+moved a writable volume from AArch64 to x86-64 and back. Both kernels
+checked the same files on each architecture.
+
+See the [x86-64 platform contract](docs/x86-linux.md) and
+[complete comparison commands](compat/x86_64/README.md#run-and-review-both-complete-suites).
+The machine and devices are virtual. Physical board boot is untested.
 
 ## Run BusyBox on AArch64
 
@@ -285,6 +293,9 @@ address spaces. Shared-address-space threads and CPU hotplug are outside
 this profile.
 
 ## Check the userspace image
+
+For x86-64 use the [comparison and storage runners](compat/x86_64/README.md#run-and-review-both-complete-suites).
+For AArch64 choose a profile below.
 
 ```sh
 python3 -B scripts/linux_check.py

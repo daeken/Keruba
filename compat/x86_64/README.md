@@ -78,10 +78,10 @@ directory per invocation and allow a few GiB for the retained disk images.
 ```sh
 disk=$(scripts/linux_build.sh --x86_64 --disk)
 python3 -B compat/x86_64/check_disk.py --kernel "$disk" \
-  --cpus 4 --out "$run/ext4"
+  --busybox "$bin/busybox" --linux "$bin/bzImage" --cpus 4 --out "$run/ext4"
 python3 -B compat/x86_64/check_disk.py --review "$run/ext4"
 python3 -B scripts/linux_install.py --x86_64 --kernel "$disk" --cpus 4 \
-  --linux-image "$bin/bzImage" --check-archive --out "$run/install"
+  --busybox "$bin/busybox" --linux-image "$bin/bzImage" --check-archive --out "$run/install"
 ```
 
 The [disk reviewer](check_disk.py) checks the shared plan, image and
@@ -91,3 +91,77 @@ the original Python and QEMU executables and matching source inputs.
 Each complete guest plan has 100 Keruba and 94 Linux boots. Four forced
 interruptions leave work for journal recovery. The other 190 require
 clean filesystems. The installer is a separate seven-boot test.
+
+## Run and review both complete suites
+
+Run these commands at the repository root on x86-64 Linux with access
+to KVM, rustup, the build tools above, e2fsprogs, OpenSSH and cpio.
+Use a private work directory with at least 12 GiB free. Set `bin` and
+`inputs` as in [the reference build](#build-the-reference-inputs).
+The kernel builds use Cargo offline. Fetch the network sources once.
+
+```sh
+rustup target add x86_64-unknown-none
+cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml
+run=$(mktemp -d)
+python3 -B compat/x86_64/check.py --guestbin "$bin" \
+  --busybox-source "$inputs/busybox-1.37.0.tar.bz2" --out "$run/all" --stress
+python3 -B compat/x86_64/check.py --review "$run/all"
+python3 -B compat/x86_64/check_storage.py --guestbin "$bin" --jobs 4 \
+  --out "$run/storage"
+python3 -B compat/x86_64/check_storage.py --review "$run/storage"
+```
+
+The [comparison runner](check.py) builds serial, network, disk and
+network-plus-disk kernels. It runs the serial and network workloads on
+one, two, three and four CPUs. The 32 checks include independent
+Linux and Keruba shell sessions, paired serial transcripts, concurrent
+SSH sessions, 25 successive logins, live PTY hangup, writable disk
+exchange over SSH and the installer at one and four CPUs. Two additional
+checks with `--stress` require 500 immediate interrupts per kernel on
+four CPUs. Even an occasional change in the order of Linux's console
+echo fails that run. The ordinary paired test always checks the exact
+echo after a 100 ms pause.
+
+The [storage runner](check_storage.py) builds a disk kernel in a fresh
+source tree, runs Rust and formatter tests and starts four independent
+guest plans with the same kernel. `--jobs` limits simultaneous plans
+and defaults to one. Each owns its own files. The review checks that
+all fixture-dependent Rust tests ran, then rechecks all 776 guest
+boots. To run with existing guest tools, `check.py` accepts `--archive`
+for the M4 cpio file and `--built` for a directory with `smoke/` and
+`smp/` ELF files. For storage, `--probes` takes the directory of ext4
+ELF files. These options still build Keruba.
+
+Each successful run saves `manifest.json` and `review.json`. Keep the
+raw directory private. Use the same source revision and tools for
+`--review`. A compact review alone cannot reproduce the observations.
+
+## Exchange a filesystem across architectures
+
+The [round trip](check_exchange.py) uses one journaled volume, four
+vCPUs, both Linux references and both Keruba disk kernels. With both
+architectures' [inputs](../../docs/linux-initramfs.md) on one machine,
+run the following from the repository root. The x86 stage defaults to
+KVM on Linux. Add `--accel tcg` to that stage when needed.
+
+```sh
+trip=$(mktemp -d)
+arm=$(scripts/linux_build.sh --disk)
+x86=$(scripts/linux_build.sh --x86_64 --disk)
+python3 -B compat/x86_64/check_exchange.py --stage arm \
+  --kernel "$arm" --out "$trip/arm"
+python3 -B compat/x86_64/check_exchange.py --stage x86 --kernel "$x86" \
+  --busybox "$bin/busybox" --linux-image "$bin/bzImage" \
+  --input "$trip/arm/boots/data.img" --out "$trip/x86"
+python3 -B compat/x86_64/check_exchange.py --stage return --kernel "$arm" \
+  --input "$trip/x86/boots/data.img" --out "$trip/return"
+python3 -B compat/x86_64/check_exchange.py --review "$trip"
+```
+
+For a two-host run, transfer `arm/boots/data.img` after the first stage.
+Build the x86 kernel and run the middle stage on the x86 host. Copy its
+whole `x86/` directory back before the return stage. Each stage takes a
+snapshot of its input. The reviewer checks the chain of disk hashes,
+read-only boots, per-boot filesystem checks, archive bytes and guest
+results across the three directories.
