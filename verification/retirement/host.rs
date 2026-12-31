@@ -17,6 +17,7 @@ fn effect() -> Effect {
         va: 0x1000,
         revision: 7,
         perm: Perm::Write,
+        text: false,
     }
 }
 
@@ -25,7 +26,7 @@ fn active(e: Effect) -> Record {
     publish(record, e).unwrap()
 }
 
-fn variants(e: Effect) -> [Effect; 7] {
+fn variants(e: Effect) -> [Effect; 8] {
     [
         Effect { frame: 10, ..e },
         Effect { lease: 11, ..e },
@@ -44,6 +45,7 @@ fn variants(e: Effect) -> [Effect; 7] {
             ..e
         },
         Effect { va: 0x2000, ..e },
+        Effect { text: !e.text, ..e },
         Effect { revision: 14, ..e },
         Effect {
             perm: Perm::Read,
@@ -81,7 +83,11 @@ fn only_an_active_effect_in_the_exact_space_allows_use() {
         ..effect().space
     };
     for perm in [Perm::None, Perm::Read, Perm::Write, Perm::Execute] {
-        let e = Effect { perm, ..effect() };
+        let e = Effect {
+            perm,
+            text: perm == Perm::Execute,
+            ..effect()
+        };
         let active = active(e);
         let cut_record = cut(active, e).unwrap();
         assert_eq!(allowed(active, e.space, e, false), perm != Perm::None);
@@ -106,42 +112,53 @@ fn only_an_active_effect_in_the_exact_space_allows_use() {
 
 #[test]
 fn reprotect_keeps_the_lease_and_does_not_change_execute_authority() {
-    for before in [Perm::None, Perm::Read, Perm::Write, Perm::Execute] {
-        for after in [Perm::None, Perm::Read, Perm::Write, Perm::Execute] {
-            let old = Effect {
-                perm: before,
-                ..effect()
-            };
-            let new = Effect {
-                perm: after,
-                revision: old.revision + 1,
-                ..old
-            };
-            let live = active(old);
-            let cut_record = cut(live, old).unwrap();
-            let withdrawn = withdraw(cut_record, old).unwrap();
-            assert_eq!(reprotect(live, new), None);
-            assert_eq!(reprotect(cut_record, new), None);
-            assert_eq!(reprotect(withdrawn, old), None);
-            let reserved = reprotect(withdrawn, new);
-            if (before == Perm::Execute) == (after == Perm::Execute) {
-                let reserved = reserved.unwrap();
-                assert_eq!(publish(reserved, old), None);
-                let live = publish(reserved, new).unwrap();
-                assert_eq!(current(live), Some(new));
-                let cut_record = cut(live, new).unwrap();
-                assert_eq!(withdraw(cut_record, old), None);
-                let withdrawn = withdraw(cut_record, new).unwrap();
-                assert_eq!(scrub(withdrawn, old), None);
-            } else {
-                assert_eq!(reserved, None);
+    for text in [false, true] {
+        for before in [Perm::None, Perm::Read, Perm::Write, Perm::Execute] {
+            for after in [Perm::None, Perm::Read, Perm::Write, Perm::Execute] {
+                let old = Effect {
+                    perm: before,
+                    text,
+                    ..effect()
+                };
+                let new = Effect {
+                    perm: after,
+                    revision: old.revision + 1,
+                    ..old
+                };
+                if (text && before == Perm::Write) || (!text && before == Perm::Execute) {
+                    assert_eq!(reserve(Record::EMPTY, old), None);
+                    continue;
+                }
+                let live = active(old);
+                let cut_record = cut(live, old).unwrap();
+                let withdrawn = withdraw(cut_record, old).unwrap();
+                assert_eq!(reprotect(live, new), None);
+                assert_eq!(reprotect(cut_record, new), None);
+                assert_eq!(reprotect(withdrawn, old), None);
+                let reserved = reprotect(withdrawn, new);
+                assert_eq!(reprotect(withdrawn, Effect { text: !text, ..new }), None);
+                if if text {
+                    after != Perm::Write
+                } else {
+                    after != Perm::Execute
+                } {
+                    let reserved = reserved.unwrap();
+                    assert_eq!(publish(reserved, old), None);
+                    let live = publish(reserved, new).unwrap();
+                    assert_eq!(current(live), Some(new));
+                    let cut_record = cut(live, new).unwrap();
+                    assert_eq!(withdraw(cut_record, old), None);
+                    let withdrawn = withdraw(cut_record, new).unwrap();
+                    assert_eq!(scrub(withdrawn, old), None);
+                } else {
+                    assert_eq!(reserved, None);
+                }
             }
         }
     }
-
     let e = effect();
     let withdrawn = withdraw(cut(active(e), e).unwrap(), e).unwrap();
-    for changed in variants(e).into_iter().take(5) {
+    for changed in variants(e).into_iter().take(6) {
         assert_eq!(
             reprotect(
                 withdrawn,

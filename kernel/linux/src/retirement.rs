@@ -29,6 +29,8 @@ macro_rules! retirement_source {
                 pub(super) va: usize,
                 pub(super) revision: u64,
                 pub(super) perm: Perm,
+                /// Immutable for a lease, even across PROT_NONE and fork.
+                pub(super) text: bool,
             }
 
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +75,20 @@ macro_rules! retirement_source {
         }
 
         $step! {
+            /// Text may lose and regain execute access but may never be written.
+            /// Data may change read/write access but never acquire execute access.
+            pub(super) fn permitted(text: bool, perm: Perm) -> (out: bool)
+            [ensures out == (if text { perm != Perm::Write } else { perm != Perm::Execute }),]
+            {
+                match perm {
+                    Perm::Execute => text,
+                    Perm::Write => !text,
+                    Perm::Read | Perm::None => true,
+                }
+            }
+        }
+
+        $step! {
             fn same_binding(left: Effect, right: Effect) -> (out: bool)
             [
                 ensures out == (
@@ -80,6 +96,7 @@ macro_rules! retirement_source {
                         && left.lease == right.lease
                         && left.space == right.space
                         && left.va == right.va
+                        && left.text == right.text
                 ),
             ]
             {
@@ -87,6 +104,7 @@ macro_rules! retirement_source {
                     && left.lease == right.lease
                     && same_space(left.space, right.space)
                     && left.va == right.va
+                    && left.text == right.text
             }
         }
 
@@ -108,16 +126,20 @@ macro_rules! retirement_source {
                 ensures out == match old.0 {
                     State::Unused if requested.lease > 0
                         && requested.revision > 0
-                        && requested.space.generation > 0 => Some(Record(State::Reserved(requested))),
+                        && requested.space.generation > 0
+                        && (if requested.text { requested.perm != Perm::Write } else { requested.perm != Perm::Execute })
+                        => Some(Record(State::Reserved(requested))),
                     State::Free(prior) if requested.frame == prior.frame
                         && requested.lease > prior.lease
                         && requested.revision > prior.revision
-                        && requested.space.generation > 0 => Some(Record(State::Reserved(requested))),
+                        && requested.space.generation > 0
+                        && (if requested.text { requested.perm != Perm::Write } else { requested.perm != Perm::Execute })
+                        => Some(Record(State::Reserved(requested))),
                     _ => None,
                 },
             ]
             {
-                if requested.space.generation == 0 {
+                if requested.space.generation == 0 || !permitted(requested.text, requested.perm) {
                     return None;
                 }
                 match old.0 {
@@ -188,8 +210,8 @@ macro_rules! retirement_source {
         }
 
         $step! {
-            /// Reserve a revision of the same withdrawn lease. Only the loader
-            /// can mint execute authority, so this path preserves its presence.
+            /// A permission revision keeps the lease's original authority.
+            /// In particular, hiding a text page cannot turn it into data.
             pub(super) fn reprotect(old: Record, new: Effect) -> (out: Option<Record>)
             [
                 ensures out == match old.0 {
@@ -198,7 +220,8 @@ macro_rules! retirement_source {
                         && prior.space == new.space
                         && prior.va == new.va
                         && new.revision > prior.revision
-                        && (prior.perm == Perm::Execute) == (new.perm == Perm::Execute)
+                        && prior.text == new.text
+                        && (if prior.text { new.perm != Perm::Write } else { new.perm != Perm::Execute })
                         => Some(Record(State::Reserved(new))),
                     _ => None,
                 },
@@ -208,7 +231,7 @@ macro_rules! retirement_source {
                     State::Withdrawn(prior)
                         if same_binding(prior, new)
                             && new.revision > prior.revision
-                            && matches!(prior.perm, Perm::Execute) == matches!(new.perm, Perm::Execute) =>
+                            && permitted(prior.text, new.perm) =>
                     {
                         Some(Record(State::Reserved(new)))
                     }

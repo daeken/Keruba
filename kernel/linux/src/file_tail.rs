@@ -153,6 +153,8 @@ file_tail_source!(data, step, no_facts);
 #[derive(Clone, Copy)]
 pub(super) struct ReservedPages {
     words: [ReservationWord; WORDS],
+    // Keep the original mapping class independently of the current access bits.
+    text: [u64; WORDS],
 }
 
 impl ReservedPages {
@@ -162,11 +164,26 @@ impl ReservedPages {
             low: 0,
             high: 0,
         }; WORDS],
+        text: [0; WORDS],
     };
 
     pub(super) fn get(&self, va: usize) -> Option<Perm> {
         let (word, bit) = location(va);
         get_word(self.words[word], bit)
+    }
+
+    pub(super) fn text(&self, va: usize) -> bool {
+        let (word, bit) = location(va);
+        self.text[word] & (1 << bit) != 0
+    }
+
+    pub(super) fn reserve(&mut self, va: usize, perm: Perm, text: bool) {
+        assert!(self.get(va).is_none());
+        let (word, bit) = location(va);
+        if text {
+            self.text[word] |= 1 << bit;
+        }
+        self.set(va, perm);
     }
 
     pub(super) fn set(&mut self, va: usize, perm: Perm) {
@@ -178,10 +195,11 @@ impl ReservedPages {
         let (word, bit) = location(va);
         let (after, present) = clear_word(self.words[word], bit);
         self.words[word] = after;
+        self.text[word] &= !(1 << bit);
         present
     }
 
     pub(super) fn empty(&self) -> bool {
-        self.words.iter().all(|word| word.present == 0)
+        self.words.iter().all(|word| word.present == 0) && self.text == [0; WORDS]
     }
 }

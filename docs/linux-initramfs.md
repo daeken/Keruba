@@ -149,13 +149,18 @@ The backend stops on an unknown encoding and checks the entire word
 against the active effect. The proof concerns the supplied software
 values. Selecting the actual hardware table and leaf remains open.
 
-Each frame record retains its lease, revision, owner, VA and permission.
+Each frame record retains its lease, revision, owner, VA, code or data
+class and current permission.
 A first use zeroes the uninitialized suffix through the exclusive privileged
 scratch VA `0x60000000`. A clean reused page already has a verified zero
 suffix. The scratch mapping is retired before publishing the user mapping.
 The ELF loader and private file mappings can create executable user pages.
-Anonymous mappings cannot request execute access. `mprotect` cannot add
-or remove execute access. Reads and writes check
+Anonymous mappings cannot request execute access. A dynamic linker can
+use `mprotect` to hide a code page and later restore execute access.
+Code cannot become writable and data cannot become executable. The
+[record proof](../verification/retirement/README.md) checks the class
+on each new lease and permission change. Host tests also cover fork and
+unbacked pages beyond the end of a file. Reads and writes check
 the active space, overflow and the exact permissions of every covered
 page. The [range proof](../verification/range/README.md) covers arithmetic
 and iteration. The [copy proof](../verification/space/README.md#user-copies)

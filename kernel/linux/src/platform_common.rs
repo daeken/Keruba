@@ -201,7 +201,8 @@ impl Mmu {
                 }
             });
         }
-        if e.perm == Perm::Execute {
+        // A fork can copy temporarily hidden text. It may be executed later.
+        if e.text {
             sync_code();
         }
     }

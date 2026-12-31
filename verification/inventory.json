@@ -280,7 +280,7 @@
       "id": "M4-RETIREMENT-RECORD",
       "scope": "kernel/linux/src/retirement.rs, one software frame record",
       "status": "verified",
-      "claim": "Exact reservation, publication, access, cut, withdrawal, reprotection and scrub decisions are checked. Reuse requires a higher lease and revision. Changing permissions preserves the binding and cannot cross execute permissions. Stale evidence cannot authorize use or retire the reissued effect. Scrub and acknowledgement are reported inputs.",
+      "claim": "Exact reservation, publication, access, cut, withdrawal, reprotection and scrub decisions are checked. Reuse requires a higher lease and revision. Changing permissions preserves the binding and its class. Code may lose and regain execute permission but cannot be written. Data cannot become executable. Stale evidence cannot authorize use or retire the reissued effect. Scrub and acknowledgement are reported inputs.",
       "check": "python3 -B verification/retirement/verify.py",
       "depends_on": [
         "TOOL-VERUS"

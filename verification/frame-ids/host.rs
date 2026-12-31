@@ -14,7 +14,7 @@ const SPACE: SpaceKey = SpaceKey {
 };
 
 fn issue<const N: usize>(pool: &mut FrameIds<N>, serial: u64) -> Option<(Effect, bool)> {
-    pool.reserve_frame(SPACE, 0x10000, serial, serial, Perm::Read)
+    pool.reserve_frame(SPACE, 0x10000, serial, serial, Perm::Read, false)
 }
 
 fn cut<const N: usize>(pool: &mut FrameIds<N>, e: Effect) {

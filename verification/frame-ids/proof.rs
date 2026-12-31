@@ -301,7 +301,8 @@ mod checked_retirement {
                     (Step::Reprotect, State::Withdrawn(old)) if
                         old.frame == effect.frame && old.lease == effect.lease && old.space == effect.space
                         && old.va == effect.va && old.revision < effect.revision
-                        && (old.perm == Perm::Execute) == (effect.perm == Perm::Execute) =>
+                        && old.text == effect.text
+                        && (if old.text { effect.perm != Perm::Write } else { effect.perm != Perm::Execute }) =>
                         Some(Record(State::Reserved(effect))),
                     _ => None,
                 }

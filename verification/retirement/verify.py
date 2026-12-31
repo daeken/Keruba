@@ -14,6 +14,19 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = "verification/retirement"
 LEAF = Path("kernel/linux/src/user_leaf.rs")
+RECORD = Path("kernel/linux/src/retirement.rs")
+sys.path.insert(0, str(ROOT / "verification"))
+from linked_checks import check_mutations as require_rejections
+
+RECORD_MUTATIONS = (
+    (RECORD, "writeable text", "Perm::Write => !text,", "Perm::Write => true,"),
+    (RECORD, "execution of data", "Perm::Execute => text,", "Perm::Execute => true,"),
+    (RECORD, "changed frame class",
+     "&& same_space(left.space, right.space)\n                    && left.va == right.va\n                    && left.text == right.text",
+     "&& same_space(left.space, right.space) && left.va == right.va"),
+    (RECORD, "unchecked permission revision", "&& permitted(prior.text, new.perm) =>", "=>"),
+)
+
 MUTATIONS = (
     ("extra frame", "frame >= FRAME_COUNT", "frame > FRAME_COUNT"),
     ("write enabled on read", "USER + RO + UXN", "USER + UXN"),
@@ -71,6 +84,10 @@ def main():
     command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", f"{SUITE}/proof.rs"]
     run(*command)
     check_mutations(command, env)
+    with TemporaryDirectory(prefix="keruba-record-check-") as directory:
+        sources = (RECORD, LEAF, Path(SUITE) / "proof.rs", Path(SUITE) / "leaf.rs")
+        inputs = {path: (ROOT / path).read_text() for path in sources}
+        require_rejections(command, env, Path(directory), inputs, RECORD_MUTATIONS)
     with TemporaryDirectory(prefix="keruba-retirement-") as directory:
         host_test = str(Path(directory) / "host")
         run("rustc", "--edition=2024", "--test", "-D", "warnings", f"{SUITE}/host.rs", "-o", host_test)

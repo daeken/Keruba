@@ -77,8 +77,8 @@ mod checked {
             first.revision > 0,
             next.lease > first.lease,
             next.revision > first.revision,
-            first.perm == Perm::Write,
-            next.perm == Perm::Write,
+            first.perm == Perm::Write && !first.text,
+            next.perm == Perm::Write && !next.text,
         ensures ok,
     {
         let Some(initial) = issue(Authority::EMPTY, old) else { return false };

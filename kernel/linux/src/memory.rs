@@ -430,22 +430,30 @@ impl Memory {
             }
         }
     }
-    fn reserve_unbacked(&mut self, s: &mut Space, va: usize, perm: Perm) {
+    fn reserve_unbacked(&mut self, s: &mut Space, va: usize, perm: Perm, text: bool) {
         let r = self.ensure_region(s, va);
         let reservations = &mut self.reservations[s.key.slot][r];
-        assert!(reservations.get(va).is_none());
-        reservations.set(va, perm);
+        assert!(retirement::permitted(text, perm));
+        reservations.reserve(va, perm, text);
         s.regions[r].count += 1;
     }
     /// Prepare a private page at a time. The temporary writable mapping is
     /// retired before publishing even a read-only user leaf. No RX/RW aliases.
-    fn install(&mut self, s: &mut Space, va: usize, perm: Perm, bytes: &[u8], ids: &mut IdBatch) {
+    fn install(
+        &mut self,
+        s: &mut Space,
+        va: usize,
+        perm: Perm,
+        text: bool,
+        bytes: &[u8],
+        ids: &mut IdBatch,
+    ) {
         let r = self.ensure_region(s, va);
         // Reserve both identities and cleanup capacity before initializing
         // the page or publishing its user leaf.
         let (e, clean) = self
             .ledger
-            .reserve_frame(s.key, va, ids.take(), ids.take(), perm)
+            .reserve_frame(s.key, va, ids.take(), ids.take(), perm, text)
             .expect("fresh frame lease");
         s.regions[r].count += 1;
         s.resident += 1;
@@ -524,10 +532,10 @@ impl Memory {
             let offset = va - start;
             let bytes = page(offset);
             assert!(bytes.len() <= PAGE.min(backed_bytes - offset));
-            self.install(s, va, perm, bytes, &mut ids);
+            self.install(s, va, perm, perm == Perm::Execute, bytes, &mut ids);
         }
         for va in (backed_end..end).step_by(PAGE) {
-            self.reserve_unbacked(s, va, perm);
+            self.reserve_unbacked(s, va, perm, perm == Perm::Execute);
         }
         debug_assert_eq!(ids.last, ids.end);
         Ok(())
@@ -602,11 +610,15 @@ impl Memory {
         let mut revisions = 0;
         for va in (start..end).step_by(PAGE) {
             let effect = self.lookup(s, va);
-            let old = effect.map(|e| e.perm).or_else(|| self.beyond_eof(s, va));
-            let old = old.ok_or(NO_MEMORY)?;
-            // Execute authority comes from a new file mapping. A sealed
-            // text effect cannot be remade writable with mprotect.
-            if (perm == Perm::Execute || old == Perm::Execute) && perm != old {
+            let (old, text) = match effect {
+                Some(e) => (e.perm, e.text),
+                None => {
+                    let r = s.region(va).ok_or(NO_MEMORY)?;
+                    let tail = &self.reservations[s.key.slot][r];
+                    (tail.get(va).ok_or(NO_MEMORY)?, tail.text(va))
+                }
+            };
+            if !retirement::permitted(text, perm) {
                 return Err(13);
             }
             revisions += u64::from(effect.is_some() && old != perm);
@@ -662,7 +674,8 @@ impl Memory {
             }
             for va in (r.base..r.base + REGION).step_by(PAGE) {
                 if let Some(perm) = self.reservations[s.key.slot][i].get(va) {
-                    self.reserve_unbacked(&mut child, va, perm);
+                    let text = self.reservations[s.key.slot][i].text(va);
+                    self.reserve_unbacked(&mut child, va, perm, text);
                     continue;
                 }
                 let Some(e) = self.lookup(s, va) else {
@@ -673,7 +686,7 @@ impl Memory {
                 } else {
                     self.mmu.read(va, &mut page);
                 }
-                self.install(&mut child, va, e.perm, &page, &mut ids);
+                self.install(&mut child, va, e.perm, e.text, &page, &mut ids);
             }
         }
         assert_eq!(s.resident, child.resident);

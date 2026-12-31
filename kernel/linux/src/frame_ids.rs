@@ -49,7 +49,7 @@ macro_rules! frame_ids_source {
         $step! {
             #[inline]
             pub(super) fn reserve_frame(
-                &mut self, space: SpaceKey, va: usize, lease: u64, revision: u64, perm: Perm,
+                &mut self, space: SpaceKey, va: usize, lease: u64, revision: u64, perm: Perm, text: bool,
             ) -> (out: Option<(Effect, bool)>)
             [
                 requires old(self).valid(),
@@ -57,11 +57,14 @@ macro_rules! frame_ids_source {
                     final(self).valid(),
                     out.is_none() ==> *final(self) == *old(self),
                     old(self).available_count() > 0 && old(self).fresh(lease, revision)
-                        && space.generation > 0 ==> out.is_some(),
+                        && space.generation > 0
+                        && (if text { perm != Perm::Write } else { perm != Perm::Execute }) ==> out.is_some(),
                     out.is_some() ==> {
                         let (effect, recycled) = out.unwrap();
                         &&& effect.frame == old(self).selected()
                         &&& effect.space == space && effect.va == va && effect.perm == perm
+                        &&& effect.text == text
+                        &&& if text { perm != Perm::Write } else { perm != Perm::Execute }
                         &&& effect.lease == lease && effect.revision == revision
                         &&& recycled == (old(self).count > 0)
                         &&& !old(self).resident(effect.frame as int)
@@ -101,7 +104,7 @@ macro_rules! frame_ids_source {
                     assert(!recycled || matches!(old_record.0, State::Free(_)));
                     assert(recycled || self.records@[frame as int] == Record::EMPTY);
                 }
-                let effect = Effect { frame, space, va, lease, revision, perm };
+                let effect = Effect { frame, space, va, lease, revision, perm, text };
                 let record = retirement::reserve(self.records[frame], effect)?;
                 if recycled {
                     self.count -= 1;

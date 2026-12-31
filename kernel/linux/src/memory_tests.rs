@@ -306,6 +306,88 @@ fn file_tail_survives_fork_and_can_be_protected_replaced_and_unmapped() {
 }
 
 #[test]
+fn hidden_text_retains_its_class_through_fork_and_remapping() {
+    let mut m = bank();
+    let mut parent = m.space().unwrap();
+    m.activate(&parent);
+    let at = VA + REGION - PAGE;
+    let end = at + 2 * PAGE;
+    // A short executable snapshot and a whole page beyond the file.
+    m.map_private(&mut parent, at..end, Perm::Execute, 4, false, |_| b"code")
+        .unwrap();
+    let original = m.lookup(&parent, at).unwrap();
+    m.protect(&mut parent, at, end, Perm::None).unwrap();
+    let hidden = m.lookup(&parent, at).unwrap();
+    assert_eq!(original.lease, hidden.lease);
+    assert!(hidden.text && hidden.revision > original.revision);
+    assert_eq!(
+        m.file_fault(&parent, at + PAGE, false, false),
+        Some(FileFault::Permission)
+    );
+    assert!(!m.allowed(parent.key, original, false));
+    assert_eq!(m.check(&parent, at, 1, false), Err(BAD_ADDRESS));
+    assert_eq!(m.protect(&mut parent, at, end, Perm::Write), Err(13));
+    assert_eq!(m.lookup(&parent, at), Some(hidden));
+
+    let mut child = m.duplicate(&parent).unwrap();
+    m.activate(&child);
+    for offset in [0, PAGE] {
+        assert_eq!(
+            m.protect(&mut child, at + offset, at + offset + PAGE, Perm::Write),
+            Err(13)
+        );
+    }
+    m.protect(&mut child, at, end, Perm::Read).unwrap();
+    let mut bytes = [0; 4];
+    m.read(&child, at, &mut bytes).unwrap();
+    assert_eq!(bytes, *b"code");
+    assert_eq!(m.protect(&mut child, at, end, Perm::Write), Err(13));
+    m.protect(&mut child, at, end, Perm::Execute).unwrap();
+    assert_eq!(
+        m.file_fault(&child, at + PAGE, false, true),
+        Some(FileFault::BeyondEof)
+    );
+    assert_eq!(m.lookup(&child, at).unwrap().perm, Perm::Execute);
+    assert_eq!(m.lookup(&parent, at), Some(hidden));
+    m.destroy(child);
+
+    m.activate(&parent);
+    m.map_private(&mut parent, at..end, Perm::None, PAGE, true, |_| b"")
+        .unwrap();
+    assert_eq!(m.protect(&mut parent, at, end, Perm::Execute), Err(13));
+    m.protect(&mut parent, at, end, Perm::Write).unwrap();
+    m.write(&parent, at, b"data").unwrap();
+    assert_eq!(
+        m.file_fault(&parent, at + PAGE, true, false),
+        Some(FileFault::BeyondEof)
+    );
+    m.destroy(parent);
+    m.assert_drained();
+}
+
+#[test]
+fn mixed_protection_change_preflights_every_class_and_id() {
+    let (mut m, mut s) = mapped(1);
+    m.map(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::Execute, b"text")
+        .unwrap();
+    m.protect(&mut s, VA, VA + 2 * PAGE, Perm::None).unwrap();
+    let before = (m.lookup(&s, VA), m.lookup(&s, VA + PAGE));
+    let serial = m.serial;
+    assert_eq!(m.protect(&mut s, VA, VA + 2 * PAGE, Perm::Write), Err(13));
+    assert_eq!(m.protect(&mut s, VA, VA + 2 * PAGE, Perm::Execute), Err(13));
+    assert_eq!(m.serial, serial);
+    m.serial = u64::MAX - 1;
+    assert_eq!(
+        m.protect(&mut s, VA, VA + 2 * PAGE, Perm::Read),
+        Err(NO_MEMORY)
+    );
+    assert_eq!((m.lookup(&s, VA), m.lookup(&s, VA + PAGE)), before);
+    assert_eq!(m.serial, u64::MAX - 1);
+    m.destroy(s);
+    m.assert_drained();
+}
+
+#[test]
 fn fixed_replacement_retires_executable_effects_only_after_preflight() {
     let mut m = bank();
     let mut s = m.space().unwrap();
