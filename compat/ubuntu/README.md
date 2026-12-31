@@ -22,7 +22,7 @@ Ubuntu's `/bin/bash`. The normal command search path contains Ubuntu's
 programs. When Bash exits, init unmounts `/run`, syncs the disk, remounts
 the root read-only and powers down.
 
-Running Ubuntu Server's own systemd as PID 1 is a separate milestone.
+[Ubuntu Server's systemd](server.md) runs as PID 1 on a separate test image.
 The Base check exercises the package database. It does not install or
 upgrade packages.
 

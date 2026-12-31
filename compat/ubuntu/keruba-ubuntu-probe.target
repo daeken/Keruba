@@ -1,0 +1,4 @@
+[Unit]
+Description=Keruba Ubuntu Server Test
+Requires=basic.target keruba-ubuntu-probe.service
+After=basic.target keruba-ubuntu-probe.service

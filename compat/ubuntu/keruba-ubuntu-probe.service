@@ -1,0 +1,10 @@
+[Unit]
+Description=Verify Ubuntu Server userspace under systemd
+Requires=systemd-journald.service
+After=systemd-journald.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/keruba-ubuntu-probe
+StandardOutput=journal+console
+StandardError=journal+console

@@ -27,6 +27,7 @@ Keruba alpine 0.1.0 Keruba Linux personality aarch64 Linux
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static programs |
 | [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Boots to a shell | Untested |
 | [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control and persistent files | Untested |
+| [Ubuntu Server subset](compat/ubuntu/server.md) | systemd reaches the basic system target. Services still fail during setup | Untested |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
 runs as root. The test machines have 512 MiB of RAM and room for 16
@@ -86,7 +87,8 @@ on localhost and throws away its private disk when you exit.
 ## Boot Ubuntu Base on AArch64
 
 Ubuntu Base provides the command-line programs. A small BusyBox init
-starts the console. **Ubuntu Server with systemd is still in progress.**
+starts the console. A [separate Ubuntu Server image](compat/ubuntu/server.md)
+boots systemd as PID 1 and exercises service startup.
 
 With the [pinned Arm BusyBox](compat/m4/README.md#reproduce) and the
 formatter container above cached, run these commands from the checkout.
