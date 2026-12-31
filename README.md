@@ -88,7 +88,9 @@ exchanges one journaled image between Keruba and Linux over four boots.
 Keruba can **boot directly from read-write ext4** over VirtIO. BusyBox
 `/sbin/init`, its shell, applets and configuration all come from the disk.
 QEMU writes the image in place. Use only disposable, trusted test disks
-and the [offline fixture tools](compat/ext4/README.md).
+and the [offline fixture tools](compat/ext4/README.md). The
+[storage guide](docs/linux-storage.md) compares boot paths, size limits
+and recovery behavior.
 
 To [install from a running Keruba guest](compat/ext4/INSTALL.md), give
 the installer a new directory. It copies BusyBox to a blank journaled

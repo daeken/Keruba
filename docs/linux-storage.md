@@ -1,0 +1,119 @@
+# Persistent storage on AArch64
+
+Keruba can boot an unmodified static BusyBox from a writable ext4 root.
+It can also boot from RAM and mount ext4 as a separate data disk. Files
+on that disk survive shutdown. Use one trusted, disposable raw image
+with no partition table. The host never needs to mount it.
+
+## Choose a boot path
+
+| Goal | Command or guide | What lives in RAM |
+| --- | --- | --- |
+| Try the filesystem | [Create and boot a disk](../README.md#save-files-on-an-ext4-disk) with `scripts/linux_disk.py --root --create` | Volatile devices, proc and cached contents |
+| Populate a blank disk from Keruba | [Run the installer](../compat/ext4/INSTALL.md), then boot `root.img` | The installer starts in RAM. The next boot has no initrd. |
+| Keep a data volume separate | Omit `--root` and run `mount -n -t ext4 /dev/vda /mnt` | BusyBox, init and the rest of the RAM root |
+| Share files with a local SSH session | [Use the SSH disk option](../compat/dropbear/README.md#shared-ext4-data-disk) | The network archive, Dropbear and temporary login material |
+
+Use `sync` before leaving the serial shell. When the disk is a data
+volume, close files, leave the mounted directory and run `umount /mnt`.
+For a disk root, `exit` lets Keruba finish the filesystem and stop the
+block device. Never attach the same image to two writers. Use a copy
+when comparing independent boots. A read-only drive cannot replay a
+dirty journal.
+
+## Formats and limits
+
+The [fixture tool](../compat/ext4/README.md) formats 4 KiB blocks with
+256-byte inodes. The [format decoder](../kernel/linux/src/ext4/format.rs)
+checks feature combinations, descriptor size and checksum options. A
+volume formatted by a different tool can carry unsupported features.
+
+| Fixture option | Geometry | Metadata | Shutdown |
+| --- | --- | --- | --- |
+| Default | One group, 8–128 MiB | Extents and linear directories | Requires a clean disk |
+| `--modern` | Up to four groups, 8–512 MiB | Metadata checksums, 64-byte descriptors, flexible groups | Requires a clean disk |
+| `--journal` | Same limits as modern | Modern features and an internal JBD2 journal | A writable mount can replay supported transactions |
+
+- Each block group can contain up to 32,768 inode slots. The disk build
+  shares 1,024 active inodes and 1,536 directory entries between RAM and
+  the imported tree. Synthetic proc entries have their own slots. A
+  larger disk does not raise the namespace limits.
+- The 16 MiB [file cache](../compat/ext4/CACHE.md) includes RAM files.
+  Keruba loads regular data on demand. Sparse [range I/O](../compat/ext4/RANGE.md)
+  supports edits through a logical file size of 512 MiB. Executables
+  must fit in the arena. The extent map supports four inline extents or
+  one level of leaves.
+- Both modern profiles read [indexed directories](../compat/ext4/INDEXED.md)
+  with one root pointing to leaves. Editing names rewrites that directory
+  in linear form. Small [`user.*` attributes](../compat/ext4/XATTR.md)
+  fit in the inode. ACLs, external attribute blocks, deeper indexes and
+  the orphan-file feature remain unsupported.
+- Directory entries on disk represent regular files, directories and
+  symlinks. The root needs a `/dev` directory. Keruba adds
+  [volatile endpoints](../kernel/linux/src/vfs/disk/devices.rs) such as
+  `/dev/console` in RAM. It does not expose raw block reads and writes to
+  the guest shell. The [XFS decoder](xfs-geometry.md) is a separate
+  offline tool.
+
+## From a syscall to the device
+
+1. CPU 0 serializes [filesystem operations](../kernel/linux/src/sysfs.rs)
+   across the [SMP profile](smp.md). Each open description holds a
+   reference to the inode. Its selected name has a separate identity
+   so renaming one hard link affects only users of that name.
+2. The [VFS](../kernel/linux/src/vfs/disk.rs) imports the directory
+   tree and tracks dirty data, attributes, pending deletions and
+   reservations. A [placement preview](../kernel/linux/src/vfs/disk/capacity.rs)
+   accounts for pending allocations. On a full disk a write can return
+   a short count. See the [capacity](../compat/ext4/CAPACITY.md) and
+   [preallocation](../compat/ext4/FALLOCATE.md) cases.
+3. A [writeback](../kernel/linux/src/vfs/disk/writeback.rs) stages
+   updates in a private batch of up to 5,120 blocks. Preparation errors
+   discard the batch. Syncing a disk file publishes pending changes
+   for the volume. A media failure during publication leaves the mount
+   failed and the disk dirty.
+4. [VirtIO block](../kernel/linux/src/virtio_block.rs) uses a modern
+   MMIO device, a split queue, one request in flight and a private
+   bounce buffer. It checks 512-byte sector bounds and transfers at most
+   4 KiB per request. No user page or writeback batch becomes a DMA buffer.
+
+## Visibility and recovery
+
+[Unnamed files and exchange](../compat/ext4/PUBLISH.md) let a program
+prepare data before giving it a name or switch two existing names with
+one syscall. Open zero-link regular files keep their storage until the
+last close. Up to 32 can be present on the legacy orphan list. This
+includes unnamed files that have never had a directory entry.
+
+A [journaled sync](../compat/ext4/RECOVERY.md) normally logs every
+changed block. If the transaction is too large, Keruba writes newly
+allocated blocks and retained file data before committing the remaining
+metadata. An interrupted in-place overwrite can therefore leave some
+new data visible before commit. Separate syscalls can span multiple
+transactions. A tested atomic namespace change does not make a whole
+application update crash-atomic.
+
+The [journal code](../kernel/linux/src/ext4/journal/commit.rs) flushes
+records before activating the log, then flushes the commit marker before
+writing journaled home blocks. It flushes the home blocks before retiring
+the log. Recovery can replay committed updates and reclaim supported
+[legacy orphans](../compat/ext4/ORPHAN.md). It assumes complete 4 KiB
+writes and successful flushes that persist earlier writes. Torn sectors,
+device faults outside that contract and interrupted truncation of a still
+linked orphan remain outside the recovery guarantee.
+
+## Check a change
+
+Run the [disk suite](../compat/ext4/CHECK.md) with a fresh output
+directory. Review the result with `compat/review-disk-check.py` from
+the tested checkout. The comparison includes both kernel orders,
+read-only hash checks, strict offline filesystem checks and intentional
+interruptions followed by recovery. Tests use local files and the pinned
+offline tools.
+
+The [proof guide](verification.md) lists source-linked claims including
+sector bounds, record packing, block groups, free-block search, file
+ranges, extent lengths and journal decisions. `PO-M4-EXT4` and
+`PO-M4-DMA` in the [inventory](../verification/inventory.json) remain
+open. End-to-end persistence and device behavior still require evidence
+beyond those proofs.

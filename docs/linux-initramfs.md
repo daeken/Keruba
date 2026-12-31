@@ -6,6 +6,10 @@ root workload at a time on one to four QEMU CPUs. Independent processes
 can run in parallel under [one dispatcher](smp.md). The original M1, M2b and M3 probes retain their
 own profiles and acceptance criteria.
 
+The [disk build](linux-storage.md) adds a VirtIO block device and
+persistent ext4 storage. It can also boot directly from a raw disk.
+The RAM filesystem and initramfs limits below apply to the archive path.
+
 ## Reproduce a boot
 
 The serial shell uses Rust 1.100.1 with its locked components, QEMU 11.1.4

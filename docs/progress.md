@@ -212,6 +212,12 @@ and [open work](#boundaries-and-next-work).
   inode 101 before commit and inode 107 after commit and during checkpoint.
   Each released exactly one inode and one block. The reviewer verified
   the two inode identities against the bitmaps and all six image digests.
+  A second 16-boot run with one CPU and four block groups passed. In
+  that run both kernels selected inode 101 before commit and 102 after
+  it. The host again recovered all 40 writes and the initial state.
+- With the publication tests integrated, 133 ordinary host tests in the
+  RAM build and 257 in the combined network and disk build passed.
+  Both passed Clippy with warnings denied.
 
 ## Proof status
 
