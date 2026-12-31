@@ -11,6 +11,7 @@ const MAGIC: u32 = 0x336e_c578;
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Plan {
+    pub cmdline: crate::vfs::info::CommandLine,
     pub archive: Range<usize>,
     pub root: Option<bool>,
     pub audit: bool,
@@ -105,6 +106,7 @@ pub fn admit(base: usize, byte: impl Fn(usize) -> u8) -> Result<Plan> {
         return Err("missing boot RAM");
     }
     Ok(Plan {
+        cmdline: crate::vfs::info::CommandLine::new(bootargs),
         archive,
         root,
         audit,
@@ -143,6 +145,7 @@ mod tests {
         assert_eq!(
             admit(8, |i| b[i]),
             Ok(Plan {
+                cmdline: crate::vfs::info::CommandLine::new(CMD),
                 archive: 0x1ff0_0000..RAM_END,
                 root: None,
                 audit: true

@@ -2,6 +2,9 @@
 //! keeps a real /dev directory. Only RAM inodes supply device endpoints.
 use super::*;
 
+#[cfg(feature = "large-root")]
+mod sysfs;
+
 impl Vfs<'_> {
     pub fn install_root_devices(&mut self) -> Result<()> {
         if self.ext4_root() != Some(ROOT) {
@@ -9,6 +12,27 @@ impl Vfs<'_> {
         }
         let dev = self.child(ROOT, b"dev").ok_or(ENOENT)?;
         self.dir(dev)?;
+        #[cfg(feature = "large-root")]
+        {
+            self.mount_tmpfs(
+                dev,
+                b"devtmpfs",
+                MS_NOSUID | tmpfs::MS_STRICTATIME,
+                tmpfs::Options::parse(b"mode=0755,size=4m")?,
+            )?;
+            let root = self.tmpfs_covering(dev).expect("just mounted").root;
+            self.set_tmpfs_kind(root, tmpfs::Kind::Devtmpfs)?;
+            if let Err(e) = self.populate_devices(root) {
+                self.umount_tmpfs(root)?;
+                return Err(e);
+            }
+            Ok(())
+        }
+        #[cfg(not(feature = "large-root"))]
+        self.populate_devices(dev)
+    }
+
+    fn populate_devices(&mut self, dev: Node) -> Result<()> {
         for (name, mode, major, minor) in [
             (&b"console"[..], S_IFCHR | 0o600, 5, 1),
             #[cfg(not(keruba_x86))]
@@ -38,6 +62,39 @@ impl Vfs<'_> {
         Ok(())
     }
 
+    /// The initramfs loader walks raw archive names. Live PTY endpoints
+    /// must go into the mounted /dev tree, never the covered directory.
+    #[cfg(feature = "large-root")]
+    pub fn insert_pty(&mut self, entry: NewcEntry<'_>) -> Result<()> {
+        let Ok(pts) = self.chdir(ROOT, b"/dev/pts") else {
+            return self.insert_newc(entry);
+        };
+        let Some(mount) = self.tmpfs_for(pts) else {
+            return self.insert_newc(entry);
+        };
+        if mount.kind != tmpfs::Kind::Devtmpfs || entry.mode & S_IFMT != S_IFCHR {
+            return Err(EINVAL);
+        }
+        let name = entry.path.strip_prefix(b"dev/pts/").ok_or(EINVAL)?;
+        if name.is_empty() || name.contains(&b'/') || self.child(pts, name).is_some() {
+            return Err(EEXIST);
+        }
+        self.add(
+            pts,
+            Name::new(name)?,
+            Stat {
+                mode: entry.mode,
+                uid: entry.uid,
+                gid: entry.gid,
+                major: entry.major,
+                minor: entry.minor,
+                ..Stat::default()
+            },
+            &[],
+        )
+        .map(|_| ())
+    }
+
     fn volatile_endpoint(
         &mut self,
         parent: Node,
@@ -53,6 +110,10 @@ impl Vfs<'_> {
             minor,
             ..Stat::default()
         };
+        #[cfg(feature = "large-root")]
+        if self.on_tmpfs(parent) {
+            return self.add(parent, name, metadata, &[]).map(|_| ());
+        }
         let index = self.inode_index(parent)?;
         // Use the RAM allocation path even on a read-only root. Restore
         // all covered directory metadata before returning, including when

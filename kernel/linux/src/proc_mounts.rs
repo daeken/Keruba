@@ -104,17 +104,29 @@ pub(super) fn read(
         w.path(fs, root)?;
         w.put(b" devpts rw 0 0\n");
     }
-    if let Some(mount) = fs.tmpfs_mount() {
+    for mount in fs.tmpfs_mounts() {
         w.escaped(mount.source());
         w.put(b" ");
         w.path(fs, mount.root)?;
-        w.put(b" tmpfs rw");
+        w.put(match mount.kind {
+            tmpfs::Kind::Tmpfs => b" tmpfs",
+            tmpfs::Kind::Devtmpfs => b" devtmpfs",
+            tmpfs::Kind::Sysfs => b" sysfs",
+            tmpfs::Kind::Cgroup2 => b" cgroup2",
+        });
+        w.put(if mount.readonly() { b" ro" } else { b" rw" });
         w.flags(mount.flags);
-        w.put(if mount.flags & tmpfs::MS_STRICTATIME != 0 {
+        w.put(if mount.flags & tmpfs::MS_NOATIME != 0 {
+            b",noatime"
+        } else if mount.flags & tmpfs::MS_STRICTATIME != 0 {
             b",strictatime"
         } else {
             b",relatime"
         });
+        if matches!(mount.kind, tmpfs::Kind::Sysfs | tmpfs::Kind::Cgroup2) {
+            w.put(b" 0 0\n");
+            continue;
+        }
         w.put(b",size=");
         w.number(mount.pages * (PAGE / 1024), 10);
         w.put(b"k,nr_inodes=");

@@ -305,7 +305,7 @@ impl Vfs<'_> {
             linkable: false,
             data,
             backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
-            tmpfs: false,
+            tmpfs: None,
         };
         if kind == S_IFREG {
             self.pages.resize(i, data.len);

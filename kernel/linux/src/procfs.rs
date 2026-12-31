@@ -283,9 +283,14 @@ impl Kernel<'_> {
             Info::Mounts => return mounts::read(&self.fs, self.mounts.pts(), offset, out),
             #[cfg(feature = "disk")]
             Info::Filesystems => {
-                let supported = b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\n\text4\n";
+                let supported: &[u8] = if cfg!(feature = "large-root") {
+                    b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\nnodev\tdevtmpfs\nnodev\tsysfs\n\text4\n"
+                } else {
+                    b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\n\text4\n"
+                };
                 return Ok(slice_at(supported, offset, out));
             }
+            Info::BootCommandLine => return Ok(slice_at(self.mounts.cmdline.line(), offset, out)),
             Info::CpuInfo => cpuinfo(&mut text, self.cpus),
             Info::CpuStat => cpu_stat(&mut text, &self.stats, self.cpus, memory::nanos()),
             Info::Uptime => {

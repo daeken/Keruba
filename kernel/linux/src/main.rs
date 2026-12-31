@@ -337,7 +337,7 @@ fn start(boot: memory::Boot) -> ! {
         tx: io::SerialTx::new(),
         fs,
         files,
-        mounts: mount::Mounts::default(),
+        mounts: mount::Mounts::new(boot.cmdline),
         tasks: [const { Task::empty() }; TASKS],
         current: 0,
         next_pid: 2,

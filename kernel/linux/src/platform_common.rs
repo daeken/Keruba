@@ -16,6 +16,7 @@ pub(super) struct Mmu {
 }
 
 pub struct Boot {
+    pub cmdline: keruba_linux::vfs::info::CommandLine,
     pub cpus: usize,
     pub audit: bool,
     pub uart: Uart,
@@ -36,6 +37,7 @@ pub struct Boot {
 }
 
 struct Inputs {
+    cmdline: keruba_linux::vfs::info::CommandLine,
     cpus: usize,
     audit: bool,
     root: Option<bool>,
@@ -50,6 +52,7 @@ unsafe fn start_personality(
     inputs: Inputs,
 ) -> ! {
     let Inputs {
+        cmdline,
         cpus,
         audit,
         root,
@@ -102,6 +105,7 @@ unsafe fn start_personality(
     #[cfg(keruba_network)]
     let devices = unsafe { crate::virtio::claim() };
     crate::start(Boot {
+        cmdline,
         cpus,
         uart,
         tick,

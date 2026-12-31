@@ -264,6 +264,7 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
     unsafe { tables.activate() };
     let tick = unsafe { cpu::init(0) };
     let inputs = Inputs {
+        cmdline: plan.cmdline,
         cpus,
         audit: plan.audit,
         root: plan.root,

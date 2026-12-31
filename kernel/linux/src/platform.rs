@@ -280,9 +280,10 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
             .bootargs
             .split(|b| *b == b' ')
             .any(|s| s == b"keruba.audit=memory");
-        Ok((plan, audit, cpus, root))
+        let cmdline = keruba_linux::vfs::info::CommandLine::new(info.bootargs);
+        Ok((plan, audit, cpus, root, cmdline))
     })();
-    let (plan, audit, cpus, root) = match result {
+    let (plan, audit, cpus, root, cmdline) = match result {
         Ok(value) => value,
         Err(msg) => {
             uart.write_args(format_args!("Keruba boot refused {msg}\n"));
@@ -296,6 +297,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
             uart,
             tick,
             Inputs {
+                cmdline,
                 cpus,
                 audit,
                 root,

@@ -51,6 +51,8 @@ const PATH_MAX: usize = 4096;
 const D_NAME: usize = 19;
 const DIRENT_MAX: usize = 280;
 const STATX_BASIC_STATS: u32 = 0x7ff;
+const STATX_MNT_ID: u32 = 0x1000;
+const STATX_ATTR_MOUNT_ROOT: u64 = 0x2000;
 const STATX_RESERVED: u32 = 0x8000_0000;
 const UTIME_NOW: i64 = 0x3fff_ffff;
 const UTIME_OMIT: i64 = 0x3fff_fffe;
@@ -790,11 +792,12 @@ impl Kernel<'_> {
     }
 
     fn node_stat(&self, node: vfs::Node) -> Result<AbiStat, i32> {
-        let stat = AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?);
+        let mut stat = AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?);
+        stat.mount = self.mount_id(node);
         #[cfg(feature = "disk")]
-        if self.fs.on_tmpfs(node) {
+        if let Some(mount) = self.fs.tmpfs_for(node) {
             return Ok(AbiStat {
-                device_minor: 2,
+                device_minor: mount.id(),
                 ..stat
             });
         }
@@ -1023,6 +1026,7 @@ struct AbiStat {
     metadata: vfs::Stat,
     device_major: u32,
     device_minor: u32,
+    mount: Option<(u64, bool)>,
     blocks: u64,
 }
 
@@ -1032,6 +1036,7 @@ impl AbiStat {
             metadata,
             device_major: 0,
             device_minor: 1,
+            mount: None,
             blocks,
         }
     }
@@ -1048,6 +1053,7 @@ impl AbiStat {
             },
             device_major: 0,
             device_minor,
+            mount: None,
             blocks: 0,
         }
     }
@@ -1124,7 +1130,16 @@ fn stat_bytes(stat: AbiStat) -> [u8; STAT_SIZE] {
 fn statx_bytes(stat: AbiStat) -> [u8; 256] {
     let mut out = [0; 256];
     let st = stat.metadata;
-    put(&mut out, 0, STATX_BASIC_STATS.to_le_bytes());
+    let mut mask = STATX_BASIC_STATS;
+    if let Some((id, root)) = stat.mount {
+        mask |= STATX_MNT_ID;
+        put(&mut out, 144, id.to_le_bytes());
+        put(&mut out, 56, STATX_ATTR_MOUNT_ROOT.to_le_bytes());
+        if root {
+            put(&mut out, 8, STATX_ATTR_MOUNT_ROOT.to_le_bytes());
+        }
+    }
+    put(&mut out, 0, mask.to_le_bytes());
     put(&mut out, 4, 4096u32.to_le_bytes());
     put(&mut out, 16, st.nlink.to_le_bytes());
     put(&mut out, 20, st.uid.to_le_bytes());
@@ -1257,6 +1272,7 @@ mod tests {
             },
             device_major: 0,
             device_minor: 123,
+            mount: None,
             blocks: 3,
         }
     }
@@ -1294,6 +1310,19 @@ mod tests {
         assert_eq!(&bytes[104..112], &33i64.to_le_bytes());
         assert_eq!(&bytes[112..120], &7u64.to_le_bytes());
         assert!(bytes[120..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn statx_reports_mount_identity_and_the_root_attribute_independently() {
+        for root in [false, true] {
+            let mut stat = sample_stat();
+            stat.mount = Some((22, root));
+            let bytes = statx_bytes(stat);
+            assert_eq!(&bytes[..4], &0x17ffu32.to_le_bytes());
+            assert_eq!(&bytes[144..152], &22u64.to_le_bytes());
+            assert_eq!(&bytes[56..64], &0x2000u64.to_le_bytes());
+            assert_eq!(&bytes[8..16], &(u64::from(root) << 13).to_le_bytes());
+        }
     }
 
     #[test]

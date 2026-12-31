@@ -60,6 +60,9 @@ fn network_root_devices_and_pty_slaves_stay_off_disk() {
             assert_eq!((value.major, value.minor), id);
             assert!(!fs.on_ext4(node));
         }
+        let dev = fs.chdir(ROOT, b"dev").unwrap();
+        #[cfg(feature = "large-root")]
+        assert_eq!(fs.tmpfs_for(dev).unwrap().kind, tmpfs::Kind::Devtmpfs);
         let pts = fs.chdir(dev, b"pts").unwrap();
         assert!(!fs.on_ext4(pts));
         let mut ptys = crate::pty::Ptys::new();
@@ -165,6 +168,26 @@ fn tmpfs_enforces_file_data_and_inode_limits() {
     fs.release(other).unwrap();
     fs.umount_tmpfs(ram).unwrap();
     assert_eq!(fs.chdir(root, b"ram"), Ok(covered));
+}
+
+#[test]
+#[cfg(not(feature = "large-root"))]
+fn default_disk_profile_keeps_one_tmpfs_mount_slot() {
+    let mut disk = image(256);
+    let mut fs = Vfs::new(&mut []);
+    let root = mounted(&mut fs, &mut disk);
+    let one = fs.mkdir(root, b"one", 0o755, 0).unwrap();
+    let two = fs.mkdir(root, b"two", 0o755, 0).unwrap();
+    fs.mount_tmpfs(one, b"tmpfs", 0, tmpfs::Options::default())
+        .unwrap();
+    assert_eq!(
+        fs.mount_tmpfs(two, b"tmpfs", 0, tmpfs::Options::default()),
+        Err(EBUSY)
+    );
+    let one = fs.chdir(root, b"one").unwrap();
+    fs.umount_tmpfs(one).unwrap();
+    fs.mount_tmpfs(two, b"tmpfs", 0, tmpfs::Options::default())
+        .unwrap();
 }
 
 #[test]

@@ -2,6 +2,32 @@
 //! pinning the task or referring to a successor. PIDs never repeat in a boot.
 use super::*;
 
+/// Copy the initial command line before releasing firmware-owned storage.
+/// A proc read includes one newline but no terminating NUL.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CommandLine {
+    bytes: [u8; 4097],
+    len: usize,
+}
+impl CommandLine {
+    pub fn new(args: &[u8]) -> Self {
+        let mut bytes = [0; 4097];
+        let n = args.len().min(bytes.len() - 1);
+        bytes[..n].copy_from_slice(&args[..n]);
+        bytes[n] = b'\n';
+        Self { bytes, len: n + 1 }
+    }
+
+    pub fn line(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
+impl Default for CommandLine {
+    fn default() -> Self {
+        Self::new(b"")
+    }
+}
+
 pub const TASKS: usize = 16;
 const SELF: usize = 0;
 const UPTIME: usize = 1;
@@ -19,11 +45,12 @@ const FIELDS: &[&[u8]] = &[
 const WIDTH: usize = 1 + FIELDS.len();
 const CPUINFO: usize = START + WIDTH * TASKS;
 const CPUSTAT: usize = CPUINFO + 1;
+const CMDLINE: usize = CPUSTAT + 1;
 #[cfg(feature = "disk")]
-const MOUNTS: usize = CPUSTAT + 1;
+const MOUNTS: usize = CMDLINE + 1;
 #[cfg(feature = "disk")]
 const FILESYSTEMS: usize = MOUNTS + 1;
-pub(super) const SLOTS: usize = CPUSTAT + 1 + 2 * cfg!(feature = "disk") as usize;
+pub(super) const SLOTS: usize = CMDLINE + 1 + 2 * cfg!(feature = "disk") as usize;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Info {
@@ -34,6 +61,7 @@ pub enum Info {
     Filesystems,
     CpuInfo,
     CpuStat,
+    BootCommandLine,
     Process(usize),
     Descriptors(usize),
     Stat(usize),
@@ -52,7 +80,7 @@ impl Node {
 impl Vfs<'_> {
     pub(super) fn writable(&self, node: Node) -> Result<()> {
         #[cfg(feature = "disk")]
-        if self.readonly_ext4(node) {
+        if self.readonly_ext4(node) || self.tmpfs_for(node).is_some_and(|m| m.readonly()) {
             return Err(30);
         }
         if node.special() || self.proc_root == Some(node) {
@@ -73,6 +101,7 @@ impl Vfs<'_> {
             UPTIME => Ok(Some(Info::Uptime)),
             CPUINFO => Ok(Some(Info::CpuInfo)),
             CPUSTAT => Ok(Some(Info::CpuStat)),
+            CMDLINE => Ok(Some(Info::BootCommandLine)),
             #[cfg(feature = "disk")]
             MOUNTS => Ok(Some(Info::Mounts)),
             #[cfg(feature = "disk")]
@@ -121,6 +150,7 @@ impl Vfs<'_> {
         self.publish(UPTIME, 1, root, b"uptime", S_IFREG | 0o444);
         self.publish(CPUINFO, 1, root, b"cpuinfo", S_IFREG | 0o444);
         self.publish(CPUSTAT, 1, root, b"stat", S_IFREG | 0o444);
+        self.publish(CMDLINE, 1, root, b"cmdline", S_IFREG | 0o444);
         #[cfg(feature = "disk")]
         self.publish(MOUNTS, 1, root, b"mounts", S_IFREG | 0o444);
         #[cfg(feature = "disk")]
@@ -270,6 +300,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn command_line_is_an_owned_bounded_line() {
+        let mut args = *b"init=/sbin/init rw";
+        let cmd = CommandLine::new(&args);
+        args.fill(0);
+        assert_eq!(cmd.line(), b"init=/sbin/init rw\n");
+        assert_eq!(CommandLine::default().line(), b"\n");
+        let cmd = CommandLine::new(&[b'a'; 5000]);
+        assert_eq!(cmd.line().len(), 4097);
+        assert_eq!(cmd.line().last(), Some(&b'\n'));
+    }
+
+    #[test]
     fn a_proc_fd_never_aliases_a_replacement_pid() {
         let mut fs = Vfs::new(&mut []);
         let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
@@ -327,6 +369,7 @@ mod tests {
         for (name, kind) in [
             (b"cpuinfo".as_slice(), Info::CpuInfo),
             (b"stat", Info::CpuStat),
+            (b"cmdline", Info::BootCommandLine),
             (b"uptime", Info::Uptime),
         ] {
             let record = fs.lookup(root, name, true).unwrap();

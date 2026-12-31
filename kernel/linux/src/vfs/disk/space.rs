@@ -25,19 +25,26 @@ impl Vfs<'_> {
                 ..FsStats::default()
             });
         }
-        if let Some(m) = self.tmpfs_mount().filter(|_| self.on_tmpfs(node)) {
-            let (free_files, free) = self.tmpfs_capacity();
+        if let Some(m) = self.tmpfs_for(node) {
+            let (free_files, free) = self.tmpfs_capacity(m);
+            // Translate mount flags to the statfs ST_* flags.
+            let noatime = u64::from(m.flags & tmpfs::MS_NOATIME != 0) << 10;
             return Ok(FsStats {
-                magic: 0x01021994,
-                id: 2,
+                magic: match m.kind {
+                    tmpfs::Kind::Tmpfs | tmpfs::Kind::Devtmpfs => 0x01021994,
+                    tmpfs::Kind::Sysfs => 0x62656572,
+                    tmpfs::Kind::Cgroup2 => 0x63677270,
+                },
+                id: u64::from(m.id()),
                 blocks: m.pages as u32,
                 free: free as u32,
                 available: free as u32,
                 files: m.inodes as u32,
                 free_files: free_files as u32,
-                readonly: false,
-                flags: (m.flags & !tmpfs::MS_STRICTATIME) as u64
-                    | relatime(m.flags & tmpfs::MS_STRICTATIME == 0),
+                readonly: m.readonly(),
+                flags: (m.flags & (MS_NOSUID | MS_NODEV | MS_NOEXEC)) as u64
+                    | noatime
+                    | relatime(m.relatime()),
             });
         }
         if self.on_ext4(node) {

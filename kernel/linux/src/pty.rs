@@ -85,7 +85,7 @@ impl Ptys {
                 Err(ENOENT) => {}
                 Err(e) => return Err(e),
             }
-            fs.insert_newc(NewcEntry {
+            let entry = NewcEntry {
                 path: PATHS[id],
                 data: &[],
                 mode: 0o020620,
@@ -93,7 +93,11 @@ impl Ptys {
                 gid: 5,
                 major: 136,
                 minor: id as u32,
-            })?;
+            };
+            #[cfg(feature = "large-root")]
+            fs.insert_pty(entry)?;
+            #[cfg(not(feature = "large-root"))]
+            fs.insert_newc(entry)?;
             let node = fs.lookup(ROOT, PATHS[id], false)?;
             if let Err(e) = fs.retain(node) {
                 let _ = fs.unlink(ROOT, PATHS[id], false);

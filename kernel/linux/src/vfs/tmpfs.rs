@@ -1,10 +1,25 @@
-//! A single volatile mount over an ext4 directory. Its independent root and
-//! inodes share the VFS tables and RAM arena with the other filesystems.
+//! Volatile mounts with separate roots and quotas. Their inodes share the
+//! VFS namespace tables and RAM arena with the other filesystems.
 use super::*;
 use crate::layout::{PAGE, RAM};
 
+pub const MS_NOATIME: usize = 1 << 10;
+pub const MS_RELATIME: usize = 1 << 21;
 pub const MS_STRICTATIME: usize = 1 << 24;
-pub const FLAGS: usize = MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_STRICTATIME;
+pub const FLAGS: usize = MS_NOSUID
+    | MS_NODEV
+    | MS_NOEXEC
+    | MS_STRICTATIME
+    | if cfg!(feature = "large-root") {
+        MS_NOATIME | MS_RELATIME
+    } else {
+        0
+    };
+pub(super) const SLOTS: usize = if cfg!(feature = "large-root") { 8 } else { 1 };
+const _: () = assert!(SLOTS <= u8::MAX as usize);
+pub(super) type Slot = core::num::NonZeroU8;
+pub(super) const FIRST_ID: u32 = 2;
+const MAX_ID: u32 = (1 << 20) - 1;
 const EOPNOTSUPP: i32 = 95;
 
 #[derive(Default)]
@@ -75,13 +90,25 @@ fn scaled(data: &[u8]) -> Result<usize> {
         .ok_or(EOVERFLOW)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Tmpfs,
+    Devtmpfs,
+    Sysfs,
+    Cgroup2,
+}
+
 pub struct Mount {
     pub root: Node,
+    pub kind: Kind,
     pub flags: usize,
     pub pages: usize,
     pub inodes: usize,
     pub mode: u32,
     pub(super) covered: Node,
+    slot: Slot,
+    id: u32,
+    readonly: bool,
     label: Name,
 }
 
@@ -89,15 +116,38 @@ impl Mount {
     pub fn source(&self) -> &[u8] {
         self.label.bytes()
     }
+
+    /// Stable for the life of this mount, including across slot reuse.
+    /// Also serves as the anonymous device minor.
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    pub fn readonly(&self) -> bool {
+        self.readonly
+    }
+
+    pub(super) fn relatime(&self) -> bool {
+        self.flags & (MS_NOATIME | MS_STRICTATIME) == 0
+    }
 }
 
 impl Vfs<'_> {
-    pub fn tmpfs_mount(&self) -> Option<&Mount> {
-        self.tmpfs.as_ref()
+    pub fn tmpfs_mounts(&self) -> impl Iterator<Item = &Mount> {
+        self.tmpfs.iter().flatten()
+    }
+
+    pub fn tmpfs_for(&self, node: Node) -> Option<&Mount> {
+        let slot = self.inode(node).ok()?.tmpfs?;
+        self.tmpfs[usize::from(slot.get()) - 1].as_ref()
+    }
+
+    pub(super) fn tmpfs_covering(&self, node: Node) -> Option<&Mount> {
+        self.tmpfs_mounts().find(|m| m.covered == node)
     }
 
     pub fn on_tmpfs(&self, node: Node) -> bool {
-        self.inode(node).is_ok_and(|i| i.tmpfs)
+        self.tmpfs_for(node).is_some()
     }
 
     pub fn directory_within(&self, mut node: Node, ancestor: Node) -> bool {
@@ -122,16 +172,23 @@ impl Vfs<'_> {
     ) -> Result<()> {
         let dir = self.dir(covered)?;
         let parent = dir.parent;
-        if self.tmpfs.is_some()
-            || self.ext4_root() == Some(covered)
+        if covered == ROOT
+            || covered.special()
+            || self
+                .ext4_root()
+                .is_some_and(|root| self.directory_within(root, covered))
             || dir.metadata.nlink == 0
+            || self
+                .tmpfs_mounts()
+                .any(|mount| mount.root == covered || self.directory_within(mount.covered, covered))
             || self
                 .proc_root
                 .is_some_and(|root| self.directory_within(root, covered))
         {
             return Err(EBUSY);
         }
-        if !self.on_ext4(covered) || flags & !FLAGS != 0 {
+        let mount_index = self.tmpfs.iter().position(Option::is_none).ok_or(EBUSY)?;
+        if (!cfg!(feature = "large-root") && !self.on_ext4(covered)) || flags & !FLAGS != 0 {
             return Err(EOPNOTSUPP);
         }
         if label.contains(&0) {
@@ -151,6 +208,11 @@ impl Vfs<'_> {
             .unwrap_or(MAX_INODES)
             .min(MAX_INODES);
         let (index, root) = self.vacant_inode()?;
+        let id = self.next_tmpfs_id;
+        if id > MAX_ID {
+            return Err(EOVERFLOW);
+        }
+        let slot = Slot::new((mount_index + 1) as u8).expect("bounded tmpfs slot");
         self.inodes[index] = Inode {
             generation: root.generation.get(),
             metadata: Stat {
@@ -163,35 +225,72 @@ impl Vfs<'_> {
                 ..Stat::default()
             },
             parent,
-            tmpfs: true,
+            tmpfs: Some(slot),
             ..Inode::EMPTY
         };
-        self.tmpfs = Some(Mount {
+        self.tmpfs[mount_index] = Some(Mount {
             root,
+            kind: Kind::Tmpfs,
             covered,
             label,
             flags,
             pages,
             inodes,
             mode,
+            slot,
+            id,
+            readonly: false,
         });
+        self.next_tmpfs_id = id + 1;
         Ok(())
     }
 
+    /// Mark a populated kernel-owned volatile filesystem read-only before
+    /// returning to userspace.
+    pub fn seal_tmpfs(&mut self, root: Node) -> Result<()> {
+        self.tmpfs_at_root_mut(root)?.readonly = true;
+        Ok(())
+    }
+
+    pub fn set_tmpfs_kind(&mut self, root: Node, kind: Kind) -> Result<()> {
+        self.tmpfs_at_root_mut(root)?.kind = kind;
+        Ok(())
+    }
+
+    fn tmpfs_at_root_mut(&mut self, root: Node) -> Result<&mut Mount> {
+        let mount = self
+            .tmpfs_for(root)
+            .filter(|m| m.root == root)
+            .ok_or(EINVAL)?;
+        let index = usize::from(mount.slot.get()) - 1;
+        self.tmpfs[index].as_mut().ok_or(EINVAL)
+    }
+
     pub fn umount_tmpfs(&mut self, root: Node) -> Result<()> {
-        if self.tmpfs_mount().is_none_or(|m| m.root != root) {
-            return Err(EINVAL);
-        }
-        if self.inodes.iter().any(|i| i.tmpfs && i.refs != 0) {
+        let mount = self
+            .tmpfs_for(root)
+            .filter(|m| m.root == root)
+            .ok_or(EINVAL)?;
+        let slot = mount.slot;
+        if self.inodes[..MAX_INODES]
+            .iter()
+            .any(|i| i.tmpfs == Some(slot) && i.refs != 0)
+            || self.tmpfs_mounts().any(|other| {
+                self.inode(other.covered)
+                    .is_ok_and(|i| i.tmpfs == Some(slot))
+            })
+        {
             return Err(EBUSY);
         }
-        for slot in 0..MAX_DIRENTS {
-            if self.entries[slot].is_some_and(|e| self.inodes[usize::from(e.parent.index)].tmpfs) {
-                self.set_entry(slot, None);
+        for index in 0..MAX_DIRENTS {
+            if self.entries[index]
+                .is_some_and(|e| self.inodes[usize::from(e.parent.index)].tmpfs == Some(slot))
+            {
+                self.set_entry(index, None);
             }
         }
         for (index, inode) in self.inodes[..MAX_INODES].iter_mut().enumerate() {
-            if inode.tmpfs {
+            if inode.tmpfs == Some(slot) {
                 if inode.kind() == S_IFREG {
                     self.pages.resize(index, 0);
                 }
@@ -201,15 +300,15 @@ impl Vfs<'_> {
                 };
             }
         }
-        self.tmpfs = None;
+        self.tmpfs[usize::from(slot.get()) - 1] = None;
         Ok(())
     }
 
-    fn tmpfs_used(&self, except: Option<usize>) -> (usize, usize) {
+    fn tmpfs_used(&self, slot: Slot, except: Option<usize>) -> (usize, usize) {
         let mut inodes = 0;
         let mut pages = 0;
         for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
-            if inode.tmpfs && Some(i) != except {
+            if inode.tmpfs == Some(slot) && Some(i) != except {
                 inodes += 1;
                 pages += inode.data.capacity.div_ceil(PAGE);
             }
@@ -217,9 +316,8 @@ impl Vfs<'_> {
         (inodes, pages)
     }
 
-    pub(super) fn tmpfs_capacity(&self) -> (usize, usize) {
-        let m = self.tmpfs_mount().expect("mounted tmpfs");
-        let (used_inodes, used_pages) = self.tmpfs_used(None);
+    pub(super) fn tmpfs_capacity(&self, m: &Mount) -> (usize, usize) {
+        let (used_inodes, used_pages) = self.tmpfs_used(m.slot, None);
         let ram_bytes = self.inodes.iter().map(|i| i.data.capacity).sum::<usize>();
         let ram_free = (self.ram.len() - ram_bytes) / PAGE;
         let inode_free = self.inodes[..MAX_INODES]
@@ -232,21 +330,197 @@ impl Vfs<'_> {
         )
     }
 
-    pub(super) fn tmpfs_create_limit(&self, mode: u32, len: usize) -> Result<()> {
-        if matches!(mode & S_IFMT, S_IFCHR | S_IFBLK) {
+    pub(super) fn tmpfs_create_limit(&self, m: &Mount, mode: u32, len: usize) -> Result<()> {
+        if matches!(mode & S_IFMT, S_IFCHR | S_IFBLK)
+            && (m.kind != Kind::Devtmpfs || m.flags & MS_NODEV != 0)
+        {
             return Err(EOPNOTSUPP);
         }
-        let m = self.tmpfs_mount().expect("mounted tmpfs");
-        let (used_inodes, used_pages) = self.tmpfs_used(None);
+        let (used_inodes, used_pages) = self.tmpfs_used(m.slot, None);
         if used_inodes == m.inodes || len.div_ceil(PAGE) > m.pages - used_pages {
             return Err(ENOSPC);
         }
         Ok(())
     }
 
-    pub(super) fn tmpfs_data_limit(&self, index: usize) -> usize {
-        let m = self.tmpfs_mount().expect("mounted tmpfs");
-        let (_, used_pages) = self.tmpfs_used(Some(index));
+    pub(super) fn tmpfs_data_limit(&self, slot: Slot, index: usize) -> usize {
+        let m = self.tmpfs[usize::from(slot.get()) - 1]
+            .as_ref()
+            .expect("live mount");
+        let (_, used_pages) = self.tmpfs_used(slot, Some(index));
         (m.pages - used_pages) * PAGE
+    }
+}
+
+#[cfg(all(test, feature = "large-root"))]
+mod tests {
+    use super::*;
+
+    fn new_file(fs: &mut Vfs<'_>, root: Node, path: &[u8]) -> Node {
+        fs.open(
+            root,
+            path,
+            OpenOptions {
+                read: true,
+                write: true,
+                create: true,
+                exclusive: true,
+                mode: 0o755,
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn mount(fs: &mut Vfs<'_>, parent: Node, name: &[u8], flags: usize, opts: &[u8]) -> Node {
+        let covered = fs.mkdir(parent, name, 0o750, 0).unwrap();
+        fs.mount_tmpfs(covered, name, flags, Options::parse(opts).unwrap())
+            .unwrap();
+        fs.chdir(parent, name).unwrap()
+    }
+
+    #[test]
+    fn mounts_have_separate_quotas_flags_and_open_references() {
+        let mut ram = [0; 16 * PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let run = mount(
+            &mut fs,
+            ROOT,
+            b"run",
+            MS_STRICTATIME | MS_NOEXEC,
+            b"size=4k,nr_inodes=2,mode=0755",
+        );
+        let dev = fs.mkdir(ROOT, b"dev", 0o755, 0).unwrap();
+        let shm = mount(&mut fs, dev, b"shm", MS_NOATIME, b"size=8k,nr_inodes=3");
+        let tmp = mount(&mut fs, ROOT, b"tmp", MS_RELATIME, b"size=20%");
+        let run_id = fs.tmpfs_for(run).unwrap().id();
+        let shm_id = fs.tmpfs_for(shm).unwrap().id();
+        assert_ne!(run_id, shm_id);
+        assert_ne!(shm_id, fs.tmpfs_for(tmp).unwrap().id());
+        assert_eq!(fs.stat(run).unwrap().mode, S_IFDIR | 0o755);
+        assert_eq!(fs.statfs(run).unwrap().id, u64::from(run_id));
+        assert_eq!(fs.statfs(shm).unwrap().id, u64::from(shm_id));
+        assert_eq!(fs.statfs(shm).unwrap().flags, 1 << 10);
+        assert_eq!(fs.statfs(tmp).unwrap().flags, 1 << 12);
+        assert_eq!(fs.statfs(tmp).unwrap().blocks, 16);
+
+        let a = new_file(&mut fs, run, b"a");
+        let b = new_file(&mut fs, shm, b"b");
+        assert_eq!(fs.tmpfs_for(a).unwrap().id(), run_id);
+        assert_eq!(fs.tmpfs_for(b).unwrap().id(), shm_id);
+        assert_eq!(fs.mkdir(run, b"full", 0o755, 0), Err(ENOSPC));
+        assert_eq!(
+            fs.write(a, 0, &[b'a'; PAGE + 1], false),
+            Ok((PAGE, PAGE as u64))
+        );
+        assert_eq!(
+            fs.write(b, 0, &[b'b'; 2 * PAGE], false),
+            Ok((2 * PAGE, 2 * PAGE as u64))
+        );
+        assert_eq!(fs.statfs(run).unwrap().free_files, 0);
+        assert_eq!(fs.statfs(shm).unwrap().free_files, 1);
+        assert_eq!(fs.statfs(shm).unwrap().free, 0);
+        assert_eq!(fs.access(a, 1), Err(EACCES));
+        assert_eq!(fs.access(b, 1), Ok(()));
+        assert_eq!(fs.link(a, shm, b"alias"), Err(18));
+        assert_eq!(fs.rename(run, b"a", shm, b"moved"), Err(18));
+        assert_eq!(fs.exchange(run, b"a", shm, b"b"), Err(18));
+
+        let before = fs.stat(b).unwrap().atime;
+        let time = Timespec { sec: 1234, nsec: 0 };
+        fs.set_now(time);
+        fs.accessed(a).unwrap();
+        fs.accessed(b).unwrap();
+        assert_eq!(fs.stat(a).unwrap().atime, time);
+        assert_eq!(fs.stat(b).unwrap().atime, before);
+        assert_eq!(fs.umount_tmpfs(run), Err(EBUSY));
+        fs.release(a).unwrap();
+        fs.umount_tmpfs(run).unwrap();
+        assert_eq!(fs.stat(a), Err(ENOENT));
+        assert_eq!(fs.tmpfs_for(b).unwrap().id(), shm_id);
+        assert_eq!(fs.regular(b).unwrap(), &[b'b'; 2 * PAGE]);
+        assert_eq!(fs.umount_tmpfs(shm), Err(EBUSY));
+        fs.release(b).unwrap();
+        fs.umount_tmpfs(shm).unwrap();
+        assert_eq!(fs.tmpfs_mounts().count(), 1);
+        assert!(fs.tmpfs_for(tmp).is_some());
+    }
+
+    #[test]
+    fn nested_mounts_reveal_covered_entries_and_pin_the_parent_mount() {
+        let mut fs = Vfs::new(&mut []);
+        let state = fs.mkdir(ROOT, b"state", 0o755, 0).unwrap();
+        let run = mount(&mut fs, state, b"run", 0, b"");
+        assert_eq!(
+            fs.mount_tmpfs(state, b"would-hide-run", 0, Options::default()),
+            Err(EBUSY)
+        );
+        let covered = fs.mkdir(run, b"nested", 0o700, 0).unwrap();
+        let hidden = fs.mkdir(covered, b"existing", 0o700, 0).unwrap();
+        fs.mount_tmpfs(covered, b"nested", 0, Options::default())
+            .unwrap();
+        let nested = fs.chdir(run, b"nested").unwrap();
+        assert_eq!(fs.chdir(nested, b".."), Ok(run));
+        assert_eq!(fs.chdir(nested, b"existing"), Err(ENOENT));
+        assert_eq!(fs.unlink(run, b"nested", true), Err(EBUSY));
+        assert_eq!(fs.umount_tmpfs(run), Err(EBUSY));
+        assert_eq!(fs.umount_tmpfs(covered), Err(EINVAL));
+        assert_eq!(
+            fs.mount_tmpfs(nested, b"another", 0, Options::default()),
+            Err(EBUSY)
+        );
+        let inside = fs.mkdir(nested, b"inside", 0o755, 0).unwrap();
+        let mut path = [0; 64];
+        let len = fs.getcwd(inside, &mut path).unwrap();
+        assert_eq!(&path[..len], b"/state/run/nested/inside\0");
+        fs.umount_tmpfs(nested).unwrap();
+        assert_eq!(fs.chdir(run, b"nested/existing"), Ok(hidden));
+        assert_eq!(fs.stat(inside), Err(ENOENT));
+        fs.umount_tmpfs(run).unwrap();
+        assert_eq!(fs.tmpfs_mounts().count(), 0);
+    }
+
+    #[test]
+    fn bounded_slots_recycle_without_reusing_a_mount_identity() {
+        let mut fs = Vfs::new(&mut []);
+        let mountpoints: Vec<_> = (0..=SLOTS)
+            .map(|i| {
+                fs.mkdir(ROOT, format!("mnt{i}").as_bytes(), 0o750, 0)
+                    .unwrap()
+            })
+            .collect();
+        for &node in &mountpoints[..SLOTS] {
+            fs.mount_tmpfs(node, b"", 0, Options::default()).unwrap();
+        }
+        let first = fs.chdir(ROOT, b"mnt0").unwrap();
+        let max_old = fs.tmpfs_mounts().map(Mount::id).max().unwrap();
+        assert_eq!(
+            fs.mount_tmpfs(mountpoints[SLOTS], b"", 0, Options::default()),
+            Err(EBUSY)
+        );
+        fs.umount_tmpfs(first).unwrap();
+        fs.mount_tmpfs(mountpoints[SLOTS], b"", 0, Options::default())
+            .unwrap();
+        assert_eq!(fs.tmpfs_mounts().count(), SLOTS);
+        assert!(fs.tmpfs_covering(mountpoints[SLOTS]).unwrap().id() > max_old);
+        assert!(fs.tmpfs_for(first).is_none());
+    }
+
+    #[test]
+    fn typed_mounts_can_be_populated_then_sealed_readonly() {
+        let mut ram = [0; PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let sys = mount(&mut fs, ROOT, b"sys", MS_NODEV | MS_NOEXEC, b"mode=0755");
+        fs.set_tmpfs_kind(sys, Kind::Sysfs).unwrap();
+        let attr = new_file(&mut fs, sys, b"online");
+        fs.write(attr, 0, b"0\n", false).unwrap();
+        assert_eq!(fs.seal_tmpfs(attr), Err(EINVAL));
+        fs.seal_tmpfs(sys).unwrap();
+        assert_eq!(fs.statfs(attr).unwrap().magic, 0x62656572);
+        assert!(fs.statfs(attr).unwrap().readonly);
+        assert_eq!(fs.regular(attr), Ok(&b"0\n"[..]));
+        assert_eq!(fs.write(attr, 0, b"1", false), Err(30));
+        assert_eq!(fs.chmod(attr, 0o600), Err(30));
+        assert_eq!(fs.mkdir(sys, b"read-only", 0o755, 0), Err(30));
     }
 }

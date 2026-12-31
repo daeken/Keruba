@@ -9,6 +9,13 @@ use keruba_linux::{
 #[derive(Default)]
 pub(crate) struct Mounts {
     pts: Option<Node>,
+    pub cmdline: vfs::info::CommandLine,
+}
+#[cfg(not(test))]
+impl Mounts {
+    pub fn new(cmdline: vfs::info::CommandLine) -> Self {
+        Self { pts: None, cmdline }
+    }
 }
 #[cfg(feature = "disk")]
 impl Mounts {
@@ -46,7 +53,17 @@ impl Kernel<'_> {
         let mut kind = [0; 32];
         let n = self.cstr(a[1], &mut name)?;
         let k = self.cstr(a[2], &mut kind)?;
-        let root = self.fs.chdir(self.task().cwd, &name[..n])?;
+        // Mount tools may pin a directory with O_PATH and name that
+        // descriptor through /proc/self/fd rather than look it up twice.
+        let cwd = self.task().cwd;
+        let root = match self.proc_link(cwd, &name[..n])? {
+            Some(ProcLink {
+                target: Target::File(node),
+                ..
+            }) => self.fs.chdir(node, b".")?,
+            Some(_) => return Err(20),
+            None => self.fs.chdir(cwd, &name[..n])?,
+        };
         const PROC_FLAGS: usize = vfs::MS_NOSUID | vfs::MS_NODEV | vfs::MS_NOEXEC;
         let allowed = MS_SILENT
             | match &kind[..k] {
@@ -55,6 +72,10 @@ impl Kernel<'_> {
                 #[cfg(feature = "disk")]
                 b"tmpfs" => vfs::tmpfs::FLAGS,
                 b"proc" => MS_RDONLY | PROC_FLAGS,
+                #[cfg(feature = "large-root")]
+                b"sysfs" => MS_RDONLY | PROC_FLAGS | MS_RELATIME,
+                #[cfg(feature = "large-root")]
+                b"devpts" => PROC_FLAGS | MS_RELATIME,
                 _ => 0,
             };
         if flags & !allowed != 0 {
@@ -67,7 +88,7 @@ impl Kernel<'_> {
             0
         };
         let options = &data[..len];
-        if &kind[..k] != b"tmpfs" && self.fs.next_dirent(root, 2)?.is_some() {
+        if !matches!(&kind[..k], b"tmpfs" | b"sysfs") && self.fs.next_dirent(root, 2)?.is_some() {
             return Err(BUSY);
         }
         match &kind[..k] {
@@ -114,6 +135,13 @@ impl Kernel<'_> {
                     vfs::tmpfs::Options::parse(options)?,
                 )?;
             }
+            #[cfg(feature = "large-root")]
+            b"sysfs" => {
+                if !options.is_empty() {
+                    return Err(UNSUPPORTED);
+                }
+                self.fs.mount_sysfs(root, flags & PROC_FLAGS, self.cpus)?;
+            }
             b"proc" => {
                 if !options.is_empty() {
                     return Err(UNSUPPORTED);
@@ -134,7 +162,11 @@ impl Kernel<'_> {
                     return Err(UNSUPPORTED);
                 }
                 #[cfg(feature = "disk")]
-                if self.fs.on_tmpfs(root) {
+                if self
+                    .fs
+                    .tmpfs_for(root)
+                    .is_some_and(|m| m.kind != vfs::tmpfs::Kind::Devtmpfs)
+                {
                     return Err(UNSUPPORTED);
                 }
                 if !options.split(|b| *b == b',').all(|s| {
@@ -148,7 +180,7 @@ impl Kernel<'_> {
                 let public = options
                     .split(|b| *b == b',')
                     .any(|o| o.starts_with(b"ptmxmode="));
-                self.fs.insert_newc(vfs::NewcEntry {
+                let entry = vfs::NewcEntry {
                     path: b"dev/pts/ptmx",
                     data: &[],
                     mode: S_IFCHR | if public { 0o666 } else { 0 },
@@ -156,7 +188,11 @@ impl Kernel<'_> {
                     gid: 0,
                     major: 5,
                     minor: 2,
-                })?;
+                };
+                #[cfg(feature = "large-root")]
+                self.fs.insert_pty(entry)?;
+                #[cfg(not(feature = "large-root"))]
+                self.fs.insert_newc(entry)?;
                 self.mounts.pts = Some(root);
             }
             _ => return Err(19),
@@ -198,7 +234,14 @@ impl Kernel<'_> {
         let root = self
             .fs
             .lookup(self.task().cwd, &name[..n], a[1] & UMOUNT_NOFOLLOW == 0)?;
-        if self.fs.tmpfs_mount().is_some_and(|m| m.root == root) {
+        if self.fs.tmpfs_for(root).is_some_and(|m| m.root == root) {
+            if self
+                .mounts
+                .pts
+                .is_some_and(|pts| self.fs.directory_within(pts, root))
+            {
+                return Err(BUSY);
+            }
             self.fs.umount_tmpfs(root)?;
         } else if self.fs.proc_root() == Some(root) {
             for task in self.tasks.iter().filter(|t| t.state != State::Free) {
@@ -218,13 +261,41 @@ impl Kernel<'_> {
         Ok(0)
     }
 
+    /// Namespace-local mount numbers, independent of device and inode
+    /// numbers. They may be reused after unmount (STATX_MNT_ID).
+    pub(crate) fn mount_id(&self, node: Node) -> Option<(u64, bool)> {
+        #[cfg(feature = "disk")]
+        {
+            if self.fs.in_proc(node) {
+                return Some((3, self.fs.proc_root() == Some(node)));
+            }
+            if let Some(pts) = self.mounts.pts
+                && self.fs.directory_within(node, pts)
+            {
+                return Some((5, node == pts));
+            }
+            if let Some(mount) = self.fs.tmpfs_for(node) {
+                return Some((16 + u64::from(mount.id()), mount.root == node));
+            }
+            if self.fs.on_ext4(node) {
+                return Some((2, self.fs.ext4_root() == Some(node)));
+            }
+            Some((1, node == ROOT))
+        }
+        #[cfg(not(feature = "disk"))]
+        {
+            let _ = node;
+            None
+        }
+    }
+
     pub(crate) fn mount_root(&self, node: Node) -> bool {
         #[cfg(feature = "disk")]
         if self.fs.ext4_root() == Some(node) {
             return true;
         }
         #[cfg(feature = "disk")]
-        if self.fs.tmpfs_mount().is_some_and(|m| m.root == node) {
+        if self.fs.tmpfs_for(node).is_some_and(|m| m.root == node) {
             return true;
         }
         self.mounts.pts == Some(node) || self.fs.proc_root() == Some(node)

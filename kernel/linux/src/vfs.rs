@@ -234,7 +234,7 @@ struct Inode {
     #[cfg(feature = "disk")]
     backing: Option<disk::Backing>,
     #[cfg(feature = "disk")]
-    tmpfs: bool,
+    tmpfs: Option<tmpfs::Slot>,
 }
 
 impl Inode {
@@ -260,7 +260,7 @@ impl Inode {
         #[cfg(feature = "disk")]
         backing: None,
         #[cfg(feature = "disk")]
-        tmpfs: false,
+        tmpfs: None,
     };
 
     fn changed(&mut self, _data: bool) {
@@ -297,7 +297,9 @@ pub struct Vfs<'a> {
     proc_flags: usize,
     proc_alias: Name,
     #[cfg(feature = "disk")]
-    tmpfs: Option<tmpfs::Mount>,
+    tmpfs: [Option<tmpfs::Mount>; tmpfs::SLOTS],
+    #[cfg(feature = "disk")]
+    next_tmpfs_id: u32,
     #[cfg(feature = "disk")]
     disk: Option<disk::Mount>,
     // One slot per live inode, shared by all hard links. Proc entries
@@ -351,7 +353,9 @@ impl<'a> Vfs<'a> {
             proc_flags: 0,
             proc_alias: Name::EMPTY,
             #[cfg(feature = "disk")]
-            tmpfs: None,
+            tmpfs: [const { None }; tmpfs::SLOTS],
+            #[cfg(feature = "disk")]
+            next_tmpfs_id: tmpfs::FIRST_ID,
             #[cfg(feature = "disk")]
             disk: None,
             #[cfg(feature = "disk")]
@@ -369,8 +373,8 @@ impl<'a> Vfs<'a> {
 
     pub fn noexec(&self, node: Node) -> bool {
         #[cfg(feature = "disk")]
-        if self.on_tmpfs(node) {
-            return self.tmpfs_mount().is_some_and(|m| m.flags & MS_NOEXEC != 0);
+        if let Some(mount) = self.tmpfs_for(node) {
+            return mount.flags & MS_NOEXEC != 0;
         }
         (node.special() || self.proc_root == Some(node)) && self.proc_flags & MS_NOEXEC != 0
     }
@@ -509,7 +513,7 @@ impl<'a> Vfs<'a> {
                         .and_then(|i| self.entries[i].as_ref());
                     dirent.map(|e| {
                         #[cfg(feature = "disk")]
-                        if let Some(mount) = self.tmpfs_mount().filter(|m| m.covered == e.node) {
+                        if let Some(mount) = self.tmpfs_covering(e.node) {
                             return mount.root;
                         }
                         e.node
@@ -829,10 +833,10 @@ impl<'a> Vfs<'a> {
         data: &[u8],
     ) -> Result<Node> {
         #[cfg(feature = "disk")]
-        let tmpfs = self.on_tmpfs(parent);
+        let tmpfs = self.inode(parent)?.tmpfs;
         #[cfg(feature = "disk")]
-        if tmpfs {
-            self.tmpfs_create_limit(metadata.mode, data.len())?;
+        if let Some(mount) = self.tmpfs_for(parent) {
+            self.tmpfs_create_limit(mount, metadata.mode, data.len())?;
         }
         let (index, node) = self.vacant_inode()?;
         let generation = node.generation.get();
@@ -1126,7 +1130,7 @@ impl<'a> Vfs<'a> {
         }
         while node != ROOT {
             #[cfg(feature = "disk")]
-            if let Some(mount) = self.tmpfs_mount().filter(|m| m.root == node) {
+            if let Some(mount) = self.tmpfs_for(node).filter(|m| m.root == node) {
                 node = mount.covered;
             }
             let parent = self.dir(node)?.parent;
@@ -1353,22 +1357,24 @@ impl<'a> Vfs<'a> {
             return Err(ENXIO);
         }
         #[cfg(feature = "disk")]
-        if self.on_ext4(node)
-            || (self.on_tmpfs(node)
-                && self
-                    .tmpfs_mount()
-                    .is_some_and(|m| m.flags & tmpfs::MS_STRICTATIME == 0))
         {
-            if self.readonly_ext4(node) {
-                return Ok(());
-            }
-            // Relatime permits one update after a change and refreshes
-            // at least once a day when a file continues to be read.
-            let m = self.inode(node)?.metadata;
-            let newer = |x: Timespec| (m.atime.sec, m.atime.nsec) > (x.sec, x.nsec);
-            if newer(m.ctime) && newer(m.mtime) && self.now.sec.saturating_sub(m.atime.sec) < 86400
+            let mount = self.tmpfs_for(node);
+            if self.readonly_ext4(node)
+                || mount.is_some_and(|m| m.readonly() || m.flags & tmpfs::MS_NOATIME != 0)
             {
                 return Ok(());
+            }
+            if self.on_ext4(node) || mount.is_some_and(tmpfs::Mount::relatime) {
+                // Relatime permits one update after a change and refreshes
+                // at least once a day when a file continues to be read.
+                let m = self.inode(node)?.metadata;
+                let newer = |x: Timespec| (m.atime.sec, m.atime.nsec) > (x.sec, x.nsec);
+                if newer(m.ctime)
+                    && newer(m.mtime)
+                    && self.now.sec.saturating_sub(m.atime.sec) < 86400
+                {
+                    return Ok(());
+                }
             }
         }
         let inode = &mut self.inodes[usize::from(node.index)];
@@ -1480,8 +1486,8 @@ impl<'a> Vfs<'a> {
     // if it still reaches the first byte being written.
     fn grow_extent(&mut self, index: usize, requested: usize, minimum: usize) -> Result<usize> {
         #[cfg(feature = "disk")]
-        let requested = if self.inodes[index].tmpfs {
-            requested.min(self.tmpfs_data_limit(index))
+        let requested = if let Some(slot) = self.inodes[index].tmpfs {
+            requested.min(self.tmpfs_data_limit(slot, index))
         } else {
             requested
         };
