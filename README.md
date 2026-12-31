@@ -6,7 +6,8 @@ Rust. Its goal is to run ordinary Linux programs unchanged. Today you can
 Arm VM. Ubuntu starts its own systemd, runs the journal and gives you a
 local Bash prompt with Python 3.14. Alpine starts OpenRC, lets you log
 in over SSH and can install packages. Both boot from writable ext4 disks.
-On x86-64, Alpine now boots to OpenRC and runs its native package manager.
+On x86-64, [Alpine](compat/x86_64/alpine/README.md) also boots to OpenRC,
+runs its own package manager and accepts local SSH sessions.
 
 Both architectures report `Linux 6.12.121-keruba` to `uname -sr`.
 Programs that check for Linux see the expected system name. The release
@@ -30,7 +31,7 @@ The version names our compatibility target. Some Linux features are
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static and musl programs |
-| [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Boots to a shell | Boots to a shell and installs packages |
+| [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Shell, SSH and offline packages | [Shell, SSH and offline packages](compat/x86_64/alpine/README.md) |
 | [Ubuntu Server 26.04.1 LTS](compat/ubuntu/cloud.md) | Full cloud root, systemd, Bash and Python 3.14.4 | Untested |
 | [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | Untested |
 | [Smaller Ubuntu systemd console](compat/ubuntu/README.md#start-a-systemd-console) | Boots to Bash with journald active | Untested |

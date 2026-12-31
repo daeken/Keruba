@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Pass an Alpine ext4 root between AArch64 Keruba and Linux, then review it."""
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -47,6 +48,18 @@ APK_LIBS = [LOADER, 'libapk.so.3.0.0 => /usr/lib/libapk.so.3.0.0',
 JQ_LIBS = [LOADER, 'libjq.so.1 => /usr/lib/libjq.so.1', 'libonig.so.5 => /usr/lib/libonig.so.5', LIBC]
 
 
+@dataclass(frozen=True)
+class Observations:
+    arch: str
+    base_files: list[str]
+    extra_files: list[str]
+    base_size: str
+    installed_size: str
+
+
+ARM = Observations('aarch64', BASE_FILES, EXTRA_FILES, '13.3 MiB', '14.4 MiB')
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -65,8 +78,12 @@ def plan(cpus):
         yield f'{cpus}cpu-{index:02}-{system}-{action}', system, action
 
 
-def drive(ticket, action):
-    script = (HERE / 'session.sh').read_bytes()
+def session(arch):
+    return (HERE / 'session.sh').read_bytes().replace(b'ld-musl-aarch64', f'ld-musl-{arch}'.encode())
+
+
+def drive(ticket, action, *, arch='aarch64'):
+    script = session(arch)
     start = f"sh -eu -s -- {action} {ticket} <<'KRBDONE'\n".encode()
     end = b"KRBDONE\nprintf '\\nSTATUS-%s\\n' \"$?\"\n"
     request = start + script + end
@@ -80,23 +97,25 @@ def system_name(system, *, baseline=False):
     return 'Linux ' + REF.LINUX_VERSION
 
 
-def expected(cpus, system, action, history, *, baseline=False):
+def expected(cpus, system, action, history, *, baseline=False, guest=ARM):
     bare = ' '.join(PACKAGES)
     full = ' '.join(sorted(PACKAGES + list(BASE['EXTRAS'])))
-    lines = [f'{system_name(system, baseline=baseline)} aarch64', 'alpine', str(cpus), '3.25.1', '/bin/busybox',
+    apk_libs = [line.replace('aarch64', guest.arch) for line in APK_LIBS]
+    jq_libs = [line.replace('aarch64', guest.arch) for line in JQ_LIBS]
+    lines = [f'{system_name(system, baseline=baseline)} {guest.arch}', 'alpine', str(cpus), '3.25.1', '/bin/busybox',
              'ef53', '1021994', 'default', ' * status: started', ' * status: started',
-             'locks-ok', 'apk-tools 3.0.12-r0, compiled for aarch64.', *BASE_FILES, *APK_LIBS,
+             'locks-ok', f'apk-tools 3.0.12-r0, compiled for {guest.arch}.', *guest.base_files, *apk_libs,
              bare if action in ('install', 'clean') else full]
     if action == 'install':
         lines += ['(1/4) Installing ed (1.22.6-r0)', '(2/4) Installing oniguruma (6.9.10-r0)',
                   '(3/4) Installing jq (1.8.2-r0)', '(4/4) Installing tree (2.3.2-r0)',
-                  'Executing busybox-1.38.0-r13.trigger', 'OK: 14.4 MiB in 30 packages']
+                  'Executing busybox-1.38.0-r13.trigger', f'OK: {guest.installed_size} in 30 packages']
     if action != 'clean':
-        lines += [*EXTRA_FILES, *JQ_LIBS, '10', 'tree v2.3.2', 'GNU ed 1.22.6']
+        lines += [*guest.extra_files, *jq_libs, '10', 'tree v2.3.2', 'GNU ed 1.22.6']
     if action == 'remove':
         lines += ['(1/4) Purging ed (1.22.6-r0)', '(2/4) Purging jq (1.8.2-r0)',
                   '(3/4) Purging oniguruma (6.9.10-r0)', '(4/4) Purging tree (2.3.2-r0)',
-                  'Executing busybox-1.38.0-r13.trigger', 'OK: 13.3 MiB in 26 packages']
+                  'Executing busybox-1.38.0-r13.trigger', f'OK: {guest.base_size} in 26 packages']
     return [*lines, full if action in ('install', 'verify') else bare, *history]
 
 
@@ -106,7 +125,7 @@ def linux_notice(line):
                         line) is not None
 
 
-def check_serial(serial, cpus, system, action, history, *, baseline=False):
+def check_serial(serial, cpus, system, action, history, *, baseline=False, guest=ARM):
     """The heredoc echoes format strings. Only its output has these full lines."""
     text = serial.decode().replace('\r', '')
     require(not any(s in text for s in ('[ !! ]', 'Kernel panic', 'panicked at', 'ERROR:', ' BUG: ', 'Oops:')),
@@ -118,9 +137,9 @@ def check_serial(serial, cpus, system, action, history, *, baseline=False):
             'ambiguous shell status')
     start, end, status = [lines.index(s) for s in ('ALPINE-BEGIN', 'ALPINE-END', 'STATUS-0')]
     require(start < end < status, 'out-of-order observation')
-    first = ('Keruba EL0 /sbin/init entry=' if system == 'keruba'
-             else 'Run /sbin/init as init process')
-    markers = [first, f'OpenRC 0.64.3 is starting up {system_name(system, baseline=baseline)} (aarch64)',
+    entry = 'CPL3' if guest.arch == 'x86_64' else 'EL0'
+    first = f'Keruba {entry} /sbin/init entry=' if system == 'keruba' else 'Run /sbin/init as init process'
+    markers = [first, f'OpenRC 0.64.3 is starting up {system_name(system, baseline=baseline)} ({guest.arch})',
                ' * Mounting /proc ... [ ok ]', ' * Mounting /run ... [ ok ]',
                ' * Caching service dependencies ... [ ok ]',
                ' * Setting hostname to alpine from /etc/hostname ... [ ok ]',
@@ -149,7 +168,7 @@ def check_serial(serial, cpus, system, action, history, *, baseline=False):
             require(match, f'unexpected shared object line {line!r}')
             line = match[1]
         observed.append(line.rstrip())
-    wanted = expected(cpus, system, action, history, baseline=baseline)
+    wanted = expected(cpus, system, action, history, baseline=baseline, guest=guest)
     for pos, (got, want) in enumerate(zip(observed, wanted), 1):
         require(got == want, f'observation {pos}: got {got!r}, expected {want!r}')
     require(len(observed) == len(wanted), 'extra or missing observation')
@@ -168,96 +187,126 @@ def write_json(path, data):
         stream.write('\n')
 
 
-def run_boot(case, disk, qemu, kernel, cpus, action, timeout):
+def boot_command(qemu, kernel, disk, cpus, *, system='keruba', guest=ARM, accel=None):
+    x86 = guest.arch == 'x86_64'
+    command = DISK['fixture_command'](qemu, kernel, None, disk, cpus=cpus, root=True, x86=x86, accel=accel)
+    if x86 and system == 'linux':
+        # Linux's jq may block on getrandom until the guest's entropy pool is ready.
+        command += ['-object', 'rng-random,filename=/dev/urandom,id=rng0',
+                    '-device', 'virtio-rng-pci,disable-legacy=on,rng=rng0']
+    return command
+
+
+def run_boot(case, disk, qemu, kernel, cpus, action, timeout, *, system='keruba', guest=ARM, accel=None):
     case.mkdir()
     shutil.copyfile(disk, case / 'root.img')
-    command = DISK['fixture_command'](qemu, kernel, None, case / 'root.img', cpus=cpus, root=True)
-    requests = drive(case.name, action)
+    command = boot_command(qemu, kernel, case / 'root.img', cpus, system=system, guest=guest, accel=accel)
+    requests = drive(case.name, action, arch=guest.arch)
     (case / 'stdin.bin').write_bytes(b''.join(send for _, send in requests))
     write_json(case / 'argv.json', command)
     _, _, status = SMOKE['boot'](command, timeout, case, drive=requests)
     write_json(case / 'status.json', status)
 
 
-def inspect_boot(case, qemu, kernel, cpus, system, action, history, before, *, baseline=False):
+def inspect_boot(case, qemu, kernel, cpus, system, action, history, before, *, baseline=False,
+                 guest=ARM, accel=None):
     disk = case / 'root.img'
-    command = DISK['fixture_command'](qemu, kernel, None, disk, cpus=cpus, root=True)
+    x86 = guest.arch == 'x86_64'
+    command = boot_command(qemu, kernel, disk, cpus, system=system, guest=guest, accel=accel)
     require(json.loads((case / 'argv.json').read_text()) == command, 'unexpected QEMU command')
     require((case / 'status.json').read_bytes() == b'0\n', 'nonzero QEMU exit')
     require(not (case / 'qemu-stderr.bin').read_bytes(), 'unexpected QEMU stderr')
-    sent = b''.join(data for _, data in drive(case.name, action))
+    sent = b''.join(data for _, data in drive(case.name, action, arch=guest.arch))
     require((case / 'stdin.bin').read_bytes() == sent, 'wrong serial input')
     observation = check_serial((case / 'serial.bin').read_bytes(), cpus, system, action, history,
-                               baseline=baseline)
+                               baseline=baseline, guest=guest)
     after = sha(disk)
     require(before != after, 'disk unchanged despite guest writes')
-    fsck = EXT4['check'](disk)
+    fsck = EXT4['check'](disk, x86=x86)
     paths = ['serial.bin', 'stdin.bin', 'argv.json', 'qemu-stderr.bin', 'status.json']
     return {'boot': case.name, 'disk_before': before, 'disk_after': after,
             'observations_sha256': observation, 'e2fsck': fsck.splitlines()[-1],
             'sha256': {file: sha(case / file) for file in paths}}
 
 
-def prepare(args, out):
+def prepare(args, out, *, x86=False, create=BASE['create']):
     out.mkdir(mode=0o700, parents=True)
     qemu = SMOKE['executable'](args.qemu)
     version = subprocess.check_output([qemu, '--version'], text=True).splitlines()[0]
     pin = f'QEMU emulator version {REF.QEMU_VERSION}'
-    require(version == pin or version.startswith(pin + ' '), 'unexpected QEMU version')
+    if not x86:
+        require(version == pin or version.startswith(pin + ' '), 'unexpected QEMU version')
     kernel = args.kernel
     if kernel is None:
-        build = subprocess.check_output(['bash', 'scripts/linux_build.sh', '--disk'],
-                                        text=True, cwd=ROOT)
+        command = ['bash', 'scripts/linux_build.sh', '--disk']
+        if x86:
+            command.append('--x86_64')
+        build = subprocess.check_output(command, text=True, cwd=ROOT)
         kernel = Path(build.splitlines()[-1])
     shutil.copyfile(kernel.expanduser(), out / 'keruba.Image')
     shutil.copyfile(args.linux_image.expanduser(), out / 'linux.Image')
     if args.disk:
         shutil.copyfile(args.disk.expanduser(), out / 'base.img')
     else:
-        BASE['create'](out / 'base.img')
-    write_json(out / 'machine.json', {'qemu': qemu, 'version': version, 'sha256': sha(Path(qemu)),
-                                      'cpus': [args.cpus] if args.cpus else [1, 4]})
+        create(out / 'base.img')
+    machine = {'qemu': qemu, 'version': version, 'sha256': sha(Path(qemu)),
+               'cpus': [args.cpus] if args.cpus else [1, 4]}
+    if x86:
+        machine['accel'] = args.accel
+    write_json(out / 'machine.json', machine)
 
 
-def run(args):
+def run(args, *, guest=ARM, root_sha=ROOT_SHA, linux_sha=REF.LINUX_IMAGE_SHA,
+        schema=SCHEMA, create=BASE['create']):
     out = args.out.expanduser().resolve()
     path = out / 'result.json'
-    schema = SCHEMA
+    x86 = guest.arch == 'x86_64'
     if args.review:
         recorded = json.loads(path.read_text())
+        allowed = (schema,) if x86 else (schema, BASELINE_SCHEMA)
         schema = recorded['schema']
-        require(schema in (SCHEMA, BASELINE_SCHEMA), 'unexpected evidence schema')
+        require(schema in allowed, 'unexpected evidence schema')
     else:
-        prepare(args, out)
+        prepare(args, out, x86=x86, create=create)
     machine = json.loads((out / 'machine.json').read_text())
     qemu = machine['qemu']
     require(machine['cpus'] in ([1], [4], [1, 4]), 'unexpected CPU plan')
-    require(machine['version'].split()[:4] == ['QEMU', 'emulator', 'version', REF.QEMU_VERSION],
-            'unexpected QEMU version')
+    version = machine['version']
+    accel = machine.get('accel')
     verify_file(Path(qemu), machine['sha256'])
-    verify_file(out / 'base.img', ROOT_SHA)
-    verify_file(out / 'linux.Image', REF.LINUX_IMAGE_SHA)
-    EXT4['check'](out / 'base.img')
+    if x86:
+        require(accel in ('kvm', 'tcg'), 'unexpected accelerator')
+        require(version == subprocess.check_output([qemu, '--version'], text=True).splitlines()[0],
+                'unexpected QEMU version')
+    else:
+        require(version.split()[:4] == ['QEMU', 'emulator', 'version', REF.QEMU_VERSION],
+                'unexpected QEMU version')
+    verify_file(out / 'base.img', root_sha)
+    verify_file(out / 'linux.Image', linux_sha)
+    EXT4['check'](out / 'base.img', x86=x86)
     headers = {system: sha(out / f'{system}.Image') for system in ('linux', 'keruba')}
     boots = []
     for cpus in machine['cpus']:
-        history, previous, before = [], out / 'base.img', ROOT_SHA
+        history, previous, before = [], out / 'base.img', root_sha
         for ticket, system, action in plan(cpus):
             print(f'Checking {ticket}', flush=True)
             history.append(ticket)
             kernel = out / f'{system}.Image'
             case = out / ticket
             if not args.review:
-                run_boot(case, previous, qemu, kernel, cpus, action, args.timeout)
+                run_boot(case, previous, qemu, kernel, cpus, action, args.timeout,
+                         system=system, guest=guest, accel=accel)
             record = inspect_boot(case, qemu, kernel, cpus, system, action, history, before,
-                                  baseline=schema == BASELINE_SCHEMA)
+                                  baseline=schema == BASELINE_SCHEMA, guest=guest, accel=accel)
             previous, before = case / 'root.img', record['disk_after']
             boots.append(record)
     for system, digest in headers.items():
         verify_file(out / f'{system}.Image', digest)
     report = {'schema': schema, 'cpus': machine['cpus'], 'qemu_version': REF.QEMU_VERSION,
-              'qemu_sha256': machine['sha256'], 'kernel_sha256': headers, 'base_sha256': ROOT_SHA,
-              'session_sha256': sha(HERE / 'session.sh'), 'boots': boots}
+              'qemu_sha256': machine['sha256'], 'kernel_sha256': headers, 'base_sha256': root_sha,
+              'session_sha256': hashlib.sha256(session(guest.arch)).hexdigest(), 'boots': boots}
+    if x86:
+        report.update(accel=accel, qemu_version=version)
     if args.review:
         require(report == recorded, 'record changed on independent review')
     else:

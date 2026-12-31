@@ -79,7 +79,7 @@ def fetch_verified(url, sha256, output):
     return sha256
 
 
-def create_from_archive(output, archive, sha256, *, inittab=INITTAB):
+def create_from_archive(output, archive, sha256, *, inittab=INITTAB, tools=EXT4['tools'], x86=False):
     """Format a checksum-verified tarball; optional bytes replace /etc/inittab.
 
     This accepts a caller-selected SHA-256 for alternative archives. The caller
@@ -96,13 +96,16 @@ def create_from_archive(output, archive, sha256, *, inittab=INITTAB):
             info.mtime = 0
             tar.addfile(info, io.BytesIO(content))
     with tempfile.NamedTemporaryFile() as generated:
-        proc = subprocess.run(EXT4['tools'](_CREATE, EXT4['UUID']), input=payload.getvalue(),
+        proc = subprocess.run(tools(_CREATE, EXT4['UUID']), input=payload.getvalue(),
                               stdout=generated, stderr=subprocess.PIPE)
         if proc.returncode:
             raise RuntimeError('Alpine fixture creation failed:\n' + proc.stderr.decode(errors='replace'))
         generated.flush()
         EXT4['_check_generated_geometry'](generated, 64, 32768, 1)
-        EXT4['check'](generated.name)
+        if x86:
+            EXT4['check'](generated.name, x86=True)
+        else:
+            EXT4['check'](generated.name)
         generated.seek(0)
         digest = hashlib.sha256()
         zero = bytes(1024 * 1024)

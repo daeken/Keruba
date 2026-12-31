@@ -48,12 +48,13 @@ gzip -n -c staged.tar
 """
 
 
-def inputs(cache):
+def inputs(cache, *, archive=MINI['ARCHIVE'].name, url=MINI['URL'], sha256=MINI['SHA256'],
+           pins=HERE / 'packages.sha256', repo=REPO):
     """Map paths and pinned digests to deterministic staging paths."""
     cache = Path(cache).expanduser()
-    yield cache / MINI['ARCHIVE'].name, MINI['URL'], MINI['SHA256'], 'root.tar.gz'
+    yield cache / archive, url, sha256, 'root.tar.gz'
     seen = set()
-    for line in (HERE / 'packages.sha256').read_text().splitlines():
+    for line in pins.read_text().splitlines():
         digest, filename = line.split()
         if not re.fullmatch('[a-f0-9]{64}', digest) or not re.fullmatch(r'[\w.+-]+\.apk', filename):
             raise ValueError('invalid package pin')
@@ -62,14 +63,18 @@ def inputs(cache):
             raise ValueError(f'duplicate package {package}')
         seen.add(package)
         destination = 'extras' if package in EXTRAS else 'packages'
-        yield cache / 'packages' / filename, REPO + filename, digest, f'{destination}/{filename}'
+        yield cache / 'packages' / filename, repo + filename, digest, f'{destination}/{filename}'
     if not set(EXTRAS).issubset(seen):
         raise ValueError('missing offline package')
 
 
 def fetch(cache=CACHE):
     """A verified cache is reusable. Never replace a mismatched file."""
-    for path, url, digest, _ in inputs(cache):
+    fetch_inputs(inputs(cache))
+
+
+def fetch_inputs(archives):
+    for path, url, digest, _ in archives:
         if path.exists():
             MINI['_verified_archive'](path, digest)
         else:
@@ -78,16 +83,20 @@ def fetch(cache=CACHE):
 
 
 def stage(cache):
+    command = MINI['EXT4']['tools'](_STAGE)
+    command[2:2] = ['--platform', 'linux/arm64']
+    return stage_inputs(inputs(cache), command)
+
+
+def stage_inputs(archives, command):
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode='w') as tar:
-        for path, _, digest, dest in inputs(cache):
+        for path, _, digest, dest in archives:
             data = MINI['_verified_archive'](path, digest)
             info = tarfile.TarInfo(dest)
             info.size = len(data)
             info.mode = 0o644
             tar.addfile(info, io.BytesIO(data))
-    command = MINI['EXT4']['tools'](_STAGE)
-    command[2:2] = ['--platform', 'linux/arm64']
     result = subprocess.run(command, input=payload.getvalue(), capture_output=True)
     if result.returncode:
         raise RuntimeError('Alpine installation failed:\n' + result.stderr.decode(errors='replace'))

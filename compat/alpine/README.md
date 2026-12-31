@@ -1,5 +1,7 @@
 # Alpine on Keruba · AArch64
 
+For the q35 guest, see [Alpine on x86-64](../x86_64/alpine/README.md).
+
 [Boot a new disk](../../README.md#boot-alpine-linux-on-aarch64) with the
 pinned AArch64 Rust target, QEMU 11.1.4 and the
 [offline formatter](../ext4/README.md). The formatter and package
