@@ -89,7 +89,7 @@ def main():
     parser.add_argument('--toolchains', type=Path, default=DEFAULT_CACHE,
                         help='directory containing the verified amd64-debs and arm64-debs caches')
     parser.add_argument('--out', type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument('--probe', choices=('native', 'ioprio'), default='native')
+    parser.add_argument('--probe', choices=('native', 'ioprio', 'cpu'), default='native')
     args = parser.parse_args()
     try:
         output = args.out.expanduser().resolve()
@@ -97,7 +97,7 @@ def main():
             source = HERE / 'pthread.c'
             output.mkdir(parents=True, exist_ok=True)
         else:
-            source = HERE.parent / 'thread-ioprio/pthread.c'
+            source = HERE.parent / f'thread-{args.probe}/pthread.c'
             output.mkdir(parents=True, mode=0o700)
         arches = CONTAINERS if args.arch == 'all' else (args.arch,)
         for arch in arches:

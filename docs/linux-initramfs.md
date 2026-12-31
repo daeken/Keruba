@@ -454,11 +454,22 @@ counts are captured when its address space leaves CPU 0.
 
 `clock_gettime` and `clock_getres` support process and thread CPU time,
 coarse realtime and monotonic time, and realtime and boottime alarm
-clocks. The thread CPU clock counts the calling thread's completed user
-and kernel time. The process CPU clock sums completed time from live and
-departed threads in that process. Coarse timestamps round down to the 2 ms
-scheduler tick. Reading an alarm clock does not provide a way to wake a
-suspended machine.
+clocks. Coarse timestamps round down to the 2 ms scheduler tick. Reading
+an alarm clock does not provide a way to wake a suspended machine.
+
+[CPU clock queries](../compat/thread-cpu/README.md) support glibc's
+`pthread_getcpuclockid` and `clock_getcpuclockid`. A thread can read
+another thread's clock in its own group. The process clock adds completed
+intervals from both live and departed threads. A child process remains
+visible until reaped. Saved clock IDs hold no references. Each lookup
+uses the numeric TID or PID anew.
+
+The virtual clock counts user time. Profiling and scheduler clocks both
+use the sum of user and kernel time in this implementation. The scheduler
+clock reports a nominal 1 ns resolution. Profiling and virtual clocks
+report 4 ms to match the 250 Hz Linux builds. Neither value describes
+the accuracy of a particular sample. Dynamic clocks cannot be used to
+create CPU timers.
 
 ## RAM files and terminals
 

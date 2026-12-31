@@ -120,6 +120,10 @@ impl Usage {
         self.kernel = self.kernel.saturating_add(other.kernel);
     }
 
+    pub(crate) fn user_time_ns(self) -> u64 {
+        self.user
+    }
+
     pub(crate) fn cpu_time_ns(self) -> u64 {
         self.user.saturating_add(self.kernel)
     }

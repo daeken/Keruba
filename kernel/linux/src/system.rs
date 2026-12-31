@@ -27,6 +27,7 @@ pub(crate) const INITIAL_HOSTNAME: [u8; 64] = {
 pub(crate) mod caps;
 #[cfg(all(test, not(any(feature = "disk", keruba_network))))]
 mod clock_tests;
+mod cpu_clock;
 mod limits;
 mod local;
 
@@ -62,7 +63,7 @@ pub(crate) enum RelativeTimeout {
 // Query clocks do not determine which clocks can create timers or sleeps.
 enum ClockQuery {
     Counter { realtime: bool, coarse: bool },
-    TaskCpu,
+    Cpu(cpu_clock::CpuClock),
 }
 
 impl ClockQuery {
@@ -76,13 +77,15 @@ impl ClockQuery {
                 (false, false)
             }
             CLOCK_MONOTONIC_COARSE => (false, true),
-            CLOCK_PROCESS_CPUTIME_ID | CLOCK_THREAD_CPUTIME_ID => return Ok(Self::TaskCpu),
-            _ => return Err(EINVAL),
+            _ => return cpu_clock::CpuClock::decode(clock).map(Self::Cpu),
         };
         Ok(Self::Counter { realtime, coarse })
     }
 
     fn resolution(&self) -> u64 {
+        if let Self::Cpu(cpu) = self {
+            return cpu.resolution();
+        }
         let tick = NS_PER_SEC.div_ceil(memory::counter_hz());
         if matches!(self, Self::Counter { coarse: true, .. }) {
             tick.max(COARSE_QUANTUM_NS)
@@ -272,10 +275,7 @@ impl Kernel<'_> {
     fn clock_gettime(&mut self, clock: i32, out: usize) -> Result<usize, i32> {
         let query = ClockQuery::parse(clock)?;
         let time = match query {
-            ClockQuery::TaskCpu if clock == CLOCK_PROCESS_CPUTIME_ID => {
-                self.process_usage(self.task().group).cpu_time_ns()
-            }
-            ClockQuery::TaskCpu => self.task().usage.cpu_time_ns(),
+            ClockQuery::Cpu(cpu) => cpu.sample(self)?,
             ClockQuery::Counter { realtime, coarse } => {
                 let offset = if realtime { self.realtime_offset } else { 0 };
                 let now = memory::nanos().saturating_add(offset);
@@ -302,6 +302,10 @@ impl Kernel<'_> {
 
     fn clock_getres(&mut self, clock: i32, out: usize) -> Result<usize, i32> {
         let query = ClockQuery::parse(clock)?;
+        if let ClockQuery::Cpu(cpu) = query {
+            // The null-output form is used by clock_getcpuclockid.
+            cpu.target(self, cpu_clock::Query::Resolution)?;
+        }
         if out != 0 {
             self.copyout(out, &time_bytes(query.resolution(), 1))?;
         }

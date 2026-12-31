@@ -62,10 +62,7 @@ fn clock_cpu_queries_include_only_the_callers_user_and_kernel_time() {
 
     for clock in [CLOCK_PROCESS_CPUTIME_ID, CLOCK_THREAD_CPUTIME_ID] {
         assert_eq!(query(&mut kernel, GETTIME, clock), 256 + 513);
-        assert_eq!(
-            query(&mut kernel, GETRES, clock),
-            NS_PER_SEC.div_ceil(memory::counter_hz())
-        );
+        assert_eq!(query(&mut kernel, GETRES, clock), 1);
     }
 }
 
@@ -96,4 +93,94 @@ fn clock_query_support_does_not_admit_alarm_timers_or_unsupported_writes() {
         assert_eq!(syscall(&mut kernel, GETRES, clock, 0), Err(EINVAL));
         assert_eq!(syscall(&mut kernel, GETTIME, clock, USER), Err(EINVAL));
     }
+}
+
+fn cpu_clock(id: i32, mode: i32) -> i32 {
+    (!id << 3) | mode
+}
+
+fn absent(k: &mut Kernel<'_>, clock: i32) {
+    for op in [GETTIME, GETRES] {
+        for out in [0, USER] {
+            assert_eq!(syscall(k, op, clock, out), Err(EINVAL));
+        }
+    }
+}
+
+#[test]
+fn negative_clocks_select_user_or_total_time_and_validate_even_without_output() {
+    let mut ram = [0; PAGE];
+    let mut k = kernel(&mut ram);
+    k.task_mut().usage.charge_user(10, 270);
+    k.task_mut().usage.charge_kernel(memory::nanos() - 101);
+    for owner in [0, 1] {
+        for scope in [0, 4] {
+            for (mode, time, res) in [(0, 361, 4_000_000), (1, 260, 4_000_000), (2, 361, 1)] {
+                let id = cpu_clock(owner, mode | scope);
+                assert_eq!(query(&mut k, GETTIME, id), time);
+                assert_eq!(query(&mut k, GETRES, id), res);
+                assert_eq!(syscall(&mut k, GETRES, id, 0), Ok(0));
+                assert_eq!(syscall(&mut k, GETTIME, id, 0), Err(14));
+                assert_eq!(syscall(&mut k, GETRES, id, USER + PAGE - 15), Err(14));
+            }
+            absent(&mut k, cpu_clock(owner, scope | 3));
+        }
+    }
+    absent(&mut k, i32::MIN);
+    absent(&mut k, cpu_clock(57, 6));
+}
+
+#[test]
+fn sibling_clocks_follow_live_tids_and_the_process_retains_each_departure_once() {
+    let mut ram = [0; PAGE];
+    let mut k = kernel(&mut ram);
+    let clone = [0x3d0f00, USER + PAGE, USER + 64, USER + 128, USER + 68, 0];
+    k.task_mut().usage.charge_user(0, 100);
+    assert_eq!(k.process_call(220, clone), Ok(2));
+    k.tasks[1].usage.charge_user(0, 200);
+    k.tasks[1].usage.charge_kernel(memory::nanos() - 300);
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(2, 5)), 200);
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(2, 6)), 500);
+    assert_eq!(query(&mut k, GETTIME, CLOCK_THREAD_CPUTIME_ID), 100);
+    assert_eq!(query(&mut k, GETTIME, CLOCK_PROCESS_CPUTIME_ID), 600);
+    absent(&mut k, cpu_clock(2, 2));
+
+    k.current = 1;
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(1, 6)), 100);
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(0, 6)), 500);
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(2, 2)), 600);
+    assert_eq!(syscall(&mut k, GETRES, cpu_clock(2, 2), 0), Err(EINVAL));
+    assert_eq!(k.process_call(93, [0; 6]), Err(crate::RESUME));
+    k.current = 0;
+    absent(&mut k, cpu_clock(2, 6));
+    assert_eq!(k.process_call(220, clone), Ok(3));
+    assert_eq!(k.find_tid(3), Some(1));
+    absent(&mut k, cpu_clock(2, 6));
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(3, 6)), 0);
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(1, 1)), 300);
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(1, 2)), 600);
+    k.current = 1;
+    assert_eq!(k.process_call(93, [0; 6]), Err(crate::RESUME));
+    k.current = 0;
+    absent(&mut k, cpu_clock(3, 6));
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(1, 2)), 600);
+}
+
+#[test]
+fn child_process_clock_is_readable_through_exit_until_parent_reaps_it() {
+    let mut ram = [0; PAGE];
+    let mut k = kernel(&mut ram);
+    assert_eq!(k.process_call(220, [17, 0, 0, 0, 0, 0]), Ok(2));
+    k.tasks[1].usage.charge_user(0, 500);
+    absent(&mut k, cpu_clock(2, 6));
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(2, 2)), 500);
+    k.current = 1;
+    k.memory.activate(k.spaces[k.task().mm].space());
+    k.exit_current(0);
+    k.current = 0;
+    k.memory.activate(k.spaces[k.task().mm].space());
+    assert_eq!(query(&mut k, GETTIME, cpu_clock(2, 2)), 500);
+    assert_eq!(k.process_call(260, [2, 0, 0, 0, 0, 0]), Ok(2));
+    absent(&mut k, cpu_clock(2, 2));
+    assert_eq!(query(&mut k, GETTIME, CLOCK_PROCESS_CPUTIME_ID), 0);
 }

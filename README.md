@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 48 cases on 1 and 4 CPUs | 48 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 53 cases on 1 and 4 CPUs | 53 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -94,6 +94,12 @@ idle I/O class for its temporary file cleanup job. That job previously
 exited with `211/IOPRIO`. [Two starts per boot](compat/ubuntu/service.md#temporary-file-cleanup)
 now pass on both architectures. Disk operations are still synchronous,
 so priority has no effect on disk request ordering.
+
+A program can [measure another thread's CPU time](compat/thread-cpu/README.md).
+The process total still includes a worker after it joins. In one test a
+worker spins without making any system calls. Its sibling wakes three
+times and checks that the worker has done more work each time, even
+on a single CPU.
 
 Alpine's musl uses a different way to wake several threads waiting on
 a condition variable. It asks the kernel to move waiters to the mutex
