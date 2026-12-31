@@ -57,6 +57,13 @@ variables, timeouts, signals, and starting a new program from a worker.
 One case creates and joins 128 workers in groups of four. Another has
 the main thread exit while a worker stays alive.
 
+[Nine more glibc cases](compat/thread-exit/README.md)
+also passed on Linux and Keruba on both architectures at one and four CPUs.
+They cancel a blocked worker, run its cleanup handler, and exercise robust
+mutexes. If an owner exits or replaces its program while holding a robust
+mutex, a waiter can detect the loss and repair the protected state.
+Priority-inheritance futexes are still unsupported.
+
 On Ubuntu Server, Python 3.14.4 can start a thread, append a value to a
 list and join the thread. A second check starts four workers together,
 gives each one a private value and sets its CPU affinity. After eight

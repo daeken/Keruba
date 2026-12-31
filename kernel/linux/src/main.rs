@@ -109,6 +109,7 @@ struct Task {
     signals: Signals,
     parent_death_signal: u8,
     clear_tid: usize,
+    robust_head: usize,
 }
 impl Task {
     const fn empty() -> Self {
@@ -133,6 +134,7 @@ impl Task {
             signals: Signals::new(),
             parent_death_signal: 0,
             clear_tid: 0,
+            robust_head: 0,
         }
     }
     fn ctx(&self) -> &ThreadContext {

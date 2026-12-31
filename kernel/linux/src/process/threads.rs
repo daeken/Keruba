@@ -92,8 +92,7 @@ impl Kernel<'_> {
             .iter()
             .position(|t| t.state == State::Free)
             .ok_or(11)?;
-        let tid = self.next_pid;
-        let next = tid.checked_add(1).ok_or(11)?;
+        let (tid, next) = self.reserve_tid()?;
         let parent = &self.tasks[self.current];
         let group = parent.group;
         let space = self.spaces[parent.mm].space();
@@ -225,6 +224,8 @@ impl Kernel<'_> {
 
     pub(super) fn retire_thread(&mut self, i: usize) {
         assert!(self.tasks[i].active());
+        self.tasks[i].pending.futex = None;
+        self.release_robust_list(i);
         self.clear_child_tid(i, self.tasks[i].clear_tid);
         self.release_vfork(i);
         self.release_task(i);
@@ -234,6 +235,13 @@ impl Kernel<'_> {
     /// return synchronously, so no sibling can have an outstanding ticket.
     pub(super) fn retire_siblings(&mut self) {
         let group = self.task().group;
+        // No member of this group will resume a wait from the old image.
+        // An exiting sibling must not consume an external waiter's wake.
+        for task in &mut self.tasks {
+            if task.group == group {
+                task.pending.futex = None;
+            }
+        }
         for i in 0..self.tasks.len() {
             if i != self.current && self.tasks[i].group == group && self.tasks[i].active() {
                 self.retire_thread(i);
@@ -250,6 +258,8 @@ impl Kernel<'_> {
     pub(super) fn become_leader(&mut self) {
         self.reparent_children(ParentChange::Exec);
         self.retire_siblings();
+        // The old list is keyed to the caller's original TID and VM.
+        self.release_robust_list(self.current);
         let group = self.task().group;
         self.release_vfork(self.current);
         if self.current != group.slot {

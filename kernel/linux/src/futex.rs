@@ -4,7 +4,10 @@
 use crate::{Kernel, RETRY, memory, resources, vm::Vm};
 use keruba_linux::vfs::Result;
 
+mod robust;
 mod selection;
+
+pub(crate) use robust::TID_MASK;
 
 const PRIVATE: u32 = 128;
 const REALTIME: u32 = 256;

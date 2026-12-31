@@ -829,7 +829,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity, sequence allocation, atomic compare and enrollment relative to wake, timeout, signal, exit and clear_child_tid. Compose single-step selection with wake counts, retry, cancellation and reuse."
+      "detail": "Establish private and shared key identity, sequence allocation, atomic compare and enrollment relative to wake, timeout, signal, exit and clear_child_tid. Compose single-step selection with wake counts, retry, cancellation and reuse. Relate robust-list cleanup to the retiring TID and old address space across exit and exec, including pending operations and shared backing."
     },
     {
       "id": "PO-M4-SPARSE",

@@ -108,6 +108,10 @@ Both the 16-slot and 32-slot configurations use this code. Given identity
 equality, it completes the oldest matching pending waiter. Forming the key,
 comparing and enrolling without an intervening wake, and sequencing timeout,
 signals, exit and retries remain obligations of the surrounding kernel.
+[Robust cleanup](../kernel/linux/src/futex/robust.rs) uses this same
+selection after checking the outgoing TID and writing the owner-death bit.
+List traversal, pending operations, checked copies and the ordering of
+that store with the wake and VM release are outside the proof.
 
 ## Shared-file adapter decision
 

@@ -97,6 +97,8 @@ impl Kernel<'_> {
         match num {
             90 | 91 => self.capability_call(num, a),
             98 => self.futex(a),
+            99 => self.set_robust_list(a[0], a[1]),
+            100 => self.get_robust_list(a[0] as i32, a[1], a[2]),
             101 => self.nanosleep(CLOCK_MONOTONIC, 0, a[0]),
             102 => self.getitimer(a[0] as i32, a[1]),
             103 => self.setitimer(a[0] as i32, a[1], a[2]),

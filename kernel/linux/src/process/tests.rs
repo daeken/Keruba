@@ -410,3 +410,194 @@ fn kill_accepts_a_worker_tid_but_targets_its_process() {
     k.memory.assert_drained();
     k.fs.assert_drained();
 }
+
+// Native 64-bit robust-list layout. The link follows the lock word, as
+// it does in a glibc mutex. None of these addresses overlap clone's TLS.
+const HEAD: usize = USER + 512;
+const LOCK: usize = USER + 640;
+const LINK: usize = LOCK + 32;
+const WAITERS: u32 = 1 << 31;
+const DIED: u32 = 1 << 30;
+
+fn robust_head(k: &mut Kernel<'_>, first: usize, pending: usize) {
+    for (address, value) in [
+        (HEAD, first),
+        (HEAD + 8, (-32isize) as usize),
+        (HEAD + 16, pending),
+    ] {
+        k.copyout(address, &value.to_le_bytes()).unwrap();
+    }
+    assert_eq!(k.dispatch(99, [HEAD, 24, 0, 0, 0, 0]), Ok(0));
+}
+
+fn robust_node(k: &mut Kernel<'_>, link: usize, next: usize, word: u32) {
+    k.copyout(link - 32, &word.to_le_bytes()).unwrap();
+    k.copyout(link, &next.to_le_bytes()).unwrap();
+}
+
+#[test]
+fn robust_registration_is_per_thread_and_reports_native_size() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    robust_head(&mut k, HEAD, 0);
+    assert_eq!(k.dispatch(99, [0, 23, 0, 0, 0, 0]), Err(22));
+    assert_eq!(spawn(&mut k), Ok(2));
+    assert_eq!(k.tasks[1].robust_head, 0);
+    let query = |k: &mut Kernel<'_>, tid, address| {
+        let args = [tid, address, USER + 8, 0, 0, 0];
+        #[cfg(keruba_x86)]
+        return k.dispatch_x86(274, args);
+        #[cfg(not(keruba_x86))]
+        k.dispatch(100, args)
+    };
+    assert_eq!(query(&mut k, 0, USER), Ok(0));
+    let read = |k: &Kernel<'_>, address| {
+        let mut bytes = [0; 8];
+        k.copyin(address, &mut bytes).unwrap();
+        usize::from_le_bytes(bytes)
+    };
+    assert_eq!(read(&k, USER), HEAD);
+    assert_eq!(read(&k, USER + 8), 24);
+    assert_eq!(query(&mut k, 2, USER), Ok(0));
+    assert_eq!(read(&k, USER), 0);
+    k.current = 1;
+    assert_eq!(query(&mut k, 1, USER), Ok(0));
+    assert_eq!(read(&k, USER), HEAD);
+    k.copyout(USER + 8, &0usize.to_le_bytes()).unwrap();
+    assert_eq!(query(&mut k, 0, TOP), Err(14));
+    assert_eq!(read(&k, USER + 8), 24);
+    k.exit_thread(0);
+    k.current = 0;
+    assert_eq!(query(&mut k, 2, USER), Err(3));
+    assert_eq!(k.clone_process([17, 0, 0, 0, 0, 0]), Ok(3));
+    assert_eq!(k.tasks[1].robust_head, 0);
+    k.current = 1;
+    k.exit_current(0);
+    k.current = 0;
+    assert_eq!(k.process_call(260, [3, 0, 0, 0, 0, 0]), Ok(3));
+    k.release_task(0);
+    k.memory.assert_drained();
+}
+
+#[test]
+fn robust_exit_marks_owned_words_preserves_other_owners_and_wakes_one() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(spawn(&mut k), Ok(2));
+    assert_eq!(spawn(&mut k), Ok(3));
+    k.current = 1;
+    robust_head(&mut k, LINK, LINK + 128);
+    robust_node(&mut k, LINK, LINK + 64, 2 | WAITERS);
+    robust_node(&mut k, LINK + 64, LINK + 128, 3 | WAITERS);
+    robust_node(&mut k, LINK + 128, HEAD, 2);
+    let wait = [LOCK, 0, (2 | WAITERS) as usize, 0, 0, 0];
+    for i in [0, 2] {
+        k.current = i;
+        assert_eq!(k.futex(wait), Err(RETRY));
+    }
+    k.current = 1;
+    k.exit_thread(0);
+    k.current = 0;
+    assert_eq!(word(&k, LOCK) as u32, DIED | WAITERS);
+    assert_eq!(word(&k, LOCK + 64) as u32, 3 | WAITERS);
+    assert_eq!(word(&k, LOCK + 128) as u32, DIED);
+    assert_eq!(k.futex(wait), Ok(0));
+    assert_eq!(k.futex([LOCK, 1, 3, 0, 0, 0]), Ok(1));
+    k.current = 2;
+    assert_eq!(k.futex(wait), Ok(0));
+    k.exit_thread(0);
+    k.current = 0;
+    k.release_task(0);
+    k.memory.assert_drained();
+}
+
+#[test]
+fn robust_pending_unlock_releases_waiter_without_marking_unowned_word() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(spawn(&mut k), Ok(2));
+    let wait = [LOCK, 0, 0, 0, 0, 0];
+    assert_eq!(k.futex(wait), Err(RETRY));
+    k.current = 1;
+    robust_head(&mut k, HEAD, LINK);
+    k.exit_thread(0);
+    k.current = 0;
+    assert_eq!(k.futex(wait), Ok(0));
+    assert_eq!(word(&k, LOCK), 0);
+    k.release_task(0);
+    k.memory.assert_drained();
+}
+
+#[test]
+fn robust_exec_releases_both_lists_before_worker_changes_tid() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    robust_head(&mut k, LINK, 0);
+    robust_node(&mut k, LINK, HEAD, 1);
+    assert_eq!(spawn(&mut k), Ok(2));
+    k.current = 1;
+    for (address, value) in [
+        (HEAD + 32, HEAD + 32),
+        (HEAD + 40, (-32isize) as usize),
+        (HEAD + 48, LINK + 64),
+    ] {
+        k.copyout(address, &value.to_le_bytes()).unwrap();
+    }
+    robust_node(&mut k, LINK + 64, HEAD + 32, 2);
+    assert_eq!(k.set_robust_list(HEAD + 32, 24), Ok(0));
+    k.copyout(USER, b"/missing\0").unwrap();
+    assert_eq!(k.process_call(221, [USER, 0, 0, 0, 0, 0]), Err(2));
+    assert_eq!(word(&k, LOCK), 1);
+    assert_eq!(word(&k, LOCK + 64), 2);
+    k.become_leader();
+    assert_eq!(word(&k, LOCK) as u32, DIED);
+    assert_eq!(word(&k, LOCK + 64) as u32, DIED);
+    assert_eq!(k.task().robust_head, 0);
+    assert_eq!(k.task().tid, 1);
+    k.release_task(0);
+    k.memory.assert_drained();
+}
+
+#[test]
+fn robust_exit_respects_walk_bound_and_unreadable_or_incomplete_records() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    for tid in 2..=5 {
+        assert_eq!(spawn(&mut k), Ok(tid));
+        k.current = 1;
+        match tid {
+            2 => assert_eq!(k.set_robust_list(TOP, 24), Ok(0)),
+            3 => robust_head(&mut k, 8, 0),
+            4 => robust_head(&mut k, LINK + 2, 0),
+            _ => {
+                robust_head(&mut k, LINK, LINK + 64);
+                robust_node(&mut k, LINK, LINK, 5);
+                robust_node(&mut k, LINK + 64, HEAD, 5);
+            }
+        }
+        k.exit_thread(0);
+        k.current = 0;
+        assert_eq!(k.process().threads, 1);
+        assert_eq!(k.spaces.refs(k.task().mm), 1);
+    }
+    assert_eq!(word(&k, LOCK) as u32, DIED);
+    assert_eq!(word(&k, LOCK + 64) as u32, DIED);
+    k.release_task(0);
+    k.memory.assert_drained();
+}
+
+#[test]
+fn tids_never_overlap_the_mutex_state_bits() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    k.next_pid = crate::futex::TID_MASK as i32;
+    assert_eq!(spawn(&mut k), Ok(crate::futex::TID_MASK as usize));
+    assert_eq!(spawn(&mut k), Err(11));
+    assert_eq!(k.clone_process([17, 0, 0, 0, 0, 0]), Err(11));
+    assert_eq!(k.process().threads, 2);
+    k.current = 1;
+    k.exit_thread(0);
+    k.current = 0;
+    k.release_task(0);
+    k.memory.assert_drained();
+}

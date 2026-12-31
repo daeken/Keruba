@@ -28,6 +28,16 @@ const CHILD_CLEARTID: usize = 0x200000;
 const CHILD_SETTID: usize = 0x1000000;
 
 impl Kernel<'_> {
+    // The high two bits of a robust mutex word are flags. Never issue an
+    // owner ID that could overlap them or alias an earlier lifetime.
+    fn reserve_tid(&self) -> Result<(i32, i32)> {
+        let tid = self.next_pid;
+        if tid <= 0 || tid as u32 > crate::futex::TID_MASK {
+            return Err(11);
+        }
+        Ok((tid, tid + 1))
+    }
+
     fn clone_process(&mut self, args: [usize; 6]) -> Result<usize> {
         let [flags, sp, ptid, tls, ctid, _] = args;
         if flags & threads::THREAD != 0 {
@@ -71,8 +81,7 @@ impl Kernel<'_> {
             .position(|t| t.state == State::Free)
             .ok_or(11)?;
         let new_table = self.tables.vacant()?;
-        let pid = self.next_pid;
-        let next = pid.checked_add(1).ok_or(11)?;
+        let (pid, next) = self.reserve_tid()?;
         let p = self.current;
         let parent = &mut self.tasks[p];
         let (new_mm, shared_context) = if vfork {
