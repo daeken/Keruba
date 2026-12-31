@@ -32,7 +32,7 @@ put that directory on `PATH` or set `VERUS` to its `verus` executable:
 VERUS=/absolute/path/to/verus python3 verification/verify.py
 ```
 
-For kernel development, add `--linked` to run only the 29 suites for
+For kernel development, add `--linked` to run only the 30 suites for
 code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
@@ -61,6 +61,7 @@ the same Rust bodies as the corresponding images.
 | [x86-64 user leaves](../verification/x86-leaf/README.md) | Exact 64-bit word classification, physical and permission fields, round trips and uniqueness in the x86-64 frame bank |
 | [ELF load segments](../verification/elf-load/README.md) | Role and window selection, checked relocation, exact file and virtual ranges, permissions, prefix overlap and segment limit |
 | [Private file mappings](../verification/file-tail/README.md) | Address-to-bit selection, reservation changes and the access classification for pages wholly beyond EOF |
+| [Anonymous reservations](../verification/sparse-bitmap/README.md) | Containing-page selection, exact single-page insertion and removal, isolation of every other bit and out-of-arena lookup and removal |
 | [Frame indices](../verification/frame-ids/README.md) | Partition of unused, recycled and leased indices, exact accounting, issue order, local updates and release after reported scrub |
 | [Space authority](../verification/space/README.md) | Per-slot generation and cut, composition with a selected frame record and checked identity batch arithmetic |
 | [Boot geometry](../verification/geometry/README.md) | The 512 MiB profile's accepted scalar inputs, exact pool and page-rounded disjointness of the input reservations |

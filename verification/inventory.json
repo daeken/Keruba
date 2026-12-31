@@ -329,6 +329,14 @@
       ]
     },
     {
+      "id": "M4-SPARSE-BITMAP",
+      "scope": "kernel/linux/src/sparse/bitmap.rs, containing-page selection and single-page edits",
+      "status": "verified",
+      "claim": "For the supplied bitmap over an aligned whole-word arena of 4 KiB pages, select the containing page for each in-range byte. Lookup reports that page's occupancy. Vacant insertion sets it and removal clears it and returns the old state. Other pages are unchanged. Lookup and removal outside the arena return false without mutation. VM composition, fork and bulk clearing remain caller obligations.",
+      "check": "python3 -B verification/sparse-bitmap/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-FILE-TAIL",
       "scope": "kernel/linux/src/file_tail.rs, a 512-page region, one reservation word and a supplied access",
       "status": "verified",
@@ -484,6 +492,7 @@
         "M4-SCHEDULER-SELECTION",
         "M4-RESOURCE-LIFETIME",
         "M4-FUTEX-WAKE",
+        "M4-SPARSE-BITMAP",
         "PO-M4-THREADS",
         "PO-M4-FUTEX",
         "PO-M4-SPARSE",

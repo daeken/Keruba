@@ -83,6 +83,15 @@ paths for their workloads. [Dispatch](../kernel/linux/src/scheduler.rs),
 [Arm SMP record](../compat/results/arm64-smp-2026-12-31.json),
 [q35 runs](../compat/results/README.md#x86-64-on-q35).
 
+## Untouched reservations
+
+Every profile uses the same [anonymous reservation bitmap](../kernel/linux/src/sparse.rs).
+Its [verified operations](../verification/sparse-bitmap/README.md) select
+a page and test or change its bit. The memory service must select the right
+bitmap, keep it consistent with private, file-backed and shared pages,
+and copy or clear it at the right point in a space's lifetime. These
+obligations are tracked in `PO-M4-SPARSE`.
+
 ## Thread ownership and waiting
 
 Both architectures and all image profiles use the same entry operations in

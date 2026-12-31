@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 LINKED = ("frame-window", "retirement", "text-leaf", "shared-cache", "shared-budget", "x86-leaf", "x86-banks",
-          "elf-load", "file-tail",
+          "elf-load", "file-tail", "sparse-bitmap",
           "frame-ids", "space", "geometry",
           "range", "virtqueue", "handoff", "exchange", "selection", "resource-lifetime", "futex-wake", "ext4-record",
           "block-range", "journal-plan", "journal-order", "journal-replay", "ext4-groups", "ext4-search", "ext4-packing",
