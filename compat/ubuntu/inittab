@@ -1,0 +1,8 @@
+::sysinit:/opt/keruba/busybox mount -n -t proc proc /proc
+::sysinit:/opt/keruba/busybox mount -n -t tmpfs -o mode=755 tmpfs /run
+::sysinit:/opt/keruba/busybox mkdir -m 1777 /run/lock
+ttyAMA0::wait:/opt/keruba/busybox sh /opt/keruba/console.sh
+::wait:/opt/keruba/busybox umount -n /run
+::wait:/opt/keruba/busybox sync
+::wait:/opt/keruba/busybox mount -n -t ext4 -o remount,ro /dev/vda /
+::once:/opt/keruba/busybox poweroff -f

@@ -1,0 +1,100 @@
+# Ubuntu on AArch64
+
+Keruba boots a 256 MiB journaled ext4 disk containing the complete
+[Ubuntu Base 26.04.1 arm64 archive](https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/).
+Ubuntu's unmodified Bash runs as a login shell. A session on Keruba printed
+
+```text
+ubuntu# uname -a
+Keruba keruba 0.1.0 Keruba Linux personality aarch64 GNU/Linux
+ubuntu# grep PRETTY /etc/os-release
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+ubuntu# dpkg-query -W bash dash libc6
+bash    5.3-2ubuntu1
+dash    0.5.12-12ubuntu3
+libc6:arm64    2.43-2ubuntu2.3
+```
+
+Ubuntu Base ships without a bootable init. [The builder](base.py) adds a
+static BusyBox in `/opt/keruba`, an init symlink, [inittab](inittab) and
+a [console script](console.sh). BusyBox mounts proc and tmpfs, then runs
+Ubuntu's `/bin/bash`. The normal command search path contains Ubuntu's
+programs. When Bash exits, init unmounts `/run`, syncs the disk, remounts
+the root read-only and powers down.
+
+Running Ubuntu Server's own systemd as PID 1 is a separate milestone.
+The Base check exercises the package database. It does not install or
+upgrade packages.
+
+## Start a shell
+
+Use the [Arm prerequisites](../../README.md#boot-alpine-linux-on-aarch64)
+including the pinned formatter container, and build the
+[pinned BusyBox](../m4/README.md#reproduce) through the BusyBox build step.
+The Linux reference kernel is only needed for comparisons. Run these
+commands from the repository root.
+
+```sh
+python3 -B compat/ubuntu/base.py fetch
+python3 -B compat/ubuntu/console.py
+```
+
+The first command downloads the archive into `~/keruba-oracle/ubuntu/aarch64`
+or verifies the existing copy. The second creates a disposable disk offline,
+builds Keruba and opens a serial console on four virtual CPUs. Use
+`--cpus 1` for a single CPU. Use `exit` to shut down cleanly.
+
+**To keep changes**, create your own disk once. The builder refuses to
+overwrite it.
+
+```sh
+python3 -B compat/ubuntu/base.py create ~/keruba-oracle/ubuntu/aarch64/root.img
+```
+
+Reuse this command on each boot. Only one guest should open the disk at
+a time.
+
+```sh
+python3 -B compat/ubuntu/console.py --writable ~/keruba-oracle/ubuntu/aarch64/root.img
+```
+
+For example, run `echo hello > /root/message` and `exit`. Boot again and
+run `cat /root/message`. Files in `/run` live in memory until shutdown.
+For disposable boots from a **pristine** disk use `--disk PATH`. The
+launcher checks its digest before booting a private copy.
+
+The launcher uses `bash scripts/linux_build.sh --network --large-root`.
+The network build includes VirtIO entropy for glibc's `AT_RANDOM`. QEMU
+uses a restricted user network with no forwarded ports. The larger disk
+profile has 8,192 inode slots and 8,192 directory entry slots. The 16 MiB
+file data arena is shared between cached ext4 files and RAM filesystems.
+It loads file contents on demand. The machine has 512 MiB of RAM and a
+16-process limit.
+
+## Compare with Linux
+
+With the [Linux 6.12.121 reference](../m4/README.md#reproduce) cached,
+choose a new output directory on a volume with about 3 GiB free.
+
+```sh
+python3 -B compat/ubuntu/check.py target/ubuntu-base
+python3 -B compat/ubuntu/check.py --review target/ubuntu-base
+```
+
+The default run covers Keruba and Linux at one and four CPUs. Each pair
+starts with a fresh copy of the same disk. The guest checks Bash login
+and job control, Dash arithmetic, `uname`, Ubuntu's release, `dpkg-query`
+and a pipeline through `tr`. It writes markers under `/root` and `/run`.
+A second boot uses the first boot's disk and checks that only the root
+marker survived. `e2fsck -fn` must accept the disk after every shutdown.
+The review repeats the checks on saved commands, input, serial output,
+exit status and disk images without booting a guest.
+
+All eight boots and the subsequent review passed on 31 December 2026 UTC.
+The [fixture tests](test_base.py) also rebuilt the disk twice and compared
+Bash, Dash, glibc and the package database byte for byte with the archive.
+
+| Input | SHA-256 |
+| --- | --- |
+| Ubuntu Base tarball | `5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd` |
+| Pristine ext4 disk | `4b7db6b05adea69142bedb7bccf464b170cabfcc2c5352b5abb037d50a30fa50` |

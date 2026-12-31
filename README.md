@@ -3,7 +3,8 @@
 Keruba is an experimental operating system kernel written from scratch in
 Rust. Its goal is to run ordinary Linux programs unchanged. Today you can
 **boot Alpine on Keruba**, log in over SSH, install packages and keep files
-across reboots.
+across reboots. You can also boot **Ubuntu Base 26.04.1** on Arm and use
+Ubuntu's own Bash, GNU utilities and package database.
 
 On 64-bit Arm, Keruba starts Alpine's own `/sbin/init` directly from
 a writable ext4 disk. BusyBox runs as process 1. It asks OpenRC to set
@@ -23,8 +24,9 @@ Keruba alpine 0.1.0 Keruba Linux personality aarch64 Linux
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
-| Program loading | Static programs and Alpine's dynamically linked musl programs | Static programs |
+| Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static programs |
 | [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Boots to a shell | Untested |
+| [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control and persistent files | Untested |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
 runs as root. The test machines have 512 MiB of RAM and room for 16
@@ -80,6 +82,24 @@ Files under `/run` disappear. The serial guest has no network interface.
 For a **temporary SSH session**, follow the [Dropbear setup](compat/alpine/README.md#local-ssh-console)
 and run `python3 -B compat/alpine/console.py --cpus 4`. It forwards a port
 on localhost and throws away its private disk when you exit.
+
+## Boot Ubuntu Base on AArch64
+
+Ubuntu Base provides the command-line programs. A small BusyBox init
+starts the console. **Ubuntu Server with systemd is still in progress.**
+
+With the [pinned Arm BusyBox](compat/m4/README.md#reproduce) and the
+formatter container above cached, run these commands from the checkout.
+
+```sh
+python3 -B compat/ubuntu/base.py fetch
+python3 -B compat/ubuntu/console.py
+```
+
+At `ubuntu# ` try `uname -a`, `cat /etc/os-release` and
+`dpkg-query -W bash dash libc6`. Type `exit` to shut down.
+The launcher discards this disk on exit. The [Ubuntu guide](compat/ubuntu/README.md)
+shows how to keep a disk and how to repeat the eight-boot comparison.
 
 ## How much is verified?
 
