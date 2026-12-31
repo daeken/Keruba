@@ -15,7 +15,7 @@ static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
 static mut RESERVATIONS: super::ReservationTable = [[super::ReservedPages::EMPTY; REGIONS]; SPACES];
 // The linker includes the entire writeback arena in the kernel-only BSS.
 #[cfg(feature = "disk")]
-#[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
+#[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_staging"))]
 static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_BLOCKS] =
     [[0; keruba_linux::ext4::BLOCK_SIZE]; keruba_linux::vfs::disk::STAGE_BLOCKS];
 #[cfg(feature = "disk")]
@@ -24,7 +24,7 @@ static mut DISK_TABLES: keruba_linux::vfs::DiskTables = keruba_linux::vfs::DiskT
 #[cfg(keruba_shared)]
 static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::EMPTY;
 #[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
-static mut FILES: [u8; layout::MAX_ARCHIVE] = [0; layout::MAX_ARCHIVE];
+static mut FILES: [u8; layout::FILE_ARENA] = [0; layout::FILE_ARENA];
 
 pub(super) struct Mmu {
     tables: &'static mut Tables,

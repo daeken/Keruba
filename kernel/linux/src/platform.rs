@@ -34,6 +34,10 @@ unsafe extern "C" {
     static __server_start: u8;
     #[cfg(feature = "server-root")]
     static __server_end: u8;
+    #[cfg(feature = "server-root")]
+    static __staging_start: u8;
+    #[cfg(feature = "server-root")]
+    static __staging_end: u8;
     static __stack_bottom: u8;
     static __secondary_stacks: u8;
     static __emergency_stacks: u8;
@@ -200,7 +204,10 @@ impl Tables {
             // Only CPU 0 sees the file-cache window and high VFS tables.
             // Their kernel aliases are privileged and execute-never.
             #[cfg(keruba_shared)]
-            if layout::SHARED.contains(&pa) || layout::WORKSPACE.contains(&pa) {
+            if layout::SHARED.contains(&pa)
+                || layout::WORKSPACE.contains(&pa)
+                || layout::WRITEBACK.contains(&pa)
+            {
                 self.ram.set((pa / BLOCK) % 512, pa as u64 | KERNEL | 1);
                 continue;
             }
@@ -293,6 +300,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         #[cfg(feature = "server-root")]
         if (&raw const __server_start) as usize != layout::WORKSPACE.start
             || (&raw const __server_end) as usize > layout::WORKSPACE.end
+            || (&raw const __staging_start) as usize != layout::WRITEBACK.start
+            || (&raw const __staging_end) as usize > layout::WRITEBACK.end
         {
             return Err("workspace mismatch");
         }
@@ -353,6 +362,7 @@ const _: () = {
         assert!(layout::SHARED.end.is_multiple_of(BLOCK));
         assert!(layout::WORKSPACE.end.is_multiple_of(BLOCK));
         assert!(layout::SERVER_POOL.end.is_multiple_of(BLOCK));
+        assert!(layout::WRITEBACK.end.is_multiple_of(BLOCK));
         assert!(
             FRAMES
                 == user_leaf::FRAME_COUNT

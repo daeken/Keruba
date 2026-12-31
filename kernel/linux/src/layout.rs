@@ -40,6 +40,22 @@ pub const SERVER_POOL: Range<usize> = if cfg!(feature = "server-root") {
 };
 #[cfg(keruba_shared)]
 const _: () = assert!(SERVER_POOL.end <= RAM.end);
+/// Put the Server writeback staging area above the private banks. The
+/// file arena can then hold shared-library contents across process starts
+/// without moving the private banks or changing loader archive limits.
+#[cfg(keruba_shared)]
+pub const WRITEBACK: Range<usize> = if cfg!(feature = "server-root") {
+    SERVER_POOL.end..SERVER_POOL.end + 20 * 1024 * 1024
+} else {
+    SERVER_POOL.end..SERVER_POOL.end
+};
+#[cfg(keruba_shared)]
+const _: () = assert!(WRITEBACK.end <= RAM.end);
+pub const FILE_ARENA: usize = if cfg!(feature = "server-root") {
+    44 * 1024 * 1024
+} else {
+    MAX_ARCHIVE
+};
 
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 const _: () = assert!(POOL.end < POOL_EXTRA.start && POOL_EXTRA.end <= RAM.end);
@@ -71,7 +87,7 @@ pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
 
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 fn extra_overlaps(start: usize, end: usize) -> bool {
-    start < end && start < SERVER_POOL.end && POOL_EXTRA.start < end
+    start < end && start < WRITEBACK.end && POOL_EXTRA.start < end
 }
 
 /// The whole linked image, including tables, RAM filesystem arena, guard,
@@ -143,10 +159,11 @@ mod tests {
             assert_eq!(dtb_range(SERVER_POOL.start, 40), Err(Error::Dtb));
             assert_eq!(dtb_range(SERVER_POOL.end - 8, 40), Err(Error::Dtb));
         }
-        assert_eq!(
-            dtb_range(SERVER_POOL.end, 40).unwrap().start,
-            SERVER_POOL.end
-        );
+        if !WRITEBACK.is_empty() {
+            assert_eq!(dtb_range(WRITEBACK.start, 40), Err(Error::Dtb));
+            assert_eq!(dtb_range(WRITEBACK.end - 8, 40), Err(Error::Dtb));
+        }
+        assert_eq!(dtb_range(WRITEBACK.end, 40).unwrap().start, WRITEBACK.end);
         assert_eq!(
             admit(&boot, IMAGE.end, POOL_EXTRA.start, 40).unwrap_err(),
             Error::Dtb
@@ -184,8 +201,16 @@ mod tests {
                     Error::Initrd
                 );
             }
-            boot.initrd_start = SERVER_POOL.end;
-            boot.initrd_end = SERVER_POOL.end + PAGE;
+            if !WRITEBACK.is_empty() {
+                boot.initrd_start = WRITEBACK.end - PAGE;
+                boot.initrd_end = WRITEBACK.end + PAGE;
+                assert_eq!(
+                    admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap_err(),
+                    Error::Initrd
+                );
+            }
+            boot.initrd_start = WRITEBACK.end;
+            boot.initrd_end = WRITEBACK.end + PAGE;
             assert!(admit(&boot, IMAGE.end, INPUTS.start, 40).is_ok());
         }
     }

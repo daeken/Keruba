@@ -361,7 +361,7 @@ impl<'a> Vfs<'a> {
             [None; MAX_DIRENTS + info::SLOTS],
             [Name::EMPTY; MAX_INODES],
         );
-        let capacity = ram.len().min(crate::layout::MAX_ARCHIVE);
+        let capacity = ram.len().min(crate::layout::FILE_ARENA);
         #[cfg(all(feature = "large-root", not(target_os = "none")))]
         let directory_slots = tables::filled(namespace::SlotLinks::EMPTY);
         // tmpfs defaults until an explicit archive entry for "." or an

@@ -16,6 +16,12 @@ SECTIONS {
         __server_end = .;
     } :NONE
     ASSERT(__server_end <= 0x55c00000, "server workspace exceeds CPU 0 reservation")
+    .staging 0x5dc00000 (NOLOAD) : {
+        __staging_start = .;
+        *(.bss.keruba_staging)
+        __staging_end = .;
+    } :NONE
+    ASSERT(__staging_end <= 0x5f000000, "writeback exceeds CPU 0 reservation")
     . = 0x40080000;
     __image_start = .;
     .text : {

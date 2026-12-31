@@ -106,13 +106,14 @@ launcher, memory topology or peripherals.
 The optional Arm `--large-root` build adds a second 64 MiB bank of
 private frames at `0x4a000000..0x4e000000` and 16 MiB of shared file
 frames at `0x4e000000..0x4f000000`. The Arm `--server-root` build also
-reserves `0x4f000000..0x55c00000` for the VFS tables and staging area.
-It adds two more private banks at `0x55c00000..0x5dc00000` for a total
-of 256 MiB of private memory. CPU 0 has a 40 MiB stack on Server.
+reserves `0x4f000000..0x55c00000` for the VFS tables and 44 MiB of file
+storage. It adds two more private banks at `0x55c00000..0x5dc00000` for a
+total of 256 MiB of private memory. The 20 MiB disk writeback staging
+area occupies `0x5dc00000..0x5f000000`. CPU 0 has a 40 MiB stack on Server.
 
 All additional regions are excluded from the input mapping. Overlapping
 FDT or initrd inputs are rejected. Only CPU 0 maps the shared file frames
-and VFS workspace writable and non-executable in its privileged map.
+and both VFS areas writable and non-executable in its privileged map.
 Private banks have no identity mapping. The [descriptor proof](../verification/retirement/README.md)
 covers private frame words in the one-, two- and four-bank builds.
 The boot checks, shared mappings and hardware interpretation need

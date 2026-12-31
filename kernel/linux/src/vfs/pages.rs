@@ -2,7 +2,7 @@
 //! Truncate can extend a file with holes. Fallocate charges blocks without
 //! turning those holes into initialized data, and writes initialize pages.
 use super::{ENXIO, MAX_INODES, Result};
-use crate::layout::{MAX_ARCHIVE, PAGE};
+use crate::layout::{FILE_ARENA, PAGE};
 
 // Disk profiles also track unwritten tmpfs allocations. Keep the same
 // per-inode rounding bound by storing both page states in a single word.
@@ -11,7 +11,7 @@ const PER_WORD: usize = u64::BITS as usize / BITS;
 const COVER: usize = PER_WORD * PAGE;
 // The sum of tracked extents cannot exceed the arena. Each inode can
 // contribute at most one partially used word.
-const WORDS: usize = MAX_ARCHIVE.div_ceil(COVER) + MAX_INODES;
+const WORDS: usize = FILE_ARENA.div_ceil(COVER) + MAX_INODES;
 
 const _: () = assert!(WORDS <= u16::MAX as usize);
 
@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn arena_bound_covers_one_partial_word_per_inode() {
         let mut m = Pages::EMPTY;
-        let large = MAX_ARCHIVE - (MAX_INODES - 1);
+        let large = FILE_ARENA - (MAX_INODES - 1);
         #[cfg(feature = "server-root")]
         {
             // Build the final layout in one pass. Testing each insertion
