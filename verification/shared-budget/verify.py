@@ -24,6 +24,5 @@ MUTATIONS = (
 
 if __name__ == "__main__":
     os.environ.pop("KERUBA_X86_TEST", None)
-    os.environ.setdefault("RUST_MIN_STACK", str(64 << 20))
     verify(SOURCE, PROOF, MUTATIONS, "memory::shared::", 19,
            profile=("--features", "image,server-root", "--bin", "keruba-linux"))

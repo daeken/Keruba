@@ -23,6 +23,10 @@
 [build]
 target = "aarch64-unknown-none-softfloat"
 
+# Native tests construct kernel and Server fixtures on libtest threads.
+[env]
+RUST_MIN_STACK = { value = "67108864", force = false }
+
 [target.aarch64-unknown-none-softfloat]
 rustflags = [
   "-C", "linker=rust-lld",

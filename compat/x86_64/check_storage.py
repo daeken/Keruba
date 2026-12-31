@@ -227,7 +227,7 @@ def run(out, args):
     save(out, report)
     try:
         env = dict(os.environ, LC_ALL='C', TZ='UTC', PYTHONDONTWRITEBYTECODE='1', CARGO_TERM_COLOR='never',
-                   KERUBA_X86_TEST='1', RUST_MIN_STACK=str(16 << 20))
+                   KERUBA_X86_TEST='1')
         for name in ('RUSTC', 'CARGO_BUILD_RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER',
                      'CARGO_BUILD_RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER',
                      'RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_BOOTSTRAP'):

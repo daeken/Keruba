@@ -59,7 +59,6 @@ def host_cargo():
 def rust_test(out, cargo, name, test, settings, *, x86=False):
     print(name, flush=True)
     env = dict(os.environ, **settings)
-    env.setdefault('RUST_MIN_STACK', str(16 * 1024 * 1024))
     if x86:
         env['KERUBA_X86_TEST'] = '1'
     command = [*cargo, '--', '--ignored', '--exact', test]

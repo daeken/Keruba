@@ -210,6 +210,7 @@ def selftest():
             manifest['provenance'] = {'kernel_origin': 'supplied'}
             return {'qemu': Path('/placeholder/qemu'), 'clang': Path('/placeholder/clang'),
                     'cargo': Path('/placeholder/cargo'), 'host': 'test-host', 'guards': {}}
+        caller_stack = '33554432'
         for name, integrity in (('ok', None), ('child-fail', None), ('preflight-fail', None),
                                 ('changed', [None, None, RuntimeError('changed')])):
             evidence = path / name
@@ -218,7 +219,8 @@ def selftest():
             def fake_run(command, **kwargs):
                 calls.append(command)
                 if command[0] == '/placeholder/cargo':
-                    assert command[-1] == 'test-host' and 'RUST_MIN_STACK' not in kwargs['env']
+                    assert command[-1] == 'test-host'
+                    assert kwargs['env']['RUST_MIN_STACK'] == caller_stack
                 if '--out' in command:
                     step_out = Path(command[command.index('--out') + 1])
                     step_out.mkdir()
@@ -226,7 +228,8 @@ def selftest():
                 kwargs['stdout'].write(b'simulated step\n')
                 return SimpleNamespace(returncode=1 if name == 'child-fail' and len(calls) == 1 else 0)
             preflight = ValueError(f'failed at {path}') if name == 'preflight-fail' else fake_inputs
-            with mock.patch(__name__ + '.inspect_inputs', side_effect=preflight), \
+            with mock.patch.dict(os.environ, {'RUST_MIN_STACK': caller_stack}), \
+                 mock.patch(__name__ + '.inspect_inputs', side_effect=preflight), \
                  mock.patch(__name__ + '.verify_integrity', side_effect=integrity), \
                  mock.patch.object(subprocess, 'run', side_effect=fake_run), \
                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -307,7 +310,6 @@ def inspect_inputs(args, out, manifest, env):
         if value and (key.startswith('CARGO_PROFILE_') or key == 'RUSTC_BOOTSTRAP'
                       or (key.startswith('CARGO_TARGET_') and key.endswith(('_LINKER', '_RUSTFLAGS', '_RUNNER')))):
             raise RuntimeError(f'untracked toolchain override is set: {key}')
-    env['RUST_MIN_STACK'] = str(16 * 1024 * 1024)
     env['CARGO_BUILD_TARGET'] = 'aarch64-unknown-none-softfloat'
     env['CARGO_TARGET_DIR'] = str(out / 'cargo-target')
     toolchain, rust_version, host = installed_toolchain(env)
@@ -453,11 +455,7 @@ def execute(args, out):
             log_path = out / active['log']
             with log_path.open('xb') as log:
                 try:
-                    step_env = env.copy()
-                    if active['name'] == 'native-tests':
-                        # Only fixture-backed tests require a larger thread stack.
-                        step_env.pop('RUST_MIN_STACK', None)
-                    result = subprocess.run(expand(active['command'], paths), cwd=ROOT, env=step_env,
+                    result = subprocess.run(expand(active['command'], paths), cwd=ROOT, env=env,
                                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
                     code = result.returncode
                 except OSError as error:

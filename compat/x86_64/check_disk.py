@@ -136,8 +136,7 @@ def run(out, args):
               'clang': args.clang, 'native_tools': NATIVE, 'tools': tools, 'sources': inputs(), 'timeout': args.timeout,
               'images': images, 'probes': probes, 'suites': {}}
     save(out, report)
-    env = dict(os.environ, KERUBA_X86_TEST='1', LC_ALL='C', TZ='UTC', PYTHONDONTWRITEBYTECODE='1',
-               RUST_MIN_STACK=str(16 << 20))
+    env = dict(os.environ, KERUBA_X86_TEST='1', LC_ALL='C', TZ='UTC', PYTHONDONTWRITEBYTECODE='1')
     failures = []
     for item in guest_plan(args.cpus, args.timeout):
         name = item['name']
