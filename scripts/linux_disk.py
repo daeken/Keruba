@@ -104,6 +104,10 @@ def run(args):
         if args.root and args.linux_image and not args.read_only:
             print("Before exiting Linux, run sync and then "
                   "mount -n -t ext4 -o remount,ro /dev/vda / to leave a clean root.", file=sys.stderr)
+        # Alpine ash includes the current hostname and home directory in PS1.
+        # Allow the hostname to differ between a Linux and Keruba disk boot.
+        if args.root and not args.x86_64:
+            return SHELL["bridge"](command, prompts=(b"keruba$ ", b":~# "))
         return SHELL["bridge"](command)
 
 

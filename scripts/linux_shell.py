@@ -74,8 +74,11 @@ def qemu_command(qemu, kernel, image, *, cpus=1):
     return reference.qemu_command(qemu, kernel, image, cpus=cpus)
 
 
-def bridge(command):
-    """Relay raw terminal bytes. On non-terminal EOF, send a shell exit."""
+def bridge(command, *, prompts=(b'keruba$ ',)):
+    """Relay bytes once a shell is ready, including a prompt split across reads."""
+    if not prompts or not all(prompts):
+        raise ValueError('expected at least one nonempty shell prompt')
+    overlap = max(map(len, prompts)) - 1
     input_fd = sys.stdin.fileno()
     output_fd = sys.stdout.fileno()
     interactive = os.isatty(input_fd)
@@ -149,8 +152,8 @@ def bridge(command):
                             return status
                         if not ready:
                             observed = scan_tail + data
-                            ready = b"keruba$ " in observed
-                            scan_tail = observed[-7:]
+                            ready = any(token in observed for token in prompts)
+                            scan_tail = observed[-overlap:] if overlap else b''
                         while data:
                             written = os.write(output_fd, data)
                             data = data[written:]
