@@ -20,12 +20,17 @@ struct Group {
     dirs: u16,
 }
 
+// sparse_super places copies in group 1 and powers of 3, 5 and 7.
+// A 16-group filesystem ends at group 15, before the next copy in 25.
+const BACKUP_GROUPS: [u32; 5] = [1, 3, 5, 7, 9];
+pub(super) const MAX_BACKUPS: usize = BACKUP_GROUPS.len();
+const _: () = assert!(MAX_GROUPS <= 16);
+
 #[derive(Clone)]
 pub(super) struct Groups {
     shape: Geometry,
     entries: [Group; MAX_GROUPS],
-    // sparse_super has copies at groups 1 and 3 in this profile.
-    backups: [u32; 2],
+    backups: [u32; MAX_BACKUPS],
 }
 
 fn descriptor(block: &Block, n: usize) -> &[u8; DESC_BYTES] {
@@ -42,13 +47,13 @@ impl Groups {
             return Err(EIO);
         }
         let count = shape.count();
-        if count > 1 && format.checksums.is_none() {
+        if count > MAX_GROUPS || (count > 1 && format.checksums.is_none()) {
             return Err(EOPNOTSUPP);
         }
         let mut groups = Self {
             shape,
             entries: [Group::default(); MAX_GROUPS],
-            backups: [per_group, per_group * 3],
+            backups: BACKUP_GROUPS.map(|group| group * per_group),
         };
         for n in 0..count {
             let desc = descriptor(descriptors, n);
@@ -83,7 +88,8 @@ impl Groups {
     }
 
     pub(super) fn backup_starts(&self) -> &[u32] {
-        &self.backups[..self.shape.count() / 2]
+        let copies = BACKUP_GROUPS.partition_point(|&group| (group as usize) < self.shape.count());
+        &self.backups[..copies]
     }
 
     pub(super) fn overhead(&self, reserved: u16) -> u32 {

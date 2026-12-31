@@ -236,6 +236,29 @@ impl Vfs<'_> {
         volume: &mut Volume,
         dev: &mut dyn Device,
         on_disk: bool,
+        meta: Metadata,
+    ) -> Result<u64> {
+        #[cfg(feature = "server-root")]
+        {
+            const SMALL_DIR_BYTES: usize = 128 * 1024;
+            let node = Node::new(i as u16, self.inodes[i].generation);
+            if self.disk_directory_size(node) <= SMALL_DIR_BYTES as u64 {
+                return self
+                    .encode_disk_directory::<SMALL_DIR_BYTES>(i, root, volume, dev, on_disk, meta);
+            }
+        }
+        self.encode_disk_directory::<DIR_BYTES>(i, root, volume, dev, on_disk, meta)
+    }
+
+    // Keep the large scratch space off the stack when the short path is used.
+    #[cfg_attr(feature = "server-root", inline(never))]
+    fn encode_disk_directory<const BYTES: usize>(
+        &self,
+        i: usize,
+        root: Node,
+        volume: &mut Volume,
+        dev: &mut dyn Device,
+        on_disk: bool,
         mut meta: Metadata,
     ) -> Result<u64> {
         let inode = &self.inodes[i];
@@ -246,7 +269,7 @@ impl Vfs<'_> {
         } else {
             self.dir(inode.parent)?.metadata.ino as u32
         };
-        let mut directory = [0; DIR_BYTES];
+        let mut directory = [0; BYTES];
         let len = dir::encode(
             ino,
             parent,

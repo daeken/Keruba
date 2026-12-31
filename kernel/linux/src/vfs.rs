@@ -68,14 +68,18 @@ pub const MS_NODEV: usize = 4;
 pub const MS_NOEXEC: usize = 8;
 // The disk profile admits a complete BusyBox applet installation plus
 // other userspace. Synthetic /proc entries have their own slots.
-const MAX_INODES: usize = if cfg!(feature = "large-root") {
+const MAX_INODES: usize = if cfg!(feature = "server-root") {
+    60_000
+} else if cfg!(feature = "large-root") {
     8192
 } else if cfg!(feature = "disk") {
     1024
 } else {
     128
 };
-const MAX_DIRENTS: usize = if cfg!(feature = "large-root") {
+const MAX_DIRENTS: usize = if cfg!(feature = "server-root") {
+    60_000
+} else if cfg!(feature = "large-root") {
     8192
 } else if cfg!(feature = "disk") {
     1536

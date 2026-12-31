@@ -1,5 +1,6 @@
 /* The raw Image starts at byte zero of .text. The ELF remains available for
-   debugging. Header image_size includes all NOBITS pages, including the stack. */
+   debugging. Header image_size includes the low BSS and guarded stacks.
+   The optional high workspace is reserved by layout::admit after FDT checks. */
 ENTRY(linux_start)
 PHDRS {
     rx PT_LOAD FLAGS(5);
@@ -7,6 +8,14 @@ PHDRS {
     rw PT_LOAD FLAGS(6);
 }
 SECTIONS {
+    /* Claim these input sections before the ordinary .bss.* wildcard.
+       They are cleared by CPU 0 only after checking both loader inputs. */
+    .server 0x4f000000 (NOLOAD) : {
+        __server_start = .;
+        *(.bss.keruba_server)
+        __server_end = .;
+    } :NONE
+    ASSERT(__server_end <= 0x55c00000, "server workspace exceeds CPU 0 reservation")
     . = 0x40080000;
     __image_start = .;
     .text : {
@@ -29,7 +38,7 @@ SECTIONS {
     .stack (NOLOAD) : {
         . += 4096;
         __stack_bottom = .;
-        . += 0x800000;
+        . += SIZEOF(.server) ? 0x2800000 : 0x800000;
         __stack_top = .;
         /* Guard plus 128 KiB per secondary. No secondary uses the boot stack. */
         __secondary_stacks = .;

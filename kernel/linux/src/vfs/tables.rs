@@ -21,7 +21,9 @@ pub(super) type DirectorySlots<'a> =
 type DirectorySlots<'a> = ();
 
 #[cfg(all(feature = "disk", any(test, target_os = "none")))]
-pub(super) const DISK_TABLES_BUDGET: usize = if cfg!(feature = "large-root") {
+pub(super) const DISK_TABLES_BUDGET: usize = if cfg!(feature = "server-root") {
+    70 * 1024 * 1024
+} else if cfg!(feature = "large-root") {
     7 * 1024 * 1024
 } else {
     1024 * 1024

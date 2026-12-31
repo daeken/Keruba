@@ -36,10 +36,11 @@ pub(crate) use reserve::Reserve;
 pub const BLOCK_SIZE: usize = 4096;
 pub const ROOT_INO: u32 = 2;
 pub const FIRST_INO: u32 = 11;
-const MAX_GROUPS: usize = 4;
+const MAX_GROUPS: usize = if cfg!(feature = "server-root") { 16 } else { 4 };
 pub(crate) const MAX_ORPHANS: usize = 32;
 const BITMAP_BITS: u32 = BLOCK_SIZE as u32 * 8;
-pub const MAX_INODES: u32 = BITMAP_BITS * MAX_GROUPS as u32;
+// The inode admission limit is independent of the device capacity.
+pub const MAX_INODES: u32 = 131_072;
 
 pub type Block = [u8; BLOCK_SIZE];
 

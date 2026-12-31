@@ -71,7 +71,7 @@ the same Rust bodies as the corresponding images.
 | [ext4 range windows](../verification/ext4-window/README.md) | Source and destination slices for each edit, matching file offsets and earlier EOF prefix |
 | [ext4 cache packing](../verification/ext4-packing/README.md) | Positions of all bytes after rotating a packed tail, bounds and pairwise separation of live extents |
 | [ext4 block search](../verification/ext4-search/README.md) | Wraparound scan order, exact single-bit update, cursor advancement and exhaustion on a bounded allocation bitmap |
-| [ext4 block groups](../verification/ext4-groups/README.md) | Volume geometry, block coverage through the final group, disjoint bitmap slices and exact inode lookup |
+| [ext4 block groups](../verification/ext4-groups/README.md) | Geometry for up to 16 groups, block coverage through the final group, disjoint bitmap slices and exact inode lookup |
 | [ext4 directory records](../verification/ext4-record/README.md) | Exact record acceptance and forward progress, aligned placement and legal final padding for both 4 KiB directory layouts |
 | [SMP reservations](../verification/handoff/README.md) | Exclusive CPU, task, principal and space slot, exact free CPU mask, context recovery, stale receipt rejection and the exact conditions for a collection pass to clear all reservations |
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission, correct initialization and exact values at publication and claim, conditional on the raw atomic and cell adapters |

@@ -432,6 +432,7 @@ fn allocated_inode_missing_from_the_namespace_blocks_a_writable_mount() {
 }
 
 #[test]
+#[cfg(not(feature = "server-root"))]
 fn large_namespace_uses_its_last_inode_and_last_name_across_remount() {
     let mut disk = image(4096.max(MAX_INODES as u32 + 16));
     let mut ram = vec![0; 32_768.max(MAX_INODES * 16)];

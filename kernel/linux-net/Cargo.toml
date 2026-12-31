@@ -26,6 +26,7 @@ bench = false
 trace = []
 disk = []
 large-root = ["disk"]
+server-root = ["large-root"]
 
 [dependencies]
 smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp"] }

@@ -13,12 +13,15 @@ static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
 static mut RESERVATIONS: super::ReservationTable = [[super::ReservedPages::EMPTY; REGIONS]; SPACES];
 // The linker includes the entire writeback arena in the kernel-only BSS.
 #[cfg(feature = "disk")]
+#[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
 static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_BLOCKS] =
     [[0; keruba_linux::ext4::BLOCK_SIZE]; keruba_linux::vfs::disk::STAGE_BLOCKS];
 #[cfg(feature = "disk")]
+#[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
 static mut DISK_TABLES: keruba_linux::vfs::DiskTables = keruba_linux::vfs::DiskTables::EMPTY;
 #[cfg(keruba_shared)]
 static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::EMPTY;
+#[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
 static mut FILES: [u8; layout::MAX_ARCHIVE] = [0; layout::MAX_ARCHIVE];
 
 pub(super) struct Mmu {
@@ -85,6 +88,16 @@ unsafe fn start_personality(
         // SAFETY: validated nonempty input inside the read-only reservation.
         unsafe { core::slice::from_raw_parts(archive.start as *const u8, archive.len()) }
     };
+    // SAFETY: these zero-initialized objects are in a dedicated NOBITS
+    // section outside the low Image on server builds. Boot admission has
+    // excluded the loader inputs and verified the linker bounds. Only the
+    // bootstrap CPU maps these pages, and no references exist yet.
+    #[cfg(feature = "server-root")]
+    unsafe {
+        core::ptr::write_bytes(addr_of_mut!(FILES), 0, 1);
+        core::ptr::write_bytes(addr_of_mut!(STAGING), 0, 1);
+        core::ptr::write_bytes(addr_of_mut!(DISK_TABLES), 0, 1);
+    }
     // SAFETY: the FS arena is separately linked in BSS and passed on once.
     let files = unsafe { &mut *addr_of_mut!(FILES) };
     let ledger = unsafe { &mut *addr_of_mut!(LEDGER) };

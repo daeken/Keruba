@@ -20,6 +20,16 @@ pub const POOL_EXTRA: Range<usize> = 0x4a00_0000..0x4e00_0000;
 pub const SHARED: Range<usize> = POOL_EXTRA.end..0x4f00_0000;
 #[cfg(keruba_shared)]
 const _: () = assert!(SHARED.start < SHARED.end && SHARED.end <= RAM.end);
+/// Optional supervisor-only VFS tables and staging arena. Contiguous with
+/// the shared pool so both loader inputs can be checked against one span.
+#[cfg(keruba_shared)]
+pub const WORKSPACE: Range<usize> = if cfg!(feature = "server-root") {
+    SHARED.end..0x55c0_0000
+} else {
+    SHARED.end..SHARED.end
+};
+#[cfg(keruba_shared)]
+const _: () = assert!(WORKSPACE.start <= WORKSPACE.end && WORKSPACE.end <= RAM.end);
 
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 const _: () = assert!(POOL.end < POOL_EXTRA.start && POOL_EXTRA.end <= RAM.end);
@@ -51,7 +61,7 @@ pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
 
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 fn extra_overlaps(start: usize, end: usize) -> bool {
-    start < end && start < SHARED.end && POOL_EXTRA.start < end
+    start < end && start < WORKSPACE.end && POOL_EXTRA.start < end
 }
 
 /// The whole linked image, including tables, RAM filesystem arena, guard,
@@ -112,7 +122,11 @@ mod tests {
         assert_eq!(dtb_range(POOL_EXTRA.end - 8, 40), Err(Error::Dtb));
         assert_eq!(dtb_range(SHARED.start, 40), Err(Error::Dtb));
         assert_eq!(dtb_range(SHARED.end - 32, 40), Err(Error::Dtb));
-        assert_eq!(dtb_range(SHARED.end, 40).unwrap().start, SHARED.end);
+        if !WORKSPACE.is_empty() {
+            assert_eq!(dtb_range(WORKSPACE.start, 40), Err(Error::Dtb));
+            assert_eq!(dtb_range(WORKSPACE.end - 8, 40), Err(Error::Dtb));
+        }
+        assert_eq!(dtb_range(WORKSPACE.end, 40).unwrap().start, WORKSPACE.end);
         assert_eq!(
             admit(&boot, IMAGE.end, POOL_EXTRA.start, 40).unwrap_err(),
             Error::Dtb
@@ -134,8 +148,16 @@ mod tests {
                 admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap_err(),
                 Error::Initrd
             );
-            boot.initrd_start = SHARED.end;
-            boot.initrd_end = SHARED.end + PAGE;
+            if !WORKSPACE.is_empty() {
+                boot.initrd_start = WORKSPACE.end - 1;
+                boot.initrd_end = WORKSPACE.end + PAGE;
+                assert_eq!(
+                    admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap_err(),
+                    Error::Initrd
+                );
+            }
+            boot.initrd_start = WORKSPACE.end;
+            boot.initrd_end = WORKSPACE.end + PAGE;
             assert!(admit(&boot, IMAGE.end, INPUTS.start, 40).is_ok());
         }
     }

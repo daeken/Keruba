@@ -156,8 +156,20 @@ mod tests {
     fn arena_bound_covers_one_partial_word_per_inode() {
         let mut m = Pages::EMPTY;
         let large = MAX_ARCHIVE - (MAX_INODES - 1);
+        #[cfg(feature = "server-root")]
+        {
+            // Build the final layout in one pass. Testing each insertion
+            // separately would shift a quadratic number of packed offsets.
+            let mut used = 0;
+            for (i, end) in m.ends.iter_mut().enumerate() {
+                let len = if i == 1 { large } else { 1 };
+                used += len.div_ceil(COVER);
+                *end = used as u16;
+            }
+        }
         for i in (0..MAX_INODES).rev() {
             let len = if i == 1 { large } else { 1 };
+            #[cfg(not(feature = "server-root"))]
             m.resize(i, len);
             m.write(i, 0, len);
         }

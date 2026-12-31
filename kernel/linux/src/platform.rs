@@ -30,6 +30,10 @@ unsafe extern "C" {
     static __image_end: u8;
     static __ro_start: u8;
     static __rw_start: u8;
+    #[cfg(feature = "server-root")]
+    static __server_start: u8;
+    #[cfg(feature = "server-root")]
+    static __server_end: u8;
     static __stack_bottom: u8;
     static __secondary_stacks: u8;
     static __emergency_stacks: u8;
@@ -189,10 +193,10 @@ impl Tables {
             if layout::POOL_EXTRA.contains(&pa) {
                 continue;
             }
-            // Only CPU 0 sees the file-cache window. Its kernel alias
-            // is privileged and execute-never, including between leases.
+            // Only CPU 0 sees the file-cache window and high VFS tables.
+            // Their kernel aliases are privileged and execute-never.
             #[cfg(keruba_shared)]
-            if layout::SHARED.contains(&pa) {
+            if layout::SHARED.contains(&pa) || layout::WORKSPACE.contains(&pa) {
                 self.ram.set((pa / BLOCK) % 512, pa as u64 | KERNEL | 1);
                 continue;
             }
@@ -282,6 +286,12 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         if plan.extra_pool != layout::POOL_EXTRA {
             return Err("supplemental pool mismatch");
         }
+        #[cfg(feature = "server-root")]
+        if (&raw const __server_start) as usize != layout::WORKSPACE.start
+            || (&raw const __server_end) as usize > layout::WORKSPACE.end
+        {
+            return Err("workspace mismatch");
+        }
         #[cfg(feature = "disk")]
         let root = info.disk_root();
         #[cfg(not(feature = "disk"))]
@@ -337,6 +347,7 @@ const _: () = {
         assert!(layout::POOL_EXTRA.end.is_multiple_of(BLOCK));
         assert!(layout::SHARED.start.is_multiple_of(BLOCK));
         assert!(layout::SHARED.end.is_multiple_of(BLOCK));
+        assert!(layout::WORKSPACE.end.is_multiple_of(BLOCK));
         assert!(FRAMES == user_leaf::FRAME_COUNT + user_leaf::EXTRA_FRAMES);
     }
     #[cfg(not(feature = "large-root"))]

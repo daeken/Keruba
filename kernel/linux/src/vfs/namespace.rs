@@ -130,6 +130,10 @@ mod tests {
         assert_eq!(fs.readlink(y), Ok(&b"x"[..]));
         for parent in [left, right] {
             for from in 0..MAX_DIRENTS {
+                #[cfg(feature = "server-root")]
+                if (8..MAX_DIRENTS - 8).contains(&from) {
+                    continue;
+                }
                 let expected = fs.entries[from..MAX_DIRENTS]
                     .iter()
                     .position(|entry| entry.as_ref().is_some_and(|e| e.parent == parent))

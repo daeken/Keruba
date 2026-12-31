@@ -1,13 +1,13 @@
-//! Geometry and flat bitmap placement for up to four ext4 block groups.
+//! Common geometry and flat bitmap placement for up to sixteen ext4 block groups.
 
 use core::ops::Range;
 
 macro_rules! group_geometry_source {
     ($item:ident, $methods:ident, $facts:ident) => {
         $item! { const MIN_BLOCKS: u32 = 2048; }
-        $item! { const MAX_BLOCKS: u32 = 131072; }
-        $item! { const MAX_GROUPS: usize = 4; }
+        $item! { const MAX_GROUPS: usize = 16; }
         $item! { const MAX_BITS_PER_GROUP: u32 = 32768; }
+        $item! { const MAX_BLOCKS: u32 = MAX_GROUPS as u32 * MAX_BITS_PER_GROUP; }
         $item! { const MIN_INODES: u32 = 256; }
         $item! { const MAX_INODES: u32 = 131072; }
         $item! { const EIO: i32 = 5; }
@@ -26,19 +26,11 @@ macro_rules! group_geometry_source {
 
         $item! {
             fn group_at(bit: u32, width: u32) -> (group: usize)
-            [requires 1 <= width <= 32768, (bit as int) < 4 * width as int,
-             ensures group < 4, contains_bit(group as int, width as int, bit as int),
+            [requires 1 <= width <= 32768, (bit as int) < 16 * width as int,
+             ensures group < 16, contains_bit(group as int, width as int, bit as int),
                      group as int + 1 == covering_groups(bit as int + 1, width as int),]
             {
-                let group = if bit < width {
-                    0
-                } else if bit < 2 * width {
-                    1
-                } else if bit < 3 * width {
-                    2
-                } else {
-                    3
-                };
+                let group = (bit / width) as usize;
                 $facts! { group_cut(bit, width, group); }
                 group
             }
@@ -46,8 +38,8 @@ macro_rules! group_geometry_source {
 
         $item! {
             fn group_offset(width: u32, n: usize) -> (offset: u32)
-            [requires width <= 32768, n <= 4,
-             ensures offset as int == n as int * width as int, offset <= 131072,]
+            [requires width <= 32768, n <= 16,
+             ensures offset as int == n as int * width as int, offset <= 524288,]
             {
                 $facts! { small_product_bound(n as int, width as int); }
                 (n as u32) * width
@@ -56,7 +48,7 @@ macro_rules! group_geometry_source {
 
         $item! {
             fn bitmap_range(n: usize, width: u32) -> (range: Range<usize>)
-            [requires n < 4, 8 <= width <= 32768, width % 8 == 0,
+            [requires n < 16, 8 <= width <= 32768, width % 8 == 0,
              ensures bitmap_span(n, width, range),]
             {
                 let bytes = width / 8;
@@ -137,12 +129,14 @@ macro_rules! group_geometry_source {
                 }
 
                 pub(super) fn inode_slot(self, n: usize) -> (result: Option<Range<usize>>)
-                [requires valid(self), ensures slot_result(self, n, self.ipg, result),]
+                [requires valid(self), ensures inode_slot_result(self, n, result),]
                 {
                     if n >= self.count {
                         return None;
                     }
-                    Some(bitmap_range(n, self.ipg))
+                    let range = bitmap_range(n, self.ipg);
+                    $facts! { inode_bitmap_bound(self, n, range.end); }
+                    Some(range)
                 }
 
                 /// Return the owning group and zero-based index in its inode table.
@@ -204,12 +198,28 @@ mod tests {
             (single.count(), single.per_group(), single.ipg()),
             (1, 2048, 256)
         );
-        let max = Geometry::new(131072, 32768, 131072, 32768).unwrap();
-        assert_eq!(max.count(), 4);
-        assert_eq!(max.block_range(3), Some(98304..131072));
-        assert_eq!(max.block_slot(3), Some(12288..16384));
-        assert_eq!(max.inode_slot(3), Some(12288..16384));
-        assert_eq!(max.inode_location(131072), Some((3, 32767)));
+        let four = Geometry::new(131072, 32768, 131072, 32768).unwrap();
+        assert_eq!(four.count(), 4);
+        assert_eq!(four.block_range(3), Some(98304..131072));
+        assert_eq!(four.block_slot(3), Some(12288..16384));
+        assert_eq!(four.inode_slot(3), Some(12288..16384));
+        assert_eq!(four.inode_location(131072), Some((3, 32767)));
+
+        let max = Geometry::new(524288, 32768, 131072, 8192).unwrap();
+        assert_eq!(max.count(), 16);
+        for group in 0..16 {
+            let first_inode = group as u32 * 8192 + 1;
+            assert_eq!(max.inode_location(first_inode), Some((group, 0)));
+            assert_eq!(max.inode_location(first_inode + 8191), Some((group, 8191)));
+            assert_eq!(
+                max.block_slot(group),
+                Some(group * 4096..(group + 1) * 4096),
+            );
+        }
+        assert_eq!(max.block_range(15), Some(491520..524288));
+        assert_eq!(max.inode_slot(15), Some(15360..16384));
+        assert_eq!(max.block_range(16), None);
+        assert_eq!(max.inode_slot(16), None);
     }
 
     #[test]
@@ -228,13 +238,20 @@ mod tests {
         assert_eq!(geometry.inode_location(385), None);
         assert_eq!(geometry.inode_location(0), None);
         assert_eq!(geometry.block_slot(usize::MAX), None);
+
+        let short = Geometry::new(30721, 2048, 4096, 256).unwrap();
+        assert_eq!(short.count(), 16);
+        assert_eq!(short.block_range(15), Some(30720..30721));
+        assert_eq!(short.block_slot(15), Some(3840..4096));
+        assert_eq!(short.block_slot(16), None);
     }
 
     #[test]
     fn rejects_inconsistent_counts_alignment_and_excess_groups() {
         for (blocks, per_group, inodes, ipg) in [
             (2047, 2048, 256, 256),
-            (131073, 32768, 131072, 32768),
+            (524289, 32768, 131072, 8192),
+            (524288, 32768, 131328, 8208),
             (2048, 0, 256, 256),
             (2048, 2049, 256, 256),
             (2048, 2048, 256, 255),
@@ -247,6 +264,9 @@ mod tests {
                 Some(EIO)
             );
         }
-        assert_eq!(Geometry::new(8193, 2048, 1280, 256).err(), Some(EOPNOTSUPP));
+        assert_eq!(
+            Geometry::new(32769, 2048, 4352, 256).err(),
+            Some(EOPNOTSUPP)
+        );
     }
 }

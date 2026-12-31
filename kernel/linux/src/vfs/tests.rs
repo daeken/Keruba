@@ -414,11 +414,15 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
         #[cfg(feature = "large-root")]
         let tables = tables + core::mem::size_of_val(&*fs.directory_slots);
         assert!(tables <= tables::DISK_TABLES_BUDGET);
+        #[cfg(not(feature = "server-root"))]
         assert_eq!(
             core::mem::size_of::<crate::ext4::AllocationMap>(),
             16 * 1024
         );
-        if cfg!(feature = "large-root") {
+        if cfg!(feature = "server-root") {
+            assert!(core::mem::size_of::<disk::Placements>() <= 4 * 1024 * 1024);
+            assert!(core::mem::size_of::<Vfs<'static>>() <= 8 * 1024 * 1024);
+        } else if cfg!(feature = "large-root") {
             assert!(core::mem::size_of::<disk::Placements>() <= 260 * 1024);
             assert!(core::mem::size_of::<Vfs<'static>>() <= 512 * 1024);
         } else {

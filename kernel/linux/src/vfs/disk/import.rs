@@ -123,6 +123,8 @@ impl Vfs<'_> {
         let mut next_entry = 0;
         let mut reachable = 0;
         let mut links = [0u32; MAX_INODES];
+        #[cfg(feature = "server-root")]
+        let mut names = [0u16; MAX_DIRENTS];
         while scanned < pending {
             let index = usize::from(directories[scanned]);
             scanned += 1;
@@ -160,7 +162,7 @@ impl Vfs<'_> {
                     if id < FIRST_INO
                         || id > vol.inodes()
                         || matches!(name, b"." | b"..")
-                        || self.child(current, name).is_some()
+                        || (!cfg!(feature = "server-root") && self.child(current, name).is_some())
                     {
                         return Err(EIO);
                     }
@@ -227,6 +229,8 @@ impl Vfs<'_> {
                     return Err(EIO);
                 }
             }
+            #[cfg(feature = "server-root")]
+            self.check_imported_names(current, &mut names)?;
         }
         for (i, x) in self.inodes[..MAX_INODES].iter().enumerate() {
             if x.backing.is_some() && links[i] != x.metadata.nlink {
@@ -237,6 +241,30 @@ impl Vfs<'_> {
         // The validated bitmap count therefore also rules out unreachable
         // allocations. The reserved prefix includes the root and journal.
         if reachable != vol.inodes() - (FIRST_INO - 1) - vol.free_inodes() {
+            return Err(EIO);
+        }
+        Ok(())
+    }
+
+    /// Validate names before publishing the mount. Sort slot IDs for each
+    /// directory so a wide directory does not require one scan per entry.
+    #[cfg(feature = "server-root")]
+    fn check_imported_names(&self, parent: Node, scratch: &mut [u16; MAX_DIRENTS]) -> Result<()> {
+        let mut count = 0;
+        for slot in self.regular_entry_slots_from(parent, 0) {
+            scratch[count] = slot as u16;
+            count += 1;
+        }
+        let slots = &mut scratch[..count];
+        let name = |slot: u16| {
+            self.entries[usize::from(slot)]
+                .as_ref()
+                .expect("imported directory entry")
+                .name
+                .bytes()
+        };
+        slots.sort_unstable_by(|a, b| name(*a).cmp(name(*b)));
+        if slots.windows(2).any(|pair| name(pair[0]) == name(pair[1])) {
             return Err(EIO);
         }
         Ok(())
@@ -329,5 +357,58 @@ impl Vfs<'_> {
             })?;
         self.inodes[i].backing = Some(Backing::persisted(sectors, layout, unwritten));
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "server-root"))]
+mod tests {
+    use super::*;
+    use std::format;
+
+    #[test]
+    fn server_directory_checks_all_names_and_high_slots() {
+        let mut fs = Vfs::new(&mut []);
+        let index = MAX_INODES - 1;
+        let parent = Node::new(index as u16, 1);
+        fs.inodes[index] = Inode {
+            generation: 1,
+            metadata: Stat {
+                mode: S_IFDIR | 0o755,
+                ..Stat::default()
+            },
+            ..Inode::EMPTY
+        };
+        let child = Node::new(index as u16 - 1, 1);
+        fs.inodes[index - 1] = Inode {
+            generation: 1,
+            metadata: Stat {
+                mode: S_IFREG | 0o644,
+                ..Stat::default()
+            },
+            ..Inode::EMPTY
+        };
+        for slot in 0..MAX_DIRENTS {
+            let name = format!("entry-{:05}", slot * 37 % MAX_DIRENTS);
+            fs.set_entry(
+                slot,
+                Some(DirectoryEntry {
+                    parent,
+                    node: child,
+                    name: Name::new(name.as_bytes()).unwrap(),
+                    serial: slot as u64 + 1,
+                }),
+            );
+        }
+        let mut slots = [0; MAX_DIRENTS];
+        assert_eq!(fs.check_imported_names(parent, &mut slots), Ok(()));
+        let last = fs
+            .next_dirent(parent, (MAX_DIRENTS + 1) as u64)
+            .unwrap()
+            .unwrap();
+        assert_eq!(last.name, b"entry-59963");
+        let mut last_entry = fs.entries[MAX_DIRENTS - 1].unwrap();
+        last_entry.name = fs.entries[0].unwrap().name;
+        fs.set_entry(MAX_DIRENTS - 1, Some(last_entry));
+        assert_eq!(fs.check_imported_names(parent, &mut slots), Err(EIO));
     }
 }

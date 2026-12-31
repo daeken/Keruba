@@ -5,7 +5,7 @@ use super::{BLOCK_SIZE, Device, EIO, INODE_SIZE, S_IFREG, get16, get32};
 pub(super) const INO: u32 = 7;
 
 const FIRST_RESERVED_GDT: u32 = 2;
-const MAX_BACKUPS: usize = 2;
+use super::groups::MAX_BACKUPS;
 const POINTER_SIZE: usize = size_of::<u32>();
 const POINTERS: usize = BLOCK_SIZE / POINTER_SIZE;
 const DIND_OFFSET: usize = 0x28 + 13 * POINTER_SIZE;
@@ -226,6 +226,19 @@ mod tests {
         })
         .unwrap();
         assert_eq!(resize, [20]);
+    }
+
+    #[test]
+    fn claims_all_five_sparse_super_copies_on_a_server_disk() {
+        let backups = [32, 96, 160, 224, 288];
+        let (mut disk, inode) = shape(1, 20, &backups);
+        let mut resize = Vec::new();
+        validate(&mut disk, &inode, 1, &backups, |block| {
+            resize.push(block);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(resize, [20, 2, 34, 98, 162, 226, 290]);
     }
 
     #[test]

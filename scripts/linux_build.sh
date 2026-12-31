@@ -7,6 +7,7 @@ profile=image
 target=aarch64-unknown-none-softfloat
 disk=
 large=
+server=
 trace=
 for arg; do
     case "$arg" in
@@ -14,10 +15,15 @@ for arg; do
         --x86_64) target=x86_64-unknown-none ;;
         --disk) disk=,disk ;;
         --large-root) disk=,disk; large=,large-root ;;
+        --server-root) disk=,disk; large=,large-root; server=,server-root ;;
         --trace) trace=,trace ;;
-        *) echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root] [--trace]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root] [--trace]" >&2; exit 2 ;;
     esac
 done
+if [[ -n $server && $target == x86_64-unknown-none ]]; then
+    echo "--server-root needs the Arm memory layout" >&2
+    exit 2
+fi
 if [[ $target != x86_64-unknown-none ]]; then
     objcopy="$(python3 -B - <<'PY'
 from scripts.rust_tools import llvm_tool
@@ -28,7 +34,7 @@ print(tool)
 PY
 )"
 fi
-dest="$PWD/target/linux/$profile$disk$large$trace"
+dest="$PWD/target/linux/$profile$disk$large$server$trace"
 if [[ $target == x86_64-unknown-none ]]; then dest="$dest/x86_64"; fi
 if [[ $profile == network ]]; then
     build=(--manifest-path kernel/linux-net/Cargo.toml)
@@ -52,8 +58,9 @@ PY
     if [[ -n $trace ]]; then build+=(--features trace); fi
     if [[ -n $disk ]]; then build+=(--features disk); fi
     if [[ -n $large ]]; then build+=(--features large-root); fi
+    if [[ -n $server ]]; then build+=(--features server-root); fi
 else
-    build=(-p keruba-linux --features "image$disk$large$trace")
+    build=(-p keruba-linux --features "image$disk$large$server$trace")
 fi
 CARGO_TARGET_DIR="$dest" cargo build --offline --locked --release --target "$target" --bin keruba-linux "${build[@]}"
 elf="$dest/$target/release/keruba-linux"

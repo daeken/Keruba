@@ -50,11 +50,15 @@ volume formatted by a different tool can carry unsupported features.
 - Each block group can contain up to 32,768 inode slots. The disk build
   shares 1,024 active inodes and 1,536 directory entries between RAM and
   the imported tree. The Ubuntu `--large-root` profile provides 8,192
-  slots in each table. Synthetic proc entries have their own slots.
-  Disk capacity and namespace limits are independent.
+  slots in each table. The AArch64 `--server-root` build gives each
+  table 60,000 slots and supports up to 16 groups (2 GiB with 32,768
+  blocks per group). Both Ubuntu profiles cap the disk at 131,072
+  inode numbers. Synthetic proc entries have their own slots. Disk
+  capacity and the number of names Keruba can load are independent.
 - The 16 MiB [file cache](../compat/ext4/CACHE.md) includes RAM files.
   Keruba loads regular data on demand. Sparse [range I/O](../compat/ext4/RANGE.md)
-  supports edits through a logical file size of 512 MiB. Executables
+  supports edits through a logical file size of 512 MiB on the standard
+  profile and 2 GiB on the Server profile. Executables
   must fit in the arena. The extent map supports four inline extents or
   one level of leaves.
 - Both modern profiles read [indexed directories](../compat/ext4/INDEXED.md)
