@@ -161,7 +161,9 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
                     return Err(Error::Conflict);
                 }
             }
-            4 | 0x6474e550 | 0x6474e552 | 0x6474e553 => {
+            // Notes and GNU EH_FRAME, RELRO, PROPERTY and SFRAME carry
+            // metadata. Only PT_LOAD creates mappings.
+            4 | 0x6474e550 | 0x6474e552..=0x6474e554 => {
                 bytes(data, offset, filesz)?;
             }
             6 => {
@@ -407,6 +409,18 @@ mod tests {
         assert_eq!(plan.brk, 0x400000 + MAX_SEGMENTS * PAGE);
         w16(&mut bytes, 56, MAX_SEGMENTS as u16 + 1);
         assert!(matches!(parse(&bytes), Err(Error::Unsupported)));
+    }
+
+    #[test]
+    fn gnu_sframe_is_bounded_file_metadata() {
+        let mut v = image();
+        w16(&mut v, 56, 2);
+        w32(&mut v, 120, 0x6474e554);
+        w64(&mut v, 128, 4096 - 65);
+        w64(&mut v, 152, 65);
+        assert_eq!(parse(&v).unwrap().segments().len(), 1);
+        w64(&mut v, 152, 66);
+        assert!(matches!(parse(&v), Err(Error::Truncated)));
     }
 
     #[test]
