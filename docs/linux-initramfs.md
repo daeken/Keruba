@@ -284,8 +284,20 @@ do not update them. In the Server build, processes mapping executable
 pages of the same file can share frames when the offset and every byte,
 including zero padding, match. Existing mappings retain their versions
 after a file changes. The last reference releases the frame after
-withdrawal and scrub. If the snapshot store fills, the loader can still
-use private frames. The [descriptor proof](../verification/text-leaf/README.md)
+withdrawal and scrub.
+
+The dynamic loader often maps a whole library before replacing its
+writable segment. If the snapshot store fills partway through the next
+mapping, Keruba keeps the prefix when it contains reused pages. Only
+the remaining file data needs private frames. Without any reused pages,
+the entire mapping falls back to private frames. For `MAP_FIXED`, the
+loader checks space and reserves identities for the private pages
+before removing any old mapping. A failed allocation drops the temporary
+references and leaves the old bytes and permissions in place. The
+[host tests](../kernel/linux/src/shared_tests.rs) exercise replacement,
+fork, end-of-file faults and cleanup.
+
+The [descriptor proof](../verification/text-leaf/README.md)
 covers the allowed words, including rejection of writes. Reference
 counts, byte comparison and the hardware mapping sequence remain outside
 that proof.

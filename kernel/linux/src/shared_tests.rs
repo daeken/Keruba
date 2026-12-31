@@ -372,6 +372,145 @@ fn snapshot_capacity_failure_returns_pins_and_preserves_the_old_mapping() {
 
 #[cfg(feature = "server-root")]
 #[test]
+fn full_snapshot_store_shares_a_library_prefix_and_keeps_the_rest_private() {
+    check_mixed_library(false);
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn loader_can_replace_a_reservation_with_shared_text_and_a_private_tail() {
+    check_mixed_library(true);
+}
+
+#[cfg(feature = "server-root")]
+fn check_mixed_library(replace: bool) {
+    use crate::memory::FileFault;
+    let mut m = test_bank();
+    let mut owner = m.space().unwrap();
+    let mut client = m.space().unwrap();
+    let free = m.available();
+    let library = vec![0x35; TEXT_SLOTS * PAGE];
+    assert!(
+        m.map_text(&mut owner, VA..VA + library.len(), ROOT, 0, &library, false)
+            .unwrap()
+    );
+
+    // Model an existing library whose writable segment was remapped by
+    // the first loader. The second loader requests one longer span.
+    let offset = library.len() - 2 * PAGE;
+    let mut image = library[offset..].to_vec();
+    image.extend_from_slice(&[0x73; PAGE + 3]);
+    let start = VA + REGION - PAGE;
+    let split = start + 2 * PAGE;
+    let eof = split + 2 * PAGE;
+    let end = eof + PAGE;
+    if replace {
+        m.map_anonymous(&mut client, start..end, Perm::None, false)
+            .unwrap();
+        assert_eq!(m.available(), free);
+    }
+    assert!(
+        m.map_text(&mut client, start..end, ROOT, offset, &image, replace)
+            .unwrap()
+    );
+    assert_eq!(m.alias(&client, start), m.alias(&owner, VA + offset));
+    assert_eq!(
+        m.alias(&client, start + PAGE),
+        m.alias(&owner, VA + offset + PAGE)
+    );
+    assert!(m.alias(&client, split).is_none());
+    assert_eq!(client.resident(), 4);
+    assert_eq!(m.available(), free - 2);
+    m.activate(&client);
+    let mut got = [0; 4];
+    m.read(&client, split - 2, &mut got).unwrap();
+    assert_eq!(got, [0x35, 0x35, 0x73, 0x73]);
+    m.read(&client, split + PAGE, &mut got).unwrap();
+    assert_eq!(got, [0x73, 0x73, 0x73, 0]);
+    assert!(m.executable(&client, split));
+    assert_eq!(
+        m.file_fault(&client, eof, false, true),
+        Some(FileFault::BeyondEof)
+    );
+    assert_eq!(m.protect(&mut client, start, eof, Perm::Write), Err(13));
+    assert_eq!(m.write(&client, split, b"x"), Err(BAD_ADDRESS));
+
+    let child = m.duplicate(&client).unwrap();
+    assert_eq!(m.available(), free - 4);
+    m.map_anonymous(&mut client, split..eof, Perm::Write, true)
+        .unwrap();
+    m.write(&client, split, b"data").unwrap();
+    m.destroy(owner);
+    m.destroy(client);
+    m.activate(&child);
+    m.read(&child, split - 2, &mut got).unwrap();
+    assert_eq!(got, [0x35, 0x35, 0x73, 0x73]);
+    assert_eq!(m.shared.snapshots.used, 2);
+    m.destroy(child);
+    m.shared.assert_drained();
+    assert_eq!(m.available(), free);
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn failed_private_remainder_releases_new_and_reused_snapshot_pins() {
+    let mut m = test_bank();
+    let mut owner = m.space().unwrap();
+    let mut client = m.space().unwrap();
+    let free = m.available();
+    let library = vec![0x34; PAGE * (TEXT_SLOTS - 1)];
+    assert!(
+        m.map_text(&mut owner, VA..VA + library.len(), ROOT, 0, &library, false)
+            .unwrap()
+    );
+    // Page zero is present, page one takes the final snapshot slot and
+    // page two requires a private mapping identity, which is exhausted.
+    let mut request = [0x34; 3 * PAGE];
+    request[PAGE..].fill(0x57);
+    let mut occupied = m.space().unwrap();
+    let end = VA + request.len();
+    m.map_anonymous(&mut occupied, VA..end, Perm::Write, false)
+        .unwrap();
+    m.activate(&occupied);
+    m.write(&occupied, VA, b"old").unwrap();
+    m.write(&occupied, end - 4, b"tail").unwrap();
+    m.serial = u64::MAX;
+    assert_eq!(
+        m.map_text(
+            &mut client,
+            VA..VA + request.len(),
+            ROOT,
+            0,
+            &request,
+            false
+        ),
+        Err(NO_MEMORY)
+    );
+    assert_eq!(client.resident(), 0);
+    assert!((0..3).all(|i| !m.mapped(&client, VA + i * PAGE)));
+    assert_eq!(m.shared.snapshots.used, TEXT_SLOTS - 1);
+    assert_eq!(
+        m.map_text(&mut occupied, VA..end, ROOT, 0, &request, true),
+        Err(NO_MEMORY)
+    );
+    assert_eq!(m.shared.snapshots.used, TEXT_SLOTS - 1);
+    assert_eq!(m.available(), free - 3);
+    let mut got = [0; 4];
+    m.read(&occupied, VA, &mut got).unwrap();
+    assert_eq!(&got, b"old\0");
+    m.read(&occupied, end - 4, &mut got).unwrap();
+    assert_eq!(&got, b"tail");
+    m.write(&occupied, VA, b"ok").unwrap();
+    m.write(&occupied, end - 4, b"ok").unwrap();
+    m.destroy(occupied);
+    assert_eq!(m.available(), free);
+    m.destroy(client);
+    m.destroy(owner);
+    m.shared.assert_drained();
+}
+
+#[cfg(feature = "server-root")]
+#[test]
 fn executable_span_shares_only_the_file_prefix_and_preserves_eof_faults() {
     use crate::memory::FileFault;
     let mut m = test_bank();

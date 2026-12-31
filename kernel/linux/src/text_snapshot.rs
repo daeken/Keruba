@@ -152,31 +152,62 @@ impl Memory {
             return Err(NO_MEMORY);
         }
 
-        // Hold every frame needed by the new mapping before MAP_FIXED
-        // touches the old one. Discard partial work on pool exhaustion.
+        // Acquire the immutable prefix before installing any alias. A
+        // loader often maps an entire library, then replaces a short data
+        // segment. The next process can still reuse the resident text even
+        // if there is no free snapshot frame for that discarded tail.
         let mut pins = [0u16; TEXT_SLOTS];
+        let before = self.shared.snapshots.used;
+        let mut pinned = 0;
         for (page, bytes) in data.chunks(PAGE).enumerate() {
             let store = &mut self.shared.snapshots;
             let Some(i) = store.pin(&mut self.mmu, node, offset + page * PAGE, bytes) else {
-                for &pin in &pins[..page] {
-                    store.release(usize::from(pin), &mut self.mmu);
-                }
-                return Ok(false);
+                break;
             };
             pins[page] = i as u16;
+            pinned += 1;
+        }
+        let split = start + pinned * PAGE;
+        if pinned < count {
+            // Only split a mapping if we reused some existing text.
+            // A new prefix alone would just fill the store with one user.
+            // Map the private suffix first. Its capacity and identity
+            // checks precede any withdrawal, including for MAP_FIXED.
+            let result = if self.shared.snapshots.used - before == pinned {
+                Ok(false)
+            } else {
+                let rest = &data[pinned * PAGE..];
+                self.map_private(s, split..end, Perm::Execute, rest.len(), replace, |off| {
+                    &rest[off..rest.len().min(off + PAGE)]
+                })
+                .map(|()| true)
+            };
+            if result != Ok(true) {
+                for &pin in &pins[..pinned] {
+                    self.shared
+                        .snapshots
+                        .release(usize::from(pin), &mut self.mmu);
+                }
+                return result;
+            }
         }
         if replace {
-            self.unmap(s, start, end)
+            // A mixed mapping has already replaced the suffix, including
+            // the EOF reservations. The preflight covers the whole range.
+            let stop = if pinned == count { end } else { split };
+            self.unmap(s, start, stop)
                 .expect("preflighted text replacement");
         }
-        for (page, &pin) in pins[..count].iter().enumerate() {
+        for (page, &pin) in pins[..pinned].iter().enumerate() {
             let i = usize::from(pin);
             let entry = Entry::new(SLOTS + i, Perm::Execute, false);
             self.attach_alias(s, start + page * PAGE, entry);
             self.shared.snapshots.release(i, &mut self.mmu);
         }
-        for va in (start + count * PAGE..end).step_by(PAGE) {
-            self.reserve_unbacked(s, va, Perm::Execute, true);
+        if pinned == count {
+            for va in (split..end).step_by(PAGE) {
+                self.reserve_unbacked(s, va, Perm::Execute, true);
+            }
         }
         Ok(true)
     }
