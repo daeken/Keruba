@@ -349,7 +349,15 @@ first, its slot preserves the process ID until the remaining threads exit.
 process exit status. The kernel releases each address space and closes
 each descriptor table when its last reference goes away. A successful
 exec retires the other threads and makes the caller the leader with the
-original process PID.
+original process PID. If a vfork peer still uses the old address space,
+exec also clears the caller's registered TID word in that space.
+
+By default, a thread may wait for children created by its siblings.
+`__WNOTHREAD` restricts the wait to children owned by the caller.
+When the last thread exits, PID 1 adopts any remaining children.
+For a child that already exited, the kernel queues `SIGCHLD` for the
+adopter unless it ignores that signal. With `SIG_IGN` or `SA_NOCLDWAIT`,
+the kernel also releases the child's slot without requiring a wait.
 
 A process-directed signal is consumed by one eligible thread. Thread-directed
 signals from `tkill` and `tgkill` are queued for the specified TID. The

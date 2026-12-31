@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{USER, kernel};
+use crate::test_support::{USER, kernel, syscall};
 
 #[test]
 fn vfork_shares_memory_until_exit_but_uses_a_separate_fd_table_and_registers() {
@@ -283,6 +283,107 @@ fn switch_to(k: &mut Kernel<'_>, slot: usize) {
     k.memory.activate(k.spaces[k.task().mm].space());
 }
 
+const WNOHANG: usize = 1;
+const WNOTHREAD: usize = 0x2000_0000;
+const CHILD_SIGNAL: u64 = 1 << (SIGCHLD - 1);
+
+fn fork(k: &mut Kernel<'_>) -> Result<usize> {
+    syscall(k, (220, 57), [SIGCHLD as usize, 0, 0, 0, 0, 0])
+}
+
+fn wait4(k: &mut Kernel<'_>, pid: usize, out: usize, flags: usize) -> Result<usize> {
+    syscall(k, (260, 61), [pid, out, flags, 0, 0, 0])
+}
+
+#[test]
+fn zombie_is_reported_to_init_after_its_adopting_process_exits() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    k.copyout(USER, &CHILD_SIGNAL.to_le_bytes()).unwrap();
+    assert_eq!(syscall(&mut k, (135, 14), [0, USER, 0, 8, 0, 0]), Ok(0));
+    assert_eq!(fork(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    assert_eq!(spawn(&mut k), Ok(3));
+    switch_to(&mut k, 2);
+    assert_eq!(fork(&mut k), Ok(4));
+    switch_to(&mut k, 3);
+    assert_eq!(syscall(&mut k, (93, 60), [37, 0, 0, 0, 0, 0]), Err(RESUME));
+
+    switch_to(&mut k, 2);
+    assert_eq!(
+        k.take_matching_signal(CHILD_SIGNAL),
+        Some(SignalInfo::child(1, 4, 0, 37))
+    );
+    assert_eq!(syscall(&mut k, (93, 60), [0; 6]), Err(RESUME));
+    switch_to(&mut k, 1);
+    assert!(k.take_matching_signal(CHILD_SIGNAL).is_none());
+    assert_eq!(k.processes[k.tasks[3].group].parent_tid, 2);
+    assert_eq!(syscall(&mut k, (93, 60), [0; 6]), Err(RESUME));
+
+    switch_to(&mut k, 0);
+    assert_eq!(
+        k.take_matching_signal(CHILD_SIGNAL),
+        Some(SignalInfo::child(1, 4, 0, 37))
+    );
+    assert_eq!(wait4(&mut k, 4, USER, WNOTHREAD), Ok(4));
+    assert_eq!(word(&k, USER), 37 << 8);
+    assert_eq!(wait4(&mut k, 2, USER, WNOTHREAD), Ok(2));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn adopted_zombie_obeys_init_sigchld_disposition_and_releases_slot() {
+    for (handler, flags, notify) in [(SIG_IGN, 0, false), (0, SA_NOCLDWAIT, true)] {
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        k.copyout(USER, &CHILD_SIGNAL.to_le_bytes()).unwrap();
+        assert_eq!(syscall(&mut k, (135, 14), [0, USER, 0, 8, 0, 0]), Ok(0));
+        assert_eq!(fork(&mut k), Ok(2));
+        switch_to(&mut k, 1);
+        assert_eq!(spawn(&mut k), Ok(3));
+        switch_to(&mut k, 2);
+        assert_eq!(fork(&mut k), Ok(4));
+        switch_to(&mut k, 3);
+        let orphan = k.task().group;
+        assert_eq!(syscall(&mut k, (93, 60), [37, 0, 0, 0, 0, 0]), Err(RESUME));
+
+        switch_to(&mut k, 0);
+        k.copyout(USER, &handler.to_le_bytes()).unwrap();
+        k.copyout(USER + 8, &flags.to_le_bytes()).unwrap();
+        assert_eq!(
+            syscall(&mut k, (134, 13), [SIGCHLD as usize, USER, 0, 8, 0, 0]),
+            Ok(0)
+        );
+        switch_to(&mut k, 2);
+        assert_eq!(syscall(&mut k, (94, 231), [0; 6]), Err(RESUME));
+
+        switch_to(&mut k, 0);
+        assert_eq!(wait4(&mut k, 4, USER, WNOTHREAD | WNOHANG), Err(10));
+        assert_eq!(wait4(&mut k, 2, USER, WNOTHREAD | WNOHANG), Err(10));
+        assert_eq!(
+            k.take_matching_signal(CHILD_SIGNAL),
+            notify.then(|| SignalInfo::child(1, 4, 0, 37))
+        );
+        assert!(!k.processes.contains(orphan));
+        assert_eq!(k.tasks[orphan.slot].state, State::Free);
+        assert_eq!(fork(&mut k), Ok(5));
+        assert_eq!(fork(&mut k), Ok(6));
+        assert_eq!(fork(&mut k), Ok(7));
+        assert_eq!(k.tasks[orphan.slot].tid, 7);
+        assert!(!k.processes.contains(orphan));
+        for slot in 1..=3 {
+            switch_to(&mut k, slot);
+            assert_eq!(syscall(&mut k, (93, 60), [0; 6]), Err(RESUME));
+        }
+        switch_to(&mut k, 0);
+        k.release_task(0);
+        k.memory.assert_drained();
+        k.fs.assert_drained();
+    }
+}
+
 #[test]
 fn thread_owned_wait_and_parent_death_follow_adoption_inside_the_process() {
     let mut arena = [0; 4096];
@@ -329,6 +430,100 @@ fn exec_migrates_the_surviving_parents_children_without_reporting_its_death() {
     k.exit_current(0);
     switch_to(&mut k, 0);
     assert_eq!(k.process_call(260, [3, USER, 0x2000_0001, 0, 0, 0]), Ok(3));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn worker_exec_keeps_children_and_old_vfork_cannot_release_the_new_image() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    // The hosted test loads the image without running the fixture's code.
+    let mut image = *include_bytes!("../../../m3-fixture-probe/fixture/fixture");
+    let machine: u16 = if cfg!(keruba_x86) { 62 } else { 183 };
+    image[18..20].copy_from_slice(&machine.to_le_bytes());
+    k.fs.insert_newc(vfs::NewcEntry {
+        path: b"next",
+        data: &image,
+        mode: vfs::S_IFREG | 0o755,
+        uid: 0,
+        gid: 0,
+        major: 0,
+        minor: 0,
+    })
+    .unwrap();
+    let vfork = |k: &mut Kernel<'_>| syscall(k, (220, 58), [VM | VFORK | 17, 0, 0, 0, 0, 0]);
+    let old_mm = k.task().mm;
+    let parent_fds = k.task().fd_table;
+    let path = USER + 256;
+    k.copyout(path, b"/next\0").unwrap();
+    assert_eq!(
+        syscall(
+            &mut k,
+            (59, 293),
+            [USER, keruba_linux::fd::O_CLOEXEC as usize, 0, 0, 0, 0]
+        ),
+        Ok(0)
+    );
+    let read_end = word(&k, USER);
+    assert_eq!(spawn(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    k.copyout(CTID, &2_i32.to_le_bytes()).unwrap();
+    assert_eq!(fork(&mut k), Ok(3));
+    switch_to(&mut k, 0);
+    assert_eq!(vfork(&mut k), Ok(4));
+    assert_eq!(k.task().state, State::Vfork);
+    for slot in [2, 3] {
+        switch_to(&mut k, slot);
+        // PR_SET_PDEATHSIG, SIGUSR1.
+        assert_eq!(syscall(&mut k, (167, 157), [1, 10, 0, 0, 0, 0]), Ok(0));
+    }
+
+    switch_to(&mut k, 1);
+    assert_eq!(
+        syscall(&mut k, (221, 59), [path, 0, 0, 0, 0, 0]),
+        Err(RESUME)
+    );
+    assert_eq!(k.current, 0);
+    assert_eq!(syscall(&mut k, (178, 186), [0; 6]), Ok(1));
+    assert_eq!(k.task().ctx().regs.pc, 0x400078);
+    assert_eq!(k.process().threads, 1);
+    assert_eq!(k.process().exe.unwrap().bytes(), b"next");
+    assert_eq!(k.tasks[1].state, State::Free);
+    assert!(k.task().mm != old_mm);
+    assert!(k.task().fd_table == parent_fds);
+    assert_eq!(k.spaces.refs(old_mm), 1);
+    assert!(matches!(k.fd_target(read_end), Err(9)));
+
+    switch_to(&mut k, 2);
+    assert_eq!(syscall(&mut k, (173, 110), [0; 6]), Ok(1));
+    assert!(k.take_matching_signal(1 << 9).is_none());
+    assert!(k.fd_target(read_end).is_ok());
+    assert_eq!(syscall(&mut k, (93, 60), [3, 0, 0, 0, 0, 0]), Err(RESUME));
+    switch_to(&mut k, 0);
+    let status = k.task().ctx().regs.sp - 8;
+    assert_eq!(wait4(&mut k, 3, status, WNOTHREAD), Ok(3));
+    assert_eq!(word(&k, status), 3 << 8);
+    assert_eq!(vfork(&mut k), Ok(5));
+    assert_eq!(k.tasks[1].tid, 5);
+
+    switch_to(&mut k, 3);
+    assert_eq!(syscall(&mut k, (173, 110), [0; 6]), Ok(1));
+    assert_eq!(k.take_matching_signal(1 << 9).unwrap().signal, 10);
+    assert!(k.fd_target(read_end).is_ok());
+    assert_eq!(word(&k, CTID), 0);
+    assert_eq!(syscall(&mut k, (93, 60), [4, 0, 0, 0, 0, 0]), Err(RESUME));
+    assert!(k.spaces.get(old_mm).is_none());
+    assert_eq!(k.tasks[0].state, State::Vfork);
+    switch_to(&mut k, 1);
+    assert_eq!(syscall(&mut k, (93, 60), [5, 0, 0, 0, 0, 0]), Err(RESUME));
+    switch_to(&mut k, 0);
+    assert_eq!(k.task().state, State::Live);
+    assert_eq!(wait4(&mut k, 4, status, WNOTHREAD), Ok(4));
+    assert_eq!(word(&k, status), 4 << 8);
+    assert_eq!(wait4(&mut k, 5, status, WNOTHREAD), Ok(5));
+    assert_eq!(word(&k, status), 5 << 8);
     k.release_task(0);
     k.memory.assert_drained();
     k.fs.assert_drained();

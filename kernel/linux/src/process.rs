@@ -354,8 +354,13 @@ impl Kernel<'_> {
         self.fs.release_executable(&old).unwrap();
         self.become_leader();
         self.task_mut().command = image.command;
+        let old_mm_shared = self.spaces.refs(mm) > 1;
+        if old_mm_shared {
+            // A vfork child or parent can still observe the old image.
+            self.clear_child_tid(self.current, self.task().clear_tid);
+        }
         let task = &mut self.tasks[self.current];
-        if self.spaces.refs(mm) > 1 {
+        if old_mm_shared {
             let key = new_mm.expect("preflighted shared exec");
             let (context, space) = self.memory.bind(image.space, image.regs).split();
             task.mm = self.spaces.put(key, crate::vm::Vm::new(space, image.brk));
@@ -489,25 +494,28 @@ impl Kernel<'_> {
             tty.session = 0;
             tty.fg = 0;
         }
-        let mut reap = false;
-        if let Some(i) = self.find_pid(ppid) {
-            let parent = self.tasks[i].group;
-            let disposition = self.processes[parent].dispositions.action(SIGCHLD).unwrap();
-            reap = disposition.handler == SIG_IGN || disposition.flags & SA_NOCLDWAIT != 0;
-            let (code, value) = if status & 127 == 0 {
-                (1, status >> 8)
-            } else {
-                (2, status & 127)
-            };
-            let _ = self.queue_group(parent, SignalInfo::child(code, pid, 0, value as i32));
-        }
+        let reap = self
+            .find_pid(ppid)
+            .is_some_and(|i| self.notify_child_exit(self.tasks[i].group, pid, status));
         #[cfg(feature = "large-root")]
         self.cgroup_task_exited(self.current);
         if reap {
-            self.fs.unpublish_task(self.current);
-            self.processes.remove(group);
-            self.tasks[self.current] = Task::empty();
+            self.reap_zombie(self.current);
         }
+    }
+    fn notify_child_exit(&mut self, parent: GroupId, pid: i32, status: u32) -> bool {
+        let disposition = self.processes[parent].dispositions.action(SIGCHLD).unwrap();
+        if disposition.handler == SIG_IGN {
+            return true;
+        }
+        let _ = self.queue_group(parent, wait::exit_info(pid, status));
+        disposition.flags & SA_NOCLDWAIT != 0
+    }
+    fn reap_zombie(&mut self, i: usize) {
+        assert!(matches!(self.tasks[i].state, State::Zombie(_)));
+        self.fs.unpublish_task(i);
+        self.processes.remove(self.tasks[i].group);
+        self.tasks[i] = Task::empty();
     }
     fn setpgid(&mut self, pid: i32, group: i32) -> Result<usize> {
         if group < 0 {

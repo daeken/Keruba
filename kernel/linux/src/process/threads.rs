@@ -160,16 +160,18 @@ impl Kernel<'_> {
     pub(super) fn reparent_children(&mut self, change: ParentChange) {
         use ParentChange::*;
         let tid = self.task().tid;
-        let pid = self.task().group.pid;
-        let new_parent = if change == GroupExit { 1 } else { pid };
-        let new_tid = if change == Exec {
-            pid
+        let group = self.task().group;
+        let pid = group.pid;
+        let (adopter, new_tid) = if change == Exec {
+            (group, pid)
         } else {
-            self.tasks
+            let new_parent = if change == GroupExit { 1 } else { pid };
+            let task = self
+                .tasks
                 .iter()
                 .find(|t| t.active() && t.group.pid == new_parent && t.tid != tid)
-                .expect("process or init has a live adopter")
-                .tid
+                .expect("process or init has a live adopter");
+            (task.group, task.tid)
         };
         // Snapshot requested notifications before changing the ownership
         // records. A dead leader may still have live siblings.
@@ -187,10 +189,24 @@ impl Kernel<'_> {
                 }
             }
         }
-        for child in self.processes.iter_mut() {
-            if child.ppid == pid && (change != ThreadExit || child.parent_tid == tid) {
-                child.ppid = new_parent;
-                child.parent_tid = new_tid;
+        for slot in 0..self.tasks.len() {
+            let task = &self.tasks[slot];
+            if task.state == State::Free || !task.leader() {
+                continue;
+            }
+            let child = &mut self.processes[task.group];
+            if child.ppid != pid || (change == ThreadExit && child.parent_tid != tid) {
+                continue;
+            }
+            child.ppid = adopter.pid;
+            child.parent_tid = new_tid;
+            // A zombie gains a new recipient for SIGCHLD only when it
+            // moves to another process. Its adopter may discard the status.
+            if change == GroupExit
+                && let State::Zombie(status) = task.state
+                && self.notify_child_exit(adopter, task.tid, status)
+            {
+                self.reap_zombie(slot);
             }
         }
         for (child, signal) in notices {

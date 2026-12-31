@@ -14,6 +14,15 @@ const COMMON: u32 = NOHANG | STOPPED | CONTINUED | NOTHREAD | ALL | CLONE;
 const ECHILD: i32 = 10;
 const EINVAL: i32 = 22;
 
+pub(super) fn exit_info(pid: i32, status: u32) -> SignalInfo {
+    let (code, value) = if status & 127 == 0 {
+        (1, (status >> 8) & 255)
+    } else {
+        (if status & 128 != 0 { 3 } else { 2 }, status & 127)
+    };
+    SignalInfo::child(code, pid, 0, value as i32)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Which {
     All,
@@ -86,19 +95,15 @@ impl Wait {
     }
 
     fn report(&self, child: &Process, state: State) -> Option<(u32, SignalInfo)> {
-        let (status, code, value) = match state {
-            State::Zombie(s) if self.flags & EXITED != 0 => {
-                if s & 127 == 0 {
-                    (s, 1, (s >> 8) & 255)
-                } else {
-                    (s, if s & 128 != 0 { 3 } else { 2 }, s & 127)
-                }
-            }
-            _ => match child.stop_event {
-                Some(0xffff) if self.flags & CONTINUED != 0 => (0xffff, 6, 18),
-                Some(s) if s != 0xffff && self.flags & STOPPED != 0 => (s, 5, (s >> 8) & 255),
-                _ => return None,
-            },
+        if let State::Zombie(status) = state
+            && self.flags & EXITED != 0
+        {
+            return Some((status, exit_info(child.pid, status)));
+        }
+        let (status, code, value) = match child.stop_event {
+            Some(0xffff) if self.flags & CONTINUED != 0 => (0xffff, 6, 18),
+            Some(s) if s != 0xffff && self.flags & STOPPED != 0 => (s, 5, (s >> 8) & 255),
+            _ => return None,
         };
         Some((status, SignalInfo::child(code, child.pid, 0, value as i32)))
     }
@@ -150,9 +155,7 @@ impl Kernel<'_> {
             if request.flags & NOWAIT == 0 {
                 if matches!(self.tasks[i].state, State::Zombie(_)) && request.flags & EXITED != 0 {
                     self.process_mut().children.add(usage);
-                    self.fs.unpublish_task(i);
-                    self.processes.remove(self.tasks[i].group);
-                    self.tasks[i] = Task::empty();
+                    self.reap_zombie(i);
                 } else {
                     self.processes[self.tasks[i].group].stop_event = None;
                 }
