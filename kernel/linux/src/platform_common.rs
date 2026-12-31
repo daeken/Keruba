@@ -1,6 +1,7 @@
 // Shared boot resources and leaf life cycle. Each platform supplies its
 // own root switch, leaf encoding, withdrawal barrier and entry assembly.
 static mut LEDGER: Ledger = Ledger::EMPTY;
+static mut RESERVATIONS: super::ReservationTable = [[super::ReservedPages::EMPTY; REGIONS]; SPACES];
 // The linker includes the entire writeback arena in the kernel-only BSS.
 #[cfg(feature = "disk")]
 static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_BLOCKS] =
@@ -71,12 +72,15 @@ unsafe fn start_personality(
     // SAFETY: the FS arena is separately linked in BSS and passed on once.
     let files = unsafe { &mut *addr_of_mut!(FILES) };
     let ledger = unsafe { &mut *addr_of_mut!(LEDGER) };
+    // SAFETY: this separate BSS array belongs to the one boot memory bank.
+    let reservations = unsafe { &mut *addr_of_mut!(RESERVATIONS) };
     let memory = Memory::new(
         Mmu {
             tables,
             active: None,
         },
         ledger,
+        reservations,
     );
     // SAFETY: one bootstrap entry, transport pages mapped above. The
     // disk profile reserves a distinct queue and DMA storage for the disk.

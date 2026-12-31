@@ -1,11 +1,16 @@
-//! A Linux process gets a low static image, an upward-growing brk, a separate
-//! anonymous/file-private mapping area, and a guarded user stack. Eager pages
-//! keep faults out of the privileged copy and scheduler paths.
+//! Linux private mappings, image protections, and the upward-growing brk.
+//! Backed pages are eager snapshots. File ranges beyond EOF reserve address
+//! space with no accessible page.
 
-use crate::{Kernel, memory::Perm};
-use keruba_linux::{fd::Target, layout::PAGE, vfs::Result};
+use crate::{Kernel, memory::Perm, sysfs::O_PATH};
+use keruba_linux::{
+    elf::{INTERP_BASE, INTERP_END},
+    fd::Target,
+    layout::PAGE,
+    vfs::Result,
+};
 
-const START: usize = 0x1000_0000;
+const START: usize = INTERP_END;
 const END: usize = 0x3800_0000;
 const HEAP_END: usize = 0x0800_0000;
 const FIXED: usize = 0x10;
@@ -20,7 +25,8 @@ fn protection(prot: usize) -> Result<Perm> {
         0 => Ok(Perm::None),
         1 => Ok(Perm::Read),
         2 | 3 => Ok(Perm::Write),
-        4..=7 => Err(13),
+        4 | 5 => Ok(Perm::Execute),
+        6 | 7 => Err(13),
         _ => Err(22),
     }
 }
@@ -77,17 +83,28 @@ impl Kernel<'_> {
             .filter(|b| *b <= END - START)
             .ok_or(12)?;
         let file = if flags & ANON != 0 {
+            if perm == Perm::Execute {
+                return Err(13);
+            }
             None
         } else {
             let Target::File(node) = self.fd_target(fd as i32)? else {
                 return Err(19);
             };
-            if self.files.getfl(&self.task().fds, fd as i32)? & 3 == 1 {
+            let access = self.files.getfl(&self.task().fds, fd as i32)?;
+            if access & O_PATH != 0 {
+                return Err(9);
+            }
+            if !matches!(access & 3, 0 | 2) {
                 return Err(13);
+            }
+            if perm == Perm::Execute && self.fs.noexec(node) {
+                return Err(1);
             }
             Some(node)
         };
         let fixed = flags & (FIXED | NOREPLACE) != 0;
+        let replace = flags & FIXED != 0 && flags & NOREPLACE == 0;
         let mut start = if fixed { hint } else { hint & !(PAGE - 1) };
         let s = &self.task().ctx().space;
         let clear = |at: usize| {
@@ -96,8 +113,8 @@ impl Kernel<'_> {
         };
         if fixed {
             bounds(start, bytes)?;
-            if !clear(start) {
-                return Err(if flags & NOREPLACE != 0 { 17 } else { 95 });
+            if !replace && !clear(start) {
+                return Err(17);
             }
         } else if !clear(start) {
             start = START;
@@ -118,42 +135,82 @@ impl Kernel<'_> {
         if let Some(node) = file
             && self.fs.ext4_unloaded(node)
         {
-            // A private mapping is a snapshot. Populate pages in place
-            // and withdraw any prefix if either I/O or allocation fails.
-            let size = self.fs.stat(node)?.size;
-            let remaining = size.saturating_sub(offset as u64);
-            if remaining == 0 || remaining.div_ceil(PAGE as u64) < (bytes / PAGE) as u64 {
-                return Err(95);
-            }
-            let s = &mut self.tasks[self.current].ctx_mut().space;
-            let mut page = [0u8; PAGE];
-            for va in (start..start + bytes).step_by(PAGE) {
-                let pos = offset as u64 + (va - start) as u64;
-                let mapped = self
-                    .fs
-                    .read_ext4_range(node, self.disk.media, pos, &mut page)
-                    .and_then(|read| self.memory.map(s, va, va + PAGE, perm, &page[..read]));
-                if let Err(e) = mapped {
-                    if va > start {
-                        self.memory.unmap(s, start, va)?;
-                    }
-                    return Err(e);
-                }
-            }
+            self.map_disk_snapshot(node, start, bytes, offset, perm, replace && !clear(start))?;
             return Ok(start);
         }
-        let init = if let Some(node) = file {
-            let data = self.fs.regular(node)?;
-            if offset >= data.len() || bytes > data.len().next_multiple_of(PAGE) - offset {
-                return Err(95);
-            }
-            &data[offset..(offset + bytes).min(data.len())]
-        } else {
-            &[][..]
-        };
         let s = &mut self.tasks[self.current].ctx_mut().space;
-        self.memory.map(s, start, start + bytes, perm, init)?;
+        if let Some(node) = file {
+            let data = self.fs.regular(node)?;
+            let offset = offset.min(data.len());
+            let data = &data[offset..];
+            let backed = data.len().min(bytes);
+            self.memory
+                .map_private(s, start..start + bytes, perm, backed, replace, |off| {
+                    &data[off..backed.min(off + PAGE)]
+                })?;
+        } else {
+            self.memory
+                .map_private(s, start..start + bytes, perm, bytes, replace, |_| &[])?;
+        }
         Ok(start)
+    }
+    #[cfg(feature = "disk")]
+    fn map_disk_snapshot(
+        &mut self,
+        node: keruba_linux::vfs::Node,
+        start: usize,
+        bytes: usize,
+        offset: usize,
+        perm: Perm,
+        overlap: bool,
+    ) -> Result<()> {
+        let size = self.fs.stat(node)?.size;
+        let backed = size.saturating_sub(offset as u64).min(bytes as u64) as usize;
+        let read_page = |off, out: &mut [u8; PAGE], media: &mut dyn crate::disk::Media| {
+            let count = PAGE.min(backed - off);
+            let read =
+                self.fs
+                    .read_ext4_range(node, media, (offset + off) as u64, &mut out[..count])?;
+            if read != count {
+                return Err(5);
+            }
+            Ok(count)
+        };
+        let pages = backed.div_ceil(PAGE);
+        let s = &mut self.tasks[self.current].ctx_mut().space;
+        if overlap {
+            // Finish fallible I/O while the old mapping is intact.
+            let snapshot = self.disk.staging.get_mut(..pages).ok_or(12)?;
+            for (i, page) in snapshot.iter_mut().enumerate() {
+                read_page(i * PAGE, page, self.disk.media)?;
+            }
+            return self
+                .memory
+                .map_private(s, start..start + bytes, perm, backed, true, |off| {
+                    &snapshot[off / PAGE][..PAGE.min(backed - off)]
+                });
+        }
+        // Nonoverlapping snapshots can stream beyond the staging capacity.
+        // On failure, remove each page this syscall successfully installed.
+        let mut page = [0u8; PAGE];
+        let mut installed = start;
+        let populate = (|| {
+            for off in (0..backed).step_by(PAGE) {
+                let count = read_page(off, &mut page, self.disk.media)?;
+                self.memory
+                    .map(s, installed, installed + PAGE, perm, &page[..count])?;
+                installed += PAGE;
+            }
+            if installed != start + bytes {
+                self.memory
+                    .map_private(s, installed..start + bytes, perm, 0, false, |_| &[])?;
+            }
+            Ok(())
+        })();
+        if populate.is_err() && installed != start {
+            self.memory.unmap(s, start, installed)?;
+        }
+        populate
     }
     pub(crate) fn vm_call(&mut self, n: usize, a: [usize; 6]) -> Result<usize> {
         match n {
@@ -169,13 +226,18 @@ impl Kernel<'_> {
                 if a[1] == 0 {
                     return Ok(0);
                 }
-                let end = if (0x10000..HEAP_END).contains(&a[0]) {
-                    if !a[0].is_multiple_of(PAGE) {
-                        return Err(22);
-                    }
+                if !a[0].is_multiple_of(PAGE) {
+                    return Err(22);
+                }
+                let limit = match a[0] {
+                    0x10000..HEAP_END => Some(HEAP_END),
+                    INTERP_BASE..INTERP_END => Some(INTERP_END),
+                    _ => None,
+                };
+                let end = if let Some(limit) = limit {
                     a[0].checked_add(a[1])
                         .and_then(|v| v.checked_next_multiple_of(PAGE))
-                        .filter(|v| *v <= HEAP_END)
+                        .filter(|v| *v <= limit)
                         .ok_or(12)?
                 } else {
                     bounds(a[0], a[1])?

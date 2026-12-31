@@ -33,9 +33,10 @@ mod retirement;
 mod user_leaf;
 
 use authority::Authority;
+use core::ops::Range;
 use frame_ids::{FrameIds, Step};
 use handoff::{Outstanding, Ticket};
-use keruba_linux::layout::PAGE;
+use keruba_linux::{elf::INTERP_BASE, layout::PAGE};
 #[cfg(not(test))]
 pub use platform::{Boot, realtime_seconds};
 use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
@@ -60,6 +61,12 @@ const SPACE_IDS: u64 = 2; // space generation and prospective principal
 const FRAME_IDS: u64 = 2; // lease and initial mapping revision
 type Result<T> = core::result::Result<T, i32>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileFault {
+    BeyondEof,
+    Permission,
+}
+
 struct IdBatch {
     last: u64,
     end: u64,
@@ -82,6 +89,64 @@ const UNUSED: Region = Region {
     base: EMPTY,
     count: 0,
 };
+
+/// Software-only occupancy and protection for pages outside a file's extent.
+/// The owner indexes these bitsets by its live space and L3 table slot.
+#[derive(Clone, Copy)]
+struct ReservedPages {
+    present: [u64; REGION / PAGE / 64],
+    permission_low: [u64; REGION / PAGE / 64],
+    permission_high: [u64; REGION / PAGE / 64],
+}
+
+impl ReservedPages {
+    const EMPTY: Self = Self {
+        present: [0; REGION / PAGE / 64],
+        permission_low: [0; REGION / PAGE / 64],
+        permission_high: [0; REGION / PAGE / 64],
+    };
+
+    fn index(va: usize) -> (usize, u64) {
+        let page = va / PAGE % (REGION / PAGE);
+        (page / 64, 1 << (page % 64))
+    }
+    fn get(&self, va: usize) -> Option<Perm> {
+        let (word, mask) = Self::index(va);
+        if self.present[word] & mask == 0 {
+            return None;
+        }
+        Some(
+            match (
+                self.permission_low[word] & mask != 0,
+                self.permission_high[word] & mask != 0,
+            ) {
+                (false, false) => Perm::None,
+                (true, false) => Perm::Read,
+                (false, true) => Perm::Write,
+                (true, true) => Perm::Execute,
+            },
+        )
+    }
+    fn set(&mut self, va: usize, perm: Perm) {
+        let (word, mask) = Self::index(va);
+        self.present[word] |= mask;
+        let low = u64::from(matches!(perm, Perm::Read | Perm::Execute));
+        let high = u64::from(matches!(perm, Perm::Write | Perm::Execute));
+        self.permission_low[word] = (self.permission_low[word] & !mask) | (low * mask);
+        self.permission_high[word] = (self.permission_high[word] & !mask) | (high * mask);
+    }
+    fn clear(&mut self, va: usize) -> bool {
+        let (word, mask) = Self::index(va);
+        let present = self.present[word] & mask != 0;
+        self.present[word] &= !mask;
+        self.permission_low[word] &= !mask;
+        self.permission_high[word] &= !mask;
+        present
+    }
+    fn empty(&self) -> bool {
+        self.present.iter().all(|word| *word == 0)
+    }
+}
 
 pub struct Space {
     key: SpaceKey,
@@ -135,6 +200,7 @@ pub struct Slice {
 pub struct Memory {
     mmu: Mmu,
     ledger: &'static mut Ledger,
+    reservations: &'static mut ReservationTable,
     serial: u64,
     live: [Authority; SPACES],
     retired: u64,
@@ -159,12 +225,18 @@ impl access::PageSource for CopyPages<'_> {
 }
 
 type Ledger = FrameIds<FRAMES>;
+type ReservationTable = [[ReservedPages; REGIONS]; SPACES];
 
 impl Memory {
-    fn new(mmu: Mmu, ledger: &'static mut Ledger) -> Self {
+    fn new(
+        mmu: Mmu,
+        ledger: &'static mut Ledger,
+        reservations: &'static mut ReservationTable,
+    ) -> Self {
         Self {
             mmu,
             ledger,
+            reservations,
             serial: 0,
             live: [Authority::EMPTY; SPACES],
             retired: 0,
@@ -329,7 +401,30 @@ impl Memory {
         access::selected(&self.live, self.ledger.records(), space, e, write)
     }
     pub fn mapped(&self, s: &Space, addr: usize) -> bool {
-        self.lookup(s, addr).is_some()
+        self.lookup(s, addr).is_some() || self.beyond_eof(s, addr).is_some()
+    }
+    fn beyond_eof(&self, s: &Space, addr: usize) -> Option<Perm> {
+        self.reservations[s.key.slot][s.region(addr)?].get(addr)
+    }
+    pub fn file_fault(
+        &self,
+        s: &Space,
+        addr: usize,
+        write: bool,
+        execute: bool,
+    ) -> Option<FileFault> {
+        self.authorize(s);
+        let allowed = match self.beyond_eof(s, addr)? {
+            Perm::Read => !write && !execute,
+            Perm::Write => !execute,
+            Perm::Execute => !write,
+            Perm::None => false,
+        };
+        Some(if allowed {
+            FileFault::BeyondEof
+        } else {
+            FileFault::Permission
+        })
     }
 
     /// Range arithmetic is always done before touching user memory. The bank
@@ -391,20 +486,31 @@ impl Memory {
             && end <= LIMIT
             && start.is_multiple_of(PAGE)
             && end.is_multiple_of(PAGE)
-            && (end <= 0x08000000 || start >= 0x10000000)
+            && (end <= 0x0800_0000 || start >= INTERP_BASE)
     }
-    /// Prepare a private page at a time. The temporary writable mapping is
-    /// retired before publishing even a read-only user leaf. No RX/RW aliases.
-    fn install(&mut self, s: &mut Space, va: usize, perm: Perm, bytes: &[u8], ids: &mut IdBatch) {
-        let r = match s.region(va) {
+    fn ensure_region(&mut self, s: &mut Space, va: usize) -> usize {
+        match s.region(va) {
             Some(i) => i,
             None => {
                 let i = s.regions.iter().position(|r| r.base == EMPTY).unwrap();
+                assert!(self.reservations[s.key.slot][i].empty());
                 s.regions[i].base = va & !(REGION - 1);
                 self.mmu.attach(s.key.slot, i, va);
                 i
             }
-        };
+        }
+    }
+    fn reserve_unbacked(&mut self, s: &mut Space, va: usize, perm: Perm) {
+        let r = self.ensure_region(s, va);
+        let reservations = &mut self.reservations[s.key.slot][r];
+        assert!(reservations.get(va).is_none());
+        reservations.set(va, perm);
+        s.regions[r].count += 1;
+    }
+    /// Prepare a private page at a time. The temporary writable mapping is
+    /// retired before publishing even a read-only user leaf. No RX/RW aliases.
+    fn install(&mut self, s: &mut Space, va: usize, perm: Perm, bytes: &[u8], ids: &mut IdBatch) {
+        let r = self.ensure_region(s, va);
         // Reserve both identities and cleanup capacity before initializing
         // the page or publishing its user leaf.
         let (e, clean) = self
@@ -428,13 +534,45 @@ impl Memory {
         perm: Perm,
         bytes: &[u8],
     ) -> Result<()> {
-        self.authorize(s);
         if !Self::valid(start, end) || bytes.len() > end - start {
             return Err(22);
         }
-        let pages = (end - start) / PAGE;
-        if pages > self.available() {
-            return Err(NO_MEMORY);
+        self.map_private(s, start..end, perm, end - start, false, |offset| {
+            let off = offset.min(bytes.len());
+            &bytes[off..bytes.len().min(off + PAGE)]
+        })
+    }
+    /// Replace the overlapping private pages only after validating capacity
+    /// and taking all new identities. Every replaced frame goes through the
+    /// usual withdrawal and scrub. The byte source has no fallible I/O.
+    pub fn map_private<'a>(
+        &mut self,
+        s: &mut Space,
+        range: Range<usize>,
+        perm: Perm,
+        backed_bytes: usize,
+        replace: bool,
+        mut page: impl FnMut(usize) -> &'a [u8],
+    ) -> Result<()> {
+        self.authorize(s);
+        let Range { start, end } = range;
+        if !Self::valid(start, end) || backed_bytes > end - start {
+            return Err(22);
+        }
+        let pages = backed_bytes.div_ceil(PAGE);
+        let available = self.available();
+        if pages > available {
+            let replaced = if replace {
+                (start..end)
+                    .step_by(PAGE)
+                    .filter(|va| self.lookup(s, *va).is_some())
+                    .count()
+            } else {
+                0
+            };
+            if pages > available + replaced {
+                return Err(NO_MEMORY);
+            }
         }
         let regions = (start & !(REGION - 1)..end)
             .step_by(REGION)
@@ -443,19 +581,23 @@ impl Memory {
         if regions > s.regions.iter().filter(|r| r.base == EMPTY).count() {
             return Err(NO_MEMORY);
         }
-        if (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
+        if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
         }
         let mut ids = self.reserve_ids(Self::mapping_ids(pages)?)?;
-        for va in (start..end).step_by(PAGE) {
-            let off = (va - start).min(bytes.len());
-            self.install(
-                s,
-                va,
-                perm,
-                &bytes[off..bytes.len().min(off + PAGE)],
-                &mut ids,
-            );
+        if replace {
+            self.unmap(s, start, end)
+                .expect("preflighted private mapping");
+        }
+        let backed_end = start + pages * PAGE;
+        for va in (start..backed_end).step_by(PAGE) {
+            let offset = va - start;
+            let bytes = page(offset);
+            assert!(bytes.len() <= PAGE.min(backed_bytes - offset));
+            self.install(s, va, perm, bytes, &mut ids);
+        }
+        for va in (backed_end..end).step_by(PAGE) {
+            self.reserve_unbacked(s, va, perm);
         }
         debug_assert_eq!(ids.last, ids.end);
         Ok(())
@@ -480,13 +622,17 @@ impl Memory {
         assert_eq!(s.key, e.space);
         let receipt = self.withdraw(e, region);
         s.resident -= 1;
+        self.release_region_page(s, region);
+        receipt
+    }
+    fn release_region_page(&mut self, s: &mut Space, region: usize) {
         let r = &mut s.regions[region];
         r.count -= 1;
         if r.count == 0 {
+            assert!(self.reservations[s.key.slot][region].empty());
             self.mmu.detach(s.key.slot, region, r.base);
             *r = UNUSED;
         }
-        receipt
     }
     fn recycle(&mut self, receipt: Withdrawal) {
         let e = receipt.effect();
@@ -504,31 +650,46 @@ impl Memory {
             return Err(22);
         }
         for va in (start..end).step_by(PAGE) {
-            if let Some(e) = self.lookup(s, va) {
-                let receipt = self.detach(s, s.region(va).unwrap(), e);
-                self.recycle(receipt);
-            }
+            self.unmap_page(s, va);
         }
         Ok(())
     }
+    fn unmap_page(&mut self, s: &mut Space, va: usize) {
+        if let Some(r) = s.region(va) {
+            if self.reservations[s.key.slot][r].clear(va) {
+                self.release_region_page(s, r);
+            } else if let Some(e) = self.effect(s, va) {
+                let receipt = self.detach(s, r, e);
+                self.recycle(receipt);
+            }
+        }
+    }
     pub fn protect(&mut self, s: &mut Space, start: usize, end: usize, perm: Perm) -> Result<()> {
+        self.authorize(s);
         if !Self::valid(start, end) {
             return Err(22);
         }
         let mut revisions = 0;
         for va in (start..end).step_by(PAGE) {
-            let old = self.lookup(s, va).ok_or(NO_MEMORY)?;
-            // Only the loader can mint execute authority. A sealed text
-            // mapping cannot be remade writable.
-            if (perm == Perm::Execute || old.perm == Perm::Execute) && perm != old.perm {
+            let effect = self.lookup(s, va);
+            let old = effect.map(|e| e.perm).or_else(|| self.beyond_eof(s, va));
+            let old = old.ok_or(NO_MEMORY)?;
+            // Execute authority comes from a new file mapping. A sealed
+            // text effect cannot be remade writable with mprotect.
+            if (perm == Perm::Execute || old == Perm::Execute) && perm != old {
                 return Err(13);
             }
-            revisions += u64::from(old.perm != perm);
+            revisions += u64::from(effect.is_some() && old != perm);
         }
         let mut ids = self.reserve_ids(revisions)?;
         for va in (start..end).step_by(PAGE) {
-            let old = self.lookup(s, va).unwrap();
             let r = s.region(va).unwrap();
+            let beyond_eof = &mut self.reservations[s.key.slot][r];
+            if beyond_eof.get(va).is_some() {
+                beyond_eof.set(va, perm);
+                continue;
+            }
+            let old = self.lookup(s, va).unwrap();
             if old.perm == perm {
                 continue;
             }
@@ -565,11 +726,15 @@ impl Memory {
         let mut child = self.open_space(slot, &mut ids);
         self.activate(s);
         let mut page = [0u8; PAGE];
-        for r in &s.regions {
+        for (i, r) in s.regions.iter().enumerate() {
             if r.base == EMPTY {
                 continue;
             }
             for va in (r.base..r.base + REGION).step_by(PAGE) {
+                if let Some(perm) = self.reservations[s.key.slot][i].get(va) {
+                    self.reserve_unbacked(&mut child, va, perm);
+                    continue;
+                }
                 let Some(e) = self.lookup(s, va) else {
                     continue;
                 };
@@ -607,10 +772,7 @@ impl Memory {
                 continue;
             }
             for va in (base..base + REGION).step_by(PAGE) {
-                if let Some(e) = self.effect(&s, va) {
-                    let receipt = self.detach(&mut s, i, e);
-                    self.recycle(receipt);
-                }
+                self.unmap_page(&mut s, va);
                 if s.regions[i].base == EMPTY {
                     break;
                 }
@@ -618,6 +780,7 @@ impl Memory {
             assert_eq!(s.regions[i].base, EMPTY);
         }
         assert_eq!(s.resident, 0);
+        assert!(self.reservations[key.slot].iter().all(ReservedPages::empty));
         let slot = &mut self.live[key.slot];
         *slot = authority::finish(*slot, key).expect("draining space authority");
     }
@@ -634,6 +797,7 @@ impl Memory {
     pub fn assert_drained(&self) {
         self.no_flights();
         assert!(self.live.iter().copied().all(authority::vacant));
+        assert!(self.reservations.iter().flatten().all(ReservedPages::empty));
         assert!(self.ledger.records().iter().copied().all(retirement::free));
         assert_eq!(self.available(), FRAMES);
     }
@@ -709,7 +873,12 @@ impl Memory {
 
 #[cfg(test)]
 pub(crate) fn test_bank() -> Memory {
-    Memory::new(Mmu::default(), Box::leak(Box::new(Ledger::EMPTY)))
+    let reservations = vec![[ReservedPages::EMPTY; REGIONS]; SPACES].into_boxed_slice();
+    Memory::new(
+        Mmu::default(),
+        Box::leak(Box::new(Ledger::EMPTY)),
+        Box::leak(reservations.try_into().ok().unwrap()),
+    )
 }
 
 #[cfg(test)]

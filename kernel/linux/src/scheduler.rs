@@ -3,9 +3,8 @@
 //! Worker completions are collected before selecting more runnable tasks.
 use crate::{
     Call, Kernel, RESUME, RETRY, State, TASKS, Task,
-    memory::{self, MAX_CPUS, Slice},
+    memory::{self, FileFault, MAX_CPUS, Slice},
 };
-#[cfg(not(keruba_x86))]
 use keruba_linux::signal::SignalInfo;
 
 #[path = "selection.rs"]
@@ -253,26 +252,51 @@ impl Kernel<'_> {
         let syscall = r.esr == 256;
         if !syscall {
             #[cfg(keruba_x86)]
-            let Some(info) = keruba_linux::signal::x86::trap_info(
-                r.esr,
-                r.esr == 14 && self.memory.mapped(&self.task().ctx().space, r.far),
-                r.pc,
-                r.far,
-                &r.simd,
-            ) else {
-                return;
+            let info = {
+                let space = &self.task().ctx().space;
+                let error = r.x[16];
+                if r.esr == 14
+                    && error & 1 == 0
+                    && self
+                        .memory
+                        .file_fault(space, r.far, error & 2 != 0, error & 16 != 0)
+                        == Some(FileFault::BeyondEof)
+                {
+                    SignalInfo::fault(7, 2, r.far)
+                } else {
+                    let Some(info) = keruba_linux::signal::x86::trap_info(
+                        r.esr,
+                        r.esr == 14 && self.memory.mapped(space, r.far),
+                        r.pc,
+                        r.far,
+                        &r.simd,
+                    ) else {
+                        return;
+                    };
+                    info
+                }
             };
-            #[cfg(keruba_x86)]
+            #[cfg(not(keruba_x86))]
+            let info = match r.esr >> 26 {
+                ec @ (0x20 | 0x24) => {
+                    let space = &self.task().ctx().space;
+                    let write = ec == 0x24 && r.esr & (1 << 6) != 0;
+                    let file_fault = if r.esr & 0x3c == 4 {
+                        self.memory.file_fault(space, r.far, write, ec == 0x20)
+                    } else {
+                        None
+                    };
+                    match file_fault {
+                        Some(FileFault::BeyondEof) => SignalInfo::fault(7, 2, r.far),
+                        Some(FileFault::Permission) => SignalInfo::fault(11, 2, r.far),
+                        None => SignalInfo::fault(11, 1, r.far),
+                    }
+                }
+                0x22 | 0x26 => SignalInfo::fault(7, 1, r.pc),
+                0x3c => SignalInfo::fault(5, 1, r.pc),
+                _ => SignalInfo::fault(4, 1, r.pc),
+            };
             let signal = info.signal;
-            #[cfg(not(keruba_x86))]
-            let signal = match r.esr >> 26 {
-                0x20 | 0x24 => 11,
-                0x22 | 0x26 => 7,
-                0x3c => 5,
-                _ => 4,
-            };
-            #[cfg(not(keruba_x86))]
-            let address = if signal == 11 { r.far } else { r.pc };
             #[cfg(feature = "trace")]
             self.uart.write_args(format_args!(
                 "Keruba fault pid={} esr={:#x} pc={:#x} far={:#x}\n",
@@ -281,8 +305,6 @@ impl Kernel<'_> {
                 r.pc,
                 r.far
             ));
-            #[cfg(not(keruba_x86))]
-            let info = SignalInfo::fault(signal, 1, address);
             let task = self.task_mut();
             if task.signals.mask() & (1 << (signal - 1)) != 0
                 || task.signals.action(signal).unwrap().handler == 1

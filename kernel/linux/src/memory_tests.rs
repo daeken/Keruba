@@ -180,11 +180,185 @@ fn failed_maps_do_not_consume_a_frame_or_publish_a_prefix() {
         m.map(&mut s, 0x0a00_0000, 0x0a00_1000, Perm::Write, &[]),
         Err(22)
     );
+    for device in [0x0800_0000, 0x0900_0000, 0x0a00_0000] {
+        assert_eq!(
+            m.protect(&mut s, device, device + PAGE, Perm::Read),
+            Err(22)
+        );
+    }
     assert_eq!(m.map(&mut s, 0, 0x10000, Perm::Write, &[]), Err(22));
     assert_eq!(m.serial, serial);
     assert_eq!(m.available(), FRAMES - 1);
     assert!(!m.mapped(&s, VA - PAGE));
     m.destroy(s);
+}
+
+#[test]
+fn interpreter_relro_is_read_only_and_does_not_cross_the_device_hole() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    let main = 0x0040_0000;
+    for va in [main, INTERP_BASE] {
+        m.map(&mut s, va, va + PAGE, Perm::Write, b"relocated")
+            .unwrap();
+    }
+    m.activate(&s);
+    for va in [main, INTERP_BASE] {
+        m.protect(&mut s, va, va + PAGE, Perm::Read).unwrap();
+        assert_eq!(m.write(&s, va, b"x"), Err(BAD_ADDRESS));
+        assert_eq!(m.protect(&mut s, va, va + PAGE, Perm::Execute), Err(13));
+        let mut data = [0; 9];
+        m.read(&s, va, &mut data).unwrap();
+        assert_eq!(&data, b"relocated");
+    }
+    m.destroy(s);
+    m.assert_drained();
+}
+
+#[test]
+fn file_tail_survives_fork_and_can_be_protected_replaced_and_unmapped() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    let start = VA + REGION - PAGE;
+    let tail = start + PAGE;
+    let end = tail + 2 * PAGE;
+    m.map_private(&mut s, start..end, Perm::Read, 3, false, |_| b"abc")
+        .unwrap();
+    assert_eq!(s.resident(), 1);
+    assert_eq!(m.available(), FRAMES - 1);
+    assert!(m.mapped(&s, tail));
+    assert!(m.lookup(&s, tail).is_none());
+    assert_eq!(
+        m.file_fault(&s, tail + 1, false, false),
+        Some(FileFault::BeyondEof)
+    );
+    assert_eq!(
+        m.file_fault(&s, tail, true, false),
+        Some(FileFault::Permission)
+    );
+    assert_eq!(
+        m.file_fault(&s, tail, false, true),
+        Some(FileFault::Permission)
+    );
+    assert_eq!(m.map(&mut s, tail, tail + PAGE, Perm::Write, &[]), Err(17));
+    m.activate(&s);
+    let mut data = [9; 4];
+    m.read(&s, start, &mut data).unwrap();
+    assert_eq!(&data, b"abc\0");
+    assert_eq!(m.read(&s, tail - 1, &mut data), Err(BAD_ADDRESS));
+    m.protect(&mut s, tail, tail + PAGE, Perm::None).unwrap();
+    assert_eq!(
+        m.protect(&mut s, tail, end + PAGE, Perm::Read),
+        Err(NO_MEMORY)
+    );
+    assert!(m.mapped(&s, tail));
+    assert_eq!(
+        m.file_fault(&s, tail, false, false),
+        Some(FileFault::Permission)
+    );
+
+    let mut child = m.duplicate(&s).unwrap();
+    assert_eq!(child.resident(), 1);
+    assert!(m.mapped(&child, tail));
+    assert_eq!(m.lookup(&child, tail), None);
+    assert_eq!(
+        m.file_fault(&child, tail, false, false),
+        Some(FileFault::Permission)
+    );
+    assert_eq!(
+        m.file_fault(&child, tail + PAGE, false, false),
+        Some(FileFault::BeyondEof)
+    );
+    m.protect(&mut child, tail, tail + PAGE, Perm::Write)
+        .unwrap();
+    assert_eq!(
+        m.file_fault(&child, tail, true, false),
+        Some(FileFault::BeyondEof)
+    );
+    assert_eq!(
+        m.file_fault(&s, tail, true, false),
+        Some(FileFault::Permission)
+    );
+    m.map_private(
+        &mut child,
+        tail..tail + PAGE,
+        Perm::Write,
+        PAGE,
+        true,
+        |_| &[],
+    )
+    .unwrap();
+    m.activate(&child);
+    assert_eq!(m.file_fault(&child, tail, false, false), None);
+    m.read(&child, tail, &mut data).unwrap();
+    assert_eq!(data, [0; 4]);
+    m.unmap(&mut child, tail + PAGE, end).unwrap();
+    assert!(!m.mapped(&child, tail + PAGE));
+    assert_eq!(
+        m.file_fault(&s, tail + PAGE, false, false),
+        Some(FileFault::BeyondEof)
+    );
+    m.unmap(&mut s, tail, end).unwrap();
+    assert!(s.region(tail).is_none());
+    m.destroy(child);
+    m.destroy(s);
+    m.assert_drained();
+}
+
+#[test]
+fn fixed_replacement_retires_executable_effects_only_after_preflight() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    m.map(&mut s, VA, VA + PAGE, Perm::Execute, b"sealed")
+        .unwrap();
+    let filler = VA + REGION;
+    m.map(
+        &mut s,
+        filler,
+        filler + (FRAMES - 1) * PAGE,
+        Perm::Write,
+        &[],
+    )
+    .unwrap();
+    let old = m.lookup(&s, VA).unwrap();
+    assert_eq!(m.available(), 0);
+    assert_eq!(
+        m.map_private(
+            &mut s,
+            VA..VA + 2 * PAGE,
+            Perm::Write,
+            2 * PAGE,
+            true,
+            |_| &[]
+        ),
+        Err(NO_MEMORY)
+    );
+    m.serial = u64::MAX - 1;
+    assert_eq!(
+        m.map_private(&mut s, VA..VA + PAGE, Perm::Write, PAGE, true, |_| &[]),
+        Err(NO_MEMORY)
+    );
+    assert_eq!(m.lookup(&s, VA), Some(old));
+    assert_eq!(m.retired, 0);
+    assert_eq!(m.serial, u64::MAX - 1);
+    assert!(!m.mapped(&s, VA + PAGE));
+    assert_eq!(m.protect(&mut s, VA, VA + PAGE, Perm::Write), Err(13));
+
+    m.serial = u64::MAX - 2;
+    m.map_private(&mut s, VA..VA + PAGE, Perm::Write, PAGE, true, |_| &[])
+        .unwrap();
+    assert_eq!(m.retired, 1);
+    assert!(!m.allowed(s.key, old, false));
+    let fresh = m.lookup(&s, VA).unwrap();
+    assert_eq!(fresh.frame, old.frame);
+    assert!(fresh.lease > old.lease);
+    m.activate(&s);
+    let mut data = [9; 6];
+    m.read(&s, VA, &mut data).unwrap();
+    assert_eq!(data, [0; 6]);
+    m.write(&s, VA, b"private").unwrap();
+    m.destroy(s);
+    m.assert_drained();
 }
 
 #[test]
