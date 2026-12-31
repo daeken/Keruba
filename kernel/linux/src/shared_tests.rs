@@ -38,6 +38,90 @@ fn mapping(node: Node, va: usize) -> Mapping {
 }
 
 #[test]
+fn memfd_aliases_share_offsets_and_retain_the_inode_after_close() {
+    let mut ram = [0; PAGE * 3];
+    let mut fs = Vfs::new(&mut ram);
+    let node = fs.memfd(b"event", 0).unwrap().node();
+    fs.truncate(node, 12).unwrap();
+    let mut m = test_bank();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+    let other = VA + PAGE;
+    for va in [VA, other] {
+        m.map_shared(&mut s, &mut fs, mapping(node, va)).unwrap();
+    }
+    assert_eq!(m.shared.used, 1);
+    let first = m.shared_word(&s, VA + 4).unwrap();
+    assert!(m.shared_word(&s, other + 4) == Some(first));
+    assert!(m.shared_word(&s, other + 8) != Some(first));
+    m.write(&s, VA + 4, b"send").unwrap();
+    m.flush_shared(&mut fs, node, 4..8);
+    assert_eq!(&fs.regular(node).unwrap()[4..8], b"send");
+    fs.write(node, 4, b"recv", false).unwrap();
+    m.update_shared(&fs, node, 4..8);
+    fs.release(node).unwrap();
+    m.unmap(&mut s, VA, VA + PAGE).unwrap();
+    m.release_idle(&mut fs);
+    let mut data = [0; 4];
+    m.read(&s, other + 4, &mut data).unwrap();
+    assert_eq!(&data, b"recv");
+    assert!(fs.has_shared_pages(node));
+    m.destroy(s);
+    m.release_idle(&mut fs);
+    assert_eq!(fs.stat(node), Err(2));
+    fs.assert_drained();
+    m.assert_drained();
+}
+
+#[test]
+fn memfd_write_seals_distinguish_inherited_rights_and_new_readers() {
+    use keruba_linux::vfs::memfd::*;
+    let mut ram = [0; PAGE * 3];
+    let mut fs = Vfs::new(&mut ram);
+    let node = fs.memfd(b"queue", ALLOW_SEALING).unwrap().node();
+    fs.truncate(node, 16).unwrap();
+    let mut m = test_bank();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+    let end = VA + PAGE;
+    let reader = |va| Mapping {
+        perm: Perm::Read,
+        ..mapping(node, va)
+    };
+    m.map_shared(&mut s, &mut fs, reader(VA)).unwrap();
+    let child = m.duplicate(&s).unwrap();
+    assert!(m.has_shared_writer(node));
+    let seal = |fs: &mut Vfs<'_>, m: &Memory, mask| {
+        fs.add_memfd_seals(node, mask, m.has_shared_writer(node))
+    };
+    assert_eq!(seal(&mut fs, &m, SEAL_WRITE | SEAL_GROW), Err(16));
+    assert_eq!(fs.memfd_seals(node), Ok(0));
+    seal(&mut fs, &m, SEAL_FUTURE_WRITE).unwrap();
+    assert_eq!(fs.write(node, 0, b"x", false), Err(1));
+    assert_eq!(m.map_shared(&mut s, &mut fs, mapping(node, end)), Err(1));
+    m.map_shared(&mut s, &mut fs, reader(end)).unwrap();
+    assert_eq!(m.protect(&mut s, end, end + PAGE, Perm::Write), Err(13));
+    m.protect(&mut s, VA, end, Perm::Write).unwrap();
+    m.write(&s, VA, b"ok").unwrap();
+    m.protect(&mut s, VA, end, Perm::None).unwrap();
+    m.unmap(&mut s, VA, end).unwrap();
+    assert!(m.has_shared_writer(node));
+    assert_eq!(seal(&mut fs, &m, SEAL_WRITE), Err(16));
+    m.destroy(child);
+    assert!(!m.has_shared_writer(node));
+    seal(&mut fs, &m, SEAL_WRITE).unwrap();
+    assert_eq!(fs.memfd_seals(node), Ok(SEAL_WRITE | SEAL_FUTURE_WRITE));
+    assert_eq!(m.map_shared(&mut s, &mut fs, mapping(node, VA)), Err(1));
+    m.flush_shared(&mut fs, node, 0..2);
+    assert_eq!(&fs.regular(node).unwrap()[..2], b"ok");
+    m.destroy(s);
+    m.release_idle(&mut fs);
+    fs.release(node).unwrap();
+    fs.assert_drained();
+    m.assert_drained();
+}
+
+#[test]
 fn futex_identity_survives_aliasing_but_not_recycling_an_anonymous_page() {
     let mut m = test_bank();
     let mut s = m.space().unwrap();

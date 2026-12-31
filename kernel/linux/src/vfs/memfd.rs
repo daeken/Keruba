@@ -37,9 +37,12 @@ impl Seals {
         u32::from(self.0.get()) & ALL
     }
 
+    pub(super) fn write_sealed(self) -> bool {
+        self.mask() & (SEAL_WRITE | SEAL_FUTURE_WRITE) != 0
+    }
+
     pub(super) fn allows_write(self, end: u64, size: u64) -> bool {
-        self.mask() & (SEAL_WRITE | SEAL_FUTURE_WRITE) == 0
-            && (end <= size || self.mask() & SEAL_GROW == 0)
+        !self.write_sealed() && (end <= size || self.mask() & SEAL_GROW == 0)
     }
 
     pub(super) fn allows_resize(self, len: u64, size: u64) -> bool {
@@ -109,7 +112,15 @@ impl Vfs<'_> {
         self.inode(node)?.memfd_seals.map(Seals::mask).ok_or(EINVAL)
     }
 
-    pub fn add_memfd_seals(&mut self, node: Node, mut seals: u32) -> Result<()> {
+    /// The memory service supplies the live MAP_SHARED write rights for
+    /// this inode. F_SEAL_FUTURE_WRITE preserves existing rights, whereas
+    /// F_SEAL_WRITE requires the last such mapping to have gone away.
+    pub fn add_memfd_seals(
+        &mut self,
+        node: Node,
+        mut seals: u32,
+        mapped_writer: bool,
+    ) -> Result<()> {
         if seals & !ALL != 0 {
             return Err(EINVAL);
         }
@@ -121,6 +132,9 @@ impl Vfs<'_> {
         }
         if seals & SEAL_EXEC != 0 && inode.metadata.mode & 0o111 != 0 {
             seals |= SIZE_AND_DATA;
+        }
+        if mapped_writer && seals & !old & SEAL_WRITE != 0 {
+            return Err(super::EBUSY);
         }
         inode.memfd_seals = Some(Seals::new(old | seals));
         Ok(())
@@ -169,14 +183,19 @@ mod tests {
                 },
             )
             .unwrap();
-        fs.add_memfd_seals(second, SEAL_SHRINK | SEAL_GROW).unwrap();
+        fs.add_memfd_seals(second, SEAL_SHRINK | SEAL_GROW, false)
+            .unwrap();
         assert_eq!(fs.truncate(node, 3), Err(EPERM));
         assert_eq!(fs.truncate(node, 5), Err(EPERM));
         assert_eq!(fs.write(node, 4, b"x", false), Err(EPERM));
         assert_eq!(fs.write(node, 3, b"x", false), Ok((1, 4)));
-        fs.add_memfd_seals(node, SEAL_WRITE | SEAL_SEAL).unwrap();
+        fs.add_memfd_seals(node, SEAL_WRITE | SEAL_SEAL, false)
+            .unwrap();
         assert_eq!(fs.write(second, 0, b"x", false), Err(EPERM));
-        assert_eq!(fs.add_memfd_seals(second, SEAL_FUTURE_WRITE), Err(EPERM));
+        assert_eq!(
+            fs.add_memfd_seals(second, SEAL_FUTURE_WRITE, false),
+            Err(EPERM)
+        );
         assert_eq!(fs.regular(second), Ok(&b"datx"[..]));
         fs.release(node).unwrap();
         assert_eq!(fs.regular(second), Ok(&b"datx"[..]));
@@ -193,11 +212,11 @@ mod tests {
         assert_eq!(fs.memfd(&[b'a'; MAX_NAME + 1], 0), Err(EINVAL));
         let locked = fs.memfd(b"", 0).unwrap().node();
         assert_eq!(fs.memfd_seals(locked), Ok(SEAL_SEAL));
-        assert_eq!(fs.add_memfd_seals(locked, SEAL_WRITE), Err(EPERM));
+        assert_eq!(fs.add_memfd_seals(locked, SEAL_WRITE, false), Err(EPERM));
         let noexec = fs.memfd(b"", NOEXEC_SEAL).unwrap().node();
         assert_eq!(fs.memfd_seals(noexec), Ok(SEAL_EXEC));
-        assert_eq!(fs.add_memfd_seals(noexec, 64), Err(EINVAL));
-        assert_eq!(fs.add_memfd_seals(noexec, SEAL_FUTURE_WRITE), Ok(()));
+        assert_eq!(fs.add_memfd_seals(noexec, 64, false), Err(EINVAL));
+        assert_eq!(fs.add_memfd_seals(noexec, SEAL_FUTURE_WRITE, false), Ok(()));
         assert_eq!(fs.write(noexec, 0, b"x", false), Err(EPERM));
     }
 }

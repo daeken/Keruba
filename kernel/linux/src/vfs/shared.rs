@@ -4,17 +4,24 @@ use super::*;
 use crate::layout::PAGE;
 
 impl Vfs<'_> {
-    pub fn shared_file(&self, node: Node, write: bool) -> Result<&[u8]> {
-        if !self
+    /// Return the resident bytes and whether an alias may ever write.
+    /// A read-only view opened after a memfd write seal cannot acquire
+    /// write access later, even if the file description is read/write.
+    pub fn shared_file(&self, node: Node, may_write: bool) -> Result<(&[u8], bool)> {
+        let sealed = if let Some(seals) = self.inode(node)?.memfd_seals {
+            seals.write_sealed()
+        } else if self
             .tmpfs_for(node)
             .is_some_and(|m| m.kind == tmpfs::Kind::Tmpfs)
         {
+            false
+        } else {
             return Err(95);
-        }
-        if write {
+        };
+        if may_write {
             self.writable(node)?;
         }
-        self.regular(node)
+        Ok((self.regular(node)?, may_write && !sealed))
     }
 
     pub fn pin_shared(&mut self, node: Node, pages: usize) -> Result<()> {

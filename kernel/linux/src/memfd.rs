@@ -43,7 +43,11 @@ impl Kernel<'_> {
                 if flags & O_ACCMODE == 0 {
                     return Err(1);
                 }
-                self.fs.add_memfd_seals(node, arg).map(|()| 0)
+                #[cfg(keruba_shared)]
+                let writer = self.fs.has_shared_pages(node) && self.memory.has_shared_writer(node);
+                #[cfg(not(keruba_shared))]
+                let writer = false;
+                self.fs.add_memfd_seals(node, arg, writer).map(|()| 0)
             }
             _ => Err(22),
         }

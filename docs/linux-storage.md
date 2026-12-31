@@ -178,7 +178,8 @@ assumptions remains open.
 ## Shared file mappings
 
 On both architectures, the Ubuntu builds support `MAP_SHARED` on
-regular files on ext4 and tmpfs. Ubuntu's journal daemon maps a file
+regular files on ext4 and tmpfs and on unnamed RAM files created with
+`memfd_create`. Ubuntu's journal daemon maps a file
 header and keeps using it while `fallocate` extends the file. The
 [shared page pool](linux-initramfs.md) has 16 MiB. On Server it grows
 to 46 MiB if the boot inputs leave the optional area free. This lets a
@@ -217,6 +218,25 @@ of `msync` are synchronous. The kernel keeps unlinked files alive while
 mappings remain. Shrink, hole punching, zero-range and a read-only
 remount return `EBUSY` while the relevant files are mapped. Executing
 a mapped ext4 file through the whole-file loader returns `ETXTBSY`.
+
+### Shared memfd mappings
+
+A shared [memfd](../kernel/linux/src/vfs/memfd.rs) uses the resident
+file cache. Two mappings of the same byte see each other's stores and
+share a futex key, even at different virtual addresses. File reads
+observe mapped stores and file writes update the mapped bytes. The
+cache retains the inode through close, fork and the last unmap.
+The same limits on shrinking a mapped file and mapping past the final
+page apply. These mappings cannot execute.
+
+A [write seal](../kernel/linux/src/memfd.rs) requires all shared mappings
+with write rights to be gone. This includes inherited mappings and
+mappings whose current protection is read-only but can be raised.
+`F_SEAL_FUTURE_WRITE` lets existing mappings keep their rights while
+blocking file writes and new writable shared mappings. A shared reader
+created after that seal cannot add write access with `mprotect`.
+The memory service counts live write rights separately from the space
+reserved for writeback.
 
 ### Anonymous shared mappings
 

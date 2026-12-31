@@ -106,6 +106,9 @@ struct Page {
     backing: Backing,
     offset: usize,
     users: usize,
+    // Count current may-write aliases separately from the sticky
+    // writeback reservation, including inherited and PROT_NONE views.
+    write_aliases: u32,
     // Stays set across mprotect and partial unmaps until the final scrub.
     // Kernel updates to read-only aliases already came from the file.
     user_writable: bool,
@@ -113,11 +116,13 @@ struct Page {
     // writeback capacity even before the first writable user leaf.
     write_reserved: bool,
 }
+const _: () = assert!(SPACES * REGIONS * PAGES <= u32::MAX as usize);
 impl Page {
     const EMPTY: Self = Self {
         backing: Backing::Free,
         offset: 0,
         users: 0,
+        write_aliases: 0,
         user_writable: false,
         write_reserved: false,
     };
@@ -359,6 +364,7 @@ impl Memory {
                 assert!(self.shared.write_reserved <= self.shared.used);
             }
             page.users += 1;
+            page.write_aliases += u32::from(e.writable());
             page.user_writable |= e.perm() == Perm::Write;
         }
         *target = e;
@@ -379,6 +385,8 @@ impl Memory {
         } else {
             let page = &mut self.shared.pages[e.index()];
             page.users -= 1;
+            page.write_aliases -= u32::from(e.writable());
+            debug_assert!(page.write_aliases as usize <= page.users);
             if page.users == 0 {
                 if matches!(page.backing, Backing::Anonymous(_)) {
                     // Leaves are gone and this slot cannot be held up by
@@ -483,17 +491,29 @@ impl Memory {
         Ok(plan)
     }
 
+    pub(crate) fn has_shared_writer(&self, node: Node) -> bool {
+        self.shared
+            .live_pages()
+            .iter()
+            .any(|page| page.backing == Backing::File(node) && page.write_aliases != 0)
+    }
+
     pub(crate) fn map_shared(
         &mut self,
         s: &mut Space,
         fs: &mut Vfs<'_>,
-        map: Mapping,
+        mut map: Mapping,
     ) -> Result<()> {
         let node = map.node;
-        let size = fs.shared_file(node, map.writable)?.len();
+        let (file, may_write) = fs.shared_file(node, map.writable)?;
+        if map.perm == Perm::Write && map.writable && !may_write {
+            return Err(1);
+        }
+        map.writable = may_write;
+        let size = file.len();
         let plan = self.check_aliases(s, &map, size)?;
         fs.pin_shared(node, plan.missing)?;
-        let file = fs.regular(node).expect("pinned tmpfs file");
+        let file = fs.regular(node).expect("pinned resident file");
         for (i, slot) in plan.fresh(map.range.len() / PAGE) {
             let off = map.offset + i * PAGE;
             let n = PAGE.min(size - off);
