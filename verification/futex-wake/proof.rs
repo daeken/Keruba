@@ -4,6 +4,10 @@
 use vstd::prelude::*;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/futex/enrollment.rs"]
+mod registration;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/selection.rs"]
 mod production;
 
@@ -32,6 +36,16 @@ macro_rules! facts {
     ($($body:tt)*) => { ::vstd::prelude::verus_exec_expr! { proof { $($body)* } } };
 }
 
+macro_rules! checked_data {
+    ($name:ident { $($field:ident: $ty:ty,)* }) => {
+        verus! {
+            #[derive(Clone, Copy)]
+            struct $name { $($field: $ty,)* }
+        }
+    };
+}
+
+wait_source!(checked_data, checked_step);
 wake_source!(checked_step, checked_scan, facts);
 
 verus! {
@@ -44,20 +58,74 @@ const TASKS: usize = 32;
 // Tokens stand for the equality classes of the production identities.
 type Identity = u64;
 
-#[derive(Clone, Copy)]
-struct Deadline {
-    nanos: u64,
-    realtime: bool,
+const AGAIN: i32 = 11;
+const RETRY: i32 = -1;
+const TIMEOUT: i32 = 110;
+
+spec fn capped(a: u64, b: u64) -> u64 {
+    if a as int + b as int >= u64::MAX as int {
+        u64::MAX
+    } else {
+        (a as int + b as int) as u64
+    }
 }
 
-#[derive(Clone, Copy)]
-struct Wait {
-    identity: Identity,
-    sequence: u64,
-    bits: u32,
-    deadline: Option<Deadline>,
-    restartable: bool,
-    result: Option<Result<usize, i32>>,
+spec fn expired(d: Option<Deadline>, now: Clock) -> bool {
+    match d {
+        None => false,
+        Some(bound) => bound.nanos as int <= now.monotonic as int
+            + if bound.realtime { now.offset as int } else { 0int },
+    }
+}
+
+spec fn at_time(wait: Wait, now: Clock) -> Wait {
+    if wait.result.is_some() || !expired(wait.deadline, now) {
+        wait
+    } else {
+        Wait { result: Some(Err(TIMEOUT)), ..wait }
+    }
+}
+
+spec fn deadline_for(request: Request, now: Clock) -> Option<Deadline> {
+    match request.timeout {
+        None => None,
+        Some(value) => Some(Deadline {
+            nanos: if request.absolute { value } else { capped(value, now.monotonic) },
+            realtime: request.realtime,
+        }),
+    }
+}
+
+spec fn enrollment(last: u64, request: Request, observed: u32, now: Clock)
+    -> (Option<Wait>, u64, Result<usize, i32>)
+{
+    let end = deadline_for(request, now);
+    if observed != request.expected || last == u64::MAX {
+        (None, last, Err(AGAIN))
+    } else if expired(end, now) {
+        (None, last, Err(TIMEOUT))
+    } else {
+        let next = (last + 1) as u64;
+        (Some(Wait {
+            identity: request.identity,
+            bits: request.bits,
+            sequence: next,
+            deadline: end,
+            restartable: !(request.timeout.is_some() && !request.absolute),
+            result: None,
+        }), next, Err(RETRY))
+    }
+}
+
+spec fn resumed(wait: Wait, now: Clock) -> (Option<Wait>, Result<usize, i32>) {
+    match wait.result {
+        Some(status) => (None, status),
+        None => if expired(wait.deadline, now) {
+            (None, Err(TIMEOUT))
+        } else {
+            (Some(wait), Err(RETRY))
+        },
+    }
 }
 
 struct Pending {
@@ -170,6 +238,40 @@ spec fn published(before: Seq<Task>, after: Seq<Task>, winner: Option<(usize, u6
                 ..task
             })
         },
+    }
+}
+
+// Two successful enrollments sharing one counter never acquire the same
+// sequence, even if all their other fields and clock samples are equal.
+fn enroll_twice(last: &mut u64, first: Request, second: Request, observed: u32, now: Clock)
+    -> (out: (Option<Wait>, Option<Wait>))
+    ensures
+        out.0.is_some() && out.1.is_some() ==> out.0.unwrap().sequence < out.1.unwrap().sequence,
+        out.1.is_some() ==> out.1.unwrap().sequence == *final(last),
+        *final(last) >= *old(last),
+{
+    let mut a = None;
+    let mut b = None;
+    let _ = enroll(&mut a, last, first, observed, now);
+    let _ = enroll(&mut b, last, second, observed, now);
+    (a, b)
+}
+
+// Once a wake has selected a task, even an arbitrarily later clock
+// observation returns that success and consumes the enrollment.
+fn consume_winner(tasks: &mut [Task; TASKS], identity: Identity, bits: u32, later: Clock)
+    -> (out: Option<Result<usize, i32>>)
+    ensures out.is_some() ==> out == Some(Ok(0)),
+{
+    let winner = wake_one(tasks, identity, bits);
+    if let Some((slot, _)) = winner {
+        let mut wait = tasks[slot].pending.futex;
+        let done = resume(&mut wait, later);
+        assert(wait.is_none());
+        tasks[slot].pending.futex = wait;
+        Some(done)
+    } else {
+        None
     }
 }
 

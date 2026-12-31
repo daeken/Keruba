@@ -4,9 +4,12 @@
 use crate::{Kernel, RETRY, memory, resources, vm::Vm};
 use keruba_linux::vfs::Result;
 
+mod enrollment;
 mod robust;
 mod selection;
 
+pub(crate) use enrollment::Wait;
+use enrollment::{Clock, Request};
 pub(crate) use robust::TID_MASK;
 
 const PRIVATE: u32 = 128;
@@ -25,35 +28,11 @@ enum Identity {
     Backing(memory::SharedWord),
 }
 
-#[derive(Clone, Copy)]
-struct Deadline {
-    nanos: u64,
-    realtime: bool,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Wait {
-    identity: Identity,
-    sequence: u64,
-    bits: u32,
-    deadline: Option<Deadline>,
-    restartable: bool,
-    result: Option<Result<usize>>,
-}
-
-impl Wait {
-    fn expire(&mut self, now: u64, offset: u64) {
-        if self.result.is_none()
-            && let Some(deadline) = self.deadline
-        {
-            let clock = if deadline.realtime {
-                now.saturating_add(offset)
-            } else {
-                now
-            };
-            if clock >= deadline.nanos {
-                self.result = Some(Err(TIMEOUT));
-            }
+impl Clock {
+    fn sample(offset: u64) -> Self {
+        Self {
+            monotonic: memory::nanos(),
+            offset,
         }
     }
 }
@@ -83,13 +62,13 @@ impl Kernel<'_> {
     /// Pick in enrollment order, even when a low task slot was just reused.
     /// Marking the result immediately removes the waiter from future wakes.
     fn wake(&mut self, identity: Identity, bits: u32, count: usize) -> usize {
-        let now = memory::nanos();
+        let now = Clock::sample(self.realtime_offset);
         for wait in self
             .tasks
             .iter_mut()
             .filter_map(|t| t.pending.futex.as_mut())
         {
-            wait.expire(now, self.realtime_offset);
+            enrollment::expire(wait, now);
         }
         let mut delivered = 0;
         while delivered < count {
@@ -105,18 +84,14 @@ impl Kernel<'_> {
         let Some(wait) = &mut self.tasks[self.current].pending.futex else {
             return false;
         };
-        wait.expire(memory::nanos(), self.realtime_offset);
+        enrollment::expire(wait, Clock::sample(self.realtime_offset));
         wait.result.is_some()
     }
 
     /// A caught signal removes the enrollment. Untimed waits and waits with
     /// an absolute deadline may re-enter at the original syscall instruction.
     pub(crate) fn cancel_futex(&mut self) -> bool {
-        self.task_mut()
-            .pending
-            .futex
-            .take()
-            .is_some_and(|w| w.restartable)
+        enrollment::cancel(&mut self.task_mut().pending.futex)
     }
 
     pub(crate) fn clear_child_tid(&mut self, i: usize, address: usize) {
@@ -139,18 +114,9 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn futex(&mut self, a: [usize; 6]) -> Result<usize> {
-        if self.task().pending.futex.is_some() {
-            if !self.futex_completed() {
-                return Err(RETRY);
-            }
-            return self
-                .task_mut()
-                .pending
-                .futex
-                .take()
-                .unwrap()
-                .result
-                .unwrap();
+        let slot = &mut self.tasks[self.current].pending.futex;
+        if slot.is_some() {
+            return enrollment::resume(slot, Clock::sample(self.realtime_offset));
         }
         let [address, flags, value, timeout, _, mask] = a;
         let flags = flags as u32;
@@ -167,38 +133,25 @@ impl Kernel<'_> {
             // Linux tests the limit after removing the first matching waiter.
             return Ok(self.wake(identity, bits, (value as i32).max(1) as usize));
         }
-        let deadline = if timeout != 0 {
-            let nanos = self.read_timespec(timeout)?;
-            Some(Deadline {
-                nanos: if op == WAIT {
-                    memory::nanos().saturating_add(nanos)
-                } else {
-                    nanos
-                },
-                realtime: flags & REALTIME != 0,
-            })
-        } else {
-            None
-        };
-        if u32::from_le_bytes(word) != value as u32 {
-            return Err(AGAIN);
-        }
-        let sequence = self.futex_seq.checked_add(1).ok_or(AGAIN)?;
-        let mut wait = Wait {
+        let request = Request {
             identity,
-            sequence,
             bits,
-            deadline,
-            restartable: timeout == 0 || op == WAIT_BITSET,
-            result: None,
+            expected: value as u32,
+            timeout: if timeout == 0 {
+                None
+            } else {
+                Some(self.read_timespec(timeout)?)
+            },
+            absolute: op == WAIT_BITSET,
+            realtime: flags & REALTIME != 0,
         };
-        wait.expire(memory::nanos(), self.realtime_offset);
-        if let Some(done) = wait.result {
-            return done;
-        }
-        self.futex_seq = sequence;
-        self.task_mut().pending.futex = Some(wait);
-        Err(RETRY)
+        enrollment::enroll(
+            &mut self.tasks[self.current].pending.futex,
+            &mut self.futex_seq,
+            request,
+            u32::from_le_bytes(word),
+            Clock::sample(self.realtime_offset),
+        )
     }
 }
 

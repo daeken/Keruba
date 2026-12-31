@@ -53,10 +53,10 @@ def pinned():
 
 
 def verify(source, proof, mutations, test_filter, minimum, *,
-           profile=("--features", "image", "--bin", "keruba-linux"), cfg=None):
+           profile=("--features", "image", "--bin", "keruba-linux"), cfg=None, extra_sources=()):
     try:
         verus, host, env = pinned()
-        inputs = {path: (ROOT / path).read_text() for path in (source, proof)}
+        inputs = {path: (ROOT / path).read_text() for path in (source, proof, *extra_sources)}
         command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(proof)]
         if cfg is not None:
             command[1:1] = ["--cfg", cfg]

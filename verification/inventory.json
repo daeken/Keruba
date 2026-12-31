@@ -466,6 +466,14 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-FUTEX-WAIT",
+      "scope": "kernel/linux/src/futex/enrollment.rs, the copied futex word, clock sample, sequence counter and one task's wait slot",
+      "status": "verified",
+      "claim": "A mismatched word, exhausted counter or expired deadline leaves an empty slot and consumes no sequence. Successful enrollment increments the sequence without wrapping and publishes a pending wait with its exact identity, mask, deadline and restart flag. Retry preserves an unfinished wait or consumes its first result. Cancellation clears the slot and returns its restart flag. The caller supplies the snapshot and excludes intervening access.",
+      "check": "python3 -B verification/futex-wake/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-FUTEX-WAKE",
       "scope": "kernel/linux/src/futex/selection.rs, one wake step on the 16 or 32 slot task table",
       "status": "verified",
@@ -491,6 +499,7 @@
         "M4-MAILBOX-OWNERSHIP",
         "M4-SCHEDULER-SELECTION",
         "M4-RESOURCE-LIFETIME",
+        "M4-FUTEX-WAIT",
         "M4-FUTEX-WAKE",
         "M4-SPARSE-BITMAP",
         "PO-M4-THREADS",
@@ -829,7 +838,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity, sequence allocation, atomic compare and enrollment relative to wake, timeout, signal, exit and clear_child_tid. Compose single-step selection with wake counts, retry, cancellation and reuse. Relate robust-list cleanup to the retiring TID and old address space across exit and exec, including pending operations and shared backing."
+      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Connect enrollment and single-step selection to the actual wake count, signal dispatch, timeout sampling, exit, clear_child_tid and slot reuse. Relate robust-list cleanup to the retiring TID and old address space across exit and exec, including pending operations and shared backing."
     },
     {
       "id": "PO-M4-SPARSE",

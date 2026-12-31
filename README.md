@@ -315,11 +315,15 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **34 verified
+The [proof inventory](docs/progress.md#proof-status) records **35 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
 or follow the [verification guide](docs/verification.md) to rerun the proofs.
+For example, the [futex proof](verification/futex-wake/README.md) checks
+that retrying a wait cannot extend its timeout. A wake already recorded
+for a thread survives even if the thread resumes after the deadline.
+
 One permission check now covers a buffer even if it crosses from
 private memory into a shared mapping. Its [proof](verification/space/README.md#user-copies)
 assumes the kernel reports the right pages and permissions and keeps

@@ -602,12 +602,17 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **34 verified claims,
+The [inventory](../verification/inventory.json) has **35 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [futex suite](../verification/futex-wake/README.md) checked
+  enrollment, expiration, selection, cancellation and resumption in
+  both task configurations. Each reported 22 verified items, rejected
+  23 changed implementations and passed its native tests. The checks
+  assume the caller supplies a stable word and an accurate clock sample.
 - The full verifier passed at `df7defa`, the kernel used for the
   [final LTP comparison](../compat/results/ltp-20260930/after/), and
   again at `a28054c` with the stronger [shared mapping proof](../verification/shared-budget/README.md).

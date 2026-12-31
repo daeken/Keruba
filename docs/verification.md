@@ -82,6 +82,7 @@ the same Rust bodies as the corresponding images.
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission, correct initialization and exact values at publication and claim, conditional on the raw atomic and cell adapters |
 | [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions by default or 32 on Server for every continuously eligible slot, local peer preference and permitted free CPU selection |
 | [Resource lifetimes](../verification/resource-lifetime/README.md) | One generation-tagged entry, publication and reuse, bounded sharing, final release and exclusion of stale keys |
+| [Futex wait](../verification/futex-wake/README.md) | Compare a copied word, allocate a fresh sequence, set the deadline, preserve an existing result and consume or cancel the wait |
 | [Futex wake](../verification/futex-wake/README.md) | On both task limits, choose the oldest matching unfinished wait, complete just that slot and exclude it from a subsequent selection |
 
 The space runner also checks user copies. All suites use the pinned

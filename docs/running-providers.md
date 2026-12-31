@@ -107,12 +107,14 @@ shows that after assigning a shared root the table denies further admission
 and mapping access until its matching receipt. It assumes the caller
 supplies accurate counts and uses the guards at the right times.
 
-[Wake](../kernel/linux/src/futex.rs) checks for timeout and calls the
-[verified step](../verification/futex-wake/README.md) once per selection.
-Both the 16-slot and 32-slot configurations use this code. Given identity
-equality, it completes the oldest matching pending waiter. Forming the key,
-comparing and enrolling without an intervening wake, and sequencing timeout,
-signals, exit and retries remain obligations of the surrounding kernel.
+[Futex dispatch](../kernel/linux/src/futex.rs) reads the user word and
+optional timespec. The [verified transitions](../verification/futex-wake/README.md)
+compare that copied word, set the deadline, allocate the sequence and
+publish a wait. Retry checks the original deadline. Wake completes the
+oldest matching pending waiter on both the 16-slot and 32-slot builds.
+The caller must form the key correctly and prevent a write or wake
+between the initial copy and enrollment. It also owns the wake count,
+clock samples and ordering with signals and exit.
 [Robust cleanup](../kernel/linux/src/futex/robust.rs) uses this same
 selection after checking the outgoing TID and writing the owner-death bit.
 List traversal, pending operations, checked copies and the ordering of
