@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Validate a saved thread gate summary with a checkout and no VM artifacts."""
+import argparse
+from functools import cache
+from pathlib import Path
+import re
+import runpy
+
+if __package__:
+    from . import gate
+else:
+    import gate
+
+
+V3_SUITES = ('native', 'exit', 'sync', 'process', 'requeue', 'procfs', 'ioprio')
+SHA256 = re.compile(r'[0-9a-f]{64}')
+require = gate.require
+
+
+def fields(value, expected, label):
+    require(isinstance(value, dict) and value.keys() == set(expected), f'wrong {label} fields')
+
+
+def check_hash(value, label):
+    require(isinstance(value, str) and SHA256.fullmatch(value), f'invalid {label} SHA-256')
+
+
+def natural(value):
+    return type(value) is int and value >= 0
+
+
+def check_native_boot(boot, system, cpus):
+    smp = system == 'keruba' and cpus > 1
+    keys = ['serial_sha256', 'workers_parked']
+    fields(boot, [*keys, 'smp'] if smp else keys, 'native boot')
+    check_hash(boot['serial_sha256'], 'native serial')
+    parked = boot['workers_parked']
+    require(parked is None if system == 'linux' else natural(parked) and parked == cpus - 1,
+            'wrong native parked worker count')
+    if not smp:
+        return
+    counters = boot['smp']
+    fields(counters, ('per_cpu', 'parked', 'outstanding_at_stop', 'migrations', 'overlap_ns'), 'native SMP')
+    require(all(natural(counters[key]) for key in ('parked', 'outstanding_at_stop', 'migrations', 'overlap_ns'))
+            and counters['parked'] == parked, 'invalid native SMP counters')
+    cores = counters['per_cpu']
+    require(isinstance(cores, list) and len(cores) == cpus, 'wrong native SMP CPU count')
+    returned = []
+    for cpu, core in enumerate(cores):
+        fields(core, ('runs', 'timer', 'drained_tid') if 'drained_tid' in core else ('runs', 'timer'), 'SMP CPU')
+        runs, timer = core['runs'], core['timer']
+        require(natural(runs) and natural(timer) and timer <= runs and (cpu or runs), 'invalid SMP CPU counters')
+        if 'drained_tid' in core:
+            require(cpu and runs and type(core['drained_tid']) is int and core['drained_tid'] == 1,
+                    'unexpected SMP drained TID')
+            returned.append(cpu)
+    require(len(returned) <= 1 and counters['outstanding_at_stop'] == len(returned),
+            'wrong native SMP outstanding worker count')
+
+
+def check_native(reports, version):
+    suites = V3_SUITES + (('cpu',) if version == 4 else ())
+    fields(reports, (*suites, 'musl'), 'native suites')
+    profiles = {f'{system}-{cpus}': (system, cpus) for cpus in gate.CPUS for system in gate.SYSTEMS}
+    for name, report in reports.items():
+        keys = ['boots', 'disk_sha256', 'cases']
+        fields(report, keys if name == 'musl' else [*keys, 'payload_sha256'], f'{name} suite')
+        check_hash(report['disk_sha256'], f'{name} disk')
+        if name == 'musl':
+            cases = {key: gate.MUSL['RUN']['CASES'][key][0] for key in gate.MUSL['CASES']}
+        else:
+            require(name in gate.SUITES, f'unavailable native suite {name}')
+            suite = gate.SUITES[name]
+            cases = dict(suite.cases)
+            require(report['payload_sha256'] == suite.payload_sha, f'wrong {name} payload digest')
+        require(report['cases'] == cases, f'wrong {name} case names')
+        fields(report['boots'], profiles, f'{name} boots')
+        for profile, (system, cpus) in profiles.items():
+            try:
+                check_native_boot(report['boots'][profile], system, cpus)
+            except ValueError as exc:
+                raise ValueError(f'{name} {profile}: {exc}') from exc
+    return sum(len(r['boots']) for r in reports.values())
+
+
+@cache
+def workload_script(path):
+    return runpy.run_path(str(path))
+
+
+def text_lines(value):
+    return isinstance(value, list) and all(isinstance(line, str) for line in value)
+
+
+def recorded_output(prefix, observations):
+    """Adapt the saved observation rows to the existing workload parsers."""
+    require(text_lines(observations), 'invalid workload observations')
+    return ['CLOUD-CHECK shared=recorded', *(prefix + line for line in observations), 'CLOUD-CHECK END']
+
+
+def check_service(result, script, prior):
+    starts, rounds, warmup = 5, script['ROUNDS'], script['WARMUP']
+    readings = result['readings']
+    require(isinstance(readings, list) and len(readings) == starts, 'invalid service reading count')
+    journal = []
+    for index, reading in enumerate(readings, 1):
+        fds, limit, recovered, rss = (reading[key] for key in ('fds', 'limit', 'recovered', 'rss_kib'))
+        require(all(natural(n) for n in (fds, limit, recovered)), 'invalid service resource counters')
+        require(isinstance(rss, list) and len(rss) == rounds and all(natural(n) for n in rss),
+                'invalid service RSS samples')
+        measured = rss[warmup - 1:]
+        journal += [f'BEGIN start={index}']
+        journal += [f'STEP start={index} iteration={iteration}' for iteration in range(1, rounds + 1)]
+        journal += [f'RESOURCES start={index} rounds={rounds} warmup={warmup} fds={fds} limit={limit} '
+                    f'recovered={recovered} memory=vmrss rss_start_kib={measured[0]} rss_end_kib={measured[-1]} '
+                    f'rss_max_kib={max(measured)} rss_samples_kib={",".join(map(str, rss))}',
+                    f'PASS start={index} rows={index} child=42 signal=SIGUSR1 read=retry journal=wal integrity=ok']
+    rows = result['observations']
+    require(text_lines(rows), 'invalid service observations')
+    split = 1 if prior is not None else starts + 1
+    lines = recorded_output('KERUBA-SERVICE ', [*rows[:split], *journal, *rows[split:]])
+    expected = script['observations'](lines, starts, prior)
+    require(result == expected and type(result['handoff']) is bool
+            and all(natural(result[key]) for key in ('starts', 'rows', 'rounds_per_start')),
+            'wrong service summary or journal digest')
+
+
+def check_workload(name, script, boot, cpus, prior):
+    observe = script['observations']
+    if name != 'python':
+        require(boot['warning_changes']['new'] == [], 'unreviewed Server warnings')
+    if name == 'python':
+        observe(recorded_output('THREAD-CHECK ', boot['threads']), cpus)
+    elif name == 'cleanup':
+        observe(recorded_output('KERUBA-CLEANUP ', boot['cleanup']))
+    elif name == 'wal_exit':
+        observe(recorded_output('KERUBA-WAL ', boot['wal_exit']), prior is not None)
+    elif name == 'pool':
+        pool = boot['pool']
+        expected = observe(recorded_output('KERUBA-POOL ', pool['observations']), prior['pool'] if prior else None)
+        require(type(pool['handoff']) is bool and pool == expected, 'wrong thread pool journal or handoff')
+    elif name == 'service':
+        check_service(boot['service'], script, prior['service'] if prior else None)
+
+
+def server_observations(work, arch, system):
+    platform = work['CHECK']['ARM'] if arch == 'aarch64' else work['AMD']['NATIVE']
+    return work['CHECK']['expected_observations'](system, python=True, platform=platform)
+
+
+def check_fsck(value):
+    pattern = (r'cloudimg-rootfs: (\d+)/(\d+) files(?: \(\d+(?:\.\d+)?% non-contiguous\))?, '
+               r'(\d+)/(\d+) blocks')
+    match = re.fullmatch(pattern, value) if isinstance(value, str) else None
+    require(match, 'missing Server e2fsck result')
+    files, inodes, blocks, capacity = map(int, match.groups())
+    require(0 < files <= inodes and 0 < blocks <= capacity, 'invalid Server e2fsck totals')
+
+
+def check_server(reports, inputs):
+    fields(reports, gate.SERVER, 'Server workloads')
+    pristine = reports['python']['1']['disk_sha256']
+    check_hash(pristine, 'pristine Server disk')
+    total = 0
+    for name, (path, workload) in gate.SERVER.items():
+        script = workload_script(path)
+        guest = gate.digest(script['GUEST'])
+        fields(reports[name], map(str, gate.CPUS), f'{name} Server CPU counts')
+        for cpus in gate.CPUS:
+            try:
+                report = reports[name][str(cpus)]
+                gate.check_server(report, inputs, workload, cpus, pristine)
+                require(report['guest_sha256'] == guest, 'wrong guest program digest')
+                boots = report['boots']
+                for index, boot in enumerate(boots):
+                    check_hash(boot['after'], 'Server disk after boot')
+                    check_hash(boot['serial_sha256'], 'Server serial')
+                    check_fsck(boot['e2fsck'])
+                    expected = server_observations(script['WORK'], inputs['arch'], boot['system'])
+                    require(boot['observations'] == expected, 'wrong Server boot observations')
+                    require(text_lines(boot['warnings']), 'invalid Server warning list')
+                    check_workload(name, script, boot, cpus, boots[index - 2] if index >= 2 else None)
+                total += len(boots)
+            except (ValueError, KeyError, IndexError, TypeError) as exc:
+                raise ValueError(f'{name} Server {cpus} CPUs: {exc}') from exc
+    return total
+
+
+def validate(report):
+    """Return the ABI and coverage counts or raise ValueError on a mismatch."""
+    try:
+        fields(report, ('schema', 'inputs', 'native', 'server'), 'thread gate summary')
+        schema = report['schema']
+        require(schema in ('keruba-thread-gate/3', 'keruba-thread-gate/4'), 'unsupported thread gate schema')
+        version = int(schema[-1])
+        inputs = report['inputs']
+        fields(inputs, ('arch', 'accel', 'kernels', 'qemu_sha256'), 'thread gate inputs')
+        arch = inputs['arch']
+        require(arch in gate.REC['INPUTS'], 'unsupported thread gate ABI')
+        pins = gate.REC['INPUTS'][arch]
+        require(inputs['accel'] == pins['accel'], 'wrong accelerator for thread gate ABI')
+        kernels = inputs['kernels']
+        fields(kernels, gate.SYSTEMS, 'kernel digest')
+        require(kernels['linux'] == pins['linux_sha256'], 'unexpected Linux reference')
+        check_hash(kernels['keruba'], 'Keruba kernel')
+        check_hash(inputs['qemu_sha256'], 'QEMU')
+        native = report['native']
+        native_boots = check_native(native, version)
+        glibc_cases = sum(len(row['cases']) for name, row in native.items() if name != 'musl')
+        musl_cases = len(native['musl']['cases'])
+        require((native_boots, glibc_cases, musl_cases) == (32 + 4 * (version == 4), 48 + 5 * (version == 4), 6),
+                'wrong native gate coverage')
+        server_boots = check_server(report['server'], inputs)
+        require(server_boots == 32, 'wrong Server gate coverage')
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError(f'malformed thread gate summary: {exc}') from exc
+    return dict(arch=arch, native_boots=native_boots, server_boots=server_boots,
+                glibc_cases=glibc_cases, musl_cases=musl_cases)
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('report', type=Path)
+    args = cli.parse_args(argv)
+    try:
+        counts = validate(gate.read(args.report))
+    except (OSError, ValueError) as exc:
+        cli.exit(1, f'Thread gate summary error: {exc}\n')
+    print('{arch} passed summary validation for {native_boots} native and {server_boots} Server boots, '
+          '{glibc_cases} glibc and {musl_cases} musl cases'.format(**counts))
+
+
+if __name__ == '__main__':
+    main()

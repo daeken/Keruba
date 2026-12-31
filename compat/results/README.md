@@ -65,6 +65,21 @@ from the [kernel counters](../diagnostics/README.md) alone. A fifth
 clean case passed shutdown, filesystem and byte checks. A deliberate
 timeout and two reported I/O errors per machine are expected here.
 
+## Combined thread comparisons
+
+The [x86-64 report](thread-gate-ca2ee8d/x86_64.json) uses the Server
+kernel built from `ca2ee8d6c2ceff4589fc4174bc2294229fca0e8f` and Linux
+6.12.121 on KVM. One and four CPUs each ran 48 glibc cases and six
+musl cases, Python threads, the SQLite pool and service, WAL recovery
+and systemd temporary file cleanup. The 32 native and 32 Server boots
+passed fresh execution and separate review. The original version 2
+report and the version 3 review at `ebb48dd` agree on all shared fields.
+The latter also records the worker counters.
+
+Run `python3 -B compat/threads/summary.py compat/results/thread-gate-ca2ee8d/x86_64.json`
+for the [offline consistency checks](../threads/README.md#checking-a-saved-report).
+The CPU clock suite was added after this run.
+
 ## Threads on Ubuntu
 
 [Native pthreads](threads-20261231/native.json) and

@@ -83,6 +83,21 @@ directories. Preserve those separately before starting a new attempt.
 The final review checks all results again. The archived native records
 above can still be replayed on a host without the VM fixtures.
 
+### Checking a saved report
+
+Run `python3 -B compat/threads/summary.py "$out.json"` on a host
+without the VM artifacts. This checks the list of cases, Linux image,
+matching kernel and QEMU identities, guest program hashes, CPU counters,
+workload observations and disk handoffs. It recomputes the service
+journal digest from the saved readings and expected sequence of events.
+It checks the format and totals of each recorded filesystem check.
+
+The summary checker can detect inconsistencies within the report.
+Use `gate.py --review` on the original captures to independently read
+the disks, rerun e2fsck and compare the complete serial and input streams.
+Version 3 reports have 32 native boots and 32 Server boots. Version 4
+adds four native boots for the CPU clock probe.
+
 ### Checking shutdown
 
 The glibc and musl guests use BusyBox init. After the tests finish,

@@ -137,9 +137,7 @@ def check_transport(lines, system, cpus, *, platform=ARM):
     return console, stopped
 
 
-def check_serial(raw, system, cpus, python=False, *, legacy=False, platform=ARM):
-    lines = serial_lines(raw)
-    console, stopped = check_transport(lines, system, cpus, platform=platform)
+def expected_observations(system, python=False, *, legacy=False, platform=ARM):
     uname = CONSOLE['identity'](system, legacy=legacy, machine=platform.machine)
     fields = [
         'BEGIN', 'shell=interactive-tty-root', 'release=Ubuntu 26.04.1 LTS', 'pid1=systemd',
@@ -155,6 +153,13 @@ def check_serial(raw, system, cpus, python=False, *, legacy=False, platform=ARM)
             fields.extend((f'runtime=3.14.4 {uname.removesuffix(" " + platform.machine)} [255]',
                            f'shared={platform.icu_bytes} 7f454c46 True'))
     fields.append('END')
+    return fields
+
+
+def check_serial(raw, system, cpus, python=False, *, legacy=False, platform=ARM):
+    lines = serial_lines(raw)
+    console, stopped = check_transport(lines, system, cpus, platform=platform)
+    fields = expected_observations(system, python, legacy=legacy, platform=platform)
     observed = [line.removeprefix(PROBE_PREFIX) for line in lines if line.startswith(PROBE_PREFIX)]
     require(observed == fields, f'wrong full Server observations: {observed!r}')
     require(console < lines.index(PROBE_PREFIX + 'BEGIN') < lines.index(PROBE_PREFIX + 'END') < stopped,

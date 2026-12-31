@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: MIT
+from copy import deepcopy
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from compat.threads import gate, summary
+
+
+def digest(label):
+    return gate.REC['sha'](label.encode())
+
+
+def native_row(cases, payload=None):
+    boots = {}
+    for cpus in gate.CPUS:
+        for system in gate.SYSTEMS:
+            key = f'{system}-{cpus}'
+            boot = boots[key] = {'serial_sha256': digest(key),
+                                 'workers_parked': None if system == 'linux' else cpus - 1}
+            if system == 'keruba' and cpus == 4:
+                boot['smp'] = {'outstanding_at_stop': 1, 'parked': 3, 'migrations': 10, 'overlap_ns': 50,
+                               'per_cpu': [{'runs': 10, 'timer': 3}, {'runs': 2, 'timer': 0, 'drained_tid': 1},
+                                           {'runs': 0, 'timer': 0}, {'runs': 0, 'timer': 0}]}
+    row = {'disk_sha256': digest('native disk'), 'cases': dict(cases), 'boots': boots}
+    if payload is not None:
+        row['payload_sha256'] = payload
+    return row
+
+
+def service_journal():
+    lines = []
+    for n in range(1, 6):
+        lines += [f'BEGIN start={n}', *(f'STEP start={n} iteration={i}' for i in range(1, 9)),
+                  f'RESOURCES start={n} rounds=8 warmup=2 fds=3 limit=32 recovered=8 '
+                  'memory=vmrss rss_start_kib=10 rss_end_kib=10 rss_max_kib=12 rss_samples_kib=9,10,12,11,10,10,10,10',
+                  f'PASS start={n} rows={n} child=42 signal=SIGUSR1 read=retry journal=wal integrity=ok']
+    return lines
+
+
+def server_workload(name, cpus, handoff, script, prior):
+    if name == 'python':
+        return {'threads': ['append=42 joined', f'batches=8 workers=32 live=5 tls=ok affinity={cpus}',
+                            'timeout=ok remaining=1', 'rusage=ok', 'exit=0']}
+    if name == 'cleanup':
+        return {'cleanup': ['class=idle', 'start=1 exited=0 result=success', 'start=2 exited=0 result=success',
+                            'exit=0', 'system=running']}
+    if name == 'wal_exit':
+        return {'wal_exit': [*script['RECOVER' if handoff else 'PRODUCE'],
+                             'recover=0' if handoff else 'produce=0', 'system=running']}
+    if name == 'pool':
+        status = ['fresh-boot'] if handoff else ['reload=0', 'start=0']
+        journal = script['JOURNAL']
+        return {'pool': {'journal_sha256': digest('\n'.join(journal) + '\n'), 'handoff': handoff,
+                         'observations': [*status, *journal, 'journal=0', 'read=12 integrity=ok', 'reader=0',
+                                          'system=running']}}
+    status = ['fresh-boot'] if handoff else ['reload=0', *(f'start={n} exit=0' for n in range(1, 6))]
+    output = [*status, *service_journal(), 'journal=0', 'CHECK rows=5 journal=wal integrity=ok',
+              'reader=0', 'system=running']
+    lines = ['CLOUD-CHECK shared=recorded', *(f'KERUBA-SERVICE {line}' for line in output), 'CLOUD-CHECK END']
+    return {'service': script['observations'](lines, 5, prior['service'] if prior else None)}
+
+
+def make_report(arch):
+    pins = gate.REC['INPUTS'][arch]
+    inputs = {'arch': arch, 'accel': pins['accel'], 'qemu_sha256': digest('qemu'),
+              'kernels': {'linux': pins['linux_sha256'], 'keruba': digest('keruba')}}
+    native = {name: native_row(gate.SUITES[name].cases, gate.SUITES[name].payload_sha) for name in summary.V3_SUITES}
+    native['musl'] = native_row({key: gate.MUSL['RUN']['CASES'][key][0] for key in gate.MUSL['CASES']})
+    server = {}
+    pristine = digest('pristine')
+    for name, (path, workload) in gate.SERVER.items():
+        script = summary.workload_script(path)
+        server[name] = {}
+        sequence = [('linux', 'linux'), ('keruba', 'keruba')]
+        if name in ('pool', 'service', 'wal_exit'):
+            sequence += [('linux-to-keruba', 'keruba'), ('keruba-to-linux', 'linux')]
+        for cpus in gate.CPUS:
+            boots = []
+            for i, (case, system) in enumerate(sequence):
+                prior = boots[i - 2] if i >= 2 else None
+                label = f'{arch}-{name}-{cpus}-{case}'
+                rows = summary.server_observations(script['WORK'], arch, system)
+                boot = {'case': case, 'system': system, 'cpus': cpus,
+                        'before': prior['after'] if prior else pristine, 'after': digest(label),
+                        'serial_sha256': digest(f'serial-{label}'), 'observations': rows,
+                        'e2fsck': 'cloudimg-rootfs: 50/100 files, 300/500 blocks', 'warnings': []}
+                boot.update(server_workload(name, cpus, prior is not None, script, prior))
+                if name != 'python':
+                    boot['warning_changes'] = {'new': []}
+                boots.append(boot)
+            server[name][str(cpus)] = {'arch': arch, 'kernels': inputs['kernels'].copy(),
+                                       'qemu_sha256': inputs['qemu_sha256'], 'disk_sha256': pristine,
+                                       'guest_sha256': gate.digest(script['GUEST']), 'workload': workload,
+                                       'cpus': cpus, 'boots': boots}
+    return {'schema': 'keruba-thread-gate/3', 'inputs': inputs, 'native': native, 'server': server}
+
+
+class ArchivedReportTests(unittest.TestCase):
+    def test_x86_64_at_ca2ee8d(self):
+        report = gate.read(gate.HERE.parent / 'results/thread-gate-ca2ee8d/x86_64.json')
+        self.assertEqual(report['inputs']['kernels']['keruba'],
+                         '1c8d4be802292124ef8fa1039f2adb44a02ef4799ef24d0bbb37081d05a2b3e4')
+        self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 32,
+                                                   'server_boots': 32, 'glibc_cases': 48, 'musl_cases': 6})
+
+
+class SummaryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = make_report('x86_64')
+
+    def test_v3_both_abis(self):
+        for report in (self.report, make_report('aarch64')):
+            with self.subTest(arch=report['inputs']['arch']):
+                self.assertEqual(summary.validate(report), {'arch': report['inputs']['arch'], 'native_boots': 32,
+                                                           'server_boots': 32, 'glibc_cases': 48, 'musl_cases': 6})
+
+    def test_v4_requires_registered_cpu_suite(self):
+        suites = {name: gate.SUITES[name] for name in summary.V3_SUITES}
+        cpu = SimpleNamespace(cases=gate.REC['case_map']('one', 'two', 'three', 'four', 'five'),
+                              payload_sha=digest('CPU payload'))
+        report = deepcopy(self.report)
+        report['schema'] = 'keruba-thread-gate/4'
+        report['native']['cpu'] = native_row(cpu.cases, cpu.payload_sha)
+        with patch.object(gate, 'SUITES', suites), self.assertRaisesRegex(ValueError, 'unavailable native suite cpu'):
+            summary.validate(report)
+        with patch.object(gate, 'SUITES', dict(suites, cpu=cpu)):
+            self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 36,
+                                                        'server_boots': 32, 'glibc_cases': 53, 'musl_cases': 6})
+            self.assertEqual(summary.validate(self.report)['native_boots'], 32)
+
+    def test_accepts_zero_pending_with_no_drained_tid(self):
+        report = deepcopy(self.report)
+        counters = report['native']['musl']['boots']['keruba-4']['smp']
+        del counters['per_cpu'][1]['drained_tid']
+        counters['outstanding_at_stop'] = 0
+        self.assertEqual(summary.validate(report)['native_boots'], 32)
+
+    def test_rejects_corruption(self):
+        for path, value, message in (
+                (('schema',), 'keruba-thread-gate/2', 'schema'),
+                (('server', 'python', '1', 'boots', 0, 'observations', 5), 'journal=off', 'Server boot observations'),
+                (('server', 'python', '1', 'boots', 0, 'e2fsck'), 'unknown blocks', 'e2fsck'),
+                (('server', 'python', '1', 'boots', 0, 'e2fsck'),
+                 'cloudimg-rootfs: 11/10 files, 5/10 blocks', 'totals'),
+                (('inputs', 'kernels', 'linux'), digest('unpinned'), 'Linux reference'),
+                (('inputs', 'accel'), 'tcg', 'accelerator'),
+                (('native', 'musl', 'cases'), {}, 'musl case names'),
+                (('native', 'native', 'payload_sha256'), digest('wrong payload'), 'payload digest'),
+                (('native', 'procfs', 'boots'), {}, 'procfs boots'),
+                (('native', 'exit', 'boots', 'keruba-4', 'smp', 'per_cpu', 1),
+                 {'runs': 2, 'timer': 0}, 'outstanding worker count'),
+                (('native', 'exit', 'boots', 'keruba-4', 'smp', 'per_cpu', 1, 'drained_tid'), 2, 'drained TID'),
+                (('native', 'exit', 'boots', 'keruba-4', 'smp', 'per_cpu', 1, 'timer'), 3, 'CPU counters'),
+                (('native', 'exit', 'boots', 'keruba-1', 'workers_parked'), False, 'parked worker count'),
+                (('server', 'python', '1', 'guest_sha256'), digest('wrong guest'), 'guest program digest'),
+                (('server', 'cleanup', '4', 'qemu_sha256'), digest('wrong emulator'), 'different kernel or QEMU'),
+                (('server', 'pool', '1', 'boots', 2, 'before'), digest('wrong disk'), 'disk handoff'),
+                (('server', 'pool', '4', 'boots', 3, 'pool', 'handoff'), False, 'journal or handoff'),
+                (('server', 'wal_exit', '1', 'boots', 2, 'wal_exit'), [], 'WAL observations'),
+                (('server', 'service', '4', 'boots', 0, 'service', 'journal_sha256'), digest('wrong log'),
+                 'service summary or journal digest'),
+                (('server', 'service', '4', 'boots', 0, 'service', 'readings', 0, 'rss_kib', 7), 9000, 'RSS growth'),
+                (('server', 'python', '4', 'boots', 1, 'threads'), ['exit=0'], 'Python thread results')):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, message):
+                report = deepcopy(self.report)
+                row = report
+                for key in path[:-1]:
+                    row = row[key]
+                row[path[-1]] = value
+                summary.validate(report)
+
+
+if __name__ == '__main__':
+    unittest.main()
