@@ -68,8 +68,8 @@ fn u64le(d: &[u8], p: usize) -> Result<u64, Error> {
 fn num(d: &[u8], p: usize) -> Result<usize, Error> {
     usize::try_from(u64le(d, p)?).map_err(|_| Error::Overflow)
 }
-/// Plan the executable named by exec. AArch64 PIE can delegate relocation
-/// to its PT_INTERP loader or enter directly as a self-relocating image.
+/// Plan the executable named by exec. AArch64 ET_EXEC and PIE can delegate
+/// relocation to PT_INTERP, and a self-relocating ET_DYN can enter directly.
 /// Static ET_EXEC must be ready to enter as mapped.
 pub fn parse(data: &[u8]) -> Result<Plan, Error> {
     parse_image(data, false)
@@ -107,8 +107,17 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
     }
     let phlen = phnum.checked_mul(56).ok_or(Error::Overflow)?;
     let phend = phoff.checked_add(phlen).ok_or(Error::Overflow)?;
-    bytes(data, phoff, phlen)?;
-    if base == 0 {
+    let headers = bytes(data, phoff, phlen)?;
+    // An ET_EXEC keeps its specified addresses even when an interpreter
+    // performs relocation. Only an ET_EXEC without PT_INTERP is static.
+    let dynamic_image = base != 0
+        || (!cfg!(keruba_x86)
+            && headers
+                .as_chunks::<56>()
+                .0
+                .iter()
+                .any(|p| p[..4] == [3, 0, 0, 0]));
+    if !dynamic_image {
         check_static_sections(data)?;
     }
     let mut plan = Plan {
@@ -139,7 +148,7 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
         let align = num(data, p + 48)?;
         match kind {
             0 => {}
-            2 if base != 0 => {
+            2 if dynamic_image => {
                 if filesz < 16 || filesz > memsz || filesz % 16 != 0 {
                     return Err(Error::Invalid);
                 }
@@ -148,7 +157,7 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
                     return Err(Error::Conflict);
                 }
             }
-            3 if base != 0 && !interpreter => {
+            3 if dynamic_image && !interpreter => {
                 if !(2..=PATH_MAX).contains(&filesz) {
                     return Err(Error::Invalid);
                 }
@@ -241,8 +250,8 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
             return Err(Error::Conflict);
         }
     }
-    if base != 0 {
-        if dynamic.is_none() || entry == base {
+    if dynamic_image {
+        if dynamic.is_none() || (base != 0 && entry == base) {
             return Err(Error::Missing);
         }
         // A directly executed dynamic loader (for example, ldd) has
@@ -262,7 +271,7 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
 
 fn check_static_sections(data: &[u8]) -> Result<(), Error> {
     // A present section table can expose relocations that the kernel cannot
-    // apply. Section-less ET_EXEC files still cannot use PT_DYNAMIC.
+    // apply. A static ET_EXEC must also omit PT_DYNAMIC.
     let shoff = num(data, 40)?;
     let shentsize = u16le(data, 58)? as usize;
     let shnum = u16le(data, 60)? as usize;
@@ -427,7 +436,7 @@ mod tests {
     fn rejects_dynamic_stack_and_overlap() {
         let mut v = image();
         w16(&mut v, 56, 2);
-        w32(&mut v, 120, 3);
+        w32(&mut v, 120, 2);
         assert!(matches!(parse(&v), Err(Error::Unsupported)));
         w32(&mut v, 120, 0x6474e551);
         w32(&mut v, 124, 7);
@@ -474,6 +483,56 @@ mod tests {
         w64(&mut v, 208, (INTERP_PATH.len() + 1) as u64);
         v[0x220..][..INTERP_PATH.len()].copy_from_slice(INTERP_PATH);
         v
+    }
+
+    fn fixed_dynamic() -> Vec<u8> {
+        let mut v = pie();
+        w16(&mut v, 16, 2);
+        w64(&mut v, 24, 0x400300);
+        w64(&mut v, 80, 0x400000);
+        w64(&mut v, 136, 0x400200);
+        w64(&mut v, 192, 0x400220);
+        v
+    }
+
+    #[test]
+    fn fixed_dynamic_executable_uses_its_link_addresses() {
+        let mut v = fixed_dynamic();
+        // Allocatable RELA is valid when the interpreter handles it.
+        w64(&mut v, 40, 0x400);
+        w16(&mut v, 58, 64);
+        w16(&mut v, 60, 1);
+        w32(&mut v, 0x404, 4);
+        w64(&mut v, 0x408, 2);
+        w64(&mut v, 0x420, 24);
+        if cfg!(keruba_x86) {
+            assert!(matches!(parse(&v), Err(Error::Unsupported)));
+            return;
+        }
+        let plan = parse(&v).unwrap();
+        assert_eq!(plan.base, 0);
+        assert_eq!(plan.entry, 0x400300);
+        assert_eq!(plan.phdr, 0x400040);
+        assert_eq!(plan.brk, 0x401000);
+        assert_eq!(plan.interpreter(&v), Ok(Some(INTERP_PATH)));
+        assert!(matches!(parse_interpreter(&v), Err(Error::Unsupported)));
+    }
+
+    #[test]
+    #[cfg(not(keruba_x86))]
+    fn fixed_dynamic_executable_requires_bounded_dynamic_and_interp_headers() {
+        let mut v = fixed_dynamic();
+        w32(&mut v, 176, 0);
+        assert!(matches!(parse(&v), Err(Error::Unsupported)));
+        w32(&mut v, 176, 3);
+        w32(&mut v, 120, 0);
+        assert!(matches!(parse(&v), Err(Error::Missing)));
+        w32(&mut v, 120, 2);
+        w64(&mut v, 136, 0x401200);
+        assert!(matches!(parse(&v), Err(Error::Conflict)));
+        w64(&mut v, 136, 0x400200);
+        v[0x220 + INTERP_PATH.len()] = b'x';
+        assert!(matches!(parse(&v), Err(Error::Invalid)));
     }
 
     #[test]

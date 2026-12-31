@@ -212,7 +212,10 @@ of the last frame without another initialization pass.
 ## Process and ABI boundary
 
 [The executable loader](../kernel/linux/src/exec.rs) checks little-endian
-AArch64 ELF64. Static `ET_EXEC` programs occupy `0x10000..0x08000000`.
+AArch64 ELF64. Fixed-address `ET_EXEC` programs occupy `0x10000..0x08000000`.
+These can be static or specify a dynamic interpreter, as Ubuntu's Python
+does. The interpreter handles relocations in a dynamically linked main
+program. The static image checks still apply to files without one.
 The [segment planner](../verification/elf-load/README.md) also accepts
 position-independent `ET_DYN` executables with a `0x00400000` bias
 and a separate `ET_DYN` interpreter at `0x0c000000..0x10000000`.
@@ -223,7 +226,7 @@ ELF interpreters are refused.
 For a main image with `PT_INTERP`, the kernel maps both files, reports
 the main image through `AT_PHDR`, `AT_ENTRY` and `/proc/self/exe`,
 sets `AT_BASE` to the interpreter bias and enters the interpreter.
-Alpine's musl loads the libraries and applies relocations in userspace.
+Alpine's musl and Ubuntu's glibc load libraries and apply relocations in userspace.
 Executing the loader directly uses the main image placement and
 `AT_BASE=0`, as needed by `ldd`. A bounded shebang can name a script
 interpreter. A failed exec destroys any candidate mappings and leaves the
