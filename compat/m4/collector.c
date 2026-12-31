@@ -1,14 +1,22 @@
 /* SPDX-License-Identifier: MIT */
-/* Freestanding static AArch64 PID 1, built without Linux or libc headers. */
+/* Freestanding static PID 1, built without Linux or libc headers. */
 typedef unsigned long usize;
 
-/* Native Linux AArch64 syscall numbers and UAPI values. */
+/* Native syscall numbers and shared Linux UAPI values. */
 enum {
+#if defined(__x86_64__)
+    SYS_dup3 = 292, SYS_ioctl = 16, SYS_openat = 257, SYS_close = 3,
+    SYS_pipe2 = 293, SYS_read = 0, SYS_write = 1, SYS_ppoll = 271,
+    SYS_readlinkat = 267, SYS_newfstatat = 262,
+    SYS_exit = 60, SYS_reboot = 169, SYS_setsid = 112, SYS_clone = 56,
+    SYS_execve = 59, SYS_wait4 = 61,
+#else
     SYS_dup3 = 24, SYS_ioctl = 29, SYS_openat = 56, SYS_close = 57,
     SYS_pipe2 = 59, SYS_read = 63, SYS_write = 64, SYS_ppoll = 73,
     SYS_readlinkat = 78, SYS_newfstatat = 79,
     SYS_exit = 93, SYS_reboot = 142, SYS_setsid = 157, SYS_clone = 220,
     SYS_execve = 221, SYS_wait4 = 260,
+#endif
     AT_FDCWD = -100, AT_SYMLINK_NOFOLLOW = 0x100, ENOENT = 2, EINTR = 4,
     POLLIN = 1, SIGCHLD = 17,
     TIOCSCTTY = 0x540e, O_RDWR = 2,
@@ -18,6 +26,14 @@ enum {
 static long syscall6(long number, long arg0, long arg1, long arg2, long arg3,
                     long arg4, long arg5)
 {
+#if defined(__x86_64__)
+    register long r10 __asm__("r10") = arg3;
+    register long r8 __asm__("r8") = arg4;
+    register long r9 __asm__("r9") = arg5;
+    __asm__ volatile("syscall" : "+a"(number) : "D"(arg0), "S"(arg1), "d"(arg2),
+                     "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory", "cc");
+    return number;
+#else
     register long x0 __asm__("x0") = arg0;
     register long x1 __asm__("x1") = arg1;
     register long x2 __asm__("x2") = arg2;
@@ -28,6 +44,7 @@ static long syscall6(long number, long arg0, long arg1, long arg2, long arg3,
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3),
                      "r"(x4), "r"(x5), "r"(x8) : "memory", "cc");
     return x0;
+#endif
 }
 
 #define CALL0(n) syscall6(SYS_##n, 0, 0, 0, 0, 0, 0)
@@ -54,15 +71,29 @@ struct test_case {
     const char *effects[6];
 };
 
-/* Native AArch64 stat buffer. Only st_mode at byte offset 16 is compared. */
+/* Copy the kernel's native stat layout. Only st_mode is read. */
 struct stat_buffer {
     unsigned long device;
     unsigned long inode;
+#if defined(__x86_64__)
+    unsigned long nlink;
+#endif
     unsigned mode;
+#if defined(__x86_64__)
+    unsigned char unused[116];
+#else
     unsigned char unused[108];
+#endif
 };
+#if defined(__x86_64__)
+_Static_assert(sizeof(struct stat_buffer) == 144, "native stat buffer size");
+_Static_assert(__builtin_offsetof(struct stat_buffer, mode) == 24, "native st_mode offset");
+#define SERIAL_TERMINAL "/dev/ttyS0"
+#else
 _Static_assert(sizeof(struct stat_buffer) == 128, "native stat buffer size");
 _Static_assert(__builtin_offsetof(struct stat_buffer, mode) == 16, "native st_mode offset");
+#define SERIAL_TERMINAL "/dev/ttyAMA0"
+#endif
 
 static const char *const environment[] = {
     "HOME=/", "PATH=/bin", "TERM=dumb", "LC_ALL=C", "TZ=UTC0",
@@ -349,7 +380,7 @@ static void interactive(void)
     if (pid == 0) {
         if (CALL0(setsid) < 0)
             child_error("collector: setsid failed\n");
-        long tty = CALL4(openat, AT_FDCWD, "/dev/ttyAMA0", O_RDWR, 0);
+        long tty = CALL4(openat, AT_FDCWD, SERIAL_TERMINAL, O_RDWR, 0);
         if (tty < 0 || CALL3(ioctl, tty, TIOCSCTTY, 0) != 0)
             child_error("collector: controlling terminal failed\n");
         dup_or_fail((int)tty, 0);
