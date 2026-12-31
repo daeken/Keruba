@@ -3,8 +3,9 @@
 ## Ubuntu Server on AArch64
 
 The [Server observations](arm64-ubuntu-server-2026-12-31.json) cover the
-`ubuntu-server-console` row in the [matrix](../linux-matrix.json).
-[Keruba at `addaed8`](https://github.com/daeken/Keruba/commit/addaed80dd8047739e136ab7f2c4ce3d2a83043f)
+`ubuntu-server-console` and `ubuntu-server-handoff` rows in the
+[compatibility matrix](../linux-matrix.json).
+[Keruba at `17af9ae`](https://github.com/daeken/Keruba/commit/17af9ae8c3c7a71f4ec8291c8e455c5e8d9870da)
 and Linux 6.12.121 each booted the same 2 GiB Ubuntu Server 26.04.1 LTS
 image twice, once per CPU count. Each boot used a fresh writable copy.
 The [local console](../ubuntu/cloud.md#what-changes-for-this-vm) starts
@@ -35,7 +36,36 @@ opened those disks read-only. Ubuntu's `journalctl --verify` reported
 `PASS` for each journal. Each contained the expected message once,
 before `Journal stopped`. For each case in `journal.boots`, the input
 and both final hashes match the corresponding disk after shutdown.
-`python3 -B -m unittest compat/test_linux_matrix.py` checks these links
+
+### Rebooting the same Ubuntu installation
+
+The [handoff test](../ubuntu/cloud.md#switch-kernels-between-boots)
+booted a copy of each of those disks on the other kernel at the same
+CPU count. Each guest saw the previous boot's journal entry. It then
+ran an Ubuntu Python service through `systemctl`. The service output
+followed the running kernel.
+
+| First boot | Second boot | CPUs | Service output |
+| --- | --- | --- | --- |
+| Linux | Keruba | 1 and 4 | `Linux 6.12.121-keruba` |
+| Keruba | Linux | 1 and 4 | `Linux 6.12.121` |
+
+Each second boot repeated the console checks, shut down through systemd
+and passed `e2fsck`. Four more read-only Linux guests verified the
+active and rotated journals. Each pair of boot IDs matched the serial
+observations. Both boots recorded orderly shutdowns. Only the second
+boot recorded the service's Python message.
+
+In this run, systemd also logged status 127 for several optional
+generators on Keruba during `daemon-reload`. The SysV and verity
+generators were affected on both CPU counts, and the TPM2 generator
+on one CPU. The observations retain those warnings. The comparison
+only checks the local console and the specified service.
+
+The `handoff` records link each starting image to the corresponding
+`console` disk by SHA-256. The `handoff_journal` records link each
+shutdown disk to its verifier and report the number of rotated files.
+`python3 -B -m unittest compat/test_linux_matrix.py` checks those links
 without requiring the local VM artifacts.
 
 ## Alpine on AArch64

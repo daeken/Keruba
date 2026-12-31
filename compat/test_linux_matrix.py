@@ -122,7 +122,7 @@ class MatrixTests(unittest.TestCase):
     def test_ubuntu_server_console_covers_both_kernels_and_cpu_counts(self):
         case = "ubuntu-server-console"
         evidence = result("arm64-ubuntu-server-2026-12-31")
-        self.assertEqual(evidence["schema"], "keruba-ubuntu-server-evidence/1")
+        self.assertEqual(evidence["schema"], "keruba-ubuntu-server-evidence/2")
         self.assertEqual(ROWS[case]["status"], {ARM: "match", X86: "unknown"})
         self.assertNotIn(X86, ROWS[case]["evidence"])
 
@@ -136,7 +136,7 @@ class MatrixTests(unittest.TestCase):
         self.assertIn("restrict=on", profile["network"].split(","))
         self.assertIn("systemd.unit=keruba-console.target", profile["kernel_args"])
         self.assertEqual(evidence["linux_commit"], MATRIX["reference"]["commit"])
-        self.assertRegex(evidence["keruba_commit"], r"^addaed8[0-9a-f]{33}$")
+        self.assertRegex(evidence["keruba_commit"], r"^17af9ae[0-9a-f]{33}$")
 
         console = evidence["console"]
         canonical = (json.dumps(console, sort_keys=True, indent=2) + "\n").encode()
@@ -175,17 +175,21 @@ class MatrixTests(unittest.TestCase):
 
     def test_ubuntu_server_journal_verification_matches_each_stopped_disk(self):
         evidence = result("arm64-ubuntu-server-2026-12-31")
-        console, journal = evidence["console"], evidence["journal"]
+        self.check_journals(evidence["console"], evidence["journal"])
+        self.assertEqual(evidence["journal"]["entries_in_order"],
+                         ["Keruba Ubuntu Server journal check", "Journal stopped"])
+
+    def check_journals(self, console, journal):
         self.assertEqual(journal["capture_schema"], "keruba-ubuntu-journal/1")
         self.assertEqual(journal["linux_sha256"], console["kernels"]["linux"])
         self.assertEqual(journal["qemu_sha256"], console["qemu_sha256"])
         self.assertEqual(journal["journal_file"], "system.journal")
         self.assertIs(journal["mounted_read_only"], True)
         self.assertEqual(journal["journalctl_verify"], "PASS")
-        self.assertEqual(journal["entries_in_order"], ["Keruba Ubuntu Server journal check", "Journal stopped"])
         self.assertEqual(journal["qemu_status"], 0)
         self.assertNotIn("cloud_run", journal)
         self.assertNotIn("server_run", journal)
+        self.assertNotIn("handoff_run", journal)
         disks = {boot["case"]: boot["after"] for boot in console["boots"]}
         self.assertEqual(len(journal["boots"]), len(disks))
         self.assertEqual({boot["case"] for boot in journal["boots"]}, disks.keys())
@@ -196,6 +200,50 @@ class MatrixTests(unittest.TestCase):
                 for field in ("before_sha256", "source_after_sha256", "verifier_after_sha256"):
                     self.assertEqual(boot[field], disks[boot["case"]], field)
                 self.assertRegex(boot["serial_sha256"], r"^[0-9a-f]{64}$")
+
+    def test_ubuntu_server_reboots_the_other_kernels_disk_and_logs_its_own_identity(self):
+        case = "ubuntu-server-handoff"
+        evidence = result("arm64-ubuntu-server-2026-12-31")
+        console, handoff, journal = (evidence[k] for k in ("console", "handoff", "handoff_journal"))
+        self.assertEqual(ROWS[case]["status"], {ARM: "match", X86: "unknown"})
+        self.assertNotIn(X86, ROWS[case]["evidence"])
+        self.assertEqual(handoff["schema"], "keruba-ubuntu-cloud-handoff/1")
+        self.assertEqual(handoff["cloud_result_sha256"], evidence["console_result_sha256"])
+        canonical = (json.dumps(handoff, sort_keys=True, indent=2) + "\n").encode()
+        self.assertEqual(sha256(canonical).hexdigest(), evidence["handoff_result_sha256"])
+        for key in ("qemu_sha256", "kernels"):
+            self.assertEqual(console[key], handoff[key])
+        self.check_journals(handoff, journal)
+        self.assertIs(journal["by_boot_id"], True)
+        self.assertEqual(journal["service"], "keruba-example.service")
+        first = {(b["system"], b["cpus"]): b for b in console["boots"]}
+        checked = {b["case"]: b for b in journal["boots"]}
+        boots = observation(case, ARM)
+        self.assertEqual(boots, handoff["boots"])
+        self.assertEqual(len(boots), 4)
+        self.assertEqual({(b["from"], b["cpus"]) for b in boots}, first.keys())
+        for boot in boots:
+            source, target, cpus = (boot[k] for k in ("from", "system", "cpus"))
+            with self.subTest(source=source, target=target, cpus=cpus):
+                self.assertEqual({source, target}, {"linux", "keruba"})
+                self.assertEqual(boot["case"], f"{cpus}cpu-{source}-to-{target}")
+                self.assertEqual(boot["before"], first[source, cpus]["after"])
+                self.assertNotEqual(boot["before"], boot["after"])
+                self.assertRegex(boot["after"], r"^[0-9a-f]{64}$")
+                self.assertRegex(boot["serial_sha256"], r"^[0-9a-f]{64}$")
+                self.assertRegex(boot["e2fsck"], r"^cloudimg-rootfs: \d+/65536 files .+ \d+/524288 blocks$")
+                self.assertEqual(boot["observations"], first[target, cpus]["observations"])
+                identity = "Linux 6.12.121-keruba" if target == "keruba" else "Linux 6.12.121"
+                self.assertEqual(boot["handoff"], ["previous=Keruba Ubuntu Server journal check",
+                                                  "unit=installed", "unit=started", f"python={identity}",
+                                                  "system=running"])
+                final = checked[boot["case"]]
+                self.assertNotEqual(boot["previous_boot"], boot["current_boot"])
+                for key in ("previous_boot", "current_boot"):
+                    self.assertRegex(boot[key], r"^[0-9a-f]{32}$")
+                    self.assertEqual(boot[key], final[key])
+                self.assertEqual(final["python"], identity)
+                self.assertGreaterEqual(final["rotated_journals"], 0)
 
     def test_q35_coverage(self):
         data = result("x86_64-2026-12-31")

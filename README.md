@@ -128,8 +128,14 @@ ubuntu# dpkg-query -W -f='${db:Status-Status}\n' | grep -c '^installed$'
 You can also [start a Python service](compat/ubuntu/cloud.md#run-a-python-service)
 with `systemctl` and read its output in `journalctl`. Use `exit 0` to
 shut down. [The Server guide](compat/ubuntu/cloud.md) explains how to
-keep changes. In the [one- and four-CPU comparison](compat/results/README.md#ubuntu-server-on-aarch64),
-Linux read and verified the journals from all four shutdown disks.
+keep changes.
+
+**Ubuntu can switch kernels between boots.** In the
+[one- and four-CPU tests](compat/results/README.md#rebooting-the-same-ubuntu-installation),
+Keruba booted Ubuntu disks last used by Linux, and Linux booted disks
+last used by Keruba. Both could read the previous boot's journal.
+A Python service logged the release of the kernel it was running on.
+
 The 614 packages are what's installed on the image. Only some have
 been tested. The VM boots to a local console with cloud-init and SSH
 disabled. It skips the installer and multi-user login. Expect warnings

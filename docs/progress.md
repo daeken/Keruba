@@ -37,7 +37,7 @@ basic services and journald. It skips cloud-init, network readiness,
 gettys and SSH. This test covers neither the installer nor a multi-user
 login. [Build the full disk and try it](../compat/ubuntu/cloud.md).
 
-Three images exercise different parts of the kernel.
+Three images and a reboot test exercise different parts of the kernel.
 
 - [Ubuntu Base](../compat/ubuntu/README.md) checks glibc 2.43, Bash,
   job control and installing a local package with `dpkg`. The next boot
@@ -55,6 +55,13 @@ Three images exercise different parts of the kernel.
   through systemd and passed all five filesystem checks. Linux then
   [verified each saved journal](../compat/results/README.md#ubuntu-server-on-aarch64)
   on a read-only copy of the corresponding shutdown disk.
+- In the [reboot comparison](../compat/results/README.md#rebooting-the-same-ubuntu-installation),
+  Linux and Keruba each booted a copy of the other's disk at both CPU
+  counts. Each guest read the first boot's journal entry and ran a new
+  [Python service](../compat/ubuntu/cloud.md#run-a-python-service).
+  A separate read-only Linux guest verified the active and archived
+  journals by boot ID. The service's recorded release always matched the
+  kernel running the second boot.
 
 The Arm Server profile has 32 process slots. A read-only text cache
 lets processes share identical executable pages. The shared file cache
