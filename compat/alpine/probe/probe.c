@@ -16,6 +16,43 @@ extern int probe_library(int);
 extern int __libc_start_main(int (*)(int, char **, char **), int, char **,
                              void (*)(void), void (*)(void), void (*)(void));
 
+// The PIE's link-time symbol gives an independent reference for AT_PHDR
+// and AT_ENTRY on both fixed-bias Keruba and relocated Linux.
+struct elf64_header {
+    unsigned char ident[16];
+    unsigned short type, machine;
+    unsigned version;
+    unsigned long entry, phoff, shoff;
+    unsigned flags;
+    unsigned short ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
+};
+_Static_assert(sizeof(struct elf64_header) == 64, "ELF64");
+extern const struct elf64_header __ehdr_start __attribute__((visibility("hidden")));
+extern ssize_t readlink(const char *, char *, size_t);
+extern int memcmp(const void *, const void *, size_t);
+extern int strcmp(const char *, const char *);
+
+static int aarch64_pie(const struct elf64_header *h) {
+    return h && !memcmp(h->ident, "\177ELF\2\1\1", 7) && h->type == 3 &&
+           h->machine == 183 && h->ehsize == 64 && h->phentsize == 56 && h->phnum;
+}
+
+static int exec_identity(const char *arg0) {
+    const struct elf64_header *main_image = &__ehdr_start;
+    const struct elf64_header *loader = (const void *)getauxval(7);
+    unsigned long base = (unsigned long)main_image;
+    const char *execfn = (const void *)getauxval(31);
+    static const char expected[] = "/usr/local/bin/keruba-probe";
+    char actual[sizeof(expected)];
+    ssize_t count = readlink("/proc/self/exe", actual, sizeof(actual));
+    return loader != main_image && aarch64_pie(main_image) && aarch64_pie(loader) &&
+           getauxval(3) == base + main_image->phoff &&
+           getauxval(4) == main_image->phentsize && getauxval(5) == main_image->phnum &&
+           getauxval(9) == base + main_image->entry &&
+           execfn && !strcmp(arg0, expected) && !strcmp(execfn, expected) &&
+           count == sizeof(expected) - 1 && !memcmp(actual, expected, sizeof(expected) - 1);
+}
+
 static int aux_identity(unsigned long key, unsigned value) {
     *__errno_location() = 0;
     unsigned long result = getauxval(key);
@@ -28,10 +65,12 @@ static __thread volatile int tls = 23;
 #define REQUIRE(x, msg) do { if (!(x)) { SAY("FAIL " msg "\n"); return 1; } } while (0)
 
 static int main_probe(int argc, char **argv, char **envp) {
-    (void)argc; (void)argv; (void)envp;
+    (void)envp;
+    REQUIRE(argc == 1 && exec_identity(argv[0]), "PIE, loader and executable path");
+    SAY("PASS PIE interpreter identity\n");
     REQUIRE(getauxval(6) == 4096 && aux_identity(11, getuid()) &&
             aux_identity(12, geteuid()) && aux_identity(13, getgid()) &&
-            aux_identity(14, getegid()) && getauxval(3) && getauxval(9), "auxv");
+            aux_identity(14, getegid()), "auxv");
     SAY("PASS auxv\n");
     for (int i = 0; i < 128; i++) REQUIRE(bss[i] == 0, "bss");
     REQUIRE(tls == 23 && probe_library(3) == 25, "tls/dynamic");

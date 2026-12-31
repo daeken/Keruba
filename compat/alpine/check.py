@@ -96,6 +96,12 @@ def expected(cpus, system, action, history):
     return [*lines, full if action in ('install', 'verify') else bare, *history]
 
 
+def linux_notice(line):
+    """Two asynchronous Linux messages seen on the shared serial port under TCG."""
+    return re.fullmatch(r'\[\s*\d+\.\d+\] (?:random: crng init done|hrtimer: interrupt took \d+ ns)',
+                        line) is not None
+
+
 def check_serial(serial, cpus, system, action, history):
     """The heredoc echoes format strings. Only its output has these full lines."""
     text = serial.decode().replace('\r', '')
@@ -104,6 +110,8 @@ def check_serial(serial, cpus, system, action, history):
     lines = text.splitlines()
     for marker in ['ALPINE-BEGIN', 'ALPINE-END', 'STATUS-0']:
         require(lines.count(marker) == 1, f'expected exactly one {marker} line')
+    require([line for line in lines if line.startswith('STATUS-')] == ['STATUS-0'],
+            'ambiguous shell status')
     start, end, status = [lines.index(s) for s in ('ALPINE-BEGIN', 'ALPINE-END', 'STATUS-0')]
     require(start < end < status, 'out-of-order observation')
     first = ('Keruba EL0 /sbin/init entry=' if system == 'keruba'
@@ -130,7 +138,7 @@ def check_serial(serial, cpus, system, action, history):
 
     observed = []
     for line in lines[start+1:end]:
-        if system == 'linux' and re.fullmatch(r'\[\s*\d+\.\d+\] random: crng init done', line):
+        if system == 'linux' and linux_notice(line):
             continue
         if line.startswith('\t'):
             match = re.fullmatch(r'\t(.+) \(0x[0-9a-f]+\)', line)

@@ -15,7 +15,7 @@ BUILD = runpy.run_path(str(Path(__file__).with_name('build.py')))
 FIXTURE = BUILD['FIXTURE']
 DISK = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
 SMOKE = runpy.run_path(str(ROOT / 'scripts/linux_smoke.py'))
-EXPECTED = [b'PASS auxv', b'PASS tls bss dynamic', b'PASS dlopen dlsym',
+EXPECTED = [b'PASS PIE interpreter identity', b'PASS auxv', b'PASS tls bss dynamic', b'PASS dlopen dlsym',
             b'PASS fork isolation status', b'PASS MAP_FIXED replacement',
             b'PASS file mmap SIGBUS', b'PROBE PASS exit=73', b'PROBE-STATUS=73']
 

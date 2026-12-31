@@ -3,8 +3,11 @@
 
 The probe links a PIE against the musl loader from the SHA-256-pinned Alpine
 3.25.1 minirootfs. A linked shared object and a separately `dlopen`ed shared
-object both contain TLS. The guest checks auxv identity, BSS and TLS, dynamic
-calls, fork isolation and exit status, `MAP_FIXED` replacement, and SIGBUS on
+object both contain TLS. The guest compares the kernel-supplied
+program headers and entry to the PIE's own ELF header. It also checks
+that the loader is a distinct AArch64 ELF, that `AT_EXECFN` and
+`/proc/self/exe` identify the main program, and that UIDs and GIDs match
+their auxiliary entries. It checks BSS and TLS, dynamic calls, fork isolation and exit status, `MAP_FIXED` replacement, and SIGBUS on
 an access beyond a file-backed mapping. A successful probe exits with status 73.
 
 The runner requires the pinned archive used by `compat/alpine/fixture.py`,

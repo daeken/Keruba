@@ -106,8 +106,9 @@ also checks the kernel and CPU count, Alpine release, PID 1, filesystem
 types, service status, contention on a duplicated file lock, the full
 boot history under `/root` and the absence of the previous marker under
 `/run`. The serial reader separates command echo from observed output.
-It allows variable library addresses, trailing spaces and Linux's
-timestamped entropy readiness line. It requires a successful shell
+It allows variable library addresses, trailing spaces and two complete
+timestamped Linux notices about entropy readiness and timer latency.
+Both notices stay in the captured serial log. It requires a successful shell
 status, service shutdown and poweroff. A four-CPU Keruba boot also has
 to return every user context and park the three workers.
 

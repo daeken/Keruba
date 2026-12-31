@@ -53,6 +53,16 @@ class AlpineComparison(unittest.TestCase):
         raw = sample()
         self.assertEqual(self.check(raw), self.check(raw.replace(b'0x400000', b'0xff003000')))
 
+    def test_only_two_complete_linux_notices_are_recognized(self):
+        latency = '[   18.071055] hrtimer: interrupt took 54876992 ns'
+        for line in (latency, '[   40.981256] random: crng init done'):
+            self.assertTrue(CHECK['linux_notice'](line))
+            for partial in (line[1:], line + '10', '10' + line, line[:-1]):
+                self.assertFalse(CHECK['linux_notice'](partial))
+        self.assertFalse(CHECK['linux_notice']('[    0.023548] EXT4-fs error'))
+        with self.assertRaises(ValueError):
+            self.check(sample().replace(b'locks-ok', b'locks-ok\r\n' + latency.encode()))
+
     def test_wrong_boot_evidence_or_extra_output_is_rejected(self):
         raw = sample()
         for old, new in [
@@ -64,7 +74,7 @@ class AlpineComparison(unittest.TestCase):
             (b'libonig.so.5', b'libother.so.5'), (b'5304eeaf', b'5304eeac'),
             (b'30 packages', b'29 packages'), (b'\n10\r', b'\n11\r'),
             (b'GNU ed', b'extra output\r\nGNU ed'), (b'4cpu-01', b'1cpu-01'),
-            (b'STATUS-0', b'STATUS-1'), (b'STATUS-0', b'STATUS-0\r\nSTATUS-0'),
+            (b'STATUS-0', b'STATUS-1'), (b'STATUS-0', b'STATUS-1\r\nSTATUS-0'), (b'STATUS-0', b'STATUS-0\r\nSTATUS-0'),
             (b'Stopping local', b'service failed'), (b'parked=3', b'parked=2'),
             (b'Keruba power down', b'timeout'),
         ]:
