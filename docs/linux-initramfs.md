@@ -347,6 +347,15 @@ thread through its `comm` file. Open files from a retired worker cannot
 follow the slot when it is reused. Synthetic names have their own
 fixed table so they do not consume ordinary directory entries.
 
+Each thread also has a [Linux I/O priority](../kernel/linux/src/priority.rs).
+`ioprio_set` and `ioprio_get` accept a TID, process group or the single
+guest UID. Setting a group updates its current members. An explicit
+class is inherited at fork and thread creation and survives exec.
+A per-thread read returns the raw setting. For group queries, threads
+without a class contribute the best-effort level derived from CPU
+niceness. The block driver handles one request at a time, so these
+settings do not reorder I/O. `CLONE_IO` sharing is unsupported.
+
 Fork creates a new process, eagerly copies private pages and makes a
 separate descriptor table that retains the existing open descriptions.
 Vfork also creates a new process with a separate descriptor table. Its

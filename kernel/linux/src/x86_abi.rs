@@ -133,6 +133,8 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         233 => 21, // epoll_ctl (packed native layout selected in io)
         234 => 131, // tgkill
         247 => 95, // waitid
+        251 => 30, // ioprio_set
+        252 => 31, // ioprio_get
         #[cfg(feature = "disk")]
         254 => 27, // inotify_add_watch
         #[cfg(feature = "disk")]

@@ -5,17 +5,44 @@ use crate::{Kernel, State, TASKS, Task, system::caps};
 const EINVAL: i32 = 22;
 const ESRCH: i32 = 3;
 
+const CLASS_SHIFT: u32 = 13;
+const BEST_EFFORT: u16 = 2 << CLASS_SHIFT;
+
+// Linux 6.12 encodes three class bits, ten hint bits and three level
+// bits. The level field cannot exceed seven. Preserve any supplied hint.
+fn checked_io(value: u16, privileged: bool) -> Result<u16, i32> {
+    match value >> CLASS_SHIFT {
+        0 if value & 7 == 0 => Ok(value),
+        1 if !privileged => Err(1), // EPERM for the real-time class
+        1..=3 => Ok(value),
+        _ => Err(EINVAL),
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Priority {
     nice: i8,
+    // Linux exposes the raw setting separately from the effective value.
+    // VirtIO block submits one synchronous request, so there is no device
+    // queue to reorder. This field does not change CPU scheduling weights.
+    io: u16,
     credit: i32,
 }
 
 impl Priority {
-    pub const NORMAL: Self = Self { nice: 0, credit: 0 };
+    pub const NORMAL: Self = Self {
+        nice: 0,
+        io: 0,
+        credit: 0,
+    };
     pub fn inherited(self) -> Self {
         Self {
             nice: self.nice,
+            io: if self.io >> CLASS_SHIFT == 0 {
+                0
+            } else {
+                self.io
+            },
             credit: 0,
         }
     }
@@ -55,12 +82,57 @@ impl Which {
 }
 
 impl Kernel<'_> {
+    pub(crate) fn io_priority_call(&mut self, set: bool, a: [usize; 6]) -> Result<usize, i32> {
+        let requested = if set {
+            let caps = self.task().caps;
+            Some(checked_io(
+                a[2] as u16,
+                caps.has(caps::SYS_ADMIN) || caps.has(caps::SYS_NICE),
+            )?)
+        } else {
+            None
+        };
+        // IOPRIO_WHO_* selectors start at one. PRIO_* starts at zero.
+        let kind = (a[0] as i32).wrapping_sub(1);
+        let who = Which::parse(kind, a[1] as i32, self.task(), self.process().pgid)?;
+        io_priority(&mut self.tasks, &self.processes, who, requested)
+    }
+
     pub(crate) fn priority_call(&mut self, set: bool, a: [usize; 6]) -> Result<usize, i32> {
         let who = Which::parse(a[0] as i32, a[1] as i32, self.task(), self.process().pgid)?;
         let requested = set.then_some((a[2] as i32).clamp(-20, 19) as i8);
         let privileged = self.task().caps.has(caps::SYS_NICE);
         priority(&mut self.tasks, &self.processes, who, requested, privileged)
     }
+}
+
+fn io_priority(
+    tasks: &mut [Task],
+    processes: &crate::Processes,
+    who: Which,
+    requested: Option<u16>,
+) -> Result<usize, i32> {
+    let mut best = None;
+    for task in tasks.iter_mut().filter(|t| who.matches(t, processes)) {
+        if let Some(value) = requested {
+            if task.active() {
+                task.priority.io = value;
+            }
+            best = Some(0);
+            continue;
+        }
+        // An exited task has dropped its I/O context. Per-TID reads
+        // return zero for an unset context. Group reads instead compare
+        // effective priorities, deriving the default from CPU niceness.
+        let raw = if task.active() { task.priority.io } else { 0 };
+        let value = if matches!(who, Which::Process(_)) || raw >> CLASS_SHIFT != 0 {
+            raw
+        } else {
+            BEST_EFFORT | ((task.priority.nice + 20) as u16 / 5)
+        };
+        best = Some(best.unwrap_or(u16::MAX).min(value));
+    }
+    best.map(usize::from).ok_or(ESRCH)
 }
 
 fn priority(
@@ -174,6 +246,84 @@ mod tests {
         );
         assert_eq!(priority(&mut tasks, &processes, group, None, false), Ok(21));
         assert_eq!(tasks[1].priority.inherited().nice(), -1);
+    }
+
+    #[test]
+    fn io_classes_validate_levels_and_do_not_change_cpu_weight() {
+        assert_eq!(checked_io(0, false), Ok(0));
+        assert_eq!(checked_io(7, false), Err(EINVAL));
+        assert_eq!(checked_io(0x2001, false), Err(1));
+        assert_eq!(checked_io(0x2001, true), Ok(0x2001));
+        assert_eq!(checked_io(0x4027, false), Ok(0x4027)); // best effort with hint
+        assert_eq!(checked_io(0x6000, false), Ok(0x6000));
+        assert_eq!(checked_io(0x8000, true), Err(EINVAL));
+        let p = Priority {
+            io: 0x4005,
+            nice: 3,
+            credit: 91,
+        };
+        let inherited = p.inherited();
+        assert_eq!(inherited.io, 0x4005);
+        assert_eq!(inherited.weight(), 17);
+        assert_eq!(inherited.credit, 0);
+        // With no class, hints are not inherited by a new I/O context.
+        assert_eq!(Priority { io: 8, ..p }.inherited().io, 0);
+    }
+
+    #[test]
+    fn raw_io_queries_are_per_thread_but_group_and_user_queries_include_nice_defaults() {
+        let mut tasks = [const { Task::empty() }; 3];
+        let mut procs = crate::Processes::new();
+        let pair = procs.insert(0, crate::Process::new(1, 0));
+        let single = procs.insert(2, crate::Process::new(3, 0));
+        procs[pair].pgid = 1;
+        procs[single].pgid = 3;
+        for (i, task) in tasks.iter_mut().enumerate() {
+            task.state = State::Live;
+            task.group = if i < 2 { pair } else { single };
+            task.tid = i as i32 + 1;
+            task.priority.nice = if i < 2 { 19 } else { -20 };
+        }
+        let mut query = |who, value| io_priority(&mut tasks, &procs, who, value);
+        assert_eq!(query(Which::Process(2), None), Ok(0));
+        assert_eq!(query(Which::Group(1), None), Ok(0x4007));
+        assert_eq!(query(Which::User(0), None), Ok(0x4000));
+        assert_eq!(query(Which::Group(1), Some(0x6000)), Ok(0));
+        assert_eq!(query(Which::Process(1), None), Ok(0x6000));
+        assert_eq!(query(Which::Process(2), None), Ok(0x6000));
+        assert_eq!(query(Which::Process(3), None), Ok(0));
+        assert_eq!(query(Which::Process(2), Some(0x4003)), Ok(0));
+        assert_eq!(query(Which::Group(1), None), Ok(0x4003));
+        assert_eq!(query(Which::User(99), Some(0)), Err(ESRCH));
+        assert_eq!(query(Which::User(0), Some(0x4005)), Ok(0));
+        assert_eq!(query(Which::Process(3), None), Ok(0x4005));
+        tasks[2].state = State::Zombie(0);
+        assert_eq!(
+            io_priority(&mut tasks, &procs, Which::Process(3), None),
+            Ok(0)
+        );
+        tasks[2].state = State::Free;
+        assert_eq!(
+            io_priority(&mut tasks, &procs, Which::Process(3), None),
+            Err(ESRCH)
+        );
+    }
+
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn io_priority_syscalls_translate_each_abi_and_reject_missing_targets() {
+        use crate::test_support::{kernel, syscall};
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        let get = (31, 252);
+        let set = (30, 251);
+        assert_eq!(syscall(&mut k, get, [1, 0, 0, 0, 0, 0]), Ok(0));
+        assert_eq!(syscall(&mut k, set, [1, 0, 0x6000, 0, 0, 0]), Ok(0));
+        assert_eq!(syscall(&mut k, get, [1, 1, 0, 0, 0, 0]), Ok(0x6000));
+        assert_eq!(syscall(&mut k, get, [0, 0, 0, 0, 0, 0]), Err(EINVAL));
+        assert_eq!(syscall(&mut k, get, [1, 2, 0, 0, 0, 0]), Err(ESRCH));
+        assert_eq!(syscall(&mut k, set, [1, 2, 0x8000, 0, 0, 0]), Err(EINVAL));
+        assert_eq!(syscall(&mut k, get, [1, 0, 0, 0, 0, 0]), Ok(0x6000));
     }
 
     #[test]

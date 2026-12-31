@@ -95,6 +95,7 @@ impl ClockQuery {
 impl Kernel<'_> {
     pub(crate) fn system_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
         match num {
+            30 | 31 => self.io_priority_call(num == 30, a),
             90 | 91 => self.capability_call(num, a),
             98 => self.futex(a),
             99 => self.set_robust_list(a[0], a[1]),
