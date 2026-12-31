@@ -366,6 +366,11 @@ impl Kernel<'_> {
                 out.get_mut(..path.len()).ok_or(36)?.copy_from_slice(path);
                 return Ok(path.len());
             }
+            Target::Event(event) => {
+                let name = event.proc_name();
+                out.get_mut(..name.len()).ok_or(36)?.copy_from_slice(name);
+                return Ok(name.len());
+            }
             Target::PipeRead(id) | Target::PipeWrite(id) => (b"pipe:[".as_slice(), id + 1),
             Target::Socket(id) => (b"socket:[".as_slice(), id + 1),
         };

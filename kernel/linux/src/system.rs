@@ -18,6 +18,8 @@ pub(crate) const INITIAL_HOSTNAME: [u8; 64] = {
     bytes
 };
 
+mod local;
+
 const NS_PER_SEC: u64 = 1_000_000_000;
 const NS_PER_USEC: u64 = 1_000;
 const CLOCK_REALTIME: i32 = 0;
@@ -36,13 +38,13 @@ pub(crate) enum RelativeTimeout {
     Timespec(usize),
     #[cfg(keruba_x86)]
     Timeval(usize),
-    #[cfg(keruba_x86)]
     Milliseconds(i32),
 }
 
 impl Kernel<'_> {
     pub(crate) fn system_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
         match num {
+            98 => self.local_futex(a),
             101 => self.nanosleep(CLOCK_MONOTONIC, 0, a[0]),
             102 => self.getitimer(a[0] as i32, a[1]),
             103 => self.setitimer(a[0] as i32, a[1], a[2]),
@@ -72,6 +74,7 @@ impl Kernel<'_> {
             174..=177 => Ok(0),
             179 => self.sysinfo(a[0]),
             261 => self.prlimit(a[0] as i32, a[1] as u32, a[2], a[3]),
+            436 => self.close_range(a[0] as u32, a[1] as u32, a[2] as u32),
             _ => Err(ENOSYS),
         }
     }
@@ -240,9 +243,7 @@ impl Kernel<'_> {
                         self.copyin(ptr, &mut bytes)?;
                         select_timeval(&bytes)?
                     }
-                    #[cfg(keruba_x86)]
                     RelativeTimeout::Milliseconds(ms) if ms < 0 => return Ok(false),
-                    #[cfg(keruba_x86)]
                     RelativeTimeout::Milliseconds(ms) => ms as u64 * 1_000_000,
                 };
                 let deadline = now.saturating_add(duration);

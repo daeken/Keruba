@@ -394,7 +394,7 @@ impl Kernel<'_> {
     }
 
     fn dispatch(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
-        match num {
+        let result = match num {
             #[cfg(feature = "disk")]
             5..=16 => self.fs_xattr(num, a),
             #[cfg(feature = "disk")]
@@ -420,6 +420,7 @@ impl Kernel<'_> {
             | 291
             | 439
             | 452 => self.fs_call(num, a),
+            19..=22 | 441 => self.event_call(num, a),
             23..=25 | 29 | 32 | 57 | 59 | 63..=68 | 71..=73 => self.io_call(num, a),
             93 | 94 | 96 | 154..=157 | 172 | 173 | 178 | 220 | 221 | 260 | 281 => {
                 self.process_call(num, a)
@@ -429,6 +430,8 @@ impl Kernel<'_> {
             #[cfg(keruba_network)]
             198..=212 | 242 | 278 => self.socket_call(num, a),
             _ => self.system_call(num, a),
-        }
+        };
+        self.refresh_events();
+        result
     }
 }

@@ -110,6 +110,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         186 => 178,           // gettid
         188..=199 => n - 183, // setxattr through fremovexattr
         200 => 130,           // tkill
+        202 => 98,            // futex
         203 => 122,           // sched_setaffinity
         204 => 123,           // sched_getaffinity
         217 => 61,            // getdents64
@@ -118,6 +119,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         229 => 114,           // clock_getres
         230 => 115,           // clock_nanosleep
         231 => 94,            // exit_group
+        233 => 21,            // epoll_ctl (packed native layout selected in io)
         234 => 131,           // tgkill
         258 => 34,            // mkdirat
         260 => 54,            // fchownat
@@ -132,8 +134,11 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         270 => 72,            // pselect6
         271 => 73,            // ppoll
         280 => 88,            // utimensat
+        281 => 22,            // epoll_pwait
         285 => 47,            // fallocate
         288 => 242,           // accept4
+        290 => 19,            // eventfd2
+        291 => 20,            // epoll_create1
         292 => 24,            // dup3
         293 => 59,            // pipe2
         302 => 261,           // prlimit64
@@ -143,7 +148,10 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         318 => 278,           // getrandom
         322 => 281,           // execveat
         332 => 291,           // statx
-        439 | 452 => n,       // faccessat2, fchmodat2
+        436 => n,             // close_range
+        439 => n,             // faccessat2
+        441 => n,             // epoll_pwait2
+        452 => n,             // fchmodat2
         _ => return None,
     })
 }
@@ -201,9 +209,12 @@ impl Kernel<'_> {
             132 => self.utime_x86(AT_FDCWD as i32, a0, a1, false), // utime
             158 => self.arch_prctl(a0 as i32, a1),
             201 => self.time_x86(a0),
+            213 if a0 as i32 <= 0 => Err(22),
+            213 => self.dispatch(20, [0; 6]), // epoll_create
+            232 => self.dispatch(22, [a0, a1, a2, a3, 0, 0]), // epoll_wait
             235 => self.utime_x86(AT_FDCWD as i32, a0, a1, true), // utimes
             257 => self.dispatch(56, [a0, a1, sysfs::from_x86_open(a2), a3, 0, 0]), // openat
-            261 => self.utime_x86(a0 as i32, a1, a2, true),       // futimesat
+            261 => self.utime_x86(a0 as i32, a1, a2, true), // futimesat
             270 | 271 => {
                 let mut args = a;
                 // pselect6 takes a signed int count, ppoll an unsigned int.
@@ -215,7 +226,8 @@ impl Kernel<'_> {
                 }
                 result
             }
-            297 => self.signal_call(240, a), // rt_tgsigqueueinfo
+            284 => self.dispatch(19, [a0, 0, 0, 0, 0, 0]), // eventfd
+            297 => self.signal_call(240, a),               // rt_tgsigqueueinfo
             _ => self.dispatch(common_number(n).ok_or(38)?, a),
         }
     }

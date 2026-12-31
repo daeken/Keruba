@@ -1,5 +1,9 @@
 //! Bounded descriptor tables, shared open descriptions, and pipe FIFOs.
 use super::vfs::{DirectoryEntry, Node, Vfs};
+use event::{Control, Delivery, Events, Key};
+
+pub mod event;
+pub use event::EventTarget;
 
 pub type Result<T> = core::result::Result<T, i32>;
 pub const O_ACCMODE: u32 = 3;
@@ -19,7 +23,7 @@ const ENFILE: i32 = 23;
 const EMFILE: i32 = 24;
 const EPIPE: i32 = 32;
 pub const MAX_FDS: usize = 64;
-const MAX_OFD: usize = 256;
+pub const MAX_OFD: usize = 256;
 const MAX_PIPES: usize = 16;
 pub const PIPE_CAPACITY: usize = 4096;
 
@@ -31,6 +35,7 @@ pub enum Target {
     PipeWrite(usize),
     Socket(usize),
     Pty { node: Node, id: usize, master: bool },
+    Event(EventTarget),
 }
 #[derive(Clone, Copy)]
 struct Descriptor {
@@ -91,6 +96,7 @@ pub struct Files {
     pub ptys: crate::pty::Ptys,
     ofds: [Option<Ofd>; MAX_OFD],
     pipes: [Pipe; MAX_PIPES],
+    events: Events,
 }
 impl Files {
     pub const fn new() -> Self {
@@ -98,6 +104,7 @@ impl Files {
             ofds: [None; MAX_OFD],
             ptys: crate::pty::Ptys::new(),
             pipes: [Pipe::EMPTY; MAX_PIPES],
+            events: Events::new(),
         }
     }
     fn index(fds: &Fds, fd: i32) -> Result<usize> {
@@ -154,6 +161,9 @@ impl Files {
         flags: u32,
         cloexec: bool,
     ) -> Result<i32> {
+        if matches!(target, Target::Event(_)) {
+            return Err(EINVAL);
+        }
         self.install_named(fds, target, flags, cloexec, None)
     }
 
@@ -392,6 +402,13 @@ impl Files {
             fs.release(link.parent)?;
         }
         self.ofds[d.ofd] = None;
+        self.events.release(
+            d.ofd,
+            match target {
+                Target::Event(event) => Some(event),
+                _ => None,
+            },
+        );
         match target {
             Target::File(node) => fs.release(node)?,
             Target::Socket(id) => socket_closed(id),
@@ -401,15 +418,19 @@ impl Files {
             }
             Target::PipeRead(id) | Target::PipeWrite(id) => {
                 let pipe = &mut self.pipes[id];
-                match target {
-                    Target::PipeRead(_) => pipe.reader = false,
-                    _ => pipe.writer = false,
-                }
+                let (peer, wake) = if matches!(target, Target::PipeRead(_)) {
+                    pipe.reader = false;
+                    (Target::PipeWrite(id), POLLERR)
+                } else {
+                    pipe.writer = false;
+                    (Target::PipeRead(id), POLLHUP)
+                };
                 if !pipe.reader && !pipe.writer {
                     *pipe = Pipe::EMPTY;
                 }
+                self.notify(peer, wake);
             }
-            Target::Console => {}
+            Target::Console | Target::Event(_) => {}
         }
         Ok(())
     }
@@ -499,11 +520,15 @@ impl Files {
             return if p.writer { Err(EAGAIN) } else { Ok(0) };
         }
         let n = out.len().min(p.len);
+        let was_full = p.len == PIPE_CAPACITY;
         for b in &mut out[..n] {
             *b = p.data[p.head];
             p.head = (p.head + 1) % PIPE_CAPACITY;
         }
         p.len -= n;
+        if was_full {
+            self.notify(Target::PipeWrite(id), POLLOUT);
+        }
         Ok(n)
     }
     pub fn pipe_write(&mut self, fds: &Fds, fd: i32, data: &[u8]) -> Result<usize> {
@@ -527,11 +552,16 @@ impl Files {
             p.data[at] = b;
             p.len += 1;
         }
+        self.notify(Target::PipeRead(id), POLLIN);
         Ok(n)
     }
-    /// Pipe readiness flags. Non-pipe targets are handled by their backend.
+    /// Readiness for sources stored in the descriptor table.
     pub fn poll(&self, fds: &Fds, fd: i32) -> Result<u16> {
-        match self.target(fds, fd)? {
+        self.poll_target(self.target(fds, fd)?)
+    }
+
+    pub fn poll_target(&self, target: Target) -> Result<u16> {
+        match target {
             Target::PipeRead(id) => {
                 let p = &self.pipes[id];
                 Ok((if p.len > 0 { POLLIN } else { 0 }) | (if !p.writer { POLLHUP } else { 0 }))
@@ -541,8 +571,111 @@ impl Files {
                 Ok((if p.len < PIPE_CAPACITY { POLLOUT } else { 0 })
                     | (if !p.reader { POLLERR } else { 0 }))
             }
+            Target::Event(event) => Ok(self.events.ready(event)),
             _ => Err(EINVAL),
         }
+    }
+
+    pub fn eventfd2(&mut self, fds: &mut Fds, initial: u32, flags: u32) -> Result<i32> {
+        const EFD_SEMAPHORE: u32 = 1;
+        if flags & !(O_CLOEXEC | O_NONBLOCK | EFD_SEMAPHORE) != 0 {
+            return Err(EINVAL);
+        }
+        self.check_install(fds)?;
+        let event = self.events.counter(initial, flags & EFD_SEMAPHORE != 0)?;
+        self.install_named(
+            fds,
+            Target::Event(event),
+            2 | (flags & O_NONBLOCK),
+            flags & O_CLOEXEC != 0,
+            None,
+        )
+    }
+
+    pub fn epoll_create1(&mut self, fds: &mut Fds, flags: u32) -> Result<i32> {
+        if flags & !O_CLOEXEC != 0 {
+            return Err(EINVAL);
+        }
+        self.check_install(fds)?;
+        let event = self.events.poller()?;
+        self.install_named(fds, Target::Event(event), 2, flags & O_CLOEXEC != 0, None)
+    }
+
+    pub fn event_read(&mut self, event: EventTarget) -> Result<u64> {
+        let EventTarget::Counter(id) = event else {
+            return Err(EINVAL);
+        };
+        let value = self.events.read(id)?;
+        self.notify(Target::Event(event), POLLOUT);
+        Ok(value)
+    }
+
+    pub fn event_write(&mut self, event: EventTarget, value: u64) -> Result<()> {
+        let EventTarget::Counter(id) = event else {
+            return Err(EINVAL);
+        };
+        self.events.write(id, value)?;
+        self.notify(Target::Event(event), POLLIN);
+        Ok(())
+    }
+
+    fn notify(&mut self, target: Target, wake: u16) {
+        if self.events.has_watches()
+            && let Some(id) = self
+                .ofds
+                .iter()
+                .position(|ofd| ofd.is_some_and(|o| o.target == target))
+            && let Ok(ready) = self.poll_target(target)
+        {
+            self.events.notify(id, ready, wake);
+        }
+    }
+
+    pub fn has_event_watches(&self) -> bool {
+        self.events.has_watches()
+    }
+
+    pub fn event_watch_targets(&self) -> impl Iterator<Item = (usize, Target)> + '_ {
+        self.events
+            .external_watches()
+            .map(|id| (id, self.ofds[id].expect("live epoll watch").target))
+    }
+
+    pub fn observe_events(&mut self, observations: &[Option<u16>; MAX_OFD]) {
+        self.events.observe(observations);
+    }
+
+    pub fn epoll_id(&self, fds: &Fds, fd: i32) -> Result<usize> {
+        match self.target(fds, fd)? {
+            Target::Event(EventTarget::Poller(id)) => Ok(id),
+            _ => Err(EINVAL),
+        }
+    }
+
+    pub fn epoll_ctl(
+        &mut self,
+        fds: &Fds,
+        epfd: i32,
+        fd: i32,
+        op: Control,
+        ready: u16,
+    ) -> Result<()> {
+        let owner = self.epoll_id(fds, epfd)?;
+        let ofd = Self::index(fds, fd)?;
+        let nested = match self.target(fds, fd)? {
+            Target::Event(EventTarget::Poller(id)) => Some(id),
+            _ => None,
+        };
+        self.events
+            .control(owner, Key { ofd, fd }, nested, op, ready)
+    }
+
+    pub fn epoll_ready(&self, poller: usize, out: &mut [Delivery]) -> usize {
+        self.events.deliveries(poller, out)
+    }
+
+    pub fn epoll_delivered(&mut self, poller: usize, events: &[Delivery]) {
+        self.events.delivered(poller, events);
     }
 }
 impl Default for Files {

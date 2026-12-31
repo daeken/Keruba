@@ -9,6 +9,8 @@ use keruba_linux::{
     vfs::{self, Result},
 };
 
+mod events;
+
 const STAGE: usize = 16384;
 const MAX_IOV: usize = 64;
 const POLLNVAL: u16 = 32;
@@ -355,6 +357,9 @@ impl Kernel<'_> {
             iov[0] = (a[1], a[2]);
             1
         };
+        if let Target::Event(event) = target {
+            return self.transfer_event(event, pos, flags, num, &iov[..count]);
+        }
         let mut stage = [0u8; STAGE];
         let mut n = 0;
         for &(addr, len) in &iov[..count] {
@@ -395,7 +400,9 @@ impl Kernel<'_> {
         Ok(done)
     }
     fn ready(&self, fd: i32) -> Result<u16> {
-        let target = self.fd_target(fd)?;
+        self.ready_target(self.fd_target(fd)?)
+    }
+    fn ready_target(&self, target: Target) -> Result<u16> {
         if let Target::Pty { id, master, .. } = target {
             return self.files.ptys.ready(id, master);
         }
@@ -403,7 +410,7 @@ impl Kernel<'_> {
             return Ok(POLLOUT | if self.tty.readable() { POLLIN } else { 0 });
         }
         match target {
-            Target::PipeRead(_) | Target::PipeWrite(_) => self.files.poll(&self.task().fds, fd),
+            Target::PipeRead(_) | Target::PipeWrite(_) | Target::Event(_) => self.files.poll_target(target),
             Target::File(_) => Ok(POLLIN | POLLOUT),
             #[cfg(keruba_network)]
             Target::Socket(id) => Ok(self.net.ready(id)),
@@ -425,6 +432,14 @@ impl Kernel<'_> {
         }
         Ok(())
     }
+    fn complete_poll(&mut self, result: Result<usize>) -> Result<usize> {
+        if result != Err(RETRY)
+            && let Some(old) = self.task_mut().saved_mask.take()
+        {
+            self.task_mut().signals.set_mask(SIG_SETMASK, old)?;
+        }
+        result
+    }
     fn ppoll(&mut self, a: [usize; 6], timeout: crate::system::RelativeTimeout) -> Result<usize> {
         let n = a[1];
         if n > 64 {
@@ -435,6 +450,7 @@ impl Kernel<'_> {
         self.check_write(a[0], n * 8)?;
         self.poll_mask(a[3], a[4])?;
         let expired = self.sleep_deadline(timeout)?;
+        self.refresh_events();
         let mut count = 0;
         for entry in raw[..n * 8].as_chunks_mut::<8>().0 {
             let fd = i32::from_le_bytes(entry[..4].try_into().unwrap());
@@ -482,6 +498,7 @@ impl Kernel<'_> {
             )?;
         }
         let expired = self.sleep_deadline(timeout)?;
+        self.refresh_events();
         let mut count = 0;
         for fd in 0..nfds {
             let bit = 1 << fd;
@@ -746,12 +763,7 @@ impl Kernel<'_> {
                 } else {
                     self.ppoll(a, Timespec(a[2]))
                 };
-                if result != Err(RETRY)
-                    && let Some(old) = self.task_mut().saved_mask.take()
-                {
-                    self.task_mut().signals.set_mask(SIG_SETMASK, old)?;
-                }
-                result
+                self.complete_poll(result)
             }
             _ => Err(38),
         }

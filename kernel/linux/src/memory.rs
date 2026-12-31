@@ -48,7 +48,6 @@ use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
 pub use platform::{Tick, Uart};
 pub use platform::{counter_hz, nanos, poweroff};
 use range::LIMIT;
-#[cfg(keruba_x86)]
 pub(crate) const USER_LIMIT: usize = LIMIT;
 pub use registers::Registers;
 pub(crate) use retirement::Perm;
