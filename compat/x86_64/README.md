@@ -157,6 +157,26 @@ Each successful run saves `manifest.json` and `review.json`. Keep the
 raw directory private. Use the same source revision and tools for
 `--review`. A compact review alone cannot reproduce the observations.
 
+## Compare signal delivery and preemption
+
+The [context comparison](check_context.py) uses a completed userspace
+run to select the kernels, BusyBox and three freestanding programs.
+It builds one archive with ash as PID 1. Each child must print its own
+success marker and return zero. One changes integer and SSE registers
+inside a handler. Another exercises the alternate stack, `SS_AUTODISARM`,
+interrupted register image, red zone, signal mask, x87 state and MXCSR.
+The preemption case runs two children in syscall-free loops.
+
+```sh
+python3 -B compat/x86_64/check_context.py --comparison "$run/all" --out "$run/context"
+python3 -B compat/x86_64/check_context.py --comparison "$run/all" --review "$run/context"
+```
+
+Use the same `--qemu` executable for the initial capture if you supplied
+one to `check.py`. Both kernels boot twice per CPU count and device
+profile. The reviewer checks all 32 raw transcripts and their launch
+commands against the original comparison. Keep both directories in place.
+
 ## Exchange a filesystem across architectures
 
 The [round trip](check_exchange.py) uses one journaled volume, four
