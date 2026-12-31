@@ -14,6 +14,7 @@ mod groups;
 mod held;
 mod index;
 mod inode;
+mod install_data;
 mod journal;
 mod range;
 mod reserve;
@@ -916,25 +917,7 @@ impl Volume {
         }
         self.state = State::Failed;
         let seed = self.seed(ino, &inode);
-        let mut old_block = [0; BLOCK_SIZE];
-        let mut next_block = [0; BLOCK_SIZE];
-        map.visit_data(|logical, physical| {
-            let data = payload.block(logical).ok_or(EIO)?;
-            next_block[..data.len()].copy_from_slice(data);
-            next_block[data.len()..].fill(0);
-            if kind == S_IFDIR && seed.is_some_and(|s| !s.seal_dir(&mut next_block)) {
-                return Err(EIO);
-            }
-            dev.read(physical, &mut old_block)?;
-            if old_block != next_block {
-                if kind == S_IFREG && old.physical(logical).is_some_and(|(at, _)| at == physical) {
-                    dev.overwrite_data(physical, &next_block)?;
-                } else {
-                    dev.write(physical, &next_block)?;
-                }
-            }
-            Ok(())
-        })?;
+        payload.write_data(dev, &map, old, seed, self.staged)?;
         self.finish_install(dev, ino, &inode, Some(&map), bitmap)
     }
 

@@ -20,11 +20,16 @@ which appears as `shared:N` in `/proc/self/mountinfo`. Both `mount` and
 `mount_setattr` can change propagation recursively. There are no bind
 replicas or separate mount namespaces to propagate changes between.
 
-On Arm Server, VirtIO can read or write up to 64 KiB per request.
-Sequential reads skip holes and split around cache hits. When syncing
-a shared file, the kernel compares up to 16 consecutive disk pages at
-a time with their mapped contents. The comparison sees earlier changes
-in the same writeback batch.
+On both Server builds, VirtIO can read or write up to 64 KiB per request.
+Sequential reads skip holes and split around cache hits. Shared-file sync
+and [staged regular file replacement](../kernel/linux/src/ext4/install_data.rs)
+compare up to 16 consecutive disk pages per read. A group stops at a
+logical or physical gap. Earlier staged changes remain visible, and the
+comparison still decides separately which blocks need a write. Direct
+updates and metadata comparisons keep the single-block path.
+[Tests](../kernel/linux/src/ext4/install_data/tests.rs) compare write
+order, data, partially filled last blocks and read failures at both ends
+of a group with the single-block implementation.
 
 [Journal publication](../kernel/linux/src/ext4/journal/commit.rs)
 groups writes only when both the source blocks and the destination
