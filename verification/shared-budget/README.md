@@ -1,6 +1,6 @@
 # Shared file mapping limits
 
-Both Arm Ubuntu profiles [plan a mapping](../../kernel/linux/src/shared.rs)
+Both architectures [plan a mapping](../../kernel/linux/src/shared.rs)
 before installing it. A page is identified by the file's inode generation
 and its page offset. Mapping that page at a second virtual address keeps
 one copy in the shared pool.
@@ -22,6 +22,12 @@ targets one file, and the caller supplies exact counts. The decision
 accepts exactly when the new resident set and every file's resulting
 reservation set fit. Aliases count once. Other files retain their
 reservations. Applying the same reservation twice gives the same set.
+
+Anonymous shared mappings use the same capacity check, with all
+requested pages counted as missing and no writeback reservation.
+Their live slots reduce the space available to file mappings. The
+set argument for file offsets assumes a single file. The lifetime
+of anonymous pages across fork and unmap is tested separately.
 
 A separate [host test](../../kernel/linux/src/shared_tests.rs) compares
 the page scan with a bitmap oracle. It tries all 81 arrangements of

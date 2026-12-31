@@ -316,7 +316,8 @@ files and directory names.
 
 The BusyBox launchers default to one CPU. Add `--cpus 2`, `--cpus 3` or
 `--cpus 4` for [parallel process execution](smp.md) under QEMU
-multithreaded TCG. Try this on the development Mac.
+multithreaded TCG. The SSH launcher takes the same option. Try this on
+the development Mac.
 
 ```sh
 python3 -B scripts/linux_shell.py --cpus 4
@@ -326,7 +327,8 @@ Inside ash, `nproc` prints `4`. Run `taskset 8 nproc` to restrict that
 command to CPU 3 and see `1`. Use `taskset -p $$` to check that the
 shell still has mask `f`. Use `cat /proc/stat` to see CPU times and
 `cat /proc/uptime` to see elapsed time and total idle time across CPUs.
-The SSH launcher takes the same option.
+Run `cat /proc/meminfo` for the user frame pool. The normal build
+reports 64 MiB and the Server build reports 256 MiB.
 
 Each CPU can run a different process in user mode. CPU 0 also handles
 syscalls, scheduling, memory changes and devices. Processes have private

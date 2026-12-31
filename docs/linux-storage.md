@@ -172,8 +172,8 @@ assumptions remains open.
 
 ## Shared file mappings
 
-Both AArch64 Ubuntu builds let processes use `MAP_SHARED` on regular
-files on ext4 and tmpfs. Ubuntu's journal daemon maps a file
+On both architectures, the Ubuntu builds support `MAP_SHARED` on
+regular files on ext4 and tmpfs. Ubuntu's journal daemon maps a file
 header and keeps using it while `fallocate` extends the file. The
 [shared page pool](linux-initramfs.md) has 16 MiB. On Server it grows
 to 46 MiB if the boot inputs leave the optional area free. This lets a
@@ -182,8 +182,8 @@ mapped. Each file can reserve 16 MiB of distinct pages for writing.
 This includes aliases through writable descriptors that could gain
 write access later. Two aliases of the same page share a reservation.
 The kernel writes one inode at a time, so a rotating journal can map
-its next file before closing the old one. All files together still
-have to fit in the shared pool. The [admission proof](../verification/shared-budget/README.md)
+its next file before closing the old one. All file and anonymous
+shared pages together have to fit in the shared pool. The [admission proof](../verification/shared-budget/README.md)
 checks both limits given the counts from the page scan. The separate
 file data arena has 16 MiB on `--large-root` and 44 MiB on `--server-root`.
 Files can be larger than either pool.
@@ -212,8 +212,23 @@ of `msync` are synchronous. The kernel keeps unlinked files alive while
 mappings remain. Shrink, hole punching, zero-range and a read-only
 remount return `EBUSY` while the relevant files are mapped. Executing
 a mapped ext4 file through the whole-file loader returns `ETXTBSY`.
-These restrictions and the absence of anonymous shared mappings limit
-compatibility.
+
+### Anonymous shared mappings
+
+With `--large-root` or `--server-root`, `MAP_SHARED | MAP_ANONYMOUS`
+allocates zeroed pages in the same pool. Independent calls start with
+distinct pages. A fork gives the child access to the same bytes. Each
+process can change its own permissions or unmap its pages independently.
+These mappings cannot execute code. They pin no inode and reserve no
+disk writeback space. The last unmap scrubs and releases a page, even
+if writeback of an unrelated file is waiting for a retry.
+
+A fixed replacement needs enough free slots for the new mapping before
+the old one is removed. When capacity runs out, the old mapping stays
+intact. [Host tests](../kernel/linux/src/shared_tests.rs) exercise this
+case, independent permissions, reuse and coexistence with file mappings.
+
+### Disk handoff
 
 [The handoff test](../compat/ubuntu/shared_disk.py) writes an ext4 file,
 unmounts, powers off and boots the other kernel to check all 12,325

@@ -305,7 +305,7 @@ that proof.
 main image, interpreter and library ranges. Copy-on-write, futexes and
 shared-memory threads remain unsupported.
 
-On Arm with `--large-root`, `MAP_SHARED` works for regular files on
+With `--large-root` or `--server-root`, `MAP_SHARED` works for files on
 mounted tmpfs and [ext4](linux-storage.md#shared-file-mappings). [The file cache](../kernel/linux/src/shared.rs)
 keeps one frame per file page. Mappings of the same page see each
 other's writes, including after fork. File I/O and `msync` synchronize
@@ -315,7 +315,9 @@ code. Shrinking a mapped file or remounting the filesystem read-only
 while pages are pinned returns `EBUSY`. The last unmap writes the page
 back, scrubs it and drops its reference to the file, even after close
 and unlink. A failed disk writeback leaves frames pinned for retry.
-Anonymous shared mappings are unsupported.
+[Anonymous shared mappings](linux-storage.md#anonymous-shared-mappings)
+use fresh zeroed slots in the same pool and stay shared across fork.
+They have no writeback step.
 
 One thread runs per process. There are 16 task slots by default and 32 in
 the Server build. Fork eagerly copies private pages.
@@ -349,6 +351,23 @@ return raw `-ENOSYS`. Unsupported options can return specific errors.
 The service has one root identity. It does not isolate multiple users or
 implement general credentials, namespaces or resource accounting.
 
+### Memory and clock queries
+
+`sysinfo()` and `/proc/meminfo` report the same private frame pool.
+Its size is 64 MiB by default, 128 MiB with `--large-root` and 256 MiB
+with `--server-root`. The rest of the 512 MiB guest has other uses,
+including the kernel, boot inputs and separate file storage. The
+allocator counts free frames directly. Shared pages do not reduce the
+free count once per alias. With no swap or reclaimable cache in that
+pool, `MemAvailable` equals `MemFree`. The proc file uses KiB.
+
+`clock_gettime` and `clock_getres` support process and thread CPU time,
+coarse realtime and monotonic time, and realtime and boottime alarm
+clocks. Each process has one thread, so both CPU clocks include the
+same task's completed user and kernel time. Coarse timestamps round
+down to the 2 ms scheduler tick. Reading an alarm clock does not
+provide a way to wake a suspended machine.
+
 ## RAM files and terminals
 
 The default RAM filesystem has a 16 MiB arena, 128 inode slots, 192 directory
@@ -367,11 +386,21 @@ description lock survives `dup` and `fork` until the last reference closes.
 A query reports PID −1 for a blocking open description lock.
 
 The default limits are 64 descriptors per task, 256 open descriptions
-and 16 pipes. The Arm Server build raises these to 256, 1,024 and 64
-respectively. Each pipe holds 4 KiB. Both builds have four PTYs and
-stage transfers of at most 16 KiB. A pipe reader observes EOF only
-after all write descriptions close and buffered data drains. Network
-builds support 32 Unix domain sockets by default and 96 on Arm Server.
+and 16 pipes. The Server build raises these to 256, 1,024 and 64
+respectively. Each pipe holds 4 KiB. A reader observes EOF only after
+all write descriptions close and buffered data drains. With `pipe2`
+and `O_DIRECT`, writes use packet mode. A short read discards the
+unread tail of that packet. A write larger than 4 KiB can return a
+short count. `F_SETFL` switches the mode for later writes.
+
+The staged I/O path handles up to 16 KiB and 64 vector entries in one
+transfer. `preadv` and `pwritev` use an explicit file position. Their
+v2 forms also accept offset −1 to use and update the shared descriptor
+offset. Sync and append options apply to the current call. Atomic writes
+and `RWF_NOWAIT` are unsupported.
+
+Both builds have four PTYs. Network builds support 32 Unix domain
+sockets by default and 96 on Server.
 The queued descriptor ownership check covers the entire socket table.
 
 The Arm Server build exposes `/dev/kmsg` as a character device. It
