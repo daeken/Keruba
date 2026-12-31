@@ -577,9 +577,9 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **31 verified claims,
-three conditional claims and 18 specified without proof**. Of 33 open
-obligations, ten concern the Linux personality and platform. User copies need stable
+The [inventory](../verification/inventory.json) has **33 verified claims,
+three conditional claims and 18 specified without proof**. Of 36 open
+obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 

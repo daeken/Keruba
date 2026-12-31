@@ -4,6 +4,8 @@
 use crate::{Kernel, RETRY, memory, resources, vm::Vm};
 use keruba_linux::vfs::Result;
 
+mod selection;
+
 const PRIVATE: u32 = 128;
 const REALTIME: u32 = 256;
 const WAIT: u32 = 0;
@@ -88,16 +90,9 @@ impl Kernel<'_> {
         }
         let mut delivered = 0;
         while delivered < count {
-            let Some(wait) = self
-                .tasks
-                .iter_mut()
-                .filter_map(|t| t.pending.futex.as_mut())
-                .filter(|w| w.result.is_none() && w.identity == identity && w.bits & bits != 0)
-                .min_by_key(|w| w.sequence)
-            else {
+            if selection::wake_one(&mut self.tasks, identity, bits).is_none() {
                 break;
-            };
-            wait.result = Some(Ok(0));
+            }
             delivered += 1;
         }
         delivered

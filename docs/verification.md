@@ -32,7 +32,7 @@ put that directory on `PATH` or set `VERUS` to its `verus` executable:
 VERUS=/absolute/path/to/verus python3 verification/verify.py
 ```
 
-For kernel development, add `--linked` to run only the 27 suites for
+For kernel development, add `--linked` to run only the 29 suites for
 code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
@@ -80,6 +80,8 @@ the same Rust bodies as the corresponding images.
 | [SMP reservations](../verification/handoff/README.md) | Exclusive CPU, task, principal and space slot, exact free CPU mask, context recovery, stale receipt rejection and the exact conditions for a collection pass to clear all reservations |
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission, correct initialization and exact values at publication and claim, conditional on the raw atomic and cell adapters |
 | [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions by default or 32 on Server for every continuously eligible slot, local peer preference and permitted free CPU selection |
+| [Resource lifetimes](../verification/resource-lifetime/README.md) | One generation-tagged entry, publication and reuse, bounded sharing, final release and exclusion of stale keys |
+| [Futex wake](../verification/futex-wake/README.md) | On both task limits, choose the oldest matching unfinished wait, complete just that slot and exclude it from a subsequent selection |
 
 The space runner also checks user copies. All suites use the pinned
 Verus with `--no-cheating`. Standalone suites repeat some definitions, so

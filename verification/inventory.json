@@ -450,10 +450,26 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-RESOURCE-LIFETIME",
+      "scope": "kernel/linux/src/resources/lifetime.rs, operations on one generation-tagged resource slot",
+      "status": "verified",
+      "claim": "In a valid entry, publication advances the vacant generation without wrapping. Share adds a reference, release removes one and only the last release returns the payload. Reuse rejects old generations. Slot choice, caller references and serialization are assumed.",
+      "check": "python3 -B verification/resource-lifetime/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
+      "id": "M4-FUTEX-WAKE",
+      "scope": "kernel/linux/src/futex/selection.rs, one wake step on the 16 or 32 slot task table",
+      "status": "verified",
+      "claim": "Given identity equality and an observed wait table, select the first slot with minimum sequence among pending, matching, overlapping waits or none exactly when none qualify. Only the selected result is filled with success. A second step cannot complete that slot again without another table edit.",
+      "check": "python3 -B verification/futex-wake/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-EL0-RUNTIME",
       "scope": "kernel/linux, crates/arch-aarch64/src/runtime.rs, scripts/linux_build.sh and docs/linux-initramfs.md",
       "status": "specified_unverified",
-      "claim": "The AArch64 image loads an external newc initramfs, runs independent static Linux EL0 processes on one to four CPUs, services checked syscall copies, delivers preemption and signals, and withdraws and scrubs owned pages before reuse. The scoped corpus includes getcpu. Whole-image composition remains unproved.",
+      "claim": "The AArch64 image loads an external newc initramfs, runs Linux EL0 processes on one to four CPUs with serialized entry for threads sharing a space, services checked syscall copies, delivers preemption and signals, and withdraws and scrubs owned pages before reuse. The scoped corpus includes getcpu. Whole-image composition remains unproved.",
       "check": "python3 -B scripts/linux_check.py --paired and the paired SMP check in docs/smp.md",
       "depends_on": [
         "M4-BOOT-GEOMETRY",
@@ -466,6 +482,11 @@
         "M4-EXECUTION-RESERVATIONS",
         "M4-MAILBOX-OWNERSHIP",
         "M4-SCHEDULER-SELECTION",
+        "M4-RESOURCE-LIFETIME",
+        "M4-FUTEX-WAKE",
+        "PO-M4-THREADS",
+        "PO-M4-FUTEX",
+        "PO-M4-SPARSE",
         "PO-M4-SMP",
         "PO-M4-INGRESS",
         "PO-M4-MMU",
@@ -790,6 +811,24 @@
       "detail": "Relate the stopped principal, live bindings, register frame, handler stack, return masks, scheduler retry and vfork transfer to every actual entry. Prove preemption progress, bounded stack use, retirement on exit and absence of subsequent execution."
     },
     {
+      "id": "PO-M4-THREADS",
+      "state": "open",
+      "scope": "kernel/linux/src/{process,process/threads,resources,scheduler,memory}.rs and compat/threads",
+      "detail": "Relate task, group, VM and descriptor ownership across clone, fork, vfork, exec, exit, wait and reuse. Show every key refers to the intended slot, every publication has an uninterrupted reservation and counts equal all live references. Prove exclusion of sibling execution, worker return before mutation and retirement after the last owner."
+    },
+    {
+      "id": "PO-M4-FUTEX",
+      "state": "open",
+      "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
+      "detail": "Establish private and shared key identity, sequence allocation, atomic compare and enrollment relative to wake, timeout, signal, exit and clear_child_tid. Compose single-step selection with wake counts, retry, cancellation and reuse."
+    },
+    {
+      "id": "PO-M4-SPARSE",
+      "state": "open",
+      "scope": "kernel/linux/src/{sparse,vm,memory,shared}.rs and compat/reservations",
+      "detail": "Relate virtual reservations, private leaves, file tails and shared aliases to the complete mapping. Prove accounting, absence of access before commitment, successful preflight or unchanged state on failure, fork, withdrawal and retirement before reuse."
+    },
+    {
       "id": "PO-M4-PERSONALITY",
       "state": "open",
       "scope": "kernel/linux/src and compat/{m4,shell,smoke,dropbear}",
@@ -958,7 +997,7 @@
     {
       "id": "TRUST-M4-SERVICES",
       "scope": "kernel/linux/src, excluding the exact contracts named in verified rows",
-      "detail": "Trust table and ledger selection, lifecycle sequencing, ingress parsing, process dispatch, checked copies, ELF and shebang loaders, VFS, proc views, terminal, signal, wait and clock paths. Rust code shares one privileged address space."
+      "detail": "Trust table and ledger selection, thread and process lifecycles, resource ownership, sparse mapping transitions, futex enrollment, ingress parsing, dispatch, checked copies, ELF and shebang loaders, VFS, proc views, terminal, signal, wait and clock paths. Rust code shares one privileged address space."
     },
     {
       "id": "TRUST-M4-EVIDENCE",

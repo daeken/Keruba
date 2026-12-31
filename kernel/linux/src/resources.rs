@@ -8,6 +8,9 @@ use core::{
 
 use crate::TASKS;
 
+mod lifetime;
+use lifetime::Entry;
+
 pub(crate) struct Key<T> {
     slot: usize,
     generation: u64,
@@ -33,24 +36,13 @@ impl<T> PartialEq for Key<T> {
 }
 impl<T> Eq for Key<T> {}
 
-struct Entry<T> {
-    generation: u64,
-    refs: usize,
-    value: Option<T>,
-}
 pub(crate) struct Pool<T> {
-    entries: [Entry<T>; TASKS],
+    entries: [Entry<T, TASKS>; TASKS],
 }
 impl<T> Pool<T> {
     pub const fn new() -> Self {
         Self {
-            entries: [const {
-                Entry {
-                    generation: 0,
-                    refs: 0,
-                    value: None,
-                }
-            }; TASKS],
+            entries: [const { Entry::empty() }; TASKS],
         }
     }
 
@@ -61,12 +53,9 @@ impl<T> Pool<T> {
             .iter()
             .enumerate()
             .find_map(|(slot, item)| {
-                if item.refs != 0 {
-                    return None;
-                }
                 Some(Key {
                     slot,
-                    generation: item.generation.checked_add(1)?,
+                    generation: item.next_generation()?,
                     kind: PhantomData,
                 })
             })
@@ -74,50 +63,33 @@ impl<T> Pool<T> {
     }
 
     pub fn put(&mut self, key: Key<T>, value: T) -> Key<T> {
-        let item = &mut self.entries[key.slot];
-        assert!(item.refs == 0 && item.value.is_none());
-        assert_eq!(item.generation.checked_add(1), Some(key.generation));
-        item.generation = key.generation;
-        item.refs = 1;
-        item.value = Some(value);
+        self.entries[key.slot].put(key.generation, value);
         key
     }
 
     pub fn get(&self, key: Key<T>) -> Option<&T> {
-        let item = self.entries.get(key.slot)?;
-        if item.generation != key.generation {
-            return None;
-        }
-        item.value.as_ref()
+        self.entries.get(key.slot)?.get(key.generation)
     }
 
-    fn entry_mut(&mut self, key: Key<T>) -> &mut Entry<T> {
+    fn entry_mut(&mut self, key: Key<T>) -> &mut Entry<T, TASKS> {
         let item = &mut self.entries[key.slot];
-        assert!(item.generation == key.generation && item.refs > 0);
+        assert!(item.live_key(key.generation));
         item
     }
 
     pub fn refs(&self, key: Key<T>) -> usize {
         let item = &self.entries[key.slot];
-        assert!(item.generation == key.generation && item.refs > 0);
+        assert!(item.live_key(key.generation));
         item.refs
     }
 
     pub fn share(&mut self, key: Key<T>) -> Key<T> {
-        let item = self.entry_mut(key);
-        assert!(item.refs < TASKS);
-        item.refs += 1;
+        self.entries[key.slot].share(key.generation);
         key
     }
 
     pub fn release(&mut self, key: Key<T>) -> Option<T> {
-        let item = self.entry_mut(key);
-        item.refs -= 1;
-        if item.refs == 0 {
-            Some(item.value.take().expect("last reference"))
-        } else {
-            None
-        }
+        self.entries[key.slot].release(key.generation)
     }
 }
 
@@ -158,9 +130,55 @@ mod tests {
     #[test]
     fn exhausted_generations_never_wrap() {
         let mut pool = Pool::<u8>::new();
-        for item in &mut pool.entries {
+        pool.entries[0].generation = u64::MAX - 1;
+        let last = pool.vacant().unwrap();
+        assert_eq!((last.slot, last.generation), (0, u64::MAX));
+        let last = pool.put(last, 7);
+        assert_eq!(pool.release(last), Some(7));
+        assert_eq!(pool.vacant().unwrap().slot, 1);
+        for item in &mut pool.entries[1..] {
             item.generation = u64::MAX;
         }
         assert_eq!(pool.vacant().err(), Some(11));
+    }
+
+    #[test]
+    fn every_reference_up_to_the_limit_keeps_the_slot_live() {
+        let mut pool = Pool::new();
+        let key = pool.put(pool.vacant().unwrap(), 5);
+        for refs in 2..=TASKS {
+            assert!(pool.share(key) == key);
+            assert_eq!(pool.refs(key), refs);
+        }
+        for refs in (1..TASKS).rev() {
+            assert_eq!(pool.release(key), None);
+            assert_eq!(pool.refs(key), refs);
+            assert_eq!(pool.get(key), Some(&5));
+        }
+        assert_eq!(pool.release(key), Some(5));
+        assert_eq!(pool.get(key), None);
+        assert_eq!(pool.get(Key::NONE), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "self.refs < LIMIT")]
+    fn sharing_at_the_limit_is_rejected() {
+        let mut pool = Pool::new();
+        let key = pool.put(pool.vacant().unwrap(), 5);
+        for _ in 1..TASKS {
+            pool.share(key);
+        }
+        pool.share(key);
+    }
+
+    #[test]
+    #[should_panic(expected = "self.live_key(generation)")]
+    fn stale_release_cannot_take_the_replacement() {
+        let mut pool = Pool::new();
+        let first = pool.put(pool.vacant().unwrap(), 10);
+        assert_eq!(pool.release(first), Some(10));
+        let second = pool.put(pool.vacant().unwrap(), 11);
+        assert_eq!(first.slot, second.slot);
+        pool.release(first);
     }
 }

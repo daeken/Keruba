@@ -275,9 +275,9 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **31 verified
+The [proof inventory](docs/progress.md#proof-status) records **33 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
-33 open proof obligations. The kernel as a whole remains unverified.
+36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
 or follow the [verification guide](docs/verification.md) to rerun the proofs.
 The [map of running code and proofs](docs/running-providers.md) shows which

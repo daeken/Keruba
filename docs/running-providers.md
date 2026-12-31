@@ -83,6 +83,23 @@ paths for their workloads. [Dispatch](../kernel/linux/src/scheduler.rs),
 [Arm SMP record](../compat/results/arm64-smp-2026-12-31.json),
 [q35 runs](../compat/results/README.md#x86-64-on-q35).
 
+## Thread ownership and waiting
+
+Both architectures and all image profiles use the same entry operations in
+[resource pools](../kernel/linux/src/resources.rs) for address spaces and
+descriptor tables. The [entry proof](../verification/resource-lifetime/README.md)
+covers publication, generation checks, sharing and final release for a
+single slot. The [thread paths](../kernel/linux/src/process/threads.rs) must
+still balance every reference. CPU 0 waits for a worker running a shared
+space before admitting a sibling. The proof does not establish that exclusion.
+
+[Wake](../kernel/linux/src/futex.rs) checks for timeout and calls the
+[verified step](../verification/futex-wake/README.md) once per selection.
+Both the 16-slot and 32-slot configurations use this code. Given identity
+equality, it completes the oldest matching pending waiter. Forming the key,
+comparing and enrolling without an intervening wake, and sequencing timeout,
+signals, exit and retries remain obligations of the surrounding kernel.
+
 ## Shared-file adapter decision
 
 Today `map_shared` and `map_shared_disk` take concrete VFS and disk objects.
