@@ -9,6 +9,13 @@ The [side-by-side table](ltp-20260930/history.csv) follows each command
 through the fixes and an [independent repeat](ltp-20260930/README.md#independent-repeat)
 on rebuilt images.
 
+The [Ubuntu Server syscall results](ubuntu-syscalls-2026-12-31.json)
+record eight additional boots with the same kernels on one and four
+CPUs. Ubuntu's Python [checks the data exchanged](../ubuntu/abi_guest.py)
+through pipes, files and memory across a fork, as well as memory
+statistics and clock queries. [Run these separately](../ubuntu/cloud.md#exercise-syscalls-from-ubuntu-python)
+from the LTP profile.
+
 ## Ubuntu and Alpine on x86-64
 
 The [Ubuntu record](x86_64-ubuntu-server-2026-12-31.json) and

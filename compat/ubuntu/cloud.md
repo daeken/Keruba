@@ -159,6 +159,27 @@ and filesystems without booting. The checker still accepts earlier
 version 1 captures in review mode, using their original probes.
 Warnings from other services are kept in `result.json` for inspection.
 
+### Exercise syscalls from Ubuntu Python
+
+The [guest program](abi_guest.py) extends the usual cloud checks on
+fresh copies of the pristine disk. It checks memory totals, positioned
+vector I/O, short packet reads, clock queries and a shared write across
+a page boundary after `fork()`. The parent also checks that a private
+mapping stayed private and a new shared mapping starts with zeros.
+
+```sh
+for n in 1 4; do
+    python3 -B compat/ubuntu/abi_check.py "target/ubuntu-abi-$n" --cloud-run target/ubuntu-server-check --cpus "$n"
+    python3 -B compat/ubuntu/abi_check.py "target/ubuntu-abi-$n" --cloud-run target/ubuntu-server-check --cpus "$n" --review
+done
+```
+
+Each invocation without `--review` boots both kernels and keeps two
+more 2 GiB disk copies. [The results](../results/ubuntu-syscalls-2026-12-31.json)
+include kernel and console hashes, shutdown filesystem checks and any
+boot warnings on both architectures. We keep these checks separate
+from the [Linux Test Project profile](../ltp/README.md).
+
 ### Switch kernels between boots
 
 The [handoff test](cloud_handoff.py) takes the four stopped disks

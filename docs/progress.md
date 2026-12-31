@@ -33,6 +33,15 @@ The tests exercise a subset of the Linux ABI. In particular, an
 anonymous page shared across fork does not give the kernel the
 ability to run threads sharing an entire address space.
 
+We then ran the [same Python program](../compat/ubuntu/abi_guest.py)
+inside Ubuntu Server on both kernels, both architectures and both CPU
+counts. [All eight boots](../compat/results/ubuntu-syscalls-2026-12-31.json)
+passed, including the data checks across a fork, short packet reads,
+offset handling and clean disk shutdown. These checks stand apart
+from the 82 LTP commands. The Server host suites passed 445 tests
+in the Arm configuration and 454 in the x86-64 configuration,
+including 15 disk fixture tests in each.
+
 ## What Linux programs see
 
 **31 December 2026 UTC.** Both architectures now report `Linux` as the

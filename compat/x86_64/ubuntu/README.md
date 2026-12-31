@@ -124,3 +124,15 @@ previous boot ID and journal message, reloads systemd, starts a
 Python oneshot and verifies the resulting log. The tests preserve
 nonfatal diagnostics. Keruba still reports gaps in resource limits,
 cgroup mount options, netlink, timezone notifications and IP filtering.
+
+The same cloud run also supplies the x86-64 inputs for the
+[Ubuntu Python syscall checks](../../ubuntu/cloud.md#exercise-syscalls-from-ubuntu-python).
+These commands make fresh copies of the original disk and leave the
+handoff captures untouched.
+
+```sh
+for n in 1 4; do
+    python3 -B compat/ubuntu/abi_check.py "$work/abi-$n" --cloud-run "$work/cloud-run" --cpus "$n"
+    python3 -B compat/ubuntu/abi_check.py "$work/abi-$n" --cloud-run "$work/cloud-run" --cpus "$n" --review
+done
+```
