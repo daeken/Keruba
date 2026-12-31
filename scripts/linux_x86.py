@@ -63,8 +63,11 @@ def qemu_command(qemu, kernel, archive, *, cpus=1, accel=DEFAULT_ACCEL, network=
     else:
         command += ["-nic", "none"]
     if disk is not None:
+        # Offline review also reconstructs launches recorded on other hosts.
+        # Preserve absolute names such as Linux /home even when that directory
+        # is a symlink on the reviewing machine.
         device = {"driver": "raw", "node-name": "rootfs", "read-only": readonly,
-                  "file": {"driver": "file", "filename": str(Path(disk).resolve()), "read-only": readonly}}
+                  "file": {"driver": "file", "filename": str(Path(disk).absolute()), "read-only": readonly}}
         command += ["-blockdev", json.dumps(device), "-device", "virtio-blk-pci,disable-legacy=on,drive=rootfs"]
     if root:
         mode = "ro" if readonly else "rw"

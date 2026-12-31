@@ -154,9 +154,10 @@ def ssh_inputs(out, root, pair, *, x86=None):
     parser = argparse.ArgumentParser(add_help=False)
     driver["add_tool_args"](parser)
     tools = parser.parse_args([])
+    tools.x86_64 = bool(x86)
+    driver["resolve_tools"](parser, tools)
     for name in ("busybox", "dropbear", "dropbearkey"):
         setattr(tools, name, out / "guestbin" / name if x86 else getattr(tools, name).resolve())
-    tools.x86_64 = bool(x86)
     binaries = driver["checked_artifacts"](tools)
     if x86:
         for item in binaries.values():

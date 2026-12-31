@@ -37,6 +37,18 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(args[args.index("--accel") + 1], "kvm")
             self.assertTrue((CHECK["ROOT"] / args[2]).is_file())
 
+    def test_review_preserves_absolute_names_from_the_capture_host(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            # A Linux /home capture can be reviewed on a machine where
+            # /home is a symlink. Do not re-resolve that original name.
+            prefix = Path(tmp).resolve() / "home"
+            prefix.symlink_to(prefix.parent / "other", target_is_directory=True)
+            image = prefix / "run" / "disk.img"
+            argv = CHECK["X86"]["qemu_command"]("qemu", "kernel", "initrd", disk=image)
+            spec = json.loads(argv[argv.index("-blockdev") + 1])
+            self.assertEqual(spec["file"]["filename"], str(image))
+
     def test_artifact_pins(self):
         pins = CHECK["guest_pins"]()
         profile = CHECK["X86"]
