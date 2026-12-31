@@ -5,6 +5,10 @@ use keruba_linux::layout::PAGE;
 
 const A: usize = USER + 128;
 const B: usize = USER + 512;
+const READ: (usize, usize) = (63, 0);
+const WRITE: (usize, usize) = (64, 1);
+const PREAD: (usize, usize) = (67, 17);
+const PWRITE: (usize, usize) = (68, 18);
 const PREADV: (usize, usize) = (69, 295);
 const PWRITEV: (usize, usize) = (70, 296);
 const PREADV2: (usize, usize) = (286, 327);
@@ -110,14 +114,113 @@ fn v2_can_use_a_pipe_only_without_an_explicit_position() {
         .files
         .pipe2(&mut k.tables[k.tasks[0].fd_table], 0)
         .unwrap();
-    let mut args = [w as usize, USER, 3, 0, 0, 0];
-    assert_eq!(syscall(&mut k, PWRITEV2, args), Err(29));
-    args[3] = usize::MAX;
-    assert_eq!(syscall(&mut k, PWRITEV2, args), Ok(5));
-    args[0] = r as usize;
+    let mut read = [r as usize, USER, 3, usize::MAX, 0, 0];
+    let mut write = [w as usize, USER, 3, usize::MAX, usize::MAX, 0];
+    assert_eq!(syscall(&mut k, PREADV2, read), Err(RETRY));
+    assert_eq!(syscall(&mut k, PWRITEV2, write), Ok(5));
     k.copyout(A, b"---").unwrap();
-    assert_eq!(syscall(&mut k, PREADV2, args), Ok(5));
+    k.copyout(B, b"--").unwrap();
+    assert_eq!(syscall(&mut k, PREADV2, read), Ok(5));
     assert_eq!(&contents(&k), b"abcde");
+    assert_eq!(syscall(&mut k, PREADV2, read), Err(RETRY));
+
+    read[3] = 0;
+    write[3] = 0;
+    assert_eq!(syscall(&mut k, PREADV2, read), Err(ESPIPE));
+    assert_eq!(syscall(&mut k, PWRITEV2, write), Err(ESPIPE));
+    // An empty vector does not make an explicitly positioned pipe
+    // operation seekable. The -1 variant remains ordinary vectored I/O.
+    read[2] = 0;
+    write[2] = 0;
+    assert_eq!(syscall(&mut k, PREADV, read), Err(ESPIPE));
+    assert_eq!(syscall(&mut k, PWRITEV, write), Err(ESPIPE));
+    assert_eq!(syscall(&mut k, PREADV2, read), Err(ESPIPE));
+    assert_eq!(syscall(&mut k, PWRITEV2, write), Err(ESPIPE));
+    read[3] = usize::MAX;
+    write[3] = usize::MAX;
+    assert_eq!(syscall(&mut k, PREADV2, read), Ok(0));
+    assert_eq!(syscall(&mut k, PWRITEV2, write), Ok(0));
+}
+
+#[test]
+fn zero_length_scalar_pipe_io_checks_position_before_access_and_buffer() {
+    let mut arena = [0; PAGE];
+    let mut k = kernel(&mut arena);
+    let (r, w) = k
+        .files
+        .pipe2(&mut k.tables[k.tasks[0].fd_table], 0)
+        .unwrap();
+    let (r, w) = (r as usize, w as usize);
+    let unmapped = USER + PAGE;
+
+    k.copyout(A, b"ab").unwrap();
+    assert_eq!(syscall(&mut k, WRITE, [w, A, 2, 0, 0, 0]), Ok(2));
+    for (ordinary, positioned, right, wrong) in [(READ, PREAD, r, w), (WRITE, PWRITE, w, r)] {
+        assert_eq!(
+            syscall(&mut k, ordinary, [right, unmapped, 0, 0, 0, 0]),
+            Ok(0)
+        );
+        assert_eq!(
+            syscall(&mut k, ordinary, [wrong, unmapped, 0, 0, 0, 0]),
+            Err(EBADF)
+        );
+        for fd in [right, wrong] {
+            for len in [0, 1] {
+                assert_eq!(
+                    syscall(&mut k, positioned, [fd, unmapped, len, 0, 0, 0]),
+                    Err(ESPIPE)
+                );
+            }
+        }
+        assert_eq!(
+            syscall(&mut k, positioned, [usize::MAX, unmapped, 0, 0, 0, 0]),
+            Err(EBADF)
+        );
+        assert_eq!(
+            syscall(
+                &mut k,
+                positioned,
+                [usize::MAX, unmapped, 0, usize::MAX, 0, 0]
+            ),
+            Err(EINVAL)
+        );
+    }
+    assert_eq!(syscall(&mut k, READ, [r, B, 2, 0, 0, 0]), Ok(2));
+    let mut bytes = [0; 2];
+    k.copyin(B, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"ab");
+    assert_eq!(syscall(&mut k, READ, [r, B, 1, 0, 0, 0]), Err(RETRY));
+}
+
+#[test]
+fn zero_length_positioned_regular_file_io_checks_access_and_preserves_state() {
+    let mut arena = [0; 4 * PAGE];
+    let mut k = kernel(&mut arena);
+    let fd = file(&mut k, 0);
+    k.copyout(A, b"data").unwrap();
+    assert_eq!(syscall(&mut k, WRITE, [fd, A, 4, 0, 0, 0]), Ok(4));
+    let unmapped = USER + PAGE;
+    for call in [PREAD, PWRITE] {
+        assert_eq!(syscall(&mut k, call, [fd, unmapped, 0, 100, 0, 0]), Ok(0));
+        assert_eq!(
+            syscall(&mut k, call, [fd, unmapped, 0, usize::MAX, 0, 0]),
+            Err(EINVAL)
+        );
+    }
+    k.copyout(A, b"/file\0").unwrap();
+    for (mode, call) in [(0, PWRITE), (1, PREAD), (O_PATH, PREAD)] {
+        let args = [usize::MAX, A, mode as usize, 0, 0, 0];
+        let restricted = syscall(&mut k, (56, 257), args).unwrap();
+        assert_eq!(
+            syscall(&mut k, call, [restricted, unmapped, 0, 0, 0, 0]),
+            Err(EBADF)
+        );
+    }
+    assert_eq!(syscall(&mut k, PREAD, [fd, B, 8, 0, 0, 0]), Ok(4));
+    let mut bytes = [0; 4];
+    k.copyin(B, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"data");
+    assert_eq!(k.files.offset(k.fds(), fd as i32), Ok(4));
 }
 
 #[test]

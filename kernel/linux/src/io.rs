@@ -24,6 +24,7 @@ const EBADF: i32 = 9;
 const EAGAIN: i32 = 11;
 const EINVAL: i32 = 22;
 const ENOTTY: i32 = 25;
+const ESPIPE: i32 = 29;
 
 const RWF_HIPRI: u32 = 1;
 const RWF_DSYNC: u32 = 2;
@@ -170,9 +171,6 @@ impl Kernel<'_> {
                 (1, 3) => Ok(0),
                 #[cfg(feature = "server-root")]
                 (1, 11) => {
-                    if pos.is_some() {
-                        return Err(29);
-                    }
                     self.files
                         .kmsg_read(&self.tables[self.tasks[self.current].fd_table], fd, out)
                 }
@@ -186,9 +184,6 @@ impl Kernel<'_> {
                     Ok(out.len())
                 }
                 (5, 0 | 1) | keruba_linux::tty::SERIAL => {
-                    if pos.is_some() {
-                        return Err(29);
-                    }
                     self.foreground_read(target)?;
                     self.tty.read(out).ok_or(EAGAIN)
                 }
@@ -227,7 +222,6 @@ impl Kernel<'_> {
                 }
                 Ok(size)
             }
-            _ if pos.is_some() => Err(29),
             Target::Pty { id, master, .. } => {
                 if !master {
                     self.foreground_read(target)?
@@ -253,16 +247,8 @@ impl Kernel<'_> {
                 (1, 3 | 5) => Ok(data.len()),
                 (1, 7) => Err(28),
                 #[cfg(feature = "server-root")]
-                (1, 11) => {
-                    if pos.is_some() {
-                        return Err(29);
-                    }
-                    self.files.kmsg_write(crate::memory::nanos(), data)
-                }
+                (1, 11) => self.files.kmsg_write(crate::memory::nanos(), data),
                 (5, 0 | 1) | keruba_linux::tty::SERIAL => {
-                    if pos.is_some() {
-                        return Err(29);
-                    }
                     if self.tx.len != 0 {
                         return Err(EAGAIN);
                     }
@@ -329,7 +315,6 @@ impl Kernel<'_> {
                 }
                 Ok(size)
             }
-            _ if pos.is_some() => Err(29),
             Target::Pty { id, master, .. } => {
                 let fg = self.files.ptys.tty(id)?.fg;
                 let mut raised = 0u64;
@@ -353,9 +338,28 @@ impl Kernel<'_> {
             _ => Err(EBADF),
         }
     }
-    fn transfer_flags(&self, fd: i32, writing: bool) -> Result<u32> {
+    fn check_positioned_target(&self, target: Target) -> Result<()> {
+        if !matches!(target, Target::File(_)) {
+            return Err(ESPIPE);
+        }
+        match self.device(target)? {
+            Some((5, 0 | 1) | keruba_linux::tty::SERIAL) => Err(ESPIPE),
+            #[cfg(feature = "server-root")]
+            Some((1, 11)) => Err(ESPIPE),
+            _ => Ok(()),
+        }
+    }
+    fn transfer_flags(&self, fd: i32, writing: bool, positioned: Option<Target>) -> Result<u32> {
         let flags = self.files.getfl(self.fds(), fd)?;
-        if flags & O_PATH != 0 || matches!((writing, flags & 3), (true, 0) | (false, 1) | (_, 3)) {
+        if flags & O_PATH != 0 {
+            return Err(EBADF);
+        }
+        // Linux checks positioned support before access mode or buffer
+        // import, even when the requested transfer length is zero.
+        if let Some(target) = positioned {
+            self.check_positioned_target(target)?;
+        }
+        if matches!((writing, flags & 3), (true, 0) | (false, 1) | (_, 3)) {
             return Err(EBADF);
         }
         Ok(flags)
@@ -379,7 +383,7 @@ impl Kernel<'_> {
             self.copyin(offset, &mut word)?;
             self.check_write(offset, word.len())?;
         }
-        let input = self.transfer_flags(src, false)?;
+        let input = self.transfer_flags(src, false, None)?;
         let Target::File(file) = self.fd_target(src)? else {
             return Err(if offset == 0 { EINVAL } else { 29 });
         };
@@ -391,7 +395,7 @@ impl Kernel<'_> {
         if start > i64::MAX as u64 || count > isize::MAX as usize {
             return Err(EINVAL);
         }
-        let flags = self.transfer_flags(dst, true)?;
+        let flags = self.transfer_flags(dst, true, None)?;
         if flags & O_APPEND != 0 {
             return Err(EINVAL);
         }
@@ -463,7 +467,10 @@ impl Kernel<'_> {
         let fd = a[0] as i32;
         let target = self.fd_target(fd)?;
         let writing = matches!(op, 64 | 66 | 68 | 70);
-        let flags = rw_flags(self.transfer_flags(fd, writing)?, options)?;
+        let flags = rw_flags(
+            self.transfer_flags(fd, writing, pos.map(|_| target))?,
+            options,
+        )?;
         let mut iov = [(0usize, 0usize); MAX_IOV];
         let count = if matches!(op, 65 | 66 | 69 | 70) {
             if a[2] > MAX_IOV {
