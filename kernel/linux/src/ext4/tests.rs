@@ -531,9 +531,36 @@ fn block_exhaustion_keeps_old_data_and_can_be_retried() {
 
 #[cfg(feature = "server-root")]
 #[test]
+fn validation_batches_only_occupied_inode_table_pages_and_checks_later_inodes() {
+    let mut dev = image(512);
+    let mut volume = Volume::open(&mut dev).unwrap();
+    volume.begin(&mut dev).unwrap();
+    for page in [1].into_iter().chain(3..=20) {
+        let ino = page * INODES_PER_BLOCK + 1;
+        volume
+            .create_at(&mut dev, ino, meta(S_IFREG, 1, 1), b"x")
+            .unwrap();
+    }
+    volume.finish(&mut dev).unwrap();
+    dev.read_runs.clear();
+    assert!(Volume::open(&mut dev).is_ok());
+    let start = volume.groups.inode_block(1).unwrap();
+    assert_eq!(
+        dev.read_runs,
+        [(start, 2), (start + 3, 16), (start + 19, 2)]
+    );
+
+    let (block, offset) = volume.inode_address(INODES_PER_BLOCK + 1).unwrap();
+    dev.block(block)[offset + 0x28] ^= 1;
+    assert!(matches!(Volume::open(&mut dev), Err(EIO)));
+}
+
+#[cfg(feature = "server-root")]
+#[test]
 fn regular_reads_batch_full_blocks_between_sparse_and_partial_blocks() {
     let mut dev = image(256);
     let mut volume = Volume::open(&mut dev).unwrap();
+    dev.read_runs.clear();
     volume.begin(&mut dev).unwrap();
     let mut data = vec![0x5b; 37 * BLOCK_SIZE + 13];
     data[33 * BLOCK_SIZE..35 * BLOCK_SIZE].fill(0);

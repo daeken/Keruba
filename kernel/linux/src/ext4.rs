@@ -277,14 +277,42 @@ impl Volume {
         dev: &mut dyn Device,
         mut claimed: AllocationMap,
     ) -> Result<(), i32> {
+        // Server's read transport can fetch up to 16 contiguous ext4 blocks.
+        const SCAN_BLOCKS: u32 = if cfg!(feature = "server-root") { 16 } else { 1 };
         let mut dirs = [0u16; MAX_GROUPS];
-        let mut buf = [0; BLOCK_SIZE];
-        for table_index in 0..self.inodes / INODES_PER_BLOCK {
-            let first = table_index * INODES_PER_BLOCK;
-            if !(first..first + INODES_PER_BLOCK).any(|bit| bit_set(&self.inode_bitmap, bit)) {
+        let mut tables = [[0; BLOCK_SIZE]; SCAN_BLOCKS as usize];
+        let mut window = 0..0;
+        let table_count = self.inodes / INODES_PER_BLOCK;
+        let occupied = |index| {
+            let first = index * INODES_PER_BLOCK;
+            (first..first + INODES_PER_BLOCK).any(|bit| bit_set(&self.inode_bitmap, bit))
+        };
+        for table_index in 0..table_count {
+            if !occupied(table_index) {
                 continue;
             }
-            dev.read(self.groups.inode_block(first + 1)?, &mut buf)?;
+            if !window.contains(&table_index) {
+                let block = self
+                    .groups
+                    .inode_block(table_index * INODES_PER_BLOCK + 1)?;
+                let mut end = table_index + 1;
+                // Skip empty table pages and stop where group tables are
+                // physically disjoint. Validation still visits each inode.
+                while end < table_count
+                    && end - table_index < SCAN_BLOCKS
+                    && occupied(end)
+                    && self.groups.inode_block(end * INODES_PER_BLOCK + 1)?
+                        == block + (end - table_index)
+                {
+                    end += 1;
+                }
+                #[cfg(feature = "server-root")]
+                dev.read_blocks(block, &mut tables[..(end - table_index) as usize])?;
+                #[cfg(not(feature = "server-root"))]
+                dev.read(block, &mut tables[0])?;
+                window = table_index..end;
+            }
+            let buf = &tables[(table_index - window.start) as usize];
             for (slot, bytes) in buf.as_chunks::<INODE_SIZE>().0.iter().enumerate() {
                 let ino = table_index * INODES_PER_BLOCK + slot as u32 + 1;
                 if !bit_set(&self.inode_bitmap, ino - 1) {
