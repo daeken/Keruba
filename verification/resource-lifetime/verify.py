@@ -15,6 +15,11 @@ MUTATIONS = (
     (SOURCE, "treat a vacant slot as live", "self.generation == generation && self.refs > 0",
      "self.generation == generation"),
     (SOURCE, "look up a stale generation", "if self.generation != generation", "if false"),
+    (SOURCE, "count unrelated slots", "if index == slot {", "if index != slot {"),
+    (SOURCE, "ignore stale owners", "if generation != self.generation {", "if false {"),
+    (SOURCE, "stop after the first owner", "while [i < owners.len()]", "while [i < owners.len() && i == 0]"),
+    (SOURCE, "accept unowned references", "count == self.refs &&", "count <= self.refs &&"),
+    (SOURCE, "omit the live payload check", "&& self.value.is_some() == (count > 0)", ""),
     (SOURCE, "publish the previous generation", "self.generation = generation;",
      "self.generation = generation - 1;"),
     (SOURCE, "forget the shared reference", "self.refs += 1;", "self.refs += 0;"),
@@ -27,4 +32,4 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "resources::tests::", 5)
+    verify(SOURCE, PROOF, MUTATIONS, "resources::tests::", 7)

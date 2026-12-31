@@ -215,3 +215,15 @@ See `PO-M4-SMP` in the
 The pthread runs provide functional coverage of serialized threads sharing
 a root. The proofs above cover scheduling, reservation and exchange, with
 thread-group lifetime and futex behavior outside their scope.
+
+[Shutdown](../kernel/linux/src/process.rs) collects outstanding worker
+slices before checking each address-space and file-table count against
+the task keys. Stopped tasks and suspended vfork parents still own their
+keys. A departed leader may retain its PID and task directory while a
+sibling continues, but has already surrendered both keys. The kernel
+checks process membership separately, cancels blocked waits and releases
+the remaining live references. It withdraws worker proc entries before
+their leaders. The [resource proof](../verification/resource-lifetime/README.md)
+covers the count and generation check on each supplied list and the
+effect of changing one owner. The connection to the real task table
+and the ordering with worker collection remain assumptions.

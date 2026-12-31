@@ -626,6 +626,13 @@ obligations, thirteen concern the Linux personality and platform. User copies ne
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [resource lifetime suite](../verification/resource-lifetime/README.md)
+  verified 16 items, rejected 14 altered implementations and ran seven
+  hosted pool tests. For each slot, the proof checks that adding the
+  first owner, sharing a key and removing any owner preserve agreement
+  with the given list. Shutdown checks the live task lists before release
+  and verifies the pools are empty afterwards. Showing that all kernel
+  paths always supply the right lists is still open.
 - The [futex suite](../verification/futex-wake/README.md) checked
   enrollment, expiration, selection, cancellation, resumption and
   requeue at both task limits. It also checks TID reservation and

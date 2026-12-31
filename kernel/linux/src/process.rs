@@ -412,10 +412,17 @@ impl Kernel<'_> {
         #[cfg(keruba_network)]
         self.reap_unix_rights();
     }
+    pub(crate) fn assert_task_ownership(&self) {
+        self.spaces.assert_owners(&self.tasks, |task| task.mm);
+        self.tables.assert_owners(&self.tasks, |task| task.fd_table);
+        self.processes.assert_owners(&self.tasks);
+    }
+
     /// Called only after every worker has returned its root. No thread will
     /// run again, so no user writes, futex wakes or child notifications are
     /// needed. Keep proc names available until all descriptions have closed.
     fn drain_tasks(&mut self) {
+        self.assert_task_ownership();
         for i in 0..self.tasks.len() {
             if self.tasks[i].active() {
                 self.release_task(i);

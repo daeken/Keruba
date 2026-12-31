@@ -22,15 +22,35 @@ exactly when its count is positive, within the configured reference limit.
   the replacement. The proof also checks a retirement and reuse sequence
   against the linked methods.
 
-The proof assumes each operation gets the intended slot, sharing starts
-below the reference limit, releases use live keys, and publication follows
-preflight without an intervening allocation in that pool. CPU 0 serialization,
-pool array selection, the task-to-reference correspondence, and the lifetime
-of objects after the last release are outside the proof.
+- The owner scan accepts a supplied list exactly when the entry is
+  valid, the number of keys naming this slot equals its reference count
+  and every such key has its current generation. An unused task supplies
+  a sentinel outside the slot range.
+- Starting from agreement, publication into an unused position, copying
+  a parent's key to an unused position and removing any one owner's key
+  each preserve agreement for that entry. The [composition checks](proof.rs)
+  call the production methods. Withdrawal returns the payload exactly
+  when no other key names the slot. The proof covers any order of owners.
+
+At [shutdown](../../kernel/linux/src/process.rs) CPU 0 collects the
+workers before projecting each task's VM and descriptor-table keys into
+two lists. The kernel checks the slot bounds for active tasks, requires
+absent keys for inactive tasks and runs the verified scan for each entry.
+It checks group membership separately. After release, the kernel requires
+every reference count to be zero and every value to be absent.
+[Diagnostic builds](../../kernel/linux/src/diagnostics.rs) also check the
+lists after selected process operations.
+
+The proof assumes the correct slot, an available reference for sharing,
+live keys for release and uninterrupted preflight through publication.
+The task projection, process-group accounting, transitions that change
+several slots, CPU 0 serialization and the actual disposal of returned
+objects remain outside this proof. A check at a stable point cannot
+establish that every earlier transient state was correct.
 
 The runner uses the [pinned toolchain](../../docs/verification.md). It runs
-Verus with `--no-cheating`, requires nine edits in private copies of the
-linked source to fail verification, and runs five hosted pool tests.
+Verus with `--no-cheating`, requires 14 edits in private copies of the
+linked source to fail verification and runs seven hosted pool tests.
 
 ```sh
 VERUS=/absolute/path/to/verus python3 -B verification/resource-lifetime/verify.py

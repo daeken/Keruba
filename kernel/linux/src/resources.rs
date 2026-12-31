@@ -51,6 +51,23 @@ impl<T> Pool<T> {
         self.entries.iter().filter(|item| item.refs > 0).count()
     }
 
+    /// Inspect the owner list only at a stable point, outside publication
+    /// and retirement. An active worker still owns its keys while on a CPU.
+    pub fn assert_owners(&self, tasks: &[crate::Task; TASKS], key: fn(&crate::Task) -> Key<T>) {
+        let owners = tasks.each_ref().map(|task| {
+            let id = key(task);
+            if task.active() {
+                assert!(id.slot < TASKS);
+            } else {
+                assert!(id == Key::NONE);
+            }
+            (id.slot, id.generation)
+        });
+        for (slot, entry) in self.entries.iter().enumerate() {
+            assert!(entry.accounts_for(slot, &owners), "resource owner mismatch");
+        }
+    }
+
     /// Every live task has surrendered its key. A zero refcount on its own
     /// is insufficient if the last release left a value behind.
     pub fn assert_drained(&self) {
@@ -124,6 +141,46 @@ impl<T> IndexMut<Key<T>> for Pool<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_scan_rejects_stale_extra_missing_and_retired_keys() {
+        let mut entry = Entry::<u8, 3>::empty();
+        let other = (3, 7);
+        let none = (4, 0);
+        assert!(entry.accounts_for(2, &[other, none]));
+        assert!(!entry.accounts_for(2, &[(2, 0)]));
+        entry.put(1, 77);
+        entry.share(1);
+        let first = (2, 1);
+        assert!(entry.accounts_for(2, &[other, first, none, first]));
+        assert!(!entry.accounts_for(2, &[first]));
+        assert!(!entry.accounts_for(2, &[first, first, first]));
+        assert!(!entry.accounts_for(2, &[(2, 0), first]));
+        assert_eq!(entry.release(1), None);
+        assert!(entry.accounts_for(2, &[first, none, other]));
+        assert_eq!(entry.release(1), Some(77));
+        assert!(entry.accounts_for(2, &[other, none]));
+        assert!(!entry.accounts_for(2, &[first]));
+        entry.put(2, 88);
+        assert!(entry.accounts_for(2, &[other, (2, 2)]));
+        assert!(!entry.accounts_for(2, &[other, first]));
+    }
+
+    #[test]
+    fn owner_scan_checks_the_payload_and_reference_limit() {
+        let mut entry = Entry::<u8, 1>::empty();
+        entry.value = Some(8);
+        assert!(!entry.accounts_for(0, &[]));
+        entry.refs = 1;
+        assert!(!entry.accounts_for(0, &[(0, 0)]));
+        entry.generation = 3;
+        assert!(entry.accounts_for(0, &[(0, 3)]));
+        entry.refs = 2;
+        assert!(!entry.accounts_for(0, &[(0, 3), (0, 3)]));
+        entry.value = None;
+        entry.refs = 1;
+        assert!(!entry.accounts_for(0, &[(0, 3)]));
+    }
 
     #[test]
     fn last_reference_returns_the_value_and_reuse_rejects_the_old_key() {

@@ -358,6 +358,13 @@ shows that only the departing owner can mark its word abandoned and
 that this preserves the waiter bit. Following the list in user memory
 and applying the store before waking a thread remain open.
 
+Before shutting down, the kernel counts which threads still hold
+each address space and file table. The [reference-count proof](verification/resource-lifetime/README.md)
+checks that scan and what happens when a thread joins or leaves the
+owner list. It assumes the kernel supplied the right list. The kernel
+also checks that all waits, open files and address spaces are gone
+before it reports a clean shutdown.
+
 One permission check now covers a buffer even if it crosses from
 private memory into a shared mapping. Its [proof](verification/space/README.md#user-copies)
 assumes the kernel reports the right pages and permissions and keeps

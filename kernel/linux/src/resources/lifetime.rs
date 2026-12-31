@@ -1,7 +1,7 @@
 //! Lifetime transitions for one slot in the CPU 0 resource pool.
 
 macro_rules! resource_entry_source {
-    ($data:ident, $step:ident) => {
+    ($data:ident, $step:ident, $scan:ident) => {
         $data! {
             pub(super) struct Entry<T, const LIMIT: usize> {
                 pub(super) generation: u64,
@@ -54,6 +54,43 @@ macro_rules! resource_entry_source {
                     return None;
                 }
                 self.value.as_ref()
+            }
+        }
+
+        // Check every owner of this slot, including the generation. An
+        // unoccupied slot can still have a nonzero retired generation.
+        $scan! {
+            pub(super) fn accounts_for(&self, slot: usize, owners: &[(usize, u64)]) -> (out: bool)
+            [
+                ensures out == self.accounts(slot, owners@),
+            ]
+            {
+                let mut i = 0usize;
+                let mut count = 0usize;
+            }
+            while [i < owners.len()]
+            [
+                invariant
+                    i <= owners.len(),
+                    count <= i,
+                    count == owner_count(owners@, slot, i as int),
+                    forall |j: int| 0 <= j < i && owners@[j].0 == slot
+                        ==> owners@[j].1 == self.generation,
+                decreases owners.len() - i,
+            ] {
+                let (index, generation) = owners[i];
+                if index == slot {
+                    if generation != self.generation {
+                        return false;
+                    }
+                    count += 1;
+                }
+                i += 1;
+            }
+            {
+                count == self.refs && self.refs <= LIMIT
+                    && self.value.is_some() == (count > 0)
+                    && (count == 0 || self.generation > 0)
             }
         }
 
@@ -143,4 +180,18 @@ macro_rules! runtime_step {
     };
 }
 
-resource_entry_source!(runtime_data, runtime_step);
+macro_rules! runtime_scan {
+    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] { $($init:tt)* }
+        while [$condition:expr] [$($invariant:tt)*] $body:block $finish:block) => {
+        impl<T, const LIMIT: usize> Entry<T, LIMIT> {
+            $vis fn $name($($args)*) -> $ret {
+                $($init)*
+                while $condition $body
+                $finish
+            }
+        }
+    };
+}
+
+resource_entry_source!(runtime_data, runtime_step, runtime_scan);

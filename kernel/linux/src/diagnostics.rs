@@ -195,6 +195,9 @@ pub(super) fn begin(k: &Kernel<'_>, call: Call, fresh: bool) -> u64 {
 }
 
 fn sample(k: &Kernel<'_>, operation: u64) {
+    if matches!(operation, 93..=95 | 220 | 221 | 260 | 281 | 435 | u64::MAX) {
+        k.assert_task_ownership();
+    }
     let used = k.tasks.iter().filter(|t| t.state != State::Free).count();
     let waiting = k.tasks.iter().filter(|t| t.pending.is_some()).count();
     RECORD.pool(0, used, TASKS);

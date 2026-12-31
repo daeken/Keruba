@@ -142,6 +142,7 @@ fn recycled_tids_cannot_receive_a_signal_or_leak_process_references() {
         k.current = 1;
         assert_eq!(k.process_call(93, [0; 6]), Err(RESUME));
         k.current = 0;
+        k.assert_task_ownership();
         assert_eq!(k.process().threads, 1);
         assert_eq!(k.spaces.refs(k.task().mm), 1);
         assert_eq!(k.tables.refs(k.task().fd_table), 1);
@@ -209,7 +210,7 @@ fn shutdown_drains_waits_and_shared_tables_even_after_leader_exit() {
 }
 
 #[test]
-#[should_panic(expected = "live resource after task drain")]
+#[should_panic(expected = "resource owner mismatch")]
 fn shutdown_rejects_an_extra_vm_reference() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);
@@ -218,11 +219,21 @@ fn shutdown_rejects_an_extra_vm_reference() {
 }
 
 #[test]
-#[should_panic(expected = "live resource after task drain")]
+#[should_panic(expected = "resource owner mismatch")]
 fn shutdown_rejects_an_extra_table_reference() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);
     k.tables.share(k.task().fd_table);
+    k.drain_tasks();
+}
+
+#[test]
+#[should_panic(expected = "wrong live thread count")]
+fn shutdown_rejects_wrong_live_thread_count() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(spawn(&mut k), Ok(2));
+    k.process_mut().threads = 1;
     k.drain_tasks();
 }
 
@@ -930,6 +941,7 @@ fn robust_exit_respects_walk_bound_and_unreadable_or_incomplete_records() {
         }
         k.exit_thread(0);
         k.current = 0;
+        k.assert_task_ownership();
         assert_eq!(k.process().threads, 1);
         assert_eq!(k.spaces.refs(k.task().mm), 1);
     }

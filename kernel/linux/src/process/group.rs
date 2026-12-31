@@ -87,6 +87,31 @@ impl Processes {
         id.pid > 0 && self.0.get(id.slot).is_some_and(|p| p.pid == id.pid)
     }
 
+    pub fn assert_owners(&self, tasks: &[Task; TASKS]) {
+        for task in tasks {
+            if task.state != crate::State::Free {
+                assert!(self.contains(task.group));
+            }
+        }
+        for (slot, process) in self.0.iter().enumerate() {
+            if process.pid == 0 {
+                continue;
+            }
+            let group = GroupId {
+                slot,
+                pid: process.pid,
+            };
+            let leader = &tasks[slot];
+            assert!(leader.state != crate::State::Free && leader.leader() && leader.group == group);
+            let live = tasks
+                .iter()
+                .filter(|t| t.active() && t.group == group)
+                .count();
+            assert_eq!(process.threads, live, "wrong live thread count");
+            assert_eq!(live == 0, matches!(leader.state, crate::State::Zombie(_)));
+        }
+    }
+
     pub fn remove(&mut self, id: GroupId) {
         assert_eq!(self[id].threads, 0);
         assert!(self[id].exe.is_none());

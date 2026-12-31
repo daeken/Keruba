@@ -459,9 +459,9 @@
     },
     {
       "id": "M4-RESOURCE-LIFETIME",
-      "scope": "kernel/linux/src/resources/lifetime.rs, operations on one generation-tagged resource slot",
+      "scope": "kernel/linux/src/resources/lifetime.rs, operations and owner scan on one generation-tagged resource slot",
       "status": "verified",
-      "claim": "In a valid entry, publication advances the vacant generation without wrapping. Share adds a reference, release removes one and only the last release returns the payload. Reuse rejects old generations. Slot choice, caller references and serialization are assumed.",
+      "claim": "In a valid entry, publication advances the vacant generation without wrapping. Share adds a reference, release removes one and only the last release returns the payload. Reuse rejects old generations. The scan accepts exactly valid entries whose count and generation agree with the supplied owners of that slot. First publication, sharing and withdrawal of one owner preserve agreement under the checked key updates. Slot choice, task projection and serialization are assumed.",
       "check": "python3 -B verification/resource-lifetime/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -850,7 +850,7 @@
       "id": "PO-M4-THREADS",
       "state": "open",
       "scope": "kernel/linux/src/{process,process/threads,resources,scheduler,memory}.rs and compat/threads",
-      "detail": "Relate task, group, VM and descriptor ownership across clone, fork, vfork, exec, exit, wait and reuse. Show every key refers to the intended slot, every publication has an uninterrupted reservation and counts equal all live references. Establish the owner and alias counts supplied to the worker reservation proof and show the scheduler and all mutation paths obey its return and access checks. Prove retirement after the last owner."
+      "detail": "Relate task, group, VM and descriptor ownership across clone, fork, vfork, exec, exit, wait and reuse. Show every key refers to the intended slot, every publication has an uninterrupted reservation and the supplied owner lists are complete and authoritative throughout the real transitions, including simultaneous slot changes at exec. Establish the owner and alias counts supplied to the worker reservation proof and show the scheduler and all mutation paths obey its return and access checks. Prove retirement after the last owner."
     },
     {
       "id": "PO-M4-FUTEX",

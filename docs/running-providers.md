@@ -101,8 +101,13 @@ Both architectures and all image profiles use the same entry operations in
 [resource pools](../kernel/linux/src/resources.rs) for address spaces and
 descriptor tables. The [entry proof](../verification/resource-lifetime/README.md)
 covers publication, generation checks, sharing and final release for a
-single slot. The [thread paths](../kernel/linux/src/process/threads.rs) must
-still balance every reference. A separate [reservation proof](../verification/handoff/README.md#waiting-for-a-shared-run)
+single slot. It also verifies the count and generation comparison against a
+supplied list and the effect of adding or removing one owner.
+[Shutdown](../kernel/linux/src/process.rs) checks the owner lists after
+worker collection. It drains waits, file tables and address spaces, then
+withdraws worker proc entries before their leaders. The
+[thread paths](../kernel/linux/src/process/threads.rs) must still build the
+right lists and balance every reference. A separate [reservation proof](../verification/handoff/README.md#waiting-for-a-shared-run)
 shows that after assigning a shared root the table denies further admission
 and mapping access until its matching receipt. It assumes the caller
 supplies accurate counts and uses the guards at the right times.
