@@ -36,6 +36,15 @@ class UbuntuCheck(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'observations differ'):
             validate(raw.replace(b'cg-child=0::/demo/sub', b'cg-child=0::/'), 'keruba', 4, 'write')
 
+    def test_busy_workers_are_collected_before_parking(self):
+        raw = transcript(phase='reboot')
+        stop = b'Keruba SMP outstanding_at_stop=0'
+        for n in (0, 1, 2, 3):
+            CHECK['check_serial'](raw.replace(stop, stop[:-1] + str(n).encode()), 'keruba', 4, 'reboot')
+        for bad in (b'', stop[:-1] + b'4', stop + b'\r\n' + stop, b'Keruba SMP parked=3 migrations=1'):
+            with self.assertRaisesRegex(ValueError, 'incomplete Keruba SMP shutdown'):
+                CHECK['check_serial'](raw.replace(stop, bad), 'keruba', 4, 'reboot')
+
     def test_warning_incomplete_smp_or_ambiguous_status_fails(self):
         validate = CHECK['check_serial']
         raw = transcript()
