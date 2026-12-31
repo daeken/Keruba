@@ -146,6 +146,25 @@ rebuilt kernels offline, run the following from the repository root.
 python3 -B compat/ltp/history.py --baseline compat/results/ltp-20260930/rebuilt
 ```
 
+## Threaded kernel regression
+
+[Per-command results](threads/cases.csv) · [Inputs and counts](threads/manifest.json)
+
+The Server kernels from
+[`09fd064`](https://github.com/daeken/Keruba/commit/09fd0646430d6cd5c80319e08faba055bdd44765)
+ran the original profile again after the process and thread split.
+All 328 consoles are fresh, including both Linux 6.12.121 controls.
+Each command had its own one-CPU VM. Both kernels passed 81 commands
+on AArch64 and skipped `futimesat01`. Both passed all 82 on x86-64.
+The [thread suites](../../threads/README.md) exercise the additional
+behavior separately. The original comparison table is unchanged.
+
+```sh
+run=compat/results/ltp-20260930/threads
+python3 -B compat/ltp/record.py "$run" --review
+python3 -B compat/ltp/history.py --check "$run"
+```
+
 ## Replay the original boots
 
 From the repository root, use Python 3.11 or later. The first command
