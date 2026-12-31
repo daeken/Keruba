@@ -371,8 +371,9 @@ One permission check now covers a buffer even if it crosses from
 private memory into a shared mapping. Its [proof](verification/space/README.md#user-copies)
 assumes the kernel reports the right pages and permissions and keeps
 them stable through the copy.
-The [map of running code and proofs](docs/running-providers.md) shows which
-parts each build uses and where the proofs stop. The pthread results above
+The [proof inventory by build](verification/profiles.md) links each
+claim to its callers. The [guide to running code](docs/running-providers.md)
+explains which parts each build uses and where the proofs stop. The pthread results above
 come from running programs in guests.
 
 ## Find your way around

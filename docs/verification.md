@@ -10,8 +10,32 @@ those contracts.
 
 For a quick status report, run `python3 -B verification/verify.py --status`.
 This reads the [claim inventory](../verification/inventory.json), checks
-for duplicate IDs and missing dependencies and lists the open M4 obligations.
-It reads recorded claims without invoking the solver or running tests.
+for duplicate IDs, missing dependencies and stale source references,
+and lists the open M4 obligations. It reads recorded claims without
+invoking the solver or running tests.
+
+The [profile table](../verification/profiles.md) maps each claim to its
+builds and source entry points. To filter it to a particular Linux guest,
+select the architecture, root profile and optionally the network provider.
+The default root is the initramfs. For example, these commands show the
+Arm serial build and x86-64 Ubuntu Server.
+
+```sh
+python3 -B verification/profiles.py --arch aarch64
+python3 -B verification/profiles.py --arch x86_64 --root server-root --network
+```
+
+Keep `profiles`, `call_sites` and `use` in the inventory alongside the
+claim. Each source anchor is a literal fragment from a caller or entry
+point. A design-only contract has no executable caller. The profile
+filter selects likely uses based on the build flags. A matching anchor
+cannot prove that an image calls a function correctly. After an edit,
+regenerate and check the table with
+
+```sh
+python3 -B verification/profiles.py > verification/profiles.md
+python3 -B -m unittest verification.test_profiles
+```
 For fresh evidence, run the verifier as described below.
 
 Install Rust through rustup. The root `rust-toolchain.toml` selects the compiler

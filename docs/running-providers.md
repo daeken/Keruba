@@ -28,6 +28,11 @@ Host tests of the memory service use a software table backend.
 [host backend](../kernel/linux/src/test_platform.rs),
 [compatibility matrix](../compat/linux-matrix.json).
 
+The [claim-by-claim table](../verification/profiles.md) links the
+recorded status, applicable builds and representative source calls.
+[Filter it for one guest](verification.md#running-the-proof-and-host-checks)
+to separate its code from the host models and opt-in probes.
+
 ## Contract map
 
 | Contract | Running provider and call site | Linked proof and remaining assumptions |

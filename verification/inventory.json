@@ -3,6 +3,11 @@
   "claims": [
     {
       "id": "VERIFY-BYTE-END",
+      "profiles": ["standalone"],
+      "call_sites": [
+        {"path": "verification/checked_byte_end.rs", "anchor": "pub fn checked_byte_end(start: u64, len: u64)"}
+      ],
+      "use": "A standalone Verus function computes the exclusive end of a nonempty byte range. It has no linked consumer and establishes numeric bounds only.",
       "scope": "verification/checked_byte_end.rs: checked_byte_end (standalone, not linked into the kernel)",
       "status": "verified",
       "claim": "A nonempty range is accepted exactly when its exclusive end fits in u64; acceptance returns that end without wraparound.",
@@ -13,6 +18,14 @@
     },
     {
       "id": "M2A-HOST-TRANSITIONS",
+      "profiles": ["host"],
+      "call_sites": [
+        {"path": "crates/authority/src/lib.rs", "anchor": "Some(bits) => boot_with_instance(bits)"},
+        {"path": "crates/authority/src/lib.rs", "anchor": "match self.use_grant(ctx, handle, effect)"},
+        {"path": "crates/authority/src/lib.rs", "anchor": "match self.attenuate(ctx, parent, rights, scope)"},
+        {"path": "crates/authority/src/lib.rs", "anchor": "match self.delegate(ctx, parent, target, destination, rights, scope)"}
+      ],
+      "use": "The standalone host dispatcher constructs a fixed authority instance and routes use, attenuation and delegation to the checked core. The claim covers those internal transitions in the synthetic fixture.",
       "scope": "crates/authority/src/lib.rs: fixed internal bootstrap, verified instance constructor, use, attenuation, delegation, and executable positive witness; not linked into the kernel",
       "status": "verified",
       "claim": "Internal admission succeeds exactly when its specified predicate holds, and errors leave state unchanged. The private constructor succeeds with the exact fixed boot state for its supplied instance id; differing ids prevent internal admission. Each successful use records the checked effect; each successful derivation installs one scoped child without widening authority. A real positive sequence establishes nonvacuity. No claim for exact errors, public dispatch refinement, revocation, or a general inductive forest invariant.",
@@ -21,6 +34,12 @@
     },
     {
       "id": "M2A-HOST-INSTANCE-SEPARATION",
+      "profiles": ["host"],
+      "call_sites": [
+        {"path": "crates/authority/src/lib.rs", "anchor": "Some(bits) => boot_with_instance(bits)"},
+        {"path": "crates/authority/src/lib.rs", "anchor": "let r = self.core.dispatch(ctx, request)"}
+      ],
+      "use": "Separate host dispatchers receive issued instance IDs at bootstrap and route requests to instance-aware core checks. The internal proof assumes unequal IDs. Host tests sample issuer uniqueness and wrapper routing together.",
       "scope": "Host-side alias-freedom of separately bootstrapped dispatchers: the private local atomic issuer plus public wrapper routing, in the fixed synthetic host fixture",
       "status": "specified_unverified",
       "claim": "Two separately bootstrapped dispatchers in one process must reject one another's selectors. The internal proof establishes rejection on unequal ids and an unchanged core; code review and tests cover the implementation's Stale result (when earlier checks pass) and check placement before lookup. End-to-end separation additionally depends on unique ids and correct wrapper routing, reviewed and sampled by host tests, not proved. Allocator progress under contention is a separate unproved issue.",
@@ -29,6 +48,12 @@
     },
     {
       "id": "M2A-HOST-ISSUER",
+      "profiles": ["host"],
+      "call_sites": [
+        {"path": "crates/authority/src/lib.rs", "anchor": "match host_issuer::allocate()"},
+        {"path": "crates/authority/src/lib.rs", "anchor": "allocate_from(&NEXT)"}
+      ],
+      "use": "Public host bootstrap obtains an instance ID from a private process-wide counter and fails when IDs are exhausted. The issuer itself is evaluated by review and host tests outside Verus.",
       "scope": "crates/authority/src/lib.rs: private host_issuer module (local AtomicU64, plain host Rust outside the verus! block, host fixture only)",
       "status": "specified_unverified",
       "claim": "Allocation hands out distinct monotonic ids from a private process-wide AtomicU64 using a checked try_update and reports exhaustion at u64::MAX instead of wrapping, so the host bootstrap fails closed. Because the allocator is outside the verified scope, Verus checks nothing about it, no verified function calls it and no proof depends on ids being distinct. The rule is inspected, sampled through public bootstrap and unit-tested near the ceiling; progress under contention is not claimed.",
@@ -37,6 +62,9 @@
     },
     {
       "id": "M2A-HOST-REVOKE-CONTRACT",
+      "profiles": ["contract"],
+      "call_sites": [],
+      "use": "The design specifies subtree fencing, retained synthetic effects and private grant retirement for the bounded host fixture. The inventory tracks the executable subset separately.",
       "scope": "docs/authority-revoke.md: bounded host cut, synthetic retained effect, and exact retirement",
       "status": "specified_unverified",
       "claim": "An authorized local target cut fences its whole subtree, including cross-domain descendants; admitted synthetic effects retain their exact dependencies until sealed completion. Only the private finalizer releases grant slots. This is the broader specification; see M2A-HOST-REVOKE for the separate executable proof scope. No hardware receipt or C6 frame-reuse claim.",
@@ -44,6 +72,15 @@
     },
     {
       "id": "M2A-HOST-REVOKE",
+      "profiles": ["host"],
+      "call_sites": [
+        {"path": "crates/authority/src/lib.rs", "anchor": "match self.retain(ctx, handle, effect)"},
+        {"path": "crates/authority/src/lib.rs", "anchor": "match self.begin_revoke(ctx, revoker, target, disposition)"},
+        {"path": "crates/authority/src/lib.rs", "anchor": "match self.poll(ctx, ticket)"},
+        {"path": "crates/authority/src/lib.rs", "anchor": "let r = self.core.deliver_done(done)"},
+        {"path": "crates/authority/src/lib.rs", "anchor": "self.core.finalize(ticket)"}
+      ],
+      "use": "The standalone host dispatcher routes retained effects and cuts through the checked core. Its private cleanup entries deliver synthetic completion and finalize retirement. Provider authenticity and hardware retirement remain outside the claim.",
       "scope": "crates/authority/src/lib.rs: bounded host admission cut, synthetic retained effect, and exact grant retirement; not linked into the kernel",
       "status": "verified",
       "claim": "The five new Core operations prove exact admission, outcomes and frames against their specifications. Three executable revoke witnesses establish nonvacuity. The Core invariant includes the exact cut ledger across unaffected installs; the checked Dispatcher constructor and all dispatch and cleanup entries preserve the invariant with provider capture equal to the retained key. The capture gate is proved, not full routing or public response refinement. Actual lookup order, baseline exact error variants, host issuer uniqueness, provider authenticity and custody, kernel caller binding and hardware retirement are outside this claim.",
@@ -52,6 +89,9 @@
     },
     {
       "id": "M2B-PLATFORM-CONTRACT",
+      "profiles": ["contract"],
+      "call_sites": [],
+      "use": "The design specifies the fixed AArch64 QEMU launch, two-page geometry, local withdrawal evidence and scrub before reuse. The contract has no implementing caller.",
       "scope": "docs/m2b-platform.md: fixed AArch64 QEMU launch, two-page pool planning, and local scratch retirement interface",
       "status": "specified_unverified",
       "claim": "The contract requires exclusive ingress from a checked platform, separation of geometry from authority, exact one-PE withdrawal evidence and full scrub before reissue. Requirements only: paused observations used the earlier entry ELF, not a running M2b image; no launcher, MMU backend, linked reuse path, or proof is evidenced by this claim.",
@@ -59,6 +99,11 @@
     },
     {
       "id": "M2B-PLANNER-GEOMETRY",
+      "profiles": ["host", "standalone"],
+      "call_sites": [
+        {"path": "crates/memory-plan/src/lib.rs", "anchor": "let r = plan(d)"}
+      ],
+      "use": "The executable witness calls the standalone planner with a synthetic descriptor and checks a literal two-page plan. The geometry proof covers scalar descriptors. Platform provenance and ownership remain outside it.",
       "scope": "crates/memory-plan/src/lib.rs: standalone executable physical interval geometry over plain values",
       "status": "verified",
       "claim": "With no input preconditions, plan succeeds exactly on the specified admissible descriptors and returns the exact pinned extents and page-rounded image envelope. The executable witness proves a literal two-page result for a synthetic input. Exact error categories are inspected and tested, not proved; no priority is promised. This does not check actual platform topology, create ownership, or run in a kernel image.",
@@ -66,6 +111,13 @@
     },
     {
       "id": "M2B-FRAME-POOL",
+      "profiles": ["host", "probe-aarch64"],
+      "call_sites": [
+        {"path": "kernel/m2b-frame-probe/src/image.rs", "anchor": "probe(&mut uart, &mut pool)"},
+        {"path": "kernel/m2b-frame-probe/src/panic_image.rs", "anchor": "unsafe { __m2bf_sp0_sync_probe(sp_el0) }"},
+        {"path": "kernel/m2b-frame-probe/src/vector_image.rs", "anchor": "unsafe { __m2bv_probe(sp_el0) }"}
+      ],
+      "use": "The opt-in scratch image links the host-tested pool core and drives it alongside hardware leaf operations. Separate panic and vector-gate images exercise selected exception routes without managing the pool. Scope is limited to the pinned QEMU scenarios.",
       "scope": "crates/frame-pool/ (standalone host-tested core) and kernel/m2b-frame-probe/ (separate opt-in image with its own linker script) with the `image` feature, plus that package's second, separately linked terminal-slot panic image (`panic-image`, its own linker script); and a third bin (`vector-gate` plus exactly one of fourteen scenario features, bin `m2b-vector-gate-probe`) built fourteen times, each with its own linker-script envelope and enforced SHA-256; docs/m2b-frame-pool.md is the contract",
       "status": "specified_unverified",
       "claim": "On the pinned virt machine under TCG, the opt-in image builds the fixed 4 KiB EL1 regime of platform section 3 (identity map of the image and admitted bank, one Device block for the PL011, the pool's 2 MiB block left invalid, one leaf table for the single managed VA 0x5000_0000 with an invalid leaf), enables it with the exact MAIR/TCR/TTBR0/TTBR1/SCTLR values, and reads them back; the pool and scratch evidence is two table-entry readbacks, not fault observations. It then drives a host-tested two-frame lifecycle model while performing every leaf store and scratch access itself: both pool pages are scrubbed through the window before the first clean grant; B is seeded with 0x4242… at offset 0 through a read-write V->B mapping, read back and its mapping withdrawn with its receipt; A is filled and checked over all 4096 bytes with 0x41 and loads 0x4141…; A's grant is revoked first and both stale paths are refused; A's mapping is withdrawn and acknowledged; a fresh read-only V->B install, published into a known-invalid leaf, must load B's marker at the same VA and offset; B is unmapped with its lease retained; A is scrubbed over all 4096 bytes and reallocated as the only eligible page with a fresh incarnation, lease and revision; the old grant, receipt and mapping are refused; and a fresh checked read sees a full page of zeroes. After those fifteen lines the image runs one negative phase: it withdraws the final read-only mapping through the same model rule, clears the ELR/SPSR/ESR/FAR slots of the pinned 0x120-byte exception record (the rest of the frame is left as it was), and performs one pinned `ldr x0,[x0]` read of the withdrawn VA 0x5000_0000. The recoverable current-EL SP_ELx synchronous vector must record exactly ESR 0x9600_0007, FAR 0x5000_0000, ELR at that load and an EL1h SPSR, and resume at ELR+4; every other synchronous exception taken from the interrupted context, and every IRQ, FIQ and SError, remains a fail-stop, while a fault raised by the recoverable handler's own frame setup or capture stores has no bootstrap and is observed only, never gated. The runner requires the enforced SHA-256 of the reviewed image before boot, exactly those seventeen complete lines once each on the settled log with nothing else, a clean PSCI off, the exact four-PT_LOAD layout (counted, with no duplicate virtual address) including a zero-file-backed five-page NOBITS tables segment, the contractual symbol addresses including the exception-record and probe symbols, the `SHT_NOBITS` record at 0x4009_3000 of size 0x120, the exact `ldr x0,[x0]; ret` probe, all sixteen vector slot bodies (fifteen fail-stop, one branch to the recoverable handler), the checked linked handler sequence (75 instructions, `nop` padding filtered), the scratch-object audit of `vectors.s` with its 12 rejected source mutations, the exact compiled publish/withdraw instruction texts and encodings with `nop` padding ignored, no exclusive-monitor, LSE atomic or FEAT_LS64 single-copy-atomic instruction over every 4-byte unit of the pinned executable section (`.m2bf_rx` at 0x4008_0000, 0x8000 bytes; 8192 units: 7188 instructions and 1004 `.word` literal-pool words decoded back to instructions), with no `.word` inside the vector table, every word the pinned disassembler cannot decode required to be named by an instruction of the same section, and every direct branch required to land on an instruction, and A's marker on no line but A's own. Nothing is proved: the model is not proved to refine the image, the live window's translation and ordering behaviour is trusted, and there is no claim about silicon, concurrency, multiple windows or spaces, fault or exception handling in general, DMA, a C6 cut, an ingress gate, a launcher, or any Linux ABI. A second, separately built image of the same package (feature `panic-image`, bin `m2b-frame-panic-probe`, its own linker script with three PT_LOADs and no tables arena, MMU off, its own enforced SHA-256) installs the same sixteen-slot table, selects SP_EL0, executes one pinned `svc #0` and must be taken through the `+0x000` terminal slot: it must print exactly four complete lines once each on a settled log - the boot state, the SP_EL0 switch, the banner with `kind=0 esr=0x56000000 elr=__m2bf_sp0_svc+4 spsr=0x3c4`, and the panic location - and power off cleanly, after the runner has re-checked that image's layout, marker, sixteen slot bodies, linked recoverable handler, seven probe instructions and the same pinned-section absence of atomic RMW on its own 8192 units (its own `.m2bfp_rx` pin, 1004 decoded `.word`s and the undecodable-word rule included), and has refused six oracle and ten artifact defects for their stated reasons. That exercises one of the fifteen terminal slots, not the other fourteen, and not a terminal-slot mechanism. A third bin of the same package (feature `vector-gate` plus exactly one of fourteen scenario features, bin `m2b-vector-gate-probe`, sources `src/vector_main.rs`, `src/vector_image.rs`, `src/vector_gate.s` and ten prologue files, its own enforced SHA-256 per build, MMU off, three PT_LOADs, no tables arena) executes ten terminal slots, one per build, under one gate: the four current-EL IRQ/FIQ slots `+0x080`, `+0x100`, `+0x280` and `+0x300`, the three lower-EL AArch64 slots `+0x400` (synchronous, taken by an `svc` at EL0), `+0x480` (IRQ taken at EL0) and `+0x500` (FIQ taken at EL0), and the three lower-EL AArch32 slots `+0x600` (synchronous, taken by an A32 `svc` at EL0), `+0x680` (IRQ taken at EL0) and `+0x700` (FIQ taken at EL0). Each image checks the same entry conditions, installs the same sixteen-slot table, and arms exactly one GICv3 group: `GICD_CTLR` taken to single-security-state affinity routing with every group off and `RWP` polled, the redistributor woken, `ICC_SRE_EL1.SRE` set, `EOImode` 0, `ICC_PMR_EL1` 0xff, PPI 30 (or, on the stray-INTID row, PPI 30 plus SGI 5 at the higher priority 0x80) placed in the row's group with its priority and enable, exactly one distributor and CPU-interface group enabled (`GICD_CTLR` reading 0x52 for group 1 and 0x51 for group 0), and the source pended with one `GICR_ISPENDR0` write; every step is read back before DAIF is touched. The prologue selects SP_EL0 for the EL1t rows, clears NZCV, unmasks exactly one of I and F and self-loops at an exported site label, so the two possible take points agree on ELR. A lower-EL row instead writes `SPSR_EL1` from a `movz` immediate and `ELR_EL1` from an `adr` of the site and `eret`s to EL0, so the `PSTATE` the exception entry saves is the word that row wrote and EL0 executes only the site's `svc` or its self-branch; on the three AArch32 rows that word sets `nRW`, so the same `eret` enters AArch32 User mode and the site's words are raw A32 encodings (`ef000000`, `eafffffe`) that the audit pins by value because the pinned disassembler decodes the section as AArch64. The runner derives the gated `SPSR_EL1` from that `mov`'s encoding and operand, the `ELR_EL1` offset from the site's shape, and requires the word's mode field to agree with the site's machine (`M[3:0] = 0`, with `nRW` set exactly on an AArch32 site), so a row cannot write one word and gate another. The slot body forwards its own kind into one terminal gate that reads `SPSR_EL1`, `ELR_EL1` and exactly one of `ICC_IAR1_EL1`/`ICC_IAR0_EL1`, never `ESR_EL1` or `FAR_EL1` (the architecture leaves `ESR_EL1` UNKNOWN for IRQ and FIQ, so no syndrome is defined for them), and prints one banner line that is `ok` only when the kind, the whole 64-bit `SPSR_EL1` readback, ELR against the site label plus the offset the row's declared site shape delivers (zero on a loop, four past the `svc`; the wrong-ELR self-test is the one build whose want is not that offset) and the acknowledged word all match. On the synchronous row the acknowledged word is the armed source its fully masked `PSTATE` kept pending, while `kind` names the exception the slot took. Four self-test builds move one expectation each - kind, SPSR (one SPSel mode bit), ELR (site+4) and INTID (a higher-priority stray SGI 5 acknowledged) - and must print the `FAIL` line naming that field with the other three matching, one build per compared field. The runner enforces each build's SHA-256 before boot, checks the image's three-LOAD layout, markers, slots, linked recoverable handler, the prologue instruction for instruction including the site's own instructions and, on a lower-EL row, its `SPSR_EL1`/`ELR_EL1` declaration, the ten-instruction gate capture, the single `DAIFClr` and the entry `DAIFSet, #0xf` (or no `DAIFClr` at all on a lower-EL row, whose `eret` carries the mask), runs the same pinned-section atomic-RMW scan on the image's own executable section, and requires exactly four complete lines once each and a clean PSCI off; it refuses eight oracle, six artifact and five word defects per build, plus one declaration defect on every build and three more on each of the six lower-EL builds. The hardware gate is unproved. The take point, the priority arbitration, the SPSR readback and the controller's behaviour are QEMU 11.1.4 TCG's on one boot each, no interrupt is deactivated, and nothing here licenses an interrupt in an image that manages the pool.",
@@ -92,6 +144,13 @@
     },
     {
       "id": "VFS-TMPFS-HOST",
+      "profiles": ["host", "standalone"],
+      "call_sites": [
+        {"path": "crates/tmpfs/src/lib.rs", "anchor": "fn bootstrap() -> Result<(Self, BootGrants), Error>"},
+        {"path": "crates/tmpfs/src/lib.rs", "anchor": "fn enter_primary(&mut self)"},
+        {"path": "crates/tmpfs/src/lib.rs", "anchor": "fn enter_peer(&mut self)"}
+      ],
+      "use": "Host tests bootstrap a standalone two-root store and enter it through fixed primary and peer principals. The fixture checks namespace, byte and stale-grant behavior independently of Linux tmpfs.",
       "scope": "docs/adr/0002-vfs-tmpfs-authority.md and the standalone host transition module in crates/tmpfs/src/lib.rs; not linked into the kernel",
       "status": "specified_unverified",
       "claim": "The two-root fixture specifies exact authority admission, namespace and byte effects, atomic errors, and stale-grant rejection across slot reuse and independent stores. Host tests exercise the specification; no proof, kernel caller binding, frame lifecycle, mount, or Linux compatibility is evidenced.",
@@ -100,6 +159,11 @@
     },
     {
       "id": "XFS-GEOMETRY-DECODE",
+      "profiles": ["host", "standalone"],
+      "call_sites": [
+        {"path": "crates/xfs-geometry/src/lib.rs", "anchor": "pub fn decode("}
+      ],
+      "use": "The standalone offline decoder checks a supplied XFS v5 primary superblock sector and reports geometry or a refusal. Host tests exercise synthetic sectors. Kernel mounts are outside its scope.",
       "scope": "crates/xfs-geometry/src/lib.rs: offline decode of one declared XFS v5 primary superblock sector; docs/xfs-geometry.md is the contract",
       "status": "specified_unverified",
       "claim": "decode checks one caller-supplied primary superblock sector of exactly the declared sb_sectsize bytes against the documented v5 relations and returns checked block, allocation-group, inode, log and realtime geometry, or the first failure from a closed, ordered rejection set. The checksum is computed always and rejects only when the caller demands it. Host tests and a synthetic declared-profile witness pass offline; the witness is a deterministic encoding, not an mkfs.xfs artifact, so no real formatter output is confirmed. No reading of other metadata, no mount, readiness, integrity or kernel-acceptance claim, and no proof.",
@@ -108,6 +172,12 @@
     },
     {
       "id": "BOOT-M1",
+      "profiles": ["boot-aarch64"],
+      "call_sites": [
+        {"path": "crates/arch-aarch64/src/boot.rs", "anchor": "unsafe { keruba_kernel_main(uart) }"},
+        {"path": "kernel/src/main.rs", "anchor": "let _ = writeln!(uart, \"{HELLO}\")"}
+      ],
+      "use": "The AArch64 M1 trampoline hands the serial console to Rust, which prints the hello line before shutdown. A separately enabled panic-probe variant exercises the panic banner on the same boot path.",
       "scope": "kernel/ + crates/arch-aarch64/: single-core QEMU serial boot",
       "status": "specified_unverified",
       "claim": "The supported boot recipe enters Rust and emits the hello line; a separate panic-probe image exercises the panic banner.",
@@ -123,6 +193,14 @@
     },
     {
       "id": "M2-ENTRY-PROBE",
+      "profiles": ["probe-aarch64"],
+      "call_sites": [
+        {"path": "kernel/src/main.rs", "anchor": "entry_probe(&mut uart)"},
+        {"path": "kernel/src/main.rs", "anchor": "let svc = entry.planned_svc()"},
+        {"path": "kernel/src/main.rs", "anchor": "match timer.arm_and_wait()"},
+        {"path": "kernel/src/main.rs", "anchor": "match timer.teardown()"}
+      ],
+      "use": "The opt-in entry image installs a one-shot SVC and timer path and checks its teardown. Feature-selected BRK and off-site SVC variants exercise fail-stop paths on the pinned QEMU machine.",
       "scope": "crates/arch-aarch64/src/entry.rs, vectors.s, gic.rs, timer.rs with the kernel `entry-probe`/`entry-fault-probe`/`entry-wrong-site-probe` features; docs/m2-entry-contract.md is the contract",
       "status": "specified_unverified",
       "claim": "On the pinned GICv3 machine, the exact planned EL1h SVC returns once; the BRK and off-site SVC fixtures instead reach the panic banner and stop. One timer IRQ is acknowledged only with INTID 30 and an enabled, unmasked, expired source; the handler disables the source and completes EOI before publishing the record. The counter-bounded wait masks and samples one last time at deadline. Teardown requires disabled/masked timer control and checks exact per-PPI pending/active state while the redistributor is awake. The probe exercises x0-x28 sentinels and saved SPSR mode/masks; other saved registers and state restoration rely on the assembly and architecture contracts, not the sentinel check. No claim about silicon, scheduling, EL0, or a fault in the emergency path.",
@@ -141,6 +219,12 @@
     },
     {
       "id": "M3-EL0-PROBE",
+      "profiles": ["probe-aarch64"],
+      "call_sites": [
+        {"path": "kernel/m3-el0-probe/src/image.rs", "anchor": "unsafe { __m3_el0_enter(entry_pc, USER_SP, SPSR_EL0T_DAIF) }"},
+        {"path": "kernel/m3-el0-probe/src/vectors.s", "anchor": "bl      m3_el0_trap"}
+      ],
+      "use": "A separate opt-in image enters a pinned EL0 program. Its trap path exercises one checked SVC, a refused store or rejection of a near-miss, depending on the build. Scope is limited to that program and its fixed page tables.",
       "scope": "kernel/m3-el0-probe/ (separate opt-in image with its own linker script) with the `image`/`refused-write-probe`/`reject-probe` features; docs/m3-el0-probe.md is the contract",
       "status": "specified_unverified",
       "claim": "On the pinned virt machine under TCG, the opt-in image builds five fixed 4 KiB EL1 translation tables in .bss (an identity map of the image and guest RAM, one Device block for the PL011, and three pinned user pages), enables the regime with the exact MAIR/TCR/TTBR0/TTBR1/SCTLR_EL1 values, and reads them all back. It then executes one pinned EL0 program with SP_EL0 = 0x2000_3000 and SPSR_EL1 = 0x3c0. In the positive build, EL0 reads the read-only word and executes `svc #0` at the compiled site; the trap is resumed exactly once only after the handler authenticates ESR, ELR_EL1, SPSR_EL1, SP_EL0, FAR_EL1 and the saved x0/x1, and EL1 re-reads the same word. In the refused-write build, EL0 first performs a control store of the same word to its own RW/NX stack page and then its store to the read-only page is reported as a permission fault (EC 0x24, IL, WnR, DFSC 0x0f, FAR 0x2000_1000, ELR 0x2000_0058); the trap is resumed only after the same authentication and EL1 reads the control word back from 0x2000_2000. In the reject build the positive expectation is compiled and EL0 executes `svc #1` at 0x2000_0080; the handler refuses the near-miss, the route takes its rejection sentinel (kind 0x400) into the fail-stop, which prints the banner with ESR 0x5600_0001 and ELR 0x2000_0084 and powers off. Every other exception kind, a duplicate or nested trap, and any mismatch reach the panic banner and PSCI off. The smoke additionally requires the pinned segment layout, the ELF identity bytes, the sixteen vector-slot and six EL0 label addresses, the exact EL0 instruction and read-only words, the reviewed MMU-enable/entry/return disassembly (including the exact BIC/ORR masks) and the absence of atomic RMW instructions. Nothing is proved, and there is no claim about silicon, caches, scheduling, a general EL0 facility, isolation between programs, or any Linux ABI.",
@@ -161,6 +245,13 @@
     },
     {
       "id": "M3-FIXTURE-PROBE",
+      "profiles": ["probe-aarch64"],
+      "call_sites": [
+        {"path": "kernel/m3-fixture-probe/src/image.rs", "anchor": "unsafe { m3f_copy_pages() }"},
+        {"path": "kernel/m3-fixture-probe/src/image.rs", "anchor": "unsafe { m3f_entry_self_check(ENTRY_PC, INSTALLED_SP, INSTALLED_SPSR) }"},
+        {"path": "kernel/m3-fixture-probe/src/vectors.s", "anchor": "bl      m3f_lower_a64_stop"}
+      ],
+      "use": "In the opt-in stop builds, the image copies the generated fixture pages into static frames, enters EL0 and powers off after comparing the first trap with the generated gate. Scope is limited to the committed fixture and its six discriminator builds.",
       "scope": "kernel/m3-fixture-probe/ (separate opt-in image with its own linker script, committed fixture and build-time page generator) with the `image`/`svc-imm`/`wrong-site`/`movz-x2`/`movz-x8`/`sp-el0`/`spsr-nzcv` features; scripts/m3_fixture_smoke.py and scripts/m3_fixture_package.py; docs/m3-fixture-probe.md is the contract",
       "status": "specified_unverified",
       "claim": "On the pinned virt machine under TCG, an opt-in image carries the M3 decision-case fixture's loaded span at its planned EL0 virtual addresses and stops fail-closed at the fixture's own first `svc #0`, which it never services. scripts/m3_fixture_package.py admits the committed 400-byte fixture (exact length and digest, sole PT_LOAD at 0x400000 with filesz = memsz = 0xbb and flags 0x5, entry 0x400078), derives the two 4 KiB pages (the loaded span followed by zeros; zeros followed by the pinned 144-byte initial-stack suffix) and the nine-word gate vector (ESR from the svc word's imm16, ELR = its VA + 4, SP_EL0 = 0x402f70, SPSR_EL1 = 0x3c0, and x0/x1/x2/x8 decoded from the fixture's own prefix), and pins every page digest; build.rs re-hashes the emitted arrays against those digests and a per-mutant table, and refuses a debug build. The image builds five fixed 4 KiB EL1 tables in .bss, reads every store back, enables the regime with the exact MAIR/TCR/TTBR1/SCTLR values plus the boot SCTLR read back (bit 0 clear required first) and checks the regime the tables installed (two mapped user entries only, 0x401000 invalid, the code entry EL0 RO+X with AP[1] set and UXN clear, the stack entry EL0 RW+NX, every identity page EL1-only execute-never), copies the two generated pages into two static frames at Device-nGnRnE and compares all 4096 bytes of each user page with its source. It then installs ELR_EL1 = 0x400078, SP_EL0 = 0x402f70 and SPSR_EL1 = 0x3c0 through a stackless self-checking leaf that reads all three back, zeros all 31 general registers and ERETs once. The lower-EL AArch64 synchronous slot is one direct branch to a capture body that saves a 0x120-byte frame (x0..x30 at 8*i, SP_EL0 0xf8, ELR_EL1 0x100, SPSR_EL1 0x108, ESR_EL1 0x110, FAR_EL1 0x118) and calls a Rust stop that performs no MRS and accepts only if nine captured fields equal the generated gate words and the captured SPSR_EL1/SP_EL0 equal the installed literals; acceptance prints `first svc from the fixture esr=0x56000000 elr=0x40008c spsr=0x3c0 sp_el0=0x402f70 x0=0x1 x1=0x4000b0 x2=0xb x8=0x40 x30=0x0`, and every other outcome prints `first svc refused` with the same fields plus the boot SCTLR, then powers off through PSCI; in these seven builds there is no service, no second entry and no return to EL0; the separate `M3-SYSCALL-SERVICE` claim covers the six serving builds. Six discriminator builds must each be refused on exactly their declared difference: `svc #1` (ESR imm), an `svc` one word early (ELR 0x400088 and x8 = 0), two single-register mutants (x2 = 0xa, x8 = 0x41), a different installed SP_EL0 (0x402f80) and a different installed SPSR_EL1 (0x800003c0, refused by the gate word while the installed-literal comparison passes). The runner additionally pins the three PT_LOADs and eight allocated sections, the sixteen vector slots at their offsets, the aloneness of the gate and the two page symbols in their own one-page sections, the per-scenario marker and page bytes with their pinned digests, that no second copy of a page or the gate exists, the reviewed disassembly of the slots, capture body, park, stop, leaf, MMU-enable sequence, boot order and copy loop, the absence of any syscall machinery or atomic RMW in those blocks, exactly one ERET and one HVC (the PSCI SYSTEM_OFF call, followed by a park), and an exact serial log (three pre-entry lines, one terminal line, at most one location line). Negative evidence: the generator's --selftest covers fixture coverage, section/loader drift, four geometry vectors, two decoder vectors, a register-set control, a duplicate page and four mutant word/byte sets; images are refused when presented in another scenario's slot; and planted image mutations are refused. Nothing is proved. The frames are probe statics, not C1/C4-C7 admitted materialisation, not a live user-memory lease, not a scoped copy and not a sealed entry; there is no claim about the fixture's plan or structural admission, syscall decoding, any Linux ABI, silicon or caches, a general EL0 facility, isolation or user-memory ownership.",
@@ -182,6 +273,15 @@
     },
     {
       "id": "M3-SYSCALL-SERVICE",
+      "profiles": ["probe-aarch64"],
+      "call_sites": [
+        {"path": "kernel/m3-fixture-probe/src/image.rs", "anchor": "m3f_service_boot(&mut uart)"},
+        {"path": "kernel/m3-fixture-probe/src/vectors.s", "anchor": "bl      m3f_lower_a64_stop"},
+        {"path": "kernel/m3-fixture-probe/src/image.rs", "anchor": "match m3f_service_admit(x1, x2)"},
+        {"path": "kernel/m3-fixture-probe/src/image.rs", "anchor": "unsafe { m3f_copy_user(x1, x2) }"},
+        {"path": "kernel/m3-fixture-probe/src/image.rs", "anchor": "m3f_service_return(frame)"}
+      ],
+      "use": "Feature-selected service builds check the fixture's first trap, copy an admitted bounded write to a static sink and return the byte count once. They observe the fixture's second trap and stop. Scope is limited to this probe service.",
       "scope": "kernel/m3-fixture-probe/ with the `service-write`/`service-exitcode`/`service-nr`/`service-guard`/`service-bigcount`/`service-zero` features, including src/service.s; scripts/m3_fixture_smoke.py, scripts/m3_fixture_package.py; docs/m3-syscall-service.md is the contract",
       "status": "specified_unverified",
       "claim": "On the pinned virt machine under TCG, a second family of the same opt-in image serves the M3 decision-case fixture's first `svc` as a bounded `write` and stops at its second `svc`, leaving the seven stop builds' behaviour untouched. scripts/m3_fixture_package.py derives a fourteen-word service vector from the admitted fixture page itself (both traps' ESR/ELR/SPSR words, SP_EL0, x0/x8/x30 at the first trap, the second trap's ESR/ELR/x0/x1/x2/x8, and the flags the page's own `cmp` produces), refuses a page whose three `svc` sites, `cmp`/`b.ne` or four `movz` loads are not the frozen shape, and pins every page digest; build.rs re-hashes it. The vector is emitted as `M3FP_SERVICE`, 0x70 bytes at 0x40088080 in the single gate output page after the nine gate words, and a build without the feature emits no section there. The image is the stop slice's byte for byte except the handler, the sink and the return leaf: it reads the service vector in place of the gate vector at the same entry, installs the same regime, and additionally zeroes a 0x50-byte `.bss` sink and reads it back, runs nine admission cases at boot and prints one evidence line. The capture body is unchanged; its Rust handler performs no MRS, accepts only if the nine captured fields equal the service words (ESR 0x56000000, ELR 0x40008c, SPSR 0x3c0, SP_EL0 0x402f70, x0 0x1, x8 0x40, x30 0x0), then requires x8 = 0x40, admits only 1 <= count <= 0x40 with no wrap, buf and buf+count below 2^39 and every 4 KiB page of the span a leaf with AP[1] set in the live L1-rooted tables, copies exactly count bytes by volatile byte reads and writes into the sink's data, records count and buffer in the sink's first two words and count in the captured frame's x0 slot, and returns through a leaf that restores SP_EL1 to frame+0x120, installs ELR_EL1/SPSR_EL1/SP_EL0 from the frame and reads all three back, restores all thirty general registers with x9 last through the restored SP_EL1, and ERETs once. The fixture's second `svc` is then terminal and prints one exact line, `M3 fixture probe: served write buf=0x4000b0 count=0xb len=0xb sink=0x4008f000 data=4b4552554241204d33000a elr=0x4000a0 x0=0x2a x1=0x4000b0 x2=0xb x8=0x5d x30=0x0 spsr=0x600003c0 sp_el0=0x402f70`, after which the image powers off through PSCI; the fixture reaching that second `svc` is the observation that its `cmp x0, #0xb` saw the count the service returned. Two builds must be served (the frozen page and one whose exit code moves to 0x2b, the same line otherwise) and four refused with exact lines: an unknown vector number (x8 = 0x41, refused by the dispatch against the image's literal 0x40 though the vector followed the page), a pointer at 0x401000 outside the two EL0 leaves, an oversized count 0x41 and a zero count. The runner pins the service symbols and their addresses and sizes, that the gate page holds exactly `M3FP_GATE` and `M3FP_SERVICE` with the zero remainder, that no second copy of the vector exists, the return leaf's exact 55-instruction sequence and its three refusal stubs, the handler's seven calls once each with no other `bl`, its load and store rules and the order copy, sink, frame slot, return, the support functions' call sites and counts, the two leaves as the only writers of ELR_EL1/SPSR_EL1/SP_EL0, exactly two ERET, one HVC and no SVC instruction in the linked text, the call graph, and an exact serial log of four pre-entry lines, one terminal line and at most one location line, with a served build forbidden to report the first or third site's next PC, a refused build forbidden the second or third, and no raw payload and no second banner. Negative evidence: the runner's --selftest accepts the served line and refuses another sink, a payload hex in a tolerated line, a missing admission line, a tampered refusal field, and sixteen planted handler/leaf controls; the generator's --selftest covers each vector rule at a page that differs in exactly the word the rule reads plus the flags controls; images are refused when presented in another scenario's slot and planted image mutations are refused. Nothing is proved. The four support bodies (admission walk, copy, sink check, admission check) are reviewed and boot-self-checked, not instruction-pinned; the dispatch comparison's register and all comparison widths are unchecked; the copy's byte-loop store resolves to no address; the EL1 read of EL0 memory is accounted for by this model's recorded SCTLR_EL1 word and is not a general permission model; the admission walk checks table and page kinds and AP[1] only; the exit is observed, not implemented; there is one entry and one return with no re-entry guard; the second trap overwrites the first trap's frame; and nothing here is an admission, lease, capability, scoped copy, sealed entry, Linux ABI, isolation or user-memory ownership.",
@@ -205,6 +305,12 @@
     },
     {
       "id": "X86-BOOT-PROBE",
+      "profiles": ["probe-x86_64"],
+      "call_sites": [
+        {"path": "crates/arch-x86_64/src/boot.rs", "anchor": "unsafe { keruba_kernel_main(facts, uart) }"},
+        {"path": "kernel/src/x86_boot/probe.rs", "anchor": "exit::qemu_exit(exit::EXIT_NORMAL)"}
+      ],
+      "use": "The opt-in q35 PVH image hands its recorded boot facts to 64-bit Rust, which writes the hello line to COM1 and exits QEMU. A separate panic variant exercises the banner and panic exit code.",
       "scope": "crates/arch-x86_64/, kernel/src/x86_boot/ and kernel/linker-x86_64.ld with the kernel `x86-boot` feature; docs/x86-boot-contract.md is the contract",
       "status": "specified_unverified",
       "claim": "On the pinned q35 machine under TCG, QEMU's PVH direct loader enters the image's own 32-bit stub, which records the handoff pointer and the entry CR0 before any control-register write and then switches to long mode; Rust then writes exactly `Hello from Keruba` to COM1 and stops the emulator with status 33. A separate panic-probe image prints the same line, then the panic banner, and stops with status 35. Composition checks long mode, the recorded entry mode, CPUID long-mode support and that interrupts are disabled. The evidence is the exact serial line plus the exit status: nothing is proved, and the probe has no IDT, interrupt controller, MMU policy beyond the single transition page, SMP, allocator or Linux ABI.",
@@ -222,6 +328,11 @@
     },
     {
       "id": "M6-NET-WIRE-ARP-REPLY",
+      "profiles": ["host", "standalone"],
+      "call_sites": [
+        {"path": "crates/m6-net-wire/src/lib.rs", "anchor": "pub fn answer(local: LocalEndpoint, frame: &[u8])"}
+      ],
+      "use": "The standalone host transform consumes supplied bytes and returns an owned 42-byte ARP reply or a refusal. Its admitted frame rules are exercised offline, without a device path.",
       "scope": "crates/m6-net-wire/: pure RFC 826 Ethernet/IPv4 ARP request-to-reply frame transform; host-only, not linked into any kernel or device path",
       "status": "specified_unverified",
       "claim": "For one configured local Ethernet/IPv4 identity, answer() accepts exactly an untagged Ethernet II ARP request of 42 to 60 bytes with only zero trailer bytes, EtherType 0x0806, HTYPE 1, PTYPE 0x0800, HLEN 6, PLEN 4, OPER 1, Ethernet destination equal to the configured MAC or broadcast, Ethernet source equal to a nonzero unicast ARP sender hardware address, and target protocol address equal to the configured IPv4 address; the sender protocol address and target hardware address are echoed or ignored as specified. It returns a fixed 42-byte owned reply with RFC 826 sender/target fields swapped, or a closed Refusal and no output. The crate has no NIC, queue, buffer custody, DMA, link state, ARP cache, allocation, socket or I/O. Host tests cover the committed literal request/reply pair, an independent Python reply builder, malformed and foreign cases and a bounded byte sweep; nothing is proved, no kernel or device was linked, and no packet was transmitted or captured. The zero-only trailer rule and the 42-to-60-byte input ceiling are an admitted local admission profile, not a general RFC 826 or Ethernet conformance claim.",
@@ -233,6 +344,11 @@
     },
     {
       "id": "M6-NET-WIRE-ICMP-ECHO",
+      "profiles": ["host", "standalone"],
+      "call_sites": [
+        {"path": "crates/m6-net-wire/src/lib.rs", "anchor": "pub fn echo_reply(local: LocalEndpoint, frame: &[u8])"}
+      ],
+      "use": "The standalone host transform consumes supplied bytes and returns an owned IPv4 ICMP echo reply or a refusal. Its admitted frame rules and checksums are exercised offline, without a device path.",
       "scope": "crates/m6-net-wire/: pure IPv4 ICMPv4 echo request-to-reply transform; host-only, not linked into any kernel or device path",
       "status": "specified_unverified",
       "claim": "For one configured local Ethernet/IPv4 identity, echo_reply() accepts exactly an untagged Ethernet II IPv4 frame (42 to 590 bytes, frame length exactly 14 plus the IPv4 total length, no trailer) with EtherType 0x0800, the configured MAC as Ethernet destination, a nonzero unicast Ethernet source, IPv4 version 4 and IHL 5, a total length of 28 to 576 bytes matching the frame, a valid IPv4 header checksum, protocol 1 (ICMP), MF clear and fragment offset zero, a nonzero unicast source address, the configured IPv4 destination address, a valid ICMP checksum, and ICMP type 8 (echo request) with code 0; a payload of 0 to 548 bytes is copied unchanged. It returns an owned frame of at most 590 bytes with Ethernet, IPv4 and ICMP source/destination swapped, ICMP type 0, DSCP/ECN and identification zero, DF clear, TTL 64, identifier and sequence echoed, and both checksums recomputed with the RFC 1071 sum; otherwise it returns a closed EchoRefusal and no output. No fragment is reassembled, no ICMP error is emitted, and the crate has no NIC, queue, buffer custody, DMA, link state, ARP cache, allocation, socket or I/O. Host tests cover a committed literal request/reply pair with an odd-length payload, an independent Python reply builder, field, corruption, fragmentation, boundary and foreign cases, and a bounded byte sweep; nothing is proved, no kernel or device was linked, and no packet was transmitted or captured. The fixed reply defaults and the 576-byte datagram ceiling are an admitted local profile, not a general RFC 791 or RFC 792 conformance claim.",
@@ -246,6 +362,11 @@
     },
     {
       "id": "M3-EL0-SYNC-CAPTURE",
+      "profiles": ["host", "standalone"],
+      "call_sites": [
+        {"path": "crates/el0-sync-capture/src/capture.S", "anchor": "KerubaEl0SyncCapture:"}
+      ],
+      "use": "A host gate inspects the assembled AArch64 capture fragment and its relocations in one non-bootable object. Its continuation is unresolved and there is no runtime caller.",
       "scope": "crates/el0-sync-capture/: one non-bootable AArch64 ET_REL object containing only the lower-EL synchronous trap capture fragment; assembled here, never executed",
       "status": "specified_unverified",
       "claim": "capture.S becomes exactly one ET_REL object for EM_AARCH64 with no program headers and entry 0x0, whose section table is exactly six sections (.strtab, a 132-byte .text, a 72-byte .rela.text, .comment, an empty .note.GNU-stack and .symtab) with names, types and flags pinned, whose only allocated section is .text, in which both the exported entry and the park are defined (at 0 and 0x80, with unique symbol names), and whose only undefined symbol is the continuation KerubaEl0SyncContinuation. It carries exactly three relocations, each bound to the offset, type, symbol and instruction it patches: the R_AARCH64_JUMP26 at the branch word and the R_AARCH64_ADR_PREL_PG_HI21/ADD_ABS_LO12_NC halves at the adrp and add words that build one PC-relative park address, and nothing else. The 33-instruction sequence subtracts 0x120 from sp once and stores x0 through x30 at 0x00..0xf0 (each at 8*i, each written exactly once by the register it names) plus SP_EL0, ELR_EL1, SPSR_EL1, ESR_EL1 and FAR_EL1 at 0xf8..0x118, all into that one frame, before any register is clobbered; it then sets x0 to the frame address, replaces the live link register with the park address through a freshly loaded scratch register (adrp and add must name exactly x1, the add must take x1 as its base, the two relocation halves and the branch are pinned to their own words, and the entry symbol must be defined in .text at offset 0), and ends at the single unresolved branch to the continuation, immediately followed by the one-instruction park and nothing else. The gate refuses any 32-bit word outside that sequence, so a data-rendered word breaks it, and rejects the eighteen planted mutations (a changed frame size, a moved x30 slot, a dropped save, overlapped slots, a register clobbered before capture, a call before capture, the live LR left in place, a ret added after the park, a second external edge, a late stack adjustment, an uncaptured FAR_EL1, the park address built in another register, the park add taking another base, the two park halves swapped between their words, a fourth relocation planted on the frame setup, an exported alias of the entry, the entry exported from another section and an extra section), each for its stated reason. It then builds four deliberately broken objects from the one it assembled - sh_size 0->4 on the empty .note.GNU-stack, the continuation given a .text definition, the continuation's binding made local, and a local duplicate continuation name with the JUMP26 r_info retargeted at it - asserts each patch landed and moved no other byte, and requires each to be rejected for its documented sentence, so the object-only checks are exercised rather than asserted in prose; the park halves' Section-symbol branch stays defensive, since no object reachable from the assembler or objcopy reaches it. Nothing is executed, linked, booted or proved, and no claim is made about the caller's SP_EL1 stack privacy, the continuation's existence or behaviour, frame lifetime or reuse, or non-GPR and FP/SIMD state.",
@@ -258,6 +379,18 @@
     },
     {
       "id": "M2B-WINDOW-TRANSITIONS",
+      "profiles": ["host", "probe-aarch64"],
+      "call_sites": [
+        {"path": "crates/frame-pool/src/lib.rs", "anchor": "window::enter(self.window, Start::Reserve(request))"},
+        {"path": "crates/frame-pool/src/lib.rs", "anchor": "window::advance_identity(self.next_revision)"},
+        {"path": "crates/frame-pool/src/lib.rs", "anchor": "window::publish(self.window, request, true)"},
+        {"path": "crates/frame-pool/src/lib.rs", "anchor": "window::publish(self.window, request, false)"},
+        {"path": "crates/frame-pool/src/lib.rs", "anchor": "window::withdraw(self.window, self.space, self.pe)"},
+        {"path": "crates/frame-pool/src/lib.rs", "anchor": "window::acknowledge(self.window, receipt)"},
+        {"path": "crates/frame-pool/src/lib.rs", "anchor": "window::scrub_close(self.window, pass)"},
+        {"path": "kernel/m2b-frame-probe/src/image.rs", "anchor": "must(pool.publish(request), \"publish\")"}
+      ],
+      "use": "The pool core calls the checked one-window transitions and is linked into the opt-in scratch image. The image drives known publication and withdrawal. Host coverage includes uncertain publication, and the proof is limited to the shared transitions and identity increment.",
       "scope": "crates/frame-pool/src/window.rs and identity.rs, one pool instance",
       "status": "verified",
       "claim": "The shared window admits new work only when idle. Publication, uncertainty, withdrawal, acknowledgement and scrub completion check the full matching identities. An unresolved mapping retains its request through ClearAfterUnknown. Both withdrawal paths retain the exact receipt until acknowledgement. An old acknowledgement cannot clear a successor. The individual ID increment refuses overflow. Whole-pool and hardware obligations remain open.",
@@ -268,6 +401,12 @@
     },
     {
       "id": "M4-BOOT-GEOMETRY",
+      "profiles": ["linux-aarch64"],
+      "call_sites": [
+        {"path": "kernel/linux/src/layout.rs", "anchor": "geometry::dtb_range(addr, len)?"},
+        {"path": "kernel/linux/src/layout.rs", "anchor": "let checked = geometry::admit(geometry::Candidate"}
+      ],
+      "use": "Arm checks the base 64 MiB pool inside a fixed 512 MiB layout. The proof starts after FDT parsing and excludes supplemental pools.",
       "scope": "kernel/linux/src/geometry.rs, fixed 512 MiB AArch64 profile",
       "status": "verified",
       "claim": "For scalar inputs the executable plan checks bank, image, FDT and optional archive bounds and alignment, and returns the first specified error on rejection. Success yields the exact 64 MiB pool with page-disjoint input reservations. Disk root supplies no archive and receives an empty archive range. Parsing, profile selection and platform provenance are outside this proof.",
@@ -278,6 +417,17 @@
     },
     {
       "id": "M4-RETIREMENT-RECORD",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/frame_ids.rs", "anchor": "retirement::reserve(self.records[frame], effect)"},
+        {"path": "kernel/linux/src/frame_ids.rs", "anchor": "retirement::publish(previous, effect)"},
+        {"path": "kernel/linux/src/frame_ids.rs", "anchor": "retirement::cut(previous, effect)"},
+        {"path": "kernel/linux/src/frame_ids.rs", "anchor": "retirement::withdraw(previous, effect)"},
+        {"path": "kernel/linux/src/frame_ids.rs", "anchor": "retirement::reprotect(previous, effect)"},
+        {"path": "kernel/linux/src/frame_ids.rs", "anchor": "retirement::scrub(self.records[frame], receipt)"},
+        {"path": "kernel/linux/src/authority.rs", "anchor": "live(old, key) && record_allowed(record, key, effect, write)"}
+      ],
+      "use": "The private frame ledger checks a selected record. The caller supplies withdrawal and scrub confirmations.",
       "scope": "kernel/linux/src/retirement.rs, one software frame record",
       "status": "verified",
       "claim": "Exact reservation, publication, access, cut, withdrawal, reprotection and scrub decisions are checked. Reuse requires a higher lease and revision. Changing permissions preserves the binding and its class. Code may lose and regain execute permission but cannot be written. Data cannot become executable. Stale evidence cannot authorize use or retire the reissued effect. Scrub and acknowledgement are reported inputs.",
@@ -288,6 +438,16 @@
     },
     {
       "id": "X86-USER-LEAF",
+      "profiles": ["linux-x86_64"],
+      "call_sites": [
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "encode_leaf(e.frame, e.perm).expect(\"managed frame\")"},
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "decode_leaf(word)"},
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "self.scratch_frame(frame_address(e.frame)"},
+        {"path": "kernel/linux/src/x86/banks.rs", "anchor": "user_leaf::encode(frame % FRAME_COUNT, perm)"},
+        {"path": "kernel/linux/src/x86/banks.rs", "anchor": "user_leaf::decode(adjusted)"},
+        {"path": "kernel/linux/src/x86/text_leaf.rs", "anchor": "user_leaf::encode(offset, perm)"}
+      ],
+      "use": "The x86-64 MMU uses the base 64 MiB encoding directly or after bank translation. Server also reuses the encoder for text. The proof covers software words in that window.",
       "scope": "kernel/linux/src/x86/user_leaf.rs and verification/x86-leaf/proof.rs, 16,384 managed frames at physical 64–128 MiB",
       "status": "verified",
       "claim": "The x86-64 leaf codec admits exactly the managed frame indices. Its physical addresses and four permission encodings have the stated bits. Decoding classifies every u64 as vacant, one unique frame and permission, or invalid. Both round trips hold. The proof concerns software words. Hardware translation, CR3 invalidation and the correspondence to live mappings are outside it.",
@@ -298,6 +458,13 @@
     },
     {
       "id": "X86-PRIVATE-BANKS",
+      "profiles": ["shared-x86_64"],
+      "call_sites": [
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "encode_leaf(e.frame, e.perm).expect(\"managed frame\")"},
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "decode_leaf(word)"},
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "self.scratch_frame(frame_address(e.frame)"}
+      ],
+      "use": "Private leaves use two banks on large-root and four on Server. RAM admission and hardware table updates remain separate.",
       "scope": "kernel/linux/src/x86/banks.rs and verification/x86-banks/proof.rs, the two ordinary and four Server q35 private banks",
       "status": "verified",
       "claim": "The configured physical windows determine exactly which frames and complete permission words are admitted. Every encoded word decodes to its frame and permission, and encoding every occupied decode recovers the original word. Only zero means vacancy.",
@@ -309,6 +476,12 @@
     },
     {
       "id": "X86-TEXT-LEAF",
+      "profiles": ["server-root-x86_64"],
+      "call_sites": [
+        {"path": "kernel/linux/src/shared_leaf.rs", "anchor": "super::text_leaf::encode(index, entry.perm())"},
+        {"path": "kernel/linux/src/x86/platform.rs", "anchor": "text_leaf::encode(index, Perm::None).expect(\"snapshot mapping\")"}
+      ],
+      "use": "Server encodes immutable aliases using two physical text windows. Snapshot ownership and installation remain open.",
       "scope": "kernel/linux/src/x86/text_leaf.rs and verification/x86-banks/proof.rs, folded q35 Server text descriptors",
       "status": "verified",
       "claim": "The encoder admits 4095 frames in the exact two physical text windows, with address-only, read and execute words. It rejects write permission and excluded indices. The accepted words uniquely identify the frame and permission, and their physical address field lies outside each private bank.",
@@ -320,6 +493,14 @@
     },
     {
       "id": "M4-ELF-LOAD",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/elf.rs", "anchor": "placement(u16le(data, 16)?, interpreter)"},
+        {"path": "kernel/linux/src/elf.rs", "anchor": "let entry = biased(base, num(data, 24)?)?"},
+        {"path": "kernel/linux/src/elf.rs", "anchor": "let segment = load_geometry("},
+        {"path": "kernel/linux/src/elf.rs", "anchor": "check_fit(plan.segments(), segment)?"}
+      ],
+      "use": "The loader places decoded segments inside an image or interpreter window. Byte decoding and installation remain open.",
       "scope": "kernel/linux/src/elf_load.rs, one ELF64 segment and a supplied prefix of previous segments",
       "status": "verified",
       "claim": "For a supplied role, machine profile and type, the window and bias policy is exact. Given the decoded fields and file length, the geometry check admits exactly the stated alignments, permissions, file coverage and rounded page ranges without overflow. It excludes writable executable segments. The prefix check enforces nonoverlap with the new segment and a limit of 16 segments. Byte decoding, path lookup, mappings and process entry are outside this proof.",
@@ -330,6 +511,13 @@
     },
     {
       "id": "M4-SPARSE-BITMAP",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/sparse.rs", "anchor": "bitmap::contains::<WORDS, START, END>"},
+        {"path": "kernel/linux/src/sparse.rs", "anchor": "bitmap::insert::<WORDS, START, END>"},
+        {"path": "kernel/linux/src/sparse.rs", "anchor": "bitmap::remove::<WORDS, START, END>"}
+      ],
+      "use": "A private bitmap tracks untouched PROT_NONE pages. The proof covers one lookup, insertion or removal.",
       "scope": "kernel/linux/src/sparse/bitmap.rs, containing-page selection and single-page edits",
       "status": "verified",
       "claim": "For the supplied bitmap over an aligned whole-word arena of 4 KiB pages, select the containing page for each in-range byte. Lookup reports that page's occupancy. Vacant insertion sets it and removal clears it and returns the old state. Other pages are unchanged. Lookup and removal outside the arena return false without mutation. VM composition, fork and bulk clearing remain caller obligations.",
@@ -338,6 +526,14 @@
     },
     {
       "id": "M4-FILE-TAIL",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/file_tail.rs", "anchor": "get_word(self.words[word], bit)"},
+        {"path": "kernel/linux/src/file_tail.rs", "anchor": "set_word(self.words[word], bit, perm)"},
+        {"path": "kernel/linux/src/file_tail.rs", "anchor": "clear_word(self.words[word], bit)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": "file_tail::classify(self.reservation(s, addr), write, execute)"}
+      ],
+      "use": "Private mappings record access to pages beyond the file. The proof covers one bitmap word and fault classification. Mapping selection and signal delivery remain open.",
       "scope": "kernel/linux/src/file_tail.rs, a 512-page region, one reservation word and a supplied access",
       "status": "verified",
       "claim": "Virtual addresses select the exact in-region word and bit. Setting and clearing a reservation have the specified presence and permission effects and preserve all other bits. Lookup and classification distinguish absence, denied access and a permitted access to an unbacked file page. Region selection, stores, frame lifetime, trap handling and signal delivery remain outside this claim.",
@@ -348,6 +544,14 @@
     },
     {
       "id": "M4-USER-LEAF",
+      "profiles": ["linux-aarch64"],
+      "call_sites": [
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "encode_leaf(e.frame, e.perm).expect(\"managed frame\")"},
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "decode_leaf(word)"},
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "self.scratch_frame(frame_address(e.frame)"},
+        {"path": "kernel/linux/src/server_leaf.rs", "anchor": "return profile_decode(word)"}
+      ],
+      "use": "Arm selects the private leaf codec for the configured banks. The proof covers descriptor arithmetic. Hardware interpretation and live mapping selection remain open.",
       "scope": "kernel/linux/src/user_leaf.rs, kernel/linux/src/server_leaf.rs and verification/retirement/{leaf,server}.rs, private AArch64 L3 words for the one-, two- and four-bank profiles",
       "status": "verified",
       "claim": "For each profile, address, encoding and decoding exactly cover the admitted frames and four software permissions. A vacant zero word is distinct from a hidden frame, and every accepted occupied word has one canonical encoding. For a supplied word, space, effect and record, exact word comparison with software access agrees with decoded frame, permission and record authorization. Boot admission, shared mappings, table selection and hardware effects require separate evidence.",
@@ -359,6 +563,11 @@
     },
     {
       "id": "M4-TEXT-LEAF",
+      "profiles": ["server-root-aarch64"],
+      "call_sites": [
+        {"path": "kernel/linux/src/shared_leaf.rs", "anchor": "super::text_leaf::encode(index, entry.perm())"}
+      ],
+      "use": "Arm Server computes addresses and encodings for immutable aliases. Snapshot contents and installation remain open.",
       "scope": "kernel/linux/src/text_leaf.rs, encoding of immutable Arm Server text snapshots",
       "status": "verified",
       "claim": "The 4095 valid frame indices encode exactly address-only, read and execute descriptors within the text store. Writes and out-of-range frames are rejected. A specification decoder recovers the unique index and permission from every emitted word. Reference counts, content equality, installation and hardware interpretation require separate evidence.",
@@ -369,6 +578,12 @@
     },
     {
       "id": "M4-SHARED-CACHE",
+      "profiles": ["shared"],
+      "call_sites": [
+        {"path": "kernel/linux/src/layout.rs", "anchor": "shared_cache::address(index, cfg!(feature = \"server-root\"))"},
+        {"path": "kernel/linux/src/layout.rs", "anchor": "shared_cache::extra_available("}
+      ],
+      "use": "Both ABIs use the cache address calculation. x86-64 translates its supervisor address separately. Only Arm Server uses the optional-bank overlap check for loader inputs.",
       "scope": "kernel/linux/src/shared_cache_geometry.rs, Arm shared file cache addresses and two supplied boot ranges",
       "status": "verified",
       "claim": "The 4096 base pages and 7680 optional pages have exact aligned addresses within their banks. Distinct indices cover disjoint pages and unsupported indices are rejected. The optional bank is eligible exactly when no byte overlaps the supplied device tree or initrd. Parsing, use of the eligibility result, frame ownership and page table effects require separate evidence.",
@@ -379,6 +594,11 @@
     },
     {
       "id": "M4-SHARED-BUDGET",
+      "profiles": ["shared"],
+      "call_sites": [
+        {"path": "kernel/linux/src/shared.rs", "anchor": "if !budget::admits("}
+      ],
+      "use": "Shared mapping admission checks cache and per-file budgets. It assumes accurate alias counts.",
       "scope": "kernel/linux/src/shared_budget.rs, shared mapping admission on both architectures before any leaf changes",
       "status": "verified",
       "claim": "The decision compares both sums exactly for all machine-sized inputs. Given accurate counts and initially bounded resident reservations, file mapping admission accounts for existing anonymous pages and overlapping file aliases. It accepts exactly when the resulting pool and all file reservations fit. Fresh anonymous pages require their full size in free slots and leave every file reservation unchanged. Computing the counts, mapping installation, writeback and physical I/O are outside the proof.",
@@ -389,6 +609,15 @@
     },
     {
       "id": "M4-FRAME-INDICES",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/memory.rs", "anchor": "self.ledger.available()"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".reserve_frame(s.key, va, ids.take(), ids.take(), perm, text)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": "self.ledger.advance(e.frame, e, Step::Cut)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".advance(e.frame, receipt.effect(), Step::Acknowledge)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": "self.ledger.retire_frame(e)"}
+      ],
+      "use": "The ledger leases and recycles private frame indices. The caller establishes exclusive access, withdrawal and physical zeroing.",
       "scope": "kernel/linux/src/frame_ids.rs with the software retirement records",
       "status": "verified",
       "claim": "The unused suffix, duplicate-free recycled stack and charged leases partition the pool. Issue selects the top recycled index or advances the cursor. An exact withdrawn record and reported scrub are required to return an index. Each accepted local transition changes only the selected record, preserving its charge. The caller owns the records exclusively and is responsible for completing physical withdrawal and scrub.",
@@ -400,6 +629,18 @@
     },
     {
       "id": "M4-SPACE-AUTHORITY",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/memory.rs", "anchor": "authority::serial_end(last, needed)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".position(authority::vacant)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": "authority::issue(self.live[slot], key)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": "authority::live(self.live[space.key.slot], space.key)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": "authority::owns_effects(self.live[s.key.slot], s.key)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": "authority::cut_space(*slot, s.key)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": "authority::finish(*slot, key)"},
+        {"path": "kernel/linux/src/access.rs", "anchor": "allows_effect(slots[key.slot], records[effect.frame], key, effect, write)"}
+      ],
+      "use": "Memory checks space keys and private frame effects. The caller must select the current slot and record.",
       "scope": "kernel/linux/src/authority.rs with the selected retirement record",
       "status": "verified",
       "claim": "Only a matching live space and frame effect permit software access. A draining key retains private cleanup authority and denies use. Reissue of a vacant slot requires a higher generation in that slot. The serial batch arithmetic accepts exactly the requests which fit. The proof assumes the caller selects the current records.",
@@ -411,6 +652,12 @@
     },
     {
       "id": "M4-USER-RANGE",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/access.rs", "anchor": "let mut walk = match plan(addr, len)"},
+        {"path": "kernel/linux/src/access.rs", "anchor": "let Some((page, next)) = next_page(walk)"}
+      ],
+      "use": "The copy loop plans each intersecting 4 KiB page. Lookup and data transfer remain outside the arithmetic proof.",
       "scope": "kernel/linux/src/range.rs, numeric planning and page iteration",
       "status": "verified",
       "claim": "Every empty request yields no pages. A nonempty request is accepted exactly when its mathematical exclusive end is at most 1 GiB. Iteration terminates after visiting exactly the intersecting 4 KiB pages in ascending order. The proof excludes lookup, authority selection, active roots and copy effects.",
@@ -421,6 +668,11 @@
     },
     {
       "id": "M4-COPY-ADMISSION",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/memory.rs", "anchor": "if access::permits("}
+      ],
+      "use": "Memory::check walks private pages on all builds, shared aliases on larger roots and text on Server. It assumes stable, accurate page observations through the copy.",
       "scope": "kernel/linux/src/access.rs, the permission loop used by Memory::check",
       "status": "conditionally_verified",
       "claim": "Given authoritative slices and a stable PageSource, permits accepts all empty requests. For nonempty requests it accepts exactly an in-bounds range on the active live space where every page has the selected address, generation and permission. Private pages must match an active frame record. Text aliases allow reads of read or execute leaves. Shared anonymous and file aliases allow reads of read or write leaves and writes only to write leaves. The proof covers both outcomes for mixed buffers. The hardware adapter, caller binding and transfer remain assumptions.",
@@ -435,6 +687,13 @@
     },
     {
       "id": "M4-EXECUTION-RESERVATIONS",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/memory.rs", "anchor": "self.runs.issue("},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".accept(cpu, ticket)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": "self.runs.may_access(space.key.slot)"}
+      ],
+      "use": "CPU 0 reserves a user slice, collects its matching ticket and checks access to a space. The caller supplies sharing and alias information.",
       "scope": "kernel/linux/src/handoff.rs, the single dispatcher's table of outstanding user executions",
       "status": "verified",
       "claim": "Issue requires a free online secondary, a distinct task, principal and space slot, nonzero principal and generation, and a fresh nonwrapping sequence. The owner count must be positive and snapshots cannot exceed all aliases. Given these inputs, multiple owners or any non-snapshot alias block all subsequent reservations, local entries and mapping access decisions until the exact receipt. Refusals and unrelated returns preserve the wait. Local admission, idle, task and timestamp queries are exact. The placement mask contains the dispatcher and exactly the online unreserved workers. For each secondary request meeting the non-CPU prerequisites, its bit is set exactly when issue succeeds on that snapshot. Each reservation retains the supplied context and dispatch time. Only the exact outstanding receipt on the correct CPU releases it and returns that context. Every other transition preserves the record. Stale receipts stay stale through subsequent steps. Refusals preserve state and a denied issue returns the input context unchanged. In a finite client with no new issues, a collection pass leaves all space slots unreserved exactly when every original reservation was on a worker in the supplied online set and received its matching reply.",
@@ -443,6 +702,12 @@
     },
     {
       "id": "M4-MAILBOX-OWNERSHIP",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/workers.rs", "anchor": "mail.packet.begin()"},
+        {"path": "kernel/linux/src/x86/workers.rs", "anchor": "mail.packet.begin()"}
+      ],
+      "use": "The user-mode worker takes a packet from CPU 0. The conditional result depends on the atomic and cell adapters. It leaves root switches and hardware ordering open.",
       "scope": "kernel/linux/src/exchange.rs, shared packet operations and their Verus atomic and cell adapters in verification/exchange/proof.rs",
       "status": "conditionally_verified",
       "claim": "For a well-formed exchange, successful claim transfers the unique cell permission to a private permit. Only an initialized cell can be read, only an uninitialized one written, and publication restores the permission with the right initialization. Each successful claim obtains the exact value in the corresponding published request or response. This assumes the raw sequentially consistent atomic and cell adapters implement the checked operations. No progress, payload identity across a worker execution, or architectural ordering claim.",
@@ -451,6 +716,11 @@
     },
     {
       "id": "M4-SCHEDULER-SELECTION",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::select(&self.tasks"}
+      ],
+      "use": "The scheduler picks among eligible slots after priority filtering. Selection bounds count choices, without bounding syscall time.",
       "scope": "kernel/linux/src/selection.rs, the three scans over the observed task fields, blocked flags, cursor and free mask",
       "status": "verified",
       "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16 or 32) using each previous result's cursor, every continuously eligible slot wins. Placement exactly implements the local peer preference and first permitted free worker policy. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. The bound counts decisions, without any time or whole-scheduler progress claim.",
@@ -459,6 +729,13 @@
     },
     {
       "id": "M4-RESOURCE-LIFETIME",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/resources.rs", "anchor": "entry.accounts_for(slot, &owners)"},
+        {"path": "kernel/linux/src/process.rs", "anchor": "self.spaces.assert_owners("},
+        {"path": "kernel/linux/src/process.rs", "anchor": "self.tables.assert_owners("}
+      ],
+      "use": "Shutdown compares VM and file-table references with the supplied keys. Diagnostic builds also sample process transitions. The projection of tasks to keys is trusted.",
       "scope": "kernel/linux/src/resources/lifetime.rs, operations and owner scan on one generation-tagged resource slot",
       "status": "verified",
       "claim": "In a valid entry, publication advances the vacant generation without wrapping. Share adds a reference, release removes one and only the last release returns the payload. Reuse rejects old generations. The scan accepts exactly valid entries whose count and generation agree with the supplied owners of that slot. First publication, sharing and withdrawal of one owner preserve agreement under the checked key updates. Slot choice, task projection and serialization are assumed.",
@@ -467,6 +744,13 @@
     },
     {
       "id": "M4-FUTEX-WAIT",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::enroll("},
+        {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::resume("},
+        {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::cancel("}
+      ],
+      "use": "The wait path works from a copied word and clock samples. The caller controls copying, signal delivery and serialization.",
       "scope": "kernel/linux/src/futex/enrollment.rs, the copied futex word, clock sample, sequence counter and one task's wait slot",
       "status": "verified",
       "claim": "A mismatched word, exhausted counter or expired deadline leaves an empty slot and consumes no sequence. Successful enrollment increments the sequence without wrapping and publishes a pending wait with its exact identity, mask, deadline and restart flag. Retry preserves an unfinished wait or consumes its first result. Cancellation clears the slot and returns its restart flag. The caller supplies the snapshot and excludes intervening access.",
@@ -475,6 +759,11 @@
     },
     {
       "id": "M4-FUTEX-WAKE",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/futex.rs", "anchor": "selection::wake("}
+      ],
+      "use": "CPU 0 selects matching waiters in queue order. The proof uses the observed table and resolved key.",
       "scope": "kernel/linux/src/futex/selection.rs, expiry sweep and wake loop on the 16 or 32 slot task table",
       "status": "verified",
       "claim": "At one supplied time expire all overdue pending waits. Wake exactly the smaller of the decoded limit and the number of unfinished waits matching the identity and overlapping mask. Modify only those results, each once, in sequence order with the first slot breaking ties.",
@@ -483,6 +772,11 @@
     },
     {
       "id": "M4-FUTEX-REQUEUE",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/futex/requeue.rs", "anchor": "transfer("}
+      ],
+      "use": "After checking the comparison and resolving both addresses, CPU 0 wakes a prefix and requeues the next waiters.",
       "scope": "kernel/linux/src/futex/transfer.rs and selection.rs, after key resolution and any source comparison on the CPU 0 task snapshot",
       "status": "verified",
       "claim": "At either task limit, count eligible waiters after expiry, wake the oldest prefix and move the requested part of the remainder in order. Change only identity and sequence on moved waits. Count same-key moves without reordering. An exhausted sequence range leaves the sampled table and counter unchanged. Correct keys, clock, comparison, limits and exclusive ownership are assumed.",
@@ -491,6 +785,12 @@
     },
     {
       "id": "M4-ROBUST-OWNER",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/process.rs", "anchor": "crate::futex::reserve_tid("},
+        {"path": "kernel/linux/src/futex/robust.rs", "anchor": "= retire_word(old,"}
+      ],
+      "use": "The proof covers the next TID and the decision on a copied lock word. Walking the robust list and ordering a store before wake remain with the kernel.",
       "scope": "kernel/linux/src/futex/owner.rs, TID reservation and the action for one copied robust futex word",
       "status": "verified",
       "claim": "Accept exactly the positive 30-bit IDs and return a strictly greater successor. Given a valid retiring TID, replace the word exactly when its low 30 bits match, preserving only the waiter flag and setting owner death. Request a wake for a matching owner with waiters or for the specified pending unlock cases, never for a PI tag. The caller supplies the cursor, word, TID and flags and must complete any store before waking.",
@@ -499,6 +799,12 @@
     },
     {
       "id": "M4-EL0-RUNTIME",
+      "profiles": ["linux-aarch64"],
+      "call_sites": [
+        {"path": "kernel/linux/src/main.rs", "anchor": "fn start(boot: memory::Boot)"},
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "self.memory.enter(i, task.ctx_mut(), space)"}
+      ],
+      "use": "The Arm image starts Linux programs and dispatches EL0 work. Its end-to-end behavior is specified and exercised in guests.",
       "scope": "kernel/linux, crates/arch-aarch64/src/runtime.rs, scripts/linux_build.sh and docs/linux-initramfs.md",
       "status": "specified_unverified",
       "claim": "The AArch64 image loads an external newc initramfs, runs Linux EL0 processes on one to four CPUs with serialized entry for threads sharing a space, services checked syscall copies, delivers preemption and signals, and withdraws and scrubs owned pages before reuse. The scoped corpus includes getcpu. Whole-image composition remains unproved.",
@@ -547,6 +853,12 @@
     },
     {
       "id": "M4-EXT4-RECORD",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/vfs/disk/dir.rs", "anchor": "record::advance(p, len, count, limit)"},
+        {"path": "kernel/linux/src/vfs/disk/dir.rs", "anchor": "record::place(self.at, count, self.limit)"}
+      ],
+      "use": "The directory cursor checks a record and selects its placement. Traversal, field decoding and checksums remain open.",
       "scope": "kernel/linux/src/vfs/disk/record.rs, one bounded linear ext4 directory record",
       "status": "verified",
       "claim": "The shared decoder decision accepts exactly aligned records containing the complete header and name within a 4096 or 4084 byte payload and returns the next offset with strict progress. The shared placement decision rounds a valid name up to a four-byte boundary, uses the current block exactly when it fits and yields legal minimal and final padded records. Directory iteration, field decoding, checksum integrity, allocation and writeback remain open.",
@@ -557,6 +869,12 @@
     },
     {
       "id": "M4-EXT4-PACKING",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/vfs/disk/cache.rs", "anchor": "packing::needs_rotation(old.start, old.capacity, used)"},
+        {"path": "kernel/linux/src/vfs/disk/cache.rs", "anchor": "packing::rotated_start(*start, old.start, old.capacity, used)"}
+      ],
+      "use": "Index arithmetic for rotating a cache extent assumes packed, disjoint extents. Eviction and copying remain open.",
       "scope": "kernel/linux/src/vfs/disk/cache/packing.rs, one packed tail of the disk file cache",
       "status": "verified",
       "claim": "Given disjoint live extents packed within the used prefix, the shared decision detects exactly when a nonempty target has bytes after it. The computed starts preserve bounds and separation, and every byte maps to its position under the specified left rotation. Initial packing, Rust slice operations, pinning and eviction remain outside this proof.",
@@ -567,6 +885,13 @@
     },
     {
       "id": "M4-EXT4-WINDOW",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/ext4/range.rs", "anchor": "window::edit_bytes(offset, data.len(), MAX_SIZE)"},
+        {"path": "kernel/linux/src/ext4/range.rs", "anchor": "window::preserved_prefix(logical, prefix, initialized)"},
+        {"path": "kernel/linux/src/ext4/range.rs", "anchor": "window::overlap(logical, &bytes)"}
+      ],
+      "use": "Staged writes and truncation plan byte ranges for a page edit. The caller chooses the page and earlier file size.",
       "scope": "kernel/linux/src/ext4/range/window.rs, the byte ranges of one page edit",
       "status": "verified",
       "claim": "A nonempty edit is admitted exactly when its end fits the supplied limit. A length of zero yields the empty edit. The retained bytes on a page are exactly the initialized prefix below the supplied cutoff. Intersection with an ordered edit whose length fits usize gives bounded nonempty slices of equal length with identical absolute offsets, or no copy for an empty intersection. Page selection, initialization state, cutoff choice and actual I/O remain open.",
@@ -577,6 +902,13 @@
     },
     {
       "id": "M4-EXT4-LENGTH",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/ext4/extents.rs", "anchor": "length::encode(self.len, self.unwritten)"},
+        {"path": "kernel/linux/src/ext4/extents.rs", "anchor": "length::decode(get16(buf, offset + 4))"},
+        {"path": "kernel/linux/src/ext4/extents.rs", "anchor": "length::maximum(unwritten)"}
+      ],
+      "use": "Extents encode and decode run lengths. The proof covers initialized and unwritten lengths.",
       "scope": "kernel/linux/src/ext4/extents/length.rs, the 16-bit length of one extent",
       "status": "verified",
       "claim": "Zero is rejected. The shared codec represents exactly the initialized lengths 1 through 32768 and the unwritten lengths 1 through 32767. Both directions round trip on their respective domains and the maximum length is exact in each case. Parsing the field, choosing runs and maintaining the extent tree remain outside this claim.",
@@ -587,6 +919,12 @@
     },
     {
       "id": "M4-EXT4-SEARCH",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/ext4.rs", "anchor": "free_search::claim(bits, blocks, next)"},
+        {"path": "kernel/linux/src/ext4/allocation.rs", "anchor": "free_search::claim(&mut occupied, self.inodes, &mut next)"}
+      ],
+      "use": "Allocation and inode preview search a working bitmap. The caller supplies the bounds and reserved prefix.",
       "scope": "kernel/linux/src/ext4/free_search.rs, one circular physical-block search in a bounded bitmap",
       "status": "verified",
       "claim": "With a cursor from two through the block count and enough bitmap bytes, the search terminates and selects the first clear bit from the cursor to the end, wrapping to block two. It sets only that bit and advances the cursor past it. Exhaustion requires all allocatable bits set and preserves the bitmap and cursor. Establishing the caller bounds, metadata reservations, mapping file offsets and persisting allocation changes remain outside the proof.",
@@ -597,6 +935,15 @@
     },
     {
       "id": "M4-EXT4-GROUPS",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "Geometry::new(blocks, per_group, get32(sb, 0), ipg)"},
+        {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let span = self.shape.block_range(n)"},
+        {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let (n, slot) = self.shape.inode_location(ino)"},
+        {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let block_slot = groups.shape.block_slot(n)"},
+        {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let inode_slot = groups.shape.inode_slot(n)"}
+      ],
+      "use": "Mount and recovery compute group boundaries. The limit is sixteen on Server and four on other disk builds.",
       "scope": "kernel/linux/src/ext4/groups/geometry.rs, up to sixteen ext4 block groups and 131072 inodes",
       "status": "verified",
       "claim": "The shared geometry decision admits exactly the supported volume counts and group widths with the required alignment and inode total. The group count is the ceiling of the block count divided by the group width. Block intervals cover the volume through the short final group, each bitmap slice fits and is disjoint from its peers, and lookup maps valid one-based inode numbers to the corresponding group and slot. Decoding metadata, the calling code, bitmap contents, allocation and device I/O remain outside this claim.",
@@ -607,6 +954,11 @@
     },
     {
       "id": "M4-JOURNAL-ORDER",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/ext4/journal/commit.rs", "anchor": "order::publish_tail!(publication)"}
+      ],
+      "use": "The writer orders publication and checkpointing of a nonempty transaction. The proof assumes whole-block writes and flush behavior.",
       "scope": "kernel/linux/src/ext4/journal/commit/order.rs, the publication sequence for a single nonempty redo transaction",
       "status": "conditionally_verified",
       "claim": "After a serialized writer submits all ordered data, log records and zero markers, the shared sequence flushes before activating the log, waits for the active header before the commit marker, flushes that marker before journaled home writes, and flushes the homes before clearing the header. Failure at an action propagates its error without later submissions. This requires the concrete adapters to implement the model, including successful header writes with a flush, complete block writes and a device that persists preceding writes on a successful flush. At every attempted action, including one reporting failure, the abstract replay rule selects new data for any journaled home exactly when this transaction's commit marker persisted, independent of checkpoint progress. The model allows early persistence of any submitted whole block. This does not cover ordered file data, record contents, actual recovery code, torn writes or hardware durability.",
@@ -615,6 +967,14 @@
     },
     {
       "id": "M4-JOURNAL-REPLAY",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::stage(&mut self.pending[home], logical, escaped)"},
+        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::revoke(&mut self.pending[home])"},
+        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::commit(slot, pending)"},
+        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::decode(self.locations[home as usize])"}
+      ],
+      "use": "Recovery stages changes by home block. The proof covers committed and pending locations for one block.",
       "scope": "kernel/linux/src/ext4/journal/recovery/locations.rs, pending and committed locations for a single home block",
       "status": "verified",
       "claim": "For a valid committed slot and nonzero 15-bit journal offsets, staging a descriptor preserves its offset and escape flag unless this transaction revoked the home block. A revoke dominates earlier and subsequent descriptors until commit. Commit leaves an absent update alone, clears a revoked mapping or installs the latest descriptor, and resets pending state. A later transaction can replace a revoked mapping. The parser, home address choice, log validity, initial state, materialization and device ordering remain outside the claim.",
@@ -625,6 +985,14 @@
     },
     {
       "id": "M4-JOURNAL-PLAN",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/ext4/journal/commit.rs", "anchor": "plan::layout(self.len, keys.len())"},
+        {"path": "kernel/linux/src/ext4/journal/commit.rs", "anchor": "plan::layout(self.len, count)"},
+        {"path": "kernel/linux/src/ext4/journal/commit.rs", "anchor": "plan::batch(layout, n)"},
+        {"path": "kernel/linux/src/ext4/journal/commit.rs", "anchor": "plan::tag(batch, i)"}
+      ],
+      "use": "The writer plans a transaction inside the log. The caller maps log positions to the device.",
       "scope": "kernel/linux/src/ext4/journal/plan.rs, one synchronous transaction in a 4 KiB JBD2 log",
       "status": "verified",
       "claim": "The shared planner accepts exactly the supported log sizes and tag counts whose descriptors, payload blocks, commit and zero terminator fit after the header. It places each batch and tag at its specified block and byte offset, including the first UUID gap and the final-tag decision. Device mapping, block contents, submission, replay and ordering across failures are outside this claim.",
@@ -635,6 +1003,16 @@
     },
     {
       "id": "M4-BLOCK-RANGE",
+      "profiles": ["disk"],
+      "call_sites": [
+        {"path": "kernel/linux/src/virtio_block.rs", "anchor": "transfer_limit(SERVER_ROOT)"},
+        {"path": "kernel/linux/src/virtio_block.rs", "anchor": "valid_data_len(len, SERVER_ROOT)"},
+        {"path": "kernel/linux/src/virtio_block.rs", "anchor": "check_range(self.capacity, sector, dst.len())"},
+        {"path": "kernel/linux/src/virtio_block.rs", "anchor": "check_range(self.capacity, sector, src.len())"},
+        {"path": "kernel/linux/src/virtio_block.rs", "anchor": "take_chunk(range, chunk.len(), SERVER_ROOT)"},
+        {"path": "kernel/linux/src/virtio_block.rs", "anchor": "checked_capacity(lo, hi, sector_size)"}
+      ],
+      "use": "The block driver bounds sector transfers. Each request covers up to 64 KiB on Server and 4 KiB on other disk builds.",
       "scope": "kernel/linux/src/virtio_block_range.rs, sector capacity, transfer spans and chunk cursors",
       "status": "verified",
       "claim": "Decoding two 32-bit capacity words yields exactly the nonzero sector counts at sector size 512. Whole transfers accept exactly aligned lengths whose mathematical sector end fits, including empty spans at the boundary. A nonempty aligned chunk advances exactly within the remaining span and preserves its end, with a maximum of 65536 bytes for the Server profile and 4096 bytes otherwise. Calling code, device observations, DMA, completion and persistence are outside this proof.",
@@ -645,6 +1023,13 @@
     },
     {
       "id": "M4-VIRTQUEUE-CURSOR",
+      "profiles": ["disk", "network"],
+      "call_sites": [
+        {"path": "kernel/linux/src/virtio.rs", "anchor": "self.cursor.reserve(capacity)"},
+        {"path": "kernel/linux/src/virtio.rs", "anchor": "self.cursor.observe(index)"},
+        {"path": "kernel/linux/src/virtio.rs", "anchor": "self.cursor.retire(u32::from_le(used.id))"}
+      ],
+      "use": "Disk, transmit and entropy use one outstanding request. Network receive uses eight. The proof assumes ordered completions.",
       "scope": "kernel/linux/src/virtqueue.rs, the one- or eight-request FIFO software cursor",
       "status": "verified",
       "claim": "The cursor bounds outstanding requests, separates their descriptor heads, checks a 16-bit used index against the outstanding prefix even across wrap, and retires only the next matching ID. Full, exhausted and invalid cases preserve state. The proof assumes ordered completions and excludes hardware, memory ordering, posted extents and device reset.",
@@ -655,6 +1040,15 @@
     },
     {
       "id": "M4-NET-PROFILE",
+      "profiles": ["network"],
+      "call_sites": [
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "crate::virtio::claim()"},
+        {"path": "kernel/linux/src/main.rs", "anchor": "net::Network::new(boot.devices, &mut storage)"},
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "self.net.poll(now)"},
+        {"path": "kernel/linux/src/socket.rs", "anchor": "self.net.open(udp)"},
+        {"path": "kernel/linux/src/socket.rs", "anchor": "self.net.entropy(&mut data[..n])"}
+      ],
+      "use": "Both ABIs use the IPv4 and VirtIO queues. The listed Arm check exercises restricted local SSH, a PTY and shutdown. General networking remains open.",
       "scope": "kernel/linux-net, kernel/linux/src/{virtio,net,socket}.rs, scripts/linux_ssh.py and compat/dropbear",
       "status": "specified_unverified",
       "claim": "The optional network profile uses pinned split rings, IPv4 and a trusted entropy provider. A restricted localhost SSH test exercises key acceptance and rejection, binary transfer, a PTY shell and poweroff. This claim excludes general networking, hostile devices and production use.",

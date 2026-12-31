@@ -9,6 +9,11 @@ import subprocess
 import sys
 
 
+if __package__:
+    from . import profiles
+else:
+    import profiles
+
 ROOT = Path(__file__).resolve().parent.parent
 LINKED = ("frame-window", "retirement", "text-leaf", "shared-cache", "shared-budget", "x86-leaf", "x86-banks",
           "elf-load", "file-tail", "sparse-bitmap",
@@ -39,6 +44,7 @@ def report(inventory):
     unknown = {c["status"] for c in claims} - labels.keys()
     if unknown:
         raise ValueError(f"unknown claim status {sorted(unknown)}")
+    profiles.validate(claims)
     obligations = [row["id"] for row in inventory["proof_obligations"] if row["state"] == "open"]
     lines = ["Recorded proof inventory (no verifier run)", ""]
     for state, label in labels.items():
@@ -54,6 +60,7 @@ def report(inventory):
     m4 = [name for name in obligations if name.startswith("PO-M4-")]
     lines.append(f"{len(obligations)} open proof obligations, including {len(m4)} for M4")
     lines.extend(f"  {name}" for name in m4)
+    lines.append("Builds and call sites in verification/profiles.md")
     lines.append("Full scope and assumptions in verification/inventory.json")
     return "\n".join(lines)
 
