@@ -1,0 +1,291 @@
+{
+  "checker_sha256": "55aa4d59b715f2bf400fe0a7f75915e6fc535f573f66b4dadaaec2a8956b5bce",
+  "diagnostics": false,
+  "keruba_revision": "ff628e55d727f144c5b108fa5366fa2b3536dcc9",
+  "linux_release": "6.12.121",
+  "profile": "network,server-root",
+  "runs": [
+    {
+      "arch": "aarch64",
+      "boots": [
+        {
+          "accelerator": "tcg,thread=single",
+          "after": "ad0298ffd27e0cdecb7b1e463b44f06e725cf269f4d9f4c98934a820dafa7bb0",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54649/65536 files (0.1% non-contiguous), 315707/524288 blocks",
+          "machine": "virt-10.0",
+          "serial_sha256": "34635acd8410318f8af1482fd09e8b29c20e13b5ff92e508128658dccf674897",
+          "stdin_sha256": "cb328f91c2e3eeb6641cebfaa31c03ed88772b9795bb0cd4f747012a74666eb3",
+          "system": "linux",
+          "timezone": {
+            "chicago": {
+              "abbreviation": "CDT",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            },
+            "restored": true,
+            "utc": {
+              "abbreviation": "UTC",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            }
+          },
+          "uname": "Linux 6.12.121 aarch64",
+          "warning_count": 5
+        },
+        {
+          "accelerator": "tcg,thread=single",
+          "after": "eb2bf2982d777e1b141a88432b68dbd9298b1213454ef0607f76f5906293337b",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54649/65536 files (0.1% non-contiguous), 315707/524288 blocks",
+          "machine": "virt-10.0",
+          "serial_sha256": "18a417d154aeb24290a85b4eada842315d7d6fc26b6f8d5eb93620e02f2fdcac",
+          "stdin_sha256": "cb328f91c2e3eeb6641cebfaa31c03ed88772b9795bb0cd4f747012a74666eb3",
+          "system": "keruba",
+          "timezone": {
+            "chicago": {
+              "abbreviation": "CDT",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            },
+            "restored": true,
+            "utc": {
+              "abbreviation": "UTC",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            }
+          },
+          "uname": "Linux 6.12.121-keruba aarch64",
+          "warning_count": 12
+        }
+      ],
+      "cpus": 1,
+      "disk_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "guest_sha256": "ede224031c2dbb40539dc18981545903a587447b3d0c38106aae49c78837527e",
+      "kernels": {
+        "keruba": "b6d01259c402997fc73478799dc6911c8c8e9fc75a220cad3a978baf1b75c169",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "workload": "timezone"
+    },
+    {
+      "arch": "aarch64",
+      "boots": [
+        {
+          "accelerator": "tcg,thread=multi",
+          "after": "70269ce57fe710f59147b95856965aad66a85b3a3ea73f1aba67befeb53a43bd",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54649/65536 files (0.1% non-contiguous), 315707/524288 blocks",
+          "machine": "virt-10.0",
+          "serial_sha256": "aa188919f57e33729c187ef1900102b8b40b72160e9555b8992c80702aec0338",
+          "stdin_sha256": "cb328f91c2e3eeb6641cebfaa31c03ed88772b9795bb0cd4f747012a74666eb3",
+          "system": "linux",
+          "timezone": {
+            "chicago": {
+              "abbreviation": "CDT",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            },
+            "restored": true,
+            "utc": {
+              "abbreviation": "UTC",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            }
+          },
+          "uname": "Linux 6.12.121 aarch64",
+          "warning_count": 5
+        },
+        {
+          "accelerator": "tcg,thread=multi",
+          "after": "dd02740a94d0f6b1dc6fd6099fdcc704219ebc2d141b8c5558021220e7febd45",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54649/65536 files (0.1% non-contiguous), 315707/524288 blocks",
+          "machine": "virt-10.0",
+          "serial_sha256": "4cfc04d1a71874e13f688290ded70f9f7e1b101cb53b5b9ab96a3bb13245de86",
+          "stdin_sha256": "cb328f91c2e3eeb6641cebfaa31c03ed88772b9795bb0cd4f747012a74666eb3",
+          "system": "keruba",
+          "timezone": {
+            "chicago": {
+              "abbreviation": "CDT",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            },
+            "restored": true,
+            "utc": {
+              "abbreviation": "UTC",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            }
+          },
+          "uname": "Linux 6.12.121-keruba aarch64",
+          "warning_count": 12
+        }
+      ],
+      "cpus": 4,
+      "disk_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "guest_sha256": "ede224031c2dbb40539dc18981545903a587447b3d0c38106aae49c78837527e",
+      "kernels": {
+        "keruba": "b6d01259c402997fc73478799dc6911c8c8e9fc75a220cad3a978baf1b75c169",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "workload": "timezone"
+    },
+    {
+      "arch": "x86_64",
+      "boots": [
+        {
+          "accelerator": "kvm",
+          "after": "4a550d4758355161210424413bb96ca0a414effe70cfbeffd06d094d968aa2af",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54549/65536 files (0.1% non-contiguous), 319429/524288 blocks",
+          "machine": "pc-q35-9.2",
+          "serial_sha256": "17b6a26a62b1ac94ec59307fc0511dcb5ad5e856ba72254b35a14ce2631c195f",
+          "stdin_sha256": "c9375d4041d5e3607711431dd3d01a0251b868ae53b3d9845b99a1497b46771a",
+          "system": "linux",
+          "timezone": {
+            "chicago": {
+              "abbreviation": "CDT",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            },
+            "restored": true,
+            "utc": {
+              "abbreviation": "UTC",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            }
+          },
+          "uname": "Linux 6.12.121 x86_64",
+          "warning_count": 6
+        },
+        {
+          "accelerator": "kvm",
+          "after": "94158eb25e4b02322a259fa3560524b86a1b102a00671f319774bfc9266003c5",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54549/65536 files (0.1% non-contiguous), 319429/524288 blocks",
+          "machine": "pc-q35-9.2",
+          "serial_sha256": "e04c7eeae40354770a61c7c8c74b9e6812df8030cc5e6895ea9423de41eabf27",
+          "stdin_sha256": "c9375d4041d5e3607711431dd3d01a0251b868ae53b3d9845b99a1497b46771a",
+          "system": "keruba",
+          "timezone": {
+            "chicago": {
+              "abbreviation": "CDT",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            },
+            "restored": true,
+            "utc": {
+              "abbreviation": "UTC",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            }
+          },
+          "uname": "Linux 6.12.121-keruba x86_64",
+          "warning_count": 12
+        }
+      ],
+      "cpus": 1,
+      "disk_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "guest_sha256": "ede224031c2dbb40539dc18981545903a587447b3d0c38106aae49c78837527e",
+      "kernels": {
+        "keruba": "cb5b7a5d1e16914e02161e311a52823e78bbfb51156da6d8ce0e9f828cc37d20",
+        "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b"
+      },
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "workload": "timezone"
+    },
+    {
+      "arch": "x86_64",
+      "boots": [
+        {
+          "accelerator": "kvm",
+          "after": "3eda900b1fee99299eae48e03511426e6d3aef70511e6d5f3cab000b474bff0e",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54549/65536 files (0.1% non-contiguous), 319429/524288 blocks",
+          "machine": "pc-q35-9.2",
+          "serial_sha256": "a1f61501c039ad5d9a94db6ca15281dc60f06f4789a4ec2f5531f15ce7e8dc1b",
+          "stdin_sha256": "c9375d4041d5e3607711431dd3d01a0251b868ae53b3d9845b99a1497b46771a",
+          "system": "linux",
+          "timezone": {
+            "chicago": {
+              "abbreviation": "CDT",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            },
+            "restored": true,
+            "utc": {
+              "abbreviation": "UTC",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            }
+          },
+          "uname": "Linux 6.12.121 x86_64",
+          "warning_count": 5
+        },
+        {
+          "accelerator": "kvm",
+          "after": "74bba298c64494c3fd5a37a9999ded249fb29e00cb09b85a6d54aef5ba1dc9c5",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54549/65536 files (0.1% non-contiguous), 319429/524288 blocks",
+          "machine": "pc-q35-9.2",
+          "serial_sha256": "4afa68395958239a03a4e2c4735a6a767b643b2063ff37cd83946be64fffc410",
+          "stdin_sha256": "c9375d4041d5e3607711431dd3d01a0251b868ae53b3d9845b99a1497b46771a",
+          "system": "keruba",
+          "timezone": {
+            "chicago": {
+              "abbreviation": "CDT",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            },
+            "restored": true,
+            "utc": {
+              "abbreviation": "UTC",
+              "fstrim_recalculated": true,
+              "timer_count": 12,
+              "timers_sha256": "250c0f7781cfecb55bc06927a8710dee1f733303877945e9dcb28aa8e91d8021"
+            }
+          },
+          "uname": "Linux 6.12.121-keruba x86_64",
+          "warning_count": 12
+        }
+      ],
+      "cpus": 4,
+      "disk_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "guest_sha256": "ede224031c2dbb40539dc18981545903a587447b3d0c38106aae49c78837527e",
+      "kernels": {
+        "keruba": "cb5b7a5d1e16914e02161e311a52823e78bbfb51156da6d8ce0e9f828cc37d20",
+        "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b"
+      },
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "workload": "timezone"
+    }
+  ],
+  "schema": "keruba-ubuntu-timezone/1",
+  "ubuntu_server": "26.04.1 LTS"
+}

@@ -70,6 +70,13 @@ before the first iteration. The record includes that failed attempt and
 its input and serial hashes. The paired runs above use Python's `os.read`
 and the signal handshake.
 
+A later four-CPU x86-64 diagnostic run still failed to import `ctypes`
+after anonymous reservations became sparse. Samples showed refused
+mappings, including a request for simultaneous write and execute
+permission. A sample can miss a call, so this does not establish which
+attempt ultimately stopped the import. The mapping restrictions remain
+in force. The service only exercises the Python modules it imports.
+
 ## Warning comparison on 2026-12-31
 
 The runner compares each boot to the retained cloud run on the same
@@ -85,6 +92,34 @@ The successful starts say nothing about those facilities. No new warning
 text appeared in the 16 reviewed boots.
 
 ## Watching the timezone file
+
+The [paired check](../results/ubuntu-timezone-20261231.json) passed all
+eight fresh boots on standard Server kernels at `ff628e5` and the Linux
+6.12.121 controls. AArch64 TCG and x86-64 KVM each ran with one and four
+CPUs. Each boot started in UTC. We replaced the `/etc/localtime` symlink
+with one for Chicago and then restored UTC. PID 1 reported both changes
+and recalculated the same 12 timers each time, including `fstrim.timer`.
+The guest restored its original logging settings, and the runner checked
+each disk offline after shutdown. Other warnings remain. See the original
+[warning comparison](#warning-comparison-on-2026-12-31) for context.
+
+Use a complete cloud run from the same machine as in the
+[service test](#how-to-reproduce). Each check uses fresh copies of that
+disk. On x86-64 add `--x86_64` to the kernel build. Replay needs the
+original launch inputs, raw serial logs and disk copies.
+
+```sh
+kernel=$(bash scripts/linux_build.sh --network --server-root)
+for n in 1 4; do
+    out="target/timezone-$n"
+    python3 -B compat/ubuntu/timezone_check.py "$out" --cloud-run "$cloud" --kernel "$kernel" --cpus "$n"
+    python3 -B compat/ubuntu/timezone_check.py "$out" --cloud-run "$cloud" --kernel "$kernel" --cpus "$n" --review
+done
+```
+
+The checker rejects missing, repeated or out-of-order notices,
+fewer than 12 timer names, differing timer sets at either change or
+across kernels, and the previous watch setup warning.
 
 Ubuntu's systemd 259.9 [watches the symlink itself](https://github.com/systemd/systemd/blob/v259.9/src/core/manager.c#L406-L435).
 It opens `/etc/localtime` with `O_PATH | O_NOFOLLOW` and installs the

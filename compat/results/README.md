@@ -99,6 +99,12 @@ paired results. The [workload and reproduction steps](../ubuntu/service.md)
 describe the signal handshake, descriptor pressure, memory samples,
 SQLite checks and differences from the Linux and earlier Keruba warnings.
 
+The [timezone record](ubuntu-timezone-20261231.json) adds eight boots at
+`ff628e5` and Linux 6.12.121. [PID 1 noticed both link replacements](../ubuntu/service.md#watching-the-timezone-file)
+and recalculated the same 12 timers on each transition. The record includes
+timer set digests, serial, guest and kernel hashes, and offline disk checks.
+The original service record still includes the earlier setup warning.
+
 ## Anonymous address reservations
 
 [Eight reservation cases](reservations-20261231.json) matched Linux on

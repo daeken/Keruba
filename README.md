@@ -82,6 +82,9 @@ five times per boot. It handles a signal during a pipe read, recovers from
 running out of file descriptors and commits a row to SQLite on each start.
 After a clean shutdown, Linux and Keruba could each read the other's five
 rows and previous boot journal on both architectures.
+A [separate check](compat/ubuntu/service.md#watching-the-timezone-file)
+confirmed that systemd noticed both the switch to Chicago time and the
+return to UTC. It recalculated the same 12 timers each time.
 
 **Disk activity can still stall other programs.** Grouping ext4 reads
 reduced the number of requests on one workload from 18,138 reads to
