@@ -94,6 +94,34 @@ mount-option probes, missing netlink, a timezone event failure reporting
 The successful starts say nothing about those facilities. No new warning
 text appeared in the 16 reviewed boots.
 
+## Temporary file cleanup
+
+A scheduled run of `systemd-tmpfiles-clean.service` on Arm at `09fd064`
+failed with `211/IOPRIO` while the application service was running. The
+application still passed all five starts. An explicit start on x86-64 at
+`db45c7e` reproduced the failure. The systemd unit requests idle I/O
+priority before executing the program. Keruba now implements
+[per-thread I/O priorities](../thread-ioprio/README.md). Its synchronous
+block driver still handles requests in submission order.
+
+The [record](../results/ubuntu-cleanup-20261231.json) includes both
+failures and eight paired boots at `596c58c` and Linux 6.12.121. Each
+boot uses its own copy of the pristine root. The [guest](cleanup_guest.py)
+checks the installed class and starts the unmodified unit twice. It
+requires two increasing start timestamps and successful normal exits.
+The [reviewer](cleanup_check.py) checks that systemd still reports
+`running`, compares warnings with the existing cloud run and checks
+each stopped filesystem offline. Starting the unit explicitly avoids
+depending on how long a boot takes.
+
+```sh
+for n in 1 4; do
+    out="target/ubuntu-cleanup-$n"
+    python3 -B compat/ubuntu/cleanup_check.py "$out" --cloud-run "$cloud" --kernel "$kernel" --cpus "$n"
+    python3 -B compat/ubuntu/cleanup_check.py "$out" --cloud-run "$cloud" --kernel "$kernel" --cpus "$n" --review
+done
+```
+
 ## Watching the timezone file
 
 The [paired check](../results/ubuntu-timezone-20261231.json) passed all

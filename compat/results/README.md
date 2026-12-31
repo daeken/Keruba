@@ -144,6 +144,12 @@ and recalculated the same 12 timers on each transition. The record includes
 timer set digests, serial, guest and kernel hashes, and offline disk checks.
 The original service record still includes the earlier setup warning.
 
+The [cleanup record](ubuntu-cleanup-20261231.json) preserves a failed
+timer-triggered cleanup on Arm and its reproduction on x86-64. At
+`596c58c`, [two explicit starts](../ubuntu/service.md#temporary-file-cleanup)
+of the installed unit passed in each of eight boots across the two
+architectures, kernels and CPU counts.
+
 ## Anonymous address reservations
 
 [Eight reservation cases](reservations-20261231.json) matched Linux on

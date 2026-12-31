@@ -90,8 +90,10 @@ each run their TLS destructor and disappear from `/proc/self/task` on exit.
 
 [I/O priorities](compat/thread-ioprio/README.md) follow individual
 threads through creation, fork and exec. This lets systemd request the
-idle I/O class for its temporary file cleanup job. Disk operations are
-still synchronous, so priority has no effect on disk request ordering.
+idle I/O class for its temporary file cleanup job. That job previously
+exited with `211/IOPRIO`. [Two starts per boot](compat/ubuntu/service.md#temporary-file-cleanup)
+now pass on both architectures. Disk operations are still synchronous,
+so priority has no effect on disk request ordering.
 
 Alpine's musl uses a different way to wake several threads waiting on
 a condition variable. It asks the kernel to move waiters to the mutex
