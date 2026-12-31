@@ -360,6 +360,13 @@ test process migration, register preservation, per-CPU accounting and
 shutdown with children still running. Two overlapping Dropbear sessions
 also run on each kernel at one and four CPUs.
 
+A failed check leaves the whole run failed. Independent checks still
+run, even after a build or reference boot fails. The manifest records a
+skipped check's missing files or failed prerequisites. For example, a
+bad two-CPU Linux transcript blocks that pair while three- and four-CPU
+boots still run. The [network reviewer](../compat/review-linux-check.py)
+requires a complete successful run, including both format checks.
+
 Four more boots run the [filesystem checks](../compat/shell/README.md) in a BusyBox
 shell that opens a hard link, moves it between directories and deletes
 it. `readlink /proc/self/fd/3` follows that alias. Reopening the descriptor
@@ -375,7 +382,7 @@ after 8,487 retirements.
 
 The [network comparison](../compat/results/arm64-2026-12-31.json)
 covers 21 matching batch cases and the exact interactive transcript.
-In the [latest AArch64 regression runs](progress.md#aarch64-regression-checks-after-alpine),
+In the [AArch64 regression runs after Alpine](progress.md#aarch64-regression-checks-after-alpine),
 the network run passed all 29 checks and the combined network and SMP
 run passed all 42. Both passed independent review. Two preceding
 attempts failed when Linux reordered the Ctrl-C echo on some multicore
@@ -401,7 +408,7 @@ With the [pinned verifier](verification.md) installed, use
 python3 -B verification/verify.py --linked
 ```
 
-This runs the 24 suites for code shared with kernel builds. Omit
+This runs the 30 suites for code shared with kernel builds. Omit
 `--linked` to include the standalone proofs and tool checks. See the
 [proof results](progress.md#proof-status) for the counts and the
 [guide to individual contracts](verification.md) for scope and assumptions.

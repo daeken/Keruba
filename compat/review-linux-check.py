@@ -497,14 +497,14 @@ def review(out):
     require(CHECK["inputs"](True) == root["inputs"] and CHECK["harness"](True) == root["harness"]
             and hashlib.sha256(json.dumps(root["inputs"], sort_keys=True).encode()).hexdigest()
             == root["inputs_sha256"], "sources changed")
-    checks = "format image-tests image-lint image-guest-lint image-build smoke-oracles smoke".split()
+    checks = "rust-host format image-tests image-lint image-guest-lint image-build smoke-oracles smoke".split()
     if root["smp"]:
         checks.append("smoke-4cpu")
-    checks += ["collector-tests", "archive", "linux", "paired"]
+    checks += ["collector-tests", "rust-sysroot", "archive", "linux", "paired"]
     if root["smp"]:
         checks += ["linux-2cpu", "paired-2cpu", "linux-3cpu", "paired-3cpu", "linux-4cpu", "paired-4cpu"]
     checks += """system-cpio busybox-init task-names shell-linux shell-keruba shell-metadata
-                network-tests network-lint network-guest-lint network-build network-smoke""".split()
+                network-format network-tests network-lint network-guest-lint network-build network-smoke""".split()
     if root["smp"]:
         checks.append("network-smoke-4cpu")
     checks += """ssh-reference-tests ssh-pair-tests ssh-series-tests ssh-pair ssh-shell
@@ -517,8 +517,8 @@ def review(out):
         checks += ["smp-options", "smp-oracles", "smp"]
     if root["stress"]:
         checks += ["immediate-linux", "immediate-keruba"]
-    require([c["name"] for c in root["checks"]] == checks and all(c["status"] == 0 for c in root["checks"]),
-            "incomplete run")
+    require([c["name"] for c in root["checks"]] == checks
+            and all(c["status"] == 0 and "error" not in c for c in root["checks"]), "incomplete run")
     check_files(out, root["kernels"])
     check_files(out, {c["name"] + ".log": c["log_sha256"] for c in root["checks"]})
     corpus = busybox(out, root)

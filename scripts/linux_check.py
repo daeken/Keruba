@@ -66,132 +66,193 @@ def save(out, manifest):
 
 
 def run_checks(opts, out, manifest):
-    def run(name, *argv, env=None):
-        cmd = list(map(str, argv))
-        print("Checking", name, flush=True)
-        entry = {"name": name, "command": cmd}
-        manifest["checks"].append(entry)
-        save(out, manifest)
-        log = out / (name + ".log")
-        with log.open("xb") as output:
-            result = subprocess.run(cmd, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)
-        entry.update(status=result.returncode, log_sha256=sha(log))
-        save(out, manifest)
-        if result.returncode:
-            print(log.read_text(errors="replace")[-3000:], file=sys.stderr)
-            raise RuntimeError(f"{name} failed, see {log}")
-
+    completed = set()
     failures = []
 
-    def observe(name, *argv, env=None):
-        # Compare independent boots even after a transcript mismatch. Build
-        # steps and harness self-tests still fail immediately. An observation
-        # failure always fails the complete run, even if later guests pass.
-        try:
-            run(name, *argv, env=env)
-        except RuntimeError as error:
-            failures.append(str(error))
-            return False
-        return True
+    def run(name, *argv, env=None, needs=(), files=(), finish=None):
+        cmd = [str(value) if value is not None else None for value in argv]
+        entry = {"name": name, "command": cmd}
+        manifest["checks"].append(entry)
+        blocked = [check for check in needs if check not in completed]
+        missing = [str(path) for path in files if not path.is_file()]
+        if blocked or missing:
+            entry.update(status=None, skipped={"blocked_by": blocked, "missing_inputs": missing})
+            reasons = [f"blocked by {', '.join(blocked)}"] if blocked else []
+            if missing:
+                reasons.append(f"unavailable inputs {', '.join(missing)}")
+            message = f"{name} skipped: {'; '.join(reasons)}"
+            failures.append(message)
+            print(message, file=sys.stderr, flush=True)
+            save(out, manifest)
+            return
 
-    def rustc(*args):
-        return subprocess.check_output(["rustc", *args], cwd=ROOT, text=True).strip()
+        print("Checking", name, flush=True)
+        save(out, manifest)
+        log = out / (name + ".log")
+        entry["status"] = None
+        try:
+            with log.open("xb") as output:
+                result = subprocess.run(cmd, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)
+            entry["status"] = result.returncode
+            if result.returncode == 0 and finish is not None:
+                finish(log)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            entry["error"] = str(error)
+            print(f"{name}: {error}", file=sys.stderr)
+        finally:
+            if log.is_file():
+                entry["log_sha256"] = sha(log)
+            save(out, manifest)
+        if entry["status"] != 0 or "error" in entry:
+            if "log_sha256" in entry:
+                print(log.read_text(errors="replace")[-3000:], file=sys.stderr)
+            failures.append(f"{name} failed, see {log}")
+        else:
+            completed.add(name)
+
+    host = None
+    lld = None
+
+    def load_host(log):
+        nonlocal host
+        manifest["rust"] = log.read_text().strip()
+        host = next((line[6:] for line in manifest["rust"].splitlines() if line.startswith("host: ")), None)
+        if not host:
+            raise ValueError("rustc -vV did not identify the host target")
+
+    def load_linker(log):
+        nonlocal lld
+        sysroot = Path(log.read_text().strip())
+        if not sysroot.is_absolute():
+            raise ValueError("rustc returned an invalid sysroot")
+        lld = sysroot / "lib/rustlib" / host / "bin/rust-lld"
 
     def profile(network):
         name = "network" if network else "image"
         cargo = (("--manifest-path", NETWORK) if network
                  else ("-p", "keruba-linux", "--features", "image"))
-        run(f"{name}-tests", "cargo", "test", *CARGO, *cargo, "--target", host)
+        run(f"{name}-tests", "cargo", "test", *CARGO, *cargo, "--target", host, needs=("rust-host",))
         run(f"{name}-lint", "cargo", "clippy", *CARGO, *cargo, "--target", host,
-            "--tests", "--", "-D", "warnings")
+            "--tests", "--", "-D", "warnings", needs=("rust-host",))
         target = ROOT / "target/linux" / name
         guest = (*cargo, "--bin", "keruba-linux")
         run(f"{name}-guest-lint", "cargo", "clippy", *CARGO, *guest, "--release",
             "--", "-D", "warnings", env={**os.environ, "CARGO_TARGET_DIR": str(target)})
-        run(f"{name}-build", "bash", "scripts/linux_build.sh", *(["--network"] if network else []))
         image = out / f"{name}.Image"
-        shutil.copyfile(target / "Image", image)
-        manifest["kernels"][image.name] = sha(image)
+
+        def snapshot(_log):
+            shutil.copyfile(target / "Image", image)
+            manifest["kernels"][image.name] = sha(image)
+
+        run(f"{name}-build", "bash", "scripts/linux_build.sh", *(["--network"] if network else []),
+            finish=snapshot)
         return image
 
     def probes(kernel, network=False):
         prefix = "network-" if network else ""
+        build = "network-build" if network else "image-build"
         for cpus in ((1, 4) if opts.smp else (1,)):
             suffix = "" if cpus == 1 else "-4cpu"
             run(prefix + "smoke" + suffix, *PYTHON, "scripts/linux_smoke.py",
                 *(["--network"] if network else []), "--pty-exec", "--kernel", kernel,
-                "--cpus", str(cpus), "--out", out / (prefix + "guest" + suffix))
+                "--cpus", str(cpus), "--out", out / (prefix + "guest" + suffix), needs=(build,))
 
-    manifest["rust"] = rustc("-vV")
-    host = next(s[6:] for s in manifest["rust"].splitlines() if s.startswith("host: "))
+    def paired_checks(image):
+        m4 = ORACLE / "m4-busybox"
+        busybox = m4 / "build/busybox"
+        config = m4 / "build/.config"
+        source = m4 / "inputs/busybox-1.37.0.tar.bz2"
+        linux = ORACLE / "6.12.121/out/Image"
+        linux_config = linux.with_name("config")
+        archive = out / "archive/initramfs.cpio"
+        shell_files = (busybox, linux)
+
+        run("rust-sysroot", "rustc", "--print", "sysroot", needs=("rust-host",), finish=load_linker)
+        linker_files = (lld,) if lld is not None else ()
+        run("archive", *PYTHON, BUSYBOX, "build", "--clang", opts.clang, "--linker", lld,
+            "--busybox", busybox, "--busybox-config", config, "--busybox-source", source,
+            "--out", archive.parent, needs=("rust-sysroot",), files=(busybox, config, source, *linker_files))
+        for cpus in (range(1, 5) if opts.smp else (1,)):
+            suffix = f"-{cpus}cpu" if cpus > 1 else ""
+            baseline, paired = "linux" + suffix, "paired" + suffix
+            run(baseline, *PYTHON, BUSYBOX, "linux", "--image", linux, "--config", linux_config,
+                "--archive", archive, "--cpus", str(cpus), "--out", out / baseline,
+                needs=("archive",), files=(linux, linux_config, archive, archive.with_name("archive.json")))
+            run(paired, *PYTHON, BUSYBOX, "paired", "--baseline", out / baseline / "manifest.json",
+                "--kernel", image, "--keruba-revision", "source-" + manifest["inputs_sha256"],
+                "--cpus", str(cpus), "--out", out / paired, needs=("image-build", baseline),
+                files=(out / baseline / "manifest.json",))
+
+        run("system-cpio", *PYTHON, "compat/shell/test_cpio.py", "--linux-image", linux,
+            "--kernel", image, "--out", out / "system-cpio", needs=("image-build",), files=shell_files)
+        run("busybox-init", *PYTHON, "compat/shell/test_cpio.py", "--busybox-init", "--linux-image", linux,
+            "--kernel", image, "--out", out / "busybox-init", needs=("image-build",), files=shell_files)
+        # Smoke compiles these before booting any case. Fresh binaries are
+        # usable here even when a separate smoke observation fails.
+        task_files = tuple(out / "guest" / (probe + ".elf")
+                           for probe in ("task-name", "execat-groups", "execat-helper"))
+        run("task-names", *PYTHON, "compat/shell/test_cpio.py", "--task-probes", out / "guest",
+            "--linux-image", linux, "--kernel", image, "--out", out / "task-names",
+            needs=("image-build",), files=(*shell_files, *task_files))
+        terminal_env = os.environ.copy()
+        terminal_env.pop("KERUBA_SMP_CPUS", None)
+        stress_cpus = "4" if opts.smp else "1"
+        if opts.smp:
+            terminal_env["KERUBA_SMP_CPUS"] = "4"
+        shells = (("linux", "--linux-image", linux, (), shell_files),
+                  ("keruba", "--kernel", image, ("image-build",), (busybox,)))
+        for name, flag, kernel, needs, files in shells:
+            run(f"shell-{name}", *PYTHON, "compat/shell/test_shell.py", flag, kernel,
+                env=terminal_env, needs=needs, files=files)
+        run("shell-metadata", *PYTHON, "compat/shell/test_metadata.py", "--linux-image", linux,
+            "--kernel", image, "--out", out / "shell-metadata", needs=("image-build",), files=shell_files)
+        if opts.network:
+            run("network-format", "cargo", "fmt", "--check", "--manifest-path", NETWORK)
+            net = profile(True)
+            probes(net, True)
+            for suite in ("reference", "pair", "series"):
+                run(f"ssh-{suite}-tests", *PYTHON, f"compat/dropbear/test_run_ssh_{suite}.py")
+            ssh_files = (busybox, *(ORACLE / "dropbear/build-c" / name for name in ("dropbear", "dropbearkey")))
+            run("ssh-pair", *PYTHON, "compat/dropbear/run-ssh-pair.py", "--keruba", net,
+                "--out", out / "ssh", needs=("network-build",), files=(*ssh_files, linux))
+            run("ssh-shell", *PYTHON, "compat/dropbear/test_linux_ssh.py", "-v",
+                env={**terminal_env, "KERUBA_SSH_TEST_KERNEL": str(net)},
+                needs=("network-build",), files=ssh_files)
+            for cpus in ((1, 4) if opts.smp else (1,)):
+                prefix = "concurrent" if cpus == 1 else "concurrent-smp"
+                for name, kernel, needs, files in (
+                    ("linux", linux, (), (*ssh_files, linux)),
+                    ("keruba", net, ("network-build",), ssh_files),
+                ):
+                    case = f"{prefix}-{name}"
+                    run(case, *PYTHON, "compat/dropbear/test_concurrent.py", "--kernel", kernel,
+                        "--cpus", str(cpus), "--out", out / case, needs=needs, files=files)
+            if opts.stress:
+                run("ssh-series", *PYTHON, "compat/dropbear/run-ssh-series.py",
+                    "--kernel", net, "--cpus", stress_cpus, "--count", "25", "--out", out / "ssh-series",
+                    needs=("network-build",), files=ssh_files)
+        if opts.smp:
+            run("smp-options", *PYTHON, "scripts/linux_cpus_test.py")
+            run("smp-oracles", *PYTHON, "scripts/linux_smp.py", "--selftest")
+            run("smp", *PYTHON, "scripts/linux_smp.py", "--image", linux, "--busybox", busybox,
+                "--kernel", image, "--clang", opts.clang, "--linker", lld, "--out", out / "smp",
+                *(["--network-kernel", net] if opts.network else []),
+                needs=("image-build", "rust-sysroot", *(["network-build"] if opts.network else [])),
+                files=(*shell_files, *linker_files))
+        if opts.stress:
+            for name, flag, kernel, needs, files in shells:
+                run(f"immediate-{name}", *PYTHON, "compat/shell/test_immediate.py", flag, kernel,
+                    "--cpus", stress_cpus, "--iterations", "500", "--out", out / f"immediate-{name}",
+                    needs=needs, files=files)
+
+    run("rust-host", "rustc", "-vV", finish=load_host)
     run("format", "cargo", "fmt", "--check", "-p", "keruba-linux")
     image = profile(False)
     run("smoke-oracles", *PYTHON, "scripts/linux_smoke.py", "--selftest")
     probes(image)
     run("collector-tests", *PYTHON, "compat/test_run_busybox_reference.py")
-    if not opts.paired:
-        return
-    m4 = ORACLE / "m4-busybox"
-    linux = ORACLE / "6.12.121/out"
-    lld = Path(rustc("--print", "sysroot")) / "lib/rustlib" / host / "bin/rust-lld"
-    run("archive", *PYTHON, BUSYBOX, "build", "--clang", opts.clang, "--linker", lld,
-        "--busybox", m4 / "build/busybox", "--busybox-config", m4 / "build/.config",
-        "--busybox-source", m4 / "inputs/busybox-1.37.0.tar.bz2", "--out", out / "archive")
-    for cpus in (range(1, 5) if opts.smp else (1,)):
-        suffix = f"-{cpus}cpu" if cpus > 1 else ""
-        baseline, paired = "linux" + suffix, "paired" + suffix
-        if not observe(baseline, *PYTHON, BUSYBOX, "linux", "--image", linux / "Image",
-                       "--config", linux / "config", "--archive", out / "archive/initramfs.cpio",
-                       "--cpus", str(cpus), "--out", out / baseline):
-            # The paired collector requires an accepted Linux baseline at this count.
-            continue
-        observe(paired, *PYTHON, BUSYBOX, "paired", "--baseline", out / baseline / "manifest.json",
-                "--kernel", image, "--keruba-revision", "source-" + manifest["inputs_sha256"],
-                "--cpus", str(cpus), "--out", out / paired)
-    observe("system-cpio", *PYTHON, "compat/shell/test_cpio.py", "--linux-image", linux / "Image",
-            "--kernel", image, "--out", out / "system-cpio")
-    observe("busybox-init", *PYTHON, "compat/shell/test_cpio.py", "--busybox-init", "--linux-image", linux / "Image",
-            "--kernel", image, "--out", out / "busybox-init")
-    observe("task-names", *PYTHON, "compat/shell/test_cpio.py", "--task-probes", out / "guest",
-            "--linux-image", linux / "Image", "--kernel", image, "--out", out / "task-names")
-    terminal_env = os.environ.copy()
-    terminal_env.pop("KERUBA_SMP_CPUS", None)
-    stress_cpus = "4" if opts.smp else "1"
-    if opts.smp:
-        terminal_env["KERUBA_SMP_CPUS"] = "4"
-    for name, flag, kernel in (("linux", "--linux-image", linux / "Image"), ("keruba", "--kernel", image)):
-        observe(f"shell-{name}", *PYTHON, "compat/shell/test_shell.py", flag, kernel, env=terminal_env)
-    observe("shell-metadata", *PYTHON, "compat/shell/test_metadata.py", "--linux-image", linux / "Image",
-            "--kernel", image, "--out", out / "shell-metadata")
-    if opts.network:
-        net = profile(True)
-        probes(net, True)
-        for suite in ("reference", "pair", "series"):
-            run(f"ssh-{suite}-tests", *PYTHON, f"compat/dropbear/test_run_ssh_{suite}.py")
-        observe("ssh-pair", *PYTHON, "compat/dropbear/run-ssh-pair.py", "--keruba", net,
-                "--out", out / "ssh")
-        observe("ssh-shell", *PYTHON, "compat/dropbear/test_linux_ssh.py", "-v",
-                env={**terminal_env, "KERUBA_SSH_TEST_KERNEL": str(net)})
-        for cpus in ((1, 4) if opts.smp else (1,)):
-            prefix = "concurrent" if cpus == 1 else "concurrent-smp"
-            for name, kernel in (("linux", linux / "Image"), ("keruba", net)):
-                case = f"{prefix}-{name}"
-                observe(case, *PYTHON, "compat/dropbear/test_concurrent.py",
-                        "--kernel", kernel, "--cpus", str(cpus), "--out", out / case)
-        if opts.stress:
-            observe("ssh-series", *PYTHON, "compat/dropbear/run-ssh-series.py",
-                    "--kernel", net, "--cpus", stress_cpus, "--count", "25", "--out", out / "ssh-series")
-    if opts.smp:
-        run("smp-options", *PYTHON, "scripts/linux_cpus_test.py")
-        run("smp-oracles", *PYTHON, "scripts/linux_smp.py", "--selftest")
-        observe("smp", *PYTHON, "scripts/linux_smp.py", "--image", linux / "Image",
-                "--busybox", m4 / "build/busybox", "--kernel", image,
-                "--clang", opts.clang, "--linker", lld, "--out", out / "smp",
-                *(["--network-kernel", net] if opts.network else []))
-    if opts.stress:
-        for name, flag, kernel in (("linux", "--linux-image", linux / "Image"), ("keruba", "--kernel", image)):
-            observe(f"immediate-{name}", *PYTHON, "compat/shell/test_immediate.py", flag, kernel,
-                    "--cpus", stress_cpus, "--iterations", "500", "--out", out / f"immediate-{name}")
+    if opts.paired:
+        paired_checks(image)
     if failures:
         raise RuntimeError("\n".join(failures))
 
@@ -220,22 +281,22 @@ def main():
         ORACLE.mkdir(parents=True, exist_ok=True)
         out = Path(tempfile.mkdtemp(dir=ORACLE, prefix="check-"))
     print(f"Evidence in {out}", flush=True)
-    files = inputs(opts.network)
-    tests = harness(opts.network, opts.smp)
-    digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
     manifest = {
-        "schema": "keruba-initramfs-check/1", "result": "incomplete", "inputs": files,
-        "inputs_sha256": digest, "harness": tests, "kernels": {}, "checks": [], "runner_sha256": sha(Path(__file__)),
+        "schema": "keruba-initramfs-check/1", "result": "incomplete", "kernels": {}, "checks": [],
         "paired": opts.paired, "network": opts.network, "stress": opts.stress, "smp": opts.smp,
     }
     try:
+        files = inputs(opts.network)
+        tests = harness(opts.network, opts.smp)
+        digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+        manifest.update(inputs=files, inputs_sha256=digest, harness=tests, runner_sha256=sha(Path(__file__)))
         run_checks(opts, out, manifest)
         if (inputs(opts.network) != files or harness(opts.network, opts.smp) != tests
                 or any(sha(out / name) != expected for name, expected in manifest["kernels"].items())):
             raise RuntimeError("kernel sources, harness or image snapshots changed during the run")
         manifest["result"] = "pass"
     except (RuntimeError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as exc:
-        manifest.update(result="failure", detail=str(exc))
+        manifest.update(result="failure", detail=str(exc) or type(exc).__name__)
         print(f"Check failed: {exc}", file=sys.stderr)
         return 1
     finally:
