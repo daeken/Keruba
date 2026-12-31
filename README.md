@@ -5,8 +5,8 @@ Rust. Its goal is to run ordinary Linux programs unchanged. Today you can
 **boot Alpine on Keruba**, log in over SSH, install packages and keep files
 across reboots. You can also boot **Ubuntu Base 26.04.1** on Arm and use
 Ubuntu's own Bash, GNU utilities and `dpkg` to install local packages.
-A separate disk boots **Ubuntu Server's systemd** as PID 1, starts
-journald and runs a service that checks the system from inside the VM.
+**Ubuntu Server's systemd** runs as PID 1. It can start journald, bring
+up an interactive Bash console and shut the VM down when you exit.
 
 On 64-bit Arm, Keruba starts Alpine's own `/sbin/init` directly from
 a writable ext4 disk. BusyBox runs as process 1. It asks OpenRC to set
@@ -29,7 +29,8 @@ Keruba alpine 0.1.0 Keruba Linux personality aarch64 Linux
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static programs |
 | [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Boots to a shell | Untested |
 | [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | Untested |
-| [Ubuntu Server subset](compat/ubuntu/server.md) | systemd starts journald, runs a service and powers off | Untested |
+| [Ubuntu with systemd](compat/ubuntu/README.md#start-a-systemd-console) | Boots to Bash with journald active | Untested |
+| [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | Untested |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
 runs as root. The test machines have 512 MiB of RAM and room for 16
@@ -85,6 +86,28 @@ Files under `/run` disappear. The serial guest has no network interface.
 For a **temporary SSH session**, follow the [Dropbear setup](compat/alpine/README.md#local-ssh-console)
 and run `python3 -B compat/alpine/console.py --cpus 4`. It forwards a port
 on localhost and throws away its private disk when you exit.
+
+## Boot Ubuntu with systemd on AArch64
+
+Use the [Arm build tools and formatter](#boot-alpine-linux-on-aarch64)
+above. The first two commands fetch Ubuntu's archives. The last one
+builds a disposable ext4 disk and starts a local root shell on four
+virtual CPUs. Allow a few minutes for the first boot.
+
+```sh
+python3 -B compat/ubuntu/base.py fetch
+python3 -B compat/ubuntu/server.py fetch
+python3 -B compat/ubuntu/systemd_console.py run
+```
+
+At `ubuntu# ` try `uname -a`, `cat /proc/1/comm` and
+`systemctl is-active systemd-journald`. Type `exit` to power off.
+[The console image](compat/ubuntu/README.md#start-a-systemd-console)
+combines Ubuntu Base with selected Ubuntu Server files. It keeps
+Ubuntu Base's package database and uses no BusyBox. The full cloud
+installation and multi-user login are outside this image.
+
+[![Ubuntu Bash on four Keruba CPUs showing systemd as PID 1 and journald active](docs/images/ubuntu-aarch64.png)](docs/images/ubuntu-aarch64.png)
 
 ## Boot Ubuntu Base on AArch64
 

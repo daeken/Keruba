@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Local Ubuntu System Console
+Requires=basic.target keruba-console.service
+After=basic.target keruba-console.service

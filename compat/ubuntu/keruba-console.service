@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Interactive Ubuntu Bash on the Local VM Console
+Requires=systemd-journald.service
+After=basic.target systemd-journald.service
+SuccessAction=poweroff
+# Bash can exit with the status of its last command.
+FailureAction=poweroff
+
+[Service]
+Type=idle
+ExecStart=/bin/bash --noprofile --norc -i
+WorkingDirectory=/root
+Environment=HOME=/root TERM=vt100 "PS1=ubuntu# "
+StandardInput=tty-force
+StandardOutput=inherit
+StandardError=inherit
+TTYPath=/dev/console

@@ -22,9 +22,55 @@ Ubuntu's `/bin/bash`. The normal command search path contains Ubuntu's
 programs. When Bash exits, init unmounts `/run`, syncs the disk, remounts
 the root read-only and powers down.
 
-[Ubuntu Server's systemd](server.md) runs as PID 1 on a separate test image.
+For Ubuntu's own init, use the [systemd console](#start-a-systemd-console)
+or the [automated Server service test](server.md).
 Use the [package check](#install-a-local-package) to exercise `dpkg`
 on a persistent disk without a network connection.
+
+## Start a systemd console
+
+This [launcher](systemd_console.py) boots Ubuntu's `/sbin/init` on Arm.
+The disk contains Ubuntu Base and a selection of additional files from
+[Ubuntu Server](server.md). It keeps the original Base files, including
+Bash, glibc and the package database. It adds systemd's binaries,
+libraries and selected units directly. `dpkg` has no separate package
+records for those additions. No BusyBox build is required.
+
+With the [Arm tools and pinned formatter](../../README.md#boot-alpine-linux-on-aarch64)
+available, run these commands from the repository root.
+
+```sh
+python3 -B compat/ubuntu/base.py fetch
+python3 -B compat/ubuntu/server.py fetch
+python3 -B compat/ubuntu/systemd_console.py run
+```
+
+[The default target](keruba-console.target) starts a [Bash service](keruba-console.service)
+on `/dev/console` after the basic system and journald are up. Expect
+a direct root shell with job control and no login prompt. This is a
+local VM for trusted programs. The network has no forwarded ports.
+Use `exit 0` to end the service successfully and power off. If you type
+`exit` after a failed command, Bash can return its last status. Systemd
+will still shut down and will log the unsuccessful exit.
+
+The [screenshot](../../docs/images/ubuntu-aarch64.png) captures the live
+four-CPU session in an xterm.js serial terminal. The header belongs to
+the host terminal. The kernel identifies itself as Keruba 0.1.0, which
+systemd flags as older than its minimum Linux version. Ubuntu reported
+`systemd` for PID 1, `active` for journald and `4` for `nproc`.
+
+To keep files after shutdown, choose a new image path once and reuse the
+second command. Keep one writer per image.
+
+```sh
+python3 -B compat/ubuntu/systemd_console.py create target/ubuntu-console.img
+python3 -B compat/ubuntu/systemd_console.py run --writable target/ubuntu-console.img
+```
+
+Use `--disk PATH` for a disposable copy of a pristine image, `--cpus 1`
+for a single CPU, or `--linux` for the pinned Linux reference. Two
+[offline builds](test_systemd_console.py) produced the same 256 MiB disk
+with SHA-256 `f36c4f0f49fd1049ccd06b70b4a5eceba4f417cd21be417f30eb84105c72e1e7`.
 
 ## Start a shell
 
