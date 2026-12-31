@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 39 cases on 1 and 4 CPUs | 39 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 44 cases on 1 and 4 CPUs | 44 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -82,6 +82,11 @@ moves waiting threads between futex queues. The original timeout and
 wake mask follow each waiter. Two mappings of the same `memfd` can now
 share a queue. Programs can also write through one mapping and read the
 same bytes through the other mapping or the file descriptor.
+
+[Five procfs cases](compat/thread-proc/README.md) let a program see its
+own threads. A worker can look up its name and open descriptors through
+`/proc/thread-self`. A sibling can rename it. Eight detached workers
+each run their TLS destructor and disappear from `/proc/self/task` on exit.
 
 Alpine's musl uses a different way to wake several threads waiting on
 a condition variable. It asks the kernel to move waiters to the mutex

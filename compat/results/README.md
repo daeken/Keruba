@@ -102,6 +102,12 @@ using glibc at `2d9c8b9`. The five suites now cover 39 cases in 40 boots.
 Replay the additional eight with
 `python3 -B compat/threads/record.py review --suite requeue`.
 
+The [procfs archive](thread-proc-20261231/procfs.json) adds
+[five cases](../thread-proc/README.md) at `db45c7e`. The six glibc
+suites cover 44 cases in 48 boots across the recorded revisions.
+Replay the procfs runs with
+`python3 -B compat/threads/record.py review --suite procfs`.
+
 ## Threads on Alpine
 
 The [musl archive](alpine-threads-20261231/manifest.json) keeps all

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Retain or replay the four native pthread baselines from 2026-12-31."""
+"""Retain or replay the native pthread baselines from 2026-12-31."""
 import argparse
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -176,7 +176,31 @@ REQUEUE = Suite(
     binary='requeue-five-dev/fixtures/pthread-{deb}', kernel='mem0-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
-SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE)})
+PROCFS = Suite(
+    name='procfs', result=HERE.parent / 'results/thread-proc-20261231',
+    revision='db45c7e924baae07bb48e01eccbb606a95460023',
+    cases=case_map('proc-identity', 'proc-task-list', 'proc-comm',
+                   'proc-detach', 'proc-descriptor'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'disk_sha256': 'b6fb32948c89a96334838547fae6f69cef026e0c5101196d6b52f885b2115e71',
+            'pthread_sha256': 'b0566ebc0ae407f30f5c9d16335a4d067ddea71be8a2532374b44c5a95d750fd',
+            'keruba_sha256': '17320aba723338f4b31835cbc602bf5dd7ef936dd88a6ef2d22ae75139a2b6d6',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': '6901af3757fb303a2da992a5931c4226d248f1fa2960a092c85fbbfa3b6cbb1a',
+            'pthread_sha256': '555be7d0a31470a543de1218182705c0e8a9036a9ca0dcfae9bd524069a1e3c1',
+            'keruba_sha256': 'abf434f154f02968dbfa15b8f390442ba5c35f75d86714a76b74fef31e3576ae',
+        },
+    }),
+    payload_sha='627000a82d9c432c27ab6c7697c20407641bae846f5f90dc1fa8954105859ffc',
+    capture_prefix='view4', capture_candidate='pview4', disk='thread-proc-dev/fixtures/{deb}/root.img',
+    binary='thread-proc-dev/fixtures/pthread-{deb}', kernel='pview4-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
+SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS)})
 
 
 def require(condition, message):

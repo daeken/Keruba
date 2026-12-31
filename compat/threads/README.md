@@ -1,14 +1,15 @@
 # Thread compatibility
 
-The five native suites cover 39 cases on glibc. This page describes the
+The six native suites cover 44 cases on glibc. This page describes the
 first 13. The others check [cancellation and robust mutexes](../thread-exit/README.md),
-[synchronization](../thread-sync/README.md), [process and signal behavior](../thread-process/README.md)
-and [direct futex requeue and shared memfd operations](../thread-requeue/README.md).
+[synchronization](../thread-sync/README.md), [process and signal behavior](../thread-process/README.md),
+[direct futex requeue and shared memfd operations](../thread-requeue/README.md)
+and [per-thread procfs views](../thread-proc/README.md).
 Each has a separate [paired boot record](../results/README.md#threads-on-ubuntu).
-Replay all five archives from the repository root with Python 3.11 or newer.
+Replay all six archives from the repository root with Python 3.11 or newer.
 
 ```sh
-for suite in native exit sync process requeue; do
+for suite in native exit sync process requeue procfs; do
     python3 -B compat/threads/record.py review --suite "$suite" || exit 1
 done
 ```

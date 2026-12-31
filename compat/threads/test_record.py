@@ -160,5 +160,22 @@ class RequeueRecordTests(unittest.TestCase):
                     record.check_boot(raw.replace(old, b'other', 1), b'', 0, 'aarch64', 4, 'keruba', suite=suite)
 
 
+class ProcRecordTests(unittest.TestCase):
+    def test_replay_procfs_and_detached_threads(self):
+        suite = record.PROCFS
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        self.assertEqual(suite.capture_name('keruba-a4'), 'view4-pview4-a4')
+        self.assertEqual(suite.capture_name('linux-x1'), 'view4-linux-x1')
+
+    def test_reject_changed_task_listing_or_missing_destructor_even_after_clean_exit(self):
+        suite = record.PROCFS
+        raw = (suite.result / 'procfs/keruba-a4.serial.bin').read_bytes()
+        for old in (b'exact live group', b'each ran its own TLS destructor'):
+            with self.subTest(old=old):
+                self.assertIn(old, raw)
+                with self.assertRaisesRegex(ValueError, 'payload changed'):
+                    record.check_boot(raw.replace(old, b'other', 1), b'', 0, 'aarch64', 4, 'keruba', suite=suite)
+
+
 if __name__ == '__main__':
     unittest.main()
