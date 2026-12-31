@@ -72,6 +72,13 @@ ACLs on disk without enforcing them. All processes run as root in a
 private VM. Threads that share an address space, netlink and several
 cgroup features remain open.
 
+At `488791b` the Server and smaller Ubuntu configurations passed 432
+and 407 hosted tests respectively. Each count includes 15 extra
+filesystem tests with real ext4 images. These exercised Linux-created
+journal and orphan records, interrupted writeback, checksums and file
+updates. The input hashes were unchanged. All four output images from
+the volume and VFS write tests passed `e2fsck`.
+
 ## Alpine on AArch64
 
 **31 December 2026 UTC.** [Alpine 3.25.1](../compat/alpine/README.md)
@@ -470,6 +477,11 @@ obligations, ten concern the Linux personality and platform. User copies need st
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The full run at `fb19299` also checked the standalone byte-range,
+  authority and memory-planning code. Verus reported 1, 217 and 60
+  verified items respectively. All 33 tooling tests, 28 authority
+  tests and 24 planner tests passed. These components each have their
+  own assumptions about the rest of the system.
 - The [shared mapping limit proof](../verification/shared-budget/README.md)
   checks the decision used during journal rotation. Given accurate
   counts, an alias uses one cache page and one reservation for each

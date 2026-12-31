@@ -66,7 +66,9 @@ Never run two writers on the same disk. Exit the shell and wait for
 
 At the `ubuntu#` prompt, ask Ubuntu's systemd to run the installed
 Python interpreter. This temporary service lives under `/run` and
-disappears on reboot.
+disappears on reboot. Under emulation, `systemctl daemon-reload` can
+take a minute while systemd reads the unit files. Wait for the prompt
+to return before starting the service.
 
 ```sh
 printf '%s\n' '[Unit]' 'Description=Keruba Python example' \
