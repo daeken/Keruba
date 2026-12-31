@@ -6,9 +6,9 @@
 //! contract. Clearing the live state or losing a completion stops submission
 //! for the rest of the boot. Reset is bounded and never releases DMA storage.
 
-#[cfg(not(test))]
-use super::{CONFIG, Device, ENODEV, IRQ_CONFIG, Reg, barrier, deadline, discover, wait_step};
 use super::{Descriptor, EIO, EOPNOTSUPP, Page, Rings, SplitQueue};
+#[cfg(not(test))]
+use super::{Device, ENODEV, IRQ_CONFIG, Reg, barrier, deadline, transport, wait_step};
 use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 
 #[path = "virtio_block_range.rs"]
@@ -323,22 +323,15 @@ impl Drop for Block {
 }
 
 #[cfg(not(test))]
-fn read_config_word(device: &Device, offset: usize) -> u32 {
-    // SAFETY: callers use only the aligned capacity and block size words
-    // in this fixed, identity-mapped block transport's config window.
-    u32::from_le(unsafe { read_volatile((device.base + CONFIG + offset) as *const u32) })
-}
-
-#[cfg(not(test))]
 fn geometry(device: &Device, features: u32) -> Result<(u64, u32), i32> {
     let limit = deadline();
     loop {
         device.check_live()?;
         let generation = device.read(Reg::ConfigGeneration);
-        let lo = read_config_word(device, 0);
-        let hi = read_config_word(device, 4);
+        let lo = device.transport.config_word(0)?;
+        let hi = device.transport.config_word(4)?;
         let sector_size = if features & F_BLK_SIZE != 0 {
-            read_config_word(device, 20) as usize
+            device.transport.config_word(20)? as usize
         } else {
             SECTOR_SIZE
         };
@@ -360,7 +353,7 @@ fn geometry(device: &Device, features: u32) -> Result<(u64, u32), i32> {
 ///
 /// Call from CPU 0 after installing the privileged transport mapping and
 /// before starting any AP or EL0 context. The launcher must provide the
-/// fixed QEMU topology, coherent identity DMA, and a fixed backing disk.
+/// fixed QEMU topology, coherent guest-physical DMA, and a fixed backing disk.
 /// Only CPU 0 may service the returned handle, including during shutdown.
 #[cfg(not(test))]
 pub(crate) unsafe fn claim_block() -> Result<Block, i32> {
@@ -373,7 +366,7 @@ pub(crate) unsafe fn claim_block() -> Result<Block, i32> {
         }
         write_volatile(claimed, true);
     }
-    let mut device = discover()?.block.ok_or(ENODEV)?;
+    let mut device = Device::open(transport::discover()?.block.ok_or(ENODEV)?)?;
     // SAFETY: the successful claim owns the private static DMA pin.
     let queue = unsafe { BlockQueue::new(addr_of_mut!(BLOCK_QUEUE)) };
     let initialized = (|| {

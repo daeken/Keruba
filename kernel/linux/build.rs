@@ -5,9 +5,20 @@ fn main() {
         println!("cargo:rustc-cfg=keruba_network");
         root = root.join("../linux");
     }
-    let linker = root.join("linker.ld");
+    println!("cargo:rustc-check-cfg=cfg(keruba_x86)");
+    println!("cargo:rerun-if-env-changed=KERUBA_X86_TEST");
+    let guest = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none");
+    let x86 = if guest {
+        std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
+    } else {
+        std::env::var("KERUBA_X86_TEST").as_deref() == Ok("1")
+    };
+    if x86 {
+        println!("cargo:rustc-cfg=keruba_x86");
+    }
+    let linker = root.join(if x86 { "linker-x86_64.ld" } else { "linker.ld" });
     println!("cargo:rerun-if-changed={}", linker.display());
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") {
+    if guest {
         println!(
             "cargo:rustc-link-arg-bin=keruba-linux=-T{}",
             linker.display()

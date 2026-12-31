@@ -11,6 +11,9 @@ const HEAP_END: usize = 0x0800_0000;
 const FIXED: usize = 0x10;
 const ANON: usize = 0x20;
 const NOREPLACE: usize = 0x100000;
+// The native x86 adapter can honor MAP_32BIT with this mapping arena.
+#[cfg(keruba_x86)]
+const _: () = assert!(END <= 1 << 31);
 
 fn protection(prot: usize) -> Result<Perm> {
     match prot {

@@ -1,6 +1,11 @@
 //! Syscall integration for the bounded single-thread signal model.
 use crate::{Kernel, RESUME, RETRY, State};
-use keruba_linux::signal::{self, Action, SignalInfo, UserState};
+#[cfg(not(keruba_x86))]
+use keruba_linux::signal::UserState;
+use keruba_linux::signal::{self, Action, SignalInfo};
+
+#[cfg(keruba_x86)]
+mod x86;
 
 const ESRCH: i32 = 3;
 const EINTR: i32 = 4;
@@ -15,6 +20,8 @@ fn put(b: &mut [u8], off: usize, v: u64) {
     b[off..off + 8].copy_from_slice(&v.to_le_bytes())
 }
 fn sig(n: usize, allow_zero: bool) -> Result<u8, i32> {
+    #[cfg(keruba_x86)]
+    let n = n as u32 as usize;
     if n <= 64 && (n != 0 || allow_zero) {
         Ok(n as u8)
     } else {
@@ -24,6 +31,7 @@ fn sig(n: usize, allow_zero: bool) -> Result<u8, i32> {
 fn signed(n: usize) -> i32 {
     n as u32 as i32
 }
+#[cfg(not(keruba_x86))]
 fn state_of(r: &crate::memory::Registers) -> UserState {
     UserState {
         x: r.x,
@@ -35,6 +43,7 @@ fn state_of(r: &crate::memory::Registers) -> UserState {
         simd: r.simd,
     }
 }
+#[cfg(not(keruba_x86))]
 fn restore(r: &mut crate::memory::Registers, s: &UserState) {
     r.x = s.x;
     r.sp = s.sp;
@@ -43,9 +52,6 @@ fn restore(r: &mut crate::memory::Registers, s: &UserState) {
     r.fpcr = s.fpcr;
     r.fpsr = s.fpsr;
     r.simd = s.simd;
-}
-fn default_ignored(sig: u8) -> bool {
-    matches!(sig, 17 | 18 | 23 | 28)
 }
 fn default_stopped(sig: u8) -> bool {
     matches!(sig, 19..=22)
@@ -84,6 +90,9 @@ impl Kernel<'_> {
                 self.send(tid, info)?;
                 Ok(0)
             }
+            #[cfg(keruba_x86)]
+            132 => self.sigaltstack_x86(a[0], a[1]),
+            #[cfg(not(keruba_x86))]
             132 => {
                 // No alternate signal stacks are implemented.
                 if a[0] != 0 {
@@ -139,6 +148,10 @@ impl Kernel<'_> {
                 if new.is_some() && (s == signal::SIGKILL || s == signal::SIGSTOP) {
                     return Err(EINVAL);
                 }
+                #[cfg(keruba_x86)]
+                if let Some(new) = new {
+                    self.task_mut().signals.set_action(s, new)?;
+                }
                 if a[2] != 0 {
                     let mut b = [0u8; 32];
                     put(&mut b, 0, old.handler as u64);
@@ -147,6 +160,7 @@ impl Kernel<'_> {
                     put(&mut b, 24, old.mask);
                     self.copyout(a[2], &b)?;
                 }
+                #[cfg(not(keruba_x86))]
                 if let Some(new) = new {
                     self.task_mut().signals.set_action(s, new)?;
                 }
@@ -159,7 +173,12 @@ impl Kernel<'_> {
                 let new = if a[1] != 0 {
                     let mut b = [0u8; 8];
                     self.copyin(a[1], &mut b)?;
-                    if a[0] > 2 {
+                    let how = if cfg!(keruba_x86) {
+                        signed(a[0]) as usize
+                    } else {
+                        a[0]
+                    };
+                    if how > 2 {
                         return Err(EINVAL);
                     }
                     Some(word(&b, 0))
@@ -167,20 +186,27 @@ impl Kernel<'_> {
                     None
                 };
                 let old = self.task().signals.mask();
+                #[cfg(keruba_x86)]
+                if let Some(new) = new {
+                    self.task_mut().signals.set_mask(signed(a[0]), new)?;
+                }
                 if a[2] != 0 {
                     self.copyout(a[2], &old.to_le_bytes())?;
                 }
+                #[cfg(not(keruba_x86))]
                 if let Some(new) = new {
                     self.task_mut().signals.set_mask(a[0] as i32, new)?;
                 }
                 Ok(0)
             }
             136 => {
-                if a[1] != 8 {
+                if a[1] > 8 || (!cfg!(keruba_x86) && a[1] != 8) {
                     return Err(EINVAL);
                 }
                 let pending = self.task().signals.pending() & self.task().signals.mask();
-                self.copyout(a[0], &pending.to_le_bytes())?;
+                if a[1] != 0 {
+                    self.copyout(a[0], &pending.to_le_bytes()[..a[1]])?;
+                }
                 Ok(0)
             }
             137 => {
@@ -212,11 +238,7 @@ impl Kernel<'_> {
                     }
                     self.task_mut().deadline = None;
                     if a[1] != 0 {
-                        let mut b = [0u8; 128];
-                        b[0..4].copy_from_slice(&(info.signal as i32).to_le_bytes());
-                        b[8..12].copy_from_slice(&info.code.to_le_bytes());
-                        b[16..].copy_from_slice(&info.payload);
-                        self.copyout(a[1], &b)?;
+                        self.copyout(a[1], &info.encode())?;
                     }
                     return Ok(info.signal as usize);
                 }
@@ -247,6 +269,15 @@ impl Kernel<'_> {
                 }
                 Err(RETRY)
             }
+            #[cfg(keruba_x86)]
+            138 => self.sigqueue_x86(None, signed(a[0]), a[1], a[2]),
+            #[cfg(keruba_x86)]
+            240 => self.sigqueue_x86(Some(signed(a[0])), signed(a[1]), a[2], a[3]),
+            #[cfg(keruba_x86)]
+            1001 => Err(RETRY), // x86-64 pause
+            #[cfg(keruba_x86)]
+            139 => self.sigreturn_x86(),
+            #[cfg(not(keruba_x86))]
             139 => {
                 let base = self.task().ctx().regs.sp;
                 let mut bytes = [0u8; signal::FRAME_BYTES];
@@ -348,12 +379,16 @@ impl Kernel<'_> {
     /// Deliver pending signals before executing the current task or retrying a
     /// blocked syscall. The caller handles task selection after a stop/exit.
     pub(crate) fn deliver(&mut self) {
+        #[cfg(keruba_x86)]
+        if self.signal_wait_ready_x86() {
+            return;
+        }
         loop {
             let Some((info, action)) = self.task_mut().signals.take() else {
                 return;
             };
             if action.handler == signal::SIG_IGN
-                || (action.handler == signal::SIG_DFL && default_ignored(info.signal))
+                || (action.handler == signal::SIG_DFL && signal::default_ignored(info.signal))
             {
                 continue;
             }
@@ -369,72 +404,78 @@ impl Kernel<'_> {
                 self.exit_current(info.signal as u32);
                 return;
             }
-            let pending = self.task_mut().pending.take();
-            if let Some(call) = pending {
-                let restart =
-                    action.flags & signal::SA_RESTART != 0 && matches!(call.num, 63 | 64 | 260);
-                let errno = self
-                    .sleep_remainder(call.num, call.args)
-                    .err()
-                    .unwrap_or(EINTR);
-                let regs = &mut self.task_mut().ctx_mut().regs;
-                if restart && regs.pc >= 4 {
-                    regs.pc -= 4;
-                    regs.x[..6].copy_from_slice(&call.args);
-                    regs.x[8] = call.num;
-                } else {
-                    regs.x[0] = (-errno as isize) as usize;
+            #[cfg(keruba_x86)]
+            {
+                if self.deliver_x86(info, action).is_ok() || !self.bad_frame_x86(Some(info.signal))
+                {
+                    return;
                 }
-                self.task_mut().deadline = None;
             }
-            // The saved sigsuspend/poll mask, if present, is the mask restored
-            // when the handler returns, not the temporary handler-entry mask.
-            let oldmask = self
+            #[cfg(not(keruba_x86))]
+            {
+                self.deliver_aarch64(info, action);
+                return;
+            }
+        }
+    }
+
+    #[cfg(not(keruba_x86))]
+    fn deliver_aarch64(&mut self, info: SignalInfo, action: Action) {
+        let pending = self.task_mut().pending.take();
+        if let Some(call) = pending {
+            let restart =
+                action.flags & signal::SA_RESTART != 0 && matches!(call.num, 63 | 64 | 260);
+            let errno = self
+                .sleep_remainder(call.num, call.args)
+                .err()
+                .unwrap_or(EINTR);
+            let regs = &mut self.task_mut().ctx_mut().regs;
+            if restart && regs.pc >= 4 {
+                regs.pc -= 4;
+                regs.x[..6].copy_from_slice(&call.args);
+                regs.x[8] = call.num;
+            } else {
+                regs.x[0] = (-errno as isize) as usize;
+            }
+            self.task_mut().deadline = None;
+        }
+        // Return from the handler restores the saved sigsuspend/poll mask.
+        let oldmask = self
+            .task_mut()
+            .saved_mask
+            .take()
+            .unwrap_or_else(|| self.task().signals.mask());
+        let old = state_of(&self.task().ctx().regs);
+        let result = (|| {
+            if !self.executable(action.handler) {
+                return Err(EFAULT);
+            }
+            let restorer = if action.flags & signal::SA_RESTORER != 0 {
+                action.restorer
+            } else {
+                crate::exec::TRAMPOLINE
+            };
+            if !self.executable(restorer) {
+                return Err(EFAULT);
+            }
+            let base = signal::frame_address(old.sp)?;
+            let mut bytes = [0u8; signal::FRAME_BYTES];
+            signal::encode_frame(&mut bytes, base, info, oldmask, &old)?;
+            let next = signal::handler_state(&old, base, info, action, crate::exec::TRAMPOLINE)?;
+            self.check_write(base, bytes.len())?;
+            self.copyout(base, &bytes)?;
+            Ok(next)
+        })();
+        if let Ok(next) = result
+            && self
                 .task_mut()
-                .saved_mask
-                .take()
-                .unwrap_or_else(|| self.task().signals.mask());
-            let old = state_of(&self.task().ctx().regs);
-            let result = (|| {
-                if !self.executable(action.handler) {
-                    return Err(EFAULT);
-                }
-                let restorer = if action.flags & signal::SA_RESTORER != 0 {
-                    action.restorer
-                } else {
-                    crate::exec::TRAMPOLINE
-                };
-                if !self.executable(restorer) {
-                    return Err(EFAULT);
-                }
-                let base = signal::frame_address(old.sp)?;
-                let mut bytes = [0u8; signal::FRAME_BYTES];
-                signal::encode_frame(&mut bytes, base, info, oldmask, &old)?;
-                let next =
-                    signal::handler_state(&old, base, info, action, crate::exec::TRAMPOLINE)?;
-                self.check_write(base, bytes.len())?;
-                self.copyout(base, &bytes)?;
-                Ok(next)
-            })();
-            match result {
-                Ok(next) => {
-                    if self
-                        .task_mut()
-                        .signals
-                        .begin_handler(info.signal, action)
-                        .is_err()
-                    {
-                        self.exit_current(11);
-                        return;
-                    }
-                    restore(&mut self.task_mut().ctx_mut().regs, &next);
-                    return;
-                }
-                Err(_) => {
-                    self.exit_current(11);
-                    return;
-                }
-            }
+                .signals
+                .begin_handler(info.signal, action)
+                .is_ok()
+        {
+            restore(&mut self.task_mut().ctx_mut().regs, &next);
+        } else {
+            self.exit_current(11);
         }
     }
 }

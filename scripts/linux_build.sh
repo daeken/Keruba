@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Build a raw arm64 Image and keep its ELF for inspection.
+# Build either a raw arm64 Image or an x86-64 PVH ELF.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 profile=image
+target=aarch64-unknown-none-softfloat
 disk=
 trace=
 for arg; do
     case "$arg" in
         --network) profile=network ;;
+        --x86_64) target=x86_64-unknown-none ;;
         --disk) disk=,disk ;;
         --trace) trace=,trace ;;
-        *) echo "usage: $0 [--network] [--disk] [--trace]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--x86_64] [--network] [--disk] [--trace]" >&2; exit 2 ;;
     esac
 done
-objcopy="$(python3 -B - <<'PY'
+if [[ $target != x86_64-unknown-none ]]; then
+    objcopy="$(python3 -B - <<'PY'
 from scripts.rust_tools import llvm_tool
 tool, error = llvm_tool("llvm-objcopy")
 if error:
@@ -22,14 +25,17 @@ if error:
 print(tool)
 PY
 )"
+fi
 dest="$PWD/target/linux/$profile$disk$trace"
+if [[ $target == x86_64-unknown-none ]]; then dest="$dest/x86_64"; fi
 if [[ $profile == network ]]; then
     build=(--manifest-path kernel/linux-net/Cargo.toml)
     # Dependency panic locations would otherwise embed the builder's home
     # directory. Append to the target flags already set in .cargo/config.toml.
-    registry_flags="$(python3 -B - <<'PY'
+    registry_flags="$(python3 -B - "$target" <<'PY'
 import json
 import os
+import sys
 from pathlib import Path
 
 home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
@@ -37,7 +43,7 @@ home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
 src = home.absolute() / "registry/src"
 paths = dict.fromkeys((src, src.resolve()))
 flags = [f"--remap-path-prefix={p}=/cargo/registry/src" for p in paths]
-print("target.aarch64-unknown-none-softfloat.rustflags=" + json.dumps(flags, ensure_ascii=False))
+print(f"target.{sys.argv[1]}.rustflags=" + json.dumps(flags, ensure_ascii=False))
 PY
 )"
     build+=(--config "$registry_flags")
@@ -46,8 +52,12 @@ PY
 else
     build=(-p keruba-linux --features "image$disk$trace")
 fi
-CARGO_TARGET_DIR="$dest" cargo build --offline --locked --release --bin keruba-linux "${build[@]}"
-elf="$dest/aarch64-unknown-none-softfloat/release/keruba-linux"
+CARGO_TARGET_DIR="$dest" cargo build --offline --locked --release --target "$target" --bin keruba-linux "${build[@]}"
+elf="$dest/$target/release/keruba-linux"
+if [[ $target == x86_64-unknown-none ]]; then
+    printf "%s\n" "$elf"
+    exit 0
+fi
 tmp="$(mktemp "$dest/Image.XXXXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 "$objcopy" -O binary "$elf" "$tmp"

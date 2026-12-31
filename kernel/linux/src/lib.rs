@@ -1,4 +1,4 @@
-//! Safe, host-testable parts of the AArch64 external-initramfs image.
+//! Safe, host-testable parts of the Linux images.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -13,6 +13,8 @@ pub mod fdt;
 pub mod layout;
 pub mod newc;
 pub mod pty;
+#[cfg(any(test, keruba_x86))]
+pub mod pvh;
 pub mod signal;
 pub mod tty;
 pub mod vfs;

@@ -1,4 +1,7 @@
-//! Layout shared with the EL0 trap vectors.
+//! Context shared with the architecture's trap entries. On x86-64 the first
+//! words contain RAX, RDI, RSI, RDX, R10, R8, R9, RBX, RCX, R11, RBP and
+//! R12..R15, followed by user GS base and the exception error code. The
+//! common TLS, status and SIMD slots hold FS base, RFLAGS and FXSAVE64.
 use core::mem::offset_of;
 
 #[repr(C, align(16))]

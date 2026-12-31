@@ -1,6 +1,7 @@
-//! Checked ELF64 AArch64 ET_EXEC mapping plan for the 4 KiB user profile.
+//! Checked native ELF64 ET_EXEC mapping plan for the 4 KiB user profile.
 
 const PAGE: usize = 4096;
+const MACHINE: u16 = if cfg!(keruba_x86) { 62 } else { 183 };
 const LOW: usize = 0x10000;
 const HIGH: usize = 0x8000000;
 const MAX_SEGMENTS: usize = 16;
@@ -80,14 +81,14 @@ pub fn parse(data: &[u8]) -> Result<Plan, Error> {
     if &ident[..4] != b"\x7fELF" || ident[4] != 2 || ident[5] != 1 || ident[6] != 1 {
         return Err(Error::Invalid);
     }
-    if u16le(data, 16)? != 2 || u16le(data, 18)? != 183 || u32le(data, 20)? != 1 {
+    if u16le(data, 16)? != 2 || u16le(data, 18)? != MACHINE || u32le(data, 20)? != 1 {
         return Err(Error::Unsupported);
     }
     if u16le(data, 52)? != 64 || u16le(data, 54)? != 56 {
         return Err(Error::Invalid);
     }
     let entry = num(data, 24)?;
-    if entry % 4 != 0 || u32le(data, 48)? != 0 {
+    if (!cfg!(keruba_x86) && entry % 4 != 0) || u32le(data, 48)? != 0 {
         return Err(Error::Invalid);
     }
     let phoff = num(data, 32)?;
@@ -269,7 +270,7 @@ mod tests {
         let mut v = vec![0u8; 4096];
         v[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
         w16(&mut v, 16, 2);
-        w16(&mut v, 18, 183);
+        w16(&mut v, 18, MACHINE);
         w32(&mut v, 20, 1);
         w64(&mut v, 24, 0x400080);
         w64(&mut v, 32, 64);
@@ -287,14 +288,27 @@ mod tests {
     #[test]
     fn fixture_and_valid_plan() {
         let fixture = include_bytes!("../../m3-fixture-probe/fixture/fixture");
-        let p = parse(fixture).unwrap();
-        assert_eq!(p.entry, 0x400078);
-        assert_eq!(p.phdr, 0x400040);
-        assert_eq!(p.phnum, 1);
-        assert_eq!(p.brk, 0x401000);
+        if cfg!(keruba_x86) {
+            assert!(matches!(parse(fixture), Err(Error::Unsupported)));
+        } else {
+            let p = parse(fixture).unwrap();
+            assert_eq!(p.entry, 0x400078);
+            assert_eq!(p.phdr, 0x400040);
+            assert_eq!(p.phnum, 1);
+            assert_eq!(p.brk, 0x401000);
+        }
         let p = parse(&image()).unwrap();
         assert_eq!(p.segments().len(), 1);
         assert!(!p.segments()[0].write && p.segments()[0].execute);
+    }
+    #[test]
+    fn instruction_alignment_and_machine_follow_the_target() {
+        let mut bytes = image();
+        w64(&mut bytes, 24, 0x400083);
+        assert_eq!(parse(&bytes).is_ok(), cfg!(keruba_x86));
+        w64(&mut bytes, 24, 0x400080);
+        w16(&mut bytes, 18, if MACHINE == 62 { 183 } else { 62 });
+        assert!(matches!(parse(&bytes), Err(Error::Unsupported)));
     }
     #[test]
     fn rejects_unsafe_mapping_and_truncation() {

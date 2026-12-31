@@ -5,6 +5,7 @@ use crate::{
     Call, Kernel, RESUME, RETRY, State, TASKS, Task,
     memory::{self, MAX_CPUS, Slice},
 };
+#[cfg(not(keruba_x86))]
 use keruba_linux::signal::SignalInfo;
 
 #[path = "selection.rs"]
@@ -246,13 +247,31 @@ impl Kernel<'_> {
             return;
         }
         let r = &self.task().ctx().regs;
-        if r.esr >> 26 != 0x15 {
+        #[cfg(not(keruba_x86))]
+        let syscall = r.esr >> 26 == 0x15;
+        #[cfg(keruba_x86)]
+        let syscall = r.esr == 256;
+        if !syscall {
+            #[cfg(keruba_x86)]
+            let Some(info) = keruba_linux::signal::x86::trap_info(
+                r.esr,
+                r.esr == 14 && self.memory.mapped(&self.task().ctx().space, r.far),
+                r.pc,
+                r.far,
+                &r.simd,
+            ) else {
+                return;
+            };
+            #[cfg(keruba_x86)]
+            let signal = info.signal;
+            #[cfg(not(keruba_x86))]
             let signal = match r.esr >> 26 {
                 0x20 | 0x24 => 11,
                 0x22 | 0x26 => 7,
                 0x3c => 5,
                 _ => 4,
             };
+            #[cfg(not(keruba_x86))]
             let address = if signal == 11 { r.far } else { r.pc };
             #[cfg(feature = "trace")]
             self.uart.write_args(format_args!(
@@ -262,6 +281,7 @@ impl Kernel<'_> {
                 r.pc,
                 r.far
             ));
+            #[cfg(not(keruba_x86))]
             let info = SignalInfo::fault(signal, 1, address);
             let task = self.task_mut();
             if task.signals.mask() & (1 << (signal - 1)) != 0
@@ -272,6 +292,12 @@ impl Kernel<'_> {
             }
             return;
         }
+        #[cfg(keruba_x86)]
+        let call = Call {
+            num: r.x[0] as u32 as usize,
+            args: r.x[1..7].try_into().unwrap(),
+        };
+        #[cfg(not(keruba_x86))]
         let call = Call {
             num: r.x[8] as u32 as usize,
             args: r.x[..6].try_into().unwrap(),
@@ -291,6 +317,9 @@ impl Kernel<'_> {
         self.fs.set_now(self.now());
         self.fs.set_caller(i);
         let start = memory::nanos();
+        #[cfg(keruba_x86)]
+        let result = self.dispatch_x86(call.num, call.args);
+        #[cfg(not(keruba_x86))]
         let result = self.dispatch(call.num, call.args);
         self.tasks[i].usage.charge_kernel(start);
         if result == Err(RETRY) {

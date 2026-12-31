@@ -24,6 +24,8 @@ mod system;
 #[cfg(any(keruba_network, feature = "disk"))]
 mod virtio;
 mod vm;
+#[cfg(keruba_x86)]
+mod x86_abi;
 
 #[cfg(not(keruba_network))]
 mod net {
@@ -39,7 +41,7 @@ mod net {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, keruba_x86)))]
 use arch_aarch64::{console::Uart, runtime::Tick};
 use keruba_linux::{
     fd::{Fds, Files, Target},
@@ -49,7 +51,7 @@ use keruba_linux::{
     vfs::{self, Node, ROOT, Result, Vfs},
 };
 use memory::{Context, Memory, Registers};
-#[cfg(test)]
+#[cfg(any(test, keruba_x86))]
 use memory::{Tick, Uart};
 
 const TASKS: usize = vfs::info::TASKS;
@@ -310,8 +312,10 @@ fn start(boot: memory::Boot) -> ! {
         )
     }
     boot.uart.write_args(format_args!(
-        "Keruba EL0 {init_path} entry={:#x} sp={:#x}\n",
-        img.regs.pc, img.regs.sp
+        "Keruba {} {init_path} entry={:#x} sp={:#x}\n",
+        if cfg!(keruba_x86) { "CPL3" } else { "EL0" },
+        img.regs.pc,
+        img.regs.sp
     ));
     mem.start_workers(boot.cpus);
     if boot.cpus > 1 {
@@ -382,6 +386,7 @@ impl Kernel<'_> {
     fn cstr(&self, addr: usize, out: &mut [u8]) -> Result<usize> {
         self.memory.string(&self.task().ctx().space, addr, out)
     }
+    #[cfg(not(keruba_x86))]
     fn executable(&self, addr: usize) -> bool {
         self.memory.executable(&self.task().ctx().space, addr)
     }

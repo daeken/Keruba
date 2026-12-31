@@ -22,6 +22,15 @@ const SIGALRM: u8 = 14;
 const REBOOT_MAGIC: u32 = 0xfee1_dead;
 const REBOOT_POWER_OFF: u32 = 0x4321_fedc;
 
+#[derive(Clone, Copy)]
+pub(crate) enum RelativeTimeout {
+    Timespec(usize),
+    #[cfg(keruba_x86)]
+    Timeval(usize),
+    #[cfg(keruba_x86)]
+    Milliseconds(i32),
+}
+
 impl Kernel<'_> {
     pub(crate) fn system_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
         match num {
@@ -204,17 +213,29 @@ impl Kernel<'_> {
         if now >= deadline { Ok(0) } else { Err(RETRY) }
     }
 
-    /// Start one relative timeout and keep it across retries. A null
-    /// timespec denotes an unlimited wait.
-    pub(crate) fn sleep_deadline(&mut self, timespec: usize) -> Result<bool, i32> {
-        if timespec == 0 {
-            return Ok(false);
-        }
+    /// Start one relative timeout and keep it across retries.
+    pub(crate) fn sleep_deadline(&mut self, timeout: RelativeTimeout) -> Result<bool, i32> {
         let now = memory::nanos();
         let deadline = match self.task().deadline {
             Some(deadline) => deadline,
             None => {
-                let deadline = now.saturating_add(self.read_timespec(timespec)?);
+                let duration = match timeout {
+                    RelativeTimeout::Timespec(0) => return Ok(false),
+                    RelativeTimeout::Timespec(ptr) => self.read_timespec(ptr)?,
+                    #[cfg(keruba_x86)]
+                    RelativeTimeout::Timeval(0) => return Ok(false),
+                    #[cfg(keruba_x86)]
+                    RelativeTimeout::Timeval(ptr) => {
+                        let mut bytes = [0; 16];
+                        self.copyin(ptr, &mut bytes)?;
+                        select_timeval(&bytes)?
+                    }
+                    #[cfg(keruba_x86)]
+                    RelativeTimeout::Milliseconds(ms) if ms < 0 => return Ok(false),
+                    #[cfg(keruba_x86)]
+                    RelativeTimeout::Milliseconds(ms) => ms as u64 * 1_000_000,
+                };
+                let deadline = now.saturating_add(duration);
                 self.task_mut().deadline = Some(deadline);
                 deadline
             }
@@ -241,11 +262,20 @@ impl Kernel<'_> {
     /// Return the remaining relative timeout through the original syscall
     /// pointer. Linux applies this to raw ppoll and pselect6 as well.
     pub(crate) fn timeout_remainder(&mut self, out: usize) -> Result<(), i32> {
+        self.write_timeout_remainder(out, 1)
+    }
+
+    #[cfg(keruba_x86)]
+    pub(crate) fn select_remainder(&mut self, out: usize) -> Result<(), i32> {
+        self.write_timeout_remainder(out, NS_PER_USEC)
+    }
+
+    fn write_timeout_remainder(&mut self, out: usize, unit: u64) -> Result<(), i32> {
         if let Some(deadline) = self.task().deadline
             && out != 0
         {
             let remaining = deadline.saturating_sub(memory::nanos());
-            self.copyout(out, &time_bytes(remaining, 1))?;
+            self.copyout(out, &time_bytes(remaining, unit))?;
         }
         Ok(())
     }
@@ -313,11 +343,35 @@ impl Kernel<'_> {
             b"keruba",
             env!("CARGO_PKG_VERSION").as_bytes(),
             b"Keruba Linux personality",
-            b"aarch64",
+            if cfg!(keruba_x86) {
+                b"x86_64"
+            } else {
+                b"aarch64"
+            },
             b"",
         ]);
         self.copyout(out, &bytes)?;
         Ok(0)
+    }
+
+    #[cfg(keruba_x86)]
+    pub(crate) fn time_x86(&mut self, out: usize) -> Result<usize, i32> {
+        let sec = self.now().sec;
+        if out != 0 {
+            self.copyout(out, &sec.to_le_bytes())?;
+        }
+        Ok(sec as usize)
+    }
+
+    #[cfg(keruba_x86)]
+    pub(crate) fn alarm_x86(&mut self, sec: u32) -> usize {
+        let now = memory::nanos();
+        let task = self.task_mut();
+        let old = task.alarm.unwrap_or(now).saturating_sub(now);
+        task.alarm = (sec != 0).then(|| now.saturating_add(u64::from(sec) * NS_PER_SEC));
+        task.alarm_interval = 0;
+        let rounded = old / NS_PER_SEC + u64::from(old % NS_PER_SEC >= NS_PER_SEC / 2);
+        if old != 0 { rounded.max(1) as usize } else { 0 }
     }
 
     fn prlimit(&mut self, pid: i32, resource: u32, set: usize, out: usize) -> Result<usize, i32> {
@@ -418,6 +472,18 @@ fn decode_time(bytes: &[u8], unit: u64) -> Result<u64, i32> {
     Ok((sec as u64)
         .saturating_mul(NS_PER_SEC)
         .saturating_add(subsec * unit))
+}
+
+#[cfg(keruba_x86)]
+fn select_timeval(bytes: &[u8; 16]) -> Result<u64, i32> {
+    let sec = i64::from_le_bytes(bytes[..8].try_into().unwrap());
+    let usec = i64::from_le_bytes(bytes[8..].try_into().unwrap());
+    if sec < 0 || usec < 0 {
+        return Err(EINVAL);
+    }
+    Ok((sec as u64)
+        .saturating_mul(NS_PER_SEC)
+        .saturating_add((usec as u64).saturating_mul(NS_PER_USEC)))
 }
 
 fn read_u64(bytes: &[u8]) -> u64 {

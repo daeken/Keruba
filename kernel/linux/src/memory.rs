@@ -13,8 +13,11 @@ mod authority;
 mod frame_ids;
 #[path = "handoff.rs"]
 mod handoff;
-#[cfg(not(test))]
+#[cfg(all(not(test), not(keruba_x86)))]
 #[path = "platform.rs"]
+mod platform;
+#[cfg(all(not(test), keruba_x86))]
+#[path = "x86/platform.rs"]
 mod platform;
 #[cfg(test)]
 #[path = "test_platform.rs"]
@@ -25,7 +28,8 @@ mod range;
 mod registers;
 #[path = "retirement.rs"]
 mod retirement;
-#[path = "user_leaf.rs"]
+#[cfg_attr(keruba_x86, path = "x86/user_leaf.rs")]
+#[cfg_attr(not(keruba_x86), path = "user_leaf.rs")]
 mod user_leaf;
 
 use authority::Authority;
@@ -35,10 +39,12 @@ use keruba_linux::layout::PAGE;
 #[cfg(not(test))]
 pub use platform::{Boot, realtime_seconds};
 use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
-#[cfg(test)]
+#[cfg(any(test, keruba_x86))]
 pub use platform::{Tick, Uart};
 pub use platform::{counter_hz, nanos, poweroff};
 use range::LIMIT;
+#[cfg(keruba_x86)]
+pub(crate) const USER_LIMIT: usize = LIMIT;
 pub use registers::Registers;
 pub(crate) use retirement::Perm;
 use retirement::{Effect, SpaceKey};
@@ -616,6 +622,7 @@ impl Memory {
         *slot = authority::finish(*slot, key).expect("draining space authority");
     }
 
+    #[cfg(not(keruba_x86))]
     pub fn executable(&self, s: &Space, addr: usize) -> bool {
         addr.is_multiple_of(4)
             && self

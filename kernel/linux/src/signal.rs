@@ -1,5 +1,8 @@
-//! AArch64 Linux signal state and bounded rt signal-frame codec.
+//! Linux signal state and bounded rt signal-frame codecs.
 //! User memory validation, actual delivery, and default actions belong to the caller.
+
+#[cfg(keruba_x86)]
+pub mod x86;
 
 pub type Result<T> = core::result::Result<T, i32>;
 const EINVAL: i32 = 22;
@@ -33,6 +36,7 @@ pub struct Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignalInfo {
     pub signal: u8,
+    pub errno: i32,
     pub code: i32,
     pub payload: [u8; 112],
 }
@@ -40,6 +44,7 @@ impl SignalInfo {
     pub const fn new(signal: u8, code: i32) -> Self {
         Self {
             signal,
+            errno: 0,
             code,
             payload: [0; 112],
         }
@@ -60,6 +65,17 @@ impl SignalInfo {
         info.payload[..8].copy_from_slice(&(address as u64).to_le_bytes());
         info
     }
+    pub fn encode(&self) -> [u8; 128] {
+        let mut bytes = [0; 128];
+        put32(&mut bytes, 0, self.signal as u32);
+        put32(&mut bytes, 4, self.errno as u32);
+        put32(&mut bytes, 8, self.code as u32);
+        bytes[16..].copy_from_slice(&self.payload);
+        bytes
+    }
+}
+pub fn default_ignored(sig: u8) -> bool {
+    matches!(sig, 17 | 18 | 23 | 28)
 }
 fn bit(sig: u8) -> Result<u64> {
     if !(1..=64).contains(&sig) {
@@ -75,6 +91,8 @@ pub struct Signals {
     mask: u64,
     queue: [Option<SignalInfo>; QUEUE],
     len: usize,
+    #[cfg(keruba_x86)]
+    alternate_stack: x86::SignalStack,
 }
 impl Signals {
     pub const fn new() -> Self {
@@ -88,6 +106,8 @@ impl Signals {
             mask: 0,
             queue: [None; QUEUE],
             len: 0,
+            #[cfg(keruba_x86)]
+            alternate_stack: x86::SignalStack::DISABLED,
         }
     }
     /// Signal dispositions and mask are inherited; pending signals are not.
@@ -100,6 +120,10 @@ impl Signals {
     /// Exec resets caught dispositions; ignored dispositions, pending signals,
     /// and the mask persist.
     pub fn exec(&mut self) {
+        #[cfg(keruba_x86)]
+        {
+            self.alternate_stack = x86::SignalStack::DISABLED;
+        }
         for action in &mut self.actions {
             let handler = if action.handler == SIG_IGN {
                 SIG_IGN
@@ -122,8 +146,22 @@ impl Signals {
             return Err(EINVAL);
         }
         action.mask &= !UNBLOCKABLE;
+        #[cfg(keruba_x86)]
+        {
+            action.flags &= SA_NOCLDSTOP
+                | SA_NOCLDWAIT
+                | SA_SIGINFO
+                | SA_RESTORER
+                | SA_ONSTACK
+                | SA_RESTART
+                | SA_NODEFER
+                | SA_RESETHAND
+                | 0x800; // SA_EXPOSE_TAGBITS, accepted across Linux architectures.
+        }
         let old = core::mem::replace(&mut self.actions[(sig - 1) as usize], action);
-        if action.handler == SIG_IGN {
+        if action.handler == SIG_IGN
+            || (cfg!(keruba_x86) && action.handler == SIG_DFL && default_ignored(sig))
+        {
             self.remove_signal(sig);
         }
         Ok(old)
@@ -162,7 +200,9 @@ impl Signals {
     /// number. The bounded queue reports EAGAIN instead of discarding one.
     pub fn queue(&mut self, info: SignalInfo) -> Result<()> {
         bit(info.signal)?;
-        if self.actions[(info.signal - 1) as usize].handler == SIG_IGN
+        let handler = self.actions[(info.signal - 1) as usize].handler;
+        if (handler == SIG_IGN
+            || (cfg!(keruba_x86) && handler == SIG_DFL && default_ignored(info.signal)))
             && self.mask & (1u64 << (info.signal - 1)) == 0
         {
             return Ok(());
@@ -186,6 +226,10 @@ impl Signals {
     /// Uncatchable signals are excluded from synchronous waiting.
     pub fn take_matching(&mut self, wanted: u64) -> Option<SignalInfo> {
         self.take_from(wanted & !UNBLOCKABLE).map(|(info, _)| info)
+    }
+    #[cfg(keruba_x86)]
+    pub fn has_matching(&self, wanted: u64) -> bool {
+        self.pending() & wanted & !UNBLOCKABLE != 0
     }
     pub fn discard(&mut self, sig: u8) -> Result<()> {
         bit(sig)?;
@@ -236,7 +280,20 @@ impl Signals {
         if action.flags & SA_RESETHAND != 0 {
             self.actions[(sig - 1) as usize].handler = SIG_DFL;
         }
+        #[cfg(keruba_x86)]
+        if self.alternate_stack.autodisarm() {
+            self.alternate_stack = x86::SignalStack::DISABLED;
+        }
         Ok(old)
+    }
+    #[cfg(keruba_x86)]
+    pub fn alternate_stack(&self) -> x86::SignalStack {
+        self.alternate_stack
+    }
+    #[cfg(keruba_x86)]
+    pub fn set_alternate_stack(&mut self, new: x86::SignalStack, sp: usize) -> Result<()> {
+        self.alternate_stack = self.alternate_stack.replace(new, sp)?;
+        Ok(())
     }
 }
 impl Default for Signals {
@@ -296,9 +353,7 @@ pub fn encode_frame(
     }
     let out = &mut out[..FRAME_BYTES];
     out.fill(0);
-    put32(out, 0, info.signal as u32);
-    put32(out, 8, info.code as u32);
-    out[16..128].copy_from_slice(&info.payload);
+    out[..128].copy_from_slice(&info.encode());
     put32(out, 152, 2); // disabled alternate stack in this profile
     put64(out, 168, mask & !UNBLOCKABLE);
     if info.code > 0 && matches!(info.signal, 4 | 5 | 7 | 8 | 11) {

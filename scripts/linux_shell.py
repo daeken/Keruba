@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import runpy
 import selectors
 import shutil
 import signal
@@ -19,6 +20,7 @@ import tty
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "compat/shell"
+X86 = runpy.run_path(str(ROOT / "scripts/linux_x86.py"))
 spec = importlib.util.spec_from_file_location("keruba_busybox_reference", ROOT / "compat/run-busybox-reference.py")
 reference = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = reference
@@ -33,17 +35,20 @@ class LauncherError(Exception):
     pass
 
 
-def archive_entries(busybox):
+def archive_entries(busybox, *, x86=False):
     """One unmodified executable supplies init, the login shell and all applets."""
-    if hashlib.sha256(busybox).hexdigest() != reference.BUSYBOX_SHA:
+    expected = X86["BUSYBOX_SHA"] if x86 else reference.BUSYBOX_SHA
+    if hashlib.sha256(busybox).hexdigest() != expected:
         raise LauncherError("unexpected BusyBox SHA-256")
     e = reference.Entry
+    tty_name, major = ("ttyS0", 4) if x86 else ("ttyAMA0", 204)
+    inittab = (SOURCE / "inittab").read_bytes().replace(b"ttyAMA0", tty_name.encode())
     entries = [
         e("bin", stat.S_IFDIR | 0o755), e("dev", stat.S_IFDIR | 0o755),
         e("etc", stat.S_IFDIR | 0o755), e("root", stat.S_IFDIR | 0o700),
         e("tmp", stat.S_IFDIR | 0o1777), e("proc", stat.S_IFDIR | 0o555),
         e("init", stat.S_IFLNK | 0o777, b"bin/busybox"),
-        e("etc/inittab", stat.S_IFREG | 0o644, (SOURCE / "inittab").read_bytes()),
+        e("etc/inittab", stat.S_IFREG | 0o644, inittab),
         e("etc/profile", stat.S_IFREG | 0o644, (SOURCE / "profile").read_bytes()),
         e("bin/busybox", stat.S_IFREG | 0o755, busybox),
         e("etc/passwd", stat.S_IFREG | 0o644, b"root:x:0:0:root:/root:/bin/sh\n"),
@@ -53,7 +58,7 @@ def archive_entries(busybox):
         e("dev/zero", stat.S_IFCHR | 0o666, major=1, minor=5),
         e("dev/full", stat.S_IFCHR | 0o666, major=1, minor=7),
         e("dev/tty", stat.S_IFCHR | 0o666, major=5, minor=0),
-        e("dev/ttyAMA0", stat.S_IFCHR | 0o600, major=204, minor=64),
+        e("dev/" + tty_name, stat.S_IFCHR | 0o600, major=major, minor=64),
     ]
     entries.extend(e("bin/" + name, stat.S_IFLNK | 0o777, b"busybox") for name in APPLETS)
     if len(set(item.name for item in entries)) != len(entries) or len(entries) + 1 > 85:
@@ -61,8 +66,8 @@ def archive_entries(busybox):
     return entries
 
 
-def archive(busybox):
-    return reference.pack_newc(archive_entries(busybox))
+def archive(busybox, *, x86=False):
+    return reference.pack_newc(archive_entries(busybox, x86=x86))
 
 
 def qemu_command(qemu, kernel, image, *, cpus=1):
@@ -182,7 +187,7 @@ def bridge(command):
 
 
 def run(args):
-    data = archive(args.busybox.expanduser().read_bytes())
+    data = archive(args.busybox.expanduser().read_bytes(), x86=args.x86_64)
     if args.archive_out:
         destination = args.archive_out.expanduser()
         with destination.open("xb") as f:
@@ -195,21 +200,24 @@ def run(args):
         raise LauncherError(f"missing executable: {args.qemu}")
     version = subprocess.check_output([qemu, "--version"], text=True).splitlines()[0]
     expected = "QEMU emulator version " + reference.QEMU_VERSION
-    if version != expected and not version.startswith(expected + " "):
+    if not args.x86_64 and version != expected and not version.startswith(expected + " "):
         raise LauncherError(f"QEMU {reference.QEMU_VERSION} required; got {version}")
     if args.kernel:
         kernel = args.kernel.expanduser().resolve(strict=True)
     elif args.linux_image:
         kernel = args.linux_image.expanduser().resolve(strict=True)
     else:
-        build = subprocess.run([str(ROOT / "scripts/linux_build.sh")], cwd=ROOT,
+        build = subprocess.run([str(ROOT / "scripts/linux_build.sh"), *(["--x86_64"] if args.x86_64 else [])], cwd=ROOT,
                                stdout=subprocess.PIPE, check=True)
         kernel = Path(os.fsdecode(build.stdout.splitlines()[-1])).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="keruba-shell-") as name:
         work = Path(name)
         image = work / "initramfs.cpio"
         image.write_bytes(data)
-        command = qemu_command(qemu, kernel, image, cpus=args.cpus)
+        if args.x86_64:
+            command = X86["qemu_command"](qemu, kernel, image, cpus=args.cpus, accel=args.accel)
+        else:
+            command = qemu_command(qemu, kernel, image, cpus=args.cpus)
         print("Serial shell: type 'exit' or Ctrl-D to shut down; Ctrl-C interrupts the guest command.", file=sys.stderr, flush=True)
         if not os.isatty(sys.stdin.fileno()):
             print("Input EOF sends 'exit' to the guest shell.", file=sys.stderr, flush=True)
@@ -220,14 +228,18 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--kernel", type=Path, help="use an existing Keruba raw Image")
+    group.add_argument("--kernel", type=Path, help="use an existing Keruba Image or PVH ELF")
     group.add_argument("--linux-image", type=Path, help="boot an existing Linux Image with the same archive")
     group.add_argument("--pack-only", action="store_true", help="write --archive-out without building or booting a kernel")
-    parser.add_argument("--busybox", type=Path, default=DEFAULT_BUSYBOX, help="pinned BusyBox binary")
+    parser.add_argument("--busybox", type=Path, help="pinned BusyBox binary")
     parser.add_argument("--archive-out", type=Path, help="save the generated initramfs to a new file")
-    parser.add_argument("--qemu", default="qemu-system-aarch64")
+    parser.add_argument("--qemu")
+    X86["options"](parser)
     parser.add_argument("--cpus", type=int, choices=range(1, 5), default=1, help="guest CPUs (default: 1)")
     args = parser.parse_args()
+    X86["defaults"](parser, args)
+    args.qemu = args.qemu or "qemu-system-aarch64"
+    args.busybox = args.busybox or DEFAULT_BUSYBOX
     if args.pack_only and not args.archive_out:
         parser.error("--pack-only requires --archive-out FILE")
     try:

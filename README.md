@@ -7,6 +7,26 @@ boundaries. The core is independent of the Linux ABI. The long-term goal is
 **full Linux userspace ABI compatibility**, so unmodified Linux programs can
 run on Keruba. Linux kernel modules and internal kernel APIs are not targets.
 
+## Run BusyBox on x86-64
+
+The x86-64 Linux personality boots on QEMU's `pc-q35-9.2` board with
+512 MiB and one to four CPUs. It loads a PVH ELF, enters ring 3 and runs
+native static x86-64 Linux programs. The serial image runs BusyBox 1.37.0
+as PID 1 and starts an ash shell on `/dev/ttyS0`.
+
+With the pinned x86-64 BusyBox at `~/keruba-oracle/x86_64/guestbin/busybox`,
+run these commands on an x86-64 Linux machine with KVM access.
+
+```sh
+rustup target add x86_64-unknown-none
+python3 -B scripts/linux_shell.py --x86_64 --cpus 4
+```
+
+Try `uname -m`, `readlink /proc/1/exe`, and `seq 1 50000 | wc -l`.
+Type `exit` to shut down. Use `--accel tcg` for software emulation.
+Supply `--linux-image /path/to/bzImage` to boot Linux with the same archive.
+`scripts/linux_build.sh --x86_64` builds just the kernel and prints its path.
+
 ## Run BusyBox on Keruba
 
 The AArch64 image boots an **external initramfs** or a
@@ -337,7 +357,8 @@ replay have runtime tests and remain unproved.
 Omit `--linked` to include the standalone proofs and tool checks.
 Hardware behavior, the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
-still has static evidence only. The x86-64 profile exercises boot and serial.
+still has static evidence only. The x86-64 Linux image has runtime coverage.
+Its assembly, CPU setup and PCI device access are outside the proofs.
 Dynamic linking and shared-memory threads remain future work.
 
 ## Independent boot and architecture probes
@@ -365,8 +386,8 @@ x86-64 target is an opt-in, not part of the default toolchain pin, so add it onc
 rustup target add x86_64-unknown-none
 ```
 
-See the [x86-64 boot contract](docs/x86-boot-contract.md); no interrupt, MMU-policy,
-SMP or userspace behavior is included.
+The [x86-64 boot contract](docs/x86-boot-contract.md) covers this separate
+serial probe. The Linux personality uses its own loader, paging and traps.
 
 Run `python3 scripts/entry_smoke.py` for the separate M2 entry probe: a planned
 EL1 exception returns, a GICv3 timer IRQ is acknowledged and torn down, and two

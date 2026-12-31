@@ -1,0 +1,68 @@
+const OFF: usize = 0;
+const START: usize = 1;
+const ONLINE: usize = 2;
+const STOP: usize = 3;
+const PARKED: usize = 4;
+
+struct Packet {
+    ticket: Ticket,
+    table: u64,
+    regs: Registers,
+    slice: Slice,
+}
+
+#[repr(align(128))]
+struct Mailbox {
+    control: AtomicUsize,
+    packet: Exchange<Packet>,
+}
+
+fn wait_until(done: impl Fn() -> bool) {
+    let start = nanos();
+    while !done() {
+        healthy();
+        assert!(
+            nanos().saturating_sub(start) < 10_000_000_000,
+            "secondary timeout"
+        );
+        core::hint::spin_loop();
+    }
+}
+
+static MAIL: [Mailbox; CPUS] = [const {
+    Mailbox {
+        control: AtomicUsize::new(OFF),
+        packet: Exchange::new(),
+    }
+}; CPUS];
+pub(in crate::memory) fn post(ticket: Ticket, table: u64, regs: Registers) {
+    let mail = &MAIL[ticket.cpu];
+    assert_eq!(mail.control.load(Acquire), ONLINE);
+    let packet = Packet {
+        ticket,
+        table,
+        regs,
+        slice: Slice::default(),
+    };
+    assert!(mail.packet.post(packet), "busy mailbox");
+    notify();
+}
+
+pub(in crate::memory) fn await_trap(cpu: usize) {
+    wait_until(|| MAIL[cpu].packet.returned());
+}
+
+pub(in crate::memory) fn complete(cpu: usize) -> Option<(Ticket, Registers, Slice)> {
+    let packet = MAIL[cpu].packet.collect()?;
+    Some((packet.ticket, packet.regs, packet.slice))
+}
+
+pub(in crate::memory) fn park(count: usize) {
+    for mail in &MAIL[1..count] {
+        assert_eq!(mail.control.load(Acquire), ONLINE);
+        assert!(mail.packet.empty());
+        mail.control.store(STOP, Release);
+        notify();
+        wait_until(|| mail.control.load(Acquire) == PARKED);
+    }
+}

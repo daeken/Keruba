@@ -125,7 +125,7 @@ impl Arguments {
         let strings = end.checked_sub(self.used).ok_or(E2BIG)?;
         buf[strings..end].copy_from_slice(&self.data[..self.used]);
         // Only the profile with a real entropy source supplies AT_RANDOM.
-        // HWCAP advertises FP and ASIMD with context save.
+        // AArch64 FP/ASIMD or x86-64 baseline x87, TSC, CMOV, MMX, FXSR, SSE, SSE2.
         let auxv = [
             (3, plan.phdr),
             (4, 56),
@@ -138,7 +138,7 @@ impl Arguments {
             (12, 0),
             (13, 0),
             (14, 0),
-            (16, 3),
+            (16, if cfg!(keruba_x86) { 0x0780_8011 } else { 3 }),
             (17, 100),
             (23, 0),
             (26, 0),
@@ -295,13 +295,16 @@ pub fn load_node(
             &[],
         )?;
         mem.map(&mut space, tail_addr, STACK_TOP, Perm::Write, &tail)?;
-        // __kernel_rt_sigreturn: mov x8, #139 ; svc #0.
+        #[cfg(keruba_x86)]
+        let restorer: &[u8] = &[0xb8, 15, 0, 0, 0, 0x0f, 0x05];
+        #[cfg(not(keruba_x86))]
+        let restorer: &[u8] = &[0x68, 0x11, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4];
         mem.map(
             &mut space,
             TRAMPOLINE,
             TRAMPOLINE + PAGE,
             Perm::Execute,
-            &[0x68, 0x11, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4],
+            restorer,
         )?;
         Ok(())
     })();
@@ -312,6 +315,11 @@ pub fn load_node(
     let mut regs = Registers::default();
     regs.pc = plan.entry;
     regs.sp = sp;
+    #[cfg(keruba_x86)]
+    {
+        regs.pstate = 0x202;
+        regs.simd = keruba_linux::signal::x86::initial_fpu(0xffbf);
+    }
     Ok(Image {
         regs,
         space,

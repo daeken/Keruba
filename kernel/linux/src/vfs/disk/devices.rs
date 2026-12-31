@@ -11,7 +11,10 @@ impl Vfs<'_> {
         self.dir(dev)?;
         for (name, mode, major, minor) in [
             (&b"console"[..], S_IFCHR | 0o600, 5, 1),
+            #[cfg(not(keruba_x86))]
             (b"ttyAMA0", S_IFCHR | 0o600, 204, 64),
+            #[cfg(keruba_x86)]
+            (b"ttyS0", S_IFCHR | 0o600, 4, 64),
             (b"tty", S_IFCHR | 0o666, 5, 0),
             (b"null", S_IFCHR | 0o666, 1, 3),
             (b"zero", S_IFCHR | 0o666, 1, 5),

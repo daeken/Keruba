@@ -114,7 +114,10 @@ impl Kernel<'_> {
     }
     fn is_tty(&self, target: Target) -> Result<bool> {
         Ok(matches!(target, Target::Pty { .. })
-            || matches!(self.device(target)?, Some((5, 0 | 1) | (204, 64))))
+            || matches!(
+                self.device(target)?,
+                Some((5, 0 | 1) | keruba_linux::tty::SERIAL)
+            ))
     }
     fn read_backend(
         &mut self,
@@ -135,7 +138,7 @@ impl Kernel<'_> {
                     out.fill(0);
                     Ok(out.len())
                 }
-                (5, 0 | 1) | (204, 64) => {
+                (5, 0 | 1) | keruba_linux::tty::SERIAL => {
                     if pos.is_some() {
                         return Err(29);
                     }
@@ -191,7 +194,7 @@ impl Kernel<'_> {
             return match device {
                 (1, 3 | 5) => Ok(data.len()),
                 (1, 7) => Err(28),
-                (5, 0 | 1) | (204, 64) => {
+                (5, 0 | 1) | keruba_linux::tty::SERIAL => {
                     if pos.is_some() {
                         return Err(29);
                     }
@@ -422,7 +425,7 @@ impl Kernel<'_> {
         }
         Ok(())
     }
-    fn ppoll(&mut self, a: [usize; 6]) -> Result<usize> {
+    fn ppoll(&mut self, a: [usize; 6], timeout: crate::system::RelativeTimeout) -> Result<usize> {
         let n = a[1];
         if n > 64 {
             return Err(EINVAL);
@@ -431,7 +434,7 @@ impl Kernel<'_> {
         self.copyin(a[0], &mut raw[..n * 8])?;
         self.check_write(a[0], n * 8)?;
         self.poll_mask(a[3], a[4])?;
-        let expired = self.sleep_deadline(a[2])?;
+        let expired = self.sleep_deadline(timeout)?;
         let mut count = 0;
         for entry in raw[..n * 8].as_chunks_mut::<8>().0 {
             let fd = i32::from_le_bytes(entry[..4].try_into().unwrap());
@@ -454,7 +457,7 @@ impl Kernel<'_> {
         self.copyout(a[0], &raw[..n * 8])?;
         Ok(count)
     }
-    fn pselect(&mut self, a: [usize; 6]) -> Result<usize> {
+    fn pselect(&mut self, a: [usize; 6], timeout: crate::system::RelativeTimeout) -> Result<usize> {
         if (a[0] as i32) < 0 {
             return Err(EINVAL);
         }
@@ -478,7 +481,7 @@ impl Kernel<'_> {
                 usize::from_le_bytes(m[8..].try_into().unwrap()),
             )?;
         }
-        let expired = self.sleep_deadline(a[4])?;
+        let expired = self.sleep_deadline(timeout)?;
         let mut count = 0;
         for fd in 0..nfds {
             let bit = 1 << fd;
@@ -505,6 +508,23 @@ impl Kernel<'_> {
             }
         }
         Ok(count)
+    }
+
+    #[cfg(keruba_x86)]
+    pub(crate) fn poll_x86(&mut self, ptr: usize, n: usize, timeout: i32) -> Result<usize> {
+        self.ppoll(
+            [ptr, n, 0, 0, 0, 0],
+            crate::system::RelativeTimeout::Milliseconds(timeout),
+        )
+    }
+
+    #[cfg(keruba_x86)]
+    pub(crate) fn select_x86(&mut self, a: [usize; 6]) -> Result<usize> {
+        let result = self.pselect(a, crate::system::RelativeTimeout::Timeval(a[4]));
+        if result.is_ok() {
+            let _ = self.select_remainder(a[4]);
+        }
+        result
     }
     fn ioctl(&mut self, fd: i32, request: u32, arg: usize) -> Result<usize> {
         let target = self.fd_target(fd)?;
@@ -699,10 +719,11 @@ impl Kernel<'_> {
             63..=68 => self.transfer(num, a),
             71 => self.sendfile(fd, a[1] as i32, a[2], a[3]),
             72 | 73 => {
+                use crate::system::RelativeTimeout::Timespec;
                 let result = if num == 72 {
-                    self.pselect(a)
+                    self.pselect(a, Timespec(a[4]))
                 } else {
-                    self.ppoll(a)
+                    self.ppoll(a, Timespec(a[2]))
                 };
                 if result != Err(RETRY)
                     && let Some(old) = self.task_mut().saved_mask.take()

@@ -31,6 +31,10 @@ impl Kernel<'_> {
         if !vfork && flags & (VM | VFORK) != 0 {
             return Err(22);
         }
+        #[cfg(keruba_x86)]
+        if flags & SETTLS != 0 {
+            crate::x86_abi::validate_tls_base(tls)?;
+        }
         if flags & PARENT_SETTID != 0 {
             self.check_write(ptid, 4)?
         }
@@ -123,6 +127,19 @@ impl Kernel<'_> {
         self.fs.publish_task(i, pid);
         Ok(pid as usize)
     }
+
+    #[cfg(keruba_x86)]
+    pub(crate) fn legacy_fork(&mut self, vfork: bool) -> Result<usize> {
+        self.clone_process([
+            SIGCHLD as usize | if vfork { VM | VFORK } else { 0 },
+            0,
+            0,
+            0,
+            0,
+            0,
+        ])
+    }
+
     fn release_vfork(&mut self) -> bool {
         let Some(p) = self.task_mut().vfork_parent.take() else {
             return false;

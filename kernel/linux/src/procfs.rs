@@ -261,7 +261,8 @@ impl Task {
 impl Kernel<'_> {
     fn terminal(&self, sid: i32) -> (usize, i32) {
         if sid > 0 && self.tty.session == sid {
-            (204 * 256 + 64, self.tty.fg)
+            let (major, minor) = keruba_linux::tty::SERIAL;
+            ((major * 256 + minor) as usize, self.tty.fg)
         } else if let Some(id) = self.files.ptys.controlling(sid) {
             (136 * 256 + id, self.files.ptys.tty(id).unwrap().fg)
         } else {

@@ -1,8 +1,8 @@
-//! Polled VirtIO 1.2 MMIO for the optional QEMU disk and network profiles.
+//! Polled VirtIO 1.2 for the optional QEMU disk and network profiles.
 //!
-//! The admitted launcher and QEMU are trusted for coherent identity DMA,
-//! completion ordering, and access limited to posted descriptors. The GIC
-//! leaves these IRQ sources disabled. CPU 0 claims and services the queues.
+//! The admitted launcher and QEMU are trusted for coherent guest-physical
+//! DMA, completion ordering, and access limited to posted descriptors.
+//! Device interrupts stay masked. CPU 0 claims and services the queues.
 //! Their statically pinned storage remains outside the user frame pool for
 //! the whole boot, including after a successful device reset.
 #![allow(unsafe_code)]
@@ -22,12 +22,17 @@ mod block;
 #[cfg(all(feature = "disk", not(test)))]
 pub(crate) use block::{Block, claim_block};
 
-const TRANSPORT_BASE: usize = 0x0a00_0000;
-const TRANSPORT_STRIDE: usize = 0x200;
-const TRANSPORTS: usize = 32;
-const CONFIG: usize = 0x100;
-const MAGIC: u32 = 0x7472_6976;
-const QEMU_VENDOR: u32 = 0x554d_4551;
+#[cfg(all(not(keruba_x86), not(test)))]
+#[path = "virtio/mmio.rs"]
+mod mmio;
+#[cfg(all(not(keruba_x86), not(test)))]
+use mmio as transport;
+#[cfg(keruba_x86)]
+#[path = "virtio/pci.rs"]
+mod pci;
+#[cfg(all(keruba_x86, not(test)))]
+use pci as transport;
+
 #[cfg(keruba_network)]
 const NET: u32 = 1;
 #[cfg(feature = "disk")]
@@ -76,10 +81,6 @@ const ETIMEDOUT: i32 = 110;
 #[repr(usize)]
 #[cfg(not(test))]
 enum Reg {
-    Magic = 0x000,
-    Version = 0x004,
-    DeviceId = 0x008,
-    VendorId = 0x00c,
     Features = 0x010,
     FeaturesSel = 0x014,
     DriverFeatures = 0x020,
@@ -88,7 +89,6 @@ enum Reg {
     QueueNumMax = 0x034,
     QueueNum = 0x038,
     QueueReady = 0x044,
-    QueueNotify = 0x050,
     InterruptStatus = 0x060,
     InterruptAck = 0x064,
     Status = 0x070,
@@ -103,22 +103,25 @@ enum Reg {
 
 #[cfg(not(test))]
 struct Device {
-    base: usize,
+    transport: transport::Transport,
     enabled: bool,
 }
 
 #[cfg(not(test))]
 impl Device {
+    fn open(endpoint: transport::Endpoint) -> Result<Self, i32> {
+        Ok(Self {
+            transport: endpoint.open()?,
+            enabled: false,
+        })
+    }
+
     fn read(&self, reg: Reg) -> u32 {
-        // SAFETY: probe creates this handle only for a fixed, aligned,
-        // identity-mapped transport in the admitted MMIO aperture.
-        u32::from_le(unsafe { read_volatile((self.base + reg as usize) as *const u32) })
+        self.transport.read(reg)
     }
 
     fn write(&self, reg: Reg, value: u32) {
-        // SAFETY: same fixed mapping as read. Callers select only writable
-        // control registers and the device is owned by the sole PE.
-        unsafe { write_volatile((self.base + reg as usize) as *mut u32, value.to_le()) }
+        self.transport.write(reg, value);
     }
 
     fn configure(&mut self, required: u32, optional: u32, queues: &[u32]) -> Result<u32, i32> {
@@ -150,9 +153,9 @@ impl Device {
         loop {
             let before = self.read(Reg::ConfigGeneration);
             let actual = core::array::from_fn(|i| {
-                // SAFETY: MAC was negotiated. Its six one-byte
-                // fields are inside this net device's config window.
-                unsafe { read_volatile((self.base + CONFIG + i) as *const u8) }
+                self.transport
+                    .config_byte(i)
+                    .expect("VirtIO MAC config window")
             });
             if self.read(Reg::ConfigGeneration) == before {
                 assert_eq!(MAC, actual, "VirtIO unexpected MAC");
@@ -172,15 +175,21 @@ impl Device {
         Ok(())
     }
 
-    fn setup_queue(&self, queue: &SplitQueue) -> Result<(), i32> {
+    fn setup_queue(&mut self, queue: &SplitQueue) -> Result<(), i32> {
         self.write(Reg::QueueSel, queue.index);
         if self.read(Reg::QueueReady) != 0 || self.read(Reg::QueueNumMax) < QUEUE_SIZE as u32 {
             return Err(EIO);
         }
+        #[cfg(keruba_x86)]
+        self.transport.setup_notify(queue.index)?;
         self.write(Reg::QueueNum, QUEUE_SIZE as u32);
+        #[cfg(keruba_x86)]
+        if self.read(Reg::QueueNumMax) != QUEUE_SIZE as u32 {
+            return Err(EIO);
+        }
         let pins = queue.pins;
         // SAFETY: claim reserved the three ring pages exclusively for this
-        // queue. Their addresses are guest physical for this profile.
+        // queue. Only their guest-physical addresses go to the device.
         unsafe {
             write_volatile(
                 addr_of_mut!((*pins).avail.value.flags),
@@ -199,6 +208,9 @@ impl Device {
             );
         }
         barrier();
+        // QEMU resolves the DMA mappings as soon as QueueEnable is written.
+        #[cfg(keruba_x86)]
+        self.transport.set_bus_master(true)?;
         self.write(Reg::QueueReady, 1);
         if self.read(Reg::QueueReady) != 1 {
             return Err(EIO);
@@ -207,14 +219,14 @@ impl Device {
     }
 
     fn write_address<T>(&self, lo: Reg, hi: Reg, addr: *mut T) {
-        let address = addr.addr() as u64;
+        let address = dma_address(addr, core::mem::size_of::<T>());
         self.write(lo, address as u32);
         self.write(hi, (address >> 32) as u32);
     }
 
     fn notify(&self, queue: u32) {
         barrier();
-        self.write(Reg::QueueNotify, queue);
+        self.transport.notify(queue);
     }
 
     fn check_live(&self) -> Result<(), i32> {
@@ -231,6 +243,13 @@ impl Device {
         self.enabled = false;
         barrier();
         self.write(Reg::Status, 0);
+        let reset = self.wait_reset(queues);
+        #[cfg(keruba_x86)]
+        let reset = reset.and(self.transport.set_bus_master(false));
+        reset
+    }
+
+    fn wait_reset(&mut self, queues: &[u32]) -> Result<(), i32> {
         let limit = deadline();
         while self.read(Reg::Status) != 0 {
             wait_step(limit)?;
@@ -242,6 +261,8 @@ impl Device {
                 return Err(EIO);
             }
         }
+        #[cfg(keruba_x86)]
+        self.transport.clear_pending();
         if self.read(Reg::InterruptStatus) & (IRQ_USED | IRQ_CONFIG) != 0 {
             return Err(EIO);
         }
@@ -250,11 +271,17 @@ impl Device {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(keruba_x86), not(test)))]
 fn barrier() {
     // This full-system DSB is also a compiler memory barrier. Coherence
     // beyond the CPU is supplied by the fixed QEMU Normal RAM profile.
     arch_aarch64::cpu::full_barrier();
+}
+
+#[cfg(all(keruba_x86, not(test)))]
+fn barrier() {
+    // An x86 full fence orders coherent DMA memory and uncached PCI MMIO.
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
 }
 
 #[cfg(test)]
@@ -282,6 +309,28 @@ struct Page<T> {
     value: T,
 }
 
+fn dma_address<T>(ptr: *mut T, len: usize) -> u64 {
+    #[cfg(all(keruba_x86, not(test)))]
+    let address = x86_dma_address(ptr.addr(), len).expect("VirtIO DMA extent");
+    #[cfg(any(not(keruba_x86), test))]
+    let address = {
+        let _ = len;
+        ptr.addr()
+    };
+    address as u64
+}
+
+#[cfg(keruba_x86)]
+fn x86_dma_address(virtual_address: usize, len: usize) -> Option<usize> {
+    const KERNEL_OFFSET: usize = 0x4000_0000;
+    const RAM_END: usize = 512 * 1024 * 1024;
+    let physical = virtual_address.checked_sub(KERNEL_OFFSET)?;
+    if physical == 0 || len == 0 || physical.checked_add(len)? > RAM_END {
+        return None;
+    }
+    Some(physical)
+}
+
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct Descriptor {
@@ -294,7 +343,7 @@ struct Descriptor {
 impl Descriptor {
     fn new<T>(address: *mut T, len: usize, writable: bool) -> Self {
         Self {
-            address: (address.addr() as u64).to_le(),
+            address: dma_address(address, len).to_le(),
             len: (len as u32).to_le(),
             flags: if writable { BUFFER_WRITABLE.to_le() } else { 0 },
             next: 0,
@@ -668,54 +717,22 @@ unsafe fn write_bytes(target: *mut u8, source: &[u8]) {
 #[derive(Default)]
 struct Devices {
     #[cfg(keruba_network)]
-    net: Option<Device>,
+    net: Option<transport::Endpoint>,
     #[cfg(keruba_network)]
-    rng: Option<Device>,
+    rng: Option<transport::Endpoint>,
     #[cfg(feature = "disk")]
-    block: Option<Device>,
-}
-
-#[cfg(not(test))]
-fn discover() -> Result<Devices, i32> {
-    let mut found = Devices::default();
-    for slot in 0..TRANSPORTS {
-        let device = Device {
-            base: TRANSPORT_BASE + slot * TRANSPORT_STRIDE,
-            enabled: false,
-        };
-        if device.read(Reg::Magic) != MAGIC {
-            continue;
-        }
-        let target = match device.read(Reg::DeviceId) {
-            0 => continue,
-            #[cfg(keruba_network)]
-            NET => &mut found.net,
-            #[cfg(keruba_network)]
-            ENTROPY => &mut found.rng,
-            #[cfg(feature = "disk")]
-            BLOCK => &mut found.block,
-            _ => return Err(EIO),
-        };
-        if target.is_some()
-            || device.read(Reg::Version) != 2
-            || device.read(Reg::VendorId) != QEMU_VENDOR
-        {
-            return Err(EIO);
-        }
-        *target = Some(device);
-    }
-    Ok(found)
+    block: Option<transport::Endpoint>,
 }
 
 /// Claim the admitted network and entropy devices for this boot.
 ///
 /// # Safety
 ///
-/// The unique CPU 0 boot entry calls once, before starting other PEs or EL0.
-/// The launcher must provide the pinned QEMU virt-10.0 topology and exclude
-/// extra DMA masters, reset/replay/hotplug and host-side device alteration.
-/// The aperture must be Device-nGnRnE XN and the pins coherent, private,
-/// identity-mapped Normal RAM.
+/// The unique CPU 0 boot entry calls once, before starting other CPUs or userspace.
+/// The launcher must provide the fixed QEMU topology and exclude extra DMA
+/// masters, reset/replay/hotplug and host-side device alteration. The
+/// platform provides uncached privileged transport MMIO and coherent private
+/// pins, translated to the guest-physical DMA addresses of this profile.
 #[cfg(all(keruba_network, not(test)))]
 pub(crate) unsafe fn claim() -> (Nic, Rng) {
     let claimed = addr_of_mut!(NETWORK_CLAIMED);
@@ -725,9 +742,11 @@ pub(crate) unsafe fn claim() -> (Nic, Rng) {
         assert!(!read_volatile(claimed), "VirtIO network already claimed");
         write_volatile(claimed, true);
     }
-    let found = discover().expect("VirtIO invalid device topology");
-    let mut device = found.net.expect("VirtIO net device missing");
-    let mut rng_device = found.rng.expect("VirtIO entropy device missing");
+    let found = transport::discover().expect("VirtIO invalid device topology");
+    let mut device = Device::open(found.net.expect("VirtIO net device missing"))
+        .expect("VirtIO net transport setup failed");
+    let mut rng_device = Device::open(found.rng.expect("VirtIO entropy device missing"))
+        .expect("VirtIO entropy transport setup failed");
 
     // SAFETY: the unique claim assigns each static allocation to exactly
     // one device and one queue. No other module can access these pins.
@@ -776,6 +795,18 @@ pub(crate) unsafe fn claim() -> (Nic, Rng) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(keruba_x86)]
+    fn dma_uses_guest_physical_addresses_within_ram() {
+        assert_eq!(x86_dma_address(0x4010_0000, 4096), Some(0x10_0000));
+        assert_eq!(x86_dma_address(0x5fff_f000, 4096), Some(0x1fff_f000));
+        assert_eq!(x86_dma_address(0x5fff_f000, 4097), None);
+        assert_eq!(x86_dma_address(0x4010_0000, usize::MAX), None);
+        assert_eq!(x86_dma_address(0x3fff_f000, 4096), None);
+        assert_eq!(x86_dma_address(0x4000_0000, 4096), None);
+        assert_eq!(x86_dma_address(0x4010_0000, 0), None);
+    }
 
     #[test]
     fn receive_cursor_reserves_each_head_then_reuses_only_after_retirement() {

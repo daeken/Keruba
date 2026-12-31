@@ -107,7 +107,7 @@ impl Kernel<'_> {
                 self.fs_chown(self.fs_fd_node(fd, EOPNOTSUPP)?, a[1] as u32, a[2] as u32)
             }
             56 => self.fs_openat(a[0] as i32, a[1], a[2] as u32, a[3] as u32),
-            61 => self.fs_getdents(a[0] as i32, a[1], a[2] as u32 as usize),
+            61 => self.fs_getdents(a[0] as i32, a[1], a[2] as u32 as usize, DirentLayout::Wide),
             62 => self.fs_lseek(a[0] as i32, a[1] as i64, a[2] as i32),
             78 => self.fs_readlinkat(a[0] as i32, a[1], a[2], a[3] as i32),
             79 => {
@@ -283,7 +283,7 @@ impl Kernel<'_> {
             match (stat.major, stat.minor) {
                 #[cfg(keruba_network)]
                 (1, 8 | 9) => {}
-                (1, 3 | 5 | 7) | (5, 1) | (204, 64) => {}
+                (1, 3 | 5 | 7) | (5, 1) | keruba_linux::tty::SERIAL => {}
                 (5, 0) if sid != 0 && sid == self.tty.session => {}
                 (5, 0) => {
                     let id = self.files.ptys.controlling(sid).ok_or(ENXIO)?;
@@ -700,13 +700,19 @@ impl Kernel<'_> {
         Ok(new_pos as usize)
     }
 
-    fn fs_getdents(&mut self, fd: i32, out: usize, size: usize) -> Result<usize, i32> {
+    fn fs_getdents(
+        &mut self,
+        fd: i32,
+        out: usize,
+        size: usize,
+        layout: DirentLayout,
+    ) -> Result<usize, i32> {
         self.fs_data_fd(fd)?;
         let node = self.fs_fd_node(fd, ENOTDIR)?;
         let mut cookie = self.files.offset(&self.task().fds, fd)?;
         let mut used = 0usize;
         while let Some(entry) = self.fs.next_dirent(node, cookie)? {
-            let (bytes, len) = dirent_bytes(entry.ino, entry.next, entry.kind, entry.name);
+            let (bytes, len) = dirent_bytes(layout, entry.ino, entry.next, entry.kind, entry.name);
             if len > size - used {
                 if used == 0 {
                     return Err(EINVAL);
@@ -730,6 +736,11 @@ impl Kernel<'_> {
         self.files
             .set_offset(&self.tasks[self.current].fds, fd, cookie)?;
         Ok(used)
+    }
+
+    #[cfg(keruba_x86)]
+    pub(crate) fn getdents_x86(&mut self, fd: i32, out: usize, size: usize) -> Result<usize, i32> {
+        self.fs_getdents(fd, out, size, DirentLayout::Legacy)
     }
 
     fn fs_statat(&self, fd: i32, address: usize, flags: u32) -> Result<AbiStat, i32> {
@@ -824,6 +835,50 @@ impl Kernel<'_> {
             let mtime = decode_time(&bytes[16..], now)?;
             (atime, mtime)
         };
+        self.fs_set_times(fd, name, flags, atime, mtime, now)
+    }
+
+    #[cfg(keruba_x86)]
+    pub(crate) fn utime_x86(
+        &mut self,
+        fd: i32,
+        name: usize,
+        times: usize,
+        timeval: bool,
+    ) -> Result<usize, i32> {
+        let now = self.now();
+        let (atime, mtime) = if times == 0 {
+            (now, now)
+        } else if timeval {
+            let mut bytes = [0; 32];
+            self.copyin(times, &mut bytes)?;
+            (decode_timeval(&bytes[..16])?, decode_timeval(&bytes[16..])?)
+        } else {
+            let mut bytes = [0; 16];
+            self.copyin(times, &mut bytes)?;
+            (
+                vfs::Timespec {
+                    sec: i64::from_le_bytes(bytes[..8].try_into().unwrap()),
+                    nsec: 0,
+                },
+                vfs::Timespec {
+                    sec: i64::from_le_bytes(bytes[8..].try_into().unwrap()),
+                    nsec: 0,
+                },
+            )
+        };
+        self.fs_set_times(fd, name, 0, Some(atime), Some(mtime), now)
+    }
+
+    fn fs_set_times(
+        &mut self,
+        fd: i32,
+        name: usize,
+        flags: u32,
+        atime: Option<vfs::Timespec>,
+        mtime: Option<vfs::Timespec>,
+        now: vfs::Timespec,
+    ) -> Result<usize, i32> {
         if atime.is_none() && mtime.is_none() {
             return Ok(0);
         }
@@ -841,6 +896,41 @@ impl Kernel<'_> {
         self.fs.set_times(node, atime, mtime)?;
         Ok(0)
     }
+}
+
+// These four bits occupy different slots in the native x86 and arm64 ABIs.
+// O_TMPFILE includes O_DIRECTORY, so its directory bit is translated too.
+#[cfg(keruba_x86)]
+const OPEN_FLAGS_X86: [(u32, u32); 4] = [
+    (0o200000, O_DIRECTORY),
+    (0o400000, O_NOFOLLOW),
+    (0o40000, O_DIRECT),
+    (0o100000, O_LARGEFILE),
+];
+
+#[cfg(keruba_x86)]
+pub(crate) fn from_x86_open(flags: usize) -> usize {
+    translate_open(flags, OPEN_FLAGS_X86)
+}
+
+#[cfg(keruba_x86)]
+pub(crate) fn to_x86_open(flags: usize) -> usize {
+    translate_open(
+        flags,
+        OPEN_FLAGS_X86.map(|(native, common)| (common, native)),
+    )
+}
+
+#[cfg(keruba_x86)]
+fn translate_open(flags: usize, order: [(u32, u32); 4]) -> usize {
+    let mask = (O_DIRECTORY | O_NOFOLLOW | O_DIRECT | O_LARGEFILE) as usize;
+    let mut translated = flags & !mask;
+    for (src, dest) in order {
+        if flags & src as usize != 0 {
+            translated |= dest as usize;
+        }
+    }
+    translated
 }
 
 fn valid_flags(flags: u32, allowed: u32) -> Result<(), i32> {
@@ -951,7 +1041,7 @@ fn encoded_device(major: u32, minor: u32) -> u64 {
     u64::from((minor & 0xff) | ((major & 0xfff) << 8) | ((minor & 0xfff00) << 12))
 }
 
-// arm64 uses 64-bit words and a pair of 32-bit integers for f_fsid.
+// Both LP64 ABIs use 64-bit words and a pair of 32-bit integers for f_fsid.
 // Include ST_VALID and the readonly/relatime flags in f_flags.
 #[cfg(feature = "disk")]
 fn statfs_bytes(s: vfs::disk::FsStats) -> [u8; 120] {
@@ -975,9 +1065,10 @@ fn statfs_bytes(s: vfs::disk::FsStats) -> [u8; 120] {
     out
 }
 
-// arm64 LP64 struct stat. Gaps and reserved words are always initialized.
-fn stat_bytes(stat: AbiStat) -> [u8; 128] {
-    let mut out = [0; 128];
+const STAT_SIZE: usize = if cfg!(keruba_x86) { 144 } else { 128 };
+
+fn stat_bytes(stat: AbiStat) -> [u8; STAT_SIZE] {
+    let mut out = [0; STAT_SIZE];
     let st = stat.metadata;
     put(
         &mut out,
@@ -985,17 +1076,23 @@ fn stat_bytes(stat: AbiStat) -> [u8; 128] {
         encoded_device(stat.device_major, stat.device_minor).to_le_bytes(),
     );
     put(&mut out, 8, st.ino.to_le_bytes());
-    put(&mut out, 16, st.mode.to_le_bytes());
-    put(&mut out, 20, st.nlink.to_le_bytes());
-    put(&mut out, 24, st.uid.to_le_bytes());
-    put(&mut out, 28, st.gid.to_le_bytes());
-    put(
-        &mut out,
-        32,
-        encoded_device(st.major, st.minor).to_le_bytes(),
-    );
+    let rdev = encoded_device(st.major, st.minor).to_le_bytes();
+    if cfg!(keruba_x86) {
+        put(&mut out, 16, u64::from(st.nlink).to_le_bytes());
+        put(&mut out, 24, st.mode.to_le_bytes());
+        put(&mut out, 28, st.uid.to_le_bytes());
+        put(&mut out, 32, st.gid.to_le_bytes());
+        put(&mut out, 40, rdev);
+        put(&mut out, 56, 4096u64.to_le_bytes());
+    } else {
+        put(&mut out, 16, st.mode.to_le_bytes());
+        put(&mut out, 20, st.nlink.to_le_bytes());
+        put(&mut out, 24, st.uid.to_le_bytes());
+        put(&mut out, 28, st.gid.to_le_bytes());
+        put(&mut out, 32, rdev);
+        put(&mut out, 56, 4096i32.to_le_bytes());
+    }
     put(&mut out, 48, st.size.to_le_bytes());
-    put(&mut out, 56, 4096i32.to_le_bytes());
     put(&mut out, 64, stat.blocks.to_le_bytes());
     for (at, time) in [(72, st.atime), (88, st.mtime), (104, st.ctime)] {
         put(&mut out, at, time.sec.to_le_bytes());
@@ -1027,15 +1124,46 @@ fn statx_bytes(stat: AbiStat) -> [u8; 256] {
     out
 }
 
-fn dirent_bytes(ino: u64, next: u64, kind: u8, name: &[u8]) -> ([u8; DIRENT_MAX], usize) {
+#[derive(Clone, Copy)]
+enum DirentLayout {
+    Wide,
+    #[cfg(keruba_x86)]
+    Legacy,
+}
+
+fn dirent_bytes(
+    layout: DirentLayout,
+    ino: u64,
+    next: u64,
+    kind: u8,
+    name: &[u8],
+) -> ([u8; DIRENT_MAX], usize) {
     let mut bytes = [0; DIRENT_MAX];
     let len = (D_NAME + name.len() + 1).next_multiple_of(8);
     put(&mut bytes, 0, ino.to_le_bytes());
     put(&mut bytes, 8, next.to_le_bytes());
     put(&mut bytes, 16, (len as u16).to_le_bytes());
-    bytes[18] = kind;
-    bytes[D_NAME..D_NAME + name.len()].copy_from_slice(name);
+    let (type_pos, name_pos) = match layout {
+        DirentLayout::Wide => (18, D_NAME),
+        #[cfg(keruba_x86)]
+        DirentLayout::Legacy => (len - 1, 18),
+    };
+    bytes[type_pos] = kind;
+    bytes[name_pos..name_pos + name.len()].copy_from_slice(name);
     (bytes, len)
+}
+
+#[cfg(keruba_x86)]
+fn decode_timeval(bytes: &[u8]) -> Result<vfs::Timespec, i32> {
+    let sec = i64::from_le_bytes(bytes[..8].try_into().unwrap());
+    let micros = i64::from_le_bytes(bytes[8..16].try_into().unwrap());
+    if !(0..1_000_000).contains(&micros) {
+        return Err(EINVAL);
+    }
+    Ok(vfs::Timespec {
+        sec,
+        nsec: micros as u32 * 1000,
+    })
 }
 
 fn decode_time(bytes: &[u8], now: vfs::Timespec) -> Result<Option<vfs::Timespec>, i32> {
@@ -1058,7 +1186,7 @@ mod tests {
 
     #[cfg(feature = "disk")]
     #[test]
-    fn statfs_has_arm64_word_order_and_zeroed_padding() {
+    fn statfs_has_lp64_word_order_and_zeroed_padding() {
         let stats = vfs::disk::FsStats {
             magic: 0xef53,
             id: 0x1122334455667788,
@@ -1117,12 +1245,23 @@ mod tests {
         let bytes = stat_bytes(sample_stat());
         assert_eq!(&bytes[0..8], &123u64.to_le_bytes());
         assert_eq!(&bytes[8..16], &0x0123_4567_89ab_cdefu64.to_le_bytes());
-        assert_eq!(&bytes[16..20], &(vfs::S_IFCHR | 0o624).to_le_bytes());
-        assert_eq!(&bytes[20..24], &2u32.to_le_bytes());
-        assert_eq!(&bytes[24..28], &42u32.to_le_bytes());
-        assert_eq!(&bytes[28..32], &43u32.to_le_bytes());
-        assert_eq!(&bytes[32..40], &0x543a_bc21u64.to_le_bytes());
-        assert_eq!(&bytes[40..48], &[0; 8]);
+        if cfg!(keruba_x86) {
+            assert_eq!(bytes.len(), 144);
+            assert_eq!(&bytes[16..24], &2u64.to_le_bytes());
+            assert_eq!(&bytes[24..28], &(vfs::S_IFCHR | 0o624).to_le_bytes());
+            assert_eq!(&bytes[28..32], &42u32.to_le_bytes());
+            assert_eq!(&bytes[32..36], &43u32.to_le_bytes());
+            assert_eq!(&bytes[36..40], &[0; 4]);
+            assert_eq!(&bytes[40..48], &0x543a_bc21u64.to_le_bytes());
+        } else {
+            assert_eq!(bytes.len(), 128);
+            assert_eq!(&bytes[16..20], &(vfs::S_IFCHR | 0o624).to_le_bytes());
+            assert_eq!(&bytes[20..24], &2u32.to_le_bytes());
+            assert_eq!(&bytes[24..28], &42u32.to_le_bytes());
+            assert_eq!(&bytes[28..32], &43u32.to_le_bytes());
+            assert_eq!(&bytes[32..40], &0x543a_bc21u64.to_le_bytes());
+            assert_eq!(&bytes[40..48], &[0; 8]);
+        }
         assert_eq!(&bytes[48..56], &1025u64.to_le_bytes());
         assert_eq!(&bytes[56..60], &4096u32.to_le_bytes());
         assert_eq!(&bytes[60..64], &[0; 4]);
@@ -1133,7 +1272,7 @@ mod tests {
         assert_eq!(&bytes[96..104], &8u64.to_le_bytes());
         assert_eq!(&bytes[104..112], &33i64.to_le_bytes());
         assert_eq!(&bytes[112..120], &7u64.to_le_bytes());
-        assert_eq!(&bytes[120..], &[0; 8]);
+        assert!(bytes[120..].iter().all(|&byte| byte == 0));
     }
 
     #[test]
@@ -1158,16 +1297,44 @@ mod tests {
 
     #[test]
     fn getdents64_records_round_up_and_terminate_names() {
-        let (bytes, len) = dirent_bytes(2, 8, 8, b"a");
+        let (bytes, len) = dirent_bytes(DirentLayout::Wide, 2, 8, 8, b"a");
         assert_eq!(len, 24);
         assert_eq!(&bytes[0..8], &2u64.to_le_bytes());
         assert_eq!(&bytes[8..16], &8u64.to_le_bytes());
         assert_eq!(&bytes[16..18], &24u16.to_le_bytes());
         assert_eq!(&bytes[18..24], &[8, b'a', 0, 0, 0, 0]);
-        let (bytes, len) = dirent_bytes(1, 2, 4, &[b'n'; 255]);
+        let (bytes, len) = dirent_bytes(DirentLayout::Wide, 1, 2, 4, &[b'n'; 255]);
         assert_eq!(len, DIRENT_MAX);
         assert_eq!(&bytes[19..274], &[b'n'; 255]);
         assert_eq!(&bytes[274..], &[0; 6]);
+    }
+
+    #[cfg(keruba_x86)]
+    #[test]
+    fn legacy_getdents_leaves_type_at_the_end_of_the_record() {
+        let (bytes, len) = dirent_bytes(DirentLayout::Legacy, 2, 8, 8, b"a");
+        assert_eq!(len, 24);
+        assert_eq!(&bytes[0..8], &2u64.to_le_bytes());
+        assert_eq!(&bytes[8..16], &8u64.to_le_bytes());
+        assert_eq!(&bytes[16..18], &24u16.to_le_bytes());
+        assert_eq!(&bytes[18..24], &[b'a', 0, 0, 0, 0, 8]);
+    }
+
+    #[cfg(keruba_x86)]
+    #[test]
+    fn x86_open_reorders_each_native_flag_and_preserves_tmpfile() {
+        let native_tmpfile = O_TMPFILE_BIT | 0o200000;
+        let common_flags = from_x86_open((native_tmpfile | 2) as usize);
+        let (options, stored) = open_flags(common_flags as u32, 0o600, 0o022).unwrap();
+        assert!(options.directory && options.write);
+        assert_eq!(
+            to_x86_open(stored as usize),
+            (native_tmpfile | 0o100000 | 2) as usize
+        );
+        for (native, common) in OPEN_FLAGS_X86 {
+            assert_eq!(from_x86_open(native as usize), common as usize);
+            assert_eq!(to_x86_open(common as usize), native as usize);
+        }
     }
 
     #[test]

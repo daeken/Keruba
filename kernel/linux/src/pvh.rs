@@ -1,0 +1,178 @@
+//! Xen HVM start_info v1 as emitted by the QEMU PVH option ROM for q35.
+//! Decode little-endian fields by value. Firmware buffers may be unaligned.
+//! Only the immutable initrd survives the switch out of the bootstrap root.
+use crate::layout::{MAX_ARCHIVE, PAGE};
+use core::ops::Range;
+
+pub const RAM_END: usize = 512 << 20;
+const BANK_END: usize = 128 << 20;
+const MAX_CMDLINE: usize = 4096;
+const MAGIC: u32 = 0x336e_c578;
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Plan {
+    pub archive: Range<usize>,
+    pub root: Option<bool>,
+    pub audit: bool,
+}
+type Result<T> = core::result::Result<T, &'static str>;
+
+/// The caller supplies the physical-byte reader for the temporary RAM map.
+pub fn admit(base: usize, byte: impl Fn(usize) -> u8) -> Result<Plan> {
+    let field = |p: usize, n: usize| -> Result<usize> {
+        if p == 0 || p > RAM_END - n {
+            return Err("PVH pointer");
+        }
+        let mut b = [0u8; 8];
+        for (j, dst) in b[..n].iter_mut().enumerate() {
+            *dst = byte(p + j);
+        }
+        Ok(usize::from_le_bytes(b))
+    };
+    if field(base, 4)? != MAGIC as usize || field(base + 4, 4)? != 1 {
+        return Err("PVH header");
+    }
+    let cmd = field(base + 24, 8)?;
+    let mut args = [0; MAX_CMDLINE];
+    let mut len = 0;
+    loop {
+        let c = field(cmd + len, 1)? as u8;
+        if c == 0 {
+            break;
+        }
+        if len == args.len() {
+            return Err("command line length");
+        }
+        args[len] = c;
+        len += 1;
+    }
+    let bootargs = &args[..len];
+    let has = |key: &[u8]| {
+        bootargs
+            .split(u8::is_ascii_whitespace)
+            .any(|arg| arg == key)
+    };
+    let audit = has(b"keruba.audit=memory");
+    let (archive, root) = match field(base + 12, 4)? {
+        1 if has(b"rdinit=/init") => {
+            let module = field(base + 16, 8)?;
+            let start = field(module, 8)?;
+            let len = field(module + 8, 8)?;
+            if !(1..=MAX_ARCHIVE).contains(&len)
+                || start < BANK_END
+                || start > RAM_END - len
+                || !start.is_multiple_of(PAGE)
+            {
+                return Err("initrd placement");
+            }
+            (start..start + len, None)
+        }
+        #[cfg(feature = "disk")]
+        0 => {
+            let root = crate::fdt::Boot {
+                initrd_start: 0,
+                initrd_end: 0,
+                ram_start: 0,
+                ram_size: RAM_END,
+                bootargs,
+            }
+            .disk_root()
+            .ok_or("disk root")?;
+            (0..0, Some(root))
+        }
+        _ => return Err("initrd or rdinit"),
+    };
+    let mmap = field(base + 40, 8)?;
+    let count = field(base + 48, 4)?;
+    if !(1..=128).contains(&count) || mmap == 0 || mmap > RAM_END - 24 * count {
+        return Err("PVH RAM map");
+    }
+    let mut low = false;
+    let mut high = false;
+    let end = archive.end.max(BANK_END);
+    for i in 0..count {
+        let p = mmap + i * 24;
+        let first = field(p, 8)?;
+        let last = first.checked_add(field(p + 8, 8)?).ok_or("RAM extent")?;
+        if field(p + 16, 4)? == 1 {
+            low |= first <= 0x8000 && last >= 0x9000;
+            high |= first <= 0x10_0000 && last >= end;
+        } else if (first < 0x9000 && last > 0x8000) || (first < end && last > 0x10_0000) {
+            return Err("reserved boot RAM");
+        }
+    }
+    if !low || !high {
+        return Err("missing boot RAM");
+    }
+    Ok(Plan {
+        archive,
+        root,
+        audit,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const CMD: &[u8] = b"rdinit=/init keruba.audit=memory";
+    fn boot(args: &[u8]) -> [u8; 512] {
+        let mut b = [0; 512];
+        for (p, n) in [
+            (8, MAGIC as u64 | (1 << 32)),
+            (20, 1),
+            (24, 80),
+            (32, 128),
+            (48, 256),
+            (56, 2),
+            (80, 0x1ff0_0000),
+            (88, 0x100000),
+            (264, 0x9fc00),
+            (272, 1),
+            (280, 0x10_0000),
+            (288, 0x1ff0_0000),
+            (296, 1),
+        ] {
+            b[p..p + 8].copy_from_slice(&n.to_le_bytes());
+        }
+        b[128..128 + args.len()].copy_from_slice(args);
+        b
+    }
+    #[test]
+    fn checks_exact_ram_and_single_module() {
+        let b = boot(CMD);
+        assert_eq!(
+            admit(8, |i| b[i]),
+            Ok(Plan {
+                archive: 0x1ff0_0000..RAM_END,
+                root: None,
+                audit: true
+            })
+        );
+        for (p, v) in [
+            (8, 0),
+            (12, 2),
+            (20, 2),
+            (56, 0),
+            (80, 1),
+            (83, 1),
+            (88, 1),
+            (272, 2),
+            (290, 0),
+            (296, 2),
+        ] {
+            let mut bad = b;
+            bad[p] = v;
+            assert!(admit(8, |i| bad[i]).is_err(), "offset {p}");
+        }
+        assert!(admit(usize::MAX, |_| unreachable!()).is_err());
+    }
+    #[cfg(feature = "disk")]
+    #[test]
+    fn no_module_requires_explicit_disk_root() {
+        let mut b = boot(b"root=/dev/vda rootfstype=ext4 init=/sbin/init rw");
+        b[20] = 0;
+        assert_eq!(admit(8, |i| b[i]).unwrap().root, Some(false));
+        b[128] = 0;
+        assert!(admit(8, |i| b[i]).is_err());
+    }
+}

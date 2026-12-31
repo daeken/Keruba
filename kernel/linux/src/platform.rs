@@ -128,14 +128,7 @@ static mut TABLES: Tables = Tables {
         leaves: [ZERO; REGIONS],
     }; SPACES],
 };
-static mut LEDGER: Ledger = Ledger::EMPTY;
-// The linker includes the entire writeback arena in the kernel-only BSS.
-#[cfg(feature = "disk")]
-static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_BLOCKS] =
-    [[0; keruba_linux::ext4::BLOCK_SIZE]; keruba_linux::vfs::disk::STAGE_BLOCKS];
-#[cfg(feature = "disk")]
-static mut DISK_TABLES: keruba_linux::vfs::DiskTables = keruba_linux::vfs::DiskTables::EMPTY;
-static mut FILES: [u8; layout::MAX_ARCHIVE] = [0; layout::MAX_ARCHIVE];
+include!("platform_common.rs");
 
 fn publish() {
     // SAFETY: complete the owner's descriptor stores before possible use.
@@ -251,31 +244,6 @@ unsafe fn enable_mmu(base: u64) {
 
 /// The only handle to this boot's table storage. It never escapes the memory
 /// owner, which serializes access with execution and keeps its own effect log.
-pub(super) struct Mmu {
-    tables: &'static mut Tables,
-    active: Option<usize>,
-}
-
-pub struct Boot {
-    pub cpus: usize,
-    pub audit: bool,
-    pub uart: Uart,
-    pub tick: Tick,
-    #[cfg(keruba_network)]
-    pub devices: (crate::virtio::Nic, crate::virtio::Rng),
-    #[cfg(feature = "disk")]
-    pub disk_root: Option<bool>,
-    #[cfg(feature = "disk")]
-    pub block: crate::virtio::Block,
-    #[cfg(feature = "disk")]
-    pub staging: &'static mut [keruba_linux::ext4::Block],
-    pub memory: Memory,
-    pub archive: &'static [u8],
-    #[cfg(feature = "disk")]
-    pub disk_tables: &'static mut keruba_linux::vfs::DiskTables,
-    pub files: &'static mut [u8],
-}
-
 #[unsafe(no_mangle)]
 unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     // SAFETY: single boot entry after BSS initialization, no earlier reference.
@@ -320,78 +288,19 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
             poweroff()
         }
     };
-    let archive = if let Some(ro) = root {
-        uart.write_args(format_args!(
-            "Keruba root /dev/vda ext4 read_only={ro}, {} frames\n",
-            FRAMES
-        ));
-        &[][..]
-    } else {
-        uart.write_args(format_args!(
-            "Keruba initrd {:#x}..{:#x}, {} frames\n",
-            plan.archive.start, plan.archive.end, FRAMES
-        ));
-        // SAFETY: validated nonempty input inside the read-only reservation.
-        unsafe { core::slice::from_raw_parts(plan.archive.start as *const u8, plan.archive.len()) }
-    };
-    // SAFETY: the FS arena is separately linked in BSS and passed on once.
-    let files = unsafe { &mut *addr_of_mut!(FILES) };
-    let ledger = unsafe { &mut *addr_of_mut!(LEDGER) };
-    let memory = Memory::new(
-        Mmu {
+    // SAFETY: single owner, validated immutable archive, distinct BSS arenas.
+    unsafe {
+        start_personality(
             tables,
-            active: None,
-        },
-        ledger,
-    );
-    // SAFETY: one bootstrap entry, transport pages mapped above. The
-    // disk profile reserves a distinct queue and DMA storage for the disk.
-    #[cfg(feature = "disk")]
-    let block = match unsafe { crate::virtio::claim_block() } {
-        Ok(block) => block,
-        Err(e) => {
-            uart.write_args(format_args!("Keruba boot refused VirtIO block errno {e}\n"));
-            poweroff()
-        }
-    };
-    #[cfg(feature = "disk")]
-    uart.write_args(format_args!(
-        "Keruba vda sectors={} read_only={}\n",
-        block.sectors(),
-        block.is_read_only()
-    ));
-    // SAFETY: distinct bootstrap claims for the NIC and entropy device.
-    #[cfg(keruba_network)]
-    let devices = unsafe { crate::virtio::claim() };
-    crate::start(Boot {
-        cpus,
-        uart,
-        tick,
-        memory,
-        archive,
-        files,
-        // SAFETY: the boot owner lends these distinct BSS arrays once to the VFS.
-        #[cfg(feature = "disk")]
-        disk_tables: unsafe { &mut *addr_of_mut!(DISK_TABLES) },
-        #[cfg(feature = "disk")]
-        disk_root: root,
-        #[cfg(feature = "disk")]
-        block,
-        // SAFETY: the unique mutable borrow lasts for this boot.
-        #[cfg(feature = "disk")]
-        staging: unsafe { &mut *addr_of_mut!(STAGING) },
-        audit,
-        #[cfg(keruba_network)]
-        devices,
-    })
-}
-
-/// Issued only after the exact leaf was cleared, prior accesses completed
-/// and the local invalidate returned. This type is deliberately not Copy.
-pub(super) struct Withdrawal(Effect);
-impl Withdrawal {
-    pub(super) fn effect(&self) -> Effect {
-        self.0
+            uart,
+            tick,
+            Inputs {
+                cpus,
+                audit,
+                root,
+                archive: plan.archive,
+            },
+        )
     }
 }
 
@@ -404,9 +313,6 @@ const _: () = {
     assert!(POOL.end == POOL.start + FRAMES * PAGE);
 };
 
-fn descriptor(e: Effect) -> u64 {
-    user_leaf::encode(e.frame, e.perm).expect("managed frame")
-}
 fn clear(table: &mut Table, i: usize) {
     // SAFETY: mask held and no outstanding user continuation can run.
     unsafe { asm!("dsb ish", options(nostack)) };
@@ -446,110 +352,15 @@ impl Mmu {
         publish();
         self.active = slot;
     }
-    pub(super) fn attach(&mut self, slot: usize, region: usize, va: usize) {
-        let u = &mut self.tables.users[slot];
-        assert_eq!(u.l2.get(va / BLOCK), 0);
-        assert!(u.leaves[region].0.iter().all(|p| *p == 0));
-        u.l2.set(va / BLOCK, u.leaves[region].descriptor());
-        publish();
-    }
-    pub(super) fn detach(&mut self, slot: usize, region: usize, va: usize) {
-        let u = &mut self.tables.users[slot];
-        assert_eq!(u.l2.get(va / BLOCK), u.leaves[region].descriptor());
-        assert!(u.leaves[region].0.iter().all(|p| *p == 0));
-        clear(&mut u.l2, va / BLOCK);
-    }
-    pub(super) fn frame(&self, slot: usize, region: usize, va: usize) -> Option<usize> {
-        let u = &self.tables.users[slot];
-        assert_eq!(u.l2.get(va / BLOCK), u.leaves[region].descriptor());
-        let word = u.leaves[region].get(va / PAGE % 512);
-        user_leaf::decode(word)
-            .expect("unexpected user leaf")
-            .map(|(frame, _)| frame)
-    }
-    pub(super) fn verify(&self, e: Effect, region: usize) {
-        let u = &self.tables.users[e.space.slot];
-        assert_eq!(u.l2.get(e.va / BLOCK), u.leaves[region].descriptor());
-        assert_eq!(u.leaves[region].get(e.va / PAGE % 512), descriptor(e));
-    }
-    pub(super) fn install(&mut self, e: Effect, r: usize) {
-        let leaf = &mut self.tables.users[e.space.slot].leaves[r];
-        let i = e.va / PAGE % 512;
-        assert_eq!(leaf.get(i), 0);
-        leaf.set(i, descriptor(e));
-        publish();
-        self.verify(e, r);
-    }
-    pub(super) fn withdraw(&mut self, e: Effect, r: usize) -> Withdrawal {
-        self.verify(e, r);
-        clear(
-            &mut self.tables.users[e.space.slot].leaves[r],
-            e.va / PAGE % 512,
-        );
-        Withdrawal(e)
-    }
-    fn scratch(&mut self, e: Effect, op: impl FnOnce(&mut [u8; PAGE])) {
-        assert_eq!(self.tables.scratch.get(0), 0);
-        let word = user_leaf::address(e.frame).expect("managed frame") | KERNEL | 3;
-        self.tables.scratch.set(0, word);
-        publish();
-        assert_eq!(self.tables.scratch.get(0), word);
-        // SAFETY: only a newly reserved, fully withdrawn, or PROT_NONE
-        // page may reach this private method. The bounded reference is
-        // exclusive for this call and cannot be returned to a client.
-        op(unsafe { &mut *(SCRATCH as *mut [u8; PAGE]) });
-        clear(&mut self.tables.scratch, 0);
-    }
-    pub(super) fn initialize(&mut self, e: Effect, bytes: &[u8], clean: bool) {
-        if !clean || !bytes.is_empty() {
-            self.scratch(e, |p| {
-                p[..bytes.len()].copy_from_slice(bytes);
-                if !clean {
-                    p[bytes.len()..].fill(0)
-                }
-            });
-        }
-        if e.perm == Perm::Execute {
-            // QEMU TCG has coherent RAM and no modeled dirty D-cache.
-            unsafe { asm!("dsb sy", "ic ialluis", "dsb sy", "isb", options(nostack)) };
-        }
-    }
-    pub(super) fn scrub(&mut self, withdrawn: Withdrawal) {
-        self.scratch(withdrawn.0, |p| {
-            p.fill(0);
-            // SAFETY: Only the private scratch alias exists. Each access is
-            // within a single naturally aligned frame while EL0 is stopped.
-            let words = p.as_ptr().cast::<u64>();
-            unsafe { asm!("dsb ish", options(nostack)) };
-            for i in 0..PAGE / 8 {
-                assert_eq!(unsafe { read_volatile(words.add(i)) }, 0, "scrub readback");
-            }
-        });
-    }
-    pub(super) fn read_hidden(&mut self, e: Effect, out: &mut [u8; PAGE]) {
-        assert_eq!(e.perm, Perm::None);
-        self.scratch(e, |p| out.copy_from_slice(p));
-    }
-    pub(super) fn read(&self, addr: usize, out: &mut [u8]) {
-        if !out.is_empty() {
-            // SAFETY: caller validated every page of the bound current
-            // user mapping, or the exact readable page being forked.
-            unsafe {
-                core::ptr::copy_nonoverlapping(addr as *const u8, out.as_mut_ptr(), out.len())
-            }
-        }
-    }
-    pub(super) fn write(&mut self, addr: usize, bytes: &[u8]) {
-        if !bytes.is_empty() {
-            // SAFETY: as above with write access, no overlapping source.
-            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), addr as *mut u8, bytes.len()) }
-        }
-    }
-    pub(super) fn enter(&mut self, regs: &mut Registers) -> bool {
-        assert!(self.active.is_some());
-        // SAFETY: CPU 0 holds the context and has activated its private root.
-        unsafe { run_user(regs) }
-    }
+}
+fn sync_code() {
+    // QEMU TCG has coherent RAM and no modeled dirty D-cache.
+    unsafe { asm!("dsb sy", "ic ialluis", "dsb sy", "isb", options(nostack)) };
+}
+
+fn sync_zero() {
+    // SAFETY: complete the exclusive scratch-page writes before readback.
+    unsafe { asm!("dsb ish", options(nostack)) };
 }
 
 unsafe fn run_user(regs: &mut Registers) -> bool {

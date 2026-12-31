@@ -1,4 +1,10 @@
 //! Fixed-buffer serial line discipline. No blocking or clock lives here.
+/// Linux device identity for the platform's first serial port.
+#[cfg(keruba_x86)]
+pub const SERIAL: (u32, u32) = (4, 64);
+#[cfg(not(keruba_x86))]
+pub const SERIAL: (u32, u32) = (204, 64);
+
 // The canonical record includes its delimiter. Limit a single unfinished
 // line, but never truncate the next record behind a readable one.
 pub(crate) const CAP: usize = 4096;
@@ -53,7 +59,7 @@ pub struct Tty {
 }
 impl Tty {
     /// Initial termios for the directly attached PL011 console, selected
-    /// by console=ttyAMA0,115200n8. A new PTY retains its own default rate.
+    /// by the 115200n8 console argument. A new PTY retains its own default rate.
     pub fn serial() -> Self {
         const CFLAG: u32 = 0x1002 | 0x30 | 0x80 | 0x400 | 0x800; // B115200 CS8 CREAD HUPCL CLOCAL
         let mut tty = Self::new();
