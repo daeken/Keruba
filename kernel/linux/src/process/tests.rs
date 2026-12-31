@@ -861,8 +861,8 @@ fn robust_exit_respects_walk_bound_and_unreadable_or_incomplete_records() {
 fn tids_never_overlap_the_mutex_state_bits() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);
-    k.next_pid = crate::futex::TID_MASK as i32;
-    assert_eq!(spawn(&mut k), Ok(crate::futex::TID_MASK as usize));
+    k.next_pid = 0x3fff_ffff;
+    assert_eq!(spawn(&mut k), Ok(0x3fff_ffff));
     assert_eq!(spawn(&mut k), Err(11));
     assert_eq!(k.clone_process([17, 0, 0, 0, 0, 0]), Err(11));
     assert_eq!(k.process().threads, 2);

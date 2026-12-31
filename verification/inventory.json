@@ -490,6 +490,14 @@
       "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE"]
     },
     {
+      "id": "M4-ROBUST-OWNER",
+      "scope": "kernel/linux/src/futex/owner.rs, TID reservation and the action for one copied robust futex word",
+      "status": "verified",
+      "claim": "Accept exactly the positive 30-bit IDs and return a strictly greater successor. Given a valid retiring TID, replace the word exactly when its low 30 bits match, preserving only the waiter flag and setting owner death. Request a wake for a matching owner with waiters or for the specified pending unlock cases, never for a PI tag. The caller supplies the cursor, word, TID and flags and must complete any store before waking.",
+      "check": "python3 -B verification/futex-wake/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-EL0-RUNTIME",
       "scope": "kernel/linux, crates/arch-aarch64/src/runtime.rs, scripts/linux_build.sh and docs/linux-initramfs.md",
       "status": "specified_unverified",
@@ -509,6 +517,8 @@
         "M4-RESOURCE-LIFETIME",
         "M4-FUTEX-WAIT",
         "M4-FUTEX-WAKE",
+        "M4-FUTEX-REQUEUE",
+        "M4-ROBUST-OWNER",
         "M4-SPARSE-BITMAP",
         "PO-M4-THREADS",
         "PO-M4-FUTEX",
@@ -846,7 +856,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Connect the verified wait and wake loops to syscall decoding, signal dispatch, timeout sampling, exit, clear_child_tid and slot reuse. Relate robust-list cleanup to the retiring TID and old address space across exit and exec, including pending operations and shared backing."
+      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Connect the verified wait and wake loops to syscall decoding, signal dispatch, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked per-word robust action to the retiring TID and old address space across exit and exec. Show successful cursor publication, list traversal, pending classification, word stability, shared key selection and store-before-wake ordering."
     },
     {
       "id": "PO-M4-SPARSE",

@@ -31,11 +31,7 @@ impl Kernel<'_> {
     // The high two bits of a robust mutex word are flags. Never issue an
     // owner ID that could overlap them or alias an earlier lifetime.
     fn reserve_tid(&self) -> Result<(i32, i32)> {
-        let tid = self.next_pid;
-        if tid <= 0 || tid as u32 > crate::futex::TID_MASK {
-            return Err(11);
-        }
-        Ok((tid, tid + 1))
+        crate::futex::reserve_tid(self.next_pid)
     }
 
     fn clone_process(&mut self, args: [usize; 6]) -> Result<usize> {

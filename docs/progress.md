@@ -619,7 +619,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **36 verified claims,
+The [inventory](../verification/inventory.json) has **37 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
@@ -627,9 +627,11 @@ to match the checked model.
 
 - The [futex suite](../verification/futex-wake/README.md) checked
   enrollment, expiration, selection, cancellation, resumption and
-  requeue at both task limits. Each reported 44 verified items and
-  rejected 46 changed implementations. The native tests passed in
-  both configurations. This assumes accurate key, word and clock
+  requeue at both task limits. It also checks TID reservation and
+  the one-word decision on robust mutex owner death. Each profile
+  reported 53 verified items and rejected 61 changed implementations.
+  Native tests passed in both configurations. This assumes accurate
+  key, word and clock
   observations on the CPU 0 snapshot. It leaves the syscall input
   checks and the link to prior sequence numbers to the caller.
 - The full verifier passed at `df7defa`, the kernel used for the

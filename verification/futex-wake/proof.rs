@@ -5,6 +5,10 @@ use vstd::prelude::*;
 use vstd::set_lib::set_int_range;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/futex/owner.rs"]
+mod owner;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/enrollment.rs"]
 mod registration;
 
@@ -53,6 +57,11 @@ macro_rules! checked_data {
     };
 }
 
+macro_rules! checked_items {
+    ($($tokens:tt)*) => { verus! { $($tokens)* } };
+}
+
+owner_source!(checked_items, checked_step, facts);
 wait_source!(checked_data, checked_step);
 wake_source!(checked_step, checked_scan, facts);
 transfer_source!(checked_step, checked_scan, facts);
@@ -70,6 +79,21 @@ type Identity = u64;
 const AGAIN: i32 = 11;
 const RETRY: i32 = -1;
 const TIMEOUT: i32 = 110;
+
+// The independent contract interprets the owner as a number modulo
+// 2^30. Only the high waiter flag may survive marking the word abandoned.
+proof fn word_parts(word: u32)
+    ensures
+        (word & 0x3fff_ffffu32) == word % 0x4000_0000u32,
+        (word & 0x8000_0000u32 != 0) == (word >= 0x8000_0000),
+        ((word & 0x8000_0000u32) | 0x4000_0000u32) ==
+            if word >= 0x8000_0000 { 0xc000_0000u32 } else { 0x4000_0000u32 },
+{
+    assert((word & 0x3fff_ffffu32) == word % 0x4000_0000u32) by (bit_vector);
+    assert((word & 0x8000_0000u32 != 0) == (word >= 0x8000_0000u32)) by (bit_vector);
+    assert(((word & 0x8000_0000u32) | 0x4000_0000u32) ==
+        (if word >= 0x8000_0000u32 { 0xc000_0000u32 } else { 0x4000_0000u32 })) by (bit_vector);
+}
 
 spec fn capped(a: u64, b: u64) -> u64 {
     if a as int + b as int >= u64::MAX as int {

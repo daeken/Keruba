@@ -1,4 +1,4 @@
-# Futex wait, wake and requeue
+# Futex wait, wake, requeue and robust ownership
 
 The [syscall handler](../../kernel/linux/src/futex.rs) copies in the word
 and optional timeout. The kernel and Verus use the same [wait types and
@@ -72,6 +72,31 @@ exercise source-word comparison, address aliases and file lifetime.
 Those inputs and the relationship between the counter and historical
 enrollments are outside the table proof.
 
+## Robust mutex ownership
+
+The [executable decisions](../../kernel/linux/src/futex/owner.rs) reserve
+one numeric ID and handle one copied word during exit or exec. An ID in
+the range 1 through 1,073,741,823 gets the next cursor. Its successor
+can be the first exhausted value. The next reservation then returns
+`EAGAIN`. Both process and thread creation call this function.
+
+The proof interprets the low 30 bits as the word modulo 2³⁰. A bit-vector
+lemma relates that number to the actual mask. For any such retiring ID
+and any 32-bit word, only its owner can get a replacement. The replacement
+must be `0x40000000` without waiters or `0xc0000000` with waiters. Both
+values clear the ID and set `OWNER_DIED`.
+
+For a matching ID, a non-PI waiter's flag requests a wake. For a different
+ID, an unfinished unlock requests a wake only when the owner field is
+zero or the waiter bit is clear. No priority-inheritance tag requests a
+wake. This last rule excludes PI waiter handling from the supported path.
+
+[The list walker](../../kernel/linux/src/futex/robust.rs) supplies the
+retiring ID, flags and copied word. It writes any replacement before it
+calls the wake loop and stops on a write error. Traversal, stable access
+to user memory, cursor publication, successful stores, selection of the
+shared key and ordering at exit remain caller obligations.
+
 ## Scope and reproduction
 
 The model uses scalar tokens for the production identity equality classes, and
@@ -90,7 +115,7 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits, requires 46 executable mutations to
+The runner checks both task limits, requires 61 executable mutations to
 violate the contracts in each limit, and runs the native futex tests for both
 profiles. The default native suite exercises enrollment and wake through the
 kernel, including timeout, masked FIFO, retry and thread-exit wake. Both

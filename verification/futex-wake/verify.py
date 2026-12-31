@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify futex enrollment, expiry, wake, requeue, cancellation and retry in the default and Server profiles."""
+"""Verify futex wait, wake, requeue and robust owner decisions in both profiles."""
 from pathlib import Path
 import sys
 
@@ -9,8 +9,24 @@ from linked_checks import verify
 SOURCE = Path('kernel/linux/src/futex/selection.rs')
 ENROLL = Path('kernel/linux/src/futex/enrollment.rs')
 TRANSFER = Path('kernel/linux/src/futex/transfer.rs')
+OWNER = Path('kernel/linux/src/futex/owner.rs')
 PROOF = Path('verification/futex-wake/proof.rs')
 MUTATIONS = (
+    (OWNER, 'issue owner zero', 'cursor <= 0', 'cursor < 0'),
+    (OWNER, 'skip the last owner', 'cursor as u32 > TID_MASK', 'cursor as u32 >= TID_MASK'),
+    (OWNER, 'overlap the owner died bit', 'cursor as u32 > TID_MASK', 'cursor as u32 > TID_MASK + 1'),
+    (OWNER, 'fail with a different exhaustion error', 'return Err(AGAIN);', 'return Err(22);'),
+    (OWNER, 'reissue the same owner', 'Ok((cursor, cursor + 1))', 'Ok((cursor, cursor))'),
+    (OWNER, 'compare mutex flags as part of the owner', 'word & TID_MASK', 'word'),
+    (OWNER, 'replace a different owner', 'if owner == tid {', 'if owner != tid {'),
+    (OWNER, 'drop the waiter flag', '(word & WAITERS) | OWNER_DIED', 'OWNER_DIED'),
+    (OWNER, 'retain the dead owner', '(word & WAITERS) | OWNER_DIED', 'word | OWNER_DIED'),
+    (OWNER, 'clear the owner without marking its death', '(word & WAITERS) | OWNER_DIED', 'word & WAITERS'),
+    (OWNER, 'suppress the waiter wake', 'Some(abandoned), waiting && !pi', 'Some(abandoned), false'),
+    (OWNER, 'wake a priority-inheritance waiter', 'Some(abandoned), waiting && !pi', 'Some(abandoned), waiting'),
+    (OWNER, 'wake an unlinked non-pending record', '!pi && pending &&', '!pi &&'),
+    (OWNER, 'miss a pending release', 'owner == 0 || !waiting', 'owner == 0 && !waiting'),
+    (OWNER, 'wake on a pending priority-inheritance unlock', '!pi && pending &&', 'pending &&'),
     (TRANSFER, 'count only a prefix of the table', 'while [slot < TASKS]', 'while [slot + 1 < TASKS]'),
     (TRANSFER, 'count completed or unrelated waiters', 'if found {', 'if true {'),
     (TRANSFER, 'count only one source mask', 'candidate(&tasks[slot].pending.futex, source, u32::MAX)',
@@ -70,6 +86,6 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 13, extra_sources=(ENROLL, TRANSFER))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 9, cfg='server_root', extra_sources=(ENROLL, TRANSFER),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 15, extra_sources=(ENROLL, TRANSFER, OWNER))
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 11, cfg='server_root', extra_sources=(ENROLL, TRANSFER, OWNER),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))

@@ -4,12 +4,9 @@
 //! before changing the task's TID or releasing its VM. CPU 0 has collected
 //! the last slice of this space and any space with shared aliases, so the
 //! checked load, owner comparison, store and wake cannot race a user write.
-use super::Kernel;
+use super::{Kernel, owner::retire_word};
 use keruba_linux::vfs::Result;
 
-pub(crate) const TID_MASK: u32 = 0x3fff_ffff;
-const OWNER_DIED: u32 = 1 << 30;
-const WAITERS: u32 = 1 << 31;
 const HEAD_SIZE: usize = 3 * size_of::<usize>();
 const LIST_LIMIT: usize = 2048;
 const PI: usize = 1;
@@ -83,21 +80,14 @@ impl Kernel<'_> {
         }
         let mm = self.tasks[i].mm;
         let old = u32::from_le_bytes(self.robust_bytes(i, address)?);
-        let owner = old & TID_MASK;
-        let waiting = old & WAITERS != 0;
-        let wake = if owner == self.tasks[i].tid as u32 {
-            let abandoned = (old & WAITERS) | OWNER_DIED;
+        let (write, wake) = retire_word(old, self.tasks[i].tid as u32, pending, link & PI != 0);
+        if let Some(abandoned) = write {
             self.memory
                 .write(self.spaces[mm].space(), address, &abandoned.to_le_bytes())?;
-            waiting
-        } else {
-            // The task may have released the lock but not yet sent the
-            // wake. Never overwrite a different owner's word.
-            pending && (owner == 0 || !waiting)
-        };
+        }
         // Robust glibc locks use the non-private key, including within
         // a process. Priority-inheritance futex operations are unsupported.
-        if wake && link & PI == 0 {
+        if wake {
             self.wake(self.identity(mm, address, false), u32::MAX, 1);
         }
         Ok(())

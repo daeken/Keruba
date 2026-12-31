@@ -5,6 +5,7 @@ use crate::{Kernel, RETRY, memory, resources, vm::Vm};
 use keruba_linux::vfs::Result;
 
 mod enrollment;
+mod owner;
 mod requeue;
 mod robust;
 #[macro_use]
@@ -13,7 +14,7 @@ mod selection;
 
 pub(crate) use enrollment::Wait;
 use enrollment::{Clock, Request, expire};
-pub(crate) use robust::TID_MASK;
+pub(crate) use owner::reserve_tid;
 
 const PRIVATE: u32 = 128;
 const REALTIME: u32 = 256;

@@ -338,7 +338,7 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **36 verified
+The [proof inventory](docs/progress.md#proof-status) records **37 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
@@ -347,7 +347,11 @@ For example, the [futex proof](verification/futex-wake/README.md) checks
 that retrying a wait cannot extend its timeout. A wake already recorded
 for a thread survives even if the thread resumes after the deadline.
 The proof also checks which threads move to a second queue and that
-each keeps its original timeout and wake mask.
+each keeps its original timeout and wake mask. For a robust mutex,
+[another check](verification/futex-wake/README.md#robust-mutex-ownership)
+shows that only the departing owner can mark its word abandoned and
+that this preserves the waiter bit. Following the list in user memory
+and applying the store before waking a thread remain open.
 
 One permission check now covers a buffer even if it crosses from
 private memory into a shared mapping. Its [proof](verification/space/README.md#user-copies)

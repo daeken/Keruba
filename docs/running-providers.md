@@ -119,10 +119,12 @@ The proof checks the two limits, source order and the exact fields that
 can change. The caller must form the keys and compare the word correctly,
 prevent an intervening write or wake during enrollment, interpret the
 user-supplied limit and order clock samples, signals and exit.
-[Robust cleanup](../kernel/linux/src/futex/robust.rs) uses this same
-selection after checking the outgoing TID and writing the owner-death bit.
-List traversal, pending operations, checked copies and the ordering of
-that store with the wake and VM release are outside the proof.
+[Robust cleanup](../kernel/linux/src/futex/robust.rs) calls the
+[checked owner decision](../verification/futex-wake/README.md#robust-mutex-ownership)
+on each copied word. It calls the same wake loop after any required
+owner-death store succeeds. List traversal, identifying the pending
+operation, checked copies and the ordering of the store, wake and VM
+release remain outside the proof.
 
 ## Shared-file adapter decision
 
