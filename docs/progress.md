@@ -469,6 +469,12 @@ obligations, ten concern the Linux personality and platform. User copies need st
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- At `fb19299`, all 25 source-linked suites passed. Verus reported
+  721 verified items across those suites. The [block transfer checks](../verification/block-range/README.md)
+  were then rerun with the 64 KiB Server limit in both directions.
+  They verified 11 items, rejected 14 altered versions and passed seven
+  native queue tests on each of Arm disk, Arm Server and x86-64 disk.
+  Bounds on sector ranges do not establish that DMA or storage completed.
 - The [Arm shared file cache proof](../verification/shared-cache/README.md)
   covers the extra 30 MiB used for large Ubuntu libraries. Verus verified
   16 items and rejected nine altered implementations. The hosted tests

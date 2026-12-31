@@ -134,6 +134,26 @@ impl Device for Cached<'_> {
     fn write(&mut self, block: u32, src: &Block) -> Result<()> {
         self.forward(block, src, false)
     }
+    #[cfg(feature = "server-root")]
+    fn write_blocks(&mut self, first: u32, src: &[Block]) -> Result<()> {
+        let end = u64::from(first) + src.len() as u64;
+        if end > self.blocks().min(u64::from(u32::MAX) + 1) {
+            return Err(22);
+        }
+        // Only this owner can read the cache during a synchronous request.
+        // On error the device may have written any prefix of the run.
+        self.media
+            .write_blocks(first, src)
+            .inspect_err(|_| invalidate(self.store))?;
+        for (offset, data) in src.iter().enumerate() {
+            let block = first + offset as u32;
+            let set = &mut self.store[block as usize % SETS];
+            if let Some(slot) = set.find(block) {
+                set.data[slot].copy_from_slice(data);
+            }
+        }
+        Ok(())
+    }
     fn overwrite_data(&mut self, block: u32, src: &Block) -> Result<()> {
         self.forward(block, src, true)
     }

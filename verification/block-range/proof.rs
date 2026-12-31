@@ -10,6 +10,10 @@ mod checked {
     use vstd::prelude::*;
 
     macro_rules! checked_item {
+        ($vis:vis const fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+            [$($contracts:tt)*] $body:block) => {
+            checked_item! { $vis fn $name($($args)*) -> ($result : $ret) [$($contracts)*] $body }
+        };
         ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
             [$($contracts:tt)*] $body:block) => {
             verus! {
@@ -23,12 +27,12 @@ mod checked {
     block_range_source!(checked_item);
 
     verus! {
-    spec fn data_limit(server_read: bool) -> int {
-        if server_read { 65536 } else { 4096 }
+    spec fn data_limit(server_root: bool) -> int {
+        if server_root { 65536 } else { 4096 }
     }
 
-    spec fn legal_data_len(len: usize, server_read: bool) -> bool {
-        512 <= len <= data_limit(server_read) && len as int % 512 == 0
+    spec fn legal_data_len(len: usize, server_root: bool) -> bool {
+        512 <= len <= data_limit(server_root) && len as int % 512 == 0
     }
 
     spec fn sector_end(sector: u64, len: usize) -> int {
@@ -51,9 +55,9 @@ mod checked {
         }
     }
 
-    spec fn chunk_result(range: TransferRange, len: usize, server_read: bool,
+    spec fn chunk_result(range: TransferRange, len: usize, server_root: bool,
                          result: Result<(u64, TransferRange), i32>) -> bool {
-        let fits_chunk = legal_data_len(len, server_read) && fits(range.end, range.next, len);
+        let fits_chunk = legal_data_len(len, server_root) && fits(range.end, range.next, len);
         match result {
             Ok((first, rest)) => {
                 &&& fits_chunk
@@ -81,7 +85,7 @@ mod checked {
     // The driver chunks slices at the corresponding transfer limit.
     // The next chunk always fits the checked range and advances it by exactly
     // the number of sectors removed from the remaining slice.
-    fn accepts_next_slice_chunk(range: TransferRange, remaining: usize, server_read: bool)
+    fn accepts_next_slice_chunk(range: TransferRange, remaining: usize, server_root: bool)
         -> (result: Result<(u64, TransferRange), i32>)
         requires
             0 < remaining,
@@ -90,10 +94,10 @@ mod checked {
         ensures
             match result {
                 Ok((sector, rest)) => {
-                    let limit = data_limit(server_read);
+                    let limit = data_limit(server_root);
                     let len = if remaining <= limit { remaining as int } else { limit };
                     &&& sector == range.next
-                    &&& legal_data_len(len as usize, server_read)
+                    &&& legal_data_len(len as usize, server_root)
                     &&& range.next < rest.next <= range.end
                     &&& rest.next as int + (remaining as int - len) / 512 == range.end as int
                     &&& (remaining as int - len) % 512 == 0
@@ -102,9 +106,9 @@ mod checked {
                 Err(_) => false,
             },
     {
-        let limit = transfer_limit(server_read);
+        let limit = transfer_limit(server_root);
         let len = if remaining <= limit { remaining } else { limit };
-        take_chunk(range, len, server_read)
+        take_chunk(range, len, server_root)
     }
     }
 }

@@ -14,6 +14,8 @@ struct MediaLog {
     read_runs: std::vec::Vec<(u32, usize)>,
     #[cfg(feature = "server-root")]
     fail_next_run: bool,
+    #[cfg(feature = "server-root")]
+    write_runs: std::vec::Vec<(u32, usize)>,
 }
 
 impl Media for MediaLog {
@@ -64,6 +66,15 @@ impl Device for MediaLog {
             return Err(5);
         }
         self.data.insert(block, *bytes);
+        Ok(())
+    }
+
+    #[cfg(feature = "server-root")]
+    fn write_blocks(&mut self, first: u32, src: &[Block]) -> Result<()> {
+        self.write_runs.push((first, src.len()));
+        for (i, bytes) in src.iter().enumerate() {
+            self.write(first + i as u32, bytes)?;
+        }
         Ok(())
     }
 
@@ -179,4 +190,41 @@ fn failed_sequential_reads_never_publish_partial_data() {
     disk.read(3, &mut out[0]).unwrap();
     assert_eq!(dev.reads, 0);
     assert_eq!(dev.read_runs, [(3, 2), (3, 2)]);
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn sequential_writes_update_hits_and_invalidate_after_partial_media_failure() {
+    for partial in [false, true] {
+        let mut dev = MediaLog {
+            partial,
+            ..MediaLog::default()
+        };
+        let mut store = storage();
+        let mut out = [0; BLOCK_SIZE];
+        let mut disk = Cached::new(&mut dev, &mut store);
+        for block in 8..11 {
+            disk.read(block, &mut out).unwrap();
+        }
+        let data = [[1; BLOCK_SIZE], [2; BLOCK_SIZE], [3; BLOCK_SIZE]];
+        assert_eq!(disk.write_blocks((1 << 16) - 2, &data), Err(22));
+        let result = disk.write_blocks(8, &data);
+        if partial {
+            assert_eq!(result, Err(5));
+            disk.read(8, &mut out).unwrap();
+            assert_eq!(&out[..2], &[1, 0]);
+            disk.read(10, &mut out).unwrap();
+            assert_eq!(out, [0; BLOCK_SIZE]);
+            assert_eq!(dev.reads, 5);
+        } else {
+            result.unwrap();
+            for (i, expected) in data.iter().enumerate() {
+                disk.read(8 + i as u32, &mut out).unwrap();
+                assert_eq!(&out, expected);
+            }
+            assert_eq!(dev.reads, 3);
+        }
+        assert_eq!(dev.write_runs, [(8, 3)]);
+        assert_eq!(dev.flushes, 0);
+    }
 }

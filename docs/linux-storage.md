@@ -20,10 +20,17 @@ which appears as `shared:N` in `/proc/self/mountinfo`. Both `mount` and
 `mount_setattr` can change propagation recursively. There are no bind
 replicas or separate mount namespaces to propagate changes between.
 
-On Arm Server, the driver can read up to 64 KiB of contiguous, initialized
-ext4 data in one request. It skips holes, handles partial blocks separately
-and splits a run at any block already in the read cache. Writes and all
-other builds keep the 4 KiB device transfer limit.
+On Arm Server, VirtIO can read or write up to 64 KiB per request.
+Sequential reads skip holes and split around cache hits. When syncing
+a shared file, the kernel compares up to 16 consecutive disk pages at
+a time with their mapped contents. The comparison sees earlier changes
+in the same writeback batch.
+
+[Journal publication](../kernel/linux/src/ext4/journal/commit.rs)
+groups writes only when both the source blocks and the destination
+blocks are consecutive. It ends a run at an escaped record, a descriptor
+or a change of publication phase. A failed transfer invalidates the
+read cache. The order of data, markers and flushes stays the same.
 
 ## Choose a boot path
 
@@ -111,7 +118,8 @@ volume formatted by a different tool can carry unsupported features.
 4. [VirtIO block](../kernel/linux/src/virtio_block.rs) uses a modern
    MMIO device, a split queue, one request in flight and a private
    bounce buffer. It checks 512-byte sector bounds and transfers at most
-   4 KiB per request. No user page or writeback batch becomes a DMA buffer.
+   64 KiB per request on Arm Server and 4 KiB elsewhere. No user page
+   or writeback batch becomes a DMA buffer.
 
 ## Visibility and recovery
 

@@ -548,7 +548,7 @@
       "id": "M4-BLOCK-RANGE",
       "scope": "kernel/linux/src/virtio_block_range.rs, sector capacity, transfer spans and chunk cursors",
       "status": "verified",
-      "claim": "Decoding two 32-bit capacity words yields exactly the nonzero sector counts at sector size 512. Whole transfers accept exactly aligned lengths whose mathematical sector end fits, including empty spans at the boundary. A nonempty aligned chunk advances exactly within the remaining span and preserves its end, with a maximum of 65536 bytes for the Server read profile and 4096 bytes otherwise. Calling code, device observations, DMA, completion and persistence are outside this proof.",
+      "claim": "Decoding two 32-bit capacity words yields exactly the nonzero sector counts at sector size 512. Whole transfers accept exactly aligned lengths whose mathematical sector end fits, including empty spans at the boundary. A nonempty aligned chunk advances exactly within the remaining span and preserves its end, with a maximum of 65536 bytes for the Server profile and 4096 bytes otherwise. Calling code, device observations, DMA, completion and persistence are outside this proof.",
       "check": "python3 -B verification/block-range/verify.py",
       "depends_on": [
         "TOOL-VERUS"

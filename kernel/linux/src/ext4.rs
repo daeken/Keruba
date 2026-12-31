@@ -56,6 +56,15 @@ pub trait Device {
         Ok(())
     }
     fn write(&mut self, block: u32, src: &Block) -> Result<(), i32>;
+    /// Consecutive blocks within one write phase. A failure may leave a
+    /// partial write, just as separate requests can. No flush is implied.
+    #[cfg(feature = "server-root")]
+    fn write_blocks(&mut self, first: u32, src: &[Block]) -> Result<(), i32> {
+        for (block, bytes) in (u64::from(first)..).zip(src) {
+            self.write(u32::try_from(block).map_err(|_| EINVAL)?, bytes)?;
+        }
+        Ok(())
+    }
     /// A regular file retains the same physical block at the same offset.
     fn overwrite_data(&mut self, block: u32, src: &Block) -> Result<(), i32> {
         self.write(block, src)

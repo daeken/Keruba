@@ -16,6 +16,8 @@ struct Trace<'a> {
     header: u32,
     fail_at: usize,
     attempts: Vec<Io>,
+    #[cfg(feature = "server-root")]
+    runs: Vec<(u32, usize)>,
 }
 
 impl Trace<'_> {
@@ -43,6 +45,15 @@ impl Device for Trace<'_> {
         let field = if block == self.header { 28 } else { 4 };
         self.attempt(Io::Write(block, be(src, field)))?;
         self.device.write(block, src)
+    }
+
+    #[cfg(feature = "server-root")]
+    fn write_blocks(&mut self, first: u32, src: &[Block]) -> Result<(), i32> {
+        self.runs.push((first, src.len()));
+        for (i, bytes) in src.iter().enumerate() {
+            self.write(first + i as u32, bytes)?;
+        }
+        Ok(())
     }
 
     fn flush(&mut self) -> Result<(), i32> {
@@ -86,6 +97,8 @@ fn publication_stops_at_each_failed_device_operation() {
             header: log.block(0).unwrap(),
             fail_at,
             attempts: Vec::new(),
+            #[cfg(feature = "server-root")]
+            runs: Vec::new(),
         };
         let result = log.publish(
             &mut trace,
@@ -126,11 +139,68 @@ fn ordered_data_precedes_the_log_barriers_and_redo_home_write() {
         header: log.block(0).unwrap(),
         fail_at: usize::MAX,
         attempts: Vec::new(),
+        #[cfg(feature = "server-root")]
+        runs: Vec::new(),
     };
     log.publish(&mut trace, &keys, &data, &ordered, 0).unwrap();
+    #[cfg(feature = "server-root")]
+    assert_eq!(trace.runs, [(keys[0], ordered_keys.len())]);
     let (early, redo) = trace.attempts.split_at(ordered_keys.len());
     for (&event, &key) in early.iter().zip(ordered_keys) {
         assert_eq!(event, Io::Write(key, payload_word));
     }
     assert_eq!(redo, expected);
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn journal_runs_split_at_escapes_and_home_gaps_and_stop_on_error() {
+    let first = MAX_BLOCKS - 30;
+    let keys = [0, 1, 2, 5, 6, 7].map(|offset| first + offset);
+    let mut data = vec![[0; BLOCK_SIZE]; keys.len()];
+    for (i, bytes) in data.iter_mut().enumerate() {
+        bytes.fill(i as u8 + 1);
+    }
+    set(&mut data[2], 0, MAGIC);
+    let mut expected = Vec::new();
+    for fail_at in [usize::MAX, 1, 4, 17] {
+        let (mut disk, sb) = super::super::capacity_tests::fixture(1024);
+        let mut log = Journal::load(&mut disk, &sb, MAX_BLOCKS).unwrap();
+        let mut trace = Trace {
+            device: &mut disk,
+            header: log.block(0).unwrap(),
+            fail_at,
+            attempts: Vec::new(),
+            runs: Vec::new(),
+        };
+        let result = log.publish(&mut trace, &keys, &data, &[0; MAX_BLOCKS as usize / 8], 0);
+        if fail_at != usize::MAX {
+            assert_eq!(result, Err(PublishError::Failed(EIO)));
+            assert_eq!(trace.attempts, expected[..=fail_at]);
+            continue;
+        }
+        result.unwrap();
+        assert_eq!(
+            trace.runs,
+            [
+                (log.block(2).unwrap(), 2),
+                (log.block(5).unwrap(), 3),
+                (first, 3),
+                (first + 5, 3),
+            ]
+        );
+        expected = trace.attempts;
+        let mut block = [0; BLOCK_SIZE];
+        for (i, (&home, bytes)) in keys.iter().zip(&data).enumerate() {
+            disk.read(home, &mut block).unwrap();
+            assert_eq!(&block, bytes);
+            disk.read(log.block(2 + i as u32).unwrap(), &mut block)
+                .unwrap();
+            let mut stored = *bytes;
+            if i == 2 {
+                set(&mut stored, 0, 0);
+            }
+            assert_eq!(block, stored);
+        }
+    }
 }

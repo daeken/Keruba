@@ -14,19 +14,14 @@ use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 #[path = "virtio_block_range.rs"]
 mod range;
 use range::{
-    EINVAL, MAX_TRANSFER, SECTOR_SIZE, SERVER_READ_TRANSFER, check_range, checked_capacity,
-    take_chunk, valid_data_len,
+    EINVAL, SECTOR_SIZE, check_range, checked_capacity, take_chunk, transfer_limit, valid_data_len,
 };
 
 const QUEUE: u32 = 0;
 const HEADER_SIZE: usize = 16;
 const STATUS_UNSET: u8 = 0xff;
-const SERVER_READ: bool = cfg!(feature = "server-root");
-const READ_TRANSFER: usize = if SERVER_READ {
-    SERVER_READ_TRANSFER
-} else {
-    MAX_TRANSFER
-};
+const SERVER_ROOT: bool = cfg!(feature = "server-root");
+const BOUNCE_BYTES: usize = transfer_limit(SERVER_ROOT);
 #[cfg(not(test))]
 const EBUSY: i32 = 16;
 #[cfg(not(test))]
@@ -64,7 +59,7 @@ struct Request {
 struct Pinned {
     rings: Rings,
     request: Page<Request>,
-    data: Page<[u8; READ_TRANSFER]>,
+    data: Page<[u8; BOUNCE_BYTES]>,
 }
 
 impl Pinned {
@@ -81,7 +76,7 @@ impl Pinned {
             },
         },
         data: Page {
-            value: [0; READ_TRANSFER],
+            value: [0; BOUNCE_BYTES],
         },
     };
 }
@@ -90,7 +85,7 @@ const _: () = {
     assert!(core::mem::size_of::<Header>() == HEADER_SIZE);
     assert!(core::mem::offset_of!(Header, sector) == 8);
     assert!(core::mem::offset_of!(Request, status) == HEADER_SIZE);
-    assert!(core::mem::size_of::<Pinned>() == 4 * 4096 + READ_TRANSFER);
+    assert!(core::mem::size_of::<Pinned>() == 4 * 4096 + BOUNCE_BYTES);
 };
 
 #[cfg(not(test))]
@@ -136,8 +131,7 @@ impl BlockQueue {
     fn post(&mut self, operation: Operation, sector: u64, len: usize) -> Result<(), i32> {
         match operation {
             Operation::Flush if sector == 0 && len == 0 => (),
-            Operation::Read if valid_data_len(len, SERVER_READ) => (),
-            Operation::Write if valid_data_len(len, false) => (),
+            Operation::Read | Operation::Write if valid_data_len(len, SERVER_ROOT) => (),
             _ => return Err(EINVAL),
         }
         let (head, index) = self.ring.reserve(1)?;
@@ -226,8 +220,8 @@ impl Block {
     pub(crate) fn read(&mut self, sector: u64, dst: &mut [u8]) -> Result<(), i32> {
         let mut range = check_range(self.capacity, sector, dst.len())?;
         self.check_ready()?;
-        for chunk in dst.chunks_mut(READ_TRANSFER) {
-            let (sector, rest) = take_chunk(range, chunk.len(), SERVER_READ)?;
+        for chunk in dst.chunks_mut(BOUNCE_BYTES) {
+            let (sector, rest) = take_chunk(range, chunk.len(), SERVER_ROOT)?;
             self.request(sector, Transfer::Read(chunk))?;
             range = rest;
         }
@@ -240,8 +234,8 @@ impl Block {
         }
         let mut range = check_range(self.capacity, sector, src.len())?;
         self.check_ready()?;
-        for chunk in src.chunks(MAX_TRANSFER) {
-            let (sector, rest) = take_chunk(range, chunk.len(), false)?;
+        for chunk in src.chunks(BOUNCE_BYTES) {
+            let (sector, rest) = take_chunk(range, chunk.len(), SERVER_ROOT)?;
             self.request(sector, Transfer::Write(chunk))?;
             range = rest;
         }
@@ -294,8 +288,8 @@ impl Block {
         let (operation, len) = match &transfer {
             Transfer::Read(dst) => (Operation::Read, dst.len()),
             Transfer::Write(src) => {
-                // SAFETY: the previous request completed, and the caller
-                // supplies at most one bounce page per request.
+                // SAFETY: the previous request completed, and Block::write
+                // bounds each chunk to the bounce buffer.
                 unsafe { super::write_bytes(self.queue.data(), src) };
                 (Operation::Write, src.len())
             }
@@ -405,6 +399,7 @@ pub(crate) unsafe fn claim_block() -> Result<Block, i32> {
 #[cfg(test)]
 mod tests {
     use super::super::{QUEUE_SIZE, UsedElem, read_bytes, write_bytes};
+    use super::range::{BASE_TRANSFER, SERVER_TRANSFER};
     use super::*;
 
     /// The test owns inert DMA memory and models a device setting the status,
@@ -437,7 +432,7 @@ mod tests {
             let descriptors = addr_of_mut!((*ptr).rings.desc.value).cast::<Descriptor>();
             let desc = |slot| read_volatile(descriptors.add(slot));
             let sector = 0x1_2345_6789;
-            queue.post(Operation::Read, sector, MAX_TRANSFER).unwrap();
+            queue.post(Operation::Read, sector, BASE_TRANSFER).unwrap();
             assert_eq!(u32::from_le(read_volatile(addr_of_mut!((*header).kind))), 0);
             assert_eq!(
                 u64::from_le(read_volatile(addr_of_mut!((*header).sector))),
@@ -458,18 +453,18 @@ mod tests {
             assert_eq!(u16::from_le(desc(2).flags), 2);
             assert_eq!(u16::from_le(desc(2).next), 0);
             assert_eq!(queue.post(Operation::Flush, 0, 0), Err(EIO));
-            write_bytes(queue.data(), &[0x4b; MAX_TRANSFER]);
+            write_bytes(queue.data(), &[0x4b; BASE_TRANSFER]);
             used(ptr, 0, 0, 4097, 0);
-            assert_eq!(queue.complete(Operation::Read, MAX_TRANSFER), Ok(None));
+            assert_eq!(queue.complete(Operation::Read, BASE_TRANSFER), Ok(None));
             let used_index = addr_of_mut!((*ptr).rings.used.value.index);
             write_volatile(used_index, 1u16.to_le());
             assert_eq!(
-                queue.complete(Operation::Read, MAX_TRANSFER),
+                queue.complete(Operation::Read, BASE_TRANSFER),
                 Ok(Some(Completion::Success))
             );
-            let mut read = [0; MAX_TRANSFER];
+            let mut read = [0; BASE_TRANSFER];
             read_bytes(queue.data(), &mut read);
-            assert_eq!(read, [0x4b; MAX_TRANSFER]);
+            assert_eq!(read, [0x4b; BASE_TRANSFER]);
 
             write_bytes(queue.data(), &[0x72; SECTOR_SIZE]);
             queue.post(Operation::Write, sector, SECTOR_SIZE).unwrap();
@@ -551,28 +546,33 @@ mod tests {
 
     #[test]
     fn completions_require_exact_index_identity_extent_and_status() {
-        for (index, head, len, status, expected) in [
-            (2, 0, 513, 0, Err(EIO)),
-            (1, 1, 513, 0, Err(EIO)),
-            (1, 0, 512, 0, Err(EIO)),
-            (1, 0, 514, 0, Err(EIO)),
-            (1, 0, 513, STATUS_UNSET, Err(EIO)),
-            (1, 0, 513, 1, Ok(Some(Completion::IoError))),
-            (1, 0, 513, 2, Ok(Some(Completion::Unsupported))),
+        for (operation, requested, written) in [
+            (Operation::Read, SECTOR_SIZE, 513),
+            (Operation::Write, BOUNCE_BYTES, 1),
         ] {
-            let mut pins = Pinned::ZERO;
-            let ptr = &raw mut pins;
-            // SAFETY: each case starts with its own inert ring and supplies
-            // a model device's used element and index.
-            unsafe {
-                let mut queue = BlockQueue::new(ptr);
-                queue.post(Operation::Read, 0, SECTOR_SIZE).unwrap();
-                used(ptr, 0, head, len, status);
-                write_volatile(
-                    addr_of_mut!((*ptr).rings.used.value.index),
-                    u16::to_le(index),
-                );
-                assert_eq!(queue.complete(Operation::Read, SECTOR_SIZE), expected);
+            for (index, head, len, status, expected) in [
+                (2, 0, written, 0, Err(EIO)),
+                (1, 1, written, 0, Err(EIO)),
+                (1, 0, written - 1, 0, Err(EIO)),
+                (1, 0, written + 1, 0, Err(EIO)),
+                (1, 0, written, STATUS_UNSET, Err(EIO)),
+                (1, 0, written, 1, Ok(Some(Completion::IoError))),
+                (1, 0, written, 2, Ok(Some(Completion::Unsupported))),
+            ] {
+                let mut pins = Pinned::ZERO;
+                let ptr = &raw mut pins;
+                // SAFETY: each case starts with its own inert ring and supplies
+                // a model device's used element and index.
+                unsafe {
+                    let mut queue = BlockQueue::new(ptr);
+                    queue.post(operation, 0, requested).unwrap();
+                    used(ptr, 0, head, len, status);
+                    write_volatile(
+                        addr_of_mut!((*ptr).rings.used.value.index),
+                        u16::to_le(index),
+                    );
+                    assert_eq!(queue.complete(operation, requested), expected);
+                }
             }
         }
         assert_eq!(Completion::Success.result(), Ok(()));
@@ -593,11 +593,11 @@ mod tests {
 
     #[test]
     fn validated_chunks_advance_to_the_exact_capacity_without_wrapping() {
-        for (server_read, limit) in [(false, MAX_TRANSFER), (true, SERVER_READ_TRANSFER)] {
+        for (server_root, limit) in [(false, BASE_TRANSFER), (true, SERVER_TRANSFER)] {
             let capacity = u64::MAX;
             let first = capacity - (limit / SECTOR_SIZE) as u64 - 2;
             let range = check_range(capacity, first, limit + 2 * SECTOR_SIZE).unwrap();
-            let take = |range, len| take_chunk(range, len, server_read);
+            let take = |range, len| take_chunk(range, len, server_root);
             assert_eq!(take(range, 0).map(|_| ()), Err(EINVAL));
             assert_eq!(take(range, limit + SECTOR_SIZE).map(|_| ()), Err(EINVAL));
             let (sector, range) = take(range, limit).unwrap();
@@ -610,31 +610,38 @@ mod tests {
     }
 
     #[test]
-    fn read_descriptor_can_use_the_profile_bound_but_write_is_one_page() {
-        let mut pins = Pinned::ZERO;
-        let ptr = &raw mut pins;
-        // SAFETY: the test owns the inert pins and supplies the completion.
-        unsafe {
-            let mut queue = BlockQueue::new(ptr);
-            assert_eq!(
-                queue.post(Operation::Write, 0, MAX_TRANSFER + SECTOR_SIZE),
-                Err(EINVAL)
-            );
-            assert_eq!(
-                queue.post(Operation::Read, 0, READ_TRANSFER + SECTOR_SIZE),
-                Err(EINVAL)
-            );
-            queue.post(Operation::Read, 0, READ_TRANSFER).unwrap();
-            let descriptors = addr_of_mut!((*ptr).rings.desc.value).cast::<Descriptor>();
-            let data = read_volatile(descriptors.add(1));
-            assert_eq!(u32::from_le(data.len) as usize, READ_TRANSFER);
-            assert_eq!(u16::from_le(data.flags), 3);
-            used(ptr, 0, 0, READ_TRANSFER as u32 + 1, 0);
-            write_volatile(addr_of_mut!((*ptr).rings.used.value.index), 1u16.to_le());
-            assert_eq!(
-                queue.complete(Operation::Read, READ_TRANSFER),
-                Ok(Some(Completion::Success))
-            );
+    fn both_directions_accept_the_exact_profile_bound_and_reject_oversized_requests() {
+        let limit = if cfg!(feature = "server-root") {
+            65_536
+        } else {
+            4096
+        };
+        assert_eq!(BOUNCE_BYTES, limit);
+        for (operation, flags, written) in [
+            (Operation::Read, 3, limit as u32 + 1),
+            (Operation::Write, 1, 1),
+        ] {
+            let mut pins = Pinned::ZERO;
+            let ptr = &raw mut pins;
+            // SAFETY: the test owns the inert pins and supplies the completion.
+            unsafe {
+                let mut queue = BlockQueue::new(ptr);
+                for invalid in [0, limit - 1, limit + SECTOR_SIZE] {
+                    assert_eq!(queue.post(operation, 0, invalid), Err(EINVAL));
+                }
+                queue.post(operation, 0, limit).unwrap();
+                let descriptors = addr_of_mut!((*ptr).rings.desc.value).cast::<Descriptor>();
+                let data = read_volatile(descriptors.add(1));
+                assert_eq!(u64::from_le(data.address), queue.data().addr() as u64);
+                assert_eq!(u32::from_le(data.len) as usize, limit);
+                assert_eq!(u16::from_le(data.flags), flags);
+                used(ptr, 0, 0, written, 0);
+                write_volatile(addr_of_mut!((*ptr).rings.used.value.index), 1u16.to_le());
+                assert_eq!(
+                    queue.complete(operation, limit),
+                    Ok(Some(Completion::Success))
+                );
+            }
         }
     }
 

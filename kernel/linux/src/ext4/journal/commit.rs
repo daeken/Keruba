@@ -20,6 +20,56 @@ fn record(kind: u32, sequence: u32) -> Block {
     data
 }
 
+// Coalesce only adjacent slices of the already staged data. One run
+// belongs to a single publication phase and never spans an escaped log
+// record, descriptor or barrier. The transport splits it at the DMA limit.
+struct Writes<'a> {
+    device: &'a mut dyn Device,
+    data: &'a [Block],
+    #[cfg(feature = "server-root")]
+    pending: Option<(u32, core::ops::Range<usize>)>,
+}
+
+impl<'a> Writes<'a> {
+    fn new(device: &'a mut dyn Device, data: &'a [Block]) -> Self {
+        Self {
+            device,
+            data,
+            #[cfg(feature = "server-root")]
+            pending: None,
+        }
+    }
+
+    fn add(&mut self, block: u32, slot: usize) -> Result<(), i32> {
+        #[cfg(not(feature = "server-root"))]
+        return self.device.write(block, &self.data[slot]);
+        #[cfg(feature = "server-root")]
+        {
+            if let Some((first, slots)) = &mut self.pending
+                && slots.end == slot
+                && first.checked_add(slots.len() as u32) == Some(block)
+            {
+                slots.end += 1;
+            } else {
+                self.submit()?;
+                self.pending = Some((block, slot..slot + 1));
+            }
+            Ok(())
+        }
+    }
+
+    fn submit(&mut self) -> Result<(), i32> {
+        #[cfg(feature = "server-root")]
+        if let Some((first, slots)) = self.pending.take() {
+            match &self.data[slots] {
+                [one] => self.device.write(first, one)?,
+                run => self.device.write_blocks(first, run)?,
+            }
+        }
+        Ok(())
+    }
+}
+
 // The header helper submits the new header and flushes it before returning.
 struct Publication<'a> {
     journal: &'a mut Journal,
@@ -51,11 +101,12 @@ impl Publication<'_> {
     }
 
     fn write_home_blocks(&mut self) -> Result<(), i32> {
+        let mut writes = Writes::new(self.dev, self.data);
         for &i in self.index {
             let i = usize::from(i);
-            self.dev.write(self.keys[i], &self.data[i])?;
+            writes.add(self.keys[i], i)?;
         }
-        Ok(())
+        writes.submit()
     }
 
     fn write_empty_header(&mut self) -> Result<(), i32> {
@@ -99,11 +150,13 @@ impl Journal {
         // following the transaction must not extend this log generation.
         let layout = plan::layout(self.len, count).ok_or(PublishError::LogFull)?;
         if !full {
-            for (&block, bytes) in keys.iter().zip(data) {
+            let mut writes = Writes::new(dev, data);
+            for (i, &block) in keys.iter().enumerate() {
                 if bit_set(ordered, block) {
-                    dev.write(block, bytes)?;
+                    writes.add(block, i)?;
                 }
             }
+            writes.submit()?;
             if count == 0 {
                 return dev.flush().map_err(Into::into);
             }
@@ -115,6 +168,7 @@ impl Journal {
             let batch = plan::batch(layout, n).ok_or(EIO)?;
             let mut desc = record(DESCRIPTOR, self.sequence);
             let desc_block = self.block(batch.descriptor())?;
+            let mut writes = Writes::new(dev, data);
             for (i, &slot) in chunk.iter().enumerate() {
                 let tag = plan::tag(batch, i).ok_or(EIO)?;
                 let offset = tag.offset;
@@ -142,8 +196,15 @@ impl Journal {
                     let uuid = offset + TAG_SIZE;
                     desc[uuid..uuid + UUID_SIZE].copy_from_slice(&self.uuid);
                 }
-                dev.write(self.block(tag.block)?, payload)?;
+                let block = self.block(tag.block)?;
+                if flags & ESCAPE != 0 {
+                    writes.submit()?;
+                    writes.device.write(block, payload)?;
+                } else {
+                    writes.add(block, usize::from(slot))?;
+                }
             }
+            writes.submit()?;
             let sum = crc32c(seed, &desc);
             set(&mut desc, BLOCK_SIZE - 4, sum);
             dev.write(desc_block, &desc)?;

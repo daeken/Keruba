@@ -34,6 +34,13 @@ impl Device for crate::virtio::Block {
     fn write(&mut self, block: u32, src: &Block) -> Result<()> {
         self.write(u64::from(block) * (BLOCK_SIZE as u64 / 512), src)
     }
+    #[cfg(feature = "server-root")]
+    fn write_blocks(&mut self, first: u32, src: &[Block]) -> Result<()> {
+        self.write(
+            u64::from(first) * (BLOCK_SIZE as u64 / 512),
+            src.as_flattened(),
+        )
+    }
     fn flush(&mut self) -> Result<()> {
         self.flush()
     }

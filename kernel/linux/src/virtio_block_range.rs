@@ -3,8 +3,8 @@
 macro_rules! block_range_source {
     ($item:ident) => {
         $item! { pub(super) const SECTOR_SIZE: usize = 512; }
-        $item! { pub(super) const MAX_TRANSFER: usize = 4096; }
-        $item! { pub(super) const SERVER_READ_TRANSFER: usize = 64 * 1024; }
+        $item! { pub(super) const BASE_TRANSFER: usize = 4096; }
+        $item! { pub(super) const SERVER_TRANSFER: usize = 64 * 1024; }
         $item! { pub(super) const EINVAL: i32 = 22; }
 
         $item! {
@@ -16,18 +16,18 @@ macro_rules! block_range_source {
         }
 
         $item! {
-            pub(super) fn transfer_limit(server_read: bool) -> (limit: usize)
-            [ensures limit == data_limit(server_read),]
+            pub(super) const fn transfer_limit(server_root: bool) -> (limit: usize)
+            [ensures limit == data_limit(server_root),]
             {
-                if server_read { SERVER_READ_TRANSFER } else { MAX_TRANSFER }
+                if server_root { SERVER_TRANSFER } else { BASE_TRANSFER }
             }
         }
 
         $item! {
-            pub(super) fn valid_data_len(len: usize, server_read: bool) -> (valid: bool)
-            [ensures valid == legal_data_len(len, server_read),]
+            pub(super) fn valid_data_len(len: usize, server_root: bool) -> (valid: bool)
+            [ensures valid == legal_data_len(len, server_root),]
             {
-                len != 0 && len <= transfer_limit(server_read) && len % SECTOR_SIZE == 0
+                len != 0 && len <= transfer_limit(server_root) && len % SECTOR_SIZE == 0
             }
         }
 
@@ -48,11 +48,11 @@ macro_rules! block_range_source {
         }
 
         $item! {
-            pub(super) fn take_chunk(range: TransferRange, len: usize, server_read: bool)
+            pub(super) fn take_chunk(range: TransferRange, len: usize, server_root: bool)
                 -> (result: Result<(u64, TransferRange), i32>)
-            [ensures chunk_result(range, len, server_read, result),]
+            [ensures chunk_result(range, len, server_root, result),]
             {
-                if !valid_data_len(len, server_read) {
+                if !valid_data_len(len, server_root) {
                     return Err(EINVAL);
                 }
                 match check_range(range.end, range.next, len) {
@@ -78,6 +78,10 @@ macro_rules! block_range_source {
 }
 
 macro_rules! plain_item {
+    ($vis:vis const fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+        [$($contracts:tt)*] $body:block) => {
+        $vis const fn $name($($args)*) -> $ret $body
+    };
     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
         [$($contracts:tt)*] $body:block) => {
         $vis fn $name($($args)*) -> $ret $body
