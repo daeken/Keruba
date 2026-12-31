@@ -4,18 +4,14 @@ Keruba is an experimental operating system kernel written from scratch in
 Rust. Its goal is to run ordinary Linux programs unchanged. Today you can
 **boot Ubuntu Server 26.04.1 LTS and Alpine Linux on Keruba** in a 64-bit
 Arm VM. Ubuntu starts its own systemd, runs the journal and gives you a
-local Bash prompt. Alpine starts OpenRC, lets you log in over SSH and can
-install packages. Both boot from writable ext4 disks.
+local Bash prompt with Python 3.14. Alpine starts OpenRC, lets you log
+in over SSH and can install packages. Both boot from writable ext4 disks.
 
-On 64-bit Arm, Keruba starts Alpine's own `/sbin/init` directly from
-a writable ext4 disk. BusyBox runs as process 1. It asks OpenRC to set
-the hostname and start services, then opens a shell. Inside the VM,
-Alpine reports the name of the running kernel.
+[Boot Ubuntu Server](#boot-ubuntu-server-on-aarch64) ·
+[Boot Alpine](#boot-alpine-linux-on-aarch64) ·
+[Try BusyBox on x86-64](docs/running.md#run-busybox-on-x86-64)
 
-```text
-alpine:~# uname -a
-Keruba alpine 0.1.0 Keruba Linux personality aarch64 Linux
-```
+[![Ubuntu Server on Keruba showing four CPUs, systemd, the journal and Python](docs/images/ubuntu-server-aarch64.png)](docs/images/ubuntu-server-aarch64.png)
 
 ## What works today
 
@@ -27,7 +23,7 @@ Keruba alpine 0.1.0 Keruba Linux personality aarch64 Linux
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static programs |
 | [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Boots to a shell | Untested |
-| [Ubuntu Server 26.04.1 LTS](compat/ubuntu/cloud.md) | Full cloud root, systemd, local Bash and 614 installed packages | Untested |
+| [Ubuntu Server 26.04.1 LTS](compat/ubuntu/cloud.md) | Full cloud root, systemd, Bash and Python 3.14.4 | Untested |
 | [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | Untested |
 | [Smaller Ubuntu systemd console](compat/ubuntu/README.md#start-a-systemd-console) | Boots to Bash with journald active | Untested |
 | [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | Untested |
@@ -46,6 +42,10 @@ directly on physical hardware is untested.
 · [Follow development](docs/progress.md)
 
 ## Boot Alpine Linux on AArch64
+
+Keruba starts Alpine's `/sbin/init` directly from writable ext4.
+BusyBox runs as process 1. It asks OpenRC to set the hostname and start
+services, then opens a shell.
 
 On an Apple Silicon Mac, install [rustup](https://rustup.rs/), Python 3.10+,
 QEMU 11.1.4 (`qemu-system-aarch64`) and Docker Desktop. The
@@ -108,15 +108,20 @@ ubuntu# uname -a
 Keruba ubuntu 0.1.0 Keruba Linux personality aarch64 GNU/Linux
 ubuntu# cat /proc/1/comm
 systemd
+ubuntu# systemctl is-active systemd-journald
+active
+ubuntu# python3 -V
+Python 3.14.4
 ubuntu# dpkg-query -W -f='${db:Status-Status}\n' | grep -c '^installed$'
 614
 ```
 
 Use `exit 0` to shut down. [The Server guide](compat/ubuntu/cloud.md)
 explains how to keep changes and compare the same disk with Linux.
-Ubuntu runs a local console target with cloud-init and SSH disabled.
-Some startup helpers still report errors. This boot does not exercise
-the Ubuntu installer or a multi-user login.
+The 614 packages are what's installed on the image. Only some have
+been tested. The VM boots to a local console with cloud-init and SSH
+disabled. It skips the installer and multi-user login. Expect warnings
+about unsupported features such as netlink and core dumps.
 
 ## Boot Ubuntu with systemd on AArch64
 

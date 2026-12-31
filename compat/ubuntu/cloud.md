@@ -7,6 +7,8 @@ root Bash shell on the serial console. The original package database
 lists 614 installed packages. That count describes the image. It does
 not mean every program or service works on Keruba.
 
+[![Live four-CPU console with Ubuntu's Python reporting Keruba](../../docs/images/ubuntu-server-aarch64.png)](../../docs/images/ubuntu-server-aarch64.png)
+
 ## Try the console
 
 Start with the [Arm prerequisites](../../README.md#boot-alpine-linux-on-aarch64)
@@ -31,11 +33,18 @@ uname -a
 grep PRETTY_NAME /etc/os-release
 cat /proc/1/comm
 systemctl is-active systemd-journald
-dpkg-query -W systemd python3
+nproc
+getconf GNU_LIBC_VERSION
+dpkg-query -W systemd python3.14
+python3 -c 'import os, sys; print(sys.version.split()[0], os.uname().sysname)'
 dpkg-query -W -f='${db:Status-Status}\n' | grep -cx installed
 systemctl --failed --no-pager
 exit 0
 ```
+
+The captured session printed `3.14.4 Keruba`. This is the version of
+the interpreter. The `python3` metapackage has a separate version.
+`openssh-server` is installed on that image but its service is disabled.
 
 With `--disk` each session uses a private copy of the pinned starting
 disk. Running `run --cloud` without a disk prepares a fresh image

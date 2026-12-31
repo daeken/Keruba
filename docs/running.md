@@ -1,13 +1,16 @@
 # Running and testing Keruba
 
-Start with the [Alpine walkthrough](../README.md#boot-alpine-linux-on-aarch64)
-for a working Arm system with OpenRC. This guide covers the smaller
+Start with [Ubuntu Server](../compat/ubuntu/cloud.md) for a local Bash
+shell under systemd or the [Alpine walkthrough](../README.md#boot-alpine-linux-on-aarch64)
+for OpenRC and offline package installs. This guide covers the smaller
 BusyBox images, persistent storage and the tests behind the
 [results](../compat/results/README.md). Run commands from the repository root.
 Use trusted inputs and a separate, disposable image for each active VM.
 
 | Goal | Start here |
 | --- | --- |
+| Boot Ubuntu Server on Arm with systemd, Bash and Python | [Server console](../compat/ubuntu/cloud.md) |
+| Boot Alpine on Arm and use `apk` | [Alpine console](../README.md#boot-alpine-linux-on-aarch64) |
 | Open a BusyBox shell or use local SSH | [x86-64](#run-busybox-on-x86-64) or [AArch64](#run-busybox-on-aarch64) |
 | Install from a RAM disk, save files or test recovery | [Writable ext4](#save-files-on-an-ext4-disk) |
 | Run processes in parallel | [Multiple CPUs](#run-on-multiple-cpus) |

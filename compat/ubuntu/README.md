@@ -1,5 +1,10 @@
 # Ubuntu on AArch64
 
+For the complete Ubuntu Server cloud filesystem, use the
+[Server console guide](cloud.md). It starts Ubuntu's systemd and opens
+Bash with journald and Python available. This page covers the smaller
+Ubuntu Base images and the tests that led to the Server boot.
+
 Keruba boots a 256 MiB journaled ext4 disk containing the complete
 [Ubuntu Base 26.04.1 arm64 archive](https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/).
 Ubuntu's unmodified Bash runs as a login shell. A session on Keruba printed
