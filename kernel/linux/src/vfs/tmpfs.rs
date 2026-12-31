@@ -20,7 +20,7 @@ pub const FLAGS: usize = MS_NOSUID
     } else {
         0
     };
-pub(super) const SLOTS: usize = if cfg!(feature = "large-root") { 16 } else { 1 };
+pub const SLOTS: usize = if cfg!(feature = "large-root") { 16 } else { 1 };
 const _: () = assert!(SLOTS <= u8::MAX as usize);
 pub(super) type Slot = core::num::NonZeroU8;
 // Anonymous minors 1 through 3 belong to the RAM root, proc and devpts.
@@ -175,7 +175,7 @@ impl Vfs<'_> {
         self.tmpfs[usize::from(slot.get()) - 1].as_ref()
     }
 
-    pub(super) fn tmpfs_covering(&self, node: Node) -> Option<&Mount> {
+    pub fn tmpfs_covering(&self, node: Node) -> Option<&Mount> {
         self.tmpfs_mounts().find(|m| m.covered == Some(node))
     }
 

@@ -2,7 +2,9 @@
 
 Keruba can boot an unmodified static BusyBox from a writable ext4 root.
 The AArch64 build also boots [Alpine with OpenRC](../compat/alpine/README.md).
-It can mount a bounded tmpfs over one directory on the disk.
+The default build can mount one tmpfs over a directory on the disk.
+The Arm Ubuntu builds support up to 16 mounts backed by the tmpfs tables,
+including the small sysfs and cgroup views used at boot.
 It can also boot from RAM and mount ext4 as a separate data disk. Files
 on that disk survive shutdown. Use one trusted, disposable raw image
 with no partition table. The host never needs to mount it.
@@ -11,6 +13,12 @@ Both architectures share the VFS, ext4, journal and VirtIO block queue.
 The AArch64 examples use MMIO. Add `--x86_64` to the shell, disk, SSH
 and installer launchers for the [q35 PCI profile](x86-linux.md). For
 durable storage, boot through the disk launcher or the SSH disk option.
+
+The Arm `--large-root` and `--server-root` profiles support shared and
+private mounts in one namespace. A shared mount has its own peer group,
+which appears as `shared:N` in `/proc/self/mountinfo`. Both `mount` and
+`mount_setattr` can change propagation recursively. There are no bind
+replicas or separate mount namespaces to propagate changes between.
 
 ## Choose a boot path
 

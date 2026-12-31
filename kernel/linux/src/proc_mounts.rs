@@ -78,7 +78,14 @@ struct Row<'a> {
 }
 
 impl Window<'_> {
-    fn row(&mut self, fs: &Vfs<'_>, pts: Option<Node>, info: bool, row: Row<'_>) -> Result<()> {
+    fn row(
+        &mut self,
+        fs: &Vfs<'_>,
+        mounts: &crate::mount::Mounts,
+        info: bool,
+        row: Row<'_>,
+    ) -> Result<()> {
+        let pts = mounts.pts();
         let access: &[u8] = if row.readonly { b"ro" } else { b"rw" };
         if info {
             let m = fs.mount_identity(row.root, pts);
@@ -109,6 +116,14 @@ impl Window<'_> {
         self.flags(row.flags);
         self.put(row.atime);
         if info {
+            #[cfg(feature = "large-root")]
+            {
+                let id = fs.mount_identity(row.root, pts).id;
+                if mounts.is_shared(id) {
+                    self.put(b" shared:");
+                    self.number(id as usize, 10);
+                }
+            }
             self.put(b" - ");
             self.put(row.kind);
             self.put(b" ");
@@ -142,7 +157,7 @@ pub(super) fn read(
         written: 0,
     };
     let pts = mounts.pts();
-    let mut emit = |row| w.row(fs, pts, info, row);
+    let mut emit = |row| w.row(fs, mounts, info, row);
     if fs.ext4_root() != Some(ROOT) {
         emit(Row {
             root: ROOT,
@@ -259,6 +274,22 @@ mod tests {
                 &expected[i..(i + bytes.len()).min(expected.len())]
             );
         }
+    }
+
+    #[cfg(feature = "large-root")]
+    #[test]
+    fn singleton_peer_groups_only_appear_in_mountinfo() {
+        let fs = Vfs::new(&mut []);
+        let mut mounts = Mounts::default();
+        mounts.set_shared(1, true);
+        let mut buf = [0; 256];
+        let n = read(&fs, &mounts, 0, &mut buf, true).unwrap();
+        assert_eq!(&buf[..n], b"1 0 0:1 / / rw shared:1 - tmpfs rootfs rw\n");
+        let n = read(&fs, &mounts, 0, &mut buf, false).unwrap();
+        assert_eq!(&buf[..n], b"rootfs / tmpfs rw 0 0\n");
+        mounts.set_shared(1, false);
+        let n = read(&fs, &mounts, 0, &mut buf, true).unwrap();
+        assert_eq!(&buf[..n], b"1 0 0:1 / / rw - tmpfs rootfs rw\n");
     }
 
     #[test]

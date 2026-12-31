@@ -8,6 +8,8 @@ use keruba_linux::{
 
 #[cfg(feature = "large-root")]
 mod api;
+#[cfg(feature = "large-root")]
+mod propagation;
 
 #[derive(Default)]
 pub(crate) struct Mounts {
@@ -19,6 +21,9 @@ pub(crate) struct Mounts {
     pub cmdline: vfs::info::CommandLine,
     #[cfg(feature = "large-root")]
     pub boot_id: Option<[u8; 16]>,
+    // Root, data disk, proc, devpts and each visible tmpfs-family mount.
+    #[cfg(feature = "large-root")]
+    shared: [u64; vfs::tmpfs::SLOTS + 4],
 }
 #[cfg(not(test))]
 impl Mounts {
@@ -32,6 +37,8 @@ impl Mounts {
             epoch: 0,
             #[cfg(feature = "large-root")]
             boot_id: None,
+            #[cfg(feature = "large-root")]
+            shared: [0; vfs::tmpfs::SLOTS + 4],
         }
     }
 }
@@ -73,7 +80,6 @@ impl Kernel<'_> {
         let mut name = [0; 4096];
         let mut kind = [0; 32];
         let n = self.cstr(a[1], &mut name)?;
-        let k = self.cstr(a[2], &mut kind)?;
         // Mount tools may pin a directory with O_PATH and name that
         // descriptor through /proc/self/fd rather than look it up twice.
         let cwd = self.task().cwd;
@@ -89,6 +95,14 @@ impl Kernel<'_> {
         if self.fs.on_detached_tmpfs(root) {
             return Err(BUSY);
         }
+        // A propagation change has no filesystem type or source.
+        #[cfg(feature = "large-root")]
+        if flags & propagation::TYPES != 0 {
+            return self.mounts.propagation(&self.fs, root, flags);
+        }
+        let k = self.cstr(a[2], &mut kind)?;
+        #[cfg(feature = "large-root")]
+        let shared = self.mounts.is_shared(self.fs.mount_identity(root, self.mounts.pts).id);
         const PROC_FLAGS: usize = vfs::MS_NOSUID | vfs::MS_NODEV | vfs::MS_NOEXEC;
         let allowed = MS_SILENT
             | match &kind[..k] {
@@ -238,6 +252,12 @@ impl Kernel<'_> {
             }
             _ => return Err(19),
         }
+        #[cfg(feature = "large-root")]
+        if shared {
+            let mounted = self.fs.tmpfs_covering(root).map_or(root, |m| m.root);
+            let id = self.fs.mount_identity(mounted, self.mounts.pts).id;
+            self.mounts.set_shared(id, true);
+        }
         #[cfg(feature = "disk")]
         self.mounts.changed();
         Ok(0)
@@ -281,11 +301,14 @@ impl Kernel<'_> {
             .fs
             .lookup(self.task().cwd, &name[..n], a[1] & UMOUNT_NOFOLLOW == 0)?;
         #[cfg(feature = "large-root")]
+        let id = self.fs.mount_identity(root, self.mounts.pts).id;
+        #[cfg(feature = "large-root")]
         if a[1] & MNT_DETACH != 0 {
             if self.mounts.pts.is_some_and(|pts| self.fs.directory_within(pts, root)) {
                 return Err(BUSY);
             }
             self.fs.detach_tmpfs(root)?;
+            self.mounts.set_shared(id, false);
             self.mounts.changed();
             return Ok(0);
         }
@@ -322,6 +345,8 @@ impl Kernel<'_> {
             }
             self.disk.umount(&mut self.fs, root)?;
         }
+        #[cfg(feature = "large-root")]
+        self.mounts.set_shared(id, false);
         self.mounts.changed();
         Ok(0)
     }

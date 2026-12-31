@@ -244,7 +244,11 @@ impl Kernel<'_> {
         {
             return Err(BUSY);
         }
+        let parent = self.fs.mount_identity(covered, self.mounts.pts()).id;
         self.fs.attach_tmpfs(root, covered)?;
+        if self.mounts.is_shared(parent) {
+            self.mounts.set_shared(self.fs.mount_identity(root, self.mounts.pts()).id, true);
+        }
         self.mounts.changed();
         Ok(0)
     }
@@ -258,7 +262,17 @@ impl Kernel<'_> {
         self.copyin(a[3], &mut bytes)?;
         let [set, clear, propagation, _] = [0, 8, 16, 24]
             .map(|offset| u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
-        if (set | clear) & !SUPPORTED_ATTR != 0 || propagation != 0 {
+        if propagation != 0 {
+            if set | clear != 0 || propagation & !(super::propagation::TYPES as u64) != 0 {
+                return Err(EINVAL);
+            }
+            let root = self.mount_api_path(
+                a[0] as i32, a[1], flags & AT_EMPTY_PATH != 0, flags & AT_SYMLINK_NOFOLLOW == 0,
+            )?;
+            let recursive = if flags & AT_RECURSIVE != 0 { super::propagation::REC } else { 0 };
+            return self.mounts.propagation(&self.fs, root, propagation as usize | recursive);
+        }
+        if (set | clear) & !SUPPORTED_ATTR != 0 {
             return Err(EINVAL);
         }
         let mut set_flags = attrs_to_flags(set);
