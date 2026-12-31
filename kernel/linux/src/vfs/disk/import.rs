@@ -79,19 +79,23 @@ impl Vfs<'_> {
                 self.set_entry(slot, None);
             }
         }
-        for (i, x) in self.inodes[..MAX_INODES].iter_mut().enumerate() {
+        for i in 0..MAX_INODES {
+            let x = &self.inodes[i];
             if x.backing.is_some() {
                 if x.kind() == S_IFREG {
                     self.pages.resize(i, 0)
                 }
                 self.disk_attrs[i] = None;
-                *x = Inode {
-                    generation: x.generation,
-                    ..Inode::EMPTY
-                };
+                self.set_inode(
+                    i,
+                    Inode {
+                        generation: x.generation,
+                        ..Inode::EMPTY
+                    },
+                );
             }
         }
-        self.inodes[usize::from(root.index)] = covered;
+        self.set_inode(usize::from(root.index), covered);
     }
 
     fn import_tree<const DEMAND: bool>(
@@ -105,11 +109,7 @@ impl Vfs<'_> {
             volume: vol,
             device: dev,
             placements,
-            packed: self
-                .inodes
-                .iter()
-                .all(|i| i.data.capacity == 0)
-                .then_some(0),
+            packed: self.resident_extent_indices().next().is_none().then_some(0),
         };
         let parent = self.dir(root)?.parent;
         self.import_inode::<DEMAND>(&mut import, ROOT_INO, root, parent)?;
@@ -325,19 +325,22 @@ impl Vfs<'_> {
             }
         };
         self.disk_attrs[i] = attrs;
-        self.inodes[i] = Inode {
-            generation: node.generation.get(),
-            parent,
-            metadata,
-            refs: 0,
-            linkable: false,
-            data,
-            memfd_seals: None,
-            backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
-            tmpfs: None,
-            #[cfg(feature = "large-root")]
-            cgroup_field: None,
-        };
+        self.set_inode(
+            i,
+            Inode {
+                generation: node.generation.get(),
+                parent,
+                metadata,
+                refs: 0,
+                linkable: false,
+                data,
+                memfd_seals: None,
+                backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
+                tmpfs: None,
+                #[cfg(feature = "large-root")]
+                cgroup_field: None,
+            },
+        );
         if kind == S_IFREG {
             self.pages.resize(i, data.len);
         }

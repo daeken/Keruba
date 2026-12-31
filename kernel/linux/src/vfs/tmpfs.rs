@@ -453,6 +453,8 @@ impl Vfs<'_> {
                 if inode.kind() == S_IFREG {
                     self.pages.resize(index, 0);
                 }
+                #[cfg(feature = "server-root")]
+                self.resident.set(index, false);
                 *inode = Inode {
                     generation: inode.generation,
                     ..Inode::EMPTY

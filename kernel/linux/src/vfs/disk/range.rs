@@ -284,9 +284,9 @@ impl Vfs<'_> {
             .ok_or(EIO)?
             .commit(batch, volume, placements)?;
         self.pages.resize(index, 0);
+        self.set_extent(index, Extent::EMPTY);
         let inode = &mut self.inodes[index];
         inode.metadata = stat;
-        inode.data = Extent::EMPTY;
         inode.backing = Some(Backing::persisted(sectors, layout, unwritten));
         Ok(())
     }

@@ -56,7 +56,7 @@ impl Vfs<'_> {
         }
         if inode.data.capacity != 0 {
             self.pages.resize(index, 0);
-            inode.data = Extent::EMPTY;
+            self.set_extent(index, Extent::EMPTY);
         }
         Ok(())
     }

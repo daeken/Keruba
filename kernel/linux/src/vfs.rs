@@ -22,6 +22,8 @@ pub mod memfd;
 #[path = "vfs/pages.rs"]
 mod pages;
 mod publish;
+#[cfg(feature = "server-root")]
+mod resident;
 mod tables;
 #[cfg(feature = "disk")]
 pub mod tmpfs;
@@ -305,6 +307,8 @@ enum Walk<'a> {
 pub struct Vfs<'a> {
     ram: &'a mut [u8],
     pages: Pages,
+    #[cfg(feature = "server-root")]
+    resident: resident::Extents,
     #[cfg(keruba_shared)]
     pinned: [u16; MAX_INODES],
     inodes: tables::Inodes<'a>,
@@ -369,6 +373,8 @@ impl<'a> Vfs<'a> {
         Self {
             ram: &mut ram[..capacity],
             pages: Pages::EMPTY,
+            #[cfg(feature = "server-root")]
+            resident: resident::Extents::EMPTY,
             #[cfg(keruba_shared)]
             pinned: [0; MAX_INODES],
             inodes,
@@ -427,6 +433,42 @@ impl<'a> Vfs<'a> {
 
     fn inode(&self, node: Node) -> Result<&Inode> {
         Ok(&self.inodes[self.inode_index(node)?])
+    }
+
+    fn set_inode(&mut self, index: usize, inode: Inode) {
+        #[cfg(feature = "server-root")]
+        self.resident.set(index, inode.data.capacity != 0);
+        self.inodes[index] = inode;
+    }
+
+    fn set_extent(&mut self, index: usize, extent: Extent) {
+        #[cfg(feature = "server-root")]
+        self.resident.set(index, extent.capacity != 0);
+        self.inodes[index].data = extent;
+    }
+
+    #[cfg(feature = "disk")]
+    fn next_resident_extent(&self, from: usize) -> Option<usize> {
+        #[cfg(feature = "server-root")]
+        return self.resident.next_from(from);
+        #[cfg(not(feature = "server-root"))]
+        self.inodes
+            .get(from..)?
+            .iter()
+            .position(|inode| inode.data.capacity != 0)
+            .map(|i| from + i)
+    }
+
+    fn resident_extent_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        #[cfg(feature = "server-root")]
+        return core::iter::successors(self.next_resident_extent(0), |&index| {
+            self.next_resident_extent(index + 1)
+        });
+        #[cfg(not(feature = "server-root"))]
+        self.inodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, inode)| (inode.data.capacity != 0).then_some(i))
     }
 
     fn dir(&self, node: Node) -> Result<&Inode> {
@@ -764,10 +806,13 @@ impl<'a> Vfs<'a> {
             let generation = inode.generation;
             #[cfg(feature = "disk")]
             self.notifications[0].remove_inode(Node::new(index as u16, generation));
-            *inode = Inode {
-                generation,
-                ..Inode::EMPTY
-            };
+            self.set_inode(
+                index,
+                Inode {
+                    generation,
+                    ..Inode::EMPTY
+                },
+            );
             if self.detached[index].len == 0 {
                 break;
             }
@@ -1003,25 +1048,28 @@ impl<'a> Vfs<'a> {
         metadata.ctime = self.now;
         metadata.mtime = self.now;
         metadata.atime = self.now;
-        self.inodes[index] = Inode {
-            generation,
-            refs: u16::from(entry.is_none()),
-            linkable: false,
-            metadata,
-            parent,
-            memfd_seals: None,
-            #[cfg(feature = "disk")]
-            backing: disk_ino.map(|_| disk::Backing::NEW),
-            #[cfg(feature = "disk")]
-            tmpfs,
-            #[cfg(feature = "large-root")]
-            cgroup_field: None,
-            data: Extent {
-                start,
-                len: data.len(),
-                capacity: data.len(),
+        self.set_inode(
+            index,
+            Inode {
+                generation,
+                refs: u16::from(entry.is_none()),
+                linkable: false,
+                metadata,
+                parent,
+                memfd_seals: None,
+                #[cfg(feature = "disk")]
+                backing: disk_ino.map(|_| disk::Backing::NEW),
+                #[cfg(feature = "disk")]
+                tmpfs,
+                #[cfg(feature = "large-root")]
+                cgroup_field: None,
+                data: Extent {
+                    start,
+                    len: data.len(),
+                    capacity: data.len(),
+                },
             },
-        };
+        );
         if let Some((slot, name)) = entry {
             self.set_entry(
                 slot,
@@ -1722,7 +1770,7 @@ impl<'a> Vfs<'a> {
             let start = self.inodes[index].data.start;
             self.ram[start + old_len..start + len].fill(0);
         } else if len == 0 {
-            self.inodes[index].data = Extent::EMPTY;
+            self.set_extent(index, Extent::EMPTY);
         } else {
             let limit = (len < old_len).then_some(len);
             #[cfg(feature = "disk")]
@@ -1732,8 +1780,14 @@ impl<'a> Vfs<'a> {
                 limit
             };
             if let Some(limit) = limit {
-                let capacity = &mut self.inodes[index].data.capacity;
-                *capacity = (*capacity).min(limit);
+                let extent = self.inodes[index].data;
+                self.set_extent(
+                    index,
+                    Extent {
+                        capacity: extent.capacity.min(limit),
+                        ..extent
+                    },
+                );
             }
         }
         self.set_len(index, len);
@@ -1787,11 +1841,14 @@ impl<'a> Vfs<'a> {
             if start != old.start {
                 self.ram.copy_within(old.start..old.start + old.len, start);
             }
-            self.inodes[index].data = Extent {
-                start,
-                len: old.len,
-                capacity,
-            };
+            self.set_extent(
+                index,
+                Extent {
+                    start,
+                    len: old.len,
+                    capacity,
+                },
+            );
         }
         Ok(capacity)
     }
@@ -1804,12 +1861,9 @@ impl<'a> Vfs<'a> {
             .checked_add(requested)
             .filter(|&n| n <= self.ram.len())
         {
-            let overlaps = self.inodes.iter().enumerate().any(|(i, other)| {
-                let data = other.data;
-                i != index
-                    && data.capacity != 0
-                    && data.start < end
-                    && start < data.start + data.capacity
+            let overlaps = self.resident_extent_indices().any(|i| {
+                let data = self.inodes[i].data;
+                i != index && data.start < end && start < data.start + data.capacity
             });
             if !overlaps {
                 return (start, requested);
@@ -1860,8 +1914,8 @@ impl<'a> Vfs<'a> {
         ignore: Option<usize>,
     ) -> &'s [u16] {
         let mut count = 0;
-        for (i, inode) in self.inodes.iter().enumerate() {
-            if Some(i) != ignore && inode.data.capacity != 0 {
+        for i in self.resident_extent_indices() {
+            if Some(i) != ignore {
                 order[count] = i as u16;
                 count += 1;
             }

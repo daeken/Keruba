@@ -477,11 +477,14 @@ fn gap_selection_uses_physical_order_and_prefers_the_first_largest_tie() {
     let mut fs = Vfs::new(&mut ram);
     // The four holes in address order are 3, 6, 6 and 4 bytes long.
     for (index, start, capacity) in [(1, 22, 6), (3, 3, 4), (8, 13, 3)] {
-        fs.inodes[index].data = Extent {
-            start,
-            len: 1,
-            capacity,
-        };
+        fs.set_extent(
+            index,
+            Extent {
+                start,
+                len: 1,
+                capacity,
+            },
+        );
     }
     assert_eq!(fs.find_gap(0, None), Ok(0));
     assert_eq!(fs.find_gap(3, None), Ok(0));

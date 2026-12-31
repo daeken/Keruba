@@ -75,11 +75,14 @@ impl Vfs<'_> {
             return Err(error);
         }
         // Only expose the extent after all data and page metadata arrived.
-        self.inodes[i].data = Extent {
-            start,
-            len,
-            capacity: len,
-        };
+        self.set_extent(
+            i,
+            Extent {
+                start,
+                len,
+                capacity: len,
+            },
+        );
         Ok(())
     }
 
@@ -111,8 +114,9 @@ impl Vfs<'_> {
             return false;
         }
         let mut free = self.ram.len();
-        for (i, other) in self.inodes.iter().enumerate() {
-            if i != target && other.data.capacity != 0 && !other.reclaimable() {
+        for i in self.resident_extent_indices() {
+            let other = &self.inodes[i];
+            if i != target && !other.reclaimable() {
                 free -= other.data.capacity;
             }
         }
@@ -140,10 +144,11 @@ impl Vfs<'_> {
         }
         let mut free = self.ram.len();
         let mut dirty = false;
-        for (i, other) in self.inodes.iter().enumerate() {
-            if i == target || other.data.capacity == 0 {
+        for i in self.resident_extent_indices() {
+            if i == target {
                 continue;
             }
+            let other = &self.inodes[i];
             if other.reclaimable() {
                 if other.backing.is_some_and(|b| b.on_disk && !b.contents) {
                     continue;
@@ -163,19 +168,25 @@ impl Vfs<'_> {
             return;
         }
         let mut available = self.ram.len()
-            - self.inodes.iter().map(|i| i.data.capacity).sum::<usize>()
+            - self
+                .resident_extent_indices()
+                .map(|i| self.inodes[i].data.capacity)
+                .sum::<usize>()
             + self.inodes[target].data.capacity;
-        for (i, inode) in self.inodes[..MAX_INODES].iter_mut().enumerate() {
-            if available >= requested {
+        let mut from = 0;
+        while available < requested {
+            let Some(i) = self.next_resident_extent(from).filter(|&i| i < MAX_INODES) else {
                 break;
-            }
+            };
+            from = i + 1;
+            let inode = &self.inodes[i];
             if i != target
                 && inode.reclaimable()
                 && inode.backing.is_some_and(|b| b.on_disk && !b.contents)
             {
                 available += inode.data.capacity;
                 self.pages.resize(i, 0);
-                inode.data = Extent::EMPTY;
+                self.set_extent(i, Extent::EMPTY);
             }
         }
         let mut used = 0;
@@ -193,11 +204,11 @@ impl Vfs<'_> {
         let old = self.inodes[target].data;
         if packing::needs_rotation(old.start, old.capacity, used) {
             self.ram[old.start..used].rotate_left(old.capacity);
-            for inode in self.inodes.iter_mut() {
-                if inode.data.capacity != 0 {
-                    inode.data.start =
-                        packing::rotated_start(inode.data.start, old.start, old.capacity, used);
-                }
+            let mut from = 0;
+            while let Some(i) = self.next_resident_extent(from) {
+                from = i + 1;
+                let start = &mut self.inodes[i].data.start;
+                *start = packing::rotated_start(*start, old.start, old.capacity, used);
             }
         }
     }

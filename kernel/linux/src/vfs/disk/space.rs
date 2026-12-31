@@ -66,7 +66,11 @@ impl Vfs<'_> {
             });
         }
         let cached = &self.inodes[..MAX_INODES];
-        let held = cached.iter().map(|i| i.data.capacity).sum::<usize>();
+        let held = self
+            .resident_extent_indices()
+            .take_while(|&i| i < MAX_INODES)
+            .map(|i| self.inodes[i].data.capacity)
+            .sum::<usize>();
         let free = ((self.ram.len() - held) / BLOCK_SIZE) as u32;
         Ok(FsStats {
             magic: 0x01021994,

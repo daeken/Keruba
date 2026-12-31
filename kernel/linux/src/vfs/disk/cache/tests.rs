@@ -103,6 +103,46 @@ fn cache_reloads_clean_files_and_sparse_holes_after_eviction() {
     assert!(disk.writes.is_empty());
 }
 
+#[cfg(feature = "server-root")]
+#[test]
+fn resident_index_tracks_disk_import_cache_eviction_and_direct_writes() {
+    let mut disk = seeded_disk();
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    let mut small = vec![0; FILE_SIZE];
+    let mut vfs = Vfs::new(&mut small);
+    let root = mountpoint(&mut vfs);
+    vfs.mount_ext4_cached(root, &mut disk, false).unwrap();
+    assert_eq!(vfs.resident_extent_indices().count(), 0);
+    let alpha = vfs.lookup(root, b"alpha", true).unwrap();
+    let beta = vfs.lookup(root, b"beta", true).unwrap();
+    vfs.cache_ext4_file(alpha, &mut disk).unwrap();
+    assert_eq!(
+        vfs.resident_extent_indices().next(),
+        Some(usize::from(alpha.index))
+    );
+    vfs.cache_ext4_file(beta, &mut disk).unwrap();
+    assert_eq!(
+        vfs.resident_extent_indices().collect::<std::vec::Vec<_>>(),
+        vec![usize::from(beta.index)]
+    );
+    assert!(vfs.ext4_unloaded(alpha));
+    vfs.write_ext4_range(beta, 0, b"updated", &mut disk, &mut staging)
+        .unwrap();
+    assert!(vfs.ext4_unloaded(beta));
+    assert_eq!(vfs.resident_extent_indices().count(), 0);
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+
+    let mut large = vec![0; 3 * FILE_SIZE];
+    let mut vfs = Vfs::new(&mut large);
+    let root = mountpoint(&mut vfs);
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    assert_eq!(vfs.resident_extent_indices().count(), 3);
+    let beta = vfs.lookup(root, b"beta", true).unwrap();
+    assert_eq!(&vfs.regular(beta).unwrap()[..7], b"updated");
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(vfs.resident_extent_indices().count(), 0);
+}
+
 #[test]
 fn cold_metadata_and_truncate_to_zero_sync_without_loading_contents() {
     let mut disk = seeded_disk();
