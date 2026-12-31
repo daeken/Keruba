@@ -4,6 +4,11 @@
 use super::*;
 use crate::ext4::{AllocationMap, Block, MAX_BLOCKS, PublishError, bit_set};
 
+mod order;
+
+#[cfg(test)]
+mod tests;
+
 const _: () = assert!(plan::TAGS == (BLOCK_SIZE - HEADER - UUID_SIZE - 4) / TAG_SIZE);
 const _: () = assert!(MAX_LOG_BLOCKS <= u16::MAX as u32 + 1);
 
@@ -13,6 +18,50 @@ fn record(kind: u32, sequence: u32) -> Block {
     set(&mut data, 4, kind);
     set(&mut data, 8, sequence);
     data
+}
+
+// The header helper submits the new header and flushes it before returning.
+struct Publication<'a> {
+    journal: &'a mut Journal,
+    dev: &'a mut dyn Device,
+    commit: u32,
+    time: u32,
+    seed: u32,
+    keys: &'a [u32],
+    data: &'a [Block],
+    index: &'a [u16],
+}
+
+impl Publication<'_> {
+    fn flush(&mut self) -> Result<(), i32> {
+        self.dev.flush()
+    }
+
+    fn write_active_header(&mut self) -> Result<(), i32> {
+        self.journal
+            .write_header(self.dev, self.journal.sequence, 1)
+    }
+
+    fn write_commit_marker(&mut self) -> Result<(), i32> {
+        let mut marker = record(COMMIT, self.journal.sequence);
+        set(&mut marker, 52, self.time);
+        let sum = crc32c(self.seed, &marker);
+        set(&mut marker, 16, sum);
+        self.dev.write(self.commit, &marker)
+    }
+
+    fn write_home_blocks(&mut self) -> Result<(), i32> {
+        for &i in self.index {
+            let i = usize::from(i);
+            self.dev.write(self.keys[i], &self.data[i])?;
+        }
+        Ok(())
+    }
+
+    fn write_empty_header(&mut self) -> Result<(), i32> {
+        self.journal
+            .write_header(self.dev, self.journal.sequence.wrapping_add(1), 0)
+    }
 }
 
 impl Journal {
@@ -102,26 +151,17 @@ impl Journal {
         let commit = self.block(layout.commit())?;
         dev.write(commit, &[0; BLOCK_SIZE])?;
         dev.write(self.block(layout.terminator())?, &[0; BLOCK_SIZE])?;
-        dev.flush()?;
-
-        // Only advertise the complete descriptor/payload prefix. Until the
-        // separate commit block is durable recovery must ignore the prefix.
-        self.write_header(dev, self.sequence, 1)?;
-        let mut marker = record(COMMIT, self.sequence);
-        set(&mut marker, 52, time);
-        let sum = crc32c(seed, &marker);
-        set(&mut marker, 16, sum);
-        dev.write(commit, &marker)?;
-        dev.flush()?;
-
-        // Commit precedes every in-place update. The log stays replayable
-        // until all home blocks, including the ext4 superblock, are stable.
-        for &i in &index[..count] {
-            let i = usize::from(i);
-            dev.write(keys[i], &data[i])?;
-        }
-        dev.flush()?;
-        self.write_header(dev, self.sequence.wrapping_add(1), 0)?;
+        let mut publication = Publication {
+            journal: self,
+            dev,
+            commit,
+            time,
+            seed,
+            keys,
+            data,
+            index: &index[..count],
+        };
+        order::publish_tail!(publication)?;
         Ok(())
     }
 }

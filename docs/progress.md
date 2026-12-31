@@ -190,11 +190,20 @@ and [open work](#boundaries-and-next-work).
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **23 verified claims,
-two conditional claims and 18 specified without proof**. Of 32 open
+three conditional claims and 18 specified without proof**. Of 32 open
 obligations, nine concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [publication proof](../verification/journal-order/README.md)
+  verifies the sequence from the log flush through the empty header.
+  Verus verified nine items and rejected six altered sequences. Native
+  tests exercised all 15 I/O failure positions for one redo block and
+  a separate ordered-data case. The proof assumes the adapters implement
+  their contracts. It does not guarantee media behavior or recovery.
+- At `899ce1c`, the 19 linked suites verified 487 items and rejected
+  141 altered implementations. This includes 104 items and 72 altered
+  implementations in the nine storage suites before the publication proof.
 - The [journal replay proof](../verification/journal-replay/README.md)
   passed 15 checks and rejected seven altered implementations. It
   covers the update selected at commit for one home block. A native

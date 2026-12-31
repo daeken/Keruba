@@ -467,6 +467,14 @@
       ]
     },
     {
+      "id": "M4-JOURNAL-ORDER",
+      "scope": "kernel/linux/src/ext4/journal/commit/order.rs, the publication sequence for a single nonempty redo transaction",
+      "status": "conditionally_verified",
+      "claim": "After a serialized writer submits all ordered data, log records and zero markers, the shared sequence flushes before activating the log, waits for the active header before the commit marker, flushes that marker before journaled home writes, and flushes the homes before clearing the header. Failure at an action propagates its error without later submissions. This requires the concrete adapters to implement the model, including successful header writes with a flush, complete block writes and a device that persists preceding writes on a successful flush. It permits early persistence of ordered data. Content, replay validity, failed-write persistence and hardware durability remain outside the claim.",
+      "check": "python3 -B verification/journal-order/verify.py",
+      "depends_on": ["TOOL-VERUS", "PO-M4-EXT4", "PO-M4-DMA", "TRUST-M4-PLATFORM"]
+    },
+    {
       "id": "M4-JOURNAL-REPLAY",
       "scope": "kernel/linux/src/ext4/journal/recovery/locations.rs, pending and committed locations for a single home block",
       "status": "verified",
