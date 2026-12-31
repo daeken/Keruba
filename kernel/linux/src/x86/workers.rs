@@ -7,8 +7,8 @@ use super::super::{
 };
 use super::{Registers, cpu, nanos, run_user, switch_root};
 use core::sync::atomic::{
-    AtomicU64, AtomicUsize,
-    Ordering::{Acquire, Release},
+    AtomicBool, AtomicU64, AtomicUsize,
+    Ordering::{Acquire, Release, SeqCst},
 };
 #[path = "../exchange.rs"]
 mod exchange;
@@ -16,8 +16,25 @@ use exchange::Exchange;
 static IDLE: AtomicU64 = AtomicU64::new(0);
 include!("../worker_queue.rs");
 
-fn notify() {
-    // Worker polls the release-published mailbox.
+// A short spin covers back-to-back dispatches without an IPI. Once idle,
+// each AP sleeps with its one-shot timer stopped until CPU 0 posts or parks it.
+static SLEEPING: [AtomicBool; CPUS] = [const { AtomicBool::new(false) }; CPUS];
+
+fn notify(cpu: usize) {
+    // Publish the task or STOP before consuming the waiter's announcement.
+    // Both sides RMW the same flag. If this swap comes first, the worker's
+    // recheck observes our publication. Otherwise the IPI wakes its HLT.
+    if SLEEPING[cpu].swap(false, SeqCst) {
+        cpu::wake_ap(cpu);
+    }
+}
+
+fn wait(cpu: usize, mail: &Mailbox) {
+    SLEEPING[cpu].swap(true, SeqCst);
+    if mail.control.load(Acquire) == ONLINE && (mail.packet.empty() || mail.packet.returned()) {
+        cpu::wait_for_interrupt();
+    }
+    SLEEPING[cpu].store(false, Release);
 }
 pub(in crate::memory) fn healthy() {
     // Any kernel panic takes the entire q35 guest down.
@@ -40,7 +57,9 @@ pub(super) fn secondary(cpu: usize) -> ! {
     // SAFETY: the AP stub has selected this CPU's private stack. The
     // bootstrap CPU waits for ONLINE before assigning any user context.
     let mut tick = unsafe { cpu::init(cpu) };
+    tick.stop();
     mail.control.store(ONLINE, Release);
+    let mut spins = 0;
     loop {
         if mail.control.load(Acquire) == STOP {
             assert!(mail.packet.empty());
@@ -49,9 +68,15 @@ pub(super) fn secondary(cpu: usize) -> ! {
             cpu::park()
         }
         let Some(mut work) = mail.packet.begin() else {
-            core::hint::spin_loop();
+            if spins < 128 {
+                spins += 1;
+                core::hint::spin_loop();
+            } else {
+                wait(cpu, mail);
+            }
             continue;
         };
+        spins = 0;
         let packet = &mut work.value;
         assert_eq!(packet.ticket.cpu, cpu);
         switch_root(packet.table);

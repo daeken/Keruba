@@ -165,13 +165,31 @@ fn delay(ns: u64) {
     }
 }
 
+fn send_ipi(id: usize, command: u32) {
+    write(0x310, (id as u32) << 24);
+    write(0x300, command);
+    while local(0x300) & 0x1000 != 0 {
+        core::hint::spin_loop()
+    }
+}
+
+const WAKE: usize = 33;
+
+pub(super) fn wake_ap(id: usize) {
+    // Fixed delivery, physical destination, edge-triggered.
+    send_ipi(id, 0x4000 | WAKE as u32);
+}
+
+pub(super) fn wait_for_interrupt() {
+    // SAFETY: IDT installed and local interrupts masked on entry. STI's
+    // interrupt shadow extends through HLT, including an already pending
+    // wakeup. The in-kernel gate acknowledges the IRQ and returns here.
+    unsafe { asm!("sti", "hlt", "cli", options(nostack)) }
+}
+
 pub(super) fn start_ap(id: usize) {
     for (cmd, ns) in [(0xc500, 10_000_000), (0x8500, 200_000), (0x4608, 200_000)] {
-        write(0x310, (id as u32) << 24);
-        write(0x300, cmd);
-        while local(0x300) & 0x1000 != 0 {
-            core::hint::spin_loop()
-        }
+        send_ipi(id, cmd);
         delay(ns);
     }
 }
@@ -182,9 +200,7 @@ impl Tick {
     }
     pub fn idle(&mut self) {
         self.arm_quantum();
-        // SAFETY: IDT installed and all but the local timer masked. The
-        // assembly handler issues EOI and returns here without scheduling.
-        unsafe { asm!("sti", "hlt", "cli", options(nostack)) }
+        wait_for_interrupt();
         self.arm_quantum();
     }
     pub fn wait_for_worker(&mut self) {
@@ -364,9 +380,17 @@ pub(super) unsafe fn run(regs: &mut Registers) -> bool {
     assert!(canonical(regs.tls) && canonical(regs.x[15]));
     set_msr(FS, regs.tls as u64);
     set_msr(ALT_GS, regs.x[15] as u64);
-    // SAFETY: unique context, private CR3, matching local stack, IDT and
-    // MSRs. Traps restore the kernel GS and stack with interrupts masked.
-    unsafe { enter_user(regs) };
+    loop {
+        // SAFETY: unique context, private CR3, matching local stack, IDT and
+        // MSRs. Traps restore the kernel GS and stack with interrupts masked.
+        unsafe { enter_user(regs) };
+        if regs.esr != WAKE {
+            break;
+        }
+        // The worker noticed a post before it halted. A delayed IPI is
+        // neither the end of its quantum nor a userspace event.
+        write(0xb0, 0);
+    }
     regs.tls = msr(FS) as usize;
     regs.x[15] = msr(ALT_GS) as usize;
     matches!(regs.esr, 32 | 255)

@@ -353,8 +353,8 @@ def prepare_probes(args, out):
             raise SmokeError(f"{path}: expected a native userspace fixture")
         if group == "smoke":
             probes[name] = data
-    if len(probes) != 17:
-        raise SmokeError("expected fifteen PID 1 probes and two exec helpers")
+    if set(probes) != set(native["PROGRAMS"]):
+        raise SmokeError("incomplete PID 1 probe suite")
     return probes, tools
 
 

@@ -15,7 +15,8 @@ LOCAL_C = (
     "clock", "exec", "exec-helper", "exec-rollback", "guard", "pipe", "preempt",
     "range", "signal", "tty", "tty-input", "vm",
 )
-PROGRAMS = LOCAL_C + SHARED_C
+STANDALONE = ("signal-context",)
+PROGRAMS = LOCAL_C + SHARED_C + STANDALONE
 ASSEMBLY = {"exec": "exec-calls.S", "preempt": "preempt-state.S", "signal": "signal-state.S"}
 
 COMPILE = [
@@ -58,11 +59,15 @@ def build(out: Path, programs=PROGRAMS, clang="clang", ld=None):
     binaries = {}
     for program in programs:
         obj = out / f"{program}.o"
-        if program in SHARED_C:
-            compile(COMMON / f"{program}.c", obj, ("-include", HERE / "common-call.h"))
+        if program in STANDALONE:
+            compile(HERE / f"{program}.S", obj)
+            objects = [obj]
         else:
-            compile(HERE / f"{program}.c", obj)
-        objects = [start, obj]
+            if program in SHARED_C:
+                compile(COMMON / f"{program}.c", obj, ("-include", HERE / "common-call.h"))
+            else:
+                compile(HERE / f"{program}.c", obj)
+            objects = [start, obj]
         if program in ASSEMBLY:
             asm = HERE / ASSEMBLY[program]
             asm_obj = out / f"{asm.stem}.o"

@@ -25,7 +25,7 @@ unsafe extern "C" {
 }
 
 include!("worker_queue.rs");
-fn notify() {
+fn notify(_cpu: usize) {
     // SAFETY: complete the store before sending an event. WFE may
     // return spuriously, so it is always paired with an acquire loop.
     unsafe { asm!("dsb ishst", "sev", options(nostack)) };
@@ -119,6 +119,6 @@ unsafe extern "C" fn linux_secondary(cpu: usize) -> ! {
             irq,
         };
         work.finish();
-        notify();
+        notify(0);
     }
 }

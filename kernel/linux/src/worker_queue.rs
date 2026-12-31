@@ -45,7 +45,7 @@ pub(in crate::memory) fn post(ticket: Ticket, table: u64, regs: Registers) {
         slice: Slice::default(),
     };
     assert!(mail.packet.post(packet), "busy mailbox");
-    notify();
+    notify(ticket.cpu);
 }
 
 pub(in crate::memory) fn await_trap(cpu: usize) {
@@ -58,11 +58,11 @@ pub(in crate::memory) fn complete(cpu: usize) -> Option<(Ticket, Registers, Slic
 }
 
 pub(in crate::memory) fn park(count: usize) {
-    for mail in &MAIL[1..count] {
+    for (cpu, mail) in MAIL.iter().enumerate().take(count).skip(1) {
         assert_eq!(mail.control.load(Acquire), ONLINE);
         assert!(mail.packet.empty());
         mail.control.store(STOP, Release);
-        notify();
+        notify(cpu);
         wait_until(|| mail.control.load(Acquire) == PARKED);
     }
 }

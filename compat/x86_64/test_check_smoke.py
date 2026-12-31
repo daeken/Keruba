@@ -142,11 +142,11 @@ class Fixtures(unittest.TestCase):
                 for name in names:
                     (directory / f"{name}.elf").write_bytes(data)
             probes, tools = smoke.prepare_probes(args, path / "output")
-            self.assertEqual(len(probes), 17)
+            self.assertEqual(len(probes), 18)
             self.assertEqual(tools, {"built": str(args.built.resolve())})
-            self.assertEqual(len(list((path / "output").glob("*.elf"))), 23)
+            self.assertEqual(len(list((path / "output").glob("*.elf"))), 24)
             cases = smoke.probe_cases(probes, 4)
-            self.assertEqual(len(cases), 27)
+            self.assertEqual(len(cases), 28)
             self.assertEqual(next(case for case in cases if case.name == "tty-input").drive,
                              smoke.TTY_DRIVE)
 

@@ -114,9 +114,11 @@ save_context:
 in_kernel:
     cmpq $255,(%rsp)
     je kernel_return
-    cmpq $32,(%rsp)
+    cmpq $32,(%rsp)                /* local timer */
+    je idle_ack
+    cmpq $33,(%rsp)                /* worker wakeup */
     jne fatal_trap
-    /* The only enabled kernel IRQ is the idle wakeup timer. */
+idle_ack:
     pushq %rax
     movl $0xfee000b0,%eax
     movl $0,(%rax)
