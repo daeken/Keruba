@@ -15,8 +15,6 @@ mod inotify;
 mod record_lock;
 mod select;
 #[cfg(all(test, not(any(feature = "disk", keruba_network))))]
-mod test_support;
-#[cfg(all(test, not(any(feature = "disk", keruba_network))))]
 mod transfer_tests;
 
 const STAGE: usize = 16384;

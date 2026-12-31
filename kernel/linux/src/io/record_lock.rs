@@ -89,7 +89,7 @@ impl Kernel<'_> {
 #[cfg(all(test, not(any(feature = "disk", keruba_network))))]
 mod tests {
     use super::*;
-    use crate::io::test_support::{USER, kernel, syscall};
+    use crate::test_support::{USER, kernel, syscall};
     use keruba_linux::layout::PAGE;
 
     fn fcntl(kernel: &mut Kernel<'_>, fd: i32, cmd: usize) -> Result<usize> {

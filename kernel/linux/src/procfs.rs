@@ -114,6 +114,11 @@ impl Usage {
             ..Self::EMPTY
         }
     }
+
+    pub(crate) fn cpu_time_ns(self) -> u64 {
+        self.user.saturating_add(self.kernel)
+    }
+
     /// Linux rusage starts with two 64-bit timevals. Counters for
     /// resources Keruba does not track are reported as zero.
     pub(crate) fn rusage(self) -> [u8; 144] {

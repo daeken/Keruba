@@ -25,6 +25,8 @@ pub(crate) const INITIAL_HOSTNAME: [u8; 64] = {
 };
 
 pub(crate) mod caps;
+#[cfg(all(test, not(any(feature = "disk", keruba_network))))]
+mod clock_tests;
 mod limits;
 mod local;
 
@@ -32,8 +34,16 @@ const NS_PER_SEC: u64 = 1_000_000_000;
 const NS_PER_USEC: u64 = 1_000;
 const CLOCK_REALTIME: i32 = 0;
 const CLOCK_MONOTONIC: i32 = 1;
+const CLOCK_PROCESS_CPUTIME_ID: i32 = 2;
+const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
 const CLOCK_MONOTONIC_RAW: i32 = 4;
+const CLOCK_REALTIME_COARSE: i32 = 5;
+const CLOCK_MONOTONIC_COARSE: i32 = 6;
 const CLOCK_BOOTTIME: i32 = 7;
+const CLOCK_REALTIME_ALARM: i32 = 8;
+const CLOCK_BOOTTIME_ALARM: i32 = 9;
+// Match the nominal scheduler timer quantum on both platforms.
+const COARSE_QUANTUM_NS: u64 = 2_000_000;
 const TIMER_ABSTIME: u32 = 1;
 const ITIMER_REAL: i32 = 0;
 const SIGALRM: u8 = 14;
@@ -47,6 +57,39 @@ pub(crate) enum RelativeTimeout {
     #[cfg(keruba_x86)]
     Timeval(usize),
     Milliseconds(i32),
+}
+
+// Query clocks do not determine which clocks can create timers or sleeps.
+enum ClockQuery {
+    Counter { realtime: bool, coarse: bool },
+    TaskCpu,
+}
+
+impl ClockQuery {
+    fn parse(clock: i32) -> Result<Self, i32> {
+        let (realtime, coarse) = match clock {
+            CLOCK_REALTIME | CLOCK_REALTIME_ALARM => (true, false),
+            CLOCK_REALTIME_COARSE => (true, true),
+            // No frequency correction or suspend. Alarm clocks expose
+            // their time bases without offering wakeup timers.
+            CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_BOOTTIME | CLOCK_BOOTTIME_ALARM => {
+                (false, false)
+            }
+            CLOCK_MONOTONIC_COARSE => (false, true),
+            CLOCK_PROCESS_CPUTIME_ID | CLOCK_THREAD_CPUTIME_ID => return Ok(Self::TaskCpu),
+            _ => return Err(EINVAL),
+        };
+        Ok(Self::Counter { realtime, coarse })
+    }
+
+    fn resolution(&self) -> u64 {
+        let tick = NS_PER_SEC.div_ceil(memory::counter_hz());
+        if matches!(self, Self::Counter { coarse: true, .. }) {
+            tick.max(COARSE_QUANTUM_NS)
+        } else {
+            tick
+        }
+    }
 }
 
 impl Kernel<'_> {
@@ -226,8 +269,23 @@ impl Kernel<'_> {
     }
 
     fn clock_gettime(&mut self, clock: i32, out: usize) -> Result<usize, i32> {
-        let offset = self.clock_offset(clock)?;
-        let time = memory::nanos().saturating_add(offset);
+        let query = ClockQuery::parse(clock)?;
+        let time = match query {
+            ClockQuery::TaskCpu => {
+                // Every process has one thread, so both IDs account only
+                // for the caller's accumulated user and kernel time.
+                self.task().usage.cpu_time_ns()
+            }
+            ClockQuery::Counter { realtime, coarse } => {
+                let offset = if realtime { self.realtime_offset } else { 0 };
+                let now = memory::nanos().saturating_add(offset);
+                if coarse {
+                    now - now % query.resolution()
+                } else {
+                    now
+                }
+            }
+        };
         self.copyout(out, &time_bytes(time, 1))?;
         Ok(0)
     }
@@ -243,10 +301,9 @@ impl Kernel<'_> {
     }
 
     fn clock_getres(&mut self, clock: i32, out: usize) -> Result<usize, i32> {
-        self.clock_offset(clock)?;
+        let query = ClockQuery::parse(clock)?;
         if out != 0 {
-            let nanos = NS_PER_SEC.div_ceil(memory::counter_hz());
-            self.copyout(out, &time_bytes(nanos, 1))?;
+            self.copyout(out, &time_bytes(query.resolution(), 1))?;
         }
         Ok(0)
     }

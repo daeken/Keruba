@@ -1,9 +1,13 @@
 //! A live single-task kernel and a writable user page for syscall tests.
-use super::*;
 use crate::{
-    Registers, State, TASKS, Task, Tick, Tty, Uart, io, memory, mount, net, scheduler, system,
+    Kernel, Registers, State, TASKS, Task, Tick, Tty, Uart, io, memory, mount, net, scheduler,
+    system,
 };
-use keruba_linux::{layout::PAGE, vfs::Vfs};
+use keruba_linux::{
+    fd,
+    layout::PAGE,
+    vfs::{Result, Vfs},
+};
 
 pub(super) const USER: usize = 0x1800_0000;
 

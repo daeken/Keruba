@@ -25,6 +25,8 @@ mod socket;
 mod sysfs;
 mod syssignal;
 mod system;
+#[cfg(all(test, not(any(feature = "disk", keruba_network))))]
+mod test_support;
 #[cfg(keruba_network)]
 mod unix;
 #[cfg(any(keruba_network, feature = "disk"))]

@@ -1,6 +1,6 @@
 //! Exercise native argument registers, vector layout and descriptor offsets.
-use super::test_support::{USER, kernel, syscall};
 use super::*;
+use crate::test_support::{USER, kernel, syscall};
 use keruba_linux::layout::PAGE;
 
 const A: usize = USER + 128;

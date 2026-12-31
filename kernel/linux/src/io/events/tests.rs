@@ -1,5 +1,5 @@
 use super::*;
-use crate::io::test_support::{USER, kernel, syscall};
+use crate::test_support::{USER, kernel, syscall};
 use keruba_linux::layout::PAGE;
 
 fn register(
