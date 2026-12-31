@@ -308,8 +308,9 @@ impl Task {
         writeln!(text, "\nVmSize:\t{kb} kB\nVmRSS:\t{kb} kB\nThreads:\t1")?;
         writeln!(
             text,
-            "SigPnd:\t{:016x}\nSigBlk:\t{:016x}\nCpus_allowed:\t{:08x}",
+            "SigPnd:\t{:016x}\nShdPnd:\t{:016x}\nSigBlk:\t{:016x}\nCpus_allowed:\t{:08x}",
             self.signals.pending(),
+            process.dispositions.shared.pending(),
             self.signals.mask(),
             self.affinity
         )?;

@@ -133,16 +133,13 @@ fn bit(sig: u8) -> Result<u64> {
     }
 }
 
-#[derive(Clone)]
-pub struct Signals {
+/// Process-wide signal dispositions and process-directed pending signals.
+/// A signal stays shared until one eligible thread actually consumes it.
+pub struct Dispositions {
     actions: [Action; 64],
-    mask: u64,
-    queue: [Option<SignalInfo>; QUEUE],
-    len: usize,
-    #[cfg(keruba_x86)]
-    alternate_stack: x86::SignalStack,
+    pub shared: Pending,
 }
-impl Signals {
+impl Dispositions {
     pub const fn new() -> Self {
         Self {
             actions: [Action {
@@ -151,27 +148,16 @@ impl Signals {
                 restorer: 0,
                 mask: 0,
             }; 64],
-            mask: 0,
-            queue: [None; QUEUE],
-            len: 0,
-            #[cfg(keruba_x86)]
-            alternate_stack: x86::SignalStack::DISABLED,
+            shared: Pending::new(),
         }
     }
-    /// Signal dispositions and mask are inherited; pending signals are not.
     pub fn fork(&self) -> Self {
-        let mut child = self.clone();
-        child.queue = [None; QUEUE];
-        child.len = 0;
-        child
-    }
-    /// Exec resets caught dispositions; ignored dispositions, pending signals,
-    /// and the mask persist.
-    pub fn exec(&mut self) {
-        #[cfg(keruba_x86)]
-        {
-            self.alternate_stack = x86::SignalStack::DISABLED;
+        Self {
+            actions: self.actions,
+            shared: Pending::new(),
         }
+    }
+    pub fn exec(&mut self) {
         for action in &mut self.actions {
             let handler = if action.handler == SIG_IGN {
                 SIG_IGN
@@ -207,12 +193,39 @@ impl Signals {
                 | 0x800; // SA_EXPOSE_TAGBITS, accepted across Linux architectures.
         }
         let old = core::mem::replace(&mut self.actions[(sig - 1) as usize], action);
-        if action.handler == SIG_IGN
-            || (cfg!(keruba_x86) && action.handler == SIG_DFL && default_ignored(sig))
-        {
-            self.remove_signal(sig);
+        if self.ignored(sig)? {
+            self.shared.discard(sig)?;
         }
         Ok(old)
+    }
+    pub fn ignored(&self, sig: u8) -> Result<bool> {
+        let handler = self.action(sig)?.handler;
+        Ok(handler == SIG_IGN || (handler == SIG_DFL && default_ignored(sig)))
+    }
+    pub fn queue(&mut self, info: SignalInfo, blocked: u64) -> Result<()> {
+        if self.ignored(info.signal)? && blocked & bit(info.signal)? == 0 {
+            return Ok(());
+        }
+        self.shared.push(info)
+    }
+}
+impl Default for Dispositions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Clone)]
+pub struct Pending {
+    queue: [Option<SignalInfo>; QUEUE],
+    len: usize,
+}
+impl Pending {
+    const fn new() -> Self {
+        Self {
+            queue: [None; QUEUE],
+            len: 0,
+        }
     }
     fn remove_signal(&mut self, sig: u8) {
         let mut dst = 0;
@@ -225,19 +238,6 @@ impl Signals {
         }
         self.len = dst;
     }
-    pub fn mask(&self) -> u64 {
-        self.mask
-    }
-    pub fn set_mask(&mut self, how: i32, mask: u64) -> Result<u64> {
-        let old = self.mask;
-        self.mask = match how {
-            SIG_BLOCK => old | mask,
-            SIG_UNBLOCK => old & !mask,
-            SIG_SETMASK => mask,
-            _ => return Err(EINVAL),
-        } & !UNBLOCKABLE;
-        Ok(old)
-    }
     pub fn pending(&self) -> u64 {
         self.queue[..self.len]
             .iter()
@@ -246,15 +246,8 @@ impl Signals {
     }
     /// Standard signals coalesce; realtime signals retain arrival order per
     /// number. The bounded queue reports EAGAIN instead of discarding one.
-    pub fn queue(&mut self, info: SignalInfo) -> Result<()> {
+    fn push(&mut self, info: SignalInfo) -> Result<()> {
         bit(info.signal)?;
-        let handler = self.actions[(info.signal - 1) as usize].handler;
-        if (handler == SIG_IGN
-            || (cfg!(keruba_x86) && handler == SIG_DFL && default_ignored(info.signal)))
-            && self.mask & (1u64 << (info.signal - 1)) == 0
-        {
-            return Ok(());
-        }
         if info.signal < 32
             && self.queue[..self.len]
                 .iter()
@@ -273,22 +266,14 @@ impl Signals {
     /// Remove a signal from the specified set, irrespective of the blocked mask.
     /// Uncatchable signals are excluded from synchronous waiting.
     pub fn take_matching(&mut self, wanted: u64) -> Option<SignalInfo> {
-        self.take_from(wanted & !UNBLOCKABLE).map(|(info, _)| info)
+        self.take_from(wanted & !UNBLOCKABLE)
     }
-    pub fn signalfd_pending(&self, wanted: u64) -> u8 {
-        let blocked = wanted & self.mask;
+    fn count(&self, blocked: u64) -> u8 {
         self.queue[..self.len]
             .iter()
             .flatten()
             .filter(|info| blocked & (1u64 << (info.signal - 1)) != 0)
             .count() as u8
-    }
-    pub fn take_signalfd(&mut self, wanted: u64) -> Option<SignalInfo> {
-        self.take_matching(wanted & self.mask)
-    }
-    #[cfg(keruba_x86)]
-    pub fn has_matching(&self, wanted: u64) -> bool {
-        self.pending() & wanted & !UNBLOCKABLE != 0
     }
     pub fn discard(&mut self, sig: u8) -> Result<()> {
         bit(sig)?;
@@ -297,10 +282,7 @@ impl Signals {
     }
     /// Linux selects synchronous-fault signal numbers first, then the lowest
     /// unmasked number; realtime instances of one number remain FIFO.
-    pub fn take(&mut self) -> Option<(SignalInfo, Action)> {
-        self.take_from(!self.mask)
-    }
-    fn take_from(&mut self, eligible: u64) -> Option<(SignalInfo, Action)> {
+    fn take_from(&mut self, eligible: u64) -> Option<SignalInfo> {
         let mut selected = None;
         let mut lowest = 65u8;
         let mut selected_sync = false;
@@ -322,10 +304,85 @@ impl Signals {
         }
         self.len -= 1;
         self.queue[self.len] = None;
-        Some((info, self.actions[(info.signal - 1) as usize]))
+        Some(info)
+    }
+}
+
+/// Mask, directed pending signals, and alternate stack belong to the thread.
+pub struct Signals {
+    mask: u64,
+    pub local: Pending,
+    #[cfg(keruba_x86)]
+    alternate_stack: x86::SignalStack,
+}
+impl Signals {
+    pub const fn new() -> Self {
+        Self {
+            mask: 0,
+            local: Pending::new(),
+            #[cfg(keruba_x86)]
+            alternate_stack: x86::SignalStack::DISABLED,
+        }
+    }
+    pub fn fork(&self) -> Self {
+        Self {
+            mask: self.mask,
+            local: Pending::new(),
+            #[cfg(keruba_x86)]
+            alternate_stack: self.alternate_stack,
+        }
+    }
+    pub fn exec(&mut self) {
+        #[cfg(keruba_x86)]
+        {
+            self.alternate_stack = x86::SignalStack::DISABLED;
+        }
+    }
+    pub fn mask(&self) -> u64 {
+        self.mask
+    }
+    pub fn set_mask(&mut self, how: i32, mask: u64) -> Result<u64> {
+        let old = self.mask;
+        self.mask = match how {
+            SIG_BLOCK => old | mask,
+            SIG_UNBLOCK => old & !mask,
+            SIG_SETMASK => mask,
+            _ => return Err(EINVAL),
+        } & !UNBLOCKABLE;
+        Ok(old)
+    }
+    pub fn queue(&mut self, dispositions: &Dispositions, info: SignalInfo) -> Result<()> {
+        if dispositions.ignored(info.signal)? && self.mask & bit(info.signal)? == 0 {
+            return Ok(());
+        }
+        self.local.push(info)
+    }
+    pub fn pending(&self) -> u64 {
+        self.local.pending()
+    }
+    pub fn signalfd_pending(&self, shared: &Pending, wanted: u64) -> u8 {
+        let blocked = wanted & self.mask;
+        self.local.count(blocked) + shared.count(blocked)
+    }
+    pub fn take_matching(&mut self, shared: &mut Pending, wanted: u64) -> Option<SignalInfo> {
+        self.local
+            .take_matching(wanted)
+            .or_else(|| shared.take_matching(wanted))
+    }
+    pub fn take(&mut self, dispositions: &mut Dispositions) -> Option<(SignalInfo, Action)> {
+        let info = self
+            .local
+            .take_from(!self.mask)
+            .or_else(|| dispositions.shared.take_from(!self.mask))?;
+        Some((info, dispositions.actions[(info.signal - 1) as usize]))
     }
     /// Called only for a handler, after the caller has committed a valid frame.
-    pub fn begin_handler(&mut self, sig: u8, action: Action) -> Result<u64> {
+    pub fn begin_handler(
+        &mut self,
+        dispositions: &mut Dispositions,
+        sig: u8,
+        action: Action,
+    ) -> Result<u64> {
         let sigbit = bit(sig)?;
         if action.handler <= SIG_IGN {
             return Err(EINVAL);
@@ -337,7 +394,7 @@ impl Signals {
         }
         self.mask &= !UNBLOCKABLE;
         if action.flags & SA_RESETHAND != 0 {
-            self.actions[(sig - 1) as usize].handler = SIG_DFL;
+            dispositions.actions[(sig - 1) as usize].handler = SIG_DFL;
         }
         #[cfg(keruba_x86)]
         if self.alternate_stack.autodisarm() {
@@ -598,34 +655,36 @@ mod tests {
     #[test]
     fn masks_pending_priority_and_handler_state() {
         let mut s = Signals::new();
+        let mut d = Dispositions::new();
         let act = Action {
             handler: 0x4000,
             flags: SA_RESETHAND,
             restorer: 0,
             mask: 1 << 2,
         };
-        s.set_action(2, act).unwrap();
-        assert_eq!(s.set_action(SIGKILL, act), Err(EINVAL));
+        d.set_action(2, act).unwrap();
+        assert_eq!(d.set_action(SIGKILL, act), Err(EINVAL));
         s.set_mask(SIG_SETMASK, (1 << 1) | UNBLOCKABLE).unwrap();
         assert_eq!(s.mask(), 1 << 1);
-        s.queue(SignalInfo::user(2, 0, 1, 0)).unwrap();
-        s.queue(SignalInfo::user(2, 0, 2, 0)).unwrap();
-        s.queue(SignalInfo::new(10, 0)).unwrap();
-        assert_eq!(s.take().unwrap().0.signal, 10);
-        assert!(s.take().is_none());
+        s.queue(&d, SignalInfo::user(2, 0, 1, 0)).unwrap();
+        s.queue(&d, SignalInfo::user(2, 0, 2, 0)).unwrap();
+        s.queue(&d, SignalInfo::new(10, 0)).unwrap();
+        assert_eq!(s.take(&mut d).unwrap().0.signal, 10);
+        assert!(s.take(&mut d).is_none());
         s.set_mask(SIG_UNBLOCK, 1 << 1).unwrap();
-        let (info, action) = s.take().unwrap();
+        let (info, action) = s.take(&mut d).unwrap();
         assert_eq!(get32(&info.payload, 0), 1);
         assert_eq!(action, act);
-        let old = s.begin_handler(2, action).unwrap();
+        let old = s.begin_handler(&mut d, 2, action).unwrap();
         assert_eq!(old, 0);
         assert_eq!(s.mask(), (1 << 1) | (1 << 2));
-        assert_eq!(s.action(2).unwrap().handler, SIG_DFL);
+        assert_eq!(d.action(2).unwrap().handler, SIG_DFL);
     }
     #[test]
     fn realtime_queue_fork_exec_and_ignored() {
         let mut s = Signals::new();
-        s.set_action(
+        let mut d = Dispositions::new();
+        d.set_action(
             3,
             Action {
                 handler: SIG_IGN,
@@ -633,16 +692,16 @@ mod tests {
             },
         )
         .unwrap();
-        s.queue(SignalInfo::new(3, 0)).unwrap();
+        s.queue(&d, SignalInfo::new(3, 0)).unwrap();
         assert_eq!(s.pending(), 0);
-        s.queue(SignalInfo::new(34, 1)).unwrap();
-        s.queue(SignalInfo::new(34, 2)).unwrap();
+        s.queue(&d, SignalInfo::new(34, 1)).unwrap();
+        s.queue(&d, SignalInfo::new(34, 2)).unwrap();
         let child = s.fork();
         assert_eq!(child.pending(), 0);
-        assert_eq!(child.action(3).unwrap().handler, SIG_IGN);
-        assert_eq!(s.take().unwrap().0.code, 1);
-        assert_eq!(s.take().unwrap().0.code, 2);
-        s.set_action(
+        assert_eq!(d.fork().action(3).unwrap().handler, SIG_IGN);
+        assert_eq!(s.take(&mut d).unwrap().0.code, 1);
+        assert_eq!(s.take(&mut d).unwrap().0.code, 2);
+        d.set_action(
             2,
             Action {
                 handler: 0x1000,
@@ -651,19 +710,21 @@ mod tests {
         )
         .unwrap();
         s.exec();
-        assert_eq!(s.action(2).unwrap().handler, SIG_DFL);
-        assert_eq!(s.action(3).unwrap().handler, SIG_IGN);
+        d.exec();
+        assert_eq!(d.action(2).unwrap().handler, SIG_DFL);
+        assert_eq!(d.action(3).unwrap().handler, SIG_IGN);
         for i in 0..QUEUE {
-            s.queue(SignalInfo::new(32, i as i32)).unwrap();
+            s.queue(&d, SignalInfo::new(32, i as i32)).unwrap();
         }
-        assert_eq!(s.queue(SignalInfo::new(32, 0)), Err(EAGAIN));
+        assert_eq!(s.queue(&d, SignalInfo::new(32, 0)), Err(EAGAIN));
     }
     #[test]
     fn fault_signal_priority_and_fault_address() {
         let mut s = Signals::new();
-        s.queue(SignalInfo::new(2, 0)).unwrap();
-        s.queue(SignalInfo::fault(11, 1, 0xabcdef)).unwrap();
-        let (info, _) = s.take().unwrap();
+        let mut d = Dispositions::new();
+        s.queue(&d, SignalInfo::new(2, 0)).unwrap();
+        s.queue(&d, SignalInfo::fault(11, 1, 0xabcdef)).unwrap();
+        let (info, _) = s.take(&mut d).unwrap();
         assert_eq!(info.signal, 11);
         let state = UserState {
             sp: 0x20000,
@@ -675,23 +736,49 @@ mod tests {
         encode_frame(&mut b, base, info, 0, &state).unwrap();
         assert_eq!(get64(&b, MCONTEXT), 0xabcdef);
         assert_eq!(get64(&b, 16), 0xabcdef);
-        assert_eq!(s.take().unwrap().0.signal, 2);
+        assert_eq!(s.take(&mut d).unwrap().0.signal, 2);
     }
+    #[test]
+    fn a_process_signal_waits_for_one_eligible_thread_and_a_directed_signal_stays_local() {
+        let mut d = Dispositions::new();
+        let mut leader = Signals::new();
+        let mut worker = leader.fork();
+        let mask = 1 << (10 - 1);
+        leader.set_mask(SIG_BLOCK, mask).unwrap();
+        d.queue(SignalInfo::new(10, 1), 0).unwrap();
+        leader.queue(&d, SignalInfo::new(10, 2)).unwrap();
+        assert!(leader.take(&mut d).is_none());
+        assert_eq!(leader.signalfd_pending(&d.shared, mask), 2);
+        assert_eq!(worker.take(&mut d).unwrap().0.code, 1);
+        assert!(worker.take(&mut d).is_none());
+        assert_eq!(leader.signalfd_pending(&d.shared, mask), 1);
+        leader.set_mask(SIG_UNBLOCK, mask).unwrap();
+        assert_eq!(leader.take(&mut d).unwrap().0.code, 2);
+        assert!(leader.take(&mut d).is_none());
+    }
+
     #[test]
     fn selective_wait_and_discard() {
         let mut s = Signals::new();
-        s.queue(SignalInfo::new(2, 0)).unwrap();
-        s.queue(SignalInfo::new(10, 0)).unwrap();
-        s.queue(SignalInfo::new(SIGKILL, 0)).unwrap();
-        assert_eq!(s.take_matching((1 << 9) | (1 << 8)).unwrap().signal, 10);
-        assert_eq!(s.take_matching(1 << 8), None);
-        s.discard(2).unwrap();
+        let mut d = Dispositions::new();
+        s.queue(&d, SignalInfo::new(2, 0)).unwrap();
+        s.queue(&d, SignalInfo::new(10, 0)).unwrap();
+        s.queue(&d, SignalInfo::new(SIGKILL, 0)).unwrap();
+        assert_eq!(
+            s.take_matching(&mut d.shared, (1 << 9) | (1 << 8))
+                .unwrap()
+                .signal,
+            10
+        );
+        assert_eq!(s.take_matching(&mut d.shared, 1 << 8), None);
+        s.local.discard(2).unwrap();
         assert_eq!(s.pending(), 1 << 8);
     }
     #[test]
     fn ignored_signal_can_be_waited_for_when_blocked() {
         let mut s = Signals::new();
-        s.set_action(
+        let mut d = Dispositions::new();
+        d.set_action(
             3,
             Action {
                 handler: SIG_IGN,
@@ -700,7 +787,7 @@ mod tests {
         )
         .unwrap();
         s.set_mask(SIG_BLOCK, 1 << 2).unwrap();
-        s.queue(SignalInfo::new(3, 0)).unwrap();
-        assert_eq!(s.take_matching(1 << 2).unwrap().signal, 3);
+        s.queue(&d, SignalInfo::new(3, 0)).unwrap();
+        assert_eq!(s.take_matching(&mut d.shared, 1 << 2).unwrap().signal, 3);
     }
 }

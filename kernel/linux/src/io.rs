@@ -97,12 +97,13 @@ impl Kernel<'_> {
                 // A terminal's foreground group is independent of whichever
                 // process happened to be scheduled when the byte arrived.
                 let fg = self.tty.fg;
-                for t in &mut self.tasks {
+                for i in 0..self.tasks.len() {
+                    let t = &self.tasks[i];
                     if t.leader()
-                        && self.processes[t.group].pgid == fg
                         && matches!(t.state, State::Live | State::Stopped | State::Vfork)
+                        && self.processes[t.group].pgid == fg
                     {
-                        let _ = t.signals.queue(SignalInfo::new(sig, 128));
+                        let _ = self.queue_group(t.group, SignalInfo::new(sig, 128));
                     }
                 }
             }
@@ -139,7 +140,7 @@ impl Kernel<'_> {
         let tty = self.tty_for(target)?;
         if self.process().sid == tty.session && tty.fg > 0 && self.process().pgid != tty.fg {
             if self.task().signals.mask() & (1 << 20) != 0
-                || self.task().signals.action(21)?.handler == 1
+                || self.process().dispositions.action(21)?.handler == 1
             {
                 return Err(5);
             }
@@ -363,7 +364,7 @@ impl Kernel<'_> {
         match result {
             Err(EAGAIN) if flags & O_NONBLOCK == 0 => Err(RETRY),
             Err(32) => {
-                let _ = self.task_mut().signals.queue(SignalInfo::new(13, 128));
+                let _ = self.queue_local(self.current, SignalInfo::new(13, 128));
                 Err(32)
             }
             other => other,

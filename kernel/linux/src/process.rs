@@ -170,6 +170,7 @@ impl Kernel<'_> {
             exe: process.exe,
             oom_score_adj: process.oom_score_adj,
             umask: process.umask,
+            dispositions: process.dispositions.fork(),
             ..Process::new(pid, process.pid)
         };
         self.tasks[i] = Task {
@@ -347,6 +348,7 @@ impl Kernel<'_> {
             task.context = Some(context);
         }
         task.signals.exec();
+        self.processes[task.group].dispositions.exec();
         task.clear_tid = 0;
         self.processes[task.group].execed = true;
         task.caps.exec();
@@ -462,16 +464,17 @@ impl Kernel<'_> {
                 *notice = (child.pid, t.parent_death_signal);
             }
             if child.pid == ppid {
-                let disposition = t.signals.action(SIGCHLD).unwrap();
+                let disposition = child.dispositions.action(SIGCHLD).unwrap();
                 reap = disposition.handler == SIG_IGN || disposition.flags & SA_NOCLDWAIT != 0;
                 let (code, value) = if status & 127 == 0 {
                     (1, status >> 8)
                 } else {
                     (2, status & 127)
                 };
-                let _ = t
-                    .signals
-                    .queue(SignalInfo::child(code, pid, 0, value as i32));
+                let _ = child.dispositions.queue(
+                    SignalInfo::child(code, pid, 0, value as i32),
+                    t.signals.mask(),
+                );
             }
         }
         // Use the ordinary signal path so SIGCONT and SIGKILL also wake

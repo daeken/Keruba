@@ -252,7 +252,7 @@ impl Kernel<'_> {
 
     fn unix_send_result(&mut self, result: Result<usize>, flags: u32) -> Result<usize> {
         if result == Err(32) && flags & NOSIGNAL == 0 {
-            let _ = self.task_mut().signals.queue(SignalInfo::new(13, 128));
+            let _ = self.queue_local(self.current, SignalInfo::new(13, 128));
         }
         result
     }

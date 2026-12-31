@@ -1,4 +1,5 @@
-//! Syscall integration for the bounded single-thread signal model.
+//! Process-directed signals are consumed once by an eligible thread.
+//! Synchronous faults and tkill/tgkill are directed to one TID.
 use crate::{Kernel, RESUME, RETRY, State};
 #[cfg(not(keruba_x86))]
 use keruba_linux::signal::UserState;
@@ -73,7 +74,7 @@ impl Kernel<'_> {
                 }
                 let s = sig(a[1], true)?;
                 let info = SignalInfo::user(s, -6, self.process().pid, 0);
-                self.send(tid, info)?;
+                self.send_thread(None, tid, info)?;
                 Ok(0)
             }
             131 => {
@@ -82,12 +83,9 @@ impl Kernel<'_> {
                 if group <= 0 || tid <= 0 {
                     return Err(EINVAL);
                 }
-                if group != tid {
-                    return Err(ESRCH);
-                }
                 let s = sig(a[2], true)?;
                 let info = SignalInfo::user(s, -6, self.process().pid, 0);
-                self.send(tid, info)?;
+                self.send_thread(Some(group), tid, info)?;
                 Ok(0)
             }
             #[cfg(keruba_x86)]
@@ -144,13 +142,13 @@ impl Kernel<'_> {
                 } else {
                     None
                 };
-                let old = self.task().signals.action(s)?;
+                let old = self.process().dispositions.action(s)?;
                 if new.is_some() && (s == signal::SIGKILL || s == signal::SIGSTOP) {
                     return Err(EINVAL);
                 }
                 #[cfg(keruba_x86)]
                 if let Some(new) = new {
-                    self.task_mut().signals.set_action(s, new)?;
+                    self.set_action(s, new)?;
                 }
                 if a[2] != 0 {
                     let mut b = [0u8; 32];
@@ -162,7 +160,7 @@ impl Kernel<'_> {
                 }
                 #[cfg(not(keruba_x86))]
                 if let Some(new) = new {
-                    self.task_mut().signals.set_action(s, new)?;
+                    self.set_action(s, new)?;
                 }
                 Ok(0)
             }
@@ -203,7 +201,7 @@ impl Kernel<'_> {
                 if a[1] > 8 || (!cfg!(keruba_x86) && a[1] != 8) {
                     return Err(EINVAL);
                 }
-                let pending = self.task().signals.pending() & self.task().signals.mask();
+                let pending = self.pending_signals() & self.task().signals.mask();
                 if a[1] != 0 {
                     self.copyout(a[0], &pending.to_le_bytes()[..a[1]])?;
                 }
@@ -232,7 +230,7 @@ impl Kernel<'_> {
                 } else {
                     None
                 };
-                if let Some(info) = self.task_mut().signals.take_matching(wanted) {
+                if let Some(info) = self.take_matching_signal(wanted) {
                     if let Some(old) = self.task_mut().saved_mask.take() {
                         self.task_mut().signals.set_mask(signal::SIG_SETMASK, old)?;
                     }
@@ -298,6 +296,98 @@ impl Kernel<'_> {
             _ => Err(ENOSYS),
         }
     }
+    fn set_action(&mut self, sig: u8, action: Action) -> Result<(), i32> {
+        let group = self.task().group;
+        let dispositions = &mut self.processes[group].dispositions;
+        dispositions.set_action(sig, action)?;
+        if dispositions.ignored(sig)? {
+            for t in self.tasks.iter_mut().filter(|t| t.group == group) {
+                t.signals.local.discard(sig)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn queue_local(&mut self, i: usize, info: SignalInfo) -> Result<(), i32> {
+        let t = &mut self.tasks[i];
+        t.signals.queue(&self.processes[t.group].dispositions, info)
+    }
+
+    pub(crate) fn queue_group(&mut self, id: crate::GroupId, info: SignalInfo) -> Result<(), i32> {
+        let blocked = self
+            .tasks
+            .iter()
+            .filter(|t| {
+                t.group == id && matches!(t.state, State::Live | State::Vfork | State::Stopped)
+            })
+            .fold(u64::MAX, |mask, t| mask & t.signals.mask());
+        self.processes[id].dispositions.queue(info, blocked)
+    }
+
+    fn pending_signals(&self) -> u64 {
+        self.task().signals.pending() | self.process().dispositions.shared.pending()
+    }
+
+    pub(crate) fn take_matching_signal(&mut self, wanted: u64) -> Option<SignalInfo> {
+        let task = &mut self.tasks[self.current];
+        task.signals
+            .take_matching(&mut self.processes[task.group].dispositions.shared, wanted)
+    }
+
+    fn begin_handler(&mut self, sig: u8, action: Action) -> Result<u64, i32> {
+        let task = &mut self.tasks[self.current];
+        task.signals
+            .begin_handler(&mut self.processes[task.group].dispositions, sig, action)
+    }
+
+    /// Job control affects all threads even when a signal was sent to a TID.
+    fn job_control(&mut self, group: crate::GroupId, sig: u8) {
+        if !matches!(sig, 9 | 18..=22) {
+            return;
+        }
+        let process = &mut self.processes[group];
+        let cancel = |queue: &mut signal::Pending| {
+            if sig == 18 {
+                for s in 19..=22 {
+                    queue.discard(s).unwrap();
+                }
+            } else if (19..=22).contains(&sig) {
+                queue.discard(18).unwrap();
+            }
+        };
+        cancel(&mut process.dispositions.shared);
+        let mut continued = false;
+        for t in self.tasks.iter_mut().filter(|t| t.group == group) {
+            cancel(&mut t.signals.local);
+            if t.state == State::Stopped && matches!(sig, 9 | 18) {
+                t.state = State::Live;
+                continued = true;
+            }
+        }
+        if continued && sig == 18 {
+            process.stop_event = Some(0xffff);
+            let parent = process.ppid;
+            self.child_event(parent, group.pid, 6, 18);
+        }
+    }
+
+    fn send_thread(&mut self, tgid: Option<i32>, tid: i32, info: SignalInfo) -> Result<(), i32> {
+        let i = self
+            .tasks
+            .iter()
+            .position(|t| {
+                t.tid == tid
+                    && matches!(t.state, State::Live | State::Vfork | State::Stopped)
+                    && tgid.is_none_or(|id| t.group.pid == id)
+            })
+            .ok_or(ESRCH)?;
+        if info.signal != 0 {
+            self.job_control(self.tasks[i].group, info.signal);
+            self.queue_local(i, info)?;
+        }
+        Ok(())
+    }
+
     /// Queue to a PID, caller's process group (0), all permitted (-1), or a
     /// negative process-group ID. Only CPU 0 updates signal queues. For a
     /// running worker, delivery waits until it returns the task's context.
@@ -331,26 +421,9 @@ impl Kernel<'_> {
                 accepted = true;
                 continue;
             }
-            // SIGCONT cancels queued job-control stops and a stop cancels
-            // queued SIGCONT, including when one disposition is ignored.
-            if info.signal == 18 {
-                for s in 19..=22 {
-                    let _ = self.tasks[i].signals.discard(s);
-                }
-            } else if matches!(info.signal, 19..=22) {
-                let _ = self.tasks[i].signals.discard(18);
-            }
-            let stopped = matches!(self.tasks[i].state, State::Stopped);
-            if stopped && matches!(info.signal, 9 | 18) {
-                self.tasks[i].state = State::Live;
-            }
-            if stopped && info.signal == 18 {
-                self.processes[self.tasks[i].group].stop_event = Some(0xffff);
-                let parent = self.processes[self.tasks[i].group].ppid;
-                let child = self.tasks[i].group.pid;
-                self.child_event(parent, child, 6, 18);
-            }
-            match self.tasks[i].signals.queue(info) {
+            let group = t.group;
+            self.job_control(group, info.signal);
+            match self.queue_group(group, info) {
                 Ok(()) => accepted = true,
                 Err(e) => failure = Some(e),
             }
@@ -369,11 +442,13 @@ impl Kernel<'_> {
             .iter()
             .position(|t| t.tid == parent && !matches!(t.state, State::Free | State::Zombie(_)))
         {
-            let action = self.tasks[i].signals.action(17).unwrap_or_default();
+            let group = self.tasks[i].group;
+            let action = self.processes[group]
+                .dispositions
+                .action(17)
+                .unwrap_or_default();
             if action.flags & signal::SA_NOCLDSTOP == 0 {
-                let _ = self.tasks[i]
-                    .signals
-                    .queue(SignalInfo::child(code, child, 0, status));
+                let _ = self.queue_group(group, SignalInfo::child(code, child, 0, status));
             }
         }
     }
@@ -385,7 +460,11 @@ impl Kernel<'_> {
             return;
         }
         loop {
-            let Some((info, action)) = self.task_mut().signals.take() else {
+            let task = &mut self.tasks[self.current];
+            let Some((info, action)) = task
+                .signals
+                .take(&mut self.processes[task.group].dispositions)
+            else {
                 return;
             };
             if action.handler == signal::SIG_IGN
@@ -397,7 +476,14 @@ impl Kernel<'_> {
                 if default_stopped(info.signal) {
                     let parent = self.process().ppid;
                     let child = self.process().pid;
-                    self.task_mut().state = State::Stopped;
+                    let group = self.task().group;
+                    for t in self
+                        .tasks
+                        .iter_mut()
+                        .filter(|t| t.group == group && t.state == State::Live)
+                    {
+                        t.state = State::Stopped;
+                    }
                     self.process_mut().stop_event = Some(((info.signal as u32) << 8) | 0x7f);
                     self.child_event(parent, child, 5, info.signal as i32);
                     return;
@@ -468,11 +554,7 @@ impl Kernel<'_> {
             Ok(next)
         })();
         if let Ok(next) = result
-            && self
-                .task_mut()
-                .signals
-                .begin_handler(info.signal, action)
-                .is_ok()
+            && self.begin_handler(info.signal, action).is_ok()
         {
             restore(&mut self.task_mut().ctx_mut().regs, &next);
         } else {

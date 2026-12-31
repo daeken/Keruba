@@ -65,7 +65,10 @@ impl Kernel<'_> {
             } else {
                 Some(self.task())
             };
-            let signals = reader.map_or(0, |task| task.signals.signalfd_pending(mask));
+            let signals = reader.map_or(0, |task| {
+                task.signals
+                    .signalfd_pending(&self.processes[task.group].dispositions.shared, mask)
+            });
             return Ok(Readiness {
                 mask: if signals != 0 { fd::POLLIN } else { 0 },
                 signals,
@@ -391,14 +394,18 @@ impl Kernel<'_> {
         }
         let mask = self.files.signalfd_mask(id)?;
         let mut done = 0;
-        while total - done >= SIGNALFD_RECORD && self.task().signals.signalfd_pending(mask) != 0 {
+        while total - done >= SIGNALFD_RECORD
+            && self
+                .task()
+                .signals
+                .signalfd_pending(&self.process().dispositions.shared, mask)
+                != 0
+        {
             if let Err(error) = self.signal_buffer(iov, done, &[0; SIGNALFD_RECORD], false) {
                 return if done == 0 { Err(error) } else { Ok(done) };
             }
             let signal = self
-                .task_mut()
-                .signals
-                .take_signalfd(mask)
+                .take_matching_signal(mask & self.task().signals.mask())
                 .expect("pending blocked signal");
             self.signal_buffer(iov, done, &signal.encode_signalfd(), true)?;
             done += SIGNALFD_RECORD;

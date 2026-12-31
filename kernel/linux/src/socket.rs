@@ -158,7 +158,7 @@ impl Kernel<'_> {
         self.copyin(a[1], data)?;
         let result = self.net.send(id, data, dest);
         if result == Err(32) && flags & NOSIGNAL == 0 {
-            let _ = self.task_mut().signals.queue(SignalInfo::new(13, 128));
+            let _ = self.queue_local(self.current, SignalInfo::new(13, 128));
         }
         result
     }

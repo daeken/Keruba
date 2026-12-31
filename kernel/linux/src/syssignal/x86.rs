@@ -46,7 +46,7 @@ impl Kernel<'_> {
         // On wakeup Linux completes a synchronous wait before choosing a
         // handler, including when a second signal becomes pending at once.
         self.copyin(call.args[0], &mut bytes).is_ok()
-            && self.task().signals.has_matching(u64::from_le_bytes(bytes))
+            && self.pending_signals() & signal::signalfd_mask(u64::from_le_bytes(bytes)) != 0
     }
 
     pub(super) fn sigaltstack_x86(&mut self, new: usize, out: usize) -> Result<usize, i32> {
@@ -83,13 +83,17 @@ impl Kernel<'_> {
         if (code >= 0 || code == SI_TKILL) && self.process().pid != pid {
             return Err(EPERM);
         }
-        if pid <= 0 || group.is_some_and(|group| group != pid) {
+        if pid <= 0 {
             return Err(ESRCH);
         }
         let mut info = SignalInfo::new(s, code);
         info.errno = i32::from_le_bytes(bytes[4..8].try_into().unwrap());
         info.payload[..32].copy_from_slice(&bytes[16..]);
-        self.send(pid, info)?;
+        if group.is_some() {
+            self.send_thread(group, pid, info)?;
+        } else {
+            self.send(pid, info)?;
+        }
         Ok(0)
     }
 
@@ -134,13 +138,11 @@ impl Kernel<'_> {
     }
 
     pub(super) fn bad_frame_x86(&mut self, delivering: Option<u8>) -> bool {
-        let task = self.task_mut();
         if delivering != Some(SIGSEGV)
-            && task.signals.action(SIGSEGV).unwrap().handler > signal::SIG_IGN
-            && task.signals.mask() & (1 << (SIGSEGV - 1)) == 0
-            && task
-                .signals
-                .queue(SignalInfo::new(SIGSEGV, SI_KERNEL))
+            && self.process().dispositions.action(SIGSEGV).unwrap().handler > signal::SIG_IGN
+            && self.task().signals.mask() & (1 << (SIGSEGV - 1)) == 0
+            && self
+                .queue_local(self.current, SignalInfo::new(SIGSEGV, SI_KERNEL))
                 .is_ok()
         {
             true
@@ -177,8 +179,8 @@ impl Kernel<'_> {
         self.check_write(addresses.fp, fp.len())?;
         self.copyout(addresses.base, &frame[..frame_len])?;
         self.copyout(addresses.fp, &fp)?;
+        self.begin_handler(info.signal, action)?;
         let task = self.task_mut();
-        task.signals.begin_handler(info.signal, action)?;
         task.saved_mask = None;
         restore(&mut task.ctx_mut().regs, &next);
         Ok(())

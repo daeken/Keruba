@@ -327,10 +327,9 @@ impl Kernel<'_> {
                 r.pc,
                 r.far
             ));
-            let task = self.task_mut();
-            if task.signals.mask() & (1 << (signal - 1)) != 0
-                || task.signals.action(signal).unwrap().handler == 1
-                || task.signals.queue(info).is_err()
+            if self.task().signals.mask() & (1 << (signal - 1)) != 0
+                || self.process().dispositions.action(signal).unwrap().handler == 1
+                || self.queue_local(self.current, info).is_err()
             {
                 self.exit_current(signal as u32);
             }

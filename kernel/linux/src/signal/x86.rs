@@ -501,7 +501,9 @@ mod tests {
         let mut signals = Signals::new();
         signals.set_alternate_stack(autodisarm, 0x20020).unwrap();
         assert_eq!(signals.fork().alternate_stack(), autodisarm);
-        signals.begin_handler(10, action).unwrap();
+        signals
+            .begin_handler(&mut crate::signal::Dispositions::new(), 10, action)
+            .unwrap();
         assert_eq!(signals.alternate_stack(), SignalStack::DISABLED);
         signals
             .set_alternate_stack(autodisarm, first.base + 8)

@@ -461,9 +461,7 @@ impl Kernel<'_> {
             && deadline <= now
         {
             task.alarm = next_alarm(deadline, task.alarm_interval, now);
-            let _ = self.tasks[index]
-                .signals
-                .queue(SignalInfo::new(SIGALRM, 128));
+            let _ = self.queue_group(self.tasks[index].group, SignalInfo::new(SIGALRM, 128));
         }
     }
 

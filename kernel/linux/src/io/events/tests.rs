@@ -210,9 +210,7 @@ fn signalfd_delivers_blocked_records_and_replaces_masks_across_dup() {
         u32::from(fd::POLLIN) | (1 << 31),
     );
     kernel
-        .task_mut()
-        .signals
-        .queue(SignalInfo::child(1, 42, 7, 23))
+        .queue_local(kernel.current, SignalInfo::child(1, 42, 7, 23))
         .unwrap();
     let wait = [poller, out, 1, 0, 0, 0];
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
@@ -220,9 +218,7 @@ fn signalfd_delivers_blocked_records_and_replaces_masks_across_dup() {
 
     // A second matching signal wakes the edge-triggered interest while the first is still queued.
     kernel
-        .task_mut()
-        .signals
-        .queue(SignalInfo::user(10, 0, 24, 12))
+        .queue_local(kernel.current, SignalInfo::user(10, 0, 24, 12))
         .unwrap();
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
     let last_record = USER + PAGE - SIGNALFD_RECORD;
@@ -251,9 +247,7 @@ fn signalfd_delivers_blocked_records_and_replaces_masks_across_dup() {
         Ok(alias)
     );
     kernel
-        .task_mut()
-        .signals
-        .queue(SignalInfo::user(10, 0, 1, 0))
+        .queue_local(kernel.current, SignalInfo::user(10, 0, 1, 0))
         .unwrap();
     assert_eq!(
         syscall(&mut kernel, (63, 0), [signal, out, 128, 0, 0, 0]),
@@ -292,17 +286,15 @@ fn signal_readiness_uses_registration_task_across_fork_and_pid_switch() {
     kernel.tasks[1].tid = 2;
     kernel.tasks[1].group = kernel.processes.insert(1, crate::Process::new(2, 1));
     kernel.tasks[1].signals = kernel.tasks[0].signals.fork();
-    kernel.tasks[1]
-        .signals
-        .queue(SignalInfo::child(1, 40, 0, 0))
+    kernel
+        .queue_local(1, SignalInfo::child(1, 40, 0, 0))
         .unwrap();
     kernel.refresh_events();
     let wait = [poller, USER + 256, 1, 0, 0, 0];
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
 
-    kernel.tasks[0]
-        .signals
-        .queue(SignalInfo::child(1, 2, 0, 0))
+    kernel
+        .queue_local(0, SignalInfo::child(1, 2, 0, 0))
         .unwrap();
     kernel.current = 1;
     kernel.refresh_events();
@@ -460,8 +452,9 @@ fn pidfd_keeps_process_identity_after_reap_and_task_slot_reuse() {
         syscall(&mut kernel, (424, 424), [alias, reap_signal, 0, 0, 0, 0]),
         Ok(0)
     );
-    let signal = kernel.tasks[1]
-        .signals
+    let signal = kernel.processes[kernel.tasks[1].group]
+        .dispositions
+        .shared
         .take_matching(1 << (reap_signal - 1))
         .unwrap();
     assert_eq!(signal.code, 0);
@@ -521,7 +514,11 @@ fn pidfd_send_signal_validates_user_siginfo_without_privileged_spoofing() {
         Err(EINVAL)
     );
     assert_eq!(syscall(&mut kernel, (424, 424), args), Ok(0));
-    let signal = kernel.tasks[1].signals.take_matching(1 << 9).unwrap();
+    let signal = kernel.processes[kernel.tasks[1].group]
+        .dispositions
+        .shared
+        .take_matching(1 << 9)
+        .unwrap();
     assert_eq!(signal.code, -1);
     assert_eq!(&signal.payload[8..16], &500u64.to_le_bytes());
 }
