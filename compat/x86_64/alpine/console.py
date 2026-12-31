@@ -14,7 +14,7 @@ CONSOLE = runpy.run_path(str(HERE.parents[1] / 'alpine/console.py'))
 BASE = runpy.run_path(str(HERE / 'base.py'))
 SSH = CONSOLE['SSH']
 EXT4 = BASE['MINI']['EXT4']
-TEMPLATE_SHA = 'fa4aa3b307e97131b80aad520fcb18aa4ffd4b289499ca4065ea774e712e0627'
+TEMPLATE_SHA = '0b56c1c177b28c152b8f521987fab5ced47fa57197977214fdcbf603e0b19c88'
 
 _AUTHORIZE = r'''set -eu
 cat >image
@@ -37,7 +37,8 @@ def make_disk(directory, authorized, *, cache, dropbear, template=None):
         return authorize_template(directory, template.expanduser(), authorized)
     guest_files = partial(CONSOLE['additions'], dropbear=dropbear, pin_file=HERE.parent / 'artifacts.sha256')
     return CONSOLE['make_disk'](directory, authorized, stage=BASE['stage'], cache=cache,
-                                format_archive=BASE['format_archive'], guest_files=guest_files)
+                                format_archive=partial(BASE['format_archive'], normalize_dirs=True),
+                                guest_files=guest_files)
 
 
 def authorize_template(directory, template, authorized):

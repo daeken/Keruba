@@ -4,7 +4,7 @@ The x86-64 fixture boots Alpine's BusyBox init and OpenRC directly from a writab
 
 ## Build the disk
 
-Use Python 3.11 or later, QEMU with `pc-q35-9.2`, and e2fsprogs on Linux. Install the [Keruba Rust toolchain and x86-64 guest inputs](../README.md#build-the-reference-inputs). To run the Linux side, supply the pinned 6.12.121 `bzImage` from that build. Docker is used to build the fixtures. On Apple Silicon, also cache the [ARM64 Debian image](../README.md#use-apple-silicon) for filesystem checks.
+Use Python 3.11 or later, QEMU with `pc-q35-9.2`, and e2fsprogs on Linux. Install the [Keruba Rust toolchain and x86-64 guest inputs](../README.md#build-the-reference-inputs). To run the Linux side, supply the pinned 6.12.121 `bzImage` from that build. Docker is used to build the fixtures. On Apple Silicon, Docker must be able to run AMD64 containers. Also cache the [ARM64 Debian image](../README.md#use-apple-silicon) for filesystem checks.
 
 ```sh
 docker pull --platform linux/amd64 \
@@ -68,4 +68,4 @@ python3 -B compat/x86_64/alpine/console.py --create-disk "$ssh_disk"
 python3 -B compat/x86_64/alpine/console.py --disk "$ssh_disk" --check --cpus 4
 ```
 
-The template has SHA-256 `fa4aa3b307e97131b80aad520fcb18aa4ffd4b289499ca4065ea774e712e0627`. The launcher verifies it and uses `debugfs` to install only the temporary client's public key on a private copy. The template contains no private keys.
+The template has SHA-256 `0b56c1c177b28c152b8f521987fab5ced47fa57197977214fdcbf603e0b19c88`. The launcher verifies it and uses `debugfs` to install only the temporary client's public key on a private copy. The template contains no private keys.

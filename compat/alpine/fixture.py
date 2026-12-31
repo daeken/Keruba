@@ -34,6 +34,11 @@ test -f root/etc/inittab && test ! -L root/etc/inittab
 cat inittab > root/etc/inittab
 chmod 644 root/etc/inittab
 touch -d @1700000000 root/etc/inittab
+# Appending files after their directory's archive entry can update the
+# directory's mtime during extraction. The staged SSH archive uses a fixed epoch.
+if [ "$2" = normalize ]; then
+  find root -type d -exec touch -d @1700000000 {} +
+fi
 truncate -s 67108864 image
 mke2fs -q -F -t ext4 -b 4096 -I 256 -N 4096 -m 0 -U "$1" -E "hash_seed=$1,root_owner=0:0,nodiscard,lazy_itable_init=0" -O has_journal -d root image
 # mke2fs copies extraction-time atime and ctime from the staging directory.
@@ -79,7 +84,8 @@ def fetch_verified(url, sha256, output):
     return sha256
 
 
-def create_from_archive(output, archive, sha256, *, inittab=INITTAB, tools=EXT4['tools'], x86=False):
+def create_from_archive(output, archive, sha256, *, inittab=INITTAB, tools=EXT4['tools'], x86=False,
+                        normalize_dirs=False):
     """Format a checksum-verified tarball; optional bytes replace /etc/inittab.
 
     This accepts a caller-selected SHA-256 for alternative archives. The caller
@@ -96,7 +102,8 @@ def create_from_archive(output, archive, sha256, *, inittab=INITTAB, tools=EXT4[
             info.mtime = 0
             tar.addfile(info, io.BytesIO(content))
     with tempfile.NamedTemporaryFile() as generated:
-        proc = subprocess.run(tools(_CREATE, EXT4['UUID']), input=payload.getvalue(),
+        mode = 'normalize' if normalize_dirs else 'preserve'
+        proc = subprocess.run(tools(_CREATE, EXT4['UUID'], mode), input=payload.getvalue(),
                               stdout=generated, stderr=subprocess.PIPE)
         if proc.returncode:
             raise RuntimeError('Alpine fixture creation failed:\n' + proc.stderr.decode(errors='replace'))

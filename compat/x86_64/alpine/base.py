@@ -37,8 +37,9 @@ def stage(cache):
     return BASE['stage_inputs'](inputs(cache), tools(BASE['_STAGE']))
 
 
-def format_archive(output, archive, digest):
-    return MINI['create_from_archive'](output, archive, digest, inittab=INITTAB, tools=tools, x86=True)
+def format_archive(output, archive, digest, *, normalize_dirs=False):
+    return MINI['create_from_archive'](output, archive, digest, inittab=INITTAB, tools=tools, x86=True,
+                                       normalize_dirs=normalize_dirs)
 
 
 def create(output, cache=CACHE):
