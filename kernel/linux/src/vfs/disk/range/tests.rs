@@ -307,3 +307,48 @@ fn resident_open_file_can_gain_reservations_and_sparse_ranges_after_unlink() {
         assert_eq!(fs.lookup(root, b"scratch", true), Err(ENOENT));
     }
 }
+
+#[test]
+fn unnamed_files_keep_identity_through_sync_link_and_remount() {
+    let mut dev = image(256);
+    let mut ram = vec![0; 4 * BLOCK_SIZE];
+    let mut fs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    let root = fs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
+    fs.mount_ext4_cached(root, &mut dev, false).unwrap();
+    let space = fs.statfs(root).unwrap();
+    let opts = OpenOptions {
+        create: false,
+        exclusive: false,
+        directory: true,
+        ..CREATE
+    };
+    let file = fs.tmpfile(root, opts).unwrap().node();
+    let ino = fs.stat(file).unwrap().ino;
+    assert_eq!(fs.link(file, ROOT, b"wrong-fs"), Err(EXDEV));
+    fs.write_ext4_range(file, FAR, b"tail", &mut dev, &mut staging)
+        .unwrap();
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    assert_eq!(fs.statfs(root).unwrap().free_files, space.free_files - 1);
+    assert_eq!(fs.statfs(root).unwrap().free, space.free - 1);
+    assert_eq!(fs.stat(file).unwrap().nlink, 0);
+    assert_eq!(
+        fs.remount_ext4(root, &mut dev, &mut staging, true, false),
+        Err(EBUSY)
+    );
+    fs.link(file, root, b"published").unwrap();
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    fs.release(file).unwrap();
+    fs.umount_ext4(root, &mut dev, &mut staging).unwrap();
+    fs.mount_ext4_cached(root, &mut dev, true).unwrap();
+    assert_eq!(fs.tmpfile(root, opts), Err(30));
+    let recovered = fs.lookup(root, b"published", true).unwrap();
+    assert_eq!(fs.stat(recovered).unwrap().ino, ino);
+    assert_eq!(fs.stat(recovered).unwrap().nlink, 1);
+    let mut bytes = [0; 4];
+    assert_eq!(
+        fs.read_ext4_range(recovered, &mut dev, FAR, &mut bytes),
+        Ok(4)
+    );
+    assert_eq!(&bytes, b"tail");
+}

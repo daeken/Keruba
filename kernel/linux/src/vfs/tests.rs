@@ -580,3 +580,55 @@ fn ram_directory_size_and_block_counts_follow_names_and_links() {
     assert_eq!(fs.stat(dir).unwrap().size, 80);
     assert_eq!(fs.blocks(dir), Ok(0));
 }
+
+#[test]
+fn unnamed_file_acquires_a_first_name_only_once_and_has_a_private_proc_identity() {
+    let mut ram = [0; 512];
+    let mut fs = Vfs::new(&mut ram);
+    let tmp = fs.mkdir(ROOT, b"tmp", 0o1777, 0).unwrap();
+    let options = OpenOptions {
+        write: true,
+        directory: true,
+        mode: 0o666,
+        umask: 0o027,
+        ..OpenOptions::default()
+    };
+    let parent = fs.stat(tmp).unwrap();
+    let entry = fs.tmpfile(tmp, options).unwrap();
+    let file = entry.node();
+    let stat = fs.stat(file).unwrap();
+    assert_eq!(stat.nlink, 0);
+    assert_eq!(stat.mode, S_IFREG | 0o640);
+    assert_eq!(fs.stat(tmp), Ok(parent));
+    assert!(fs.next_dirent(tmp, 2).unwrap().is_none());
+    fs.write(file, 0, b"draft", false).unwrap();
+    assert_eq!(fs.link(file, ROOT, b"tmp"), Err(EEXIST));
+    fs.link(file, ROOT, b"first").unwrap();
+    fs.link(file, ROOT, b"second").unwrap();
+    assert_eq!(fs.stat(file).unwrap().nlink, 2);
+    let mut path = [0; 64];
+    let n = fs.path_of_entry(&entry, &mut path).unwrap();
+    assert_eq!(
+        &path[..n],
+        std::format!("/tmp/#{} (deleted)", stat.ino).as_bytes()
+    );
+    fs.unlink(ROOT, b"first", false).unwrap();
+    fs.unlink(ROOT, b"second", false).unwrap();
+    assert_eq!(fs.link(file, ROOT, b"again"), Err(ENOENT));
+    assert_eq!(fs.regular(file), Ok(b"draft".as_slice()));
+    fs.release(file).unwrap();
+    let private = fs
+        .tmpfile(
+            tmp,
+            OpenOptions {
+                exclusive: true,
+                ..options
+            },
+        )
+        .unwrap()
+        .node();
+    assert_eq!(fs.link(private, ROOT, b"private"), Err(ENOENT));
+    fs.release(private).unwrap();
+    assert_eq!(fs.stat(private), Err(ENOENT));
+    fs.assert_drained();
+}

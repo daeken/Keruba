@@ -208,7 +208,18 @@ impl Kernel<'_> {
         self.files.check_install(&self.task().fds)?;
 
         self.fs.set_now(self.now());
-        let (node, name) = if let Some(link) = self.proc_link(base, path)? {
+        let magic = self.proc_link(base, path)?;
+        let (node, name) = if saved_flags & O_TMPFILE_BIT != 0 {
+            let directory = match magic {
+                Some(link) => match link.target {
+                    fd::Target::File(dir) if !options.nofollow => dir,
+                    _ => return Err(ENOTDIR),
+                },
+                None => self.fs.lookup(base, path, !options.nofollow)?,
+            };
+            let name = self.fs.tmpfile(directory, options)?;
+            (name.node(), Some(name))
+        } else if let Some(link) = magic {
             if options.create && options.exclusive {
                 return Err(EEXIST);
             }
@@ -398,11 +409,16 @@ impl Kernel<'_> {
             }
             self.fs_empty_node(from_fd, EPERM)?
         } else {
-            self.fs.lookup(
-                self.at(from_fd, source)?,
-                source,
-                flags & AT_SYMLINK_FOLLOW != 0,
-            )?
+            let base = self.at(from_fd, source)?;
+            let follow = flags & AT_SYMLINK_FOLLOW != 0;
+            if follow && let Some(link) = self.proc_link(base, source)? {
+                match link.target {
+                    fd::Target::File(node) => node,
+                    _ => return Err(EPERM),
+                }
+            } else {
+                self.fs.lookup(base, source, follow)?
+            }
         };
         let mut new = [0; PATH_MAX];
         let (base, dest) = self.fs_path_at(to_fd, to, &mut new)?;
@@ -834,11 +850,11 @@ fn open_flags(mut flags: u32, mode: u32, umask: u32) -> Result<(vfs::OpenOptions
             flags,
         ));
     }
-    if flags & O_TMPFILE_BIT != 0 {
-        if flags & O_DIRECTORY == 0 || !matches!(flags & fd::O_ACCMODE, 1 | 2) {
-            return Err(EINVAL);
-        }
-        return Err(EOPNOTSUPP);
+    if flags & O_TMPFILE_BIT != 0
+        && (flags & (O_DIRECTORY | O_CREAT) != O_DIRECTORY
+            || !matches!(flags & fd::O_ACCMODE, 1 | 2))
+    {
+        return Err(EINVAL);
     }
     if flags & O_DIRECT != 0 {
         return Err(EINVAL);
@@ -852,6 +868,7 @@ fn open_flags(mut flags: u32, mode: u32, umask: u32) -> Result<(vfs::OpenOptions
         | fd::O_APPEND
         | fd::O_NONBLOCK
         | O_DSYNC
+        | O_TMPFILE_BIT
         | O_DIRECTORY
         | O_NOFOLLOW
         | O_LARGEFILE
@@ -1166,6 +1183,20 @@ mod tests {
         assert!(options.nofollow && options.path_only);
         assert!(!options.read && !options.write && !options.create);
         assert_eq!(flags, O_PATH | O_NOFOLLOW);
+    }
+
+    #[test]
+    fn tmpfile_requires_a_directory_and_write_access_and_preserves_getfl_bits() {
+        let tmp = O_TMPFILE_BIT | O_DIRECTORY;
+        for bad in [O_TMPFILE_BIT | 2, tmp, tmp | 3, tmp | O_CREAT | 2] {
+            assert!(matches!(open_flags(bad, 0, 0), Err(EINVAL)));
+        }
+        let (options, flags) = open_flags(tmp | O_EXCL | 2, 0o600, 0).unwrap();
+        assert!(options.write && options.exclusive && options.directory);
+        assert_eq!(flags, tmp | 2 | O_LARGEFILE);
+        let (options, flags) = open_flags(tmp | O_PATH | 2, 0o600, 0).unwrap();
+        assert!(options.path_only);
+        assert_eq!(flags, O_PATH | O_DIRECTORY);
     }
 
     #[test]

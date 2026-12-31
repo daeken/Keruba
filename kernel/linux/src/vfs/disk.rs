@@ -142,8 +142,7 @@ impl Vfs<'_> {
     pub(super) fn reserve_inode(
         &self,
         parent: Node,
-        slot: usize,
-        name: &Name,
+        entry: Option<&(usize, Name)>,
         kind: u32,
         len: usize,
     ) -> Result<Option<u32>> {
@@ -157,7 +156,12 @@ impl Vfs<'_> {
             S_IFREG | S_IFLNK => len.div_ceil(BLOCK_SIZE),
             _ => return Err(95),
         };
-        self.reserve_entry(parent, slot, name, blocks as u32)?;
+        if let Some((slot, name)) = entry {
+            self.reserve_entry(parent, *slot, name, blocks as u32)?;
+        } else {
+            debug_assert!(kind == S_IFREG && blocks == 0);
+            self.check_orphan_slot()?;
+        }
         // An unlinked but open file must keep its number until last close.
         // A reclaimed inode number is reusable in the very same writeback.
         let per_group = mount.volume.inodes_per_group();

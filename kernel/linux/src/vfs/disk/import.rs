@@ -244,6 +244,7 @@ impl Vfs<'_> {
             parent,
             metadata,
             refs: 0,
+            linkable: false,
             data,
             backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
         };

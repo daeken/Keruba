@@ -13,6 +13,7 @@ pub mod disk;
 pub mod info;
 #[path = "vfs/pages.rs"]
 mod pages;
+mod publish;
 mod tables;
 use core::num::NonZeroU32;
 use pages::Pages;
@@ -201,7 +202,12 @@ impl Extent {
 #[derive(Clone, Copy)]
 struct Inode {
     generation: u32,
-    refs: u32,
+    // A bounded set of descriptions, tasks and detached directories own
+    // these references. Retains still check overflow before assignment.
+    refs: u16,
+    // Only a non-exclusive O_TMPFILE before its first link can acquire
+    // a name from zero links. Ordinary unlinked files stay unlinked.
+    linkable: bool,
     metadata: Stat,
     parent: Node,
     data: Extent,
@@ -213,6 +219,7 @@ impl Inode {
     const EMPTY: Self = Self {
         generation: 0,
         refs: 0,
+        linkable: false,
         metadata: Stat {
             ino: 0,
             mode: 0,
@@ -718,8 +725,20 @@ impl<'a> Vfs<'a> {
             .ok_or(ENOSPC)
     }
 
-    fn add(&mut self, parent: Node, name: Name, mut metadata: Stat, data: &[u8]) -> Result<Node> {
+    fn add(&mut self, parent: Node, name: Name, metadata: Stat, data: &[u8]) -> Result<Node> {
         let slot = self.entry_slot(parent, &name)?;
+        self.create_inode(parent, Some((slot, name)), metadata, data)
+    }
+
+    /// A named inode starts with its directory link. An unnamed regular
+    /// file starts with one retained open reference and no directory slot.
+    fn create_inode(
+        &mut self,
+        parent: Node,
+        entry: Option<(usize, Name)>,
+        mut metadata: Stat,
+        data: &[u8],
+    ) -> Result<Node> {
         let index = self.inodes[..MAX_INODES]
             .iter()
             .position(|inode| inode.metadata.mode == 0 && inode.generation < u32::MAX)
@@ -729,7 +748,7 @@ impl<'a> Vfs<'a> {
         let start = self.find_gap(data.len(), None)?;
         #[cfg(feature = "disk")]
         let disk_ino =
-            self.reserve_inode(parent, slot, &name, metadata.mode & S_IFMT, data.len())?;
+            self.reserve_inode(parent, entry.as_ref(), metadata.mode & S_IFMT, data.len())?;
         self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
         self.ram[start..start + data.len()].copy_from_slice(data);
         let dir = metadata.mode & S_IFMT == S_IFDIR;
@@ -739,7 +758,7 @@ impl<'a> Vfs<'a> {
             self.disk_attrs[index] = self.new_disk_attrs(metadata.mode & S_IFMT);
             metadata.ino = ino.into();
         }
-        metadata.nlink = if dir { 2 } else { 1 };
+        metadata.nlink = if dir { 2 } else { u32::from(entry.is_some()) };
         metadata.size = data.len() as u64;
         if metadata.mode & S_IFMT == S_IFREG {
             self.pages.resize(index, data.len());
@@ -750,7 +769,8 @@ impl<'a> Vfs<'a> {
         metadata.atime = self.now;
         self.inodes[index] = Inode {
             generation,
-            refs: 0,
+            refs: u16::from(entry.is_none()),
+            linkable: false,
             metadata,
             parent,
             #[cfg(feature = "disk")]
@@ -761,13 +781,15 @@ impl<'a> Vfs<'a> {
                 capacity: data.len(),
             },
         };
-        self.entries[slot] = Some(DirectoryEntry {
-            serial: self.last_entry,
-            parent,
-            node,
-            name,
-        });
-        self.touch_dir(parent, if dir { 1 } else { 0 });
+        if let Some((slot, name)) = entry {
+            self.entries[slot] = Some(DirectoryEntry {
+                serial: self.last_entry,
+                parent,
+                node,
+                name,
+            });
+            self.touch_dir(parent, if dir { 1 } else { 0 });
+        }
         Ok(node)
     }
 
@@ -812,7 +834,7 @@ impl<'a> Vfs<'a> {
         if inode.kind() == S_IFDIR {
             return Err(EPERM);
         }
-        if inode.metadata.nlink == 0 {
+        if inode.metadata.nlink == 0 && !inode.linkable {
             return Err(ENOENT);
         }
         let (parent, name, trailing) = self.parent_name(new_base, new_path)?;
@@ -825,6 +847,7 @@ impl<'a> Vfs<'a> {
         #[cfg(feature = "disk")]
         self.reserve_entry(parent, slot, &name, 0)?;
         self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
+        self.inodes[old_index].linkable = false;
         let metadata = &mut self.inodes[old_index].metadata;
         metadata.nlink += 1;
         metadata.ctime = self.now;
