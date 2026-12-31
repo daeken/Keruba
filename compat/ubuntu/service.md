@@ -78,8 +78,49 @@ the Linux reference. It excludes only exact console echoes of source
 transfer commands from the warning comparison. It keeps repeated warnings
 such as the two obsolete XFS unit settings seen again after daemon reload.
 
-Keruba still reports a denied core-limit change, two unsupported cgroup
+At `cdfbd2d` Keruba reported a denied core-limit change, two unsupported cgroup
 mount-option probes, missing netlink, a timezone event failure reporting
 `EBADF` and a journald IP-firewall warning. These are recorded limitations.
 The successful starts say nothing about those facilities. No new warning
 text appeared in the 16 reviewed boots.
+
+## Watching the timezone file
+
+Ubuntu's systemd 259.9 [watches the symlink itself](https://github.com/systemd/systemd/blob/v259.9/src/core/manager.c#L406-L435).
+It opens `/etc/localtime` with `O_PATH | O_NOFOLLOW` and installs the
+[inotify watch using a proc descriptor link](https://github.com/systemd/systemd/blob/v259.9/src/basic/inotify-util.c#L40-L54).
+When the watch failed with `ENOENT`, systemd found procfs mounted and
+[reported `EBADF`](https://github.com/systemd/systemd/blob/v259.9/src/basic/fd-util.c#L1104-L1117).
+In the original x86-64 diagnostic boot PID 1's first `inotify_add_watch`
+returned `ENOENT` just after a successful `readlinkat` and before a
+successful probe of the filesystem type. The earlier observation that
+`waitid` also returned `EBADF` concerned a different operation.
+
+The watch now follows the same synthetic descriptor link as `readlinkat`.
+The watch takes its identity from the opened inode. A later close, reuse
+of the descriptor number or rename cannot redirect an existing watch.
+Watching the synthetic proc link itself with `IN_DONT_FOLLOW` is still
+unsupported. The ordinary symlink and the file it names can be watched
+independently.
+
+Run the [inotify probe](inotify_probe.py) with the pinned Ubuntu Linux
+reference images from the cloud runs. This small fixture uses TCG.
+The x86-64 reference needs the Ubuntu inotify configuration.
+
+```sh
+arm=$(bash scripts/linux_build.sh --network --server-root)
+x86=$(bash scripts/linux_build.sh --x86_64 --disk)
+python3 -B compat/ubuntu/inotify_probe.py --out target/watch-arm \
+  --kernel "$arm" --linux "$arm_cloud/linux.Image"
+python3 -B compat/ubuntu/inotify_probe.py --x86-64 --out target/watch-x86 \
+  --kernel "$x86" --linux "$x86_cloud/linux.bzImage"
+```
+
+Both kernels run the same archive for file and directory events. The
+probe checks that direct and proc-fd watches get the same watch number,
+a closed descriptor disappears, a reused descriptor selects the new
+target and epoll delivers exactly one move event for the original link.
+The full Arm Keruba check also exercises `cgroup.events`. On the pinned
+Arm Linux control we saw delayed delivery after leaving the group and
+no `IN_IGNORED` within two seconds of removing it. That last behavior
+remains a difference, so the paired file checks exclude the cgroup case.

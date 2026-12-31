@@ -9,6 +9,16 @@ with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
 processes can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+## Rerunning the review checks
+
+With no user stack override, the clean Arm integration run at `4e9ad80`
+passed all 27 checks in `scripts/linux_check.py --smp`, including the
+eight Linux and eight Keruba BusyBox boots and six dedicated SMP boots. At `e724129`
+the clean verification runner passed 29 linked suites with 877 Verus
+checks across all configurations. The separate authority and planner
+suites passed as well. Counts include repeated profiles. They are
+distinct from the [claim inventory](#proof-status).
+
 ## Arm console reproducibility
 
 Two fresh multithreaded TCG series at `308d00b` found Linux control

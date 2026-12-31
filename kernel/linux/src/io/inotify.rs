@@ -47,11 +47,20 @@ impl Kernel<'_> {
                 let mut path = [0; 4096];
                 let len = self.cstr(a[1], &mut path)?;
                 let mask = a[2] as u32;
-                let node = self.fs.lookup(
-                    self.process().cwd,
-                    &path[..len],
-                    mask & inotify::DONT_FOLLOW == 0,
-                )?;
+                let path = &path[..len];
+                let cwd = self.process().cwd;
+                let follow = mask & inotify::DONT_FOLLOW == 0;
+                // A proc fd link jumps to the opened inode. In particular,
+                // O_PATH | O_NOFOLLOW can pin a symlink itself. Looking up
+                // its displayed name would follow it or race a rename.
+                let node = if follow && let Some(link) = self.proc_link(cwd, path)? {
+                    match link.target {
+                        Target::File(node) | Target::Pty { node, .. } => node,
+                        _ => return Err(95),
+                    }
+                } else {
+                    self.fs.lookup(cwd, path, follow)?
+                };
                 self.fs.inotify_add(id, node, mask).map(|wd| wd as usize)
             }
             28 => self.fs.inotify_remove(id, a[1] as i32).map(|()| 0),
