@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: MIT
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+from compat.threads import record
+
+
+def serial(key):
+    return (record.RESULT / 'native' / f'{key}.serial.bin').read_bytes()
+
+
+class NativeRecordTests(unittest.TestCase):
+    def test_replays_every_retained_boot(self):
+        self.assertEqual(record.review(record.RESULT), 8)
+
+    def test_redaction_changes_only_linux_build_identity(self):
+        public = serial('linux-x4')
+        raw = public.replace(record.REDACTION, b'test-user@build-machine')
+        self.assertEqual(record.shareable_serial(raw, 'linux'), public)
+        self.assertEqual(record.shareable_serial(raw, 'keruba'), raw)
+        with self.assertRaisesRegex(ValueError, 'one Linux build identity'):
+            record.shareable_serial(public, 'linux')
+
+    def test_exact_case_names_and_payload(self):
+        raw = serial('keruba-a1')
+        with self.assertRaisesRegex(ValueError, 'case numbers or names'):
+            record.check_boot(raw.replace(b'identity-tls', b'different-name'), b'', 0, 'aarch64', 1, 'keruba')
+        with self.assertRaisesRegex(ValueError, 'payload changed'):
+            record.check_boot(raw.replace(b'STEP 01', b'STEP 02', 1), b'', 0, 'aarch64', 1, 'keruba')
+
+    def test_qemu_exit_stderr_and_disk_errors_are_fatal(self):
+        raw = serial('keruba-x1')
+        for err, status in ((b'', 1), (b'', False), (b'unexpected QEMU diagnostic', 0)):
+            with self.subTest(err=err, status=status), self.assertRaisesRegex(ValueError, 'QEMU exit or stderr'):
+                record.check_boot(raw, err, status, 'x86_64', 1, 'keruba')
+        failed = raw.replace(b'Keruba power down', b'Keruba disk shutdown errno 5\nKeruba power down')
+        with self.assertRaisesRegex(RuntimeError, 'disk shutdown errno 5'):
+            record.check_boot(failed, b'', 0, 'x86_64', 1, 'keruba')
+
+    def test_cpu_count_and_smp_completion(self):
+        raw = serial('keruba-a4')
+        for old, new in ((b'parked=3', b'parked=2'), (b'outstanding_at_stop=0', b'outstanding_at_stop=1')):
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, 'SMP shutdown mismatch'):
+                record.check_boot(raw.replace(old, new), b'', 0, 'aarch64', 4, 'keruba')
+        linux = serial('linux-x4').replace(b'1 node, 4 CPUs', b'1 node, 2 CPUs')
+        with self.assertRaisesRegex(ValueError, 'Linux init or CPU count'):
+            record.check_boot(linux, b'', 0, 'x86_64', 4, 'linux')
+
+    def test_normalized_command_uses_paired_inputs_and_hides_paths(self):
+        arch, cpus, system = 'x86_64', 4, 'keruba'
+        pins = record.INPUTS[arch]
+        argv = record.BASE['command'](arch, '/home/test/qemu', '/home/test/kernel', '/home/test/root.img',
+                                      cpus, record.CASES, 'kvm')
+        launch = {'arch': arch, 'cpus': cpus, 'system': system, 'cases': list(record.CASES), 'argv': argv,
+                  'kernel_sha256': pins['keruba_sha256'], 'disk_sha256': pins['disk_sha256'],
+                  'qemu_sha256': pins['qemu_launcher_sha256']}
+        portable = record.check_launch(launch, arch, cpus, system)
+        self.assertEqual(portable['argv'], record.command(arch, cpus))
+        self.assertNotIn('/home/test', json.dumps(portable))
+        with self.assertRaisesRegex(ValueError, 'launch changed'):
+            record.check_launch(dict(launch, disk_sha256='0' * 64), arch, cpus, system)
+        with self.assertRaisesRegex(ValueError, 'launch changed'):
+            record.check_launch(dict(launch, argv=argv + ['-gdb', 'stdio']), arch, cpus, system)
+
+    def test_replay_detects_retained_byte_changes_outside_payload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / 'baseline'
+            shutil.copytree(record.RESULT, fixture)
+            path = fixture / 'native/linux-a4.serial.bin'
+            raw = path.read_bytes().replace(b'Quota mode: none.', b'Quota mode: test.', 1)
+            self.assertNotEqual(raw, path.read_bytes())
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, 'record differs from replay'):
+                record.review(fixture)
+
+
+if __name__ == '__main__':
+    unittest.main()

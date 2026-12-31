@@ -1,0 +1,112 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready x86_64 01,02,03,04,05,06,07,08,09,10,11,12,13
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN identity-tls
+KERUBA-PTHREAD 01 STEP 01 create child with independent TLS
+KERUBA-PTHREAD 01 STEP 02 joined child with shared PID and distinct TID and TLS
+KERUBA-PTHREAD 01 PASS identity-tls
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN shared-fd
+KERUBA-PTHREAD 02 STEP 01 child reads and changes the shared descriptor table
+KERUBA-PTHREAD 02 STEP 02 parent sees child close, duplicate, flags and file offset
+KERUBA-PTHREAD 02 PASS shared-fd
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN mutex
+KERUBA-PTHREAD 03 STEP 01 child could not acquire the locked mutex with trylock
+KERUBA-PTHREAD 03 STEP 02 child acquired the mutex and observed the protected write
+KERUBA-PTHREAD 03 PASS mutex
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN condition-wake
+KERUBA-PTHREAD 04 STEP 01 parent reacquired mutex after child entered condition wait
+KERUBA-PTHREAD 04 STEP 02 signal woke child and child observed the predicate
+KERUBA-PTHREAD 04 PASS condition-wake
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN condition-timeout
+KERUBA-PTHREAD 05 STEP 01 wait with a monotonic deadline and no signaler
+KERUBA-PTHREAD 05 STEP 02 deadline elapsed and the waiter had reacquired its mutex
+KERUBA-PTHREAD 05 PASS condition-timeout
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN thread-signal
+KERUBA-PTHREAD 06 STEP 01 send SIGUSR1 to the child with the leader blocked
+KERUBA-PTHREAD 06 STEP 02 child ran the handler and the leader did not
+KERUBA-PTHREAD 06 PASS thread-signal
+
+K-THREADS end 06 0
+K-THREADS start 07
+KERUBA-PTHREAD 07 BEGIN thread-exit
+KERUBA-PTHREAD 07 STEP 01 child calls pthread_exit with cleanup and key destructor installed
+KERUBA-PTHREAD 07 STEP 02 join received the result after cleanup and destructor ran in order
+KERUBA-PTHREAD 07 PASS thread-exit
+
+K-THREADS end 07 0
+K-THREADS start 08
+KERUBA-PTHREAD 08 BEGIN join-wake
+KERUBA-PTHREAD 08 STEP 01 nonblocking join saw a live child
+KERUBA-PTHREAD 08 STEP 02 timed join expired while the child was held
+KERUBA-PTHREAD 08 STEP 03 ordinary join completed after releasing the child
+KERUBA-PTHREAD 08 PASS join-wake
+
+K-THREADS end 08 0
+K-THREADS start 09
+KERUBA-PTHREAD 09 BEGIN repeat
+KERUBA-PTHREAD 09 STEP 01 start 128 creates and joins in batches of four
+KERUBA-PTHREAD 09 STEP 02 all 128 workers joined after overlap with distinct TIDs and fresh TLS
+KERUBA-PTHREAD 09 PASS repeat
+
+K-THREADS end 09 0
+K-THREADS start 10
+KERUBA-PTHREAD 10 BEGIN worker-exec
+KERUBA-PTHREAD 10 STEP 01 create worker while retaining the old leader
+KERUBA-PTHREAD 10 STEP 02 nonleader calls execve for this image
+KERUBA-PTHREAD 10 STEP 03 replacement image has the original process PID and fresh TLS
+KERUBA-PTHREAD 10 PASS worker-exec
+
+K-THREADS end 10 0
+K-THREADS start 11
+KERUBA-PTHREAD 11 BEGIN worker-exit-group
+KERUBA-PTHREAD 11 STEP 01 fork a process to isolate the group exit
+KERUBA-PTHREAD 11 STEP 02 nonleader calls exit_group while the leader is live
+KERUBA-PTHREAD 11 STEP 03 parent reaped the whole child process with status 61
+KERUBA-PTHREAD 11 PASS worker-exit-group
+
+K-THREADS end 11 0
+K-THREADS start 12
+KERUBA-PTHREAD 12 BEGIN leader-exit
+KERUBA-PTHREAD 12 STEP 01 fork a process to isolate the initial thread
+KERUBA-PTHREAD 12 STEP 02 leader calls pthread_exit with a surviving worker
+KERUBA-PTHREAD 12 STEP 03 worker joined the retired leader and kept its process identity
+KERUBA-PTHREAD 12 STEP 04 parent received the surviving worker report and reaped status zero
+KERUBA-PTHREAD 12 PASS leader-exit
+
+K-THREADS end 12 0
+K-THREADS start 13
+KERUBA-PTHREAD 13 BEGIN worker-fork
+KERUBA-PTHREAD 13 STEP 01 nonleader forks while the leader remains live
+KERUBA-PTHREAD 13 STEP 02 forked child reports its own leader TID and its parent process PID
+KERUBA-PTHREAD 13 STEP 03 leader reaped the live worker's child with status 62 and joined the worker
+KERUBA-PTHREAD 13 PASS worker-fork
+
+K-THREADS end 13 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=4264 timer=21
+Keruba SMP cpu=1 runs=2293 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=210 overlap_ns=2264
+Keruba power down

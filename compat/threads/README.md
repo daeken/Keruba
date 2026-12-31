@@ -1,4 +1,29 @@
-# Native pthread probe
+# Thread compatibility
+
+The [first native record](../results/threads-20261231/native.json) covers
+13 cases on Ubuntu Base 26.04.1. Linux 6.12.121 and Keruba at
+`cdfbd2d` passed all 13 on each architecture at one and four CPUs.
+All four-CPU Keruba runs parked three workers with no outstanding
+contexts. Siblings share memory and can run on different CPUs over time.
+Execution within each address space remains serialized.
+
+Replay the eight stored boots without booting a VM.
+
+```sh
+python3 -B compat/threads/record.py review
+```
+
+The record pins the input hashes, machine arguments, numbered payloads
+and shutdown checks. The eight console transcripts and eight empty QEMU
+stderr streams are in [native](../results/threads-20261231/native/).
+Only the Linux build account in the version banner was redacted. The
+manifest records both original and retained hashes. The x86 Linux image
+hash was matched to the pinned reference using the launch record. Supply
+`--x86-linux /path/to/bzImage` to `record.py capture` to check the
+image bytes as well. This archive describes one revision. Use the
+commands below for a new build.
+
+## Native pthread probe
 
 Build the amd64 and arm64 executables using the cached Debian Bookworm
 GCC 12 and glibc 2.36 inputs already pinned in [compat/ltp](../ltp/README.md).
