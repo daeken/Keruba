@@ -9,7 +9,7 @@ mod robust;
 mod selection;
 
 pub(crate) use enrollment::Wait;
-use enrollment::{Clock, Request};
+use enrollment::{Clock, Request, expire};
 pub(crate) use robust::TID_MASK;
 
 const PRIVATE: u32 = 128;
@@ -63,28 +63,14 @@ impl Kernel<'_> {
     /// Marking the result immediately removes the waiter from future wakes.
     fn wake(&mut self, identity: Identity, bits: u32, count: usize) -> usize {
         let now = Clock::sample(self.realtime_offset);
-        for wait in self
-            .tasks
-            .iter_mut()
-            .filter_map(|t| t.pending.futex.as_mut())
-        {
-            enrollment::expire(wait, now);
-        }
-        let mut delivered = 0;
-        while delivered < count {
-            if selection::wake_one(&mut self.tasks, identity, bits).is_none() {
-                break;
-            }
-            delivered += 1;
-        }
-        delivered
+        selection::wake(&mut self.tasks, identity, bits, count, now)
     }
 
     pub(crate) fn futex_completed(&mut self) -> bool {
         let Some(wait) = &mut self.tasks[self.current].pending.futex else {
             return false;
         };
-        enrollment::expire(wait, Clock::sample(self.realtime_offset));
+        expire(wait, Clock::sample(self.realtime_offset));
         wait.result.is_some()
     }
 

@@ -48,7 +48,7 @@ macro_rules! wake_source {
         }
 
         $step! {
-            pub(super) fn wake_one(tasks: &mut [Task; TASKS], identity: Identity, bits: u32)
+            fn wake_one(tasks: &mut [Task; TASKS], identity: Identity, bits: u32)
                 -> (out: Option<(usize, u64)>)
             [
                 ensures
@@ -63,6 +63,84 @@ macro_rules! wake_source {
                     tasks[slot].pending.futex = Some(wait);
                 }
                 selected
+            }
+        }
+
+        // A single caller owns the snapshot for the entire batch. A slot
+        // with a published result cannot be selected again in this loop.
+        $scan! {
+            fn wake_many(tasks: &mut [Task; TASKS], identity: Identity, bits: u32, limit: usize)
+                -> (out: usize)
+            [
+                ensures
+                    batch(old(tasks)@, final(tasks)@, identity, bits, out as int),
+                    out <= limit,
+                    out < limit ==> oldest(final(tasks)@, TASKS as int, identity, bits, None),
+            ]
+            {
+                let mut delivered = 0usize;
+                $facts! { empty_batch(tasks@, identity, bits); }
+            }
+            while [delivered < limit]
+            [
+                invariant delivered <= limit,
+                    batch(old(tasks)@, tasks@, identity, bits, delivered as int),
+                decreases limit - delivered,
+            ] {
+                $facts!(snapshot before, tasks);
+                let winner = wake_one(tasks, identity, bits);
+                if winner.is_none() {
+                    return delivered;
+                }
+                $facts! {
+                    extend_batch(old(tasks)@, before@, tasks@, identity, bits, delivered, winner);
+                }
+                delivered += 1;
+            }
+            { delivered }
+        }
+
+        $scan! {
+            fn expire_all(tasks: &mut [Task; TASKS], now: Clock) -> (out: ())
+            [ensures final(tasks)@ == sampled(old(tasks)@, now),]
+            {
+                let mut index = 0usize;
+            }
+            while [index < TASKS]
+            [
+                invariant
+                    index <= TASKS,
+                    forall |i: int| 0 <= i < TASKS ==> #[trigger] tasks@[i] ==
+                        if i < index { sample_task(old(tasks)@[i], now) } else { old(tasks)@[i] },
+                decreases TASKS - index,
+            ] {
+                if let Some(mut wait) = tasks[index].pending.futex {
+                    expire(&mut wait, now);
+                    tasks[index].pending.futex = Some(wait);
+                }
+                index += 1;
+            }
+            {
+                $facts! { assert(tasks@ =~= sampled(old(tasks)@, now)); }
+            }
+        }
+
+        $step! {
+            pub(super) fn wake(tasks: &mut [Task; TASKS], identity: Identity, bits: u32,
+                               limit: usize, now: Clock) -> (out: usize)
+            [
+                ensures
+                    batch(sampled(old(tasks)@, now), final(tasks)@, identity, bits, out as int),
+                    out == exact_count(sampled(old(tasks)@, now), identity, bits, limit),
+            ]
+            {
+                expire_all(tasks, now);
+                $facts!(snapshot fresh, tasks);
+                let delivered = wake_many(tasks, identity, bits, limit);
+                $facts! {
+                    batch_count(fresh@, tasks@, identity, bits, limit, delivered);
+                }
+                delivered
             }
         }
     };
@@ -91,7 +169,7 @@ macro_rules! native_facts {
     ($($proof:tt)*) => {};
 }
 
-use super::{Identity, Wait};
+use super::{Clock, Identity, Wait, expire};
 use crate::{TASKS, Task};
 
 const _: () = assert!(matches!(TASKS, 16 | 32));
@@ -140,5 +218,84 @@ mod tests {
         assert_eq!(wake_one(&mut tasks, key, 1), None);
         assert_eq!(tasks[2].pending.futex.unwrap().result, None);
         assert_eq!(tasks[3].pending.futex.unwrap().result, None);
+    }
+
+    #[test]
+    fn wake_batch_expires_before_selecting_and_counts_only_new_completions() {
+        use crate::futex::enrollment::Deadline;
+        let mut tasks = [const { Task::empty() }; TASKS];
+        let key = Identity::Address(Key::NONE, 4, false);
+        let other = Identity::Address(Key::NONE, 8, false);
+        let now = Clock {
+            monotonic: 20,
+            offset: 5,
+        };
+        for (slot, sequence, identity, bits, deadline) in [
+            (
+                0,
+                1,
+                key,
+                1,
+                Some(Deadline {
+                    nanos: 25,
+                    realtime: true,
+                }),
+            ),
+            (1, 8, key, 2, None),
+            (5, 4, key, 3, None),
+            (6, 3, key, 4, None),
+            (7, 6, key, 1, None),
+            (
+                8,
+                2,
+                other,
+                3,
+                Some(Deadline {
+                    nanos: 20,
+                    realtime: false,
+                }),
+            ),
+            (
+                TASKS - 1,
+                5,
+                key,
+                3,
+                Some(Deadline {
+                    nanos: 21,
+                    realtime: false,
+                }),
+            ),
+        ] {
+            tasks[slot].pending.futex = Some(Wait {
+                identity,
+                sequence,
+                bits,
+                deadline,
+                restartable: true,
+                result: None,
+            });
+        }
+        assert_eq!(wake(&mut tasks, key, 3, 2, now), 2);
+        for (slot, expected) in [
+            (0, Some(Err(110))),
+            (1, None),
+            (5, Some(Ok(0))),
+            (6, None),
+            (7, None),
+            (8, Some(Err(110))),
+            (TASKS - 1, Some(Ok(0))),
+        ] {
+            assert_eq!(tasks[slot].pending.futex.unwrap().result, expected);
+        }
+        let later = Clock {
+            monotonic: 21,
+            offset: 0,
+        };
+        assert_eq!(wake(&mut tasks, key, u32::MAX, 0, later), 0);
+        assert_eq!(wake(&mut tasks, key, u32::MAX, usize::MAX, later), 3);
+        assert_eq!(wake(&mut tasks, key, u32::MAX, usize::MAX, later), 0);
+        assert_eq!(wake(&mut tasks, other, 3, 1, later), 0);
+        assert_eq!(tasks[0].pending.futex.unwrap().result, Some(Err(110)));
+        assert_eq!(tasks[TASKS - 1].pending.futex.unwrap().result, Some(Ok(0)));
     }
 }

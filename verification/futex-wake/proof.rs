@@ -2,6 +2,7 @@
 #![no_std]
 #![allow(dead_code)]
 use vstd::prelude::*;
+use vstd::set_lib::set_int_range;
 
 #[macro_use]
 #[path = "../../kernel/linux/src/futex/enrollment.rs"]
@@ -33,6 +34,9 @@ macro_rules! checked_scan {
 }
 
 macro_rules! facts {
+    (snapshot $name:ident, $state:expr) => {
+        let $name = ::vstd::prelude::verus_exec_expr!(Ghost::<Seq<Task>>($state@));
+    };
     ($($body:tt)*) => { ::vstd::prelude::verus_exec_expr! { proof { $($body)* } } };
 }
 
@@ -224,20 +228,165 @@ proof fn advance(tasks: Seq<Task>, slot: usize, identity: Identity, bits: u32,
     }
 }
 
+spec fn sample_task(task: Task, now: Clock) -> Task {
+    match task.pending.futex {
+        None => task,
+        Some(wait) => Task {
+            pending: Pending { futex: Some(at_time(wait, now)), ..task.pending },
+            ..task
+        },
+    }
+}
+
+spec fn sampled(tasks: Seq<Task>, now: Clock) -> Seq<Task> {
+    Seq::new(tasks.len(), |i: int| sample_task(tasks[i], now))
+}
+
+spec fn candidates(tasks: Seq<Task>, identity: Identity, bits: u32) -> Set<int> {
+    set_int_range(0, tasks.len() as int).filter(|i: int| ready(tasks, i, identity, bits))
+}
+
+spec fn exact_count(tasks: Seq<Task>, identity: Identity, bits: u32, limit: usize) -> int {
+    let available = candidates(tasks, identity, bits).len() as int;
+    if limit <= available { limit as int } else { available }
+}
+
+proof fn subset_count(a: Set<int>, b: Set<int>)
+    requires a.subset_of(b),
+    ensures a.len() <= b.len(),
+    decreases a.len(),
+{
+    if a.len() != 0 {
+        let i = a.choose();
+        assert(b.contains(i));
+        subset_count(a.remove(i), b.remove(i));
+    }
+}
+
+proof fn batch_count(start: Seq<Task>, end: Seq<Task>, identity: Identity, bits: u32,
+                    limit: usize, delivered: usize)
+    requires
+        batch(start, end, identity, bits, delivered as int),
+        delivered <= limit,
+        delivered < limit ==> oldest(end, TASKS as int, identity, bits, None),
+    ensures delivered == exact_count(start, identity, bits, limit),
+{
+    let slots = changed(start, end);
+    let active = candidates(start, identity, bits);
+    subset_count(slots, active);
+    if delivered < limit {
+        assert forall |i: int| #[trigger] active.contains(i) implies slots.contains(i) by {
+            if !slots.contains(i) {
+                assert(start[i] == end[i]);
+                assert(score(end, i, identity, bits).is_none());
+            }
+        }
+        assert(slots =~= active);
+    }
+}
+
+spec fn completed(task: Task) -> Task {
+    let wait = task.pending.futex.unwrap();
+    Task {
+        pending: Pending { futex: Some(Wait { result: Some(Ok(0)), ..wait }), ..task.pending },
+        ..task
+    }
+}
+
 spec fn published(before: Seq<Task>, after: Seq<Task>, winner: Option<(usize, u64)>) -> bool {
     match winner {
         None => after == before,
-        Some((slot, _)) => {
-            let task = before[slot as int];
-            let wait = task.pending.futex.unwrap();
-            after == before.update(slot as int, Task {
-                pending: Pending {
-                    futex: Some(Wait { result: Some(Ok(0)), ..wait }),
-                    ..task.pending
-                },
-                ..task
-            })
-        },
+        Some((slot, _)) => after == before.update(slot as int, completed(before[slot as int])),
+    }
+}
+
+spec fn changed(before: Seq<Task>, after: Seq<Task>) -> Set<int> {
+    set_int_range(0, before.len() as int).filter(|i: int| before[i] != after[i])
+}
+
+spec fn ready(tasks: Seq<Task>, i: int, identity: Identity, bits: u32) -> bool {
+    score(tasks, i, identity, bits).is_some()
+}
+
+spec fn precedes(tasks: Seq<Task>, i: int, j: int, identity: Identity, bits: u32) -> bool {
+    let a = score(tasks, i, identity, bits).unwrap();
+    let b = score(tasks, j, identity, bits).unwrap();
+    a < b || a == b && i < j
+}
+
+spec fn batch(start: Seq<Task>, now: Seq<Task>, identity: Identity, bits: u32, n: int) -> bool {
+    let slots = changed(start, now);
+    &&& start.len() == TASKS
+    &&& now.len() == start.len()
+    &&& n == slots.len()
+    &&& forall |i: int| #[trigger] slots.contains(i) ==> {
+        &&& 0 <= i < TASKS
+        &&& ready(start, i, identity, bits)
+        &&& now[i] == completed(start[i])
+    }
+    &&& forall |i: int, j: int| #![trigger slots.contains(i), ready(now, j, identity, bits)]
+        slots.contains(i) && 0 <= j < TASKS && ready(now, j, identity, bits)
+        ==> precedes(start, i, j, identity, bits)
+}
+
+proof fn empty_batch(tasks: Seq<Task>, identity: Identity, bits: u32)
+    requires tasks.len() == TASKS,
+    ensures batch(tasks, tasks, identity, bits, 0),
+{
+    assert(changed(tasks, tasks) =~= Set::<int>::empty());
+}
+
+proof fn extend_batch(start: Seq<Task>, before: Seq<Task>, after: Seq<Task>,
+                      identity: Identity, bits: u32, n: usize, winner: Option<(usize, u64)>)
+    requires
+        batch(start, before, identity, bits, n as int),
+        oldest(before, TASKS as int, identity, bits, winner),
+        published(before, after, winner),
+        winner.is_some(),
+    ensures batch(start, after, identity, bits, n as int + 1),
+{
+    let k = winner.unwrap().0 as int;
+    let prior = changed(start, before);
+    let next = changed(start, after);
+    assert(0 <= k < TASKS);
+    assert(ready(before, k, identity, bits));
+    if prior.contains(k) {
+        assert(before[k] == completed(start[k]));
+        assert(!ready(before, k, identity, bits));
+    }
+    assert(!prior.contains(k));
+    assert(start[k] == before[k]);
+    assert(after[k] != before[k]);
+    assert(next =~= prior.insert(k));
+    assert(next.len() == prior.len() + 1);
+    assert forall |i: int| #[trigger] next.contains(i) implies {
+        &&& 0 <= i < TASKS
+        &&& ready(start, i, identity, bits)
+        &&& after[i] == completed(start[i])
+    } by {
+        if i != k {
+            assert(prior.contains(i));
+            assert(after[i] == before[i]);
+        }
+    }
+    assert forall |i: int, j: int| #![trigger next.contains(i), ready(after, j, identity, bits)]
+        next.contains(i) && 0 <= j < TASKS && ready(after, j, identity, bits)
+        implies precedes(start, i, j, identity, bits) by {
+        assert(!ready(after, k, identity, bits));
+        assert(j != k);
+        assert(ready(before, j, identity, bits));
+        if i != k {
+            assert(prior.contains(i));
+            assert(precedes(start, i, j, identity, bits));
+        } else {
+            if prior.contains(j) {
+                assert(before[j] == completed(start[j]));
+                assert(!ready(before, j, identity, bits));
+            }
+            assert(start[j] == before[j]);
+            assert(score(before, j, identity, bits).is_some());
+            assert(precedes(before, k, j, identity, bits));
+        }
     }
 }
 

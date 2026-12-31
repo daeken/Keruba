@@ -610,8 +610,8 @@ to match the checked model.
 
 - The [futex suite](../verification/futex-wake/README.md) checked
   enrollment, expiration, selection, cancellation and resumption in
-  both task configurations. Each reported 22 verified items, rejected
-  23 changed implementations and passed its native tests. The checks
+  both task configurations. Each reported 31 verified items, rejected
+  29 changed implementations and passed its native tests. The checks
   assume the caller supplies a stable word and an accurate clock sample.
 - The full verifier passed at `df7defa`, the kernel used for the
   [final LTP comparison](../compat/results/ltp-20260930/after/), and

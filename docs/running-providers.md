@@ -110,11 +110,12 @@ supplies accurate counts and uses the guards at the right times.
 [Futex dispatch](../kernel/linux/src/futex.rs) reads the user word and
 optional timespec. The [verified transitions](../verification/futex-wake/README.md)
 compare that copied word, set the deadline, allocate the sequence and
-publish a wait. Retry checks the original deadline. Wake completes the
-oldest matching pending waiter on both the 16-slot and 32-slot builds.
-The caller must form the key correctly and prevent a write or wake
-between the initial copy and enrollment. It also owns the wake count,
-clock samples and ordering with signals and exit.
+publish a wait. Retry checks the original deadline. Wake expires the table at one
+clock sample and completes the requested number of oldest matching
+waiters, or all remaining matches if fewer qualify. Both the 16-slot
+and 32-slot builds use this loop. The caller must form the key correctly,
+prevent an intervening write or wake during enrollment, interpret the
+user-supplied limit and order clock samples, signals and exit.
 [Robust cleanup](../kernel/linux/src/futex/robust.rs) uses this same
 selection after checking the outgoing TID and writing the owner-death bit.
 List traversal, pending operations, checked copies and the ordering of

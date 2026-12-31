@@ -25,6 +25,14 @@ MUTATIONS = (
     (ENROLL, 'return a stale completion', '*slot = None;', '*slot = Some(wait);'),
     (ENROLL, 'leave a canceled wait enrolled', 'match slot.take()', 'match *slot'),
     (ENROLL, 'discard the restart policy', 'Some(wait) => wait.restartable,', 'Some(wait) => false,'),
+    (SOURCE, 'wake only once even for a larger limit', 'while [delivered < limit]',
+     'while [delivered < limit && delivered == 0]'),
+    (SOURCE, 'lose a partial wake count', 'return delivered;', 'return 0;'),
+    (SOURCE, 'ignore the mask in the wake loop', 'let winner = wake_one(tasks, identity, bits);',
+     'let winner = wake_one(tasks, identity, 0);'),
+    (SOURCE, 'skip the last timeout', 'while [index < TASKS]', 'while [index + 1 < TASKS]'),
+    (SOURCE, 'forget an expired result', 'tasks[index].pending.futex = Some(wait);', ''),
+    (SOURCE, 'select before sampling time', 'expire_all(tasks, now);', ''),
     (SOURCE, 'reselect a completed wait', 'wait.result.is_none() && wait.identity == identity',
      'wait.identity == identity'),
     (SOURCE, 'ignore the futex identity', ' && wait.identity == identity', ''),
@@ -40,6 +48,6 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 8, extra_sources=(ENROLL,))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 5, cfg='server_root', extra_sources=(ENROLL,),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 9, extra_sources=(ENROLL,))
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 6, cfg='server_root', extra_sources=(ENROLL,),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))
