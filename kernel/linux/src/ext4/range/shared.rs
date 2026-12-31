@@ -77,29 +77,63 @@ impl Volume {
             return Err(EINVAL);
         }
         let map = self.map(dev, ino, &inode, old)?;
-        let mut changed = false;
-        let mut prior = [0; BLOCK_SIZE];
-        let mut next = [0; BLOCK_SIZE];
-        for (offset, slot) in pages {
+        let page = |offset: usize| {
             if !offset.is_multiple_of(BLOCK_SIZE) || offset as u64 >= old.size {
                 return Err(EINVAL);
             }
             let count = (old.size - offset as u64).min(BLOCK_BYTES) as usize;
             let logical = (offset / BLOCK_SIZE) as u32;
+            let physical = map
+                .physical(logical)
+                .and_then(|(block, unwritten)| (!unwritten).then_some(block));
+            Ok((count, physical))
+        };
+        // Server reads use a 64 KiB bounce buffer. Keep other profiles at
+        // the original one-page comparison window.
+        const READ_PAGES: usize = if cfg!(feature = "server-root") { 16 } else { 1 };
+        let mut prior = [[0; BLOCK_SIZE]; READ_PAGES];
+        let mut group = [(0, 0); READ_PAGES];
+        let mut next = [0; BLOCK_SIZE];
+        let mut changed = false;
+        let mut pages = pages.peekable();
+        while let Some((offset, slot)) = pages.next() {
+            let (count, physical) = page(offset)?;
             load(slot, &mut next);
-            match map.physical(logical) {
-                Some((physical, false)) => {
-                    dev.read(physical, &mut prior)?;
-                    if prior[..count] != next[..count] {
-                        next[count..].fill(0);
-                        dev.overwrite_data(physical, &next)?;
-                        changed = true;
-                    }
-                }
+            let Some(first) = physical else {
                 // Read-only aliases of holes can reach this path. A
                 // changed page without admission would need allocation.
-                _ if next[..count].iter().any(|&byte| byte != 0) => return Err(EIO),
-                _ => {}
+                if next[..count].iter().any(|&byte| byte != 0) {
+                    return Err(EIO);
+                }
+                continue;
+            };
+            group[0] = (count, slot);
+            let mut used = 1;
+            // Each group reads a strictly increasing physical run. A
+            // duplicate or out-of-order block starts another read of the
+            // staged view, where earlier overwrites are already visible.
+            while used < READ_PAGES
+                && let Some(&(offset, slot)) = pages.peek()
+                && let Ok((count, Some(block))) = page(offset)
+                && block == first + used as u32
+            {
+                pages.next();
+                group[used] = (count, slot);
+                used += 1;
+            }
+            #[cfg(feature = "server-root")]
+            dev.read_blocks(first, &mut prior[..used])?;
+            #[cfg(not(feature = "server-root"))]
+            dev.read(first, &mut prior[0])?;
+            for (i, &(count, slot)) in group[..used].iter().enumerate() {
+                if i != 0 {
+                    load(slot, &mut next);
+                }
+                if prior[i][..count] != next[..count] {
+                    next[count..].fill(0);
+                    dev.overwrite_data(first + i as u32, &next)?;
+                    changed = true;
+                }
             }
         }
         if changed {

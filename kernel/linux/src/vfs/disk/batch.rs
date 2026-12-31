@@ -54,6 +54,11 @@ impl<'a> Batch<'a> {
         Err(ENOSPC)
     }
 
+    fn staged(&self, block: u32) -> Result<Option<&Block>> {
+        let index = self.locations[self.slot(block)?];
+        Ok(index.checked_sub(1).map(|i| &self.storage[usize::from(i)]))
+    }
+
     pub(super) fn publish(
         self,
         volume: &mut Volume,
@@ -73,13 +78,36 @@ impl Device for Batch<'_> {
     }
 
     fn read(&mut self, block: u32, dst: &mut Block) -> Result<()> {
-        let index = self.locations[self.slot(block)?];
-        if index != 0 {
-            dst.copy_from_slice(&self.storage[usize::from(index - 1)]);
+        if let Some(bytes) = self.staged(block)? {
+            dst.copy_from_slice(bytes);
             Ok(())
         } else {
             self.device.read(block, dst)
         }
+    }
+
+    #[cfg(feature = "server-root")]
+    fn read_blocks(&mut self, first: u32, dst: &mut [Block]) -> Result<()> {
+        let end = u64::from(first) + dst.len() as u64;
+        if end > self.blocks().min(u64::from(MAX_BLOCKS)) {
+            return Err(EINVAL);
+        }
+        let mut done = 0;
+        while done < dst.len() {
+            let block = first + done as u32;
+            if let Some(bytes) = self.staged(block)? {
+                dst[done].copy_from_slice(bytes);
+                done += 1;
+                continue;
+            }
+            let mut end = done + 1;
+            while end < dst.len() && self.staged(first + end as u32)?.is_none() {
+                end += 1;
+            }
+            self.device.read_blocks(block, &mut dst[done..end])?;
+            done = end;
+        }
+        Ok(())
     }
 
     fn write(&mut self, block: u32, src: &Block) -> Result<()> {
@@ -112,6 +140,12 @@ impl Device for Batch<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "server-root")]
+    use crate::ext4::{
+        BLOCK_SIZE, Metadata,
+        tests::{Disk, image},
+    };
+
     struct Fake {
         blocks: u64,
         writes: Vec<(u32, u8)>,
@@ -196,5 +230,155 @@ mod tests {
         }
         assert_eq!(batch.read(MAX_BLOCKS, &mut actual), Err(EINVAL));
         assert_eq!(batch.overwrite_data(MAX_BLOCKS, &actual), Err(EINVAL));
+    }
+
+    #[cfg(feature = "server-root")]
+    struct Tracked {
+        disk: Disk,
+        reads: Vec<(u32, usize)>,
+        failed_read: Option<u32>,
+    }
+
+    #[cfg(feature = "server-root")]
+    impl Device for Tracked {
+        fn blocks(&self) -> u64 {
+            self.disk.blocks()
+        }
+
+        fn read(&mut self, block: u32, dst: &mut Block) -> Result<()> {
+            self.read_blocks(block, core::slice::from_mut(dst))
+        }
+
+        fn read_blocks(&mut self, start: u32, dst: &mut [Block]) -> Result<()> {
+            self.reads.push((start, dst.len()));
+            let range = start..start + dst.len() as u32;
+            if self.failed_read.is_some_and(|bad| range.contains(&bad)) {
+                return Err(5);
+            }
+            for (block, out) in range.zip(dst) {
+                out.copy_from_slice(self.disk.block(block));
+            }
+            Ok(())
+        }
+
+        fn write(&mut self, block: u32, src: &Block) -> Result<()> {
+            self.disk.write(block, src)
+        }
+
+        fn flush(&mut self) -> Result<()> {
+            self.disk.flush()
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "server-root")]
+    fn batched_reads_split_at_staged_blocks_and_propagate_media_errors() {
+        let mut dev = Tracked {
+            disk: Disk::new(vec![0; 8 * BLOCK_SIZE]),
+            reads: Vec::new(),
+            failed_read: Some(3),
+        };
+        let mut staging = [[0; BLOCK_SIZE]; 1];
+        let mut out = [[0xff; BLOCK_SIZE]; 5];
+        {
+            let mut batch = Batch::new(&mut dev, &mut staging, [0; MAX_BLOCKS as usize / 8]);
+            batch.write(3, &[3; BLOCK_SIZE]).unwrap();
+            batch.read_blocks(1, &mut out).unwrap();
+            for (i, bytes) in out.iter().enumerate() {
+                assert_eq!(*bytes, [if i == 2 { 3 } else { 0 }; BLOCK_SIZE]);
+            }
+        }
+        assert_eq!(dev.reads, [(1, 2), (4, 2)]);
+
+        dev.failed_read = Some(4);
+        dev.reads.clear();
+        let mut batch = Batch::new(&mut dev, &mut staging, [0; MAX_BLOCKS as usize / 8]);
+        batch.write(3, &[5; BLOCK_SIZE]).unwrap();
+        assert_eq!(batch.read_blocks(1, &mut out), Err(5));
+        assert_eq!(dev.reads, [(1, 2), (4, 2)]);
+        assert!(dev.disk.writes.is_empty());
+        assert_eq!(dev.disk.flushes, 0);
+    }
+
+    #[test]
+    #[cfg(feature = "server-root")]
+    fn shared_writeback_batches_prior_reads_and_compares_duplicates_to_staged_bytes() {
+        const PAGES: usize = 40;
+        let mut dev = Tracked {
+            disk: image(256),
+            reads: Vec::new(),
+            failed_read: None,
+        };
+        let mut volume = Volume::open(&mut dev).unwrap();
+        volume.begin(&mut dev).unwrap();
+        let mut data = vec![0x41; (PAGES - 1) * BLOCK_SIZE + 7];
+        let mut meta = Metadata {
+            mode: 0o100600,
+            size: data.len() as u64,
+            links: 1,
+            ..Metadata::default()
+        };
+        let ino = volume.create(&mut dev, meta, &data).unwrap();
+        dev.reads.clear();
+        let data_len = data.len();
+        assert_eq!(volume.read(&mut dev, ino, 0, &mut data), Ok(data_len));
+        let (first, full) = dev.reads[1];
+        assert_eq!(full, PAGES - 1);
+
+        meta.mtime.sec = 10;
+        dev.reads.clear();
+        dev.disk.writes.clear();
+        let flushes = dev.disk.flushes;
+        let mut staging = [[0; BLOCK_SIZE]; 8];
+        let (mut staged, ordered) = volume.stage();
+        let pages = (0..PAGES)
+            .map(|i| (i * BLOCK_SIZE, i))
+            .chain([(0, PAGES), (5 * BLOCK_SIZE, PAGES + 1)]);
+        let mut loaded = Vec::new();
+        let mut batch = Batch::new(&mut dev, &mut staging, ordered);
+        assert_eq!(
+            staged.write_shared_pages(&mut batch, ino, meta, pages, |slot, out| {
+                loaded.push(slot);
+                out.fill(match slot {
+                    0 => 0x52,
+                    17 => 0x53,
+                    39 => 0x54,
+                    41 => 0x56,
+                    _ => 0x41,
+                });
+            }),
+            Ok(true)
+        );
+        assert!(loaded.into_iter().eq(0..PAGES + 2));
+        assert_eq!(
+            &batch.keys[..4],
+            &[first, first + 17, first + 39, first + 5]
+        );
+        let mut out = [0; BLOCK_SIZE];
+        batch.read(first, &mut out).unwrap();
+        assert_eq!(out, [0x41; BLOCK_SIZE]);
+        batch.read(first + 39, &mut out).unwrap();
+        assert_eq!(&out[..7], &[0x54; 7]);
+        assert!(out[7..].iter().all(|&byte| byte == 0));
+        batch.read(first + 5, &mut out).unwrap();
+        assert_eq!(out, [0x56; BLOCK_SIZE]);
+        let reads: Vec<_> = dev
+            .reads
+            .iter()
+            .copied()
+            .filter(|&(block, _)| (first..first + PAGES as u32).contains(&block))
+            .collect();
+        // The previous per-page path issued 41 media reads for these inputs.
+        assert_eq!(
+            reads,
+            [
+                (first, 16),
+                (first + 16, 16),
+                (first + 32, 8),
+                (first + 5, 1)
+            ]
+        );
+        assert!(dev.disk.writes.is_empty());
+        assert_eq!(dev.disk.flushes, flushes);
     }
 }
