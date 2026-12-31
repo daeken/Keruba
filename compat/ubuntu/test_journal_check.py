@@ -247,11 +247,9 @@ class UbuntuJournalCheck(unittest.TestCase):
                 self.assertFalse(out.exists())
                 return handoff, [(case, source, digest, PREVIOUS, CURRENT, b'Linux 6.12.121-keruba')]
 
-            def initramfs(work, _busybox, *, handoff):
+            def initramfs(_busybox, *, handoff):
                 self.assertTrue(handoff)
-                initrd = work / 'verify.cpio'
-                initrd.write_bytes(b'fixture initramfs')
-                return initrd
+                return b'fixture initramfs'
 
             def boot(command, _timeout, work):
                 flags = json.loads(command[command.index('-blockdev') + 1])
@@ -349,11 +347,9 @@ class UbuntuJournalCheck(unittest.TestCase):
             root.mkdir()
             out = root.parent / 'journals'
 
-            def initramfs(work, _busybox, *, handoff):
+            def initramfs(_busybox, *, handoff):
                 self.assertFalse(handoff)
-                initrd = work / 'verify.cpio'
-                initrd.write_bytes(b'fixture initramfs')
-                return initrd
+                return b'fixture initramfs'
 
             def boot(command, _timeout, work):
                 flags = json.loads(command[command.index('-blockdev') + 1])
@@ -375,6 +371,60 @@ class UbuntuJournalCheck(unittest.TestCase):
             self.assertEqual([result['case'] for result in verified['journals']],
                              [boot['case'] for boot in report['boots']])
             self.assertTrue(all(result['journal'] == PATH.decode() for result in verified['journals']))
+
+    def test_review_replays_the_record_without_booting_or_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            out, disk = root / 'journals', root / 'root.img'
+            qemu, kernel, busybox = (root / name for name in ('qemu', 'Image', 'busybox'))
+            for file in (disk, qemu, kernel, busybox):
+                file.write_bytes(file.name.encode())
+            args = [str(out), '--disk', str(disk), '--busybox', str(busybox), '--linux-image', str(kernel)]
+            case = out / 'input-1'
+
+            def boot(command, timeout, work):
+                (work / 'serial.bin').write_bytes(transcript())
+                (work / 'qemu-stderr.bin').write_bytes(b'')
+                return transcript(), b'', 0
+
+            with (patch.dict(CHECK['CONSOLE'], qemu_binary=lambda _: str(qemu)),
+                  patch.object(CHECK['REF'], 'LINUX_IMAGE_SHA', CHECK['sha'](kernel)),
+                  patch.dict(CHECK['EXT4'], BUSYBOX_SHA256=CHECK['sha'](busybox)),
+                  patch.dict(CHECK['SMOKE'], boot=boot)):
+                CHECK['main'](args)
+                kernel.unlink()  # A review uses the retained copy of the pinned Linux image.
+                files = {p: p.stat().st_mtime_ns for p in out.rglob('*')}
+                with patch.dict(CHECK['SMOKE'], boot=lambda *_: self.fail('review started a VM')):
+                    CHECK['main']([*args, '--review'])
+                    self.assertEqual(files, {p: p.stat().st_mtime_ns for p in out.rglob('*')})
+                    for path, changed, message in (
+                        (out / 'linux.Image', b'other kernel', 'kernel'),
+                        (out / 'verify.cpio', b'other init', 'initramfs'),
+                        (case / 'launch.json', b'{}', 'command'),
+                        (case / 'status.json', b'1\n', 'QEMU'),
+                        (case / 'qemu-stderr.bin', b'error', 'QEMU'),
+                        (case / 'journal.img', b'other contents', 'disk digest'),
+                        (case / 'serial.bin', transcript().replace(b'PASS:', b'ERROR:'), 'single PASS'),
+                        (case / 'serial.bin', transcript() + b'\r\n', 'record changed'),
+                        (out / 'result.json', b'{}', 'record changed'),
+                    ):
+                        with self.subTest(file=path.name, message=message):
+                            before = path.read_bytes()
+                            path.write_bytes(changed)
+                            try:
+                                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as error:
+                                    CHECK['main']([*args, '--review'])
+                                self.assertEqual(error.exception.code, 1)
+                                self.assertIn(message, err.getvalue())
+                                self.assertEqual(path.read_bytes(), changed)
+                            finally:
+                                path.write_bytes(before)
+                    copy = case / 'journal.img'
+                    copy.unlink()
+                    copy.hardlink_to(disk)
+                    with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                        CHECK['main']([*args, '--review'])
+                    self.assertIn('aliases its source', err.getvalue())
 
     def test_readonly_guest_arguments_and_copy_digest(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -117,15 +117,14 @@ printf 'KERUBA-JOURNAL-UNMOUNTED\\n'
 '''
 
 
-def initramfs(out, busybox, *, handoff=False):
+def initramfs(busybox, *, handoff=False):
     image = Path(busybox).expanduser().read_bytes()
     require(hashlib.sha256(image).hexdigest() == EXT4['BUSYBOX_SHA256'],
             'unexpected pinned AArch64 BusyBox digest')
     entry = REF.Entry
-    initrd = out / 'verify.cpio'
     init = INIT_MOUNT + (INIT_ROTATED if handoff else b'') + INIT_VERIFY
     init += (INIT_HANDOFF if handoff else INIT_FRESH) + INIT_UNMOUNT
-    initrd.write_bytes(REF.pack_newc([
+    return REF.pack_newc([
         entry('bin', stat.S_IFDIR | 0o755),
         entry('bin/busybox', stat.S_IFREG | 0o755, image),
         entry('dev', stat.S_IFDIR | 0o755),
@@ -134,8 +133,7 @@ def initramfs(out, busybox, *, handoff=False):
         entry('dev/vda', stat.S_IFBLK | 0o600, major=CONSOLE['DISK']['VDA_MAJOR'], minor=0),
         entry('mnt', stat.S_IFDIR | 0o755),
         entry('init', stat.S_IFREG | 0o755, init),
-    ]))
-    return initrd
+    ])
 
 
 def check_stages(lines, files, entry_stages):
@@ -308,25 +306,35 @@ def retained_cloud_inputs(directory):
     return run, inputs
 
 
-def verify_disk(out, qemu, kernel, initrd, source, expected, timeout, *, probe=PROBE, handoff=None):
-    out.mkdir()
+def verify_disk(out, qemu, kernel, initrd, source, expected, timeout, *, probe=PROBE, handoff=None, review=False):
     initial = sha(source)
     require(expected is None or initial == expected, f'post-shutdown disk digest differs for {source}')
     copy = out / 'journal.img'
-    shutil.copyfile(source, copy)
-    require(sha(copy) == initial, f'private verifier disk differs from its source {source}')
+    if not review:
+        out.mkdir()
+        shutil.copyfile(source, copy)
+        require(sha(copy) == initial, f'private verifier disk differs from its source {source}')
+    require(not copy.samefile(source), f'verifier disk aliases its source {source}')
     command = CONSOLE['DISK']['fixture_command'](qemu, kernel, initrd, copy, readonly=True)
-    write_json(out / 'launch.json', {'argv': command, 'source': str(source), 'before_sha256': initial})
+    launch = {'argv': command, 'source': str(source), 'before_sha256': initial}
     serial = out / 'serial.bin'
     try:
-        raw, stderr, status = SMOKE['boot'](command, timeout, out)
-        write_json(out / 'status.json', status)
-        require(status == 0 and not stderr, 'verifier QEMU failed')
+        if review:
+            require(json.loads((out / 'launch.json').read_text()) == launch, 'wrong verifier command or source')
+            require((out / 'status.json').read_bytes() == b'0\n'
+                    and not (out / 'qemu-stderr.bin').read_bytes(), 'recorded verifier QEMU failed')
+            raw = serial.read_bytes()
+        else:
+            write_json(out / 'launch.json', launch)
+            raw, stderr, status = SMOKE['boot'](command, timeout, out)
+            write_json(out / 'status.json', status)
+            require(status == 0 and not stderr, 'verifier QEMU failed')
         journal = check_handoff_serial(raw, *handoff) if handoff is not None else {'journal': check_serial(raw, probe)}
     except (SMOKE['SmokeError'], ValueError) as error:
         raise ValueError(f'{serial}: {error}') from error
     finally:
-        source_after, copy_after = sha(source), sha(copy)
+        source_after = initial if review else sha(source)
+        copy_after = sha(copy)
         require(source_after == copy_after == initial, f'disk digest changed during verification of {source}')
     return {'case': out.name, 'source': str(source), **journal, 'before_sha256': initial,
             'source_after_sha256': source_after, 'verifier_after_sha256': copy_after,
@@ -348,16 +356,22 @@ def run(args):
                   for i, source in enumerate(args.disk, 1)]
     out = args.out.expanduser().resolve()
     qemu = CONSOLE['qemu_binary'](args.qemu)
-    kernel = CONSOLE['linux_image'](args.linux_image)
-    out.mkdir(mode=0o700, parents=True)
-    initrd = initramfs(out, args.busybox, handoff=handoff_run is not None)
-    shutil.copyfile(kernel, out / 'linux.Image')
+    initrd = out / 'verify.cpio'
+    archive = initramfs(args.busybox, handoff=handoff_run is not None)
+    if args.review:
+        require(sha(out / 'linux.Image') == REF.LINUX_IMAGE_SHA, 'verifier kernel changed')
+        require(initrd.read_bytes() == archive, 'verifier initramfs changed')
+    else:
+        kernel = CONSOLE['linux_image'](args.linux_image)
+        out.mkdir(mode=0o700, parents=True)
+        initrd.write_bytes(archive)
+        shutil.copyfile(kernel, out / 'linux.Image')
     results = []
     probe = CLOUD_PROBE if cloud_run is not None else PROBE
     for case, source, expected, *boot in inputs:
         print(f'Checking persistent journal in {case}', flush=True)
-        results.append(verify_disk(out / case, qemu, out / 'linux.Image', initrd,
-                                   source, expected, args.timeout, probe=probe, handoff=boot or None))
+        results.append(verify_disk(out / case, qemu, out / 'linux.Image', initrd, source, expected,
+                                   args.timeout, probe=probe, handoff=boot or None, review=args.review))
     report = out / 'result.json'
     summary = {'schema': 'keruba-ubuntu-journal/1', 'server_run': str(server_run) if server_run else None,
                'linux_sha256': REF.LINUX_IMAGE_SHA, 'qemu_sha256': sha(Path(qemu)),
@@ -366,13 +380,17 @@ def run(args):
         summary['cloud_run'] = str(cloud_run)
     if handoff_run is not None:
         summary['handoff_run'] = str(handoff_run)
-    write_json(report, summary)
+    if args.review:
+        require(json.loads(report.read_text()) == summary, 'journal record changed on independent review')
+    else:
+        write_json(report, summary)
     print(f'PASS {len(results)} persistent Ubuntu journal checks ({report})')
 
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('out', type=Path, help='new directory for private verifier disks and logs')
+    cli.add_argument('out', type=Path, help='new directory for private verifier disks and logs, or a retained run')
+    cli.add_argument('--review', action='store_true', help='recheck a retained run without booting QEMU')
     inputs = cli.add_mutually_exclusive_group(required=True)
     inputs.add_argument('--server-run', type=Path, help='retained server_check.py run directory')
     inputs.add_argument('--cloud-run', type=Path, help='complete retained cloud_check.py run directory')

@@ -210,6 +210,13 @@ one test message and one orderly journal shutdown. Only the second
 boot should have the Python message, and that message must come from
 `keruba-example.service` and name the expected kernel.
 
+To recheck either journal capture, repeat its command with `--review`.
+Keep the original source and verifier directories in place. Review
+rebuilds the expected initramfs in memory, checks the saved QEMU
+command, images and disk hashes, and reads the verifier's serial output
+again. It leaves the retained files untouched. Run the command with a
+fresh output directory to execute `journalctl --verify` in Linux again.
+
 | Input | SHA-256 |
 | --- | --- |
 | Ubuntu archive | `ba571e764a704e8b51ae92fddb5e1d9646884f07a563abda78b90ec5f3e3d335` |

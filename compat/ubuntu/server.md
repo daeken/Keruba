@@ -83,6 +83,10 @@ The log contained the exact service message followed by `Journal stopped`.
 The check compares SHA-256 hashes before and after each run. The Keruba
 logs also contain warnings about unsupported ACL operations.
 
+Repeat the command with `--review` to recheck the saved inputs, read-only
+disk copies, launch commands and journal results without starting new
+guests. Keep both directories at their original paths.
+
 The formatter and the launcher also run `e2fsck -fn`. The
 [fixture tests](test_server.py) rebuild the disk twice and compare Ubuntu's
 systemd, executor, journald, systemctl and Dash with the archive byte for
