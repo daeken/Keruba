@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Recheck a successful local --network run, including any requested stress checks."""
 import argparse
+from dataclasses import dataclass
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -23,6 +25,19 @@ SHELL = runpy.run_path(str(HERE.parent / "scripts/linux_shell.py"))
 CONCURRENT = runpy.run_path(str(HERE / "dropbear/test_concurrent.py"))
 IMMEDIATE = runpy.run_path(str(HERE / "shell/test_immediate.py"))
 SHA = CHECK["sha"]
+
+
+@dataclass(frozen=True)
+class X86Run:
+    """Bind the x86 captures to their original paths, even after moving a run."""
+    out: Path
+    origin: Path
+    accel: str
+    qemu: dict
+    native_helper: bool
+
+    def recorded(self, path):
+        return self.origin / path.relative_to(self.out)
 
 
 def read(path):
@@ -97,7 +112,7 @@ def batch(driver, folder, case, status):
     driver["compare"](CompletedProcess([], status, *streams), case)
 
 
-def concurrent(out, pair, cpus):
+def concurrent(out, pair, cpus, *, x86=None):
     prefix = "concurrent" if cpus == 1 else "concurrent-smp"
     expected_files = {"qemu-stderr.log", "serial.log", "ssh-pty-transcript.bin", "ssh-pty-stderr.bin",
                       "ssh-poweroff-stdout.bin", "ssh-poweroff-stderr.bin", "ssh-concurrent-stdin.bin",
@@ -113,7 +128,7 @@ def concurrent(out, pair, cpus):
                 and evidence["driver_sha256"] == SHA(SSH["REFERENCE"])
                 and all(evidence[k] == pair["boots"][0][k] for k in ("ssh", "qemu", "dropbearkey_container")),
                 "concurrent SSH inputs")
-        ssh_commands(evidence, folder, pair["kernels"][guest]["path"], cpus)
+        ssh_commands(evidence, folder, pair["kernels"][guest]["path"], cpus, x86=x86)
         require(set(evidence["evidence_sha256"]) == expected_files and not (folder / "qemu-stderr.log").read_bytes()
                 and (folder / "ssh-concurrent-stdin.bin").read_bytes() == CONCURRENT["INPUT"],
                 "concurrent SSH captures")
@@ -126,7 +141,7 @@ def concurrent(out, pair, cpus):
     return {"cpus": cpus, "command_exit": session["status"], "pty_exit": evidence["pty_status"]}
 
 
-def ssh_inputs(out, root, pair):
+def ssh_inputs(out, root, pair, *, x86=None):
     """Bind the paired runs to the tools and artifacts used by linux_check."""
     driver = SSH["DRIVER"]
     require(pair["schema"] == "keruba-dropbear-pair/1"
@@ -140,52 +155,68 @@ def ssh_inputs(out, root, pair):
     driver["add_tool_args"](parser)
     tools = parser.parse_args([])
     for name in ("busybox", "dropbear", "dropbearkey"):
-        setattr(tools, name, getattr(tools, name).resolve())
-    require(pair["binaries"] == driver["checked_artifacts"](tools), "SSH binaries")
-    reference = read(out / "linux/manifest.json")
+        setattr(tools, name, out / "guestbin" / name if x86 else getattr(tools, name).resolve())
+    tools.x86_64 = bool(x86)
+    binaries = driver["checked_artifacts"](tools)
+    if x86:
+        for item in binaries.values():
+            item["path"] = str(x86.recorded(Path(item["path"])))
+        linux = {"path": str(x86.origin / "guestbin/bzImage"), "sha256": driver["X86"]["LINUX_SHA"]}
+        origin, qemu = x86.origin, x86.qemu
+    else:
+        reference = read(out / "linux/manifest.json")
+        linux = {"path": reference["linux"]["image"], "sha256": reference["linux"]["image_sha256"]}
+        origin, qemu = out, reference["qemu"]
+    require(pair["binaries"] == binaries, "SSH binaries")
     require(pair["kernels"] == {
-        "linux": {"path": reference["linux"]["image"], "sha256": reference["linux"]["image_sha256"]},
-        "keruba": {"path": str(out / "network.Image"), "sha256": root["kernels"]["network.Image"]},
+        "linux": linux,
+        "keruba": {"path": str(origin / "network.Image"), "sha256": root["kernels"]["network.Image"]},
     }, "different SSH kernel")
     control = pair["boots"][0]
     client = driver["tool"](tools.ssh)
-    require(control["qemu"] == reference["qemu"] and control["dropbearkey_container"] == driver["CONTAINER"]
+    container = None if x86 and x86.native_helper else driver["CONTAINER"]
+    require(control["qemu"] == qemu and control["dropbearkey_container"] == container
             and control["ssh"]["path"] == client and control["ssh"]["sha256"] == SHA(Path(client)),
             "SSH tools")
 
 
-def ssh_commands(boot, folder, kernel, cpus):
+def ssh_commands(boot, folder, kernel, cpus, *, x86=None):
     """Check each launch against the requested machine and CPU count."""
     driver = SSH["DRIVER"]
     argv = boot["qemu_argv"]
     forward = SSH["FORWARD"].fullmatch(argv[argv.index("-netdev") + 1])
     require(forward and 1 <= int(forward[1]) <= 65535, "SSH loopback forward")
     port = int(forward[1])
-    require(argv == driver["qemu_command"](boot["qemu"]["path"], kernel, "<private-temp>/initramfs.cpio",
-                                           folder / "serial.log", port, cpus=cpus), "SSH QEMU command")
+    common = (boot["qemu"]["path"], kernel, "<private-temp>/initramfs.cpio")
+    if x86:
+        expected = driver["X86"]["qemu_command"](*common, cpus=cpus, accel=x86.accel, network=True,
+                                                serial=x86.recorded(folder) / "serial.log", port=port)
+    else:
+        expected = driver["qemu_command"](*common, folder / "serial.log", port, cpus=cpus)
+    require(argv == expected, "SSH QEMU command")
     require(boot["ssh_argv"] == driver["ssh_command"](boot["ssh"]["path"], port, "<private-temp>/client",
                                                       f"<private-temp>/known_hosts-{port}"), "SSH client command")
 
 
-def ssh_launch(boot, folder, kernel):
+def ssh_launch(boot, folder, kernel, *, x86=None):
     driver = SSH["DRIVER"]
-    ssh_commands(boot, folder, kernel, 1)
+    ssh_commands(boot, folder, kernel, 1, x86=x86)
     expected = {*SSH["COMPARE_FILES"], "qemu-stderr.log", "serial.log",
                 "ssh-poweroff-stdout.bin", "ssh-poweroff-stderr.bin"}
     require(set(boot["evidence_sha256"]) == expected and not (folder / "qemu-stderr.log").read_bytes()
             and boot["ssh_status"] == driver["EXIT"] and boot["qemu_exit"] == 0, "SSH boot evidence")
 
 
-def dropbear(out, root, corpus):
+def dropbear(out, root, corpus, *, x86=None):
     pair = read(out / "ssh/manifest.json")
     require(pair["result"] == "pass" and len(pair["boots"]) == 4, "SSH result")
-    ssh_inputs(out, root, pair)
+    ssh_inputs(out, root, pair, x86=x86)
     control = pair["boots"][0]
     driver = SSH["DRIVER"]
     for boot, name in zip(pair["boots"], ("linux-1", "linux-2", "keruba-1", "keruba-2"), strict=True):
         guest, folder = name.split("-")[0], out / "ssh" / name
         require(boot["guest"] == guest and boot["boot"] == name and boot["result"] == "pass", name)
-        ssh_launch(boot, folder, pair["kernels"][guest]["path"])
+        ssh_launch(boot, folder, pair["kernels"][guest]["path"], x86=x86)
         argv = boot["qemu_argv"]
         SSH["launch_differences"](control["qemu_argv"], argv)
         for key in ("archive", "qemu", "ssh", "dropbearkey_container"):
@@ -210,7 +241,7 @@ def dropbear(out, root, corpus):
                 and series["kernel"] == pair["kernels"]["keruba"] and len(series["sessions"]) == 25
                 and series["cpus"] == cpus and series["binaries"] == pair["binaries"]
                 and all(series[k] == control[k] for k in ("ssh", "qemu", "dropbearkey_container")), "SSH series")
-        ssh_commands(series, folder, series["kernel"]["path"], cpus)
+        ssh_commands(series, folder, series["kernel"]["path"], cpus, x86=x86)
         check_files(folder, series["evidence_sha256"])
         SERIES["check_children"](folder / "serial.log", 25)
         for i, session in enumerate(series["sessions"], 1):
@@ -223,22 +254,27 @@ def dropbear(out, root, corpus):
             "pty_transcript": reference["ssh-pty-transcript.bin"].decode("ascii"),
             "consecutive_logins": 25 if root["stress"] else None,
             "consecutive_login_cpus": cpus if root["stress"] else None,
-            "concurrent_sessions": concurrent(out, pair, 1),
-            **({"concurrent_smp": concurrent(out, pair, 4)} if root["smp"] else {})}
+            "concurrent_sessions": concurrent(out, pair, 1, x86=x86),
+            **({"concurrent_smp": concurrent(out, pair, 4, x86=x86)} if root["smp"] else {})}
 
 
-def shell_boots(out, corpus, kind):
+def shell_boots(out, corpus, kind, *, x86=None):
+    busybox = out / "guestbin/busybox" if x86 else SHELL["DEFAULT_BUSYBOX"]
+    busybox_hash = CPIO["X86"]["BUSYBOX_SHA"] if x86 else M4["BUSYBOX_SHA"]
     folder = out / kind
     record = read(folder / "manifest.json")
     archive = folder / "initramfs.cpio"
     require(record["result"] == "pass" and record["archive_sha256"] == SHA(archive)
-            and record["busybox_sha256"] == M4["BUSYBOX_SHA"]
+            and record["busybox_sha256"] == busybox_hash
             and record["qemu"]["sha256"] == corpus["qemu"]["sha256"], "shell boot inputs")
     summary = {"boots_per_kernel": 2, "archive_sha256": record["archive_sha256"]}
     if kind in ("busybox-init", "shell-metadata"):
         if kind == "busybox-init":
             schema = "keruba-busybox-init/1"
             commands, expected, validate = CPIO["INIT_COMMAND"], CPIO["INIT_EXPECTED"], CPIO["check_init"]
+            if x86:
+                expected = expected.replace(b"ttyAMA0", b"ttyS0")
+                validate = partial(validate, expected=expected)
         else:
             schema = "keruba-shell-metadata/2"
             commands, expected, validate = META["COMMANDS"], META["EXPECTED"], META["check"]
@@ -248,7 +284,7 @@ def shell_boots(out, corpus, kind):
                 and record["expected_hex"] == expected.hex() and (folder / "expected.bin").read_bytes() == expected
                 and record["profile_sha256"] == SHA(HERE / "shell/profile")
                 and record["inittab_sha256"] == SHA(HERE / "shell/inittab")
-                and archive.read_bytes() == SHELL["archive"](SHELL["DEFAULT_BUSYBOX"].read_bytes()),
+                and archive.read_bytes() == SHELL["archive"](busybox.read_bytes(), x86=bool(x86)),
                 "BusyBox PID 1 inputs")
         summary.update(inittab_sha256=record["inittab_sha256"], profile_sha256=record["profile_sha256"],
                        output_hex=record["expected_hex"])
@@ -257,32 +293,43 @@ def shell_boots(out, corpus, kind):
         else:
             summary.update(commands_sha256=SHA(folder / "commands.ash"), exit_status=0)
     elif kind == "task-names":
-        probes = out / "guest"
+        probes = out / ("guest/probes" if x86 else "guest")
         require(record["schema"] == "keruba-task-names/1"
                 and record["init_sha256"] == SHA(CPIO["NAME_SCRIPT"])
                 and record["expected_hex"] == CPIO["NAME_EXPECTED"].hex()
                 and record["programs"] == {k: SHA(probes / (k + ".elf"))
                                             for k in CPIO["NAME_PROGRAMS"].values()}
-                and archive.read_bytes() == CPIO["task_archive"](probes, SHELL["DEFAULT_BUSYBOX"]),
+                and archive.read_bytes() == CPIO["task_archive"](probes, busybox),
                 "task name program inputs")
         summary.update(init_sha256=record["init_sha256"], programs=record["programs"],
                        output_hex=record["expected_hex"])
-        validate = CPIO["check_names"]
+        validate = partial(CPIO["check_names"], x86=bool(x86))
     else:
         require(record["schema"] == "keruba-system-cpio/1" and record["init_sha256"] == SHA(CPIO["INIT"]),
                 "system cpio inputs")
         summary.update(init_sha256=record["init_sha256"], packer=record["cpio"]["version"],
                        script_output_hex=CPIO["EXPECTED"].hex())
-        validate = CPIO["check"]
-    reference = read(out / "linux/manifest.json")
+        validate = partial(CPIO["check"], x86=bool(x86))
+    if x86:
+        require(record["qemu"] == x86.qemu, "shell emulator identity")
+        linux = out / "guestbin/bzImage"
+    else:
+        reference = read(out / "linux/manifest.json")
+        linux = Path(reference["linux"]["image"])
     require(len(record["boots"]) == 4, f"incomplete {kind} boots")
     for boot, name in zip(record["boots"], ("linux-1", "linux-2", "keruba-1", "keruba-2"), strict=True):
         guest = name.split("-")[0]
         raw = folder / name / "serial.bin"
-        kernel = Path(reference["linux"]["image"]) if guest == "linux" else out / "image.Image"
+        kernel = linux if guest == "linux" else out / "image.Image"
+        if x86:
+            cmd = CPIO["X86"]["qemu_command"](x86.qemu["path"], x86.recorded(kernel),
+                                              x86.recorded(archive), accel=x86.accel)
+            cmd[-1] = cmd[-1].replace(" quiet ", " ")
+        else:
+            cmd = M4["qemu_command"](reference["qemu"]["path"], kernel, archive)
         require(boot["name"] == name and boot["result"] == "pass" and boot["qemu_status"] == 0
                 and boot["serial_sha256"] == SHA(raw) and boot["kernel_sha256"] == SHA(kernel)
-                and boot["qemu_argv"] == M4["qemu_command"](reference["qemu"]["path"], kernel, archive)
+                and boot["qemu_argv"] == cmd
                 and not (raw.parent / "qemu-stderr.bin").read_bytes(), name)
         validate(guest, raw.read_bytes())
     return summary
@@ -391,6 +438,36 @@ def standalone_smp(folder, baseline):
             **probes}
 
 
+def immediate(out, root, corpus, *, x86=None):
+    archive = SHA(out / "busybox-init/initramfs.cpio")
+    cpus = 4 if root["smp"] else 1
+    for name, kernel in (("linux", corpus["linux"]["image_sha256"]), ("keruba", root["kernels"]["image.Image"])):
+        if not root["stress"]:
+            continue
+        direct = out / f"immediate-{name}"
+        event = read(direct / "events.json")
+        flag = "--linux-image" if name == "linux" else "--kernel"
+        original = x86.recorded(direct) if x86 else direct
+        expected = [flag, str(original / "kernel.Image"), "--cpus", str(cpus),
+                    "--archive-out", str(original / "initramfs.cpio")]
+        if x86:
+            expected.extend(["--x86_64", "--accel", x86.accel, "--busybox",
+                             str(x86.origin / "guestbin/busybox"), "--qemu", x86.qemu["path"]])
+        require(event["cpus"] == cpus and event["command"][3:] == expected, "immediate shell CPU profile")
+        require(archive == SHA(direct / "initramfs.cpio") == event["archive_sha256"],
+                "immediate shell archive")
+        require(event["kernel_sha256"] == kernel == SHA(direct / "kernel.Image") and event["launcher_status"] == 0
+                and event["requested_iterations"] == len(event["iterations"]) == 500 and event["pause_ms"] == 0
+                and not event["duplicate_ready_iterations"] and not event["unexpected_tail_iterations"]
+                and all(it["matches"] for it in event["iterations"]), "immediate Ctrl-C")
+        command = IMMEDIATE["COMMANDS"]["printf"]
+        require(event["writer"] == "printf" and event["workload_hex"] == command.hex(), "wrong stress command")
+        session = (direct / "serial.bin").read_bytes().partition(b"keruba$ ")[2]
+        cycle = command[:-1] + IMMEDIATE["MARKER"] + IMMEDIATE["EXPECTED_TAIL"]
+        require(session.startswith(cycle * 500 + b"exit\r\n"), "unexpected immediate interrupt stream")
+    return archive, cpus
+
+
 def extra(out, root, corpus):
     for network, path, kernel in ((False, "guest", "image.Image"), (True, "network-guest", "network.Image")):
         checked = guest_probes(out / path, root["kernels"][kernel], network)
@@ -405,29 +482,7 @@ def extra(out, root, corpus):
             require(single["probes"] == parallel["probes"] and all(
                 single["cases"][case]["archive_sha256"] == parallel["cases"][case]["archive_sha256"]
                 for case in cases), "changed SMP probe programs or archive")
-    archive = SHA(out / "busybox-init/initramfs.cpio")
-    for name, kernel in (("linux", corpus["linux"]["image_sha256"]), ("keruba", root["kernels"]["image.Image"])):
-        if not root["stress"]:
-            continue
-        direct = out / f"immediate-{name}"
-        event = read(direct / "events.json")
-        cpus = 4 if root["smp"] else 1
-        flag = "--linux-image" if name == "linux" else "--kernel"
-        require(event["cpus"] == cpus and event["command"][3:] == [
-            flag, str(direct / "kernel.Image"), "--cpus", str(cpus),
-            "--archive-out", str(direct / "initramfs.cpio"),
-        ], "immediate shell CPU profile")
-        require(archive == SHA(direct / "initramfs.cpio") == event["archive_sha256"],
-                "immediate shell archive")
-        require(event["kernel_sha256"] == kernel == SHA(direct / "kernel.Image") and event["launcher_status"] == 0
-                and event["requested_iterations"] == len(event["iterations"]) == 500 and event["pause_ms"] == 0
-                and not event["duplicate_ready_iterations"] and not event["unexpected_tail_iterations"]
-                and all(it["matches"] for it in event["iterations"]), "immediate Ctrl-C")
-        command = IMMEDIATE["COMMANDS"]["printf"]
-        require(event["writer"] == "printf" and event["workload_hex"] == command.hex(), "wrong stress command")
-        session = (direct / "serial.bin").read_bytes().partition(b"keruba$ ")[2]
-        cycle = command[:-1] + IMMEDIATE["MARKER"] + IMMEDIATE["EXPECTED_TAIL"]
-        require(session.startswith(cycle * 500 + b"exit\r\n"), "unexpected immediate interrupt stream")
+    archive, cpus = immediate(out, root, corpus)
     return {"guest_probes_on_both_profiles": cases, "guest_probe_cpu_counts": [1, 4] if root["smp"] else [1],
             "shell_archive_sha256": archive,
             "metadata_transcript_sha256": observed(META["EXPECTED"])["sha256"],
