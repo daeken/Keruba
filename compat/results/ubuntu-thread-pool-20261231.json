@@ -1,0 +1,1120 @@
+{
+  "keruba_revision": "09fd0646430d6cd5c80319e08faba055bdd44765",
+  "runs": [
+    {
+      "arch": "aarch64",
+      "boots": [
+        {
+          "after": "5517a2ba1ee4cf2fb84e52b4927d3c8584ccae8fb1fabdd658fdb7eb3afa8219",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "case": "linux",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54652/65536 files (0.1% non-contiguous), 315718/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": false,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "reload=0",
+              "start=0",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "97598c37651b7a4b69d13a539f646395db8f13f16fa21a6c85facd9f715eb678",
+          "system": "linux",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {
+              "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored": 1,
+              "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored": 1
+            }
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        },
+        {
+          "after": "252c8c8e1fae3c8a35f211e2a3060b586f675218d128ce59d9534d95eb97e221",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "case": "keruba",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54652/65536 files (0.1% non-contiguous), 315718/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": false,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "reload=0",
+              "start=0",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "a9bd7023b4939ccf9198bb529fbade4c29f019e5d9e6a85c0a2914b53e47fc1e",
+          "system": "keruba",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {
+              "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored": 1,
+              "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored": 1
+            }
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        },
+        {
+          "after": "e5c0db3fe2bc6762e6041b5eae37e0566364f6841e1d434cfa65e142d3a64896",
+          "before": "5517a2ba1ee4cf2fb84e52b4927d3c8584ccae8fb1fabdd658fdb7eb3afa8219",
+          "case": "linux-to-keruba",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54653/65536 files (0.1% non-contiguous), 317769/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": true,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "fresh-boot",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "0050d17b4d8b056bd91d24449851c31ce46351688655d5b54b6425ed84d67f54",
+          "system": "keruba",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+          ]
+        },
+        {
+          "after": "b1cbeb939c42d55c4e3ca1fca6732740928310e8983084390dc3aa327ce413fa",
+          "before": "252c8c8e1fae3c8a35f211e2a3060b586f675218d128ce59d9534d95eb97e221",
+          "case": "keruba-to-linux",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54653/65536 files (0.1% non-contiguous), 315905/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": true,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "fresh-boot",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "7c56af41f49ec934f1cb94dd3cb5a44f88de230004d81a22aeae8f3a8f59bf36",
+          "system": "linux",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        }
+      ],
+      "cpus": 1,
+      "disk_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "guest_sha256": "90037898d5273b913fb2429594ad2c038cd34e6482171961550f0e6b91eda7e0",
+      "kernels": {
+        "keruba": "a4e3c983f9c39dd6e7c00e22f84b430d699aa8b8cd8b72bf8b846cee113fde52",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "workload": "thread-pool"
+    },
+    {
+      "arch": "aarch64",
+      "boots": [
+        {
+          "after": "834aa60d8821c5924f23cac75ef819d9f39e33fccbb1d8c04d6e88323db85987",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "case": "linux",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54652/65536 files (0.1% non-contiguous), 315718/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": false,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "reload=0",
+              "start=0",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "ecac4f6221cfbfbf0c923692ad59b7f638f53605ba7632e15a6296893782d3f2",
+          "system": "linux",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {
+              "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored": 1,
+              "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored": 1
+            }
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        },
+        {
+          "after": "67a2f0ec3076b0f3bb1bdb3d5a9a40166fd7cb1e6f55f8b41a8cc0c1ac350462",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "case": "keruba",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54652/65536 files (0.1% non-contiguous), 315718/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": false,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "reload=0",
+              "start=0",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "ef3f77c834968d9332806a2c1f09059144a8d0dcdf8c06f93ab9808920e4fab8",
+          "system": "keruba",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {
+              "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored": 1,
+              "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored": 1
+            }
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        },
+        {
+          "after": "5d88754599709c4df67f5ee9b9ab51ce52d3ca9d5ba06aad6ace91ca191a86bc",
+          "before": "834aa60d8821c5924f23cac75ef819d9f39e33fccbb1d8c04d6e88323db85987",
+          "case": "linux-to-keruba",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54653/65536 files (0.1% non-contiguous), 317769/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": true,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "fresh-boot",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "3d8f7c402d376c2ffab2fa0afa39ea4eecfa535cddde39cb47dd388190f45a5d",
+          "system": "keruba",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+          ]
+        },
+        {
+          "after": "f413797c19e1d9887033d0587b732b32b33f0fd8ff354aa2bb51d459ee91fa9b",
+          "before": "67a2f0ec3076b0f3bb1bdb3d5a9a40166fd7cb1e6f55f8b41a8cc0c1ac350462",
+          "case": "keruba-to-linux",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54653/65536 files (0.1% non-contiguous), 315905/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": true,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "fresh-boot",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "f5054dd5065bcee98347cb37a9c92471dd42b1e4267ed9c684282ed537aa2f21",
+          "system": "linux",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        }
+      ],
+      "cpus": 4,
+      "disk_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "guest_sha256": "90037898d5273b913fb2429594ad2c038cd34e6482171961550f0e6b91eda7e0",
+      "kernels": {
+        "keruba": "a4e3c983f9c39dd6e7c00e22f84b430d699aa8b8cd8b72bf8b846cee113fde52",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "workload": "thread-pool"
+    },
+    {
+      "arch": "x86_64",
+      "boots": [
+        {
+          "after": "6acca7a927270a6b78972e50fca1bf75725770945713d0c010f0b72437dd30be",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "case": "linux",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319440/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": false,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "reload=0",
+              "start=0",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "2adc1e46765f2586e9593a0ab1c0709b8e70552b1fbbc65fa24bc6dd0ea4f9d6",
+          "system": "linux",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {
+              "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored": 1,
+              "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored": 1
+            }
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        },
+        {
+          "after": "d08e9fc26e433ac96e6d920e13af25981036ba34357189a66be6ef80971380ce",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "case": "keruba",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319440/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": false,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "reload=0",
+              "start=0",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "d4b2847a5b7437c4153b264ba29442f1966bc0fd9c200b977ba4f243af5de832",
+          "system": "keruba",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {
+              "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored": 1,
+              "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored": 1
+            }
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        },
+        {
+          "after": "cb101fdb5050ac1b2a86cfce1a8c274aa37bdfcfc4439afb4891ccd0311b9994",
+          "before": "6acca7a927270a6b78972e50fca1bf75725770945713d0c010f0b72437dd30be",
+          "case": "linux-to-keruba",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319443/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": true,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "fresh-boot",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "2bb07dbadd655f0b15f7455d0de655502a78e398e4ae42934423bdc5987107aa",
+          "system": "keruba",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+          ]
+        },
+        {
+          "after": "b44ff009012c1abb3c38666f05e212e1a102c5cc393bad5cfe887a31015a172b",
+          "before": "d08e9fc26e433ac96e6d920e13af25981036ba34357189a66be6ef80971380ce",
+          "case": "keruba-to-linux",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319443/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": true,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "fresh-boot",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "a99fc9bb90b51a440d5e8ce9aec9f13683c093b4414e5f473df4ed5ae5e00462",
+          "system": "linux",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        }
+      ],
+      "cpus": 1,
+      "disk_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "guest_sha256": "90037898d5273b913fb2429594ad2c038cd34e6482171961550f0e6b91eda7e0",
+      "kernels": {
+        "keruba": "31954f759e3dfe80674ec50f2289b9c6f89d5f32c361d9c681f7ec3603ddbdca",
+        "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b"
+      },
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "workload": "thread-pool"
+    },
+    {
+      "arch": "x86_64",
+      "boots": [
+        {
+          "after": "166fce373bb65e3ca45321e07b7151470711436d364e88e2a8719406e04ba1a3",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "case": "linux",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319440/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": false,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "reload=0",
+              "start=0",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "539ef2308891e2b39cf7314dde9469d85cafdf8c19e6a1c8ad43707b687b4de1",
+          "system": "linux",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {
+              "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored": 1,
+              "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored": 1
+            }
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        },
+        {
+          "after": "8efaaf484776f948fb4aca97b215b089fe9afc961a00b024a0ecc268fc758e5c",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "case": "keruba",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319440/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": false,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "reload=0",
+              "start=0",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "006f83f3a3fdcf5b95dee6660ae150c114ddca36edab4bf3f87cb321b4678d73",
+          "system": "keruba",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {
+              "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored": 1,
+              "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored": 1
+            }
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        },
+        {
+          "after": "112fe5fca71574d407352d6b181a8927c15d090b05a63f577fad5374dd57234a",
+          "before": "166fce373bb65e3ca45321e07b7151470711436d364e88e2a8719406e04ba1a3",
+          "case": "linux-to-keruba",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319443/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": true,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "fresh-boot",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "b06553074cb56faaa31d4cfcb6fd45517cfe53d0e1af9c815d2b78dad6963e84",
+          "system": "keruba",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+          ]
+        },
+        {
+          "after": "14dedcdc3ad701a0c5151348b45a91026bc80e4168d7cb24a475690698298514",
+          "before": "8efaaf484776f948fb4aca97b215b089fe9afc961a00b024a0ecc268fc758e5c",
+          "case": "keruba-to-linux",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319443/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "pool": {
+            "handoff": true,
+            "journal_sha256": "c41d676b37a1faea5d3c1dd0c49ff336d69e0048915033584d14087bee0bec75",
+            "observations": [
+              "fresh-boot",
+              "start workers=4 batches=3",
+              "batch=1 rows=4 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=2 rows=8 busy=4 snapshots=12 threads=1 fds=stable",
+              "batch=3 rows=12 busy=4 snapshots=12 threads=1 fds=stable",
+              "committed=12 integrity=ok",
+              "journal=0",
+              "read=12 integrity=ok",
+              "reader=0",
+              "system=running"
+            ]
+          },
+          "serial_sha256": "586b1db65ba1522770d69079b933b274ec71c7553498bd981dc71c2365134542",
+          "system": "linux",
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored"
+          ]
+        }
+      ],
+      "cpus": 4,
+      "disk_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "guest_sha256": "90037898d5273b913fb2429594ad2c038cd34e6482171961550f0e6b91eda7e0",
+      "kernels": {
+        "keruba": "31954f759e3dfe80674ec50f2289b9c6f89d5f32c361d9c681f7ec3603ddbdca",
+        "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b"
+      },
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "workload": "thread-pool"
+    }
+  ],
+  "schema": "keruba-ubuntu-thread-pool/1",
+  "warnings_note": "Each run compares literal warnings with the retained cloud baseline at that CPU count. Keruba still reports differences from Linux, including cgroup options, netlink and RLIMIT_CORE.",
+  "workload_revision": "9c61b34911ae8915f89712da15ff28f5655f9edc"
+}

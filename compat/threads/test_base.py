@@ -97,15 +97,19 @@ class BaseTests(unittest.TestCase):
             raw = serial('linux', 'aarch64', ('01',))
             diagnostics = b''
 
+            image.chmod(0o444)
+
             def copy_fixture(source, target):
                 self.assertEqual(source, image.resolve())
                 self.assertNotEqual(target, source)
                 with target.open('wb') as file:
                     file.write(b'pristine')
                     file.truncate(256 << 20)
+                target.chmod(0o444)
 
             def fake_qemu(argv, *, stdout, stderr, **kwargs):
                 disk = Path(json.loads(argv[argv.index('-blockdev') + 1])['file']['filename'])
+                self.assertEqual(disk.stat().st_mode & 0o777, 0o600)
                 with disk.open('rb') as file:
                     self.assertEqual(file.read(8), b'pristine')
                 disk.write_bytes(b'booted')
@@ -127,6 +131,7 @@ class BaseTests(unittest.TestCase):
                 args.out = scratch / 'failed'
                 with self.assertRaisesRegex(RuntimeError, 'QEMU reported diagnostics'):
                     base.boot(args)
+            self.assertEqual(image.stat().st_mode & 0o777, 0o444)
             with image.open('rb') as file:
                 self.assertEqual(file.read(8), b'pristine')
             self.assertEqual((args.out / 'serial.bin').read_bytes(), raw)

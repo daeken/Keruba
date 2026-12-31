@@ -101,6 +101,11 @@ batches, both Python and `/proc/self/status` report one thread again.
 [All eight boots](compat/results/threads-20261231/python.json) passed
 on the paired Linux and Keruba machines at one and four CPUs.
 
+A [threaded SQLite service](compat/threads/README.md#threaded-sqlite-service)
+used four connections to one database. Writers took turns while readers
+kept their old snapshots. All 16 boots passed, including reading the 12
+committed rows and the previous journal after switching kernels.
+
 We also ran a [Python service under systemd](compat/ubuntu/service.md)
 five times per boot. It handles a signal during a pipe read, recovers from
 running out of file descriptors and commits a row to SQLite on each start.

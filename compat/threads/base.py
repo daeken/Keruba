@@ -181,6 +181,9 @@ def boot(args):
         sha = CLOUD['sha']
         if disk.samefile(copy) or sha(disk) != (before := sha(copy)):
             raise ValueError('wrong private Ubuntu Base boot disk')
+        # A cloned immutable fixture may retain its source mode. Only the
+        # independent, byte-checked boot disk should be writable by QEMU.
+        copy.chmod(0o600)
         launch = {'arch': args.arch, 'system': args.system, 'cpus': args.cpus, 'cases': cases,
                   'kernel_sha256': sha(kernel), 'disk_sha256': before, 'qemu_sha256': sha(Path(qemu)),
                   'argv': list(map(str, argv))}

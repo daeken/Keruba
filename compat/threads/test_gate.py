@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: MIT
+from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from compat.threads import gate
+
+
+class GateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+        self.suite = gate.SUITES['procfs']
+        pins = self.suite.inputs['aarch64']
+        self.disk = pins['disk_sha256']
+        self.inputs = {'arch': 'aarch64', 'qemu_sha256': pins['qemu_executable_sha256'],
+                       'kernels': {key: pins[f'{key}_sha256'] for key in gate.SYSTEMS}}
+        self.write('status', 0)
+
+    def write(self, key, value):
+        (self.folder / f'{key}.json').write_text(json.dumps(value))
+
+    def glibc(self):
+        return gate.glibc_capture(self.folder, self.suite, self.inputs, 4, 'keruba', self.disk)
+
+    def load_glibc(self):
+        path = self.suite.result / 'procfs/keruba-a4.serial.bin'
+        (self.folder / 'serial.bin').write_bytes(path.read_bytes())
+        (self.folder / 'stderr.bin').touch()
+        launch = {'arch': 'aarch64', 'cpus': 4, 'system': 'keruba', 'cases': list(self.suite.cases),
+                  'argv': gate.REC['command']('aarch64', 4, suite=self.suite),
+                  'kernel_sha256': self.inputs['kernels']['keruba'], 'disk_sha256': self.disk,
+                  'qemu_sha256': self.inputs['qemu_sha256']}
+        self.write('launch', launch)
+        return launch
+
+    def test_passing_transcript_cannot_be_used_with_another_launch(self):
+        launch = self.load_glibc()
+        self.assertEqual(self.glibc()['workers_parked'], 3)
+        for key, value in [('kernel_sha256', '1' * 64), ('disk_sha256', '2' * 64), ('cpus', 1),
+                           ('qemu_sha256', '3' * 64), ('cases', ['01']), ('system', 'linux')]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'launch changed'):
+                self.write('launch', dict(launch, **{key: value}))
+                self.glibc()
+
+    def test_shutdown_error_rejects_successful_cases(self):
+        self.load_glibc()
+        serial = self.folder / 'serial.bin'
+        serial.write_bytes(serial.read_bytes().replace(b'Keruba power down',
+                                                       b'Keruba disk shutdown errno 5\nKeruba power down'))
+        with self.assertRaisesRegex(RuntimeError, 'disk shutdown errno 5'):
+            self.glibc()
+
+    def test_musl_also_requires_the_selected_kernel_and_a_complete_shutdown(self):
+        musl = gate.MUSL
+        boot = musl['Boot']('arm-tcg', 4, 'after', '')
+        launch = musl['launch_for'](boot)
+        self.write('launch', launch)
+        (self.folder / 'qemu-stderr.bin').touch()
+        serial = self.folder / 'serial.bin'
+        serial.write_bytes((musl['RESULT'] / f'captures/{boot.key}.serial.bin').read_bytes())
+
+        def check():
+            return gate.musl_capture(self.folder, self.inputs, 4, 'keruba', launch['sha256']['disk'])
+
+        with self.assertRaisesRegex(ValueError, 'wrong Alpine launch'):
+            check()
+        self.inputs['kernels']['keruba'] = launch['sha256']['kernel']
+        self.assertEqual(check()['workers_parked'], 3)
+        serial.write_bytes(serial.read_bytes().replace(b'parked=3', b'parked=1'))
+        with self.assertRaisesRegex(ValueError, 'SMP shutdown mismatch'):
+            check()
+
+    def test_server_rejects_mixed_builds_and_swapped_disk_handoffs(self):
+        cases = [('linux', 'linux', 'base'), ('keruba', 'keruba', 'base'),
+                 ('linux-to-keruba', 'keruba', 'linux'), ('keruba-to-linux', 'linux', 'keruba')]
+        boots = [{'case': case, 'system': system, 'cpus': 4, 'before': prior, 'after': case}
+                 for case, system, prior in cases]
+        report = dict(self.inputs, disk_sha256='base', workload='thread-pool', cpus=4, boots=boots)
+
+        def check(run):
+            gate.check_server(run, self.inputs, 'thread-pool', 4, 'base')
+
+        check(report)
+        for key, value in [('arch', 'x86_64'), ('cpus', 1), ('workload', 'threads'), ('disk_sha256', 'other'),
+                           ('kernels', dict(self.inputs['kernels'], keruba='other')), ('boots', boots[:2])]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check(dict(report, **{key: value}))
+        for key, value in [('before', 'keruba'), ('after', 'linux'), ('case', 'keruba-to-linux'),
+                           ('cpus', 1), ('system', 'linux')]:
+            bad = deepcopy(report)
+            bad['boots'][2][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check(bad)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -37,6 +37,44 @@ hash was matched to the pinned reference using the launch record. Supply
 image bytes as well. This archive describes one revision. Use the
 commands below for a new build.
 
+## Run the thread gate
+
+[The runner](gate.py) compares a single Server kernel with Linux
+6.12.121 at **one and four CPUs on the same architecture**. Run it once
+on AArch64 TCG and once on x86-64 KVM. It runs all six glibc suites
+and [Alpine musl](../alpine/threads/README.md), then exercises Python
+threads, a threaded SQLite service and the [service recovery tests](../ubuntu/service.md).
+Each complete run boots 28 native and 20 Server guests. There are
+two fresh copies per Server workload and CPU count. The service checks
+also reboot each resulting disk under the opposite kernel.
+
+1. [Build the seven fixtures](fixtures.md) and transfer them to the
+   QEMU host. Leave the originals read-only.
+2. Retain a [paired Ubuntu Server cloud run](../ubuntu/cloud.md) including
+   its pristine disk, exact Linux image and QEMU executable. Use those
+   same inputs for the native comparisons.
+3. Build a standard `--network --server-root` kernel for the chosen ABI.
+   Set the five input paths in the command to those files and directories.
+   Choose a new output directory with space for twenty private Server disks.
+
+```sh
+arch=aarch64  # or x86_64
+out="target/integration/thread-gate-$arch/run"
+set -- "$arch" "$out" --kernel "$KERNEL" --linux "$LINUX" --qemu "$QEMU" \
+    --fixtures "$FIXTURES" --cloud-run "$CLOUD_RUN"
+python3 -B compat/threads/gate.py "$@"
+python3 -B compat/threads/gate.py "$@" --review --report "$out.json"
+```
+
+Use `--part native` and `--part server` separately with the same output
+directory to split the work. The complete review reads both parts. It
+requires the same pair of kernel hashes, the same QEMU and the requested
+CPU count in every launch. It checks native case order, output and
+shutdown, then repeats the Server console and offline disk inspections.
+A fresh report path is required. Failed boots leave their artifacts
+in place for diagnosis. The archived native records above can still be
+replayed on a host without the VM fixtures.
+
 ## Native pthread probe
 
 Build the amd64 and arm64 executables using the cached Debian Bookworm
@@ -134,6 +172,12 @@ previous boot's messages, all rows and the integrity result again.
 Each disk must pass an offline filesystem check. This exercises concurrent
 transactions with controlled scheduling and clean shutdowns. Threads in
 one Keruba address space still take turns executing user code.
+
+The [first 16 boots](../results/ubuntu-thread-pool-20261231.json) passed
+on both architectures at one and four CPUs. This record uses the kernel
+at `09fd064` and the later guest workload at `9c61b34`. No new console
+warnings appeared relative to each kernel's cloud baseline. Differences
+between the kernels remain visible in the record.
 
 Use the same paired cloud run as above. Allow room for four disk copies
 per CPU count, and keep the raw results for review.

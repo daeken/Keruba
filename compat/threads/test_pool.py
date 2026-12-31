@@ -3,6 +3,7 @@
 from contextlib import closing
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import json
 import runpy
 import sqlite3
 import tempfile
@@ -23,6 +24,29 @@ def console(handoff=False):
     end = ['journal=0', 'read=12 integrity=ok', 'reader=0', 'system=running']
     return ['CLOUD-CHECK shared=ok', *('KERUBA-POOL ' + entry for entry in start + CHECK['JOURNAL'] + end),
             'CLOUD-CHECK END']
+
+
+class PublishedPoolTests(unittest.TestCase):
+    def test_paired_database_and_journal_survive_the_other_kernel(self):
+        path = HERE.parent / 'results/ubuntu-thread-pool-20261231.json'
+        report = json.loads(path.read_bytes())
+        self.assertEqual(report['schema'], 'keruba-ubuntu-thread-pool/1')
+        self.assertEqual([(r['arch'], r['cpus']) for r in report['runs']],
+                         [(arch, n) for arch in ('aarch64', 'x86_64') for n in (1, 4)])
+        for run in report['runs']:
+            self.assertEqual(run['workload'], 'thread-pool')
+            boots = run['boots']
+            self.assertEqual([b['case'] for b in boots],
+                             ['linux', 'keruba', 'linux-to-keruba', 'keruba-to-linux'])
+            for i, boot in enumerate(boots):
+                with self.subTest(arch=run['arch'], cpus=run['cpus'], case=boot['case']):
+                    prior = boots[i - 2] if i >= 2 else None
+                    self.assertEqual(boot['system'], ('linux', 'keruba', 'keruba', 'linux')[i])
+                    self.assertEqual(boot['before'], prior['after'] if prior else run['disk_sha256'])
+                    self.assertNotEqual(boot['before'], boot['after'])
+                    self.assertTrue(boot['e2fsck'])
+                    self.assertEqual(boot['warning_changes']['new'], [])
+                    self.assertEqual(boot['pool'], observe(console(bool(prior)), prior['pool'] if prior else None))
 
 
 class PoolConsoleTests(unittest.TestCase):

@@ -75,6 +75,11 @@ include offline replay of the native boot transcripts and commands for
 a fresh paired run. The Python results contain observations and hashes
 from the full Ubuntu Server guests. The native tests used Ubuntu Base.
 
+The [threaded SQLite results](ubuntu-thread-pool-20261231.json) cover
+16 Ubuntu Server boots at `09fd064`. The [thread pool](../threads/README.md#threaded-sqlite-service)
+checked competing transactions, snapshots, stable descriptor counts,
+worker exit and cross-kernel disk handoffs on both architectures.
+
 The [thread-exit archive](thread-exit-20261231/exit.json) adds nine
 [glibc cancellation and robust mutex cases](../thread-exit/README.md) on
 eight fresh boots at `308d00b`. Run
