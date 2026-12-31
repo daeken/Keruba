@@ -28,7 +28,7 @@ class DiskReviewTests(unittest.TestCase):
             self.assertEqual(len(boots), len({b.label for b in boots}))
             counts.update(b.guest for b in boots)
             counts['forced'] += sum(b.label.endswith('forced') for b in boots)
-        self.assertEqual(counts, {'linux': 88, 'keruba': 94, 'forced': 4})
+        self.assertEqual(counts, {'linux': 94, 'keruba': 100, 'forced': 4})
 
     def test_serial_markers_and_shutdown(self):
         boot = BOOT('example', 'keruba', 'disk.img')
@@ -53,6 +53,16 @@ class DiskReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(readback, linux, 'recovery')
         check(b'EXT4-fs: recovery complete\n' + readback, linux, 'recovery')
+
+    def test_publication_inode_identity(self):
+        read = REVIEW['publication_inode']
+        old = b'PUBLICATION-prior-50\r\n'
+        new = b'PUBLICATION-next-60\n'
+        self.assertEqual(read(old, False), 50)
+        self.assertEqual(read(new, True), 60)
+        for data in (old, new + new, old + new, b'PUBLICATION-next-2\n', b'echo ' + new):
+            with self.assertRaises(ValueError):
+                read(data, True)
 
     def test_applet_boot_sequence(self):
         boots = list(REVIEW['expected_boots']('applets', 4))

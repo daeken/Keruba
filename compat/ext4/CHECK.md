@@ -37,7 +37,7 @@ The journal profile adds [a complete BusyBox installation](APPLETS.md),
 [cache pressure](CACHE.md), [orphan
 cleanup](ORPHAN.md), [open sparse files across power loss](HELD.md)
 and [recovery](RECOVERY.md) on both one and four groups.
-A complete run uses 88 Keruba boots and 82 Linux boots. The manifest marks
+A complete run uses 100 Keruba boots and 94 Linux boots. The manifest marks
 inapplicable checks as skipped. These tests need no network or login.
 
 The runner checks the pinned local Rust, QEMU, Linux Image and configuration,
@@ -77,7 +77,9 @@ read-only hashes, space counts and index transitions. It reads the saved
 superblocks independently to check each format, volume size, group width,
 inode count and journal recovery flag. The compact result includes byte
 counts for short writes and space reuse, changes to group counts, and
-the digests of the three distinct interrupted checkpoint images.
+the digests of six distinct interrupted images per recovery run. The
+reviewer checks the live and reclaimed inode identities after
+[interrupted publication](RECOVERY.md).
 
 ```sh
 python3 -B compat/test_review_disk_check.py

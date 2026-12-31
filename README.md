@@ -169,7 +169,10 @@ A writable mount
 [replays supported transactions](compat/ext4/RECOVERY.md) before exposing
 the filesystem. Keruba has recovered files from a forced Linux poweroff.
 Linux has also recovered Keruba writes interrupted after commit and during
-checkpoint. Keruba can [reclaim up to 32 open, unlinked regular files](compat/ext4/ORPHAN.md)
+checkpoint. A [recovery test](compat/ext4/RECOVERY.md) publishes a new
+inode and exchanges a directory with a file in one sync. Both kernels
+recovered the whole old or new namespace at the tested cut points.
+Keruba can [reclaim up to 32 open, unlinked regular files](compat/ext4/ORPHAN.md)
 left on a legacy orphan list. After a simulated power loss on Keruba,
 both kernels [reclaimed space from files held open at shutdown](compat/ext4/HELD.md). A read-only mount refuses a disk needing recovery.
 

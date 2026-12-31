@@ -13,11 +13,13 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fixture
+import test_orphan
 import test_root
 
 LINUX = Path('~/keruba-oracle/6.12.121/out/Image').expanduser()
 TEST = 'ext4::journal::tests::'
 HOST_CASES = ('checkpoint_images', 'clean_internal_journals', 'recover_every_write_prefix',
+              'publication::recover_publication_and_exchange',
               'recover_linux_journal', 'recover_multiple_descriptors_and_ordered_data',
               'recover_checkpoint_can_be_interrupted_again', 'recover_checks_before_checkpointing',
               'replay::recover_wrapped_transactions_through_sequence_rollover',
@@ -50,6 +52,9 @@ def cargo_generator(source, directory, out, timeout):
     env = os.environ.copy()
     env['KERUBA_EXT4_JOURNAL_SOURCE'] = str(source.resolve(strict=True))
     env['KERUBA_EXT4_JOURNAL_OUTPUT'] = str(directory.resolve(strict=True))
+    publication = out / 'publication-images'
+    publication.mkdir()
+    env['KERUBA_EXT4_PUBLISH_OUTPUT'] = str(publication.resolve(strict=True))
     env['KERUBA_EXT4_JOURNAL_FORCED'] = str(source.with_name('forced.img').resolve(strict=True))
     env['KERUBA_EXT4_JOURNAL_IMAGES'] = os.pathsep.join(
         str(path.resolve(strict=True)) for path in (source, source.with_name('recovered.img'))
@@ -66,8 +71,27 @@ def cargo_generator(source, directory, out, timeout):
     cases = (f'test {TEST}{name} ... ok'.encode() for name in HOST_CASES)
     if result.returncode or expected not in result.stdout or not all(line in result.stdout.splitlines() for line in cases):
         raise RuntimeError(f'host journal checks failed, see {out / "checkpoint.cargo.log"}')
-    if {p.name for p in directory.iterdir()} != set(IMAGES):
-        raise RuntimeError(f'host generator did not produce exactly {IMAGES}')
+    for folder in (directory, publication):
+        if {p.name for p in folder.iterdir()} != set(IMAGES):
+            raise RuntimeError(f'{folder} must contain exactly {IMAGES}')
+
+
+def publication_steps(committed):
+    data, tree, file, parent = (('next', 'b/item', 'a/tree', 'b') if committed else
+                                ('prior', 'a/tree', 'b/item', 'a'))
+    return [
+        'cd /root',
+        '[ ! -e pending ]', '[ ! -L pending ]',
+        f"printf '{data}\\n' | cmp - current",
+        '[ "$(stat -c %h current)" = 1 ]',
+        f"printf 'child\\n' | cmp - {tree}/child",
+        f"printf 'file\\n' | cmp - {file}",
+        f'[ "$(stat -c %i {tree}/..)" = "$(stat -c %i {parent})" ]',
+        f'[ "$(stat -c %h a)" = {2 if committed else 3} ]',
+        f'[ "$(stat -c %h b)" = {3 if committed else 2} ]',
+        f'echo PUBLICATION-{data}-$(stat -c %i current)',
+        'cd /',
+    ]
 
 
 def run(args):
@@ -149,6 +173,33 @@ def run(args):
                 boot(label, kernel, disk, expect, require_linux_replay=(guest == 'linux'))
                 if test_root.digest(source) != sources[source]:
                     raise RuntimeError(f'source specimen changed: {source}')
+        publication = out / 'publication-images'
+        before = test_orphan.disk_state(publication / 'before-commit.img')
+        if len(before['chain']) != 1:
+            raise RuntimeError('expected one unnamed inode before publication')
+        temporary = before['chain'][0]
+        for name in IMAGES:
+            source = publication / name
+            if not image_recovery_flag(source):
+                raise RuntimeError(f'{source} does not request journal recovery')
+            sources[source] = test_root.digest(source)
+            committed = name != 'before-commit.img'
+            for guest, kernel in guests:
+                label = f'{guest}-publish-{source.stem}'
+                disk = out / f'{label}.img'
+                copy_new(source, disk)
+                boot(label, kernel, disk, publication_steps(committed), require_linux_replay=(guest == 'linux'))
+                serial = (out / f'{label}.serial.log').read_bytes().replace(b'\r', b'')
+                markers = re.findall(rb'^PUBLICATION-(prior|next)-(\d+)$', serial, re.M)
+                if (len(markers) != 1 or markers[0][0] != (b'next' if committed else b'prior')
+                        or (int(markers[0][1]) == temporary) != committed):
+                    raise RuntimeError(f'{label}: unexpected published inode')
+                after = test_orphan.disk_state(disk, [temporary])
+                if (after['needs_recovery'] or after['chain']
+                        or after['inodes'][str(temporary)]['allocated'] != committed
+                        or after['free_blocks'] != before['free_blocks'] + 1
+                        or after['free_inodes'] != before['free_inodes'] + 1):
+                    raise RuntimeError(f'{label}: orphan cleanup did not match the recovered tree')
     for image, expected in sources.items():
         if test_root.digest(image) != expected:
             raise RuntimeError(f'source specimen changed: {image}')

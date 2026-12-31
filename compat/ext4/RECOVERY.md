@@ -19,6 +19,24 @@ escaped-magic case. The originals are hashed before and after use, and every
 resulting image must pass the strict read-only offline checker. Linux root
 filesystems are synced and remounted read-only before guest poweroff.
 
+A second set of three images comes from the
+[publication test](../../kernel/linux/src/ext4/journal/tests/publication.rs).
+The first sync persists an open unnamed file and a named file with its
+old contents. The next sync publishes the new inode over the old one
+and exchanges a directory with a file in another parent. The open old
+inode takes the unnamed file's place on the orphan list.
+
+The host reopens the initial state and every prefix of the second sync's
+complete block writes. The two kernels each recover copies saved before
+commit, after commit and after the first home write. The probes require
+the prior contents and original names before the commit marker, or the
+new contents and exchanged names after it. Both cases require the right
+parent, link counts, no staging name, a cleared orphan list and exactly
+one reclaimed inode and block. The reviewer checks which of the two
+inode numbers survived using the original records, guest observations
+and resulting bitmaps. This tests one journaled sync. Arbitrary sequences
+of separate syscalls can span more than one transaction.
+
 ```sh
 python3 -B compat/ext4/test_recovery.py --linux-only --inodes 4096 --cpus 4 \
   --out target/integration/recovery-linux
@@ -27,7 +45,7 @@ python3 -B compat/ext4/test_recovery.py --kernel target/linux/image,disk/Image \
 ```
 
 `--linux-only` substitutes Linux for Keruba in the Linux-origin test and runs
-the Linux side of the three-image matrix. `--skip-host` runs only the
+the Linux side of both three-image sets. `--skip-host` runs only the
 Linux-origin portion and reports that the host matrix was skipped. The output
 must be a new local directory. It retains specimen images, independent recovered
 copies, commands, serial and checker logs, and hashes. The runner requires the

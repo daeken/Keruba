@@ -2,6 +2,7 @@ use super::*;
 use crate::ext4::{SUPER, Volume, tests::Disk};
 use std::{env, fs};
 
+mod publication;
 mod replay;
 
 #[test]

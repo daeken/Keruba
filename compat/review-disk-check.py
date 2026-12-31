@@ -20,6 +20,7 @@ REF = runpy.run_path(str(ROOT / 'compat/run-busybox-reference.py'))
 SHA = GATE['sha']
 LINUX, KERUBA = 'linux', 'keruba'
 KERNELS = {LINUX: 'linux.Image', KERUBA: 'kernel.Image'}
+CHECKPOINTS = ('before-commit', 'after-commit', 'mid-checkpoint')
 
 
 def require(condition, description):
@@ -81,7 +82,7 @@ def expected_boots(suite, cpus):
         yield Boot('linux-specimen/recovered', LINUX, 'linux-specimen/recovered.img', replay=True)
         yield Boot('cross-guest', KERUBA, 'cross-guest.img')
         yield Boot('cross-linux-readback', LINUX, 'cross-guest.img')
-        for point in ('before-commit', 'after-commit', 'mid-checkpoint'):
+        for point in (*CHECKPOINTS, *('publish-' + p for p in CHECKPOINTS)):
             for guest in KERNELS:
                 label = f'{guest}-{point}'
                 yield Boot(label, guest, label + '.img', replay=guest == LINUX)
@@ -243,6 +244,53 @@ def orphan_counts(image):
         return struct.unpack('<HH', f.read(4))
 
 
+def publication_inode(data, committed):
+    rows = re.findall(rb'^PUBLICATION-(prior|next)-(\d+)$', data.replace(b'\r', b''), re.M)
+    require(len(rows) == 1 and rows[0][0] == (b'next' if committed else b'prior'),
+            'unexpected recovered file version')
+    number = int(rows[0][1])
+    require(number >= 11, 'invalid published inode')
+    return number
+
+
+def review_publication(directory, snapshots):
+    """Check both original inode identities against the recovered bitmaps."""
+    inspect = runpy.run_path(str(ROOT / 'compat/ext4/test_orphan.py'))['disk_state']
+    folder = directory / 'publication-images'
+    original = folder / 'before-commit.img'
+    prior = publication_inode((directory / 'linux-publish-before-commit.serial.log').read_bytes(), False)
+    start = inspect(original, [prior])
+    require(len(start['chain']) == 1, 'missing anonymous file')
+    temporary = start['chain'][0]
+    require(temporary != prior, 'publication reused the live inode')
+    for number, links, size in [(prior, 1, 6), (temporary, 0, 5)]:
+        inode = start['inodes'][str(number)]
+        require(inode['allocated'] and inode['links'] == links and inode['size'] == size,
+                'unexpected initial publication inode')
+    for point in CHECKPOINTS:
+        committed = point != 'before-commit'
+        live, gone = (temporary, prior) if committed else (prior, temporary)
+        source = folder / f'{point}.img'
+        review_volume(source, directory.name, dirty=True)
+        snapshots['publish-' + point] = SHA(source)
+        for guest in KERNELS:
+            label = f'{guest}-publish-{point}'
+            serial = (directory / f'{label}.serial.log').read_bytes()
+            require(publication_inode(serial, committed) == live, f'{label}: publication identity')
+            disk = directory / f'{label}.img'
+            require(SHA(disk) == (directory / f'{label}.sha256').read_text().strip(),
+                    f'{label}: recovered image mismatch')
+            end = inspect(disk, [prior, temporary])
+            survivor = end['inodes'][str(live)]
+            require(not end['chain'] and not end['needs_recovery']
+                    and not end['inodes'][str(gone)]['allocated'] and survivor['allocated']
+                    and survivor['links'] == 1 and survivor['size'] == (5 if committed else 6)
+                    and end['free_inodes'] == start['free_inodes'] + 1
+                    and end['free_blocks'] == start['free_blocks'] + 1,
+                    f'{label}: publication orphan or space mismatch')
+    return {'prior_ino': prior, 'next_ino': temporary, 'reclaimed_inodes': 1, 'reclaimed_blocks': 1}
+
+
 def review_effects(directory, suite, busybox_size, cpus=1):
     facts = {}
     if suite in ('root', 'groups', 'cache', 'applets', 'xattr', 'fileio', 'range', 'fallocate', 'publish', 'capacity'):
@@ -357,7 +405,7 @@ def review_effects(directory, suite, busybox_size, cpus=1):
                     f'changed {tag} image')
         review_volume(specimen / 'clean.img', directory.name)
         snapshots = {}
-        for point in ('before-commit', 'after-commit', 'mid-checkpoint'):
+        for point in CHECKPOINTS:
             source = directory / 'checkpoint-images' / f'{point}.img'
             review_volume(source, directory.name, dirty=True)
             snapshots[point] = SHA(source)
@@ -365,7 +413,8 @@ def review_effects(directory, suite, busybox_size, cpus=1):
                 name = f'{guest}-{point}'
                 require(SHA(directory / f'{name}.img') == (directory / f'{name}.sha256').read_text().strip(),
                         f'{name}: recovered image mismatch')
-        require(len(set(snapshots.values())) == 3, 'checkpoint snapshots must differ')
+        facts['publication'] = review_publication(directory, snapshots)
+        require(len(set(snapshots.values())) == 2 * len(CHECKPOINTS), 'checkpoint snapshots must differ')
         facts['interrupted_sha256'] = snapshots
     return facts
 

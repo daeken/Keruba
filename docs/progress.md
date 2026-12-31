@@ -204,6 +204,15 @@ and [open work](#boundaries-and-next-work).
   test took 2.34 seconds in isolation. The full suite passed sequentially
   and again in parallel with the original deadline and checks.
 
+- In the [publication recovery test](../compat/ext4/RECOVERY.md),
+  the host recovered the starting state and all 40 complete write prefixes
+  for one sync with 17 journaled home blocks. The same sync exchanged
+  a directory and a file while publishing a new inode over a live one.
+  The four-CPU, one-group run passed all 16 boots. Both kernels recovered
+  inode 101 before commit and inode 107 after commit and during checkpoint.
+  Each released exactly one inode and one block. The reviewer verified
+  the two inode identities against the bitmaps and all six image digests.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **23 verified claims,

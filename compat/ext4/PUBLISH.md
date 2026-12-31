@@ -37,6 +37,10 @@ in the reverse direction, and Keruba verifies the persisted state on the final
 read-only boot. That boot also requires unnamed creation and exchange to fail
 with `EROFS`.
 
+The [journal recovery test](RECOVERY.md) also interrupts a sync
+containing both a replacement and an exchange. Both guests check
+the recovered namespace and file identity.
+
 `publish-fail-NNN` identifies a failed guest assertion. Each phase keeps its
 CPIO, QEMU command, serial and stderr logs, strict e2fsck report and image hash.
 Choose a new output directory. Failed runs retain their artifacts.
