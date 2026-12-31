@@ -4,12 +4,12 @@ verus! {
 
 trait PageSource {
     spec fn is_active(&self, slot: usize) -> bool;
-    spec fn observed(&self, page: usize) -> Option<Effect>;
+    spec fn observed(&self, page: usize) -> Option<Observation>;
 
     fn active(&self, slot: usize) -> (yes: bool)
         ensures yes == self.is_active(slot);
 
-    fn lookup(&self, page: usize) -> (out: Option<Effect>)
+    fn lookup(&self, page: usize) -> (out: Option<Observation>)
         requires page < LIMIT, page % PAGE_SIZE == 0,
         ensures out == self.observed(page);
 }
@@ -24,10 +24,22 @@ spec fn exact_record(slots: &[Authority], records: &[Record],
     &&& if write { e.perm == Perm::Write } else { e.perm != Perm::None }
 }
 
+spec fn exact_alias(alias: Alias, key: SpaceKey, page: usize, write: bool) -> bool {
+    &&& alias.space == key
+    &&& alias.va == page
+    &&& match (alias.kind, alias.perm) {
+        (_, Perm::None) | (AliasKind::Text, Perm::Write)
+        | (AliasKind::Anonymous | AliasKind::File, Perm::Execute) => false,
+        (_, Perm::Read) | (AliasKind::Text, Perm::Execute) => !write,
+        (AliasKind::Anonymous | AliasKind::File, Perm::Write) => true,
+    }
+}
+
 spec fn page_ok<S: PageSource>(pages: &S, slots: &[Authority], records: &[Record],
                               key: SpaceKey, write: bool, page: usize) -> bool {
     match pages.observed(page) {
-        Some(e) => e.va == page && exact_record(slots, records, key, e, write),
+        Some(Observation::Private(e)) => e.va == page && exact_record(slots, records, key, e, write),
+        Some(Observation::Alias(alias)) => exact_alias(alias, key, page, write),
         None => false,
     }
 }
@@ -78,4 +90,4 @@ macro_rules! checked_copy_proof {
     };
 }
 
-access_source!(checked_body, checked_scan, checked_copy_proof);
+access_source!(checked_data, checked_body, checked_scan, checked_copy_proof);

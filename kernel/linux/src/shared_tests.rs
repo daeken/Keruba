@@ -1,5 +1,5 @@
 use super::*;
-use crate::memory::test_bank;
+use crate::memory::{BAD_ADDRESS, test_bank};
 use keruba_linux::vfs::{OpenOptions, ROOT, tmpfs::Options};
 
 const VA: usize = 0x1800_0000;
@@ -379,6 +379,105 @@ fn read_only_file_authority_applies_to_every_mixed_page_before_a_copy_or_protect
     fs.release(node).unwrap();
     fs.assert_drained();
     mem.assert_drained();
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn mixed_copy_visits_all_four_page_kinds_before_touching_bytes() {
+    let mut ram = [0; 3 * PAGE];
+    let (mut fs, node) = file(&mut ram);
+    fs.fallocate_tmpfs(node, 0, 0, PAGE as i64).unwrap();
+    let mut m = test_bank();
+    let mut space = m.space().unwrap();
+    let anon = VA + PAGE;
+    let file = anon + PAGE;
+    let text = file + PAGE;
+    m.activate(&space);
+    m.map(&mut space, VA, anon, Perm::Write, &[]).unwrap();
+    m.map_shared_anonymous(&mut space, anon..file, Perm::Write, false)
+        .unwrap();
+    m.map_shared(&mut space, &mut fs, mapping(node, file))
+        .unwrap();
+    assert!(
+        m.map_text(&mut space, text..text + PAGE, ROOT, 0, b"TXT", false)
+            .unwrap()
+    );
+
+    m.write(&space, anon - 1, b"pa").unwrap();
+    m.write(&space, file - 1, b"sf").unwrap();
+    m.write(&space, text - 1, b"F").unwrap();
+    let start = anon - 1;
+    let mut across = [0; 2 * PAGE + 4];
+    m.read(&space, start, &mut across).unwrap();
+    assert_eq!(&across[..2], b"pa");
+    assert_eq!(&across[PAGE..PAGE + 2], b"sf");
+    assert_eq!(&across[2 * PAGE..], b"FTXT");
+
+    assert_eq!(m.write(&space, text - 1, b"no"), Err(BAD_ADDRESS));
+    m.protect(&mut space, text, text + PAGE, Perm::None)
+        .unwrap();
+    across.fill(0xcc);
+    assert_eq!(m.read(&space, start, &mut across), Err(BAD_ADDRESS));
+    assert!(across.iter().all(|&byte| byte == 0xcc));
+    m.protect(&mut space, text, text + PAGE, Perm::Read)
+        .unwrap();
+    m.read(&space, start, &mut across).unwrap();
+    assert_eq!(&across[2 * PAGE..], b"FTXT");
+
+    m.destroy(space);
+    m.release_idle(&mut fs);
+    fs.release(node).unwrap();
+    fs.assert_drained();
+    m.assert_drained();
+}
+
+#[test]
+fn mixed_copy_observes_per_fork_permissions_and_last_file_alias_removal() {
+    let mut ram = [0; 2 * PAGE];
+    let (mut fs, node) = file(&mut ram);
+    let mut m = test_bank();
+    let mut parent = m.space().unwrap();
+    let shared = VA + PAGE;
+    let file = shared + PAGE;
+    m.activate(&parent);
+    m.map(&mut parent, VA, shared, Perm::Write, &[]).unwrap();
+    m.map_shared_anonymous(&mut parent, shared..file, Perm::Write, false)
+        .unwrap();
+    m.map_shared(&mut parent, &mut fs, mapping(node, file))
+        .unwrap();
+    m.write(&parent, shared - 1, b"pa").unwrap();
+    m.write(&parent, file - 1, b"sf").unwrap();
+
+    let mut child = m.duplicate(&parent).unwrap();
+    m.activate(&child);
+    m.write(&child, shared - 1, b"qb").unwrap();
+    m.protect(&mut child, file, file + PAGE, Perm::Read)
+        .unwrap();
+    assert_eq!(m.write(&child, file - 1, b"xx"), Err(BAD_ADDRESS));
+    let mut pair = [0; 2];
+    m.read(&child, file - 1, &mut pair).unwrap();
+    assert_eq!(&pair, b"sf");
+    m.unmap(&mut child, file, file + PAGE).unwrap();
+    assert_eq!(m.read(&child, file - 1, &mut pair), Err(BAD_ADDRESS));
+    assert_eq!(&pair, b"sf");
+
+    m.activate(&parent);
+    m.read(&parent, shared - 1, &mut pair).unwrap();
+    assert_eq!(&pair, b"pb");
+    m.write(&parent, file - 1, b"tg").unwrap();
+    m.unmap(&mut parent, file, file + PAGE).unwrap();
+    assert_eq!(m.write(&parent, file - 1, b"xx"), Err(BAD_ADDRESS));
+    assert_eq!(m.read(&parent, file - 1, &mut pair[..1]), Ok(()));
+    assert_eq!(pair[0], b't');
+
+    m.release_idle(&mut fs);
+    assert_eq!(fs.regular(node).unwrap()[0], b'g');
+    assert!(!fs.has_shared_pages(node));
+    m.destroy(child);
+    m.destroy(parent);
+    fs.release(node).unwrap();
+    fs.assert_drained();
+    m.assert_drained();
 }
 
 #[test]

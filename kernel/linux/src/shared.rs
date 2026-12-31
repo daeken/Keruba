@@ -6,7 +6,7 @@
 //! Server also uses the alias table for immutable executable snapshots.
 //! These have a separate pool, no write permission and no VFS writeback.
 use super::{
-    BAD_ADDRESS, Memory, NO_MEMORY, PAGE, Perm, REGION, REGIONS, Result, SPACES, Space, range,
+    Memory, NO_MEMORY, PAGE, Perm, REGION, REGIONS, Result, SPACES, Space, access::AliasKind,
 };
 use core::ops::Range;
 
@@ -299,60 +299,45 @@ impl Memory {
     }
 
     pub(super) fn alias(&self, s: &Space, addr: usize) -> Option<Entry> {
-        if s.shared == 0 {
+        if !s.has_aliases() {
             return None;
         }
-        let r = s.region(addr)?;
+        let region = s.region(addr)?;
         let va = addr & !(PAGE - 1);
-        let e = self.shared.entries[s.key.slot][r][va / PAGE % PAGES];
+        self.verified_alias(s, region, va).map(|(entry, _)| entry)
+    }
+
+    /// The caller has selected this address's region. Read the alias table
+    /// and check the exact leaf before reporting a copy observation.
+    pub(super) fn verified_alias(
+        &self,
+        s: &Space,
+        region: usize,
+        va: usize,
+    ) -> Option<(Entry, AliasKind)> {
+        if !s.has_aliases() {
+            return None;
+        }
+        let e = self.shared.entries[s.key.slot][region][va / PAGE % PAGES];
         if e == Entry::EMPTY {
             return None;
         }
         assert!(super::authority::owns_effects(self.live[s.key.slot], s.key));
-        if let Some(_i) = e.text_index() {
+        let kind = if let Some(_i) = e.text_index() {
             #[cfg(feature = "server-root")]
             self.shared.snapshots.assert_live(_i);
+            AliasKind::Text
         } else {
-            let page = self.shared.pages[e.index()];
-            assert!(page.backing != Backing::Free && page.users > 0);
-        }
-        self.mmu.verify_alias(s.key.slot, r, va, e);
-        Some(e)
-    }
-
-    // Use the checked page plan for mixed private/shared buffers. Private
-    // pages still require the exact private lease and space generation.
-    pub(super) fn check_mixed(
-        &self,
-        s: &Space,
-        addr: usize,
-        len: usize,
-        write: bool,
-    ) -> Result<()> {
-        let mut walk = match range::plan(addr, len) {
-            range::Plan::Empty => return Ok(()),
-            range::Plan::Invalid => return Err(BAD_ADDRESS),
-            range::Plan::Pages(start) => start,
-        };
-        if !self.mmu.active(s.key.slot) {
-            return Err(BAD_ADDRESS);
-        }
-        while let Some((va, next)) = range::next_page(walk) {
-            let allowed = match self.alias(s, va) {
-                Some(entry) => {
-                    entry.perm() == Perm::Write
-                        || (!write && matches!(entry.perm(), Perm::Read | Perm::Execute))
-                }
-                None => self
-                    .lookup(s, va)
-                    .is_some_and(|e| e.va == va && self.allowed(s.key, e, write)),
-            };
-            if !allowed {
-                return Err(BAD_ADDRESS);
+            let page = &self.shared.pages[e.index()];
+            assert!(page.users > 0);
+            match page.backing {
+                Backing::Anonymous(_) => AliasKind::Anonymous,
+                Backing::File(_) => AliasKind::File,
+                Backing::Free => unreachable!("alias without a backing page"),
             }
-            walk = next;
-        }
-        Ok(())
+        };
+        self.mmu.verify_alias(s.key.slot, region, va, e);
+        Some((e, kind))
     }
 
     pub(super) fn attach_alias(&mut self, s: &mut Space, va: usize, e: Entry) {

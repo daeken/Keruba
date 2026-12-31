@@ -38,7 +38,7 @@ Host tests of the memory service use a software table backend.
 | C4 Frames and C6 retirement | The memory service leases private frames through `FrameIds`. Withdrawal cuts the exact effect, clears the leaf locally and consumes the matching receipt. `Memory::recycle` scrubs before publishing the index for reuse. Shared pools use their own alias counts and final-release paths. [Memory](../kernel/linux/src/memory.rs), [MMU adapter](../kernel/linux/src/platform_common.rs), [alias paths](../kernel/linux/src/shared.rs) | Index accounting and exact per-record transitions are proved. Backend receipt provenance, absence of a live translation or DMA alias, actual zeroing, full drain and shared pool lifetime remain open. [Frame indices](../verification/frame-ids/README.md), [retirement](../verification/retirement/README.md), `PO-M4-MMU` |
 | C5 CPU translation | `Mmu` installs and withdraws leaves through the common table code and architecture-specific root switches. Arm clears with barriers and TLBI. q35 reloads CR3 with PCID and global mappings disabled. [Common tables](../kernel/linux/src/platform_common.rs), [Arm](../kernel/linux/src/platform.rs), [q35](../kernel/linux/src/x86/platform.rs), [shared leaves](../kernel/linux/src/shared_leaf.rs) | Private leaf codecs cover the one-, two- and four-bank configurations on each architecture. Server text encoders and Arm shared-cache geometry have separate claims. Table selection, mutable alias descriptors, hardware page walks, and invalidation remain separate obligations. [Arm private](../verification/retirement/README.md#user-page-descriptors), [Arm text](../verification/text-leaf/README.md), [q35 default](../verification/x86-leaf/README.md), [q35 larger roots](../verification/x86-banks/README.md), [Arm cache geometry](../verification/shared-cache/README.md), `PO-M4-MMU` |
 | C7 MMIO and DMA | The mounted ext4 path passes through `Disk` and the VirtIO block adapter. Arm uses its MMIO transport and q35 uses modern VirtIO PCI. [Disk](../kernel/linux/src/disk.rs), [block driver](../kernel/linux/src/virtio_block.rs), [q35 PCI](../kernel/linux/src/virtio/pci.rs) | Queue cursors and transfer bounds are linked checks. Reserved DMA storage, transport ordering, completion, reset and persistence depend on the actual platform and device. [Queue](../verification/virtqueue/README.md), [block ranges](../verification/block-range/README.md), `PO-M4-DMA` |
-| C8 Linux personality | ELF installation and syscall dispatch use the live memory service. `mmap` selects private, anonymous shared, tmpfs or ext4 paths, with a separate Server text path. [Loader](../kernel/linux/src/elf.rs), [mapping dispatch](../kernel/linux/src/vm.rs) | Linked helpers cover segment planning, private file-tail reservations and private copy admission. Complete Linux behavior, mapping composition and transfer remain open. [ELF](../verification/elf-load/README.md), [file tails](../verification/file-tail/README.md), [copies](../verification/space/README.md#user-copies), `PO-M4-EXEC`, `PO-M4-PERSONALITY` |
+| C8 Linux personality | ELF installation and syscall dispatch use the live memory service. `mmap` selects private, anonymous shared, tmpfs or ext4 paths, with a separate Server text path. [Loader](../kernel/linux/src/elf.rs), [mapping dispatch](../kernel/linux/src/vm.rs) | Linked helpers cover segment planning, private file-tail reservations and copy admission across all four page kinds. Complete Linux behavior, mapping composition and transfer remain open. [ELF](../verification/elf-load/README.md), [file tails](../verification/file-tail/README.md), [copies](../verification/space/README.md#user-copies), `PO-M4-EXEC`, `PO-M4-PERSONALITY` |
 
 The full verifier runs the linked suites first, then the standalone authority
 and bounded memory-planner checks. `--linked` includes the scratch-window
@@ -52,14 +52,14 @@ A production integration would need its own adapter and composition evidence.
 
 ## Copies, aliases and worker return
 
-`Memory::check` uses the conditional `access::permits` proof when the space has
-no aliases. With any alias, `check_mixed` walks the whole requested buffer, even
-if every page in that buffer is private. It uses the range helpers and checks
-private leases, or checks the alias table and the corresponding leaf. The
-mixed decision and the stability of either view through the raw copy remain
-open under `PO-M4-COPY-VIEW`. [Copy dispatch](../kernel/linux/src/memory.rs),
-[mixed walk](../kernel/linux/src/shared.rs),
-[copy claim](../verification/space/README.md#user-copies).
+`Memory::check` calls [one permission walk](../kernel/linux/src/access.rs)
+for private pages, immutable text, shared anonymous memory and shared files.
+The [adapter](../kernel/linux/src/memory.rs) selects the region once per page
+and reports a private frame effect or a [typed alias](../kernel/linux/src/shared.rs)
+after checking the corresponding leaf. The [conditional proof](../verification/space/README.md#user-copies)
+covers the walk across any mixture. It requires a stable, accurate view.
+Validating the concrete table selection, backing identity, translations and
+their stability through the byte transfer remains open under `PO-M4-COPY-VIEW`.
 
 | Page kind | Lifetime and relevant observations |
 | --- | --- |
@@ -142,7 +142,7 @@ leaf publication and withdrawal, and frame retirement in memory. Specify when
 bytes and pins belong to each side and when retry is safe. Start with ext4
 shared writeback. Exercise a failed staged read or pin, failed writeback followed
 by retry, and a terminal flush failure. Check mapping state, recovered file bytes
-and offline filesystem status independently. For `PO-M4-COPY-VIEW`, converge on
-one walk over typed observations of the four page kinds. Test both directions
-across a boundary, permission changes, fork, last-alias removal and rejection on
-the final page. These are follow-up gates for the proposed composition.
+and offline filesystem status independently.
+[Mixed-copy tests](../kernel/linux/src/shared_tests.rs) already exercise
+boundary crossings, permission changes, fork, final alias removal and
+rejection at the last page against the software table backend.

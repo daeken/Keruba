@@ -423,7 +423,7 @@
       "id": "M4-COPY-ADMISSION",
       "scope": "kernel/linux/src/access.rs, the permission loop used by Memory::check",
       "status": "conditionally_verified",
-      "claim": "Given the current authority and frame slices and stable PageSource observations, permits accepts all empty requests. A nonempty request succeeds exactly for an in-bounds range on the matching live active space with the right virtual page, space, active frame record and permission at every intersecting page. The proof covers selection and both outcomes of the software check. It excludes the hardware adapter, caller binding and byte transfer.",
+      "claim": "Given authoritative slices and a stable PageSource, permits accepts all empty requests. For nonempty requests it accepts exactly an in-bounds range on the active live space where every page has the selected address, generation and permission. Private pages must match an active frame record. Text aliases allow reads of read or execute leaves. Shared anonymous and file aliases allow reads of read or write leaves and writes only to write leaves. The proof covers both outcomes for mixed buffers. The hardware adapter, caller binding and transfer remain assumptions.",
       "check": "python3 -B verification/space/verify.py",
       "depends_on": [
         "TOOL-VERUS",
@@ -804,8 +804,8 @@
     {
       "id": "PO-M4-COPY-VIEW",
       "state": "open",
-      "scope": "kernel/linux/src/memory.rs CopyPages and Memory::{check,lookup,effect}, kernel/linux/src/platform.rs",
-      "detail": "Prove the supplied slices are authoritative and CopyPages reports the actual active root and exact page effects throughout an immutable view. Relate these observations to the hardware translations, including invalidation, and keep the mapping and authority stable until the actual copy finishes."
+      "scope": "kernel/linux/src/memory.rs CopyPages and Memory::{check,private_effect}, kernel/linux/src/shared.rs verified_alias and both hardware platform adapters",
+      "detail": "Prove the supplied slices are authoritative and CopyPages reports the active root and exact private or alias observation, including generation, backing kind, page, permission and live reference. Establish agreement between region selection, the frame and alias tables, and hardware translations including invalidation. Keep mappings and authority stable through the raw transfer."
     },
     {
       "id": "PO-M4-SMP",

@@ -271,8 +271,23 @@ impl access::PageSource for CopyPages<'_> {
         slot == self.space.key.slot && self.memory.mmu.active(slot)
     }
 
-    fn lookup(&self, page: usize) -> Option<Effect> {
-        self.memory.lookup(self.space, page)
+    // The walk has admitted the active space and supplies an aligned page.
+    // Share one region lookup between the alias and private-frame paths.
+    #[inline]
+    fn lookup(&self, page: usize) -> Option<access::Observation> {
+        let region = self.space.region(page)?;
+        #[cfg(keruba_shared)]
+        if let Some((entry, kind)) = self.memory.verified_alias(self.space, region, page) {
+            return Some(access::Observation::Alias(access::Alias {
+                kind,
+                space: self.space.key,
+                va: page,
+                perm: entry.perm(),
+            }));
+        }
+        self.memory
+            .private_effect(self.space, region, page)
+            .map(access::Observation::Private)
     }
 }
 
@@ -489,6 +504,9 @@ impl Memory {
         if self.alias(s, va).is_some() {
             return None;
         }
+        self.private_effect(s, region, va)
+    }
+    fn private_effect(&self, s: &Space, region: usize, va: usize) -> Option<Effect> {
         let frame = self.mmu.frame(s.key.slot, region, va)?;
         let e = retirement::current(self.ledger.records()[frame]).expect("leaf without live lease");
         assert!(e.space == s.key && e.va == va && e.frame == frame);
@@ -535,10 +553,6 @@ impl Memory {
     pub fn check(&self, s: &Space, addr: usize, len: usize, write: bool) -> Result<()> {
         if len != 0 {
             self.authorize(s);
-        }
-        #[cfg(keruba_shared)]
-        if s.has_aliases() {
-            return self.check_mixed(s, addr, len, write);
         }
         let pages = CopyPages {
             memory: self,

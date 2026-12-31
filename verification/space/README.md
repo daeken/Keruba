@@ -41,21 +41,26 @@ the transfer. [The specification](copy.rs) characterizes both acceptance
 and rejection. An empty request succeeds at any address without querying
 the root or pages. A nonempty request must end at or below 1 GiB and name
 the exact live generation of the active slot. Every intersecting 4 KiB
-page must return an effect for that page and space. The frame index must
-select an active record containing that exact effect. Reads require a
-readable permission and writes require write permission.
+page must have an observation for that address and space. Private frame
+observations must select an active record containing the exact effect.
+An immutable text alias admits reads with read or execute permission.
+Anonymous and file aliases admit reads with read or write permission,
+and writes with write permission.
 
 The loop uses the [range contract](../range/contract.rs) and maintains
 the condition for all pages preceding the cursor. A failed page witnesses
 rejection. Reaching the end establishes coverage of the whole request.
-The runner requires proof failures for eight separate changes to the
-executable logic, including testing a write as a read and stopping after
-one page. Host tests check actual mappings as well as the order of queries
-against a recorded view.
+The runner requires proof failures for fourteen changes to the executable
+logic, including accepting a stale alias generation, testing writes as
+reads, and stopping after one page. Hosted tests exercise mixed copies,
+permission changes, rejection at the final page, fork, and last alias
+removal. A recorded view checks which pages the walk queries.
 
 The proof is conditional on the `PageSource` contract. The service must
 supply the authoritative slices and `CopyPages` must report the actual
-active slot and a stable page mapping for each query. Establishing those
-facts from hardware, maintaining them through the physical transfer and
-checking the caller's binding remain open. The service also owns exact ID
-charges, exclusive sequencing, CPU withdrawal and complete slot drain.
+active slot and a stable page mapping for each query. For aliases this
+includes the correct backing kind, space generation, address and leaf
+permission. Those provider facts and their stability through the physical
+transfer remain open under `PO-M4-COPY-VIEW`. The service also owns exact
+ID charges, caller binding, exclusive sequencing, CPU withdrawal and
+complete slot drain.

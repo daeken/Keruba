@@ -22,6 +22,14 @@ MUTATIONS = (
     ("wrong page selected", "effect.va == page", "true"),
     ("write tested as read", "selected(slots, records, key, effect, write)",
      "selected(slots, records, key, effect, false)"),
+    ("wrong alias address accepted", "alias.va == page", "true"),
+    ("wrong alias slot accepted", "&& alias.space.slot == key.slot", ""),
+    ("stale alias generation accepted", "&& alias.space.generation == key.generation", ""),
+    ("immutable text written", "AliasKind::Text => !write &&", "AliasKind::Text =>"),
+    ("executable shared data read", "(!write && matches!(alias.perm, Perm::Read))",
+     "(!write && matches!(alias.perm, Perm::Read | Perm::Execute))"),
+    ("alias write tested as read", "selected_alias(alias, key, page, write)",
+     "selected_alias(alias, key, page, false)"),
     ("first page only", "walk = next;", "return true;"),
     ("valid request refused", "next_page(walk) else {\n                    return true;",
      "next_page(walk) else {\n                    return false;"),
@@ -83,6 +91,11 @@ def main():
             "cargo", "test", "--locked", "--offline", "-p", "keruba-linux",
             "--features", "image", "--bin", "keruba-linux", "--target", rust["host"],
             "memory::tests",
+        )
+        run(
+            "cargo", "test", "--locked", "--offline", "-p", "keruba-linux",
+            "--features", "image,server-root", "--bin", "keruba-linux", "--target", rust["host"],
+            "memory::shared::tests::mixed_copy",
         )
 
 

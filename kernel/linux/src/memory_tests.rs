@@ -730,7 +730,7 @@ fn unaligned_range_checks_every_page_and_excludes_the_end_page() {
 // Immutable translation snapshot with a log of pages requested by the range walk.
 struct Snapshot {
     active: usize,
-    leaves: [Option<Effect>; 3],
+    leaves: [Option<access::Observation>; 3],
     looked_up: std::cell::RefCell<Vec<usize>>,
     active_calls: std::cell::Cell<usize>,
 }
@@ -739,7 +739,7 @@ impl access::PageSource for Snapshot {
         self.active_calls.set(self.active_calls.get() + 1);
         slot == self.active
     }
-    fn lookup(&self, page: usize) -> Option<Effect> {
+    fn lookup(&self, page: usize) -> Option<access::Observation> {
         self.looked_up.borrow_mut().push(page);
         page.checked_sub(VA)
             .filter(|offset| offset % PAGE == 0)
@@ -754,7 +754,10 @@ fn access_walk_uses_real_authority_and_only_the_pages_in_range() {
         .unwrap();
     let mut pages = Snapshot {
         active: s.key.slot,
-        leaves: std::array::from_fn(|i| m.lookup(&s, VA + i * PAGE)),
+        leaves: std::array::from_fn(|i| {
+            m.lookup(&s, VA + i * PAGE)
+                .map(access::Observation::Private)
+        }),
         looked_up: Default::default(),
         active_calls: Default::default(),
     };
@@ -775,7 +778,7 @@ fn access_walk_uses_real_authority_and_only_the_pages_in_range() {
     pages.looked_up.borrow_mut().clear();
     pages.leaves[0] = pages.leaves[1];
     assert!(!check(&pages, VA, 1, false));
-    pages.leaves[0] = m.lookup(&s, VA);
+    pages.leaves[0] = m.lookup(&s, VA).map(access::Observation::Private);
     pages.looked_up.borrow_mut().clear();
     pages.leaves[2] = None;
     assert!(!check(&pages, VA + PAGE - 1, PAGE + 2, false));
@@ -797,7 +800,7 @@ fn access_rejects_inactive_wrong_space_and_out_of_range_records() {
     let effect = m.lookup(&s, VA).unwrap();
     let mut pages = Snapshot {
         active: s.key.slot,
-        leaves: [Some(effect), None, None],
+        leaves: [Some(access::Observation::Private(effect)), None, None],
         looked_up: Default::default(),
         active_calls: Default::default(),
     };
@@ -818,11 +821,82 @@ fn access_rejects_inactive_wrong_space_and_out_of_range_records() {
     };
     assert!(!read(&pages, &slots, records, wrong));
     assert!(!read(&pages, &slots, &records[..effect.frame], key));
-    pages.leaves[0] = Some(Effect {
+    pages.leaves[0] = Some(access::Observation::Private(Effect {
         frame: records.len(),
         ..effect
-    });
+    }));
     assert!(!read(&pages, &slots, records, key));
+    m.destroy(s);
+}
+
+#[test]
+fn access_checks_alias_kind_direction_and_exact_address_space() {
+    use access::{Alias, AliasKind, Observation};
+
+    let (mut m, s) = mapped(1);
+    let key = s.key;
+    let mut pages = Snapshot {
+        active: key.slot,
+        leaves: [m.lookup(&s, VA).map(Observation::Private), None, None],
+        looked_up: Default::default(),
+        active_calls: Default::default(),
+    };
+    let check = |pages: &Snapshot, write| {
+        access::permits(
+            pages,
+            &m.live,
+            m.ledger.records(),
+            key,
+            VA + PAGE - 1,
+            2,
+            write,
+        )
+    };
+    let mut alias = Alias {
+        kind: AliasKind::Text,
+        space: key,
+        va: VA + PAGE,
+        perm: Perm::Execute,
+    };
+    for (kind, perm, readable, writable) in [
+        (AliasKind::Text, Perm::Execute, true, false),
+        (AliasKind::Text, Perm::Write, false, false),
+        (AliasKind::Anonymous, Perm::Write, true, true),
+        (AliasKind::Anonymous, Perm::Execute, false, false),
+        (AliasKind::File, Perm::Read, true, false),
+        (AliasKind::File, Perm::None, false, false),
+    ] {
+        alias.kind = kind;
+        alias.perm = perm;
+        pages.leaves[1] = Some(Observation::Alias(alias));
+        assert_eq!(check(&pages, false), readable);
+        assert_eq!(check(&pages, true), writable);
+    }
+    let alias = Alias {
+        perm: Perm::Write,
+        ..alias
+    };
+    for wrong in [
+        Alias { va: VA, ..alias },
+        Alias {
+            space: SpaceKey {
+                slot: key.slot + 1,
+                ..key
+            },
+            ..alias
+        },
+        Alias {
+            space: SpaceKey {
+                generation: key.generation + 1,
+                ..key
+            },
+            ..alias
+        },
+    ] {
+        pages.leaves[1] = Some(Observation::Alias(wrong));
+        assert!(!check(&pages, false));
+        assert!(!check(&pages, true));
+    }
     m.destroy(s);
 }
 
