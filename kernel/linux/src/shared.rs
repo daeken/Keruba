@@ -111,6 +111,9 @@ impl Page {
 struct AliasPlan {
     slots: [u16; SLOTS],
     missing: usize,
+    // Reservations on this inode outside the requested interval. An
+    // overlapping writable alias never adds another writeback page.
+    writers_outside: usize,
 }
 const FRESH: u16 = 1 << 15;
 const _: () = assert!(SLOTS < FRESH as usize);
@@ -170,42 +173,43 @@ impl Tables {
         let mut plan = AliasPlan {
             slots: [0; SLOTS],
             missing: (end - start) / PAGE,
+            writers_outside: 0,
         };
         if self.used != 0 {
             for (slot, page) in self.live_pages().iter().enumerate() {
-                if page.node == Some(node) && (start..end).contains(&page.offset) {
+                if page.node != Some(node) {
+                    continue;
+                }
+                if (start..end).contains(&page.offset) {
                     let i = (page.offset - start) / PAGE;
                     assert_eq!(plan.slots[i], 0);
                     plan.slots[i] = (slot + 1) as u16;
                     plan.missing -= 1;
+                } else if page.write_reserved {
+                    plan.writers_outside += 1;
                 }
             }
         }
         plan
     }
     // Claim only unoccupied slots, without changing any page or mapping.
-    // The original 16 MiB bound on possible writeback remains in force.
+    // drain_matching commits one inode at a time. Keep its existing 16 MiB
+    // writeback bound even when several files share the larger cache.
     fn assign(&self, plan: &mut AliasPlan, count: usize, writable: bool) -> Result<()> {
-        if plan.missing > self.capacity() - self.used {
+        if plan.missing > self.capacity() - self.used
+            || (writable && plan.writers_outside + count > BASE_SLOTS)
+        {
             return Err(NO_MEMORY);
         }
         let mut free = self.pages[..self.capacity()]
             .iter()
             .enumerate()
             .filter(|(_, p)| p.node.is_none());
-        let mut writers = self.write_reserved;
         for i in 0..count {
-            let reserved = if let Some(index) = plan.at(i) {
-                self.pages[index].write_reserved
-            } else {
+            if plan.at(i).is_none() {
                 let (index, _) = free.next().expect("checked free file-cache capacity");
                 plan.slots[i] = FRESH | (index + 1) as u16;
-                false
-            };
-            writers += usize::from(writable && !reserved);
-        }
-        if writers > BASE_SLOTS {
-            return Err(NO_MEMORY);
+            }
         }
         Ok(())
     }
@@ -305,7 +309,7 @@ impl Memory {
             if e.writable() && !page.write_reserved {
                 page.write_reserved = true;
                 self.shared.write_reserved += 1;
-                assert!(self.shared.write_reserved <= BASE_SLOTS);
+                assert!(self.shared.write_reserved <= self.shared.used);
             }
             page.users += 1;
             page.user_writable |= e.perm() == Perm::Write;

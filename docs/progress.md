@@ -61,8 +61,14 @@ lets processes share identical executable pages. The shared file cache
 can grow from 16 to 46 MiB when boot data leaves the optional bank
 free. The [proof](../verification/shared-cache/README.md) covers the
 geometry. Running Python and journald still relies on tests.
-Keruba preserves file and directory ACLs on disk without enforcing
-them. All processes run as root in a private VM. Threads that share an
+A reboot from a Linux-written disk exercised features absent on the
+pristine image. Linux creates a journal with an inherited file access
+ACL. [Keruba preserves it](../compat/ext4/XATTR.md) when writing file
+data. During journal rotation, two files can each have an 8 MiB mapping
+while other writable mappings remain open. Keruba now limits
+[writeback reservations](linux-storage.md#shared-file-mappings)
+to 16 MiB per file, matching the unit of writeback. Keruba preserves
+ACLs on disk without enforcing them. All processes run as root in a private VM. Threads that share an
 address space, netlink and several cgroup features remain open.
 
 ## Alpine on AArch64

@@ -164,9 +164,13 @@ header and keeps using it while `fallocate` extends the file. The
 [shared page pool](linux-initramfs.md) has 16 MiB. On Server it grows
 to 46 MiB if the boot inputs leave the optional area free. This lets a
 single process map a 31.6 MiB library while journald has its journal
-mapped. At most 16 MiB of distinct pages can carry write permission or
-the right to request it later, keeping writeback within the original
-budget. The file data arena is separate (16 MiB on `--large-root` or
+mapped. Each file can reserve 16 MiB of distinct pages for writing.
+This includes aliases through writable descriptors that could gain
+write access later. Two aliases of the same page share a reservation.
+The kernel writes one inode at a time, so a rotating journal can map
+its next file before closing the old one. All files together still
+have to fit in the shared pool. The file data arena is separate
+(16 MiB on `--large-root` or
 44 MiB on `--server-root`). Files can be larger than either pool.
 
 When admitting a mapping, Keruba makes one pass over the page table

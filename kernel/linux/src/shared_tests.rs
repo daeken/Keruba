@@ -465,3 +465,70 @@ fn optional_file_cache_stays_disjoint_from_text_and_preserves_writeback_budget()
     m.destroy(s);
     m.shared.assert_drained();
 }
+
+#[cfg(feature = "server-root")]
+#[test]
+fn journal_rotation_reserves_each_file_once_and_rejects_later_single_file_overflow() {
+    let size = BASE_SLOTS * PAGE;
+    let mut ram = std::vec![0; size + 4 * PAGE];
+    let mut fs = Vfs::new(&mut ram);
+    let root = fs.mkdir(ROOT, b"run", 0o755, 0).unwrap();
+    fs.mount_tmpfs(root, b"tmpfs", 0, Options::parse(b"size=32M").unwrap())
+        .unwrap();
+    let mut make = |path: &[u8], len: usize| {
+        let n = fs
+            .open(
+                ROOT,
+                path,
+                OpenOptions {
+                    read: true,
+                    write: true,
+                    create: true,
+                    mode: 0o600,
+                    ..OpenOptions::default()
+                },
+            )
+            .unwrap();
+        fs.fallocate_tmpfs(n, 0, 0, len as i64).unwrap();
+        n
+    };
+    let old = make(b"run/old", size + PAGE);
+    let next = make(b"run/new", PAGE);
+    let mut m = test_bank();
+    m.enable_extra_shared();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+
+    // A read-only mapping through a writable descriptor can gain write
+    // access later. It already consumes the full reserve for this inode.
+    m.map_shared(
+        &mut s,
+        &mut fs,
+        Mapping {
+            range: VA..VA + size,
+            perm: Perm::Read,
+            ..mapping(old, VA)
+        },
+    )
+    .unwrap();
+    let alias = VA + size;
+    m.map_shared(&mut s, &mut fs, mapping(old, alias)).unwrap();
+    assert_eq!(m.shared.write_reserved, BASE_SLOTS);
+    let fresh = alias + PAGE;
+    let overflow = Mapping {
+        offset: size,
+        ..mapping(old, fresh)
+    };
+    assert_eq!(m.map_shared(&mut s, &mut fs, overflow), Err(NO_MEMORY));
+    assert!(!m.mapped(&s, fresh));
+
+    m.map_shared(&mut s, &mut fs, mapping(next, fresh)).unwrap();
+    assert_eq!(m.shared.write_reserved, BASE_SLOTS + 1);
+    m.write(&s, alias, b"old").unwrap();
+    m.write(&s, fresh, b"new").unwrap();
+    m.destroy(s);
+    m.release_idle(&mut fs);
+    m.shared.assert_drained();
+    assert_eq!(&fs.regular(old).unwrap()[..3], b"old");
+    assert_eq!(&fs.regular(next).unwrap()[..3], b"new");
+}
