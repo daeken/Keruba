@@ -9,6 +9,7 @@ pub enum Control {
     OsType,
     OsRelease,
     PidMax,
+    CapLastCap,
     OpenFiles,
     FileMax,
 }
@@ -31,6 +32,7 @@ const ENTRIES: &[(usize, &[u8], Control)] = &[
     (KERNEL, b"ostype", OsType),
     (KERNEL, b"osrelease", OsRelease),
     (KERNEL, b"pid_max", PidMax),
+    (KERNEL, b"cap_last_cap", CapLastCap),
     (FS, b"nr_open", OpenFiles),
     (FS, b"file-max", FileMax),
 ];
@@ -75,6 +77,8 @@ mod tests {
         let files = fs.lookup(p, b"sys/fs/file-max", true).unwrap();
         assert_eq!(fs.info(old), Ok(Some(Info::Control(BootId))));
         assert_eq!(fs.info(files), Ok(Some(Info::Control(FileMax))));
+        let last = fs.lookup(p, b"sys/kernel/cap_last_cap", true).unwrap();
+        assert_eq!(fs.info(last), Ok(Some(Info::Control(CapLastCap))));
         assert_eq!(fs.chmod(old, 0o600), Err(30));
         fs.umount_proc(p).unwrap();
         fs.mount_proc(p).unwrap();

@@ -14,7 +14,7 @@ pub(crate) const SYS_RESOURCE: u64 = 1 << 24;
 pub(crate) const SYS_TIME: u64 = 1 << 25;
 const SUPPORTED: u64 =
     CHOWN | FOWNER | SETGID | SETPCAP | SYS_ADMIN | SYS_BOOT | SYS_NICE | SYS_RESOURCE | SYS_TIME;
-const LAST: usize = 40;
+pub(crate) const LAST: usize = 40;
 const V1: u32 = 0x1998_0330;
 const V2: u32 = 0x2007_1026;
 const V3: u32 = 0x2008_0522;

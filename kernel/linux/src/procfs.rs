@@ -355,6 +355,7 @@ impl Kernel<'_> {
                     Control::OsType=>text.push(b"Keruba\n"),
                     Control::OsRelease=>text.push(concat!(env!("CARGO_PKG_VERSION"),"\n").as_bytes()),
                     Control::PidMax=>writeln!(text,"{}",i32::MAX),
+                    Control::CapLastCap=>writeln!(text,"{}",crate::system::caps::LAST),
                     Control::OpenFiles=>writeln!(text,"{}",fd::MAX_FDS),
                     Control::FileMax=>writeln!(text,"{}",fd::MAX_OFD),
                 }
