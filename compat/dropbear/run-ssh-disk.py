@@ -86,17 +86,18 @@ def boot(args, fixture, out, case, record, previous):
         raise RunError("read-only guest changed the disk")
     if not args.read_only and record["after"] == record["before"]:
         raise RunError("writable guest left the disk unchanged")
-    (out / "e2fsck.log").write_text(DISK["check"](args.disk))
+    (out / "e2fsck.log").write_text(DISK["check"](args.disk, x86=args.x86_64))
     record["evidence_sha256"] = {p.name: SSH["sha"](p) for p in sorted(out.iterdir()) if p.is_file()}
     record["result"] = "pass"
 
 
 def run(args, results):
     results["binaries"] = SSH["checked_artifacts"](args)
-    if SSH["sha"](args.linux_image) != SSH["M4"]["LINUX_IMAGE_SHA"]:
+    expected = SSH["X86"]["LINUX_SHA"] if args.x86_64 else SSH["M4"]["LINUX_IMAGE_SHA"]
+    if SSH["sha"](args.linux_image) != expected:
         raise RunError("expected the pinned Linux Image")
     args.disk = args.out / "data.img"
-    previous = DISK["create"](args.disk, journal=True, inodes=4096, empty=True)
+    previous = DISK["create"](args.disk, journal=True, inodes=4096, empty=True, x86=args.x86_64)
     for readonly, phases in ((False, ("create", "append")), (True, ("inspect", "inspect"))):
         args.read_only = readonly
         with SSH["prepare_fixture"](args) as fixture:
@@ -115,12 +116,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", dest="keruba", type=Path, required=True,
                         help="Keruba Image built with --network --disk")
-    parser.add_argument("--linux-image", type=Path, default=SSH["ORACLE"] / "6.12.121/out/Image")
+    parser.add_argument("--linux-image", type=Path)
     parser.add_argument("--out", type=Path, required=True, help="fresh private output directory")
     SSH["add_tool_args"](parser)
     SSH["add_cpu_arg"](parser)
     parser.set_defaults(extended=False, pty=False, applets=())
     args = parser.parse_args(argv)
+    SSH["resolve_tools"](parser, args)
+    args.linux_image = args.linux_image or (SSH["X86"]["GUESTBIN"] / "bzImage" if args.x86_64 else SSH["ORACLE"] / "6.12.121/out/Image")
     for key in ("keruba", "linux_image", "out", "busybox", "dropbear", "dropbearkey"):
         setattr(args, key, getattr(args, key).expanduser().resolve())
     try:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exercise public-key SSH to a disposable AArch64 QEMU guest on host loopback."""
+"""Exercise public-key SSH to a disposable QEMU guest on host loopback."""
 
 import argparse
 import base64
@@ -25,6 +25,7 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+X86 = runpy.run_path(str(HERE.parents[1] / "scripts/linux_x86.py"))
 ORACLE = Path.home() / "keruba-oracle"
 M4_RUNNER = HERE.parent / "run-busybox-reference.py"
 M4 = runpy.run_path(str(M4_RUNNER))
@@ -189,15 +190,19 @@ def checked_artifacts(args):
         (name, digest) for digest, name in
         (line.split() for line in (HERE / "artifacts.sha256").read_text().splitlines())
     )
+    busybox_sha = BUSYBOX_SHA
+    if getattr(args, "x86_64", False):
+        busybox_sha = X86["BUSYBOX_SHA"]
+        expected = {"dropbear": X86["DROPBEAR_SHA"], "dropbearkey": X86["DROPBEARKEY_SHA"]}
     for path, digest in (
-        (args.busybox, BUSYBOX_SHA),
+        (args.busybox, busybox_sha),
         (args.dropbear, expected["dropbear"]),
         (args.dropbearkey, expected["dropbearkey"]),
     ):
         if sha(path) != digest:
             raise RunError(f"artifact digest changed: {path}")
     return {
-        "busybox": {"path": str(args.busybox), "sha256": BUSYBOX_SHA},
+        "busybox": {"path": str(args.busybox), "sha256": busybox_sha},
         "dropbear": {"path": str(args.dropbear), "sha256": expected["dropbear"]},
         "dropbearkey": {"path": str(args.dropbearkey), "sha256": expected["dropbearkey"]},
     }
@@ -238,9 +243,8 @@ def quiet_key_command(command, env):
     return result.stdout
 
 
-def create_keys(args, root):
-    """Create separate server and client fixtures under the private directory."""
-    env = {**HOST_ENV, "HOME": str(Path.home())}
+def container_host_key(args, isolated, env):
+    platform = "linux/amd64" if getattr(args, "x86_64", False) else "linux/arm64"
     docker = [tool(args.docker), "--context", args.docker_context]
     endpoint = quiet_key_command(
         [*docker, "context", "inspect", args.docker_context, "--format", "{{.Endpoints.docker.Host}}"],
@@ -248,16 +252,32 @@ def create_keys(args, root):
     ).strip()
     if not endpoint.startswith(b"unix://"):
         raise RunError("the Dropbear key helper requires a local Docker Unix socket")
-    isolated = root / "server"
-    isolated.mkdir(mode=0o700)
-    host_public = quiet_key_command(
+    return quiet_key_command(
         [*docker, "run", "--rm", "--pull=never", "--network", "none", "--read-only",
          "--ulimit", "core=0:0", "--log-driver", "none",
-         "--platform", "linux/arm64", "--user", f"{os.getuid()}:{os.getgid()}",
+         "--platform", platform, "--user", f"{os.getuid()}:{os.getgid()}",
          "-v", f"{isolated}:/keys", "-v", f"{args.dropbearkey}:/dropbearkey:ro",
          CONTAINER, "/dropbearkey", "-t", "ed25519", "-f", "/keys/host"],
         env,
     )
+
+def native_helper(args):
+    return (getattr(args, "x86_64", False) and sys.platform == "linux"
+            and os.uname().machine == "x86_64")
+
+
+def create_keys(args, root):
+    """Create separate server and client fixtures under the private directory."""
+    env = {**HOST_ENV, "HOME": str(Path.home())}
+    isolated = root / "server"
+    isolated.mkdir(mode=0o700)
+    if native_helper(args):
+        if sha(args.dropbearkey) != X86["DROPBEARKEY_SHA"]:
+            raise RunError("unexpected x86-64 dropbearkey binary")
+        host_public = quiet_key_command(
+            [str(args.dropbearkey.resolve()), "-t", "ed25519", "-f", str(isolated / "host")], env)
+    else:
+        host_public = container_host_key(args, isolated, env)
     identity = generate_identity(args, root / "client")
     host = isolated / "host"
     if any(stat.S_IMODE(path.stat().st_mode) & 0o077 for path in (identity, host)):
@@ -281,7 +301,7 @@ def generate_identity(args, path):
     return path
 
 
-def make_archive(busybox, server, host, authorized, pty=False, applets=(), *, disk_mode=None):
+def make_archive(busybox, server, host, authorized, pty=False, applets=(), *, disk_mode=None, x86=False):
     directory = stat.S_IFDIR
     file = stat.S_IFREG
     device = stat.S_IFCHR
@@ -301,7 +321,7 @@ def make_archive(busybox, server, host, authorized, pty=False, applets=(), *, di
         ENTRY("dev/console", device | 0o600, major=5, minor=1),
         ENTRY("dev/null", device | 0o666, major=1, minor=3),
         ENTRY("dev/tty", device | 0o666, major=5, minor=0),
-        ENTRY("dev/ttyAMA0", device | 0o600, major=204, minor=64),
+        ENTRY("dev/ttyS0" if x86 else "dev/ttyAMA0", device | 0o600, major=4 if x86 else 204, minor=64),
         ENTRY("dev/random", device | 0o666, major=1, minor=8),
         ENTRY("dev/urandom", device | 0o666, major=1, minor=9),
         ENTRY("dev/ptmx", device | 0o666, major=5, minor=2),
@@ -547,7 +567,7 @@ def prepare_fixture(args):
             denied_identity.with_suffix(".pub").unlink()
         archive = make_archive(
             args.busybox.read_bytes(), args.dropbear.read_bytes(), host, authorized, args.pty,
-            args.applets,
+            args.applets, x86=getattr(args, "x86_64", False),
             disk_mode=("ro" if args.read_only else "rw") if getattr(args, "disk", None) else None,
         )
         archive_file = root / "initramfs.cpio"
@@ -564,13 +584,14 @@ def launch_guest(args, out, results, fixture=None, *, cpus=1):
     qemu = tool(args.qemu)
     version = subprocess.check_output([qemu, "--version"], env=HOST_ENV, text=True).splitlines()[0]
     match = re.fullmatch(r"QEMU emulator version ([^ ]+)(?: .*)?", version)
-    if match is None or match[1] != QEMU_VERSION:
+    x86 = getattr(args, "x86_64", False)
+    if match is None or (not x86 and match[1] != QEMU_VERSION):
         raise RunError(f"expected QEMU {QEMU_VERSION}; found {version}")
     results["qemu"] = {"path": qemu, "version": version, "sha256": sha(Path(qemu))}
     ssh = tool(args.ssh)
     ssh_version = subprocess.check_output([ssh, "-V"], env=HOST_ENV, stderr=subprocess.STDOUT, text=True).strip()
     results["ssh"] = {"path": ssh, "version": ssh_version, "sha256": sha(Path(ssh))}
-    results["dropbearkey_container"] = CONTAINER
+    results["dropbearkey_container"] = None if native_helper(args) else CONTAINER
     reuse = fixture is not None
     private = nullcontext(fixture) if reuse else prepare_fixture(args)
     with (
@@ -583,8 +604,14 @@ def launch_guest(args, out, results, fixture=None, *, cpus=1):
         known = secret.root / f"known_hosts-{port}"
         write_private(known, f"[127.0.0.1]:{port} ".encode("ascii") + secret.host_public + b"\n")
         results["archive"] = {"bytes": secret.archive_size, "sha256": secret.archive_sha256}
-        command = qemu_command(qemu, args.kernel, str(secret.archive), out / "serial.log", port, cpus=cpus)
-        if getattr(args, "disk", None):
+        if x86:
+            command = X86["qemu_command"](
+                qemu, args.kernel, secret.archive, cpus=cpus, accel=args.accel, network=True,
+                serial=out / "serial.log", port=port, disk=getattr(args, "disk", None),
+                readonly=getattr(args, "read_only", False))
+        else:
+            command = qemu_command(qemu, args.kernel, str(secret.archive), out / "serial.log", port, cpus=cpus)
+        if not x86 and getattr(args, "disk", None):
             data = runpy.run_path(str(HERE.parents[1] / "scripts/linux_disk.py"))
             command.extend(data["block_options"](args.disk, args.read_only))
         client_command = ssh_command(ssh, port, str(secret.identity), str(known))
@@ -630,14 +657,23 @@ def execute(args, out, results, fixture=None, *, cpus=1):
 
 
 def add_tool_args(parser):
-    parser.add_argument("--busybox", type=Path, default=ORACLE / "m4-busybox/build/busybox")
-    parser.add_argument("--dropbear", type=Path, default=ORACLE / "dropbear/build-c/dropbear")
-    parser.add_argument("--dropbearkey", type=Path, default=ORACLE / "dropbear/build-c/dropbearkey")
-    parser.add_argument("--qemu", default="qemu-system-aarch64")
+    X86["options"](parser)
+    parser.add_argument("--busybox", type=Path)
+    parser.add_argument("--dropbear", type=Path)
+    parser.add_argument("--dropbearkey", type=Path)
+    parser.add_argument("--qemu")
     parser.add_argument("--ssh", default="ssh")
     parser.add_argument("--ssh-keygen", default="ssh-keygen")
     parser.add_argument("--docker", default="docker")
     parser.add_argument("--docker-context", default="desktop-linux")
+
+
+def resolve_tools(parser, args):
+    X86["defaults"](parser, args)
+    args.busybox = args.busybox or ORACLE / "m4-busybox/build/busybox"
+    args.dropbear = args.dropbear or ORACLE / "dropbear/build-c/dropbear"
+    args.dropbearkey = args.dropbearkey or ORACLE / "dropbear/build-c/dropbearkey"
+    args.qemu = args.qemu or "qemu-system-aarch64"
 
 
 def add_cpu_arg(parser):
@@ -654,6 +690,7 @@ def main(argv=None):
     parser.add_argument("--pty", action="store_true", help="drive a separate interactive session using a real allocated guest PTY")
     parser.set_defaults(applets=())
     args = parser.parse_args(argv)
+    resolve_tools(parser, args)
     for attribute in ("kernel", "busybox", "dropbear", "dropbearkey", "out"):
         setattr(args, attribute, getattr(args, attribute).resolve())
     out = args.out

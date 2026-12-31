@@ -98,7 +98,7 @@ def compare_raw(baseline, actual):
 
 def run(args, out, manifest):
     image = args.linux
-    expected_linux = DRIVER["M4"]["LINUX_IMAGE_SHA"]
+    expected_linux = DRIVER["X86"]["LINUX_SHA"] if getattr(args, "x86_64", False) else DRIVER["M4"]["LINUX_IMAGE_SHA"]
     if DRIVER["sha"](image) != expected_linux:
         raise RunError("Linux Image differs from the pinned M4 reference")
     kernels = {"linux": image, "keruba": args.keruba}
@@ -159,12 +159,14 @@ def run(args, out, manifest):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     default_linux = DRIVER["ORACLE"] / "6.12.121/out/Image"
-    parser.add_argument("--linux", type=Path, default=default_linux)
-    parser.add_argument("--keruba", type=Path, required=True, help="reviewed raw AArch64 Keruba Image")
+    parser.add_argument("--linux", type=Path)
+    parser.add_argument("--keruba", type=Path, required=True, help="Keruba network kernel")
     parser.add_argument("--out", type=Path, required=True, help="fresh private evidence directory")
     DRIVER["add_tool_args"](parser)
     parser.set_defaults(extended=True, pty=True, applets=())
     args = parser.parse_args(argv)
+    DRIVER["resolve_tools"](parser, args)
+    args.linux = args.linux or (DRIVER["X86"]["GUESTBIN"] / "bzImage" if args.x86_64 else default_linux)
     for name in ("linux", "keruba", "out", "busybox", "dropbear", "dropbearkey"):
         setattr(args, name, getattr(args, name).resolve())
     out = args.out

@@ -35,7 +35,7 @@ def inputs(network):
 
 
 def harness(network, smp=False):
-    paths = ["scripts/linux_check.py", "scripts/linux_smoke.py", "scripts/linux_shell.py",
+    paths = ["scripts/linux_check.py", "scripts/linux_smoke.py", "scripts/linux_shell.py", "scripts/linux_x86.py",
              "scripts/linux_smp.py", "scripts/linux_cpus_test.py",
              "kernel/linux/tests/*", "kernel/m3-fixture-probe/fixture/fixture",
              BUSYBOX, "compat/test_run_busybox_reference.py", "compat/m4/**/*",

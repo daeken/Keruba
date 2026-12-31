@@ -133,6 +133,7 @@ def main():
     DRIVER['add_cpu_arg'](parser)
     parser.set_defaults(extended=False, pty=True, applets=())
     args = parser.parse_args()
+    DRIVER["resolve_tools"](parser, args)
     for name in ('kernel', 'out', 'busybox', 'dropbear', 'dropbearkey'):
         setattr(args, name, getattr(args, name).resolve())
     if args.out.is_relative_to(HERE.parents[1]):

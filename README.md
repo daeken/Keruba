@@ -27,6 +27,23 @@ Type `exit` to shut down. Use `--accel tcg` for software emulation.
 Supply `--linux-image /path/to/bzImage` to boot Linux with the same archive.
 `scripts/linux_build.sh --x86_64` builds just the kernel and prints its path.
 
+The same flag selects x86-64 in the disk and SSH launchers. For example,
+create a new journaled disk and boot directly from it with no initrd.
+
+```sh
+python3 -B scripts/linux_disk.py --x86_64 --cpus 4 --create --journal --root x64.img
+python3 -B scripts/linux_disk.py --x86_64 --cpus 4 --root x64.img
+python3 -B scripts/linux_ssh.py --x86_64 --cpus 4 --disk x64.img
+```
+
+Use a fresh path with `--create`. Each session owns the disk until it
+shuts down. The SSH command boots from RAM, mounts the image at `/mnt`
+and uses disposable keys with a loopback-only port. Linux hosts use
+local e2fsprogs on private copies and the pinned native `dropbearkey`.
+Keep `dropbear` and `dropbearkey` alongside the x86-64 BusyBox.
+The x86-64 guest has also passed a four-boot SSH disk exchange with Linux
+and the native process, signal, timer and SMP probes on KVM.
+
 ## Run BusyBox on Keruba
 
 The AArch64 image boots an **external initramfs** or a

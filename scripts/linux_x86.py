@@ -8,6 +8,8 @@ import sys
 MACHINE = "pc-q35-9.2"
 DEFAULT_QEMU = "qemu-system-x86_64"
 DEFAULT_ACCEL = "kvm" if sys.platform.startswith("linux") else "tcg"
+LINUX_SHA = "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15"
+DROPBEARKEY_SHA = "c4bc293d745377bc245cd1b1a9c7b5d05a298c945c2647bf30ffcccf372e5cf6"
 GUESTBIN = Path.home() / "keruba-oracle/x86_64/guestbin"
 BUSYBOX_SHA = "37a231ea6e957223e8961bcca06bdeafb13587a6530b5ff21fb8240ecd352346"
 DROPBEAR_SHA = "4ad0212d7a68ceada18af4cfbc9206e2eb2af4e2d01c204c88f657eb55543709"
@@ -25,7 +27,7 @@ def defaults(parser, args):
         return
     args.accel = args.accel or DEFAULT_ACCEL
     for name, value in (("qemu", DEFAULT_QEMU), ("busybox", GUESTBIN / "busybox"),
-                        ("dropbear", GUESTBIN / "dropbear")):
+                        ("dropbear", GUESTBIN / "dropbear"), ("dropbearkey", GUESTBIN / "dropbearkey")):
         if hasattr(args, name) and not getattr(args, name):
             setattr(args, name, value)
 

@@ -51,7 +51,7 @@ def source_inputs():
 
 def harness_inputs():
     return fingerprint(['scripts/linux_disk_check.py', 'scripts/linux_disk.py',
-                        'scripts/linux_shell.py', 'scripts/linux_smoke.py', 'scripts/smoke.py',
+                        'scripts/linux_shell.py', 'scripts/linux_x86.py', 'scripts/linux_smoke.py', 'scripts/smoke.py',
                         'scripts/rust_tools.py', 'scripts/linux_build.sh',
                         'compat/run-busybox-reference.py', 'compat/ext4/**/*',
                         'compat/shell/**/*', 'compat/smoke/**/*'])

@@ -5,7 +5,9 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import runpy
 import struct
+import sys
 import subprocess
 import tarfile
 import tempfile
@@ -17,14 +19,17 @@ HELLO = b'KERUBA-EXT4-RW\n'
 FEATURES = 'none,extent,filetype,sparse_super,large_file,extra_isize,dir_nlink'
 MODERN_FEATURES = '^has_journal'
 JOURNAL_FEATURES = 'has_journal'
+# Match the pinned container's modern masks even on hosts whose mke2fs
+# enables orphan_file or metadata_csum_seed by default.
+NATIVE_MODERN = ('none,ext_attr,resize_inode,dir_index,filetype,extent,64bit,flex_bg,'
+                 'sparse_super,large_file,huge_file,dir_nlink,extra_isize,metadata_csum')
 ROOT = Path(__file__).resolve().parents[2]
+X86 = runpy.run_path(str(ROOT / 'scripts/linux_x86.py'))
 BOOT_APPLETS = tuple('ash awk basename cat chmod chown clear cmp cp cut date dd diff dirname du echo env false find grep gunzip gzip head hexdump id kill ln ls mkdir mkfifo mknod mv nproc printf ps pwd readlink realpath rm rmdir sed seq sh sleep sort stat stty sync tail tar taskset tee test touch tr true truncate tty uname uniq uptime vi wc which whoami xargs mount umount df'.split())
 UUID = '11111111-2222-4333-8444-555555555555'
 
 _CREATE = r'''set -eu
 export E2FSPROGS_FAKE_TIME=1700000000 TZ=UTC
-mkdir /work
-cd /work
 tar xf -
 truncate -s "$1" image
 if [ "$6" = default ]; then
@@ -39,18 +44,18 @@ e2fsck -fn image >&2
 cat image
 '''
 _CHECK = r'''set -eu
-cat > /tmp/image
-LC_ALL=C e2fsck -fn /tmp/image
+cat > "$1"
+LC_ALL=C e2fsck -fn "$1"
 '''
 _COMMANDS = '''cd /
-write /work/hello hello
+write ./hello hello
 mkdir etc
-write /work/config etc/fixture.conf
+write ./config etc/fixture.conf
 ln hello hello-hardlink
 set_inode_field hello links_count 2
 symlink hello-link hello
 mkdir bin
-write /work/busybox bin/busybox
+write ./busybox bin/busybox
 symlink bin/sh busybox
 mkdir sbin
 symlink sbin/init /bin/busybox
@@ -70,12 +75,30 @@ def _docker(script, *args):
             CONTAINER, 'sh', '-c', script, 'fixture', *map(str, args)]
 
 
-def _tar_input(empty, busybox, boot=False):
+def tools(script, *args, native=False):
+    """Use isolated scratch files only. No loop devices or host mounts."""
+    if not native:
+        return _docker('mkdir /work && cd /work || exit 1\n' + script, *args)
+    setup = """set -eu
+export LC_ALL=C
+dir=$(mktemp -d)
+trap 'rm -rf -- "$dir"' EXIT
+cd "$dir"
+"""
+    return ['sh', '-c', setup + script, 'fixture', *map(str, args)]
+
+
+def use_native(x86):
+    return x86 and sys.platform == 'linux'
+
+
+def _tar_input(empty, busybox, boot=False, *, x86=False):
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode='w') as archive:
         if not empty:
             executable = Path(busybox).read_bytes()
-            if hashlib.sha256(executable).hexdigest() != BUSYBOX_SHA256:
+            expected = X86['BUSYBOX_SHA'] if x86 else BUSYBOX_SHA256
+            if hashlib.sha256(executable).hexdigest() != expected:
                 raise ValueError('busybox does not match the pinned SHA-256')
             payloads = [('hello', HELLO, 0o644),
                         ('config', b'keruba=ext4\n', 0o644),
@@ -83,14 +106,15 @@ def _tar_input(empty, busybox, boot=False):
                         ('busybox', executable, 0o755)]
             if boot:
                 payloads.extend([
-                    ('inittab', (ROOT / 'compat/shell/inittab').read_bytes(), 0o644),
+                    ('inittab', (ROOT / 'compat/shell/inittab').read_bytes().replace(
+                        b'ttyAMA0', b'ttyS0' if x86 else b'ttyAMA0'), 0o644),
                     ('profile', (ROOT / 'compat/shell/profile').read_bytes(), 0o644),
                     ('passwd', b'root:x:0:0:root:/root:/bin/sh\n', 0o644),
                     ('group', b'root:x:0:\n', 0o644),
                 ])
                 commands = _COMMANDS + 'mkdir dev/pts\n' + ''.join(
                     f'symlink bin/{name} busybox\n' for name in BOOT_APPLETS if name != 'sh')
-                commands += ''.join(f'write /work/{name} etc/{name}\n'
+                commands += ''.join(f'write ./{name} etc/{name}\n'
                                     for name in ('inittab', 'profile', 'passwd', 'group'))
                 payloads = [(name, commands.encode() if name == 'commands' else content, mode)
                             for name, content, mode in payloads]
@@ -138,27 +162,30 @@ def _check_generated_geometry(source, size_mib, group_blocks, groups):
         raise RuntimeError('formatter changed the requested filesystem geometry')
 
 
-def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=False, modern=False, journal=False, blocks_per_group=None):
+def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=False, modern=False, journal=False, blocks_per_group=None, *, x86=False):
     """Create a new image exclusively; return its SHA-256. Never overwrite a file."""
     group_blocks, groups = _geometry(size_mib, modern, journal, blocks_per_group)
     if inodes not in ((256, 512, 4096) if modern or journal else (256, 512)):
         raise ValueError('inodes must be 256 or 512 (4096 also supported with modern=True or journal=True)')
     if empty and boot:
         raise ValueError('empty and boot are mutually exclusive')
-    payload = _tar_input(empty, busybox, boot)
+    features = JOURNAL_FEATURES if journal else MODERN_FEATURES if modern else FEATURES
+    if use_native(x86) and (modern or journal):
+        features = NATIVE_MODERN + (',has_journal' if journal else '')
+    payload = _tar_input(empty, busybox, boot, x86=x86)
     output = Path(output)
     # Build elsewhere first, then exclusively create the requested output.
     with tempfile.NamedTemporaryFile() as generated:
-        proc = subprocess.run(_docker(_CREATE, size_mib * 1024 * 1024, inodes,
-                                      UUID, JOURNAL_FEATURES if journal else MODERN_FEATURES if modern else FEATURES,
+        proc = subprocess.run(tools(_CREATE, size_mib * 1024 * 1024, inodes,
+                                      UUID, features,
                                       'empty' if empty else 'populated',
-                                      blocks_per_group if blocks_per_group is not None else 'default'),
+                                      blocks_per_group if blocks_per_group is not None else 'default', native=use_native(x86)),
                               input=payload, stdout=generated, stderr=subprocess.PIPE)
         if proc.returncode:
             raise RuntimeError('fixture creation failed:\n' + proc.stderr.decode(errors='replace'))
         generated.flush()
         _check_generated_geometry(generated, size_mib, group_blocks, groups)
-        check(generated.name)
+        check(generated.name, x86=x86)
         generated.seek(0)
         digest = hashlib.sha256()
         # Keep empty regions sparse on hosts that support file holes.
@@ -175,15 +202,16 @@ def create(output, size_mib=16, inodes=256, empty=False, busybox=BUSYBOX, boot=F
     return digest.hexdigest()
 
 
-def check(image):
-    """Run e2fsck -fn against a container-side copy; return its output or raise."""
+def check(image, *, x86=False):
+    """Run e2fsck -fn against a private copy and return its output or raise."""
     with Path(image).open('rb') as source:
         source.seek(1024 + 0x3a)
         state = source.read(2)
         source.seek(1024 + 0x60)
         incompat = int.from_bytes(source.read(4), 'little')
         source.seek(0)
-        proc = subprocess.run(_docker(_CHECK), stdin=source, stdout=subprocess.PIPE,
+        copy = './image' if use_native(x86) else '/tmp/image'
+        proc = subprocess.run(tools(_CHECK, copy, native=use_native(x86)), stdin=source, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT)
     output = proc.stdout.decode(errors='replace')
     if incompat & 0x4:
@@ -196,7 +224,7 @@ def check(image):
     lines = output.strip().splitlines()
     if (state != b'\x01\x00' or len(lines) != 7 or not lines[0].startswith('e2fsck ')
             or not all(lines[n].startswith(f'Pass {n}: ') for n in range(1, 6))
-            or not lines[-1].startswith('/tmp/image: ') or not lines[-1].endswith(' blocks')):
+            or not lines[-1].startswith(copy + ': ') or not lines[-1].endswith(' blocks')):
         raise RuntimeError(f'unclean ext4 image or unexpected e2fsck output (s_state={state.hex()}):\n{output}')
     return output
 

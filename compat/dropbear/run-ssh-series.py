@@ -117,6 +117,7 @@ def main(argv=None):
     DRIVER["add_cpu_arg"](parser)
     parser.set_defaults(extended=False, pty=False, applets=())
     args = parser.parse_args(argv)
+    DRIVER["resolve_tools"](parser, args)
     for name in ("kernel", "out", "busybox", "dropbear", "dropbearkey"):
         setattr(args, name, getattr(args, name).resolve())
     try:

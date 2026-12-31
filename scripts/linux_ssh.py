@@ -20,9 +20,9 @@ READY = b"Not backgrounding"
 SHELL = "PS1='keruba-ssh$ ' exec /bin/sh -i"
 
 
-def build_kernel(disk=False):
+def build_kernel(disk=False, *, x86=False):
     build = subprocess.run(
-        ["bash", str(ROOT / "scripts/linux_build.sh"), "--network", *(["--disk"] if disk else [])],
+        ["bash", str(ROOT / "scripts/linux_build.sh"), "--network", *(["--x86_64"] if x86 else []), *(["--disk"] if disk else [])],
         cwd=ROOT,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True,
     )
@@ -96,7 +96,7 @@ def run(args, input_fd):
             raise RunError("supply a disposable raw ext4 image file")
         mode = "read-only" if args.read_only else "read-write"
         print(f"Mounting {args.disk} at /mnt ({mode})", file=sys.stderr)
-    args.kernel = args.kernel.resolve() if args.kernel else build_kernel(args.disk is not None)
+    args.kernel = args.kernel.resolve() if args.kernel else build_kernel(args.disk is not None, x86=getattr(args, "x86_64", False))
     DRIVER["checked_artifacts"](args)
     args.applets = runpy.run_path(str(ROOT / "scripts/linux_shell.py"))["APPLETS"]
     if args.disk is not None:
@@ -121,13 +121,14 @@ def run(args, input_fd):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kernel", type=Path, help="use an existing AArch64 Image instead of building Keruba")
+    parser.add_argument("--kernel", type=Path, help="use an existing kernel image instead of building Keruba")
     parser.add_argument("--disk", type=Path, help="mount an existing disposable ext4 image at /mnt")
     parser.add_argument("--read-only", action="store_true", help="keep the attached disk read-only")
     DRIVER["add_tool_args"](parser)
     DRIVER["add_cpu_arg"](parser)
     parser.set_defaults(extended=False, pty=True)
     args = parser.parse_args(argv)
+    DRIVER["resolve_tools"](parser, args)
     if args.read_only and args.disk is None:
         parser.error("--read-only requires --disk")
     for attribute in ("busybox", "dropbear", "dropbearkey"):
