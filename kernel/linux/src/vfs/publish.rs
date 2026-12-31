@@ -46,3 +46,87 @@ impl Vfs<'_> {
         })
     }
 }
+
+impl Vfs<'_> {
+    fn exchange_entry(&self, base: Node, path: &[u8]) -> Result<(usize, DirectoryEntry, bool)> {
+        let (parent, name, trailing) = self.parent_name(base, path)?;
+        let slot = self.entry_index(parent, name.bytes()).ok_or(ENOENT)?;
+        let entry = self.entries[slot].ok_or(ENOENT)?;
+        #[cfg(feature = "disk")]
+        self.check_removal(entry)?;
+        self.writable(entry.node)?;
+        let dir = self.inode(entry.node)?.kind() == S_IFDIR;
+        if trailing && !dir {
+            return Err(ENOTDIR);
+        }
+        Ok((slot, entry, dir))
+    }
+
+    pub(super) fn check_move(&self, node: Node, mut parent: Node) -> Result<()> {
+        while parent != ROOT {
+            if parent == node {
+                return Err(EINVAL);
+            }
+            parent = self.dir(parent)?.parent;
+        }
+        Ok(())
+    }
+
+    /// Exchange two live names in one serialized operation. Each slot
+    /// keeps its parent and basename, so directory packing is unchanged.
+    /// The serial moves with its node so only the opened aliases follow.
+    pub fn exchange(
+        &mut self,
+        old_base: Node,
+        old_path: &[u8],
+        new_base: Node,
+        new_path: &[u8],
+    ) -> Result<Option<[DirectoryEntry; 2]>> {
+        let (a, left, left_dir) = self.exchange_entry(old_base, old_path)?;
+        let (b, right, right_dir) = self.exchange_entry(new_base, new_path)?;
+        #[cfg(feature = "disk")]
+        self.same_mount(left.parent, right.parent)?;
+        if left.node == right.node {
+            return Ok(None);
+        }
+        let moving = left.parent != right.parent;
+        if moving {
+            if left_dir {
+                self.check_move(left.node, right.parent)?;
+            }
+            if right_dir {
+                self.check_move(right.node, left.parent)?;
+            }
+        }
+        #[cfg(feature = "disk")]
+        self.reserve_exchange(&left, &right)?;
+        let at_left = DirectoryEntry {
+            node: right.node,
+            serial: right.serial,
+            ..left
+        };
+        let at_right = DirectoryEntry {
+            node: left.node,
+            serial: left.serial,
+            ..right
+        };
+        self.entries[a] = Some(at_left);
+        self.entries[b] = Some(at_right);
+        for (entry, dir) in [(&at_left, right_dir), (&at_right, left_dir)] {
+            let inode = &mut self.inodes[usize::from(entry.node.index)];
+            if dir && moving {
+                inode.parent = entry.parent;
+            }
+            inode.metadata.ctime = self.now;
+            inode.changed(dir && moving);
+        }
+        if moving {
+            let delta = i32::from(right_dir) - i32::from(left_dir);
+            self.touch_dir(left.parent, delta);
+            self.touch_dir(right.parent, -delta);
+        } else {
+            self.touch_dir(left.parent, 0);
+        }
+        Ok(Some([at_left, at_right]))
+    }
+}

@@ -632,3 +632,73 @@ fn unnamed_file_acquires_a_first_name_only_once_and_has_a_private_proc_identity(
     assert_eq!(fs.stat(private), Err(ENOENT));
     fs.assert_drained();
 }
+
+#[test]
+fn exchange_moves_a_nonempty_directory_and_rejects_cycles_in_both_directions() {
+    let mut ram = [0; 128];
+    let mut fs = Vfs::new(&mut ram);
+    let a = fs.mkdir(ROOT, b"a", 0o755, 0).unwrap();
+    let b = fs.mkdir(ROOT, b"b", 0o755, 0).unwrap();
+    let tree = fs.mkdir(a, b"tree", 0o755, 0).unwrap();
+    let sub = fs.mkdir(tree, b"sub", 0o755, 0).unwrap();
+    let file = create(&mut fs, b, b"slot", 0o644);
+    assert_eq!(fs.exchange(a, b"tree", tree, b"sub"), Err(EINVAL));
+    assert_eq!(fs.exchange(tree, b"sub", a, b"tree"), Err(EINVAL));
+    assert_eq!(fs.exchange(a, b"tree", b, b"missing"), Err(ENOENT));
+    assert_eq!(fs.exchange(a, b"tree", b, b"slot/"), Err(ENOTDIR));
+    assert_eq!(fs.lookup(a, b"tree/sub", true), Ok(sub));
+    assert_eq!(fs.stat(a).unwrap().nlink, 3);
+    assert_eq!(fs.stat(b).unwrap().nlink, 2);
+    fs.exchange(a, b"tree", b, b"slot").unwrap().unwrap();
+    assert_eq!(fs.lookup(a, b"tree", true), Ok(file));
+    assert_eq!(fs.lookup(b, b"slot/sub", true), Ok(sub));
+    assert_eq!(fs.lookup(tree, b"..", true), Ok(b));
+    assert_eq!(fs.stat(a).unwrap().nlink, 2);
+    assert_eq!(fs.stat(b).unwrap().nlink, 3);
+    let mut path = [0; 64];
+    let end = fs.getcwd(sub, &mut path).unwrap();
+    assert_eq!(&path[..end], b"/b/slot/sub\0");
+    fs.release(file).unwrap();
+}
+
+#[test]
+fn exchange_updates_only_the_moving_aliases_and_keeps_their_parent_pins() {
+    let mut ram = [0; 128];
+    let mut fs = Vfs::new(&mut ram);
+    let dir = fs.mkdir(ROOT, b"dir", 0o755, 0).unwrap();
+    let options = OpenOptions {
+        read: true,
+        create: true,
+        ..OpenOptions::default()
+    };
+    let (a, a_entry) = fs.open_named(ROOT, b"a", options).unwrap();
+    let (b, b_entry) = fs.open_named(dir, b"b", options).unwrap();
+    fs.link(a, ROOT, b"alias").unwrap();
+    let (alias, alias_entry) = fs
+        .open_named(ROOT, b"alias", OpenOptions::default())
+        .unwrap();
+    let mut names = [a_entry.unwrap(), b_entry.unwrap(), alias_entry.unwrap()];
+    for entry in &names {
+        fs.retain(entry.parent).unwrap();
+    }
+    assert_eq!(fs.exchange(ROOT, b"a", ROOT, b"alias"), Ok(None));
+    let moved = fs.exchange(ROOT, b"a", dir, b"b").unwrap().unwrap();
+    for update in moved {
+        for entry in &mut names {
+            fs.follow_rename(entry, &update);
+        }
+    }
+    for (entry, expected) in names.iter().zip([b"/dir/b".as_slice(), b"/a", b"/alias"]) {
+        let mut buf = [0; 64];
+        let n = fs.path_of_entry(entry, &mut buf).unwrap();
+        assert_eq!(&buf[..n], expected);
+        fs.release(entry.parent).unwrap();
+    }
+    assert_eq!(fs.lookup(ROOT, b"a", true), Ok(b));
+    assert_eq!(fs.lookup(dir, b"b", true), Ok(a));
+    assert_eq!(fs.stat(a).unwrap().nlink, 2);
+    for node in [a, b, alias] {
+        fs.release(node).unwrap();
+    }
+    fs.assert_drained();
+}

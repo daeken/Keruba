@@ -245,10 +245,10 @@ impl Vfs<'_> {
         free
     }
 
-    fn edited_directory_delta(&self, parent: Node, edit: DirectoryEdit<'_>) -> i64 {
+    fn edited_directory_delta(&self, parent: Node, edit: Option<DirectoryEdit<'_>>) -> i64 {
         let index = usize::from(parent.index);
         let backing = self.inodes[index].backing.expect("ext4 directory");
-        let projected = Layout::dense(self.directory_blocks(parent, Some(edit)));
+        let projected = Layout::dense(self.directory_blocks(parent, edit));
         i64::from(projected.footprint(backing.layout)) - i64::from(self.charged_blocks(index))
     }
 
@@ -275,7 +275,31 @@ impl Vfs<'_> {
             name,
             replaced: None,
         };
-        self.check_space(self.edited_directory_delta(parent, edit) + i64::from(new_inode_blocks))
+        self.check_space(
+            self.edited_directory_delta(parent, Some(edit)) + i64::from(new_inode_blocks),
+        )
+    }
+
+    // An exchange preserves name order and lengths. Still account for
+    // repacking indexed directories and dot-dot updates across parents.
+    pub(in crate::vfs) fn reserve_exchange(
+        &self,
+        left: &DirectoryEntry,
+        right: &DirectoryEntry,
+    ) -> Result<()> {
+        if !self.on_ext4(left.parent) {
+            return Ok(());
+        }
+        let mut delta = self.edited_directory_delta(left.parent, None);
+        if left.parent != right.parent {
+            delta += self.edited_directory_delta(right.parent, None);
+            for entry in [left, right] {
+                if self.inode(entry.node)?.kind() == S_IFDIR {
+                    delta += self.edited_directory_delta(entry.node, None);
+                }
+            }
+        }
+        self.check_space(delta)
     }
 
     pub(in crate::vfs) fn reserve_rename(
@@ -295,13 +319,13 @@ impl Vfs<'_> {
             name,
             replaced,
         };
-        let mut delta = self.edited_directory_delta(to, edit);
+        let mut delta = self.edited_directory_delta(to, Some(edit));
         if from != to {
-            delta += self.edited_directory_delta(from, edit);
+            delta += self.edited_directory_delta(from, Some(edit));
             let moved = self.entries[slot].expect("rename source").node;
             if self.inode(moved)?.kind() == S_IFDIR {
                 // The moved directory's dot-dot is rewritten as well.
-                delta += self.edited_directory_delta(moved, edit);
+                delta += self.edited_directory_delta(moved, Some(edit));
             }
         }
         if let Some(entry) = replaced.and_then(|slot| self.entries[slot]) {

@@ -960,13 +960,7 @@ impl<'a> Vfs<'a> {
         }
 
         if dir {
-            let mut ancestor = new_parent;
-            while ancestor != ROOT {
-                if ancestor == old.node {
-                    return Err(EINVAL);
-                }
-                ancestor = self.dir(ancestor)?.parent;
-            }
+            self.check_move(old.node, new_parent)?;
         }
 
         #[cfg(feature = "disk")]

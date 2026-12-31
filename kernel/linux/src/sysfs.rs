@@ -55,6 +55,7 @@ const STATX_RESERVED: u32 = 0x8000_0000;
 const UTIME_NOW: i64 = 0x3fff_ffff;
 const UTIME_OMIT: i64 = 0x3fff_fffe;
 const RENAME_NOREPLACE: u32 = 1;
+const RENAME_EXCHANGE: u32 = 2;
 
 impl Kernel<'_> {
     pub(crate) fn fs_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
@@ -435,7 +436,9 @@ impl Kernel<'_> {
         to: usize,
         flags: u32,
     ) -> Result<usize, i32> {
-        valid_flags(flags, RENAME_NOREPLACE)?;
+        if !matches!(flags, 0 | RENAME_NOREPLACE | RENAME_EXCHANGE) {
+            return Err(EINVAL);
+        }
         let mut old = [0; PATH_MAX];
         let (old_base, source) = self.fs_path_at(from_fd, from, &mut old)?;
         let mut new = [0; PATH_MAX];
@@ -460,13 +463,23 @@ impl Kernel<'_> {
             }
         }
         self.fs.set_now(self.now());
-        if let Some(name) = self.fs.rename(old_base, source, new_base, dest)? {
-            self.files.renamed(&mut self.fs, name);
-            for entry in self.tasks.iter_mut().filter_map(|task| task.exe.as_mut()) {
-                self.fs.follow_rename(entry, &name);
+        if flags == RENAME_EXCHANGE {
+            if let Some(updates) = self.fs.exchange(old_base, source, new_base, dest)? {
+                for name in updates {
+                    self.follow_file_rename(name);
+                }
             }
+        } else if let Some(name) = self.fs.rename(old_base, source, new_base, dest)? {
+            self.follow_file_rename(name);
         }
         Ok(0)
+    }
+
+    fn follow_file_rename(&mut self, name: vfs::DirectoryEntry) {
+        self.files.renamed(&mut self.fs, name);
+        for entry in self.tasks.iter_mut().filter_map(|task| task.exe.as_mut()) {
+            self.fs.follow_rename(entry, &name);
+        }
     }
 
     fn fs_path_at<'p>(
