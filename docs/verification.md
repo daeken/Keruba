@@ -36,6 +36,7 @@ regenerate and check the table with
 python3 -B verification/profiles.py > verification/profiles.md
 python3 -B -m unittest verification.test_profiles
 ```
+
 For fresh evidence, run the verifier as described below.
 
 Install Rust through rustup. The root `rust-toolchain.toml` selects the compiler
@@ -61,7 +62,26 @@ code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
 
-This checks `checked_byte_end`, an executable helper for checked half-open byte
+To save a compact [record](../verification/results/6b25df4.json) for a
+clean checkout, capture both output streams and wait for the full run to
+succeed. Set `VERUS` to the pinned executable as above.
+
+```sh
+mkdir -p target
+rev=$(git rev-parse HEAD)
+python3 -B verification/verify.py >target/verus.log 2>&1 &&
+    python3 -B verification/summary.py target/verus.log --revision "$rev" >target/verus.json
+```
+
+The [summary tool](../verification/summary.py) checks the log for each
+suite in order and the final standalone results. It records the supplied
+revision and the log hash. It counts each invocation, including repeated
+architecture and size profiles, and separates standalone results.
+It cannot establish the checkout identity from the log alone. The
+[claim inventory](../verification/inventory.json) counts named contracts
+independently.
+
+The full run checks `checked_byte_end`, an executable helper for checked half-open byte
 range arithmetic. Its contract characterizes success **and** rejection for all
 inputs, and guarantees the exact end on success. It also runs the
 [host authority checks](authority-slice.md), including the internal transition

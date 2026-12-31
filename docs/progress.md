@@ -18,10 +18,19 @@ the clean verification runner passed 29 linked suites with 877 Verus
 checks across all configurations. The separate authority and planner
 suites passed as well. Counts include repeated profiles. They are
 distinct from the [claim inventory](#proof-status).
-At `71023b0`, the same full verification command passed all 30 linked
-suites with 899 verified items and 302 rejected mutations, plus the
-separate authority, planner and tooling checks. That run predates
-the requeue proof.
+
+The [complete verification command](verification.md#running-the-proof-and-host-checks)
+also passed the standalone authority, planner and tooling checks on the
+following revisions. Each linked suite can run several profiles.
+
+| Kernel | Linked suites | Verified items | Rejected mutations | Hosted tests passed |
+| --- | ---: | ---: | ---: | ---: |
+| [`71023b0`](../verification/results/71023b0.json) | 30 | 899 | 322 | 460 |
+| [`6b25df4`](../verification/results/6b25df4.json) | 30 | 965 | 396 | 477 |
+
+The earlier count of 302 at `71023b0` omitted 14 copy mutations and
+six leaf mutations. Both suites used different log wording. These
+totals include both. The second run includes the requeue proof.
 
 ## Arm console reproducibility
 

@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MIT
+"""Count actual runner output independently of named inventory claims."""
+import json
+from pathlib import Path
+import unittest
+
+from verification import summary
+
+
+class SummaryTests(unittest.TestCase):
+    def test_all_three_rejection_messages_count_but_test_names_do_not(self):
+        log = """verification results:: 3 verified, 0 errors
+verification results:: 5 verified, 0 errors
+proof rejected rotate a queue
+rejected copy mutation: drop the last page
+rejected leaf mutation: wrong frame
+test rejection::invalid_input_rejected ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored;
+test result: ok. 4 passed; 0 failed; 0 ignored;
+"""
+        self.assertEqual(summary.counts(log), {
+            'verified_per_run': [3, 5], 'host_tests_passed': 6, 'mutations_rejected': 3})
+        for corrupt in (log.replace('0 errors', '1 errors', 1), log.replace('0 failed', '1 failed', 1),
+                        log.replace('2 passed', '2 failed'), log.split('test result:')[0]):
+            with self.assertRaises(ValueError):
+                summary.counts(corrupt)
+
+    def test_truncated_or_reordered_runs_are_not_complete(self):
+        result = 'verification results:: 1 verified, 0 errors\ntest result: ok. 1 passed; 0 failed;\n'
+        blocks = [f'== linked: {section}\n{result}' for section in summary.LINKED]
+        end = ('== standalone proofs and tool checks\nverification results:: 1 verified, 0 errors\n'
+               'Ran 2 tests in 1s\nOK\n== verify crates/authority/src/lib.rs\n'
+               + result + 'ok: authority slice verified and tested\n== verify crates/memory-plan/src/lib.rs\n'
+               + result + 'ok: M2b planner verified and host-tested\n')
+        whole = ''.join(blocks) + end
+        self.assertEqual(summary.summarize(whole.encode(), '1' * 40)['totals']['linked_suites'], len(blocks))
+        for corrupt in (whole[:-10], whole + whole, whole.replace('OK\n', 'FAILED\n'),
+                        ''.join(blocks[1:]) + end, ''.join(blocks[::-1]) + end, 'error: failed\n' + whole):
+            with self.assertRaises(ValueError):
+                summary.summarize(corrupt.encode(), '1' * 40)
+
+    def test_published_totals_include_leaf_and_copy_checks(self):
+        root = Path(__file__).resolve().parent / 'results'
+        for name in ('71023b0', '6b25df4'):
+            data = json.loads((root / f'{name}.json').read_bytes())
+            self.assertTrue(data['source_revision'].startswith(name))
+            self.assertRegex(data['log_sha256'], '^[0-9a-f]{64}$')
+            self.assertEqual(data['schema'], 'keruba-verification-run/1')
+            linked = data['linked']
+            self.assertEqual(linked['space']['mutations_rejected'], 14)
+            self.assertEqual(linked['retirement']['mutations_rejected'], 22)
+            self.assertEqual(data['totals'], {
+                'linked_suites': len(linked),
+                'linked_verified': sum(sum(s['verified_per_run']) for s in linked.values()),
+                'linked_mutations_rejected': sum(s['mutations_rejected'] for s in linked.values()),
+                'linked_host_tests_passed': sum(s['host_tests_passed'] for s in linked.values()),
+            })
+
+
+if __name__ == '__main__':
+    unittest.main()

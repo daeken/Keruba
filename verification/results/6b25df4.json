@@ -1,0 +1,247 @@
+{
+  "schema": "keruba-verification-run/1",
+  "source_revision": "6b25df45273261e4b98e1c43e2e2e1cfa20a1baf",
+  "log_sha256": "a1c0ab469ed7db588f3f518c13bd3376bc9d6bb40b0821709a6f853822b66213",
+  "linked": {
+    "frame-window": {
+      "verified_per_run": [
+        89
+      ],
+      "host_tests_passed": 43,
+      "mutations_rejected": 0
+    },
+    "retirement": {
+      "verified_per_run": [
+        97
+      ],
+      "host_tests_passed": 8,
+      "mutations_rejected": 22
+    },
+    "text-leaf": {
+      "verified_per_run": [
+        34
+      ],
+      "host_tests_passed": 2,
+      "mutations_rejected": 7
+    },
+    "shared-cache": {
+      "verified_per_run": [
+        16
+      ],
+      "host_tests_passed": 30,
+      "mutations_rejected": 9
+    },
+    "shared-budget": {
+      "verified_per_run": [
+        6
+      ],
+      "host_tests_passed": 27,
+      "mutations_rejected": 9
+    },
+    "x86-leaf": {
+      "verified_per_run": [
+        35
+      ],
+      "host_tests_passed": 3,
+      "mutations_rejected": 8
+    },
+    "x86-banks": {
+      "verified_per_run": [
+        60,
+        60
+      ],
+      "host_tests_passed": 3,
+      "mutations_rejected": 9
+    },
+    "elf-load": {
+      "verified_per_run": [
+        19
+      ],
+      "host_tests_passed": 26,
+      "mutations_rejected": 11
+    },
+    "file-tail": {
+      "verified_per_run": [
+        45
+      ],
+      "host_tests_passed": 3,
+      "mutations_rejected": 9
+    },
+    "sparse-bitmap": {
+      "verified_per_run": [
+        13
+      ],
+      "host_tests_passed": 4,
+      "mutations_rejected": 10
+    },
+    "frame-ids": {
+      "verified_per_run": [
+        46
+      ],
+      "host_tests_passed": 34,
+      "mutations_rejected": 0
+    },
+    "space": {
+      "verified_per_run": [
+        74
+      ],
+      "host_tests_passed": 34,
+      "mutations_rejected": 14
+    },
+    "geometry": {
+      "verified_per_run": [
+        26
+      ],
+      "host_tests_passed": 32,
+      "mutations_rejected": 0
+    },
+    "range": {
+      "verified_per_run": [
+        15
+      ],
+      "host_tests_passed": 34,
+      "mutations_rejected": 0
+    },
+    "virtqueue": {
+      "verified_per_run": [
+        12
+      ],
+      "host_tests_passed": 13,
+      "mutations_rejected": 7
+    },
+    "handoff": {
+      "verified_per_run": [
+        43
+      ],
+      "host_tests_passed": 47,
+      "mutations_rejected": 41
+    },
+    "exchange": {
+      "verified_per_run": [
+        17
+      ],
+      "host_tests_passed": 3,
+      "mutations_rejected": 17
+    },
+    "selection": {
+      "verified_per_run": [
+        22,
+        22
+      ],
+      "host_tests_passed": 8,
+      "mutations_rejected": 30
+    },
+    "resource-lifetime": {
+      "verified_per_run": [
+        8
+      ],
+      "host_tests_passed": 5,
+      "mutations_rejected": 9
+    },
+    "futex-wake": {
+      "verified_per_run": [
+        44,
+        44
+      ],
+      "host_tests_passed": 22,
+      "mutations_rejected": 92
+    },
+    "ext4-record": {
+      "verified_per_run": [
+        2
+      ],
+      "host_tests_passed": 43,
+      "mutations_rejected": 7
+    },
+    "block-range": {
+      "verified_per_run": [
+        11
+      ],
+      "host_tests_passed": 16,
+      "mutations_rejected": 14
+    },
+    "journal-plan": {
+      "verified_per_run": [
+        17
+      ],
+      "host_tests_passed": 3,
+      "mutations_rejected": 12
+    },
+    "journal-order": {
+      "verified_per_run": [
+        10
+      ],
+      "host_tests_passed": 2,
+      "mutations_rejected": 13
+    },
+    "journal-replay": {
+      "verified_per_run": [
+        15
+      ],
+      "host_tests_passed": 4,
+      "mutations_rejected": 7
+    },
+    "ext4-groups": {
+      "verified_per_run": [
+        36
+      ],
+      "host_tests_passed": 3,
+      "mutations_rejected": 13
+    },
+    "ext4-search": {
+      "verified_per_run": [
+        7
+      ],
+      "host_tests_passed": 3,
+      "mutations_rejected": 7
+    },
+    "ext4-packing": {
+      "verified_per_run": [
+        6
+      ],
+      "host_tests_passed": 7,
+      "mutations_rejected": 5
+    },
+    "ext4-window": {
+      "verified_per_run": [
+        7
+      ],
+      "host_tests_passed": 12,
+      "mutations_rejected": 8
+    },
+    "ext4-length": {
+      "verified_per_run": [
+        7
+      ],
+      "host_tests_passed": 3,
+      "mutations_rejected": 6
+    }
+  },
+  "totals": {
+    "linked_suites": 30,
+    "linked_verified": 965,
+    "linked_mutations_rejected": 396,
+    "linked_host_tests_passed": 477
+  },
+  "standalone": {
+    "authority": {
+      "verified_per_run": [
+        217,
+        217,
+        217
+      ],
+      "host_tests_passed": 28,
+      "mutations_rejected": 0
+    },
+    "memory_plan": {
+      "verified_per_run": [
+        60,
+        60
+      ],
+      "host_tests_passed": 24,
+      "mutations_rejected": 0
+    },
+    "tool_tests_passed": 33,
+    "byte_end_verified": 1
+  }
+}
