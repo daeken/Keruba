@@ -69,7 +69,7 @@ impl Kernel<'_> {
     }
     fn install_socket(&mut self, id: usize, flags: u32) -> Result<usize> {
         match self.files.install(
-            &mut self.tasks[self.current].fds,
+            &mut self.tables[self.tasks[self.current].fd_table],
             Target::Socket(id),
             2 | (flags & O_NONBLOCK),
             flags & O_CLOEXEC != 0,
@@ -98,7 +98,7 @@ impl Kernel<'_> {
             (1 | 2, _) => return Err(93),
             _ => return Err(94),
         };
-        self.files.check_install(&self.task().fds)?;
+        self.files.check_install(self.fds())?;
         let id = self.net.open(udp)?;
         self.install_socket(id, flags)
     }
@@ -106,7 +106,7 @@ impl Kernel<'_> {
         if flags & !SOCK_FLAGS != 0 {
             return Err(INVALID);
         }
-        self.files.check_install(&self.task().fds)?;
+        self.files.check_install(self.fds())?;
         let len = if addr != 0 {
             self.output_length(addr, lenp, 16)?
         } else {
@@ -187,7 +187,7 @@ impl Kernel<'_> {
         let Target::Socket(id) = self.fd_target(fd)? else {
             return Err(88);
         };
-        let nonblock = self.files.getfl(&self.task().fds, fd)? & O_NONBLOCK != 0
+        let nonblock = self.files.getfl(self.fds(), fd)? & O_NONBLOCK != 0
             || matches!(num, 206 | 207) && a[3] as u32 & DONTWAIT != 0
             || matches!(num, 211 | 212) && a[2] as u32 & DONTWAIT != 0;
         let result = if let Some(slot) = net::unix_slot(id) {

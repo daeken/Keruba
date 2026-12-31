@@ -171,7 +171,8 @@ impl Kernel<'_> {
                     if pos.is_some() {
                         return Err(29);
                     }
-                    self.files.kmsg_read(&self.tasks[self.current].fds, fd, out)
+                    self.files
+                        .kmsg_read(&self.tables[self.tasks[self.current].fd_table], fd, out)
                 }
                 #[cfg(keruba_network)]
                 (1, 8 | 9) => {
@@ -192,7 +193,7 @@ impl Kernel<'_> {
                 _ => Err(6),
             };
         }
-        let fds = &self.tasks[self.current].fds;
+        let fds = &self.tables[self.tasks[self.current].fd_table];
         match target {
             Target::File(n) => {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
@@ -278,18 +279,18 @@ impl Kernel<'_> {
         if let Target::File(n) = target
             && let Some((group, field)) = self.fs.cgroup_file(n)
         {
-            let off = pos.unwrap_or(self.files.offset(&self.task().fds, fd)?);
+            let off = pos.unwrap_or(self.files.offset(self.fds(), fd)?);
             self.write_cgroup(group, field, data)?;
             if pos.is_none() {
                 self.files.set_offset(
-                    &self.tasks[self.current].fds,
+                    &self.tables[self.tasks[self.current].fd_table],
                     fd,
                     off.saturating_add(data.len() as u64),
                 )?;
             }
             return Ok(data.len());
         }
-        let fds = &self.tasks[self.current].fds;
+        let fds = &self.tables[self.tasks[self.current].fd_table];
         match target {
             Target::File(n) => {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
@@ -351,7 +352,7 @@ impl Kernel<'_> {
         }
     }
     fn transfer_flags(&self, fd: i32, writing: bool) -> Result<u32> {
-        let flags = self.files.getfl(&self.task().fds, fd)?;
+        let flags = self.files.getfl(self.fds(), fd)?;
         if flags & O_PATH != 0 || matches!((writing, flags & 3), (true, 0) | (false, 1) | (_, 3)) {
             return Err(EBADF);
         }
@@ -381,7 +382,7 @@ impl Kernel<'_> {
             return Err(if offset == 0 { EINVAL } else { 29 });
         };
         let start = if offset == 0 {
-            self.files.offset(&self.task().fds, src)?
+            self.files.offset(self.fds(), src)?
         } else {
             u64::from_le_bytes(word)
         };
@@ -428,8 +429,11 @@ impl Kernel<'_> {
             self.fs.record_read(file, input & fd::O_NOATIME != 0)?;
             let next = start + done as u64;
             if offset == 0 {
-                self.files
-                    .set_offset(&self.tasks[self.current].fds, src, next)?;
+                self.files.set_offset(
+                    &self.tables[self.tasks[self.current].fd_table],
+                    src,
+                    next,
+                )?;
             } else {
                 self.copyout(offset, &next.to_le_bytes())?;
             }
@@ -523,16 +527,16 @@ impl Kernel<'_> {
         #[cfg(feature = "disk")]
         let epochs = self.proc_poll_epochs();
         #[cfg(feature = "disk")]
-        if let Some(ready) = self
-            .files
-            .proc_poll(&self.tasks[self.current].fds, fd, epochs)?
+        if let Some(ready) =
+            self.files
+                .proc_poll(&self.tables[self.tasks[self.current].fd_table], fd, epochs)?
         {
             return Ok(ready);
         }
         let target = self.fd_target(fd)?;
         #[cfg(feature = "server-root")]
         if self.device(target)? == Some((1, 11)) {
-            return self.files.kmsg_poll(&self.task().fds, fd);
+            return self.files.kmsg_poll(self.fds(), fd);
         }
         let ready = self.ready_target(target)?;
         #[cfg(feature = "disk")]
@@ -584,7 +588,7 @@ impl Kernel<'_> {
     }
     fn ppoll(&mut self, a: [usize; 6], timeout: crate::system::RelativeTimeout) -> Result<usize> {
         let n = a[1];
-        if n > self.task().fds.nofile().0 as usize {
+        if n > self.fds().nofile().0 as usize {
             return Err(EINVAL);
         }
         let mut raw = [0; fd::MAX_FDS * 8];
@@ -672,7 +676,7 @@ impl Kernel<'_> {
     }
     fn ioctl(&mut self, fd: i32, request: u32, arg: usize) -> Result<usize> {
         let target = self.fd_target(fd)?;
-        if self.files.getfl(&self.task().fds, fd)? & O_PATH != 0 {
+        if self.files.getfl(self.fds(), fd)? & O_PATH != 0 {
             return Err(EBADF);
         }
         // PIDFD_GET_INFO has an extensible size in the ioctl command.
@@ -685,15 +689,18 @@ impl Kernel<'_> {
             // FIONBIO
             let mut raw = [0; 4];
             self.copyin(arg, &mut raw)?;
-            let fds = &self.task().fds;
+            let fds = self.fds();
             let old = self.files.getfl(fds, fd)?;
             let add = if i32::from_le_bytes(raw) != 0 {
                 O_NONBLOCK
             } else {
                 0
             };
-            self.files
-                .setfl(&self.tasks[self.current].fds, fd, (old & !O_NONBLOCK) | add)?;
+            self.files.setfl(
+                &self.tables[self.tasks[self.current].fd_table],
+                fd,
+                (old & !O_NONBLOCK) | add,
+            )?;
             return Ok(0);
         }
         #[cfg(feature = "disk")]
@@ -835,13 +842,15 @@ impl Kernel<'_> {
         let fd = a[0] as i32;
         let i = self.current;
         match num {
-            23 => Ok(self.files.dup(&mut self.tasks[i].fds, fd)? as usize),
+            23 => Ok(self
+                .files
+                .dup(&mut self.tables[self.tasks[i].fd_table], fd)? as usize),
             24 => {
                 if a[2] & !(O_CLOEXEC as usize) != 0 {
                     return Err(EINVAL);
                 }
                 Ok(self.files.dup_to(
-                    &mut self.tasks[i].fds,
+                    &mut self.tables[self.tasks[i].fd_table],
                     fd,
                     a[1] as i32,
                     a[2] != 0,
@@ -850,7 +859,7 @@ impl Kernel<'_> {
                 )? as usize)
             }
             25 => {
-                let fds = &mut self.tasks[i].fds;
+                let fds = &mut self.tables[self.tasks[i].fd_table];
                 match a[1] as i32 {
                     0 | 1030 => {
                         Ok(self.files.dup_min(fds, fd, a[2] as i32, a[1] == 1030)? as usize)
@@ -885,7 +894,7 @@ impl Kernel<'_> {
             }
             29 => self.ioctl(fd, a[1] as u32, a[2]),
             32 => {
-                let fds = &self.tasks[i].fds;
+                let fds = &self.tables[self.tasks[i].fd_table];
                 if self.files.getfl(fds, fd)? & O_PATH != 0 {
                     return Err(EBADF);
                 }
@@ -897,13 +906,18 @@ impl Kernel<'_> {
             }
             57 => self
                 .files
-                .close(&mut self.tasks[i].fds, fd, &mut self.fs, |id| {
-                    self.net.close(id)
-                })
+                .close(
+                    &mut self.tables[self.tasks[i].fd_table],
+                    fd,
+                    &mut self.fs,
+                    |id| self.net.close(id),
+                )
                 .map(|_| 0),
             59 => {
                 self.check_write(a[0], 8)?;
-                let (r, w) = self.files.pipe2(&mut self.tasks[i].fds, a[1] as u32)?;
+                let (r, w) = self
+                    .files
+                    .pipe2(&mut self.tables[self.tasks[i].fd_table], a[1] as u32)?;
                 self.copyout(a[0], &r.to_le_bytes())?;
                 self.copyout(a[0] + 4, &w.to_le_bytes())?;
                 Ok(0)

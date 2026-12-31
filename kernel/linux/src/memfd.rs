@@ -13,9 +13,9 @@ impl Kernel<'_> {
         let len = self
             .cstr(address, &mut name)
             .map_err(|err| if err == 36 { 22 } else { err })?;
-        self.files.check_install(&self.task().fds)?;
+        self.files.check_install(self.fds())?;
         let entry = self.fs.memfd(&name[..len], flags)?;
-        let fds = &mut self.tasks[self.current].fds;
+        let fds = &mut self.tables[self.tasks[self.current].fd_table];
         let result = self.files.install_file(
             fds,
             &mut self.fs,
@@ -30,7 +30,7 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn memfd_fcntl(&mut self, fd: i32, command: i32, arg: u32) -> Result<usize> {
-        let flags = self.files.getfl(&self.task().fds, fd)?;
+        let flags = self.files.getfl(self.fds(), fd)?;
         if flags & O_PATH != 0 {
             return Err(9);
         }

@@ -61,16 +61,26 @@ impl Kernel<'_> {
     }
 
     pub(super) fn close_range(&mut self, first: u32, last: u32, flags: u32) -> Result<usize, i32> {
-        // Every task already owns its own Fds, even if descriptors reference
-        // shared open descriptions. Use the same final-close path as close(2).
-        for slot in fd_range(first, last, flags)? {
+        let range = fd_range(first, last, flags)?;
+        let old = self.task().fd_table;
+        if flags & UNSHARE != 0 && self.tables.refs(old) > 1 {
+            let key = self.tables.vacant()?;
+            let mut copy = self.files.fork(&self.tables[old])?;
+            copy.set_record_owner(self.task().pid);
+            self.tasks[self.current].fd_table = self.tables.put(key, copy);
+            assert!(self.tables.release(old).is_none());
+        }
+        for slot in range {
             let fd = slot as i32;
-            if self.files.getfd(&self.task().fds, fd).is_err() {
+            if self.files.getfd(self.fds(), fd).is_err() {
                 continue;
             }
             if flags & CLOEXEC != 0 {
-                self.files
-                    .setfd(&mut self.tasks[self.current].fds, fd, fd::FD_CLOEXEC)?;
+                self.files.setfd(
+                    &mut self.tables[self.tasks[self.current].fd_table],
+                    fd,
+                    fd::FD_CLOEXEC,
+                )?;
             } else {
                 let _ = self.io_call(57, [slot, 0, 0, 0, 0, 0]);
             }
@@ -93,6 +103,24 @@ mod tests {
         );
         assert_eq!(futex_op(8, WAKE, 0), Err(ENOSYS));
         assert_eq!(futex_op(8, PRIVATE | WAIT | REALTIME, 1), Err(ENOSYS));
+    }
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn unshare_copies_a_shared_table_before_close() {
+        let mut arena = [0; 4096];
+        let mut k = crate::test_support::kernel(&mut arena);
+        let key = k.task().fd_table;
+        let fd = k
+            .files
+            .install(&mut k.tables[key], fd::Target::Console, 2, false)
+            .unwrap();
+        let sibling = k.tables.share(key);
+        k.close_range(fd as u32, fd as u32, UNSHARE).unwrap();
+        assert_eq!(k.files.getfd(k.fds(), fd), Err(9));
+        assert_eq!(k.files.getfd(&k.tables[sibling], fd), Ok(0));
+        assert_eq!(k.tables.refs(sibling), 1);
+        assert_eq!(k.tables.refs(k.task().fd_table), 1);
+        assert!(k.tables.release(sibling).is_some());
     }
     #[test]
     fn close_range_is_inclusive_and_bounded_even_for_uint_max() {

@@ -126,18 +126,18 @@ impl Kernel<'_> {
         let fd = a[2] as i32;
         self.fd_target(epfd)?;
         let target = self.fd_target(fd)?;
-        if self.files.getfl(&self.task().fds, fd)? & super::O_PATH != 0 {
+        if self.files.getfl(self.fds(), fd)? & super::O_PATH != 0 {
             return Err(super::EBADF);
         }
         #[cfg(feature = "disk")]
         let proc_ready = self
             .files
-            .proc_poll_fd(&self.task().fds, fd, self.proc_poll_epochs())?;
+            .proc_poll_fd(self.fds(), fd, self.proc_poll_epochs())?;
         #[cfg(not(feature = "disk"))]
         let proc_ready = None::<u16>;
         #[cfg(feature = "server-root")]
         let proc_ready = if self.device(target)? == Some((1, 11)) {
-            Some(self.files.kmsg_poll(&self.task().fds, fd)?)
+            Some(self.files.kmsg_poll(self.fds(), fd)?)
         } else {
             proc_ready
         };
@@ -157,7 +157,7 @@ impl Kernel<'_> {
         let signal_pid =
             matches!(target, Target::Event(EventTarget::Signal(_))).then_some(self.task().pid);
         self.files.epoll_ctl(
-            &self.tasks[self.current].fds,
+            &self.tables[self.tasks[self.current].fd_table],
             epfd,
             fd,
             op,
@@ -180,7 +180,7 @@ impl Kernel<'_> {
         {
             return Err(EFAULT);
         }
-        let poller = self.files.epoll_id(&self.task().fds, a[0] as i32)?;
+        let poller = self.files.epoll_id(self.fds(), a[0] as i32)?;
         let expired = self.sleep_deadline(timeout)?;
         self.refresh_events();
         let mut events = [Delivery::default(); MAX_WATCHES];
@@ -216,7 +216,7 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn event_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
-        let fds = &mut self.tasks[self.current].fds;
+        let fds = &mut self.tables[self.tasks[self.current].fd_table];
         match num {
             19 => self
                 .files
@@ -258,7 +258,7 @@ impl Kernel<'_> {
         let task = &mut self.tasks[self.current];
         self.files
             .signalfd4(
-                &mut task.fds,
+                &mut self.tables[task.fd_table],
                 a[0] as i32,
                 u64::from_le_bytes(mask),
                 a[3] as u32,

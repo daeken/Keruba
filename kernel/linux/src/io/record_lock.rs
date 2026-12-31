@@ -16,7 +16,7 @@ const SIZE: usize = 32;
 impl Kernel<'_> {
     pub(super) fn record_fcntl(&mut self, handle: i32, command: i32, arg: usize) -> Result<usize> {
         let mut lock = [0; SIZE];
-        let fds = &self.task().fds;
+        let fds = self.fds();
         if self.files.getfl(fds, handle)? & O_PATH != 0 {
             return Err(EBADF);
         }
@@ -74,7 +74,7 @@ impl Kernel<'_> {
             return Ok(0);
         }
         match self.files.set_record_lock_for(
-            &self.tasks[self.current].fds,
+            &self.tables[self.tasks[self.current].fd_table],
             handle,
             scope,
             kind,
@@ -115,7 +115,7 @@ mod tests {
             )
             .unwrap();
         kernel.fs.retain(node).unwrap();
-        let fds = &mut kernel.tasks[0].fds;
+        let fds = &mut kernel.tables[kernel.tasks[0].fd_table];
         let held = kernel
             .files
             .install(fds, Target::File(node), 2, false)

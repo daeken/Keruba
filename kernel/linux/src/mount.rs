@@ -343,9 +343,12 @@ impl Kernel<'_> {
             }
             self.fs.umount_tmpfs(root)?;
         } else if self.fs.proc_root() == Some(root) {
-            for task in self.tasks.iter().filter(|t| t.state != State::Free) {
+            for task in &self.tasks {
+                let Some(fds) = self.tables.get(task.fd_table) else {
+                    continue;
+                };
                 if self.fs.in_proc(task.cwd) || (0..keruba_linux::fd::MAX_FDS).any(|fd| {
-                    matches!(self.files.target(&task.fds,fd as i32),Ok(Target::File(node)) if self.fs.in_proc(node))
+                    matches!(self.files.target(fds,fd as i32),Ok(Target::File(node)) if self.fs.in_proc(node))
                 }) {return Err(BUSY)}
             }
             self.fs.umount_proc(root)?;
@@ -423,10 +426,7 @@ impl Kernel<'_> {
             })
             .ok_or(2)?;
         let target = self.fd_target(fd).map_err(|_| 2)?;
-        let entry = self
-            .files
-            .opened_link(&self.task().fds, fd)
-            .map_err(|_| 2)?;
+        let entry = self.files.opened_link(self.fds(), fd).map_err(|_| 2)?;
         Ok(Some(ProcLink { target, entry }))
     }
     pub(crate) fn proc_name(&self, link: &ProcLink, out: &mut [u8]) -> Result<usize> {

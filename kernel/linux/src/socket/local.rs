@@ -105,7 +105,7 @@ impl Kernel<'_> {
 
     pub(super) fn create_unix(&mut self, a: [usize; 6]) -> Result<usize> {
         let (kind, flags) = Self::unix_kind(a)?;
-        self.files.check_install(&self.task().fds)?;
+        self.files.check_install(self.fds())?;
         let slot = self.net.unix.open(kind)?;
         self.install_socket(UNIX_BASE + slot, flags)
     }
@@ -116,7 +116,7 @@ impl Kernel<'_> {
         }
         let (kind, flags) = Self::unix_kind(a)?;
         self.check_write(a[3], 8)?;
-        self.files.check_install(&self.task().fds)?;
+        self.files.check_install(self.fds())?;
         let (left, right) = self.net.unix.pair(kind, self.unix_credentials())?;
         let first = match self.install_socket(UNIX_BASE + left, flags) {
             Ok(fd) => fd,
@@ -129,7 +129,7 @@ impl Kernel<'_> {
             Ok(fd) => fd,
             Err(error) => {
                 self.files.close(
-                    &mut self.tasks[self.current].fds,
+                    &mut self.tables[self.tasks[self.current].fd_table],
                     first as i32,
                     &mut self.fs,
                     |id| self.net.close(id),
@@ -235,7 +235,7 @@ impl Kernel<'_> {
         if flags & !SOCK_FLAGS != 0 {
             return Err(INVALID);
         }
-        self.files.check_install(&self.task().fds)?;
+        self.files.check_install(self.fds())?;
         let size = if addr == 0 {
             0
         } else {
@@ -416,7 +416,10 @@ impl Kernel<'_> {
     fn hold_unix_rights(&mut self, fds: &[i32]) -> Result<Rights> {
         let mut rights = Rights::EMPTY;
         for (index, &fd) in fds.iter().enumerate() {
-            let (held, target) = match self.files.hold_passed(&self.tasks[self.current].fds, fd) {
+            let (held, target) = match self
+                .files
+                .hold_passed(&self.tables[self.tasks[self.current].fd_table], fd)
+            {
                 Ok(value) => value,
                 Err(error) => {
                     for right in rights.iter() {
@@ -487,10 +490,11 @@ impl Kernel<'_> {
         let total = rights.iter().count();
         let mut installed = 0;
         for right in rights.iter().take(space) {
-            let Ok(fd) =
-                self.files
-                    .install_passed(&mut self.tasks[self.current].fds, right.fd, cloexec)
-            else {
+            let Ok(fd) = self.files.install_passed(
+                &mut self.tables[self.tasks[self.current].fd_table],
+                right.fd,
+                cloexec,
+            ) else {
                 break;
             };
             let start = CMSG_HEADER + installed * 4;

@@ -19,6 +19,7 @@ mod net;
 mod priority;
 mod process;
 mod procfs;
+mod resources;
 mod scheduler;
 #[cfg(keruba_network)]
 mod socket;
@@ -96,7 +97,7 @@ struct Task {
     pending: Option<Call>,
     vfork_parent: Option<usize>,
     saved_regs: Option<Registers>,
-    fds: Fds,
+    fd_table: resources::Key<Fds>,
     cwd: Node,
     #[cfg(feature = "large-root")]
     cgroup: Option<Node>,
@@ -136,7 +137,7 @@ impl Task {
             pending: None,
             vfork_parent: None,
             saved_regs: None,
-            fds: Fds::new(),
+            fd_table: resources::Key::NONE,
             cwd: ROOT,
             #[cfg(feature = "large-root")]
             cgroup: None,
@@ -182,6 +183,7 @@ struct Kernel<'a> {
     tx: io::SerialTx,
     fs: Vfs<'a>,
     files: Files,
+    tables: resources::Pool<Fds>,
     mounts: mount::Mounts,
     tasks: [Task; TASKS],
     current: usize,
@@ -332,10 +334,12 @@ fn start(boot: memory::Boot) -> ! {
     };
     fs.retain(ROOT).unwrap();
     fs.retain_executable(&img.file).unwrap();
-    init.fds.set_record_owner(init.pid);
+    let mut tables = resources::Pool::new();
+    init.fd_table = tables.put(tables.vacant().unwrap(), Fds::new());
+    tables[init.fd_table].set_record_owner(init.pid);
     for fd in 0..3 {
         assert_eq!(
-            files.install(&mut init.fds, Target::Console, 2, false),
+            files.install(&mut tables[init.fd_table], Target::Console, 2, false),
             Ok(fd)
         )
     }
@@ -364,6 +368,7 @@ fn start(boot: memory::Boot) -> ! {
         tx: io::SerialTx::new(),
         fs,
         files,
+        tables,
         mounts: mount::Mounts::new(boot.cmdline),
         tasks: [const { Task::empty() }; TASKS],
         current: 0,
@@ -392,8 +397,11 @@ impl Kernel<'_> {
     fn task_mut(&mut self) -> &mut Task {
         &mut self.tasks[self.current]
     }
+    fn fds(&self) -> &Fds {
+        &self.tables[self.task().fd_table]
+    }
     fn fd_target(&self, fd: i32) -> Result<Target> {
-        self.files.target(&self.task().fds, fd)
+        self.files.target(self.fds(), fd)
     }
     fn at(&self, fd: i32, path: &[u8]) -> Result<Node> {
         if path.starts_with(b"/") {

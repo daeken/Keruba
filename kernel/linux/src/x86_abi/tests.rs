@@ -39,7 +39,11 @@ fn kernel(arena: &mut [u8]) -> Kernel<'_> {
         exe,
         ..Task::empty()
     };
+    let mut tables = crate::resources::Pool::new();
+    tasks[0].fd_table = tables.put(tables.vacant().unwrap(), crate::Fds::new());
+    tables[tasks[0].fd_table].set_record_owner(1);
     Kernel {
+        tables,
         memory,
         cpus: 1,
         stats: scheduler::Stats::new(memory::nanos()),

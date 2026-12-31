@@ -92,7 +92,7 @@ impl Kernel<'_> {
             let Target::File(node) = self.fd_target(fd as i32)? else {
                 return Err(19);
             };
-            let access = self.files.getfl(&self.task().fds, fd as i32)?;
+            let access = self.files.getfl(self.fds(), fd as i32)?;
             if access & O_PATH != 0 {
                 return Err(9);
             }
@@ -143,7 +143,7 @@ impl Kernel<'_> {
         if let Some(node) = file {
             let range = start..start + bytes;
             if shared {
-                let access = self.files.getfl(&self.task().fds, fd as i32)?;
+                let access = self.files.getfl(self.fds(), fd as i32)?;
                 let writable = access & 3 == 2;
                 let map = crate::memory::Mapping {
                     range,

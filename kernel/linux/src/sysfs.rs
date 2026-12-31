@@ -252,7 +252,7 @@ impl Kernel<'_> {
         } else {
             base
         };
-        self.files.check_install(&self.task().fds)?;
+        self.files.check_install(self.fds())?;
 
         self.fs.set_now(self.now());
         let magic = if resolve.unrestricted() {
@@ -326,7 +326,7 @@ impl Kernel<'_> {
         }
         if let Some(link) = name {
             return self.files.install_file(
-                &mut self.tasks[self.current].fds,
+                &mut self.tables[self.tasks[self.current].fd_table],
                 &mut self.fs,
                 link,
                 saved_flags,
@@ -378,7 +378,7 @@ impl Kernel<'_> {
             }
         }
         let installed = self.files.install(
-            &mut self.tasks[self.current].fds,
+            &mut self.tables[self.tasks[self.current].fd_table],
             target,
             saved_flags,
             flags & fd::O_CLOEXEC != 0,
@@ -393,8 +393,12 @@ impl Kernel<'_> {
         if !path_only {
             #[cfg(feature = "server-root")]
             if stat.mode & vfs::S_IFMT == vfs::S_IFCHR && (stat.major, stat.minor) == (1, 11) {
-                self.files
-                    .kmsg_seek(&self.tasks[self.current].fds, installed?, 0, 0)?;
+                self.files.kmsg_seek(
+                    &self.tables[self.tasks[self.current].fd_table],
+                    installed?,
+                    0,
+                    0,
+                )?;
             }
             use vfs::info::Info;
             let source = match self.fs.info(node) {
@@ -409,7 +413,7 @@ impl Kernel<'_> {
             };
             if let Some(source) = source {
                 self.files.watch_proc(
-                    &self.tasks[self.current].fds,
+                    &self.tables[self.tasks[self.current].fd_table],
                     installed?,
                     source,
                     self.proc_poll_epochs(),
@@ -445,7 +449,7 @@ impl Kernel<'_> {
         if flags & !(fd::O_ACCMODE | O_NOCTTY | fd::O_NONBLOCK | fd::O_CLOEXEC) != 0 {
             return Err(EINVAL);
         }
-        self.files.check_install(&self.task().fds)?;
+        self.files.check_install(self.fds())?;
         let node = self.files.ptys.slave_node(id)?;
         self.fs.retain(node)?;
         match self.install_open_node(node, None, flags, (flags & !OPEN_ONLY) | O_LARGEFILE, false) {
@@ -619,7 +623,7 @@ impl Kernel<'_> {
     }
 
     fn fs_data_fd(&self, fd: i32) -> Result<u32, i32> {
-        let flags = self.files.getfl(&self.task().fds, fd)?;
+        let flags = self.files.getfl(self.fds(), fd)?;
         if flags & O_PATH != 0 {
             return Err(EBADF);
         }
@@ -811,16 +815,19 @@ impl Kernel<'_> {
         let stat = self.fs.stat(node)?;
         #[cfg(feature = "server-root")]
         if stat.mode & vfs::S_IFMT == vfs::S_IFCHR && (stat.major, stat.minor) == (1, 11) {
-            return self
-                .files
-                .kmsg_seek(&self.tasks[self.current].fds, fd, offset, whence);
+            return self.files.kmsg_seek(
+                &self.tables[self.tasks[self.current].fd_table],
+                fd,
+                offset,
+                whence,
+            );
         }
         let new_pos = if stat.mode & vfs::S_IFMT == vfs::S_IFCHR
             && matches!((stat.major, stat.minor), (1, 3 | 5 | 7))
         {
             0
         } else {
-            let old_pos = self.files.offset(&self.task().fds, fd)?;
+            let old_pos = self.files.offset(self.fds(), fd)?;
             #[cfg(feature = "disk")]
             let pos = if whence >= 3 && self.fs.ext4_unloaded(node) {
                 self.fs
@@ -833,7 +840,7 @@ impl Kernel<'_> {
             pos
         };
         self.files
-            .set_offset(&self.tasks[self.current].fds, fd, new_pos)?;
+            .set_offset(&self.tables[self.tasks[self.current].fd_table], fd, new_pos)?;
         Ok(new_pos as usize)
     }
 
@@ -846,7 +853,7 @@ impl Kernel<'_> {
     ) -> Result<usize, i32> {
         self.fs_data_fd(fd)?;
         let node = self.fs_fd_node(fd, ENOTDIR)?;
-        let mut cookie = self.files.offset(&self.task().fds, fd)?;
+        let mut cookie = self.files.offset(self.fds(), fd)?;
         let mut used = 0usize;
         // Magic fd links live in the calling task's table, not in the VFS
         // dentry array. Cookies 0 and 1 still name "." and "..". A later
@@ -890,7 +897,7 @@ impl Kernel<'_> {
             }
         }
         self.files
-            .set_offset(&self.tasks[self.current].fds, fd, cookie)?;
+            .set_offset(&self.tables[self.tasks[self.current].fd_table], fd, cookie)?;
         Ok(used)
     }
 

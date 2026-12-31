@@ -41,7 +41,10 @@ impl Kernel<'_> {
                 .ok_or(ESRCH)?
         };
         let previous = if resource == RLIMIT_NOFILE {
-            self.tasks[task].fds.nofile()
+            self.tables
+                .get(self.tasks[task].fd_table)
+                .ok_or(ESRCH)?
+                .nofile()
         } else {
             let fixed = fixed_limit(resource)?;
             (fixed, fixed)
@@ -57,7 +60,7 @@ impl Kernel<'_> {
                 if requested.1 > previous.1 {
                     self.task().caps.require(super::caps::SYS_RESOURCE)?;
                 }
-                self.tasks[task].fds.set_nofile(requested.0, requested.1)?;
+                self.tables[self.tasks[task].fd_table].set_nofile(requested.0, requested.1)?;
             } else if requested != previous {
                 return Err(EPERM);
             }

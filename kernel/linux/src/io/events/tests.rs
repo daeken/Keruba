@@ -283,7 +283,11 @@ fn signal_readiness_uses_registration_task_across_fork_and_pid_switch() {
     );
     let poller = syscall(&mut kernel, (20, 291), [0; 6]).unwrap();
     register(&mut kernel, poller, 1, signal, 13, u32::from(fd::POLLIN));
-    kernel.tasks[1].fds = kernel.files.fork(&kernel.tasks[0].fds).unwrap();
+    let child = kernel
+        .files
+        .fork(&kernel.tables[kernel.tasks[0].fd_table])
+        .unwrap();
+    kernel.tasks[1].fd_table = kernel.tables.put(kernel.tables.vacant().unwrap(), child);
     kernel.tasks[1].state = State::Live;
     kernel.tasks[1].pid = 2;
     kernel.tasks[1].signals = kernel.tasks[0].signals.fork();

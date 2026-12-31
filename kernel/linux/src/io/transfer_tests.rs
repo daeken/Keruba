@@ -34,7 +34,12 @@ fn file(k: &mut Kernel<'_>, flags: u32) -> usize {
         .unwrap();
     k.fs.retain(node).unwrap();
     k.files
-        .install(&mut k.tasks[0].fds, Target::File(node), 2 | flags, false)
+        .install(
+            &mut k.tables[k.tasks[0].fd_table],
+            Target::File(node),
+            2 | flags,
+            false,
+        )
         .unwrap() as usize
 }
 
@@ -62,7 +67,7 @@ fn positional_vectors_scatter_partial_eof_without_moving_the_offset() {
     args[3] = usize::MAX;
     assert_eq!(syscall(&mut k, PREADV, args), Err(EINVAL));
     assert_eq!(syscall(&mut k, PWRITEV, args), Err(EINVAL));
-    assert_eq!(k.files.offset(&k.task().fds, fd as i32), Ok(0));
+    assert_eq!(k.files.offset(k.fds(), fd as i32), Ok(0));
 }
 
 #[test]
@@ -76,19 +81,16 @@ fn v2_uses_current_offset_only_for_minus_one_and_flags_are_per_call() {
     args[5] = RWF_NOAPPEND as usize;
     k.copyout(A, b"XYZ").unwrap();
     assert_eq!(syscall(&mut k, PWRITEV2, args), Ok(5));
-    assert_eq!(k.files.offset(&k.task().fds, fd as i32), Ok(0));
-    assert_ne!(
-        k.files.getfl(&k.task().fds, fd as i32).unwrap() & O_APPEND,
-        0
-    );
+    assert_eq!(k.files.offset(k.fds(), fd as i32), Ok(0));
+    assert_ne!(k.files.getfl(k.fds(), fd as i32).unwrap() & O_APPEND, 0);
     args[5] = 0;
     args[3] = usize::MAX;
     vectors(&mut k);
     assert_eq!(syscall(&mut k, PREADV2, args), Ok(5));
     assert_eq!(&contents(&k), b"XYZde");
-    assert_eq!(k.files.offset(&k.task().fds, fd as i32), Ok(5));
+    assert_eq!(k.files.offset(k.fds(), fd as i32), Ok(5));
     assert_eq!(syscall(&mut k, PWRITEV2, args), Ok(5));
-    assert_eq!(k.files.offset(&k.task().fds, fd as i32), Ok(10));
+    assert_eq!(k.files.offset(k.fds(), fd as i32), Ok(10));
     args[3] = usize::MAX - 1;
     assert_eq!(syscall(&mut k, PREADV2, args), Err(EINVAL));
     args[3] = 0;
@@ -96,7 +98,7 @@ fn v2_uses_current_offset_only_for_minus_one_and_flags_are_per_call() {
     assert_eq!(syscall(&mut k, PWRITEV2, args), Err(EINVAL));
     args[5] = 0x8000;
     assert_eq!(syscall(&mut k, PREADV2, args), Err(95));
-    assert_eq!(k.files.offset(&k.task().fds, fd as i32), Ok(10));
+    assert_eq!(k.files.offset(k.fds(), fd as i32), Ok(10));
 }
 
 #[test]
@@ -104,7 +106,10 @@ fn v2_can_use_a_pipe_only_without_an_explicit_position() {
     let mut arena = [0; PAGE];
     let mut k = kernel(&mut arena);
     vectors(&mut k);
-    let (r, w) = k.files.pipe2(&mut k.tasks[0].fds, 0).unwrap();
+    let (r, w) = k
+        .files
+        .pipe2(&mut k.tables[k.tasks[0].fd_table], 0)
+        .unwrap();
     let mut args = [w as usize, USER, 3, 0, 0, 0];
     assert_eq!(syscall(&mut k, PWRITEV2, args), Err(29));
     args[3] = usize::MAX;

@@ -61,13 +61,14 @@ impl Kernel<'_> {
             .iter()
             .position(|t| t.state == State::Free)
             .ok_or(11)?;
+        let new_table = self.tables.vacant()?;
         let pid = self.next_pid;
         let next = pid.checked_add(1).ok_or(11)?;
         let p = self.current;
         let parent = &mut self.tasks[p];
         let cwd = parent.cwd;
         self.fs.retain(cwd)?;
-        let mut fds = match self.files.fork(&parent.fds) {
+        let mut fds = match self.files.fork(&self.tables[parent.fd_table]) {
             Ok(f) => f,
             Err(e) => {
                 self.fs.release(cwd).unwrap();
@@ -91,7 +92,10 @@ impl Kernel<'_> {
             }
         };
         let parent_result = if flags & PIDFD != 0 {
-            match self.files.pidfd_open(&mut parent.fds, pid, 0) {
+            match self
+                .files
+                .pidfd_open(&mut self.tables[parent.fd_table], pid, 0)
+            {
                 Ok(fd) => fd,
                 Err(error) => {
                     if let Some(space) = duplicate {
@@ -154,7 +158,7 @@ impl Kernel<'_> {
             affinity: parent.affinity,
             priority: parent.priority.inherited(),
             last_cpu: parent.last_cpu,
-            fds,
+            fd_table: self.tables.put(new_table, fds),
             cwd,
             #[cfg(feature = "large-root")]
             cgroup: parent.cgroup,
@@ -228,7 +232,7 @@ impl Kernel<'_> {
             let Target::File(node) = self.fd_target(dirfd)? else {
                 return Err(13);
             };
-            (node, self.files.opened_link(&self.task().fds, dirfd)?)
+            (node, self.files.opened_link(self.fds(), dirfd)?)
         } else {
             let path = &path[..len];
             let base = self.at(dirfd, path)?;
@@ -252,7 +256,7 @@ impl Kernel<'_> {
         if dirfd != AT_FDCWD && !path[..len].starts_with(b"/") {
             // Linux exposes a dirfd-relative executable as /dev/fd/N[/name].
             // A script interpreter cannot re-open an already closed dirfd.
-            if self.files.getfd(&self.task().fds, dirfd)? & FD_CLOEXEC != 0
+            if self.files.getfd(self.fds(), dirfd)? & FD_CLOEXEC != 0
                 && self
                     .fs
                     .regular(file)
@@ -324,15 +328,20 @@ impl Kernel<'_> {
         task.floor = image.brk;
         task.brk = image.brk;
         self.files
-            .close_exec(&mut task.fds, &mut self.fs, |id| self.net.close(id))
+            .close_exec(&mut self.tables[task.fd_table], &mut self.fs, |id| {
+                self.net.close(id)
+            })
             .unwrap();
         Err(RESUME)
     }
     fn release_task(&mut self, i: usize) {
         let task = &mut self.tasks[i];
-        self.files
-            .close_all(&mut task.fds, &mut self.fs, |id| self.net.close(id))
-            .unwrap();
+        if let Some(mut fds) = self.tables.release(task.fd_table) {
+            self.files
+                .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
+                .unwrap();
+        }
+        task.fd_table = crate::resources::Key::NONE;
         self.fs.release(task.cwd).unwrap();
         self.fs
             .release_executable(&task.exe.take().expect("live executable"))

@@ -69,14 +69,17 @@ impl Kernel<'_> {
             return Err(ENOSYS);
         }
         self.files
-            .fsopen_tmpfs(&mut self.tasks[self.current].fds, flags != 0)
+            .fsopen_tmpfs(
+                &mut self.tables[self.tasks[self.current].fd_table],
+                flags != 0,
+            )
             .map(|fd| fd as usize)
     }
 
     fn fsconfig(&mut self, a: [usize; 6]) -> Result<usize> {
         let fd = a[0] as i32;
         let cmd = a[1] as u32;
-        let context = self.files.mount_context(&self.task().fds, fd)?;
+        let context = self.files.mount_context(self.fds(), fd)?;
         if matches!(
             cmd,
             FSCONFIG_CREATE | FSCONFIG_CREATE_EXCL | FSCONFIG_RECONFIGURE
@@ -104,7 +107,7 @@ impl Kernel<'_> {
                     b"noswap" => {}
                     b"ro" | b"rw" => {
                         self.files
-                            .mount_context_mut(&self.tasks[self.current].fds, fd)?
+                            .mount_context_mut(&self.tables[self.tasks[self.current].fd_table], fd)?
                             .readonly = Some(key == b"ro")
                     }
                     _ => return Err(EINVAL),
@@ -119,7 +122,7 @@ impl Kernel<'_> {
                 let value = &value[..n];
                 let context = self
                     .files
-                    .mount_context_mut(&self.tasks[self.current].fds, fd)?;
+                    .mount_context_mut(&self.tables[self.tasks[self.current].fd_table], fd)?;
                 if key == b"source" {
                     context.set_source(value)?;
                 } else {
@@ -144,7 +147,7 @@ impl Kernel<'_> {
     }
 
     fn fsconfig_commit(&mut self, fd: i32, cmd: u32) -> Result<usize> {
-        let fds = &self.tasks[self.current].fds;
+        let fds = &self.tables[self.tasks[self.current].fd_table];
         let context = self.files.mount_context(fds, fd)?;
         match (cmd, context.phase) {
             (FSCONFIG_CREATE | FSCONFIG_CREATE_EXCL, Phase::Configure) => {
@@ -179,7 +182,7 @@ impl Kernel<'_> {
             return Err(EINVAL);
         }
         let options = attrs_to_flags(attr) | atime_flags(attr)?;
-        let fds = &mut self.tasks[self.current].fds;
+        let fds = &mut self.tables[self.tasks[self.current].fd_table];
         let root = match self.files.mount_context(fds, fd)?.phase {
             Phase::Created(root) => root,
             Phase::Configure => return Err(EINVAL),

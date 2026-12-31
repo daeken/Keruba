@@ -76,7 +76,7 @@ impl Kernel<'_> {
         let Target::Event(EventTarget::Pid(id)) = self.fd_target(fd)? else {
             return Err(EBADF);
         };
-        let flags = self.files.getfl(&self.task().fds, fd)?;
+        let flags = self.files.getfl(self.fds(), fd)?;
         Ok((self.files.pidfd_pid(id)?, flags & fd::O_NONBLOCK != 0))
     }
 
@@ -88,7 +88,11 @@ impl Kernel<'_> {
             return Err(ESRCH);
         }
         self.files
-            .pidfd_open(&mut self.tasks[self.current].fds, pid, flags)
+            .pidfd_open(
+                &mut self.tables[self.tasks[self.current].fd_table],
+                pid,
+                flags,
+            )
             .map(|fd| fd as usize)
     }
 
