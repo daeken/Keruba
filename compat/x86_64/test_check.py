@@ -13,6 +13,12 @@ sha = CHECK["sha"]
 
 
 class PlanTests(unittest.TestCase):
+    def test_ssh_disk_capture_binds_the_shutdown_checker(self):
+        reviewer = REVIEW["DISK"]
+        sources = reviewer["SSH_DISK"]["source_fingerprints"]()
+        self.assertIn("compat/disk_shutdown.py", sources)
+        self.assertEqual(sources, {name: sha(CHECK["ROOT"] / name) for name in reviewer["SSH_SOURCES"]})
+
     def test_coverage(self):
         out = Path("/saved run")
         steps = CHECK["plan"](out, "/tools/qemu", "kvm", True)

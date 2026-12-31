@@ -20,6 +20,14 @@ INITIAL = SSH["BULK"][:65539]
 APPEND = SSH["BULK"][-8193:]
 
 
+def source_fingerprints():
+    return {path: SSH["sha"](ROOT / path) for path in (
+        "compat/disk_shutdown.py",
+        "compat/dropbear/run-ssh-disk.py", "compat/dropbear/run-ssh-reference.py",
+        "scripts/linux_ssh.py", "scripts/linux_disk.py", "compat/ext4/fixture.py",
+    )}
+
+
 def exchange(phase, cpus):
     # Use the same output contract for both read-only guests. The streams
     # contain every byte, including zeros and non-ASCII values.
@@ -140,10 +148,7 @@ def main(argv=None):
         parser.error(str(exc))
     results = {
         "schema": "keruba-ssh-disk/1", "cpus": args.cpus, "result": "incomplete", "boots": {},
-        "source_sha256": {path: SSH["sha"](ROOT / path) for path in (
-            "compat/dropbear/run-ssh-disk.py", "compat/dropbear/run-ssh-reference.py",
-            "scripts/linux_ssh.py", "scripts/linux_disk.py", "compat/ext4/fixture.py",
-        )},
+        "source_sha256": source_fingerprints(),
     }
     try:
         with SSH["protected_session"]():
