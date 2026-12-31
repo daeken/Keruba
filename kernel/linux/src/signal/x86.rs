@@ -2,10 +2,14 @@
 //! x87 and SSE and keeps the same user-mode code and stack selectors for
 //! all tasks. FS and GS bases are independent of the signal context.
 
+#[cfg(test)]
+use super::stack::{EPERM, SS_AUTODISARM};
+use super::stack::{SS_DISABLE, SS_ONSTACK};
 use super::{
     Action, EFAULT, EINVAL, Result, SA_ONSTACK, SA_RESTORER, SA_SIGINFO, SIG_IGN, SignalInfo,
     UNBLOCKABLE, get32, get64, put32, put64,
 };
+pub use super::{STACK_BYTES, SignalStack};
 
 const USER_CS: u16 = 0x33;
 const USER_SS: u16 = 0x2b;
@@ -20,98 +24,18 @@ const INFO: usize = 312;
 pub const FRAME_BYTES: usize = INFO + 128;
 pub const CONTEXT_BYTES: usize = INFO;
 pub const FP_BYTES: usize = 512;
-pub const STACK_BYTES: usize = 24;
 const RED_ZONE: usize = 128;
 const RFLAGS_FIXED: usize = (1 << 1) | (1 << 9);
 // Linux FIX_EFLAGS: status flags, TF, DF, RF, AC.
 const RFLAGS_RESTORABLE: usize = 0x50dd5;
 const RFLAGS_CLEAR_HANDLER: usize = (1 << 8) | (1 << 10) | (1 << 16);
-const SS_ONSTACK: u32 = 1;
-const SS_DISABLE: u32 = 2;
-const SS_AUTODISARM: u32 = 1 << 31;
-const MINSIGSTKSZ: usize = 2048;
 const MXCSR_DEFAULT: u32 = 0x1f80;
 const MXCSR_FALLBACK_MASK: u32 = 0xffbf;
-const EPERM: i32 = 1;
-const ENOMEM: i32 = 12;
 
 // Signal frame mcontext order: R8, R9, R10, R11, R12, R13, R14, R15,
 // RDI, RSI, RBP, RBX, RDX, RAX, RCX. The trap frame puts RAX and syscall
 // arguments first. The two arrays contain these same 15 registers.
 const GPRS: [usize; 15] = [5, 6, 4, 9, 11, 12, 13, 14, 1, 2, 10, 7, 3, 0, 8];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SignalStack {
-    pub sp: usize,
-    pub flags: u32,
-    pub size: usize,
-}
-
-impl SignalStack {
-    pub const DISABLED: Self = Self {
-        sp: 0,
-        flags: SS_DISABLE,
-        size: 0,
-    };
-
-    pub fn decode(bytes: &[u8; STACK_BYTES]) -> Self {
-        Self {
-            sp: get64(bytes, 0) as usize,
-            flags: get32(bytes, 8),
-            size: get64(bytes, 16) as usize,
-        }
-    }
-
-    pub fn encode(self) -> [u8; STACK_BYTES] {
-        let mut bytes = [0; STACK_BYTES];
-        put64(&mut bytes, 0, self.sp as u64);
-        put32(&mut bytes, 8, self.flags);
-        put64(&mut bytes, 16, self.size as u64);
-        bytes
-    }
-
-    fn contains(self, sp: usize) -> bool {
-        sp > self.sp && sp - self.sp <= self.size
-    }
-
-    pub(super) fn autodisarm(self) -> bool {
-        self.flags & SS_AUTODISARM != 0
-    }
-
-    fn on_stack(self, sp: usize) -> bool {
-        !self.autodisarm() && self.contains(sp)
-    }
-
-    pub fn status(self, sp: usize) -> Self {
-        let mode = if self.size == 0 {
-            SS_DISABLE
-        } else if self.on_stack(sp) {
-            SS_ONSTACK
-        } else {
-            0
-        };
-        Self {
-            flags: mode | (self.flags & SS_AUTODISARM),
-            ..self
-        }
-    }
-
-    pub(super) fn replace(self, new: Self, sp: usize) -> Result<Self> {
-        if self.on_stack(sp) {
-            return Err(EPERM);
-        }
-        match new.flags & !SS_AUTODISARM {
-            SS_DISABLE => Ok(Self {
-                sp: 0,
-                size: 0,
-                ..new
-            }),
-            0 | SS_ONSTACK if new.size < MINSIGSTKSZ => Err(ENOMEM),
-            0 | SS_ONSTACK => Ok(new),
-            _ => Err(EINVAL),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UserState {
@@ -182,7 +106,8 @@ pub struct FrameAddresses {
 impl FrameAddresses {
     pub fn new(sp: usize, alt: SignalStack, action: Action) -> Result<Self> {
         let mut top = sp.wrapping_sub(RED_ZONE);
-        let entering_alt = action.flags & SA_ONSTACK != 0 && alt.status(top).flags & 3 == 0;
+        let entering_alt = action.flags & SA_ONSTACK != 0
+            && alt.status(top).flags & (SS_ONSTACK | SS_DISABLE) == 0;
         if entering_alt {
             top = alt.sp.checked_add(alt.size).ok_or(EFAULT)?;
         }

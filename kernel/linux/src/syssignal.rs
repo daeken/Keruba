@@ -5,6 +5,9 @@ use crate::{Kernel, RESUME, RETRY, State};
 use keruba_linux::signal::UserState;
 use keruba_linux::signal::{self, Action, SignalInfo};
 
+#[cfg(all(test, not(any(keruba_x86, feature = "disk", keruba_network))))]
+#[path = "signal/arm_tests.rs"]
+mod arm_tests;
 #[cfg(keruba_x86)]
 mod x86;
 
@@ -92,19 +95,17 @@ impl Kernel<'_> {
             132 => self.sigaltstack_x86(a[0], a[1]),
             #[cfg(not(keruba_x86))]
             132 => {
-                // No alternate signal stacks are implemented.
+                let sp = self.task().ctx().regs.sp;
+                let old = self.task().signals.alternate_stack().status(sp);
                 if a[0] != 0 {
-                    let mut b = [0u8; 24];
-                    self.copyin(a[0], &mut b)?;
-                    let flags = u32::from_le_bytes(b[8..12].try_into().unwrap());
-                    if flags != 2 {
-                        return Err(ENOSYS);
-                    }
+                    let mut bytes = [0; signal::STACK_BYTES];
+                    self.copyin(a[0], &mut bytes)?;
+                    self.task_mut()
+                        .signals
+                        .set_alternate_stack(signal::SignalStack::decode(&bytes), sp)?;
                 }
                 if a[1] != 0 {
-                    let mut b = [0u8; 24];
-                    b[8..12].copy_from_slice(&2u32.to_le_bytes());
-                    self.copyout(a[1], &b)?;
+                    self.copyout(a[1], &old.encode())?;
                 }
                 Ok(0)
             }
@@ -283,11 +284,12 @@ impl Kernel<'_> {
                     .copyin(base, &mut bytes)
                     .and_then(|_| signal::decode_frame(&bytes, base));
                 match decoded {
-                    Ok((state, mask)) => {
-                        self.task_mut()
-                            .signals
-                            .set_mask(signal::SIG_SETMASK, mask)?;
-                        restore(&mut self.task_mut().ctx_mut().regs, &state);
+                    Ok(saved) => {
+                        let task = self.task_mut();
+                        task.signals.set_mask(signal::SIG_SETMASK, saved.mask)?;
+                        // Linux checks against the resumed SP and ignores stack value errors.
+                        let _ = task.signals.set_alternate_stack(saved.alt, saved.state.sp);
+                        restore(&mut task.ctx_mut().regs, &saved.state);
                     }
                     Err(_) => self.exit_current(11),
                 }
@@ -551,9 +553,15 @@ impl Kernel<'_> {
             if !self.executable(restorer) {
                 return Err(EFAULT);
             }
-            let base = signal::frame_address(old.sp)?;
+            let alt = self.task().signals.alternate_stack();
+            let base = signal::frame_address(old.sp, alt, action.flags)?;
+            let saved = signal::SavedContext {
+                state: old,
+                mask: oldmask,
+                alt,
+            };
             let mut bytes = [0u8; signal::FRAME_BYTES];
-            signal::encode_frame(&mut bytes, base, info, oldmask, &old)?;
+            signal::encode_frame(&mut bytes, base, info, &saved)?;
             let next = signal::handler_state(&old, base, info, action, crate::exec::TRAMPOLINE)?;
             self.check_write(base, bytes.len())?;
             self.copyout(base, &bytes)?;

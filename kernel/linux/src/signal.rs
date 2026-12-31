@@ -1,8 +1,10 @@
 //! Linux signal state and bounded rt signal-frame codecs.
 //! User memory validation, actual delivery, and default actions belong to the caller.
 
+mod stack;
 #[cfg(keruba_x86)]
 pub mod x86;
+pub use stack::{STACK_BYTES, SignalStack};
 
 pub type Result<T> = core::result::Result<T, i32>;
 const EINVAL: i32 = 22;
@@ -312,31 +314,25 @@ impl Pending {
 pub struct Signals {
     mask: u64,
     pub local: Pending,
-    #[cfg(keruba_x86)]
-    alternate_stack: x86::SignalStack,
+    alternate_stack: SignalStack,
 }
 impl Signals {
     pub const fn new() -> Self {
         Self {
             mask: 0,
             local: Pending::new(),
-            #[cfg(keruba_x86)]
-            alternate_stack: x86::SignalStack::DISABLED,
+            alternate_stack: SignalStack::DISABLED,
         }
     }
     pub fn fork(&self) -> Self {
         Self {
             mask: self.mask,
             local: Pending::new(),
-            #[cfg(keruba_x86)]
             alternate_stack: self.alternate_stack,
         }
     }
     pub fn exec(&mut self) {
-        #[cfg(keruba_x86)]
-        {
-            self.alternate_stack = x86::SignalStack::DISABLED;
-        }
+        self.alternate_stack = SignalStack::DISABLED;
     }
     pub fn mask(&self) -> u64 {
         self.mask
@@ -396,18 +392,15 @@ impl Signals {
         if action.flags & SA_RESETHAND != 0 {
             dispositions.actions[(sig - 1) as usize].handler = SIG_DFL;
         }
-        #[cfg(keruba_x86)]
         if self.alternate_stack.autodisarm() {
-            self.alternate_stack = x86::SignalStack::DISABLED;
+            self.alternate_stack = SignalStack::DISABLED;
         }
         Ok(old)
     }
-    #[cfg(keruba_x86)]
-    pub fn alternate_stack(&self) -> x86::SignalStack {
+    pub fn alternate_stack(&self) -> SignalStack {
         self.alternate_stack
     }
-    #[cfg(keruba_x86)]
-    pub fn set_alternate_stack(&mut self, new: x86::SignalStack, sp: usize) -> Result<()> {
+    pub fn set_alternate_stack(&mut self, new: SignalStack, sp: usize) -> Result<()> {
         self.alternate_stack = self.alternate_stack.replace(new, sp)?;
         Ok(())
     }
@@ -428,6 +421,13 @@ pub struct UserState {
     pub fpsr: usize,
     pub simd: [u128; 32],
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedContext {
+    pub state: UserState,
+    pub mask: u64,
+    pub alt: SignalStack,
+}
+const STACK: usize = 144;
 const MCONTEXT: usize = 304;
 const RESERVED: usize = 592;
 const FRAME: usize = 4688;
@@ -450,18 +450,28 @@ fn host(v: u64) -> Result<usize> {
     usize::try_from(v).map_err(|_| EINVAL)
 }
 /// Address for the frame and following unwind record, both 16-byte aligned.
-pub fn frame_address(sp: usize) -> Result<usize> {
-    (sp.checked_sub(16).ok_or(EFAULT)? & !15)
+pub fn frame_address(sp: usize, alt: SignalStack, flags: u64) -> Result<usize> {
+    let already_on_alt = alt.on_stack(sp);
+    let entering_alt = flags & SA_ONSTACK != 0 && !already_on_alt && alt.size != 0;
+    let top = if entering_alt {
+        alt.sp.checked_add(alt.size).ok_or(EFAULT)?
+    } else {
+        sp
+    };
+    let base = (top.checked_sub(16).ok_or(EFAULT)? & !15)
         .checked_sub(FRAME)
-        .ok_or(EFAULT)
+        .ok_or(EFAULT)?;
+    if (entering_alt || already_on_alt) && !alt.contains(base) {
+        return Err(EFAULT);
+    }
+    Ok(base)
 }
 /// `out` starts at `base`; the caller must check the entire writable user range.
 pub fn encode_frame(
     out: &mut [u8],
     base: usize,
     info: SignalInfo,
-    mask: u64,
-    state: &UserState,
+    saved: &SavedContext,
 ) -> Result<()> {
     bit(info.signal)?;
     if base & 15 != 0 || out.len() < FRAME_BYTES || base.checked_add(FRAME_BYTES).is_none() {
@@ -470,8 +480,9 @@ pub fn encode_frame(
     let out = &mut out[..FRAME_BYTES];
     out.fill(0);
     out[..128].copy_from_slice(&info.encode());
-    put32(out, 152, 2); // disabled alternate stack in this profile
-    put64(out, 168, mask & !UNBLOCKABLE);
+    out[STACK..STACK + STACK_BYTES].copy_from_slice(&saved.alt.encode());
+    put64(out, 168, saved.mask & !UNBLOCKABLE);
+    let state = &saved.state;
     if info.code > 0 && matches!(info.signal, 4 | 5 | 7 | 8 | 11) {
         out[MCONTEXT..MCONTEXT + 8].copy_from_slice(&info.payload[..8]);
     }
@@ -529,15 +540,12 @@ pub fn handler_state(
 }
 /// Decode only supported AArch64 contexts, requiring exactly one FPSIMD record
 /// and a terminator. The mask is sanitized against SIGKILL and SIGSTOP.
-pub fn decode_frame(bytes: &[u8], base: usize) -> Result<(UserState, u64)> {
+pub fn decode_frame(bytes: &[u8], base: usize) -> Result<SavedContext> {
     if base & 15 != 0 || bytes.len() < FRAME_BYTES || base.checked_add(FRAME_BYTES).is_none() {
         return Err(EFAULT);
     }
     let b = &bytes[..FRAME_BYTES];
-    // This profile has no alternate signal stack state to restore.
-    if get64(b, 144) != 0 || get32(b, 152) != 2 || get64(b, 160) != 0 {
-        return Err(EINVAL);
-    }
+    let alt = SignalStack::decode(b[STACK..STACK + STACK_BYTES].try_into().unwrap());
     let mut state = UserState::default();
     for (i, value) in state.x.iter_mut().enumerate() {
         *value = host(get64(b, MCONTEXT + 8 + i * 8))?;
@@ -577,12 +585,24 @@ pub fn decode_frame(bytes: &[u8], base: usize) -> Result<(UserState, u64)> {
     if !fpsimd || !terminated {
         return Err(EINVAL);
     }
-    Ok((state, get64(b, 168) & !UNBLOCKABLE))
+    Ok(SavedContext {
+        state,
+        mask: get64(b, 168) & !UNBLOCKABLE,
+        alt,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stack::{SS_AUTODISARM, SS_ONSTACK};
+
+    const ALT: SignalStack = SignalStack {
+        sp: 0x40000,
+        flags: 0,
+        size: 0x4000,
+    };
+
     #[test]
     fn frame_layout_handler_and_roundtrip() {
         let mut state = UserState {
@@ -599,13 +619,25 @@ mod tests {
         for (i, value) in state.simd.iter_mut().enumerate() {
             *value = (1u128 << 100) | i as u128;
         }
-        let base = frame_address(state.sp).unwrap();
+        let saved = SavedContext {
+            state,
+            mask: 0x40,
+            alt: SignalStack {
+                flags: SS_AUTODISARM,
+                ..ALT
+            },
+        };
+        let base = frame_address(state.sp, saved.alt, SA_ONSTACK).unwrap();
         assert_eq!(base & 15, 0);
         let info = SignalInfo::user(2, 0, 42, 1000);
         let mut frame = [0; FRAME_BYTES];
-        encode_frame(&mut frame, base, info, 0x40, &state).unwrap();
+        encode_frame(&mut frame, base, info, &saved).unwrap();
         assert_eq!(get32(&frame, 0), 2);
         assert_eq!(get32(&frame, 16), 42);
+        assert_eq!(get64(&frame, 144), ALT.sp as u64);
+        assert_eq!(get32(&frame, 152), SS_AUTODISARM);
+        assert_eq!(get32(&frame, 156), 0);
+        assert_eq!(get64(&frame, 160), ALT.size as u64);
         assert_eq!(get64(&frame, 168), 0x40);
         assert_eq!(get64(&frame, 312), 0x100);
         assert_eq!(get64(&frame, 560), state.sp as u64);
@@ -613,7 +645,7 @@ mod tests {
         assert_eq!(get32(&frame, 596), 528);
         assert_eq!(get32(&frame, 1120), 0);
         assert_eq!(get64(&frame, FRAME), state.x[29] as u64);
-        assert_eq!(decode_frame(&frame, base), Ok((state, 0x40)));
+        assert_eq!(decode_frame(&frame, base), Ok(saved));
         let action = Action {
             handler: 0x401000,
             flags: SA_SIGINFO,
@@ -634,9 +666,14 @@ mod tests {
             pc: 0x4000,
             ..UserState::default()
         };
-        let base = frame_address(state.sp).unwrap();
+        let saved = SavedContext {
+            state,
+            mask: 0,
+            alt: SignalStack::DISABLED,
+        };
+        let base = frame_address(state.sp, saved.alt, 0).unwrap();
         let mut b = [0; FRAME_BYTES];
-        encode_frame(&mut b, base, SignalInfo::new(2, 0), 0, &state).unwrap();
+        encode_frame(&mut b, base, SignalInfo::new(2, 0), &saved).unwrap();
         assert_eq!(decode_frame(&b[..FRAME_BYTES - 1], base), Err(EFAULT));
         let mut x = b;
         put32(&mut x, 596, 16);
@@ -651,6 +688,73 @@ mod tests {
         put64(&mut x, 568, 0x4001);
         assert_eq!(decode_frame(&x, base), Err(EINVAL));
         assert_eq!(decode_frame(&b, base + 1), Err(EFAULT));
+    }
+
+    #[test]
+    fn alternate_frame_fits_below_the_current_or_initial_stack_pointer() {
+        let normal_sp = 0x20000;
+        let first = frame_address(normal_sp, ALT, SA_ONSTACK).unwrap();
+        assert_eq!(first + FRAME_BYTES, ALT.sp + ALT.size);
+        assert_eq!(ALT.status(first).flags, SS_ONSTACK);
+        assert_eq!(
+            frame_address(first, ALT, SA_ONSTACK),
+            Ok(first - FRAME_BYTES)
+        );
+        assert_eq!(frame_address(first, ALT, 0), Ok(first - FRAME_BYTES));
+        assert_eq!(frame_address(ALT.sp + 16, ALT, 0), Err(EFAULT));
+        let unaligned = SignalStack {
+            size: ALT.size + 7,
+            ..ALT
+        };
+        assert_eq!(frame_address(normal_sp, unaligned, SA_ONSTACK), Ok(first));
+        let overflowing = SignalStack {
+            sp: usize::MAX - 0x1000,
+            ..ALT
+        };
+        assert_eq!(
+            frame_address(normal_sp, overflowing, SA_ONSTACK),
+            Err(EFAULT)
+        );
+        assert_eq!(
+            frame_address(normal_sp, SignalStack::DISABLED, SA_ONSTACK),
+            Ok(normal_sp - FRAME_BYTES)
+        );
+    }
+
+    #[test]
+    fn alternate_stack_is_inherited_by_value_and_cleared_on_exec() {
+        let mut parent = Signals::new();
+        let mut dispositions = Dispositions::new();
+        parent.set_alternate_stack(ALT, 0x20000).unwrap();
+        parent.set_mask(SIG_BLOCK, 1 << 9).unwrap();
+        parent.queue(&dispositions, SignalInfo::new(10, 0)).unwrap();
+        let mut child = parent.fork();
+        assert_eq!(child.alternate_stack(), ALT);
+        assert_eq!(child.mask(), parent.mask());
+        assert_eq!(child.pending(), 0);
+        child.exec();
+        assert_eq!(child.alternate_stack(), SignalStack::DISABLED);
+        assert_eq!(parent.alternate_stack(), ALT);
+        assert_eq!(parent.pending(), 1 << 9);
+
+        let auto = SignalStack {
+            flags: SS_AUTODISARM,
+            ..ALT
+        };
+        parent.set_alternate_stack(auto, 0x20000).unwrap();
+        parent
+            .begin_handler(
+                &mut dispositions,
+                12,
+                Action {
+                    handler: 0x4000,
+                    flags: SA_ONSTACK,
+                    ..Action::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(parent.alternate_stack(), SignalStack::DISABLED);
+        assert_eq!(parent.pending(), 1 << 9);
     }
     #[test]
     fn masks_pending_priority_and_handler_state() {
@@ -731,9 +835,14 @@ mod tests {
             pc: 0x4000,
             ..UserState::default()
         };
-        let base = frame_address(state.sp).unwrap();
+        let saved = SavedContext {
+            state,
+            mask: 0,
+            alt: SignalStack::DISABLED,
+        };
+        let base = frame_address(state.sp, saved.alt, 0).unwrap();
         let mut b = [0; FRAME_BYTES];
-        encode_frame(&mut b, base, info, 0, &state).unwrap();
+        encode_frame(&mut b, base, info, &saved).unwrap();
         assert_eq!(get64(&b, MCONTEXT), 0xabcdef);
         assert_eq!(get64(&b, 16), 0xabcdef);
         assert_eq!(s.take(&mut d).unwrap().0.signal, 2);
