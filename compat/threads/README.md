@@ -1,5 +1,17 @@
 # Thread compatibility
 
+The four native suites cover 34 glibc cases. This page describes the
+first 13. The others check [cancellation and robust mutexes](../thread-exit/README.md),
+[synchronization](../thread-sync/README.md) and [process and signal behavior](../thread-process/README.md).
+Each has a separate [paired boot record](../results/README.md#threads-on-ubuntu).
+Replay all four archives from the repository root with Python 3.11 or newer.
+
+```sh
+for suite in native exit sync process; do
+    python3 -B compat/threads/record.py review --suite "$suite" || exit 1
+done
+```
+
 The [first native record](../results/threads-20261231/native.json) covers
 13 cases on Ubuntu Base 26.04.1. Linux 6.12.121 and Keruba at
 `cdfbd2d` passed all 13 on each architecture at one and four CPUs.

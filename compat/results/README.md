@@ -85,10 +85,16 @@ have the build identity redacted. Each Keruba serial stream is unchanged.
 The [synchronization archive](thread-sync-20261231/sync.json) adds seven
 [glibc synchronization cases](../thread-sync/README.md) at `71023b0`.
 All eight boots matched the expected steps through the final exchange
-between a parent and its child. The three native archives now cover
-29 cases at one and four CPUs on both architectures. Each archive records
-its own kernel revision and input hashes. Replay the third with
+between a parent and its child. Replay it with
 `python3 -B compat/threads/record.py review --suite sync`.
+
+The [process archive](thread-process-20261231/process.json) adds
+[five glibc tests](../thread-process/README.md) at `71023b0`, including
+worker exec with pending signals and waiting for a sibling's child.
+All eight boots passed. The four native archives cover 34 cases at one
+and four CPUs on both architectures, with separate revisions and input
+hashes. Replay the fourth with
+`python3 -B compat/threads/record.py review --suite process`.
 
 ## Repeated Ubuntu service
 

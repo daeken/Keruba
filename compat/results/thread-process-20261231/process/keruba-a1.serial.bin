@@ -1,0 +1,43 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+
+K-THREADS ready aarch64 01,02,03,04,05
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN fork-sibling-wait
+KERUBA-PTHREAD 01 STEP 01 fork caller joined while its child and sibling were still live
+KERUBA-PTHREAD 01 STEP 02 sibling observed the live child and reaped its verified process identity
+KERUBA-PTHREAD 01 PASS fork-sibling-wait
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN exec-signal-state
+KERUBA-PTHREAD 02 STEP 01 nonleader entered exec with a pending blocked signal and a live sibling
+KERUBA-PTHREAD 02 STEP 02 one replacement thread retained mask and pending signal with correct dispositions
+KERUBA-PTHREAD 02 PASS exec-signal-state
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN signal-shared-pending
+KERUBA-PTHREAD 03 STEP 01 sender and leader observed the same process-directed blocked signal
+KERUBA-PTHREAD 03 STEP 02 different worker consumed the signal with the sender process identity
+KERUBA-PTHREAD 03 PASS signal-shared-pending
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN futex-eintr
+KERUBA-PTHREAD 04 STEP 01 waiter armed a private futex wait and a handler without SA_RESTART
+KERUBA-PTHREAD 04 STEP 02 directed signal handler ran and the pending futex returned EINTR
+KERUBA-PTHREAD 04 PASS futex-eintr
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN proc-thread-slots
+KERUBA-PTHREAD 05 STEP 01 leader and worker saw nine live threads with one process and parent identity
+KERUBA-PTHREAD 05 STEP 02 twelve eight-worker batches each returned to one reported thread
+KERUBA-PTHREAD 05 PASS proc-thread-slots
+
+K-THREADS end 05 0
+K-THREADS done
+Keruba power down

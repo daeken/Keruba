@@ -128,5 +128,20 @@ class SyncRecordTests(unittest.TestCase):
                 record.review(fixture, suite=record.SYNC)
 
 
+class ProcessRecordTests(unittest.TestCase):
+    def test_replay_process_and_signal_behaviour(self):
+        suite = record.PROCESS
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        self.assertEqual(suite.capture_name('keruba-a4'), 'proc0-gate3-a4')
+        self.assertEqual(suite.capture_name('linux-x1'), 'proc0-linux-x1')
+
+    def test_unchanged_exit_codes_do_not_excuse_the_wrong_thread_count(self):
+        raw = (record.PROCESS.result / 'process/keruba-x4.serial.bin').read_bytes()
+        changed = raw.replace(b'nine live threads', b'two live threads', 1)
+        self.assertNotEqual(raw, changed)
+        with self.assertRaisesRegex(ValueError, 'payload changed'):
+            record.check_boot(changed, b'', 0, 'x86_64', 4, 'keruba', suite=record.PROCESS)
+
+
 if __name__ == '__main__':
     unittest.main()

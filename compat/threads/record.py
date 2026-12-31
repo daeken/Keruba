@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Retain or replay the three native pthread baselines from 2026-12-31."""
+"""Retain or replay the four native pthread baselines from 2026-12-31."""
 import argparse
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -131,7 +131,28 @@ SYNC = Suite(
     binary='thread-sync-dev/fixtures/pthread-{deb}', kernel='gate3-server-{short}.kernel',
     linux_x86='ex0-x86-linux.bzImage',
 )
-SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT, SYNC)})
+PROCESS = Suite(
+    name='process', result=HERE.parent / 'results/thread-process-20261231',
+    revision=SYNC.revision,
+    cases=case_map('fork-sibling-wait', 'exec-signal-state', 'signal-shared-pending',
+                   'futex-eintr', 'proc-thread-slots'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'disk_sha256': '919c1a607a0e7b3fdff9cc4adaba9e75037e56b97ed097e5864a4aa64607c1aa',
+            'pthread_sha256': 'cd545ec861cd75675644c9fe17d7804d035802fd7b3f5aa854b04f2c3ad65357',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': '80ca901ddcef901cda676d69969cea4335b6655bfbacc555294ec6ee4912de0a',
+            'pthread_sha256': 'ec1261ed9c43ec6795cdada5f46c28960f56cdb7510cc31f1b0095270aae8bd7',
+        },
+    }),
+    payload_sha='a9c598aad57a72f55ad39aac0b46ad0c002a7cd1331d9fa9fd025f2a3efaab4e',
+    capture_prefix='proc0', capture_candidate='gate3', disk='thread-process-dev/fixtures/{deb}/root.img',
+    binary='thread-process-dev/fixtures/pthread-{deb}', kernel=SYNC.kernel, linux_x86=SYNC.linux_x86,
+)
+SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS)})
 
 
 def require(condition, message):
