@@ -177,9 +177,10 @@ This includes aliases through writable descriptors that could gain
 write access later. Two aliases of the same page share a reservation.
 The kernel writes one inode at a time, so a rotating journal can map
 its next file before closing the old one. All files together still
-have to fit in the shared pool. The file data arena is separate
-(16 MiB on `--large-root` or
-44 MiB on `--server-root`). Files can be larger than either pool.
+have to fit in the shared pool. The [admission proof](../verification/shared-budget/README.md)
+checks both limits given the counts from the page scan. The separate
+file data arena has 16 MiB on `--large-root` and 44 MiB on `--server-root`.
+Files can be larger than either pool.
 
 When admitting a mapping, Keruba makes one pass over the page table
 in the shared pool to find existing aliases. It reserves empty slots

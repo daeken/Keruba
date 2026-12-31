@@ -9,6 +9,8 @@ use super::{
 };
 use core::ops::Range;
 
+#[path = "shared_budget.rs"]
+mod budget;
 #[path = "shared_disk.rs"]
 mod disk;
 #[cfg(feature = "server-root")]
@@ -196,9 +198,15 @@ impl Tables {
     // drain_matching commits one inode at a time. Keep its existing 16 MiB
     // writeback bound even when several files share the larger cache.
     fn assign(&self, plan: &mut AliasPlan, count: usize, writable: bool) -> Result<()> {
-        if plan.missing > self.capacity() - self.used
-            || (writable && plan.writers_outside + count > BASE_SLOTS)
-        {
+        if !budget::admits(
+            self.capacity(),
+            self.used,
+            plan.missing,
+            BASE_SLOTS,
+            plan.writers_outside,
+            count,
+            writable,
+        ) {
             return Err(NO_MEMORY);
         }
         let mut free = self.pages[..self.capacity()]

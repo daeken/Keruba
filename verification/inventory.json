@@ -348,6 +348,16 @@
       ]
     },
     {
+      "id": "M4-SHARED-BUDGET",
+      "scope": "kernel/linux/src/shared_budget.rs, Arm shared mapping admission before any leaf changes",
+      "status": "verified",
+      "claim": "The decision compares both sums exactly for all machine-sized inputs. Given accurate page counts, initially bounded resident reservations and a request for one file, it accepts exactly when the new resident set and each file's reservation set fit their limits. Aliases count once, and reservations on other files are unchanged. Computing the counts, mapping installation, writeback and physical I/O are outside the proof.",
+      "check": "python3 -B verification/shared-budget/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-FRAME-INDICES",
       "scope": "kernel/linux/src/frame_ids.rs with the software retirement records",
       "status": "verified",

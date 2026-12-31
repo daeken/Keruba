@@ -16,8 +16,8 @@ system name and `6.12.121-keruba` as the release. The suffix identifies
 Keruba to programs that also run on the pinned Linux 6.12.121 reference.
 The version field still reads `Keruba Linux personality`. `/proc/version`
 uses the same values. All RAM and disk profiles expose each field
-separately under `/proc/sys/kernel`. The release describes the ABI target. It makes no promise
-that every Linux system call exists.
+separately under `/proc/sys/kernel`. The release describes the ABI
+target. It makes no promise that every Linux system call exists.
 
 The [Arm serial console](images/alpine-aarch64.png) and
 [local SSH session](images/alpine-aarch64-ssh.png) show this identity
@@ -68,8 +68,9 @@ data. During journal rotation, two files can each have an 8 MiB mapping
 while other writable mappings remain open. Keruba now limits
 [writeback reservations](linux-storage.md#shared-file-mappings)
 to 16 MiB per file, matching the unit of writeback. Keruba preserves
-ACLs on disk without enforcing them. All processes run as root in a private VM. Threads that share an
-address space, netlink and several cgroup features remain open.
+ACLs on disk without enforcing them. All processes run as root in a
+private VM. Threads that share an address space, netlink and several
+cgroup features remain open.
 
 ## Alpine on AArch64
 
@@ -463,12 +464,19 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **28 verified claims,
+The [inventory](../verification/inventory.json) has **29 verified claims,
 three conditional claims and 18 specified without proof**. Of 33 open
 obligations, ten concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [shared mapping limit proof](../verification/shared-budget/README.md)
+  checks the decision used during journal rotation. Given accurate
+  counts, an alias uses one cache page and one reservation for each
+  distinct writable file page, even with multiple mappings. Verus
+  verified five items and rejected nine altered decisions. Native
+  tests compared the page scan against a bitmap for 81 layouts and
+  ten ranges per layout. The scan itself is outside the proof.
 - At `fb19299`, all 25 source-linked suites passed. Verus reported
   721 verified items across those suites. The [block transfer checks](../verification/block-range/README.md)
   were then rerun with the 64 KiB Server limit in both directions.

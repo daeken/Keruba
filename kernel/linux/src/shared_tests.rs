@@ -38,6 +38,76 @@ fn mapping(node: Node, va: usize) -> Mapping {
 }
 
 #[test]
+fn plan_counts_each_file_offset_once_across_overlapping_aliases() {
+    let mut ram = [0; PAGE * 10];
+    let (mut fs, node) = file(&mut ram);
+    let other = fs
+        .open(
+            ROOT,
+            b"run/other",
+            OpenOptions {
+                read: true,
+                write: true,
+                create: true,
+                mode: 0o600,
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap();
+    for n in [node, other] {
+        fs.fallocate_tmpfs(n, 0, 0, (4 * PAGE) as i64).unwrap();
+    }
+    let mut m = test_bank();
+    // Each of four offsets may be absent, read-only, or reserved through
+    // an O_RDWR alias. Another file has a writer at every one of them.
+    for layout in 0..3_usize.pow(4) {
+        let mut s = m.space().unwrap();
+        m.activate(&s);
+        let mut resident = 0_u32;
+        let mut writers = 0_u32;
+        for i in [2, 0, 3, 1] {
+            let va = VA + i * PAGE;
+            let alias = |file, start, writable| Mapping {
+                offset: i * PAGE,
+                perm: Perm::Read,
+                writable,
+                ..mapping(file, start)
+            };
+            m.map_shared(&mut s, &mut fs, alias(other, va, true))
+                .unwrap();
+            let mode = layout / 3_usize.pow(i as u32) % 3;
+            if mode == 0 {
+                continue;
+            }
+            resident |= 1 << i;
+            for page in [4, 8] {
+                let map = alias(node, va + page * PAGE, mode == 2);
+                m.map_shared(&mut s, &mut fs, map).unwrap();
+            }
+            if mode == 2 {
+                writers |= 1 << i;
+            }
+        }
+        assert_eq!(m.shared.used, 4 + resident.count_ones() as usize);
+        assert_eq!(m.shared.write_reserved, 4 + writers.count_ones() as usize);
+        for start in 0..4 {
+            for end in start + 1..=4 {
+                let plan = m.shared.plan(node, start * PAGE, end * PAGE);
+                let requested = (1_u32 << end) - (1 << start);
+                assert_eq!(plan.missing, (requested & !resident).count_ones() as usize);
+                assert_eq!(
+                    plan.writers_outside,
+                    (writers & !requested).count_ones() as usize
+                );
+            }
+        }
+        m.destroy(s);
+        m.release_idle(&mut fs);
+        m.shared.assert_drained();
+    }
+}
+
+#[test]
 fn alias_plan_tracks_discontiguous_pages_and_new_writer_permissions() {
     let mut ram = [0; PAGE * 6];
     let (mut fs, node) = file(&mut ram);
