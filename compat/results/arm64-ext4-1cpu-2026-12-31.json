@@ -1,0 +1,736 @@
+{
+  "cpus": 1,
+  "guest_timeout_seconds": 600,
+  "manifest_sha256": "7a1d87f71a2cfe0617bddfd036f1b65e8d7ea68f09040f7bacb5fdaeabead043",
+  "profiles": [
+    "classic",
+    "modern",
+    "journal"
+  ],
+  "provenance": {
+    "container": "debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f",
+    "git_commit": "3bd600d2ab9087b71d9959c232111d568ae014c1",
+    "harness_sha256": "9fa1a01ecfdae71546ea8809c55018c849f850d911d72107ed24f40f79554469",
+    "kernel_origin": "built",
+    "kernel_sha256": "35425375265be982864ed30d68491d726677735cccabf81464e6750b8de6e63d",
+    "qemu_version": "QEMU emulator version 11.1.4",
+    "references_sha256": {
+      "busybox": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+      "linux_config": "5829d0ac95989bfdd7850b9d77cabc2f80e23b0ec710bc8f19a7c6f910c32c85",
+      "linux_image": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+    },
+    "rust_host": "aarch64-apple-darwin",
+    "rust_release": "1.100.1",
+    "sources_sha256": "00220482dbaf0a2571419f350bac8a1d2ba1bb4a3f062b3394623390a84b695a",
+    "tools_sha256": {
+      "cargo": "432da83b271c72c79fcb29a09d71a29f1fc6e7ccb09253545b7b0e1175908808",
+      "clang": "34129c71a01a74f7f3b2443521519b2e5447553fa187f5fcafaaf8c42cc192e2",
+      "docker": "0d0bf14589b0c8bb1c92bfea4c8eb84a86e2ac0c5cee9bb6c38e90d2cf0ddcaf",
+      "git": "34129c71a01a74f7f3b2443521519b2e5447553fa187f5fcafaaf8c42cc192e2",
+      "llvm_objcopy": "51678afa817fefa4f6836aa3f8f20850dc165d7ac74b050c599822ddc68a5401",
+      "python": "cd353074fb2780e9ed5bdaf2ed6aeab5bd9fc0c883041ea2228da4b653d97903",
+      "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "rust_lld": "46bde9e42657f742f3d7fae9f261057ad0bfd2b3055ba37ae02089a80c2200fc",
+      "rustc": "e0dcbc50f9763a8e66cc16316bf6d70193897fa7059573f6fbedc5d4fad47359",
+      "rustup": "63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f"
+    },
+    "worktree_dirty": false
+  },
+  "runs": {
+    "build-kernel": {
+      "log_sha256": "404a18f57f52a03346885df56132dd8fae5ea24d1d713886a82130f144085285"
+    },
+    "classic-capacity": {
+      "artifacts_sha256": "8104e632433d1088e9987e474988643b0c9a4c1d519be4d94b93e14a819b4173",
+      "clean": 2,
+      "effects": {
+        "filler_bytes": 8278016,
+        "readonly_sha256": "657e171eb21a1ca9986f38fa4791af1a8c0525a287c5b793ea452272da6f8ae7",
+        "retained_bytes": 8269824,
+        "reused_bytes": 8192,
+        "short_write_bytes": 4096,
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 256,
+          "size_mib": 8
+        }
+      },
+      "keruba": 1,
+      "linux": 1,
+      "log_sha256": "e4a68cf8988a79448e1fa991e3e338e1a5d8368fbfd335cf4b968eb30d690edc"
+    },
+    "classic-fallocate": {
+      "artifacts_sha256": "f48cc6cefea2415ee4fbce766f30e317a8e39b3144fd86d463df6a543511b436",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "a20bd3e8810de7d8b55b4bca5382e59295265ff1970e57ab27a8c3d276dfe860",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 256,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "b340468e24db644f3df70ef8560a48d444ad1a7817aaba898c8af8c337a69309"
+    },
+    "classic-fileio": {
+      "artifacts_sha256": "2d34b57c004cdfcc520baf91061f4399cae3e24a0cc1f22a2971e49e55de9381",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "4f62901bfe43b0d78d86113aaacaccfe7c492ec0a955abb553c8934865400923",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 256,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "72720fa41e24f8ac8366a2c42261b2a906796e5e573e5597a87af18485353ddc"
+    },
+    "classic-interop": {
+      "artifacts_sha256": "6149a1d311d5be3b83e478567aeb750a71e4104e5257d7acf415dab0dc99613f",
+      "clean": 4,
+      "effects": {
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 256,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "81237681059e01450b1188cb6b74291cb4872c2925865ac19438d9ef27573bcf"
+    },
+    "classic-mount": {
+      "artifacts_sha256": "b2312ba8f45f8f2702fc78b028b12f41d137d96ee05dfe77b1cf3df8d2baf8e1",
+      "clean": 8,
+      "effects": {
+        "readonly_sha256": "a5bd9044879a9d59808d0b088cdff9e145f6fcd2270bf6a7135c970c2f0b55ca",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 256,
+          "size_mib": 16
+        }
+      },
+      "keruba": 4,
+      "linux": 4,
+      "log_sha256": "f08728c2757c40940ca59f49646f7be720340349c837a4f209e19a7dd94d8b8c"
+    },
+    "classic-publish": {
+      "artifacts_sha256": "4ddea7c7206ed63e1900601f36408c70964cf7ef802fa781947335c779cc1953",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "96bc43eb1b4c0d9333009898282e8504d9ad89e0d59267a3d5cda59f64babf49",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 256,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "41f7bf606352496fc485f8d42fa97ab03ae95d587b2c81424a08ae59bc82a4ce"
+    },
+    "classic-range": {
+      "artifacts_sha256": "3557a79d9d4c23219111fc03ba47d12fe50c71cae12a6aad23e0d23d230c0032",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "e9356221f47dbc2f05ff41a6d6fc6d93412585eaeb8fa19dc40ec10575ce2686",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 256,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "941cdcb2f5a44797291f1831df4e460a63d7c153963a75d72d7f2aa1b353ca8a"
+    },
+    "classic-remount": {
+      "artifacts_sha256": "6e70b2a030ec4c34ca3e67f3c1daccd08c3b40bfbeaec8225efb402c85288bf4",
+      "clean": 6,
+      "effects": {
+        "readonly_sha256": "a5bd9044879a9d59808d0b088cdff9e145f6fcd2270bf6a7135c970c2f0b55ca",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 256,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 3,
+      "log_sha256": "7b8c28fc93086b7eafead5590fed8a959970b6f70cb239d04fa238403dfdec2e"
+    },
+    "classic-root": {
+      "artifacts_sha256": "4b508e6db69e0efbb88aea50ce8d30113f15ac5db9780da9eda2e13b4aa0ad97",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "49625187961dd50201370525c83a3e843f2a6bdce6dde99a1da1e5399f9a1f50",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 256,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 1,
+      "log_sha256": "ab8b1079b44100fa28341c3aaad8a3d5f294eb4d5a767ccee2dd0651efeae2b4"
+    },
+    "fixture-tests": {
+      "log_sha256": "fb4fbec53625b9669ba89b3e24aadcd1a3385e5cc826b40c80230d963f11f28b",
+      "passed": 7
+    },
+    "host": {
+      "artifacts_sha256": "15fd4593d145a8065b75f0cee95b6cd0d3cfe5f6b45c4d0089a15cccec131e94",
+      "clean": 5,
+      "log_sha256": "aca3af68b98ff3f11cf3a584a37d088b22e0a7edbad5cb9b0c30da565525d77f"
+    },
+    "journal-applets": {
+      "artifacts_sha256": "294cecb8160ce88eb7897bb909e936ad81ece60ce3d3d92ba71942d673229456",
+      "clean": 4,
+      "effects": {
+        "applet_count": 402,
+        "readonly_sha256": "c4bb76ee9ff0421c9ba1dcb6126ef740c8a01f9c6913a038b356d4af3efc49f7",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "e768edfd1b7b6e6853795171bb72ffcdf11f63d2c5b10ff009bb3282f6407aa6"
+    },
+    "journal-cache": {
+      "artifacts_sha256": "bdc646ba788e93d6a23fa486f178a490ef97c6636542a95478b6f7ed208a4688",
+      "clean": 4,
+      "effects": {
+        "initial_bytes_per_file": 5250144,
+        "readonly_sha256": "ca7a8054bf83c7afbe999909dfca6c136086f2d523936f240736b50b0c254c1d",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 64
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "1b840d3f5c6d2584195609544311218c52b7130552aab9931bf87935543fc6fc"
+    },
+    "journal-capacity": {
+      "artifacts_sha256": "912fa1ff1a2c7993f2a73e6fca978498cf63251ed3b7f872d6e022e75f5e68a0",
+      "clean": 2,
+      "effects": {
+        "filler_bytes": 11481088,
+        "readonly_sha256": "7a1e9677d6af74bdf146c643083b2e04a66e19c766a09ab33d8f41c55a0a814c",
+        "retained_bytes": 11472896,
+        "reused_bytes": 8192,
+        "short_write_bytes": 4096,
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 1,
+      "linux": 1,
+      "log_sha256": "3b318263c610bedeb7ab3d9eb5e9181835bdbeb29e4c1487bad321d4e98fc5ab"
+    },
+    "journal-fallocate": {
+      "artifacts_sha256": "304e6d3ce3bc21d5b611aa83e31fba4074c143fdead7c7e060bac7592f7fdb49",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "e1dd8f2014f08e5ed115b4333c2c397bc8f5550d5bc7d69b0ccec6072fb77c72",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "a205588b73b9276b9c391e0a13d3bb469bfa67f73f68996d569153e739ec5298"
+    },
+    "journal-fileio": {
+      "artifacts_sha256": "d205fabc9852599db506b4bf40d73842a1f35b7abf5e57b5700e4beedcce3676",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "cf4c8442f18a52dae7d06b50dcf784f417b8985ea2359bac9ab9f9eeaffd3a1b",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "b97f08a3f728e83c68122aea81a6248b5d9ff2d11dce1431876069c81248dc09"
+    },
+    "journal-group-recovery": {
+      "artifacts_sha256": "5e683c6e95e7787b539e31365581f85d78fe1b8598cd37fbde01adb31d5c96c3",
+      "clean": 15,
+      "effects": {
+        "interrupted_sha256": {
+          "after-commit": "13a6138b1d1e4f4fab536419f34b48c3c226355a3a4c40180c1e8d486a6ac9f1",
+          "before-commit": "3e72454f2d2c875ebe8f5aa88de2b0fbbba2a02c96d95f8a6712558af8efc4ba",
+          "mid-checkpoint": "67935e58060150e8ac06ce0bc0b525ec87ce595d72024a061887ab51fb020720",
+          "publish-after-commit": "6bd8b762a329890d206bac8b7bb6f19c3cc457852b6793326e6b3cd6a89c2a52",
+          "publish-before-commit": "b911e95f15e9ebbc543fb0a3504e1ef4827a0b149dfe98b666bb5c7a1972b542",
+          "publish-mid-checkpoint": "30a2df8297397f5d9b2323adab5cf94bbe8c666f5156b843a4108cfddd612bed"
+        },
+        "publication": {
+          "next_ino": 102,
+          "prior_ino": 101,
+          "reclaimed_blocks": 1,
+          "reclaimed_inodes": 1
+        },
+        "volume": {
+          "blocks_per_group": 1024,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 7,
+      "linux": 9,
+      "log_sha256": "951bd7b7c15863bae5c55fd96cf79f71dcdf54b50da93eb6e80b4849b0976075",
+      "recovery_required": 1
+    },
+    "journal-groups": {
+      "artifacts_sha256": "8af5a87a99afe9456684e0043f5fdc4163346c9128fb19e8558271150f003a25",
+      "clean": 4,
+      "effects": {
+        "blocks_used_by_group": [
+          356,
+          291,
+          0,
+          959
+        ],
+        "file_bytes": 6562680,
+        "readonly_sha256": "9318847f4c1e364c907e4a99f2cf5dfd16c1b85c6dccb320cf472ea1a38413a2",
+        "volume": {
+          "blocks_per_group": 1024,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 1,
+      "log_sha256": "390c45289874ece1c00cc9b22b31e92f6ed23cb69920b8255841d7ba47a2037d"
+    },
+    "journal-held": {
+      "artifacts_sha256": "cfc832c1ca9945f1d14cf54c48a5b6e8f6951d17fca00bb9df5785b4722bc18e",
+      "clean": 3,
+      "effects": {
+        "reclaimed_blocks": 2,
+        "reclaimed_inodes": 2,
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "d1c65ed8888572244c30c02190a44e5fe273200605bb82f444fc50b627914c8e",
+      "recovery_required": 1
+    },
+    "journal-indexed": {
+      "artifacts_sha256": "18d685f934390f42e80485c0f2938661392f1d2f259724322a039631a16b9da0",
+      "clean": 5,
+      "effects": {
+        "leaf_count": 4,
+        "linear_blocks": 3,
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 2,
+      "log_sha256": "5f625430a2e1c9906c90d5719415ed5043da32adc02c5cea48530e5da939c1bf"
+    },
+    "journal-interop": {
+      "artifacts_sha256": "9f56002fa180c665b2944652c003388057df4eea355638471106c7c1abe69ddb",
+      "clean": 4,
+      "effects": {
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "c91c064802781d6c0490d1ad015b43e97bc4ec8340a40ad6c80245b01bdfce9d"
+    },
+    "journal-mount": {
+      "artifacts_sha256": "86016d0498d20cae0ee045aa7b345180e2f06d59735ee61cb48f2956db734ce4",
+      "clean": 8,
+      "effects": {
+        "readonly_sha256": "b8ba3eeddf13d5bee6a670a5977ec74feb085a3a990446ddd5a1ed5a8434d250",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 4,
+      "linux": 4,
+      "log_sha256": "4bb71fec9d3882aec58cb7fd2ec3622cba786a5421b43a78e60633284a9eb0ee"
+    },
+    "journal-orphan": {
+      "artifacts_sha256": "e1dd17aad3db0d0ae26792898fa97427195bb97d0bbb4fd855c5ed1582eb96d2",
+      "clean": 3,
+      "effects": {
+        "reclaimed_blocks": 2,
+        "reclaimed_inodes": 2,
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 1,
+      "linux": 3,
+      "log_sha256": "a9910a06d1f965a350574e018e0ee72ecd561985c6177edf6bb730f7105c59ca",
+      "recovery_required": 1
+    },
+    "journal-publish": {
+      "artifacts_sha256": "94279ba2db80721370d3876d1eefc070fc5e3e40c75dc1fc36d9479db224a7c7",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "a465267bed093326539ca75d8d5a90b8cff7a7b0d3c95cb69029656386394251",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "e3923624ba5231a855fc2f257068bdd50392b87c8946c912343129bc8129a19a"
+    },
+    "journal-range": {
+      "artifacts_sha256": "b1a715fa0320e0835cb705d7a667f650673164eb9854eccf765e7201ea0d720d",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "8efd489a971f0db84b5c7518fc4c2987e3ad19073f4a94d9d731af9312a7623d",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "c472bda8866fb37b93a6024d1965c1a9db1397e6ef7608f0577f408bdea6c053"
+    },
+    "journal-recovery": {
+      "artifacts_sha256": "c6dc5ce1ba1b6fbc5a1a5ddeb7c61cc3ce7193538f5ee76d52f8ad1e1225bf2f",
+      "clean": 15,
+      "effects": {
+        "interrupted_sha256": {
+          "after-commit": "3258dbe7a8801df2c83348a30dd029a7edf5259d0fed5714010c63bb0c7b4624",
+          "before-commit": "1bb7cbad1cc1b264ee6c2bc8fc83bb195c47db769924c1dbe0900b064a3d7884",
+          "mid-checkpoint": "79acd381e2b6196ccfe88055ff8a42f27a0d9159de13428414b66b58b69d0dfe",
+          "publish-after-commit": "c10a5394bb06fa9e9279cb0d0a598410edccab90846f49f7c13d302a2385fd6b",
+          "publish-before-commit": "f7cf56acc7bb360f840053b2797072c1a78365c4b38c177abe962a122b84bd5f",
+          "publish-mid-checkpoint": "5f2c40385b3911d47373e740b1643e6e9030c8fe35623f3ae100c2148635deb1"
+        },
+        "publication": {
+          "next_ino": 107,
+          "prior_ino": 101,
+          "reclaimed_blocks": 1,
+          "reclaimed_inodes": 1
+        },
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 7,
+      "linux": 9,
+      "log_sha256": "6cde122317ede22de71ff694f4cbc7c0e9faf5fbf954416a2cf47f93ec49342f",
+      "recovery_required": 1
+    },
+    "journal-remount": {
+      "artifacts_sha256": "6144c1debc2f548c2a04b75613f61d1931a7dc34f234f561ef08f5c02592aef0",
+      "clean": 6,
+      "effects": {
+        "readonly_sha256": "b8ba3eeddf13d5bee6a670a5977ec74feb085a3a990446ddd5a1ed5a8434d250",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 3,
+      "log_sha256": "7b8c28fc93086b7eafead5590fed8a959970b6f70cb239d04fa238403dfdec2e"
+    },
+    "journal-root": {
+      "artifacts_sha256": "66255afd63561bc6b042d5cecff0b42f4e804c7be40567db94227198274adf1c",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "837b60ded2043823df91a8c99865b6af7e15ce40e664ef0e4c56961dce8ab056",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 1,
+      "log_sha256": "7a154baa460178ebd71d86f530630fd09a6428c99ac23bb0fa2ce5d76c0482d5"
+    },
+    "journal-xattr": {
+      "artifacts_sha256": "dd825ef0966b0bcf5054f3b764b89818d20838cb308ec94a64806cb8351678df",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "a8a11be9448d89b2aea3aeeee112a2585a80703efacfbe7c4a9b811aba707af8",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "b6531aee671139db8eb58f5af21d4949e7cea71460ec987cb38f3d9f9c02cddc"
+    },
+    "modern-capacity": {
+      "artifacts_sha256": "0f99044f449d61c7f816d5b9dd955a30feed21950dd9118848e278310c7ce4f9",
+      "clean": 2,
+      "effects": {
+        "filler_bytes": 7290880,
+        "readonly_sha256": "43e8b51e3ef069db9450997546d851195bb97b1afe960912a943e7d4b9607de2",
+        "retained_bytes": 7282688,
+        "reused_bytes": 8192,
+        "short_write_bytes": 4096,
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 8
+        }
+      },
+      "keruba": 1,
+      "linux": 1,
+      "log_sha256": "c88c7ca819c0744d76fb3e65edc5c68c3b98041945d2d9a08eb9e5dd50eba4e9"
+    },
+    "modern-fallocate": {
+      "artifacts_sha256": "7b9154eeded7f0862e8d07c69b3e9573c2bdbdbb0d87e839a6cf023a86a0093d",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "49ea3baf98df42298b8c7f7b86152237fbd827cbfe32f3915b64c9f9dff90df7",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "dcfad986f8ab07a31a3e89d9197f413d6eafc72c97aa82d1ae74e7631f83f945"
+    },
+    "modern-fileio": {
+      "artifacts_sha256": "356a3b92c9992bfdffee71bde8aad5a898248ea2746e97c77fda796796f41a42",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "ecb56e4d79f7be1c153b1e5c77982a425d985e41f9932db97c456d0b4694d9a6",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "cf64edba35156b6817951a707a33eee1b8b2006502ce023985e2dd9c062ca951"
+    },
+    "modern-groups": {
+      "artifacts_sha256": "b46a68e70350b8693e77e0e6606b822e942cb4721720f64703291930ce397c2c",
+      "clean": 4,
+      "effects": {
+        "blocks_used_by_group": [
+          356,
+          290,
+          1,
+          959
+        ],
+        "file_bytes": 6562680,
+        "readonly_sha256": "e9969d8db9efb10f715827ef3e731978847f115ed28e140db01b9dcda5b1d6c7",
+        "volume": {
+          "blocks_per_group": 1024,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 1,
+      "log_sha256": "3ea5819db64d95ec7f92fcb9501d80abdfe819044ec51273fd0845ae998c4d91"
+    },
+    "modern-indexed": {
+      "artifacts_sha256": "c508b386fef94f8513fd403e7871e12e3b0802d62fc64b7a8b9308ba560c7e1c",
+      "clean": 5,
+      "effects": {
+        "leaf_count": 4,
+        "linear_blocks": 3,
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 2,
+      "log_sha256": "d563020e1bf3c5aaf9f7ff732718173d293e37aded8a102b13ba66353a31b718"
+    },
+    "modern-interop": {
+      "artifacts_sha256": "03ff12c07d0acdacb5df33c38b43090b1f1a65b86a851e1b483004e7c3cf95e7",
+      "clean": 4,
+      "effects": {
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "56f574206d5860ca19add887fbc2ee992175994d3218a4d9acf68aaabfcc9d25"
+    },
+    "modern-mount": {
+      "artifacts_sha256": "3dcb01e5aec6dfc13183602fcfa072046a9be3da320e6ecd05146c7277373e1f",
+      "clean": 8,
+      "effects": {
+        "readonly_sha256": "458e2474d92d2519fb7dc91a53d1a80b1e373ef9c9b02024d1c783373b656367",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 4,
+      "linux": 4,
+      "log_sha256": "f7b188112dc2f1e2250812a5404d8719dfa8a79ef3e6a7fefec0f37b47b08e57"
+    },
+    "modern-publish": {
+      "artifacts_sha256": "62af412415b7c290aefe77eb7241f535c252788128d2a4a9010a135cf3e9074f",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "ae07ef45497630bc3ccc001ff8cd38b5d2b3679f158891adc29a34a93d5cfcd4",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "a66f32c2827e2eab1ec940e0f5b9610740682ecf60e0e56e5d5f1326c4cda7ad"
+    },
+    "modern-range": {
+      "artifacts_sha256": "5c7f7d776511a5b2d212efead583506c0503ca8750151bcb9284c1ed05264c09",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "4afabd9ebac34816e9758788165af76b0397c07211b11036cf3f7005a249174e",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "c0db831a1f62234c66e6f78f6e7c8cf03c8e5a2625db78ebac250b0ba9ae4d6c"
+    },
+    "modern-remount": {
+      "artifacts_sha256": "4a60286de0ff32019e78356fd6541214845677148f09f655cfbc267ba411dd1e",
+      "clean": 6,
+      "effects": {
+        "readonly_sha256": "458e2474d92d2519fb7dc91a53d1a80b1e373ef9c9b02024d1c783373b656367",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 3,
+      "log_sha256": "7b8c28fc93086b7eafead5590fed8a959970b6f70cb239d04fa238403dfdec2e"
+    },
+    "modern-root": {
+      "artifacts_sha256": "2338d3cf23a9200b4aabec7fccd3a12d209755d4dccdedf35cca014f69e18162",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "2ae74c7e2873316f07e22a06ab506f92dfda9fa3b94105e95c81295ddbbe8480",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 3,
+      "linux": 1,
+      "log_sha256": "cdc3573fbb7aa18af184b29a9080ee2435b342de9c2e91a1e911ab3ef0382bba"
+    },
+    "modern-xattr": {
+      "artifacts_sha256": "bc6ac55dad8d155fc155ad5889d1d20abcde5b04f9dc5e4a511eb5075265f579",
+      "clean": 4,
+      "effects": {
+        "readonly_sha256": "dabbc35953f59e99264c6b73d9e0e4b07009757b58dc6099806c9576b33d2f9c",
+        "volume": {
+          "blocks_per_group": 32768,
+          "inodes": 4096,
+          "size_mib": 16
+        }
+      },
+      "keruba": 2,
+      "linux": 2,
+      "log_sha256": "9a9b14374cb716ced55b30be9df5f8a89740a2b8ac0e09f6e886a07f23c197a9"
+    },
+    "native-tests": {
+      "fixture_passes": {
+        "ext4::checksum::tests::e2fsprogs_metadata_checksums": 1,
+        "ext4::journal::recovery::orphan::tests::interruption_during_orphan_cleanup": 1,
+        "ext4::journal::tests::checkpoint_images": 2,
+        "ext4::journal::tests::clean_internal_journals": 2,
+        "ext4::journal::tests::publication::recover_publication_and_exchange": 2,
+        "ext4::journal::tests::recover_checkpoint_can_be_interrupted_again": 2,
+        "ext4::journal::tests::recover_checks_before_checkpointing": 2,
+        "ext4::journal::tests::recover_every_write_prefix": 2,
+        "ext4::journal::tests::recover_linux_journal": 2,
+        "ext4::journal::tests::recover_multiple_descriptors_and_ordered_data": 2,
+        "ext4::journal::tests::replay::recover_committed_revokes_without_discarding_later_redo": 2,
+        "ext4::journal::tests::replay::recover_wrapped_transactions_through_sequence_rollover": 2,
+        "ext4::resize::tests::pinned_formatter_images_have_the_expected_reservations": 1,
+        "ext4::tests::e2fsprogs_image_round_trip": 1,
+        "vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback": 3
+      },
+      "ignored": 15,
+      "log_sha256": "5a4976e6f00851869d07cab913c2e822448a36a67b97324f44f6593a66d4935d",
+      "passed": 252
+    },
+    "preflight": {
+      "log_sha256": "24beffd71a5a834c324b98b068ab4518891c8029b401da398cc95ef034709fa4"
+    }
+  },
+  "schema": "keruba-disk-review/1",
+  "skipped": {
+    "classic-groups": "classic disks have no multi-group allocation",
+    "classic-indexed": "classic disks have no directory indexes",
+    "classic-recovery": "recovery coverage requires a journal",
+    "classic-xattr": "classic disks have no extended attributes",
+    "modern-recovery": "recovery coverage requires a journal"
+  },
+  "totals": {
+    "clean": 190,
+    "keruba": 100,
+    "linux": 94,
+    "recovery_required": 4
+  }
+}

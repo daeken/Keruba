@@ -66,7 +66,8 @@ sources. Changes to either kernel or oracle inputs require new comparisons.
 The [ext4 comparison](../compat/results/README.md#persistent-ext4-storage)
 adds one modern VirtIO block device and starts its test clock at
 2025-01-01 UTC. The two kernels share a disk across successive boots.
-The [four-CPU observations](../compat/results/arm64-ext4-2026-12-31.json)
+The [one-CPU](../compat/results/arm64-ext4-1cpu-2026-12-31.json) and
+[four-CPU](../compat/results/arm64-ext4-2026-12-31.json) observations
 cover both initrd-free BusyBox roots and separately mounted volumes.
 They include full-disk writes, reuse after truncation, publication by
 file descriptor, atomic name exchange and recovery after selected

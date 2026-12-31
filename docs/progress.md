@@ -11,13 +11,15 @@ and [open work](#boundaries-and-next-work).
 
 ## Persistent storage
 
-**31 December 2026 UTC.** The [four-CPU disk comparison](../compat/results/README.md#persistent-ext4-storage)
-at `552967c` passed the offline evidence review. The 100 Keruba boots and 94
-Linux boots include four forced interruptions. All 190 other guest
-checks and five host checks reported clean filesystems. The host suite
-passed 252 ordinary Rust tests, all 15 fixture-dependent Rust tests
-and seven formatter tests. The reviewer passed its 16 tests. Only the
-named ext4 cases have new entries in the [matrix](../compat/linux-matrix.json).
+**31 December 2026 UTC.** The [disk comparisons](../compat/results/README.md#persistent-ext4-storage)
+at `552967c` with four CPUs and `3bd600d` with one passed review. Both
+used the same kernel binary. The recorded measurements agreed across
+all 44 applicable checks. Each run used 100 Keruba boots and 94 Linux
+boots, including four forced interruptions. All 190 other guest checks
+and five host checks reported clean filesystems. Each host suite passed
+252 ordinary Rust tests, all 15 fixture-dependent Rust tests and seven
+formatter tests. The reviewer passed its 16 tests. Only the named ext4
+cases have new entries in the [matrix](../compat/linux-matrix.json).
 The earlier `899ce1c` and `761c9a9` checks passed review at 170 and
 182 boots as the test suite grew.
 
@@ -264,7 +266,9 @@ to match the checked model.
 
 - At `f9818ba` all 20 source-linked suites passed. Verus verified 497
   items and rejected 154 altered variants. The ten storage suites
-  account for 114 items and 85 variants. The 33 tooling tests passed.
+  account for 114 items and 85 variants. The full verifier also passed
+  the standalone byte-range check, 217 authority and 60 memory-planner
+  items, 28 authority tests, 24 planner tests and 33 tooling tests.
 - The [publication proof](../verification/journal-order/README.md)
   covers the sequence from the log flush through the empty header and
   possible persisted writes at each action. For one transaction the

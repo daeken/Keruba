@@ -86,12 +86,19 @@ runner. A failed network run still fails the review.
 
 ## Persistent ext4 storage
 
-The [four-CPU disk record](arm64-ext4-2026-12-31.json) covers the
-[ext4 suite](../ext4/CHECK.md) at `552967c`. All 44 applicable checks
-passed. Five format-specific skips are listed with their reasons.
-There were 100 Keruba and 94 Linux boots. Offline checks found 190
-clean guest filesystems. For the four deliberate power cuts, the
-reviewer required a disk marked for recovery. The five separate host
+The [ext4 suite](../ext4/CHECK.md) ran from two clean checkouts.
+Both passed all 44 applicable checks. Each record gives the reasons
+for five format-specific skips.
+
+| CPUs and record | Commit | Keruba boots | Linux boots | Clean guest checks | Forced interruptions |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [One](arm64-ext4-1cpu-2026-12-31.json) | `3bd600d` | 100 | 94 | 190 | 4 |
+| [Four](arm64-ext4-2026-12-31.json) | `552967c` | 100 | 94 | 190 | 4 |
+
+The two builds produced byte-identical kernel images. Source, harness
+and tool digests agreed. The measured effects in all 44 checks agreed
+when comparing the `runs` fields other than digests. Each forced power
+cut had to leave the disk marked for recovery. The five separate host
 checks are in `runs.host`.
 
 The [matrix](../linux-matrix.json) refers to `runs` by JSON Pointer.
@@ -115,7 +122,8 @@ python3 -B compat/test_review_disk_check.py
 python3 -B compat/review-disk-check.py "$run" > "$run/observations.json"
 ```
 
-Compare the observations and counts. A new run can have different
+For the one-CPU run, use a new output directory and replace `--cpus 4`
+with `--cpus 1`. Compare observations and counts. A new run can have different
 disk and log digests. The separate [installer](../ext4/INSTALL.md)
 and [SSH data volume](../dropbear/README.md#shared-ext4-data-disk)
 checks have their own manifests.
