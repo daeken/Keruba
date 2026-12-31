@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify futex enrollment, expiry, wake, cancellation and retry in the default and Server profiles."""
+"""Verify futex enrollment, expiry, wake, requeue, cancellation and retry in the default and Server profiles."""
 from pathlib import Path
 import sys
 
@@ -8,8 +8,30 @@ from linked_checks import verify
 
 SOURCE = Path('kernel/linux/src/futex/selection.rs')
 ENROLL = Path('kernel/linux/src/futex/enrollment.rs')
+TRANSFER = Path('kernel/linux/src/futex/transfer.rs')
 PROOF = Path('verification/futex-wake/proof.rs')
 MUTATIONS = (
+    (TRANSFER, 'count only a prefix of the table', 'while [slot < TASKS]', 'while [slot + 1 < TASKS]'),
+    (TRANSFER, 'count completed or unrelated waiters', 'if found {', 'if true {'),
+    (TRANSFER, 'count only one source mask', 'candidate(&tasks[slot].pending.futex, source, u32::MAX)',
+     'candidate(&tasks[slot].pending.futex, source, 1)'),
+    (TRANSFER, 'skip the last transfer', 'while [*last < end]', 'while [*last < end && false]'),
+    (TRANSFER, 'move a destination waiter', 'select(tasks, source, u32::MAX)',
+     'select(tasks, destination, u32::MAX)'),
+    (TRANSFER, 'omit sequence advance during a move', '*last += 1;', ''),
+    (TRANSFER, 'change sequence without moving', 'wait.identity = destination;', ''),
+    (TRANSFER, 'reuse the old source sequence', 'wait.sequence = *last;', ''),
+    (TRANSFER, 'reset the deadline', 'wait.sequence = *last;', 'wait.sequence = *last; wait.deadline = None;'),
+    (TRANSFER, 'lose the wake mask', 'wait.sequence = *last;', 'wait.sequence = *last; wait.bits = 0;'),
+    (TRANSFER, 'restart a moved relative wait', 'wait.sequence = *last;',
+     'wait.sequence = *last; wait.restartable = true;'),
+    (TRANSFER, 'skip expiration before counting', 'expire_all(tasks, now);', ''),
+    (TRANSFER, 'include woken slots in the move count', 'waiting - wake', 'waiting'),
+    (TRANSFER, 'ignore move limit', 'remaining < move_limit', 'true'),
+    (TRANSFER, 'append same-key waiters', 'if source == destination', 'if false'),
+    (TRANSFER, 'wake before reporting sequence exhaustion', 'return Err(AGAIN);',
+     'wake_many(tasks, source, u32::MAX, wake); return Err(AGAIN);'),
+    (TRANSFER, 'lose the moved count', 'Ok(woken + moved)', 'Ok(woken)'),
     (ENROLL, 'expire a previous success', 'if wait.result.is_none()', 'if true'),
     (ENROLL, 'omit realtime offset', 'now.monotonic.saturating_add(now.offset)', 'now.monotonic'),
     (ENROLL, 'miss the exact deadline', 'if clock >= deadline.nanos', 'if clock > deadline.nanos'),
@@ -48,6 +70,6 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 9, extra_sources=(ENROLL,))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 6, cfg='server_root', extra_sources=(ENROLL,),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 13, extra_sources=(ENROLL, TRANSFER))
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 9, cfg='server_root', extra_sources=(ENROLL, TRANSFER),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))

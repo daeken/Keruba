@@ -7,6 +7,8 @@ use keruba_linux::vfs::Result;
 mod enrollment;
 mod requeue;
 mod robust;
+#[macro_use]
+mod transfer;
 mod selection;
 
 pub(crate) use enrollment::Wait;

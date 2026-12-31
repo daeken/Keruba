@@ -2,8 +2,8 @@
 //! The source comparison and all task table changes run on CPU 0. The
 //! destination is another wait key, never a word for the kernel to update.
 
-use super::{AGAIN, CMP_REQUEUE, Clock, Identity, Kernel, PRIVATE, selection};
-use crate::{TASKS, Task, memory};
+use super::{AGAIN, CMP_REQUEUE, Clock, Kernel, PRIVATE, selection::transfer};
+use crate::memory;
 use keruba_linux::vfs::Result;
 
 impl Kernel<'_> {
@@ -43,42 +43,12 @@ impl Kernel<'_> {
     }
 }
 
-fn transfer(
-    tasks: &mut [Task; TASKS],
-    last: &mut u64,
-    source: Identity,
-    destination: Identity,
-    wake: usize,
-    move_limit: usize,
-    now: Clock,
-) -> Result<usize> {
-    selection::expire_all(tasks, now);
-    let waiting = tasks
-        .iter()
-        .filter(|t| selection::candidate(&t.pending.futex, source, u32::MAX).is_some())
-        .count();
-    let moved = waiting.saturating_sub(wake).min(move_limit);
-    // Reserve enough sequence numbers to append the moved waiters in
-    // order behind existing destination waiters. Failure must not wake
-    // anyone. Moving to the same key counts each waiter only once.
-    let append = if source == destination { 0 } else { moved };
-    let end = last.checked_add(append as u64).ok_or(AGAIN)?;
-    let woken = selection::wake_many(tasks, source, u32::MAX, wake);
-    while *last < end {
-        let (index, _) = selection::select(tasks, source, u32::MAX).expect("counted source waiter");
-        let wait = tasks[index].pending.futex.as_mut().unwrap();
-        *last += 1;
-        wait.identity = destination;
-        wait.sequence = *last;
-    }
-    Ok(woken + moved)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        futex::{TIMEOUT, Wait, enrollment::Deadline},
+        TASKS, Task,
+        futex::{Identity, TIMEOUT, Wait, enrollment::Deadline, selection},
         resources::Key,
     };
 

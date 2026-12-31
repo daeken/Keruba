@@ -9,6 +9,10 @@ use vstd::set_lib::set_int_range;
 mod registration;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/futex/transfer.rs"]
+mod movement;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/selection.rs"]
 mod production;
 
@@ -51,6 +55,7 @@ macro_rules! checked_data {
 
 wait_source!(checked_data, checked_step);
 wake_source!(checked_step, checked_scan, facts);
+transfer_source!(checked_step, checked_scan, facts);
 
 verus! {
 
@@ -388,6 +393,246 @@ proof fn extend_batch(start: Seq<Task>, before: Seq<Task>, after: Seq<Task>,
             assert(precedes(before, k, j, identity, bits));
         }
     }
+}
+
+
+// Requeue counts the eligible source slots after the same expiration
+// sweep as a wake. The prefix count is independent of enrollment order.
+spec fn prefix(tasks: Seq<Task>, source: Identity, end: int) -> Set<int> {
+    set_int_range(0, end).filter(|i: int| ready(tasks, i, source, u32::MAX))
+}
+
+proof fn empty_prefix(tasks: Seq<Task>, source: Identity)
+    ensures prefix(tasks, source, 0).len() == 0,
+{
+    assert(prefix(tasks, source, 0) =~= Set::<int>::empty());
+}
+
+proof fn count_next(tasks: Seq<Task>, source: Identity, slot: usize, found: bool)
+    requires slot < tasks.len(), found == ready(tasks, slot as int, source, u32::MAX),
+    ensures prefix(tasks, source, slot as int + 1).len()
+        == prefix(tasks, source, slot as int).len() + if found { 1int } else { 0int },
+{
+    let old = prefix(tasks, source, slot as int);
+    let next = prefix(tasks, source, slot as int + 1);
+    if found {
+        assert(!old.contains(slot as int));
+        assert(next =~= old.insert(slot as int));
+    } else {
+        assert(next =~= old);
+    }
+}
+
+proof fn has_winner(tasks: Seq<Task>, source: Identity, selected: Option<(usize, u64)>)
+    requires
+        tasks.len() == TASKS,
+        candidates(tasks, source, u32::MAX).len() > 0,
+        oldest(tasks, TASKS as int, source, u32::MAX, selected),
+    ensures
+        selected.is_some(),
+        selected.unwrap().0 < TASKS,
+        tasks[selected.unwrap().0 as int].pending.futex.is_some(),
+{
+    if selected.is_none() {
+        let slots = candidates(tasks, source, u32::MAX);
+        let i = slots.choose();
+        assert(slots.contains(i));
+        assert(score(tasks, i, source, u32::MAX).is_none());
+    }
+}
+
+proof fn disjoint_count(a: Set<int>, b: Set<int>)
+    requires a.disjoint(b),
+    ensures a.union(b).len() == a.len() + b.len(),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a.union(b) =~= b);
+    } else {
+        let k = a.choose();
+        assert(a.contains(k));
+        let rest = a.remove(k);
+        assert(rest.disjoint(b));
+        disjoint_count(rest, b);
+        assert(!rest.union(b).contains(k));
+        assert(a.union(b) =~= rest.union(b).insert(k));
+    }
+}
+
+proof fn after_wake(start: Seq<Task>, after: Seq<Task>, source: Identity, woken: usize)
+    requires batch(start, after, source, u32::MAX, woken as int),
+    ensures candidates(after, source, u32::MAX).len() + woken
+        == candidates(start, source, u32::MAX).len(),
+{
+    let prior = candidates(start, source, u32::MAX);
+    let done = changed(start, after);
+    let remaining = candidates(after, source, u32::MAX);
+    assert forall |i: int| #[trigger] done.contains(i) implies
+        prior.contains(i) && !remaining.contains(i) by {
+        assert(after[i] == completed(start[i]));
+    }
+    assert(prior =~= done.union(remaining));
+    assert(done.disjoint(remaining));
+    disjoint_count(done, remaining);
+}
+
+spec fn moved_task(task: Task, destination: Identity, sequence: u64) -> Task {
+    let wait = task.pending.futex.unwrap();
+    Task {
+        pending: Pending {
+            futex: Some(Wait { identity: destination, sequence, ..wait }),
+            ..task.pending
+        },
+        ..task
+    }
+}
+
+spec fn stamp(t: Task) -> u64 {
+    t.pending.futex.unwrap().sequence
+}
+
+// Exactly last-base slots changed. Each selected slot now has the new
+// key and an increasing sequence from the reserved interval. The entire
+// remaining task record, including the deadline and mask, is unchanged.
+spec fn relocated(start: Seq<Task>, now: Seq<Task>, source: Identity, dest: Identity,
+                  base: u64, last: u64) -> bool {
+    let slots = changed(start, now);
+    &&& start.len() == TASKS
+    &&& now.len() == TASKS
+    &&& base <= last
+    &&& last as int - base as int == slots.len()
+    &&& forall |i: int| #[trigger] slots.contains(i) ==> {
+        &&& 0 <= i < TASKS
+        &&& ready(start, i, source, u32::MAX)
+        &&& base < stamp(now[i]) <= last
+        &&& now[i] == moved_task(start[i], dest, stamp(now[i]))
+    }
+    &&& forall |i: int, j: int| #![trigger slots.contains(i), ready(now, j, source, u32::MAX)]
+        slots.contains(i) && 0 <= j < TASKS && ready(now, j, source, u32::MAX)
+        ==> precedes(start, i, j, source, u32::MAX)
+    &&& forall |i: int, j: int| #![trigger slots.contains(i), slots.contains(j)]
+        slots.contains(i) && slots.contains(j) && i != j ==>
+        (precedes(start, i, j, source, u32::MAX) <==> stamp(now[i]) < stamp(now[j]))
+}
+
+proof fn empty_moves(tasks: Seq<Task>, source: Identity, dest: Identity, base: u64)
+    requires tasks.len() == TASKS,
+    ensures relocated(tasks, tasks, source, dest, base, base),
+{
+    assert(changed(tasks, tasks) =~= Set::<int>::empty());
+}
+
+proof fn extend_moves(start: Seq<Task>, before: Seq<Task>, after: Seq<Task>,
+                      source: Identity, dest: Identity, base: u64, last: u64,
+                      index: usize, selected: Option<(usize, u64)>)
+    requires
+        source != dest,
+        base < last,
+        relocated(start, before, source, dest, base, (last - 1) as u64),
+        oldest(before, TASKS as int, source, u32::MAX, selected),
+        selected.is_some(), selected.unwrap().0 == index,
+        index < TASKS,
+        after == before.update(index as int, moved_task(before[index as int], dest, last)),
+    ensures
+        relocated(start, after, source, dest, base, last),
+        candidates(after, source, u32::MAX).len() + 1 == candidates(before, source, u32::MAX).len(),
+{
+    let k = index as int;
+    let prior = changed(start, before);
+    let next = changed(start, after);
+    let active = candidates(before, source, u32::MAX);
+    assert(ready(before, k, source, u32::MAX));
+    if prior.contains(k) {
+        assert(before[k] == moved_task(start[k], dest, stamp(before[k])));
+        assert(!ready(before, k, source, u32::MAX));
+    }
+    assert(start[k] == before[k]);
+    assert(!ready(after, k, source, u32::MAX));
+    assert(active.contains(k));
+    assert(candidates(after, source, u32::MAX) =~= active.remove(k));
+    assert(next =~= prior.insert(k));
+    assert(next.len() == prior.len() + 1);
+    assert forall |i: int| #[trigger] next.contains(i) implies {
+        &&& 0 <= i < TASKS
+        &&& ready(start, i, source, u32::MAX)
+        &&& base < stamp(after[i]) <= last
+        &&& after[i] == moved_task(start[i], dest, stamp(after[i]))
+    } by {
+        if i != k {
+            assert(prior.contains(i));
+            assert(after[i] == before[i]);
+        }
+    }
+    assert forall |i: int, j: int| #![trigger next.contains(i), ready(after, j, source, u32::MAX)]
+        next.contains(i) && 0 <= j < TASKS && ready(after, j, source, u32::MAX)
+        implies precedes(start, i, j, source, u32::MAX) by {
+        assert(j != k);
+        assert(ready(before, j, source, u32::MAX));
+        if i != k {
+            assert(prior.contains(i));
+            assert(precedes(start, i, j, source, u32::MAX));
+        } else {
+            if prior.contains(j) {
+                assert(before[j] == moved_task(start[j], dest, stamp(before[j])));
+            }
+            assert(start[j] == before[j]);
+            assert(score(before, j, source, u32::MAX).is_some());
+            assert(precedes(before, k, j, source, u32::MAX));
+        }
+    }
+    assert forall |i: int, j: int| #![trigger next.contains(i), next.contains(j)]
+        next.contains(i) && next.contains(j) && i != j implies
+        (precedes(start, i, j, source, u32::MAX) <==> stamp(after[i]) < stamp(after[j])) by {
+        if i == k {
+            assert(prior.contains(j));
+            assert(precedes(start, j, k, source, u32::MAX));
+        } else if j == k {
+            assert(prior.contains(i));
+            assert(precedes(start, i, k, source, u32::MAX));
+        } else {
+            assert(prior.contains(i) && prior.contains(j));
+        }
+    }
+}
+
+spec fn nmove(start: Seq<Task>, source: Identity, wake: usize, limit: usize) -> int {
+    let waiting = candidates(start, source, u32::MAX).len() as int;
+    let remaining = waiting - exact_count(start, source, u32::MAX, wake);
+    if remaining < limit { remaining } else { limit as int }
+}
+
+spec fn transferred(start: Seq<Task>, after: Seq<Task>, source: Identity, dest: Identity,
+                    base: u64, last: u64, wake: usize, limit: usize, result: Result<usize, i32>) -> bool {
+    let woken = exact_count(start, source, u32::MAX, wake);
+    let moved = nmove(start, source, wake, limit);
+    let end = base as int + if source == dest { 0int } else { moved };
+    if end > u64::MAX {
+        result == Err(AGAIN) && after == start && last == base
+    } else {
+        &&& result == Ok((woken + moved) as usize)
+        &&& 0 <= woken + moved <= TASKS
+        &&& last == end
+        &&& exists |intermediate: Seq<Task>|
+            #[trigger] batch(start, intermediate, source, u32::MAX, woken)
+            && relocated(intermediate, after, source, dest, base, last)
+    }
+}
+
+proof fn finish_transfer(start: Seq<Task>, middle: Seq<Task>, after: Seq<Task>,
+                         source: Identity, dest: Identity, base: u64, last: u64,
+                         wake: usize, limit: usize, woken: usize, moved: usize)
+    requires
+        woken == exact_count(start, source, u32::MAX, wake),
+        moved == nmove(start, source, wake, limit),
+        woken as int + moved as int <= TASKS,
+        last == base as int + if source == dest { 0int } else { moved as int },
+        batch(start, middle, source, u32::MAX, woken as int),
+        relocated(middle, after, source, dest, base, last),
+    ensures
+        transferred(start, after, source, dest, base, last, wake, limit,
+                    Ok((woken + moved) as usize)),
+{
+    assert(batch(start, middle, source, u32::MAX, exact_count(start, source, u32::MAX, wake)));
 }
 
 // Two successful enrollments sharing one counter never acquire the same

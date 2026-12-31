@@ -84,6 +84,7 @@ the same Rust bodies as the corresponding images.
 | [Resource lifetimes](../verification/resource-lifetime/README.md) | One generation-tagged entry, publication and reuse, bounded sharing, final release and exclusion of stale keys |
 | [Futex wait](../verification/futex-wake/README.md) | Compare a copied word, allocate a fresh sequence, set the deadline, preserve an existing result and consume or cancel the wait |
 | [Futex wake](../verification/futex-wake/README.md) | At both task limits, expire waits against one clock sample, complete the oldest matching waits and count distinct successes up to the requested limit |
+| [Futex requeue](../verification/futex-wake/README.md#moving-waiters-between-queues) | Complete and move ordered prefixes, count same-key moves, preserve wait metadata and reject sequence exhaustion before waking |
 
 The space runner also checks user copies. All suites use the pinned
 Verus with `--no-cheating`. Standalone suites repeat some definitions, so

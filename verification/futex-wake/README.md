@@ -1,4 +1,4 @@
-# Futex waits and wakes
+# Futex wait, wake and requeue
 
 The [syscall handler](../../kernel/linux/src/futex.rs) copies in the word
 and optional timeout. The kernel and Verus use the same [wait types and
@@ -45,6 +45,35 @@ Every slot that changes precedes every eligible slot left waiting, in
 sequence order with the same tie break. The proof counts distinct
 changes by comparing the final table with the table after expiry.
 
+## Moving waiters between queues
+
+After a successful source comparison for `FUTEX_CMP_REQUEUE`, or
+immediately for `FUTEX_REQUEUE`, the [caller](../../kernel/linux/src/futex/requeue.rs)
+runs the [shared transfer loop](../../kernel/linux/src/futex/transfer.rs).
+The proof checks the following properties for arbitrary table contents,
+decoded limits and one clock sample.
+
+- Expire the table first. Count the remaining candidates exactly. If
+  the sequence numbers for the new destination positions would overflow,
+  return `EAGAIN` without any further change to the table or counter.
+- Complete the oldest waiters up to the wake limit. Move the next
+  waiters in source order up to the move limit. Return the exact sum.
+  A move to the same key counts without consuming any sequence number
+  or changing the waiter.
+- For distinct keys, change only the destination identity and sequence.
+  The proof compares entire projected tasks, including the deadline,
+  restart flag, bitset and pending result. Each moved waiter gets a
+  distinct sequence greater than the incoming counter. Given that the
+  caller's counter covers all previous enrollments, existing destination
+  waiters therefore keep their places ahead of the moved waiters.
+
+The [native comparisons](../../compat/thread-requeue/README.md) also
+exercise source-word comparison, address aliases and file lifetime.
+Those inputs and the relationship between the counter and historical
+enrollments are outside the table proof.
+
+## Scope and reproduction
+
 The model uses scalar tokens for the production identity equality classes, and
 models the rest of the task with fields untouched by wake. The key construction
 for VM generations, addresses and shared backing remains a caller
@@ -61,7 +90,7 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits, requires 29 executable mutations to
+The runner checks both task limits, requires 46 executable mutations to
 violate the contracts in each limit, and runs the native futex tests for both
 profiles. The default native suite exercises enrollment and wake through the
 kernel, including timeout, masked FIFO, retry and thread-exit wake. Both

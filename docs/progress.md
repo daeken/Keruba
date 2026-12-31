@@ -18,6 +18,10 @@ the clean verification runner passed 29 linked suites with 877 Verus
 checks across all configurations. The separate authority and planner
 suites passed as well. Counts include repeated profiles. They are
 distinct from the [claim inventory](#proof-status).
+At `71023b0`, the same full verification command passed all 30 linked
+suites with 899 verified items and 302 rejected mutations, plus the
+separate authority, planner and tooling checks. That run predates
+the requeue proof.
 
 ## Arm console reproducibility
 
@@ -51,6 +55,14 @@ address spaces can execute in parallel. These runs cover the native C
 probe. The earlier BusyBox archive, distribution comparisons and
 scheduling proofs have their own scopes.
 
+Later [glibc comparisons](../compat/threads/README.md) cover 39 cases
+across five suites, including cancellation, owner death, worker exec,
+thread-directed signals, requeue and two aliases of the same memfd.
+[Alpine's six musl cases](../compat/alpine/threads/README.md) include
+a condition broadcast that first timed out at `09fd064`. All six passed
+after adding `FUTEX_REQUEUE` at `b23135c`. These are separate kernel
+revisions, each with retained Linux controls.
+
 ## Linux Test Project
 
 **31 December 2026 UTC.** We ran [82 commands](../compat/ltp/README.md)
@@ -70,6 +82,8 @@ Every eligible command matched Linux on both final runs, down to
 the sequence of individual pass messages by source line or subtest
 number. The [comparison script](../compat/ltp/history.py) also
 checks new captures against the same Linux reference.
+The [threaded kernel run](../compat/results/ltp-20260930/README.md#threaded-kernel-regression)
+at `09fd064` matched again with new Linux and Keruba boots.
 
 We repeated the original test with [rebuilt pre-fix kernels](../compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels).
 The first and rebuilt tables are byte-identical. This adds 164
@@ -602,17 +616,19 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **35 verified claims,
+The [inventory](../verification/inventory.json) has **36 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
 - The [futex suite](../verification/futex-wake/README.md) checked
-  enrollment, expiration, selection, cancellation and resumption in
-  both task configurations. Each reported 31 verified items, rejected
-  29 changed implementations and passed its native tests. The checks
-  assume the caller supplies a stable word and an accurate clock sample.
+  enrollment, expiration, selection, cancellation, resumption and
+  requeue at both task limits. Each reported 44 verified items and
+  rejected 46 changed implementations. The native tests passed in
+  both configurations. This assumes accurate key, word and clock
+  observations on the CPU 0 snapshot. It leaves the syscall input
+  checks and the link to prior sequence numbers to the caller.
 - The full verifier passed at `df7defa`, the kernel used for the
   [final LTP comparison](../compat/results/ltp-20260930/after/), and
   again at `a28054c` with the stronger [shared mapping proof](../verification/shared-budget/README.md).

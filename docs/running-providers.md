@@ -113,7 +113,10 @@ compare that copied word, set the deadline, allocate the sequence and
 publish a wait. Retry checks the original deadline. Wake expires the table at one
 clock sample and completes the requested number of oldest matching
 waiters, or all remaining matches if fewer qualify. Both the 16-slot
-and 32-slot builds use this loop. The caller must form the key correctly,
+and 32-slot builds use this loop. The [requeue path](../kernel/linux/src/futex/transfer.rs)
+reserves sequence numbers for the moved waiters before waking anyone.
+The proof checks the two limits, source order and the exact fields that
+can change. The caller must form the keys and compare the word correctly,
 prevent an intervening write or wake during enrollment, interpret the
 user-supplied limit and order clock samples, signals and exit.
 [Robust cleanup](../kernel/linux/src/futex/robust.rs) uses this same

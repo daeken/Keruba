@@ -482,6 +482,14 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-FUTEX-REQUEUE",
+      "scope": "kernel/linux/src/futex/transfer.rs and selection.rs, after key resolution and any source comparison on the CPU 0 task snapshot",
+      "status": "verified",
+      "claim": "At either task limit, count eligible waiters after expiry, wake the oldest prefix and move the requested part of the remainder in order. Change only identity and sequence on moved waits. Count same-key moves without reordering. An exhausted sequence range leaves the sampled table and counter unchanged. Correct keys, clock, comparison, limits and exclusive ownership are assumed.",
+      "check": "python3 -B verification/futex-wake/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE"]
+    },
+    {
       "id": "M4-EL0-RUNTIME",
       "scope": "kernel/linux, crates/arch-aarch64/src/runtime.rs, scripts/linux_build.sh and docs/linux-initramfs.md",
       "status": "specified_unverified",
