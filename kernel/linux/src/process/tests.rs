@@ -277,3 +277,136 @@ fn process_cpu_clock_keeps_departed_usage_and_thread_clock_is_local() {
     k.memory.assert_drained();
     k.fs.assert_drained();
 }
+
+fn switch_to(k: &mut Kernel<'_>, slot: usize) {
+    k.current = slot;
+    k.memory.activate(k.spaces[k.task().mm].space());
+}
+
+#[test]
+fn thread_owned_wait_and_parent_death_follow_adoption_inside_the_process() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(spawn(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    assert_eq!(k.clone_process([17, 0, 0, 0, 0, 0]), Ok(3));
+    let own = [3, USER, 0x2000_0001, 0, 0, 0]; // __WNOTHREAD | WNOHANG
+    assert_eq!(k.process_call(260, own), Ok(0));
+    switch_to(&mut k, 2);
+    k.task_mut().parent_death_signal = 10;
+    assert_eq!(k.process().parent_tid, 2);
+    switch_to(&mut k, 0);
+    assert_eq!(k.process_call(260, own), Err(10));
+    assert_eq!(k.process_call(260, [3, USER, 1, 0, 0, 0]), Ok(0));
+    switch_to(&mut k, 1);
+    k.exit_thread(0);
+    switch_to(&mut k, 2);
+    assert_eq!(k.process().ppid, 1);
+    assert_eq!(k.process().parent_tid, 1);
+    assert_eq!(k.take_matching_signal(1 << 9).unwrap().signal, 10);
+    k.exit_current(37 << 8);
+    switch_to(&mut k, 0);
+    assert_eq!(k.process_call(260, own), Ok(3));
+    assert_eq!(word(&k, USER), 37 << 8);
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn exec_migrates_the_surviving_parents_children_without_reporting_its_death() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(spawn(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    assert_eq!(k.clone_process([17, 0, 0, 0, 0, 0]), Ok(3));
+    k.tasks[2].parent_death_signal = 10;
+    k.become_leader();
+    assert_eq!(k.task().tid, 1);
+    switch_to(&mut k, 2);
+    assert_eq!(k.process().parent_tid, 1);
+    assert!(k.take_matching_signal(1 << 9).is_none());
+    k.exit_current(0);
+    switch_to(&mut k, 0);
+    assert_eq!(k.process_call(260, [3, USER, 0x2000_0001, 0, 0, 0]), Ok(3));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn vfork_completion_cannot_release_a_job_control_stop() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(spawn(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    assert_eq!(k.clone_process([VM | VFORK | 17, 0, 0, 0, 0, 0]), Ok(3));
+    assert_eq!(k.task().state, State::Vfork);
+    switch_to(&mut k, 0);
+    k.send(1, SignalInfo::new(19, 0)).unwrap();
+    k.deliver();
+    assert_eq!(k.task().state, State::Stopped);
+    assert_eq!(k.tasks[1].state, State::Vfork);
+    switch_to(&mut k, 2);
+    k.exit_current(0);
+    assert_eq!(k.tasks[1].state, State::Stopped);
+    k.send(1, SignalInfo::new(18, 0)).unwrap();
+    assert_eq!(k.tasks[0].state, State::Live);
+    assert_eq!(k.tasks[1].state, State::Live);
+    switch_to(&mut k, 0);
+    assert_eq!(k.process_call(260, [3, USER, 0, 0, 0, 0]), Ok(3));
+    k.retire_siblings();
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn directed_fatal_signal_ends_vfork_wait_without_resuming_parent_userspace() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(k.clone_process([17, 0, 0, 0, 0, 0]), Ok(2));
+    switch_to(&mut k, 1);
+    assert_eq!(k.clone_process([VM | VFORK | 17, 0, 0, 0, 0, 0]), Ok(3));
+    switch_to(&mut k, 2);
+    assert_eq!(k.signal_call(131, [2, 2, 9, 0, 0, 0]), Ok(0));
+    assert_eq!(k.tasks[1].state, State::Live);
+    switch_to(&mut k, 1);
+    k.deliver();
+    assert_eq!(k.task().state, State::Zombie(9));
+    switch_to(&mut k, 0);
+    assert_eq!(k.process_call(260, [2, USER, 0, 0, 0, 0]), Ok(2));
+    assert_eq!(word(&k, USER), 9);
+    // Recycling the parent's slot must not reconnect the orphan to it.
+    assert_eq!(spawn(&mut k), Ok(4));
+    switch_to(&mut k, 2);
+    assert_eq!(k.process().ppid, 1);
+    assert_eq!(k.spaces.refs(k.task().mm), 1);
+    k.exit_current(0);
+    switch_to(&mut k, 0);
+    assert_eq!(k.process_call(260, [3, USER, 0, 0, 0, 0]), Ok(3));
+    assert_eq!(k.tasks[1].tid, 4);
+    k.retire_siblings();
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn kill_accepts_a_worker_tid_but_targets_its_process() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(spawn(&mut k), Ok(2));
+    for number in [155, 156] {
+        assert_eq!(k.process_call(number, [2, 0, 0, 0, 0, 0]), Ok(1));
+    }
+    assert_eq!(k.signal_call(129, [2, 0, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(k.signal_call(129, [2, 10, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(k.tasks[1].signals.pending(), 0);
+    assert_eq!(k.take_matching_signal(1 << 9).unwrap().signal, 10);
+    k.retire_siblings();
+    assert_eq!(k.signal_call(129, [2, 0, 0, 0, 0, 0]), Err(3));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}

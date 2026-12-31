@@ -166,6 +166,7 @@ impl Kernel<'_> {
         }
         fds.set_record_owner(pid);
         let child = Process {
+            parent_tid: parent.tid,
             pgid: process.pgid,
             sid: process.sid,
             cwd,
@@ -215,9 +216,15 @@ impl Kernel<'_> {
     fn release_vfork(&mut self, i: usize) {
         let mm = self.tasks[i].mm;
         if let Some((slot, pid)) = self.tasks[i].vfork_parent.take() {
-            let parent = &mut self.tasks[slot];
+            let parent = &self.tasks[slot];
             if parent.state == State::Vfork && parent.tid == pid && parent.mm == mm {
-                parent.state = State::Live;
+                // vfork and job control are independent. A stopped sibling
+                // cannot run or leave the group until it is resumed or killed.
+                let stopped = self
+                    .tasks
+                    .iter()
+                    .any(|t| t.group == parent.group && t.state == State::Stopped);
+                self.tasks[slot].state = if stopped { State::Stopped } else { State::Live };
             }
         }
     }
@@ -447,6 +454,7 @@ impl Kernel<'_> {
                 .write_args(format_args!("Keruba init wait status {status}\n"));
             self.shutdown();
         }
+        self.reparent_children(threads::ParentChange::GroupExit);
         self.retire_siblings();
         self.retire_thread(self.current);
         if self.current != group.slot {
@@ -464,17 +472,6 @@ impl Kernel<'_> {
             tty.fg = 0;
         }
         let mut reap = false;
-        let mut orphaned = [(0, 0); crate::TASKS];
-        for (t, notice) in self.tasks.iter_mut().zip(&mut orphaned) {
-            if t.state == State::Free || !t.leader() {
-                continue;
-            }
-            let child = &mut self.processes[t.group];
-            if child.ppid == pid {
-                child.ppid = 1;
-                *notice = (child.pid, t.parent_death_signal);
-            }
-        }
         if let Some(i) = self.find_pid(ppid) {
             let parent = self.tasks[i].group;
             let disposition = self.processes[parent].dispositions.action(SIGCHLD).unwrap();
@@ -485,13 +482,6 @@ impl Kernel<'_> {
                 (2, status & 127)
             };
             let _ = self.queue_group(parent, SignalInfo::child(code, pid, 0, value as i32));
-        }
-        // Use the ordinary signal path so SIGCONT and SIGKILL also wake
-        // stopped children. Fork resets this setting and exec retains it.
-        for (child, signal) in orphaned {
-            if signal != 0 {
-                let _ = self.send(child, SignalInfo::user(signal, 0, pid, 0));
-            }
         }
         #[cfg(feature = "large-root")]
         self.cgroup_task_exited(self.current);
@@ -531,6 +521,11 @@ impl Kernel<'_> {
         self.processes[self.tasks[i].group].pgid = group;
         Ok(0)
     }
+    pub(crate) fn find_tid(&self, tid: i32) -> Option<usize> {
+        self.tasks
+            .iter()
+            .position(|t| t.tid == tid && t.state != State::Free)
+    }
     fn find_pid(&self, pid: i32) -> Option<usize> {
         self.tasks
             .iter()
@@ -556,7 +551,7 @@ impl Kernel<'_> {
                 let i = if a[0] == 0 {
                     self.current
                 } else {
-                    self.find_pid(a[0] as i32).ok_or(3)?
+                    self.find_tid(a[0] as i32).ok_or(3)?
                 };
                 Ok(if num == 155 {
                     self.processes[self.tasks[i].group].pgid

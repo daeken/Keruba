@@ -12,6 +12,13 @@ const DETACHED: usize = 0x400000;
 const REQUIRED: usize = VM | FS | FILES | SIGHAND | THREAD;
 const OPTIONAL: usize = SYSVSEM | DETACHED | SETTLS | PARENT_SETTID | CHILD_SETTID | CHILD_CLEARTID;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ParentChange {
+    ThreadExit,
+    GroupExit,
+    Exec,
+}
+
 impl Kernel<'_> {
     /// The first eight u64s are the original clone_args ABI. Only the
     /// thread shape is implemented here. Process launchers still get
@@ -148,6 +155,52 @@ impl Kernel<'_> {
         Ok(0)
     }
 
+    /// A child is owned by one thread for __WNOTHREAD and PR_SET_PDEATHSIG.
+    /// Keep ordinary waits process-wide. A worker that execs changes TID
+    /// without dying, while all of its siblings actually exit.
+    pub(super) fn reparent_children(&mut self, change: ParentChange) {
+        use ParentChange::*;
+        let tid = self.task().tid;
+        let pid = self.task().group.pid;
+        let new_parent = if change == GroupExit { 1 } else { pid };
+        let new_tid = if change == Exec {
+            pid
+        } else {
+            self.tasks
+                .iter()
+                .find(|t| t.active() && t.group.pid == new_parent && t.tid != tid)
+                .expect("process or init has a live adopter")
+                .tid
+        };
+        // Snapshot requested notifications before changing the ownership
+        // records. A dead leader may still have live siblings.
+        let mut notices = [(0, 0); crate::TASKS];
+        for (t, notice) in self.tasks.iter().zip(&mut notices) {
+            if t.active() && t.parent_death_signal != 0 {
+                let child = &self.processes[t.group];
+                let dies = match change {
+                    GroupExit => true,
+                    ThreadExit => child.parent_tid == tid,
+                    Exec => child.parent_tid != tid,
+                };
+                if child.ppid == pid && dies {
+                    *notice = (child.pid, t.parent_death_signal);
+                }
+            }
+        }
+        for child in self.processes.iter_mut() {
+            if child.ppid == pid && (change != ThreadExit || child.parent_tid == tid) {
+                child.ppid = new_parent;
+                child.parent_tid = new_tid;
+            }
+        }
+        for (child, signal) in notices {
+            if signal != 0 {
+                let _ = self.send(child, SignalInfo::user(signal, 0, pid, 0));
+            }
+        }
+    }
+
     /// The last exiting thread publishes one wait status for the process.
     /// Keep a departed leader's slot reserved for its PID and proc records.
     pub(super) fn exit_thread(&mut self, status: u32) {
@@ -160,6 +213,7 @@ impl Kernel<'_> {
             self.exit_current(final_status);
             return;
         }
+        self.reparent_children(ParentChange::ThreadExit);
         let i = self.current;
         self.retire_thread(i);
         if i == leader {
@@ -194,6 +248,7 @@ impl Kernel<'_> {
     /// Commit only after loading and pinning the new image. A worker that
     /// execs inherits the old leader's numeric TID and proc directory.
     pub(super) fn become_leader(&mut self) {
+        self.reparent_children(ParentChange::Exec);
         self.retire_siblings();
         let group = self.task().group;
         self.release_vfork(self.current);

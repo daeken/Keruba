@@ -20,6 +20,9 @@ impl GroupId {
 pub(crate) struct Process {
     pub pid: i32,
     pub ppid: i32,
+    // The parent process is visible to getppid. The creating (or adopting)
+    // thread owns __WNOTHREAD waits and parent-death notification.
+    pub parent_tid: i32,
     pub threads: usize,
     pub departed: procfs::Usage,
     pub children: procfs::Usage,
@@ -34,6 +37,7 @@ pub(crate) struct Process {
     pub umask: u32,
     pub dispositions: keruba_linux::signal::Dispositions,
     pub stop_event: Option<u32>,
+    pub killed: bool,
     pub alarm: Option<u64>,
     pub alarm_interval: u64,
 }
@@ -43,6 +47,7 @@ impl Process {
         Self {
             pid,
             ppid,
+            parent_tid: ppid,
             threads: 1,
             departed: procfs::Usage::EMPTY,
             children: procfs::Usage::EMPTY,
@@ -57,6 +62,7 @@ impl Process {
             umask: 0o022,
             dispositions: keruba_linux::signal::Dispositions::new(),
             stop_event: None,
+            killed: false,
             alarm: None,
             alarm_interval: 0,
         }

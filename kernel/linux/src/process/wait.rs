@@ -7,10 +7,10 @@ const STOPPED: u32 = 2;
 const EXITED: u32 = 4;
 const CONTINUED: u32 = 8;
 const NOWAIT: u32 = 0x01000000;
-const THREAD: u32 = 0x20000000;
+const NOTHREAD: u32 = 0x20000000;
 const ALL: u32 = 0x40000000;
 const CLONE: u32 = 0x80000000;
-const COMMON: u32 = NOHANG | STOPPED | CONTINUED | THREAD | ALL | CLONE;
+const COMMON: u32 = NOHANG | STOPPED | CONTINUED | NOTHREAD | ALL | CLONE;
 const ECHILD: i32 = 10;
 const EINVAL: i32 = 22;
 
@@ -72,9 +72,10 @@ impl Wait {
         }
     }
 
-    fn eligible(&self, parent: i32, child: &Process) -> bool {
+    fn eligible(&self, parent: i32, tid: i32, child: &Process) -> bool {
         // All supported clone forms specify SIGCHLD.
         child.ppid == parent
+            && (self.flags & NOTHREAD == 0 || child.parent_tid == tid)
             && self.flags & (ALL | CLONE) != CLONE
             && match self.which {
                 Which::All => true,
@@ -120,7 +121,7 @@ impl Kernel<'_> {
                 continue;
             }
             let process = &self.processes[child.group];
-            if !request.eligible(self.process().pid, process) {
+            if !request.eligible(self.process().pid, self.task().tid, process) {
                 continue;
             }
             eligible = true;
@@ -185,8 +186,8 @@ mod tests {
         child.pgid = 11;
         let state = State::Live;
         let req = Wait::from_args(true, [2, 0, 0, 2 | 8, 0, 0], 11).unwrap();
-        assert!(req.eligible(4, &child));
-        assert!(!req.eligible(11, &child));
+        assert!(req.eligible(4, 4, &child));
+        assert!(!req.eligible(11, 11, &child));
         child.stop_event = Some((19 << 8) | 127);
         let (s, i) = req.report(&child, state).unwrap();
         assert_eq!(s, 0x137f);
@@ -219,12 +220,12 @@ mod tests {
         assert!(
             Wait::from_args(false, [usize::MAX, 0, 0, 0, 0, 0], 5)
                 .unwrap()
-                .eligible(3, &child)
+                .eligible(3, 3, &child)
         );
         assert!(
             !Wait::from_args(false, [0, 0, 0, 0, 0, 0], 5)
                 .unwrap()
-                .eligible(3, &child)
+                .eligible(3, 3, &child)
         );
     }
 }

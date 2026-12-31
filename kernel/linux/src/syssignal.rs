@@ -348,6 +348,18 @@ impl Kernel<'_> {
             return;
         }
         let process = &mut self.processes[group];
+        if sig == signal::SIGKILL {
+            // A killable vfork wait can end before the child releases the
+            // shared root. Do not run the parent's userspace in that case.
+            // Commit the fatal action ahead of all retries and handlers.
+            process.killed = true;
+            for t in self.tasks.iter_mut().filter(|t| t.group == group) {
+                if matches!(t.state, State::Vfork | State::Stopped) {
+                    t.state = State::Live;
+                }
+            }
+            return;
+        }
         let cancel = |queue: &mut signal::Pending| {
             if sig == 18 {
                 for s in 19..=22 {
@@ -361,12 +373,12 @@ impl Kernel<'_> {
         let mut continued = false;
         for t in self.tasks.iter_mut().filter(|t| t.group == group) {
             cancel(&mut t.signals.local);
-            if t.state == State::Stopped && matches!(sig, 9 | 18) {
+            if t.state == State::Stopped && sig == 18 {
                 t.state = State::Live;
                 continued = true;
             }
         }
-        if continued && sig == 18 {
+        if continued {
             process.stop_event = Some(0xffff);
             let parent = process.ppid;
             self.child_event(parent, group.pid, 6, 18);
@@ -385,7 +397,9 @@ impl Kernel<'_> {
             .ok_or(ESRCH)?;
         if info.signal != 0 {
             self.job_control(self.tasks[i].group, info.signal);
-            self.queue_local(i, info)?;
+            if info.signal != signal::SIGKILL {
+                self.queue_local(i, info)?;
+            }
         }
         Ok(())
     }
@@ -395,6 +409,13 @@ impl Kernel<'_> {
     /// running worker, delivery waits until it returns the task's context.
     pub(crate) fn send(&mut self, pid: i32, info: SignalInfo) -> Result<(), i32> {
         sig(info.signal as usize, true)?;
+        // A positive argument can name any TID. Delivery via kill still
+        // targets the process, unlike tkill and tgkill.
+        let pid = if pid > 0 {
+            self.tasks[self.find_tid(pid).ok_or(ESRCH)?].group.pid
+        } else {
+            pid
+        };
         let caller = self.process().pid;
         let pgid = self.process().pgid;
         let mut found = false;
@@ -425,6 +446,10 @@ impl Kernel<'_> {
             }
             let group = t.group;
             self.job_control(group, info.signal);
+            if info.signal == signal::SIGKILL {
+                accepted = true;
+                continue;
+            }
             match self.queue_group(group, info) {
                 Ok(()) => accepted = true,
                 Err(e) => failure = Some(e),
@@ -457,6 +482,10 @@ impl Kernel<'_> {
     /// Deliver pending signals before executing the current task or retrying a
     /// blocked syscall. The caller handles task selection after a stop/exit.
     pub(crate) fn deliver(&mut self) {
+        if self.process().killed {
+            self.exit_current(signal::SIGKILL as u32);
+            return;
+        }
         // A completed futex operation wins over a later signal. The next
         // selection will deliver it before the thread reenters userspace.
         if self.futex_completed() {
