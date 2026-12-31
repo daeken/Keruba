@@ -1,6 +1,8 @@
 # Persistent storage on AArch64 and x86-64
 
 Keruba can boot an unmodified static BusyBox from a writable ext4 root.
+The AArch64 build also boots [Alpine with OpenRC](../compat/alpine/README.md).
+It can mount a bounded tmpfs over one directory on the disk.
 It can also boot from RAM and mount ext4 as a separate data disk. Files
 on that disk survive shutdown. Use one trusted, disposable raw image
 with no partition table. The host never needs to mount it.

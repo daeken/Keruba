@@ -7,6 +7,42 @@ boundaries. The core is independent of the Linux ABI. The long-term goal is
 **full Linux userspace ABI compatibility**, so unmodified Linux programs can
 run on Keruba. Linux kernel modules and internal kernel APIs are not targets.
 
+## Boot Alpine Linux on AArch64
+
+Keruba boots [Alpine 3.25.1](https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/)
+from a writable, journaled ext4 root with **no initramfs**. Alpine's own
+BusyBox runs `/sbin/init` as PID 1. OpenRC mounts `/proc` and a volatile
+`/run`, sets the hostname, reaches the default runlevel and starts
+`local`. The shell runs on `ttyAMA0`. The kernel identifies itself
+as Keruba through `uname`.
+
+[![Keruba serial console showing Alpine startup, uname and OpenRC status](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
+
+On an Apple Silicon Mac with the [Rust toolchain and QEMU](#independent-boot-and-architecture-probes)
+and Docker Desktop, build a fresh disk from the checkout.
+
+```sh
+docker pull --platform linux/arm64 debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f
+python3 -B compat/alpine/base.py fetch
+python3 -B compat/alpine/base.py create ~/keruba-oracle/alpine/aarch64/root.img
+python3 -B scripts/linux_disk.py --root --cpus 4 ~/keruba-oracle/alpine/aarch64/root.img
+```
+
+If the disk already exists, run only the last command. Try `uname -a`,
+`cat /etc/alpine-release`, `rc-status` and `ldd /sbin/apk`. You can
+install the four packages on the image directly from the guest.
+
+```sh
+apk --no-network --repositories-file /dev/null add /opt/apks/*.apk
+echo '[2,3,5]' | jq add
+exit
+```
+
+After shutdown, boot the same disk again. The installed packages persist.
+The [Alpine guide](compat/alpine/README.md) covers the reference kernel,
+the smaller minirootfs and the limits of this single-user console.
+The Alpine profile is AArch64-only.
+
 ## Run BusyBox on x86-64
 
 The x86-64 Linux personality boots on QEMU's `pc-q35-9.2` board with
@@ -410,7 +446,8 @@ Hardware behavior, the full memory service and the Linux personality
 remain outside these proofs. The earlier [activation image](kernel/m2b-activation/README.md)
 still has static evidence only. The x86-64 Linux image has runtime coverage.
 Its assembly, CPU setup and PCI device access are outside the proofs.
-Dynamic linking and shared-memory threads remain future work.
+AArch64 now runs Alpine's dynamic musl programs. The x86-64 profile
+still uses static executables. Shared-memory threads remain future work.
 
 ## Independent boot and architecture probes
 

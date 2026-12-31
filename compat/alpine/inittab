@@ -1,0 +1,8 @@
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+ttyAMA0::wait:-/bin/sh
+::wait:/sbin/openrc shutdown
+::wait:/bin/busybox sync
+::wait:/bin/busybox mount -n -t ext4 -o remount,ro /dev/vda /
+::once:/bin/busybox poweroff -f
