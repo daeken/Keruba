@@ -88,8 +88,9 @@ fn up(n: usize) -> Result<usize, Error> {
     Ok(n.checked_add(PAGE - 1).ok_or(Error::Overflow)? & !(PAGE - 1))
 }
 
-/// Plan the executable named by exec. AArch64 PIE delegates relocation to
-/// its PT_INTERP loader. Static ET_EXEC must be ready to enter as mapped.
+/// Plan the executable named by exec. AArch64 PIE can delegate relocation
+/// to its PT_INTERP loader or enter directly as a self-relocating image.
+/// Static ET_EXEC must be ready to enter as mapped.
 pub fn parse(data: &[u8]) -> Result<Plan, Error> {
     parse_image(data, false)
 }
@@ -290,11 +291,13 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
         }
     }
     if base != 0 {
-        if dynamic.is_none() || (!interpreter && plan.interp.is_none()) {
+        if dynamic.is_none() || entry == base {
             return Err(Error::Missing);
         }
-        // musl reads its own ELF header at AT_BASE.
-        if interpreter
+        // A directly executed dynamic loader (for example, ldd) has
+        // AT_BASE=0. It uses its own program headers to locate the image.
+        // In both modes require the ELF header at the bias.
+        if plan.interp.is_none()
             && !plan
                 .segments()
                 .iter()
@@ -487,11 +490,28 @@ mod tests {
         assert_eq!(p.phdr, INTERP_BASE + 64);
         assert_eq!(p.brk, INTERP_BASE + PAGE);
         assert_eq!(p.interpreter(&loader).unwrap(), None);
-        assert!(matches!(parse(&loader), Err(Error::Missing)));
+        let direct = parse(&loader).unwrap();
+        assert_eq!(direct.interpreter(&loader).unwrap(), None);
+        assert_eq!(direct.entry, PIE_BASE + 0x300);
+        assert_eq!(direct.phdr, PIE_BASE + 64);
+        assert_eq!(direct.brk, PIE_BASE + PAGE);
         assert!(matches!(
             parse_interpreter(&program),
             Err(Error::Unsupported)
         ));
+    }
+
+    #[test]
+    #[cfg(not(keruba_x86))]
+    fn direct_dynamic_image_still_requires_entry_and_dynamic_table() {
+        let mut no_entry = shared_object();
+        w64(&mut no_entry, 24, 0);
+        let mut no_dyn = shared_object();
+        w16(&mut no_dyn, 56, 1);
+        for v in [no_entry, no_dyn] {
+            assert!(matches!(parse(&v), Err(Error::Missing)));
+            assert!(matches!(parse_interpreter(&v), Err(Error::Missing)));
+        }
     }
 
     #[test]
