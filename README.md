@@ -2,11 +2,10 @@
 
 Keruba is an experimental operating system kernel written from scratch in
 Rust. Its goal is to run ordinary Linux programs unchanged. Today you can
-**boot Alpine on Keruba**, log in over SSH, install packages and keep files
-across reboots. You can also boot **Ubuntu Base 26.04.1** on Arm and use
-Ubuntu's own Bash, GNU utilities and `dpkg` to install local packages.
-**Ubuntu Server's systemd** runs as PID 1. It can start journald, bring
-up an interactive Bash console and shut the VM down when you exit.
+**boot Ubuntu Server 26.04.1 LTS and Alpine Linux on Keruba** in a 64-bit
+Arm VM. Ubuntu starts its own systemd, runs the journal and gives you a
+local Bash prompt. Alpine starts OpenRC, lets you log in over SSH and can
+install packages. Both boot from writable ext4 disks.
 
 On 64-bit Arm, Keruba starts Alpine's own `/sbin/init` directly from
 a writable ext4 disk. BusyBox runs as process 1. It asks OpenRC to set
@@ -28,8 +27,9 @@ Keruba alpine 0.1.0 Keruba Linux personality aarch64 Linux
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static programs |
 | [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Boots to a shell | Untested |
+| [Ubuntu Server 26.04.1 LTS](compat/ubuntu/cloud.md) | Full cloud root, systemd, local Bash and 614 installed packages | Untested |
 | [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | Untested |
-| [Ubuntu with systemd](compat/ubuntu/README.md#start-a-systemd-console) | Boots to Bash with journald active | Untested |
+| [Smaller Ubuntu systemd console](compat/ubuntu/README.md#start-a-systemd-console) | Boots to Bash with journald active | Untested |
 | [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | Untested |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
@@ -88,6 +88,36 @@ For a **temporary SSH session**, follow the [Dropbear setup](compat/alpine/READM
 and run `python3 -B compat/alpine/console.py --cpus 4`. It forwards a port
 on localhost and throws away its private disk when you exit.
 
+## Boot Ubuntu Server on AArch64
+
+Use the [Arm prerequisites](#boot-alpine-linux-on-aarch64) and `xz`.
+These commands download the Ubuntu Server root archive, create a 2 GiB
+disk and boot a private copy on four virtual CPUs. Allow several minutes
+for startup. The formatter needs 1.5 GiB of temporary RAM in Docker.
+
+```sh
+python3 -B compat/ubuntu/server.py fetch
+python3 -B compat/ubuntu/systemd_console.py create --cloud target/ubuntu-server.img
+python3 -B compat/ubuntu/systemd_console.py run --cloud --disk target/ubuntu-server.img
+```
+
+Here's what the four-CPU guest reported.
+
+```text
+ubuntu# uname -a
+Keruba ubuntu 0.1.0 Keruba Linux personality aarch64 GNU/Linux
+ubuntu# cat /proc/1/comm
+systemd
+ubuntu# dpkg-query -W -f='${db:Status-Status}\n' | grep -c '^installed$'
+614
+```
+
+Use `exit 0` to shut down. [The Server guide](compat/ubuntu/cloud.md)
+explains how to keep changes and compare the same disk with Linux.
+Ubuntu runs a local console target with cloud-init and SSH disabled.
+Some startup helpers still report errors. This boot does not exercise
+the Ubuntu installer or a multi-user login.
+
 ## Boot Ubuntu with systemd on AArch64
 
 Use the [Arm build tools and formatter](#boot-alpine-linux-on-aarch64)
@@ -114,7 +144,7 @@ installation and multi-user login are outside this image.
 
 Ubuntu Base provides the command-line programs. A small BusyBox init
 starts the console. For Ubuntu's own init and services, see
-[the Server boot](#boot-ubuntu-servers-systemd-on-aarch64).
+[the Server boot](#boot-ubuntu-server-on-aarch64).
 
 With the [pinned Arm BusyBox](compat/m4/README.md#reproduce) and the
 formatter container above cached, run these commands from the checkout.

@@ -87,8 +87,8 @@ The formatter and the launcher also run `e2fsck -fn`. The
 [fixture tests](test_server.py) rebuild the disk twice and compare Ubuntu's
 systemd, executor, journald, systemctl and Dash with the archive byte for
 byte. The full cloud filesystem, cloud-init, installer and multi-user
-login are outside this test. For an interactive shell and a full Ubuntu
-Base archive, see the [Ubuntu Base guide](README.md).
+login are outside this test. For an interactive shell, boot the
+[full Ubuntu Server root](cloud.md) or [Ubuntu Base](README.md).
 
 | Input | SHA-256 |
 | --- | --- |

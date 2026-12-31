@@ -38,9 +38,10 @@ def linux_image(path=LINUX):
     return image
 
 
-def keruba_image(path=None):
+def keruba_image(path=None, *, server_root=False):
     if path is None:
-        build = subprocess.check_output(['bash', 'scripts/linux_build.sh', '--network', '--large-root'],
+        profile = '--server-root' if server_root else '--large-root'
+        build = subprocess.check_output(['bash', 'scripts/linux_build.sh', '--network', profile],
                                         cwd=ROOT, text=True)
         path = build.splitlines()[-1]
     return Path(path).expanduser().resolve(strict=True)

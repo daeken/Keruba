@@ -22,7 +22,8 @@ Ubuntu's `/bin/bash`. The normal command search path contains Ubuntu's
 programs. When Bash exits, init unmounts `/run`, syncs the disk, remounts
 the root read-only and powers down.
 
-For Ubuntu's own init, use the [systemd console](#start-a-systemd-console)
+For the full Server package set, [boot the Ubuntu cloud root](cloud.md).
+For Ubuntu's own init on a smaller disk, use the [systemd console](#start-a-systemd-console)
 or the [automated Server service test](server.md).
 Use the [package check](#install-a-local-package) to exercise `dpkg`
 on a persistent disk without a network connection.

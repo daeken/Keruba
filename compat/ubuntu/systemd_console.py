@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Build or open a local Ubuntu Base Bash console under stock Ubuntu systemd."""
+"""Boot a local Bash console under systemd on Ubuntu Base or Ubuntu Server."""
 import argparse
 import hashlib
 import io
@@ -20,6 +20,29 @@ BASE, SMOKE = CONSOLE['BASE'], CONSOLE['SMOKE']
 EXT4 = BASE['EXT4']
 UUID = 'd409614c-6339-4391-8329-daf877b0f062'
 DISK_SHA = 'f36c4f0f49fd1049ccd06b70b4a5eceba4f417cd21be417f30eb84105c72e1e7'
+
+# Select the local console without changing the Server image's default
+# target or activating its network provisioning and login services.
+CLOUD_OPTIONS = (
+    'systemd.unit=keruba-console.target systemd.getty_auto=no cloud-init=disabled '
+    'systemd.mask=ssh.socket systemd.mask=ssh.service systemd.mask=sshd.service '
+    'systemd.mask=sshd@.service systemd.mask=sshd-keygen.service '
+    # The serial-only virt machine exposes one raw disk and no local keyboard.
+    'systemd.mask=multipathd.service systemd.mask=multipathd.socket '
+    'systemd.mask=dm-event.socket systemd.mask=lvm2-monitor.service systemd.mask=keyboard-setup.service '
+    'systemd.mask=systemd-resolved.service systemd.mask=systemd-resolved-monitor.socket '
+    'systemd.mask=systemd-resolved-varlink.socket systemd.mask=netplan-configure.service '
+    'systemd.mask=finalrd.service systemd.mask=dracut-shutdown.service '
+    'systemd.mask=update-notifier-download.timer systemd.mask=update-notifier-download.service'
+)
+
+
+def command(qemu, kernel, disk, cpus, *, cloud=False):
+    argv = SERVER['command'](CONSOLE, qemu, kernel, disk, cpus)
+    if cloud:
+        argv[argv.index('-append') + 1] += ' ' + CLOUD_OPTIONS
+    return argv
+
 
 # Preserve the Base directories' mtimes when adding files below them. The
 # pinned tar payload has no newline in directory names.
@@ -140,20 +163,30 @@ def prepare_disk(output, source=None):
 
 def run(args):
     qemu = CONSOLE['qemu_binary'](args.qemu)
-    kernel = CONSOLE['linux_image']() if args.linux else CONSOLE['keruba_image'](args.kernel)
-    bridge = CONSOLE['DISK']['SHELL']['bridge']
+    if args.linux:
+        kernel = CONSOLE['linux_image']()
+    elif args.cloud:
+        kernel = CONSOLE['keruba_image'](args.kernel, server_root=True)
+    else:
+        kernel = CONSOLE['keruba_image'](args.kernel)
+
+    def launch(disk):
+        bridge = CONSOLE['DISK']['SHELL']['bridge']
+        return bridge(command(qemu, kernel, disk, args.cpus, cloud=args.cloud), prompts=(CONSOLE['PROMPT'],))
+
     if args.writable is not None:
         disk = args.writable.expanduser().resolve(strict=True)
         if not disk.is_file():
             raise ValueError(f'expected a writable Ubuntu systemd console image file: {disk}')
         print(f'Opening a local root shell. Changes will persist in {disk}.', file=sys.stderr)
-        return bridge(SERVER['command'](CONSOLE, qemu, kernel, disk, args.cpus), prompts=(CONSOLE['PROMPT'],))
+        return launch(disk)
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK, prefix='keruba-systemd-console-') as staging:
         disk = Path(staging) / 'root.img'
-        prepare_disk(disk, args.disk)
+        prepare = runpy.run_path(str(HERE / 'cloud.py'))['prepare_disk'] if args.cloud else prepare_disk
+        prepare(disk, args.disk)
         print('Opening a local root shell. This guest disk is discarded on exit.', file=sys.stderr)
-        return bridge(SERVER['command'](CONSOLE, qemu, kernel, disk, args.cpus), prompts=(CONSOLE['PROMPT'],))
+        return launch(disk)
 
 
 def main(argv=None):
@@ -162,8 +195,11 @@ def main(argv=None):
     build = sub.add_parser('create', help='build the pinned Ubuntu systemd console image offline')
     build.add_argument('output', type=Path)
     boot = sub.add_parser('run', help='open a serial root Bash shell')
+    for parser in (build, boot):
+        parser.add_argument('--cloud', action='store_true',
+                            help='use the entire Ubuntu Server cloud root instead of Base with selected Server files')
     kernel = boot.add_mutually_exclusive_group()
-    kernel.add_argument('--kernel', type=Path, help='prebuilt network-enabled Keruba Image with large-root')
+    kernel.add_argument('--kernel', type=Path, help='prebuilt network Keruba Image with --large-root or --server-root for --cloud')
     kernel.add_argument('--linux', action='store_true', help='boot the pinned Linux reference')
     disks = boot.add_mutually_exclusive_group()
     disks.add_argument('--disk', type=Path, help='pristine image to copy (default: build offline)')
@@ -173,7 +209,8 @@ def main(argv=None):
     args = cli.parse_args(argv)
     try:
         if args.action == 'create':
-            print(create(args.output), args.output)
+            build_disk = runpy.run_path(str(HERE / 'cloud.py'))['create'] if args.cloud else create
+            print(build_disk(args.output), args.output)
             return 0
         return run(args)
     except (SMOKE['SmokeError'], OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:

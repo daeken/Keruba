@@ -80,6 +80,35 @@ class UbuntuSystemdConsole(unittest.TestCase):
         self.assertNotIn('-snapshot', command)
         self.assertEqual(kwargs['prompts'], (b'ubuntu# ',))
 
+    def test_server_console_uses_server_profile_and_local_target(self):
+        disk = self.work / 'cloud.img'
+        disk.write_bytes(b'existing disk')
+        kernel, bridge = Mock(return_value=Path('/Image')), Mock(return_value=0)
+        with (patch.dict(CONSOLE, qemu_binary=lambda _: '/qemu', keruba_image=kernel),
+              patch.dict(CONSOLE['DISK']['SHELL'], bridge=bridge), redirect_stderr(io.StringIO())):
+            self.assertEqual(SYSTEMD['main'](['run', '--cloud', '--writable', str(disk)]), 0)
+        kernel.assert_called_once_with(None, server_root=True)
+        argv = bridge.call_args.args[0]
+        drive = json.loads(argv[argv.index('-blockdev') + 1])
+        self.assertEqual(drive['file']['filename'], str(disk.resolve()))
+        self.assertEqual(argv[argv.index('-smp') + 1], '4')
+        self.assertEqual(argv[argv.index('-netdev') + 1], 'user,id=net0,restrict=on,ipv6=off')
+        self.assertNotIn('-initrd', argv)
+        parameters = argv[argv.index('-append') + 1].split()
+        for value in ('root=/dev/vda', 'init=/sbin/init', 'systemd.unit=keruba-console.target',
+                      'cloud-init=disabled', 'systemd.mask=ssh.socket', 'systemd.mask=ssh.service'):
+            self.assertEqual(parameters.count(value), 1)
+        self.assertEqual(disk.read_bytes(), b'existing disk')
+
+    def test_server_kernel_build_is_independent_of_small_profile(self):
+        image = self.work / 'Image'
+        image.touch()
+        with patch('subprocess.check_output', return_value=str(image)) as build:
+            for server, expected in [(True, '--server-root'), (False, '--large-root')]:
+                self.assertEqual(CONSOLE['keruba_image'](server_root=server), image)
+                self.assertEqual(build.call_args.args[0],
+                                 ['bash', 'scripts/linux_build.sh', '--network', expected])
+
     @unittest.skipUnless(BASE['ARCHIVE'].is_file() and SERVER['ARCHIVE'].is_file(),
                          'requires the pinned Ubuntu Base and Server archives')
     def test_reproducible_offline_image_preserves_base_and_stock_systemd(self):
