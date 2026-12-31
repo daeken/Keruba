@@ -63,6 +63,11 @@ both architectures, 75 stopped in setup while reading a missing
 both kernels. The [table](compat/results/ltp-20260930/first/cases.csv)
 and original console logs preserve those starting results.
 
+Adding [the memory report](compat/results/ltp-20260930/README.md#after-adding-procmeminfo)
+on its own let another 68 commands pass per architecture. The same
+seven commands then exposed gaps in vector I/O, pipes, clocks and
+shared anonymous memory on both architectures.
+
 ## Boot Alpine Linux on AArch64
 
 Keruba starts Alpine's `/sbin/init` directly from writable ext4.

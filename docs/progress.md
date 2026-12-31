@@ -180,13 +180,25 @@ passed 274 ordinary Rust tests.
 
 ## Native x86-64 userspace
 
-**31 December 2026 UTC.** The [q35 results](../compat/results/README.md#x86-64-on-q35)
+**31 December 2026 UTC.** The [Alpine and Ubuntu results](../compat/results/README.md#ubuntu-and-alpine-on-x86-64)
+at `2ada175` add musl and glibc programs on native x86-64. Alpine 3.25.1
+started OpenRC, ran an SSH session with a terminal and installed packages
+offline. Ubuntu Server 26.04.1 LTS reached Bash with systemd and journald
+on both one and four CPUs. Its full root contained 623 installed packages.
+Linux and Keruba booted the same disks in both orders. Each journal kept
+both boot IDs in the active file. The x86-64 runs did not exercise journal
+rotation. A Python service also ran after a systemd daemon reload.
+
+These runs use QEMU 9.2.1 with KVM on a Ryzen 7 3700X. Ubuntu uses the
+local console with cloud-init and SSH disabled. Shared-address-space
+threads and native hardware boot remain open.
+
+### Earlier x86-64 checks
+
+The [q35 results](../compat/results/README.md#x86-64-on-q35)
 at `00fb8e2` and [signal comparison](../compat/results/x86_64-context-2026-12-31.json)
-at `7851636` passed independent review. The two architectures now have
-paired evidence for the same 19 [behaviors](../compat/linux-matrix.json).
-The guest ran under QEMU 9.2.1 with KVM on a Ryzen 7 3700X. Hardware
-beyond this virtual machine, dynamic linking, threads sharing memory
-and general distribution boot remain open.
+at `7851636` passed independent review. They established paired evidence
+for the same 19 [behaviors](../compat/linux-matrix.json) on both architectures.
 
 - `82a2322` added the PVH entry, private address spaces, CPL3 syscall
   and interrupt frames, x86-64 ABI and signals, local APIC workers and
@@ -519,10 +531,11 @@ to match the checked model.
   verified items. Nine changed implementations failed verification.
   The two new claims cover private page encodings and immutable
   text pages, including q35's split physical text range.
-- The full verifier passed at `16a3ae6`, the same kernel revision used
-  for the [Ubuntu Server results](../compat/results/README.md#ubuntu-server-on-aarch64).
-  Verus reported 726 verified items across 26 source-linked suites.
-  The checks rejected 245 altered variants, six leaf changes and eight
+- The full verifier passed at `2ada175`, the kernel used for the
+  [x86-64 distribution runs](../compat/results/README.md#ubuntu-and-alpine-on-x86-64)
+  and the [first LTP run](../compat/results/ltp-20260930/README.md).
+  Verus reported 846 verified items across 27 source-linked suites.
+  The checks rejected 254 altered variants, six leaf changes and eight
   user-copy changes. The inventory above counts the distinct claims.
 - The same run checked the standalone byte-range,
   authority and memory-planning code. Verus reported 1, 217 and 60

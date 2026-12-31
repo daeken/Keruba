@@ -28,6 +28,32 @@ and `sched_yield01` passed on both kernels on both architectures.
 `TCONF` because it had no `__NR_futimesat` number. Both Arm kernels
 returned the same skip. We exclude it from the Arm comparison.
 
+## After adding /proc/meminfo
+
+[Per-command results](meminfo/cases.csv) · [Inputs and counts](meminfo/manifest.json)
+
+At [`708e4f1`](https://github.com/daeken/Keruba/commit/708e4f1947e5e99dbd4d31d0d12910ca741fa198),
+we changed the kernel to report the private user frame pool through
+`/proc/meminfo` and `sysinfo()`. We ran the identical guest images and
+reused the original Linux consoles. On each architecture, 68 of the
+75 previously blocked commands passed and all earlier passes held.
+
+| Keruba | Passed | Failed assertions | Broken | Partial | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AArch64 | 74 | 4 | 2 | 1 | 1 |
+| x86-64 | 75 | 4 | 2 | 1 | 0 |
+
+The same seven commands exposed four remaining issues on each architecture.
+
+- `preadv01`, `preadv201`, `pwritev01` and `pwritev201` reported
+  failed assertions when positioned vector I/O returned `ENOSYS`.
+- `pipe2_01` stopped when `O_DIRECT` packet mode returned `EINVAL`.
+- `getppid02` needed a shared anonymous mapping across a fork. Setup
+  stopped with `EOPNOTSUPP`.
+- `clock_getres01` passed 20 checks and skipped 24. It exited zero, but
+  lacked the process and thread CPU clocks, both coarse clocks and the
+  two alarm clocks. We count this command as partial.
+
 ## Replay the original boots
 
 From the repository root, use Python 3.11 or later. The first command
@@ -50,8 +76,8 @@ fixture recipe at the revision that saved the record when replaying
 historical results.
 
 Both architectures reproduced the test binaries and input disk byte
-for byte in a second build. Each command ran once per kernel and architecture in a separate
-one-CPU, 512 MiB Ubuntu Base 26.04.1 VM. AArch64 used QEMU 11.1.4 TCG
+for byte in a second build. Each command ran once per kernel and
+architecture in a separate one-CPU, 512 MiB Ubuntu Base 26.04.1 VM. AArch64 used QEMU 11.1.4 TCG
 and x86-64 used QEMU 9.2.1 KVM. The timeout was 120 seconds per boot.
 This is a starting measurement for a selected set of ordinary syscall
 tests. It cannot estimate coverage of LTP as a whole. Keep `first/`
