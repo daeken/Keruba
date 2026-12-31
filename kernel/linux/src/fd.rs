@@ -27,8 +27,10 @@ const EAGAIN: i32 = 11;
 const EINVAL: i32 = 22;
 const ENFILE: i32 = 23;
 const EMFILE: i32 = 24;
+const EPERM: i32 = 1;
 const EPIPE: i32 = 32;
 pub const MAX_FDS: usize = 64;
+const _: () = assert!(MAX_FDS <= u8::MAX as usize);
 pub const MAX_OFD: usize = 256;
 const MAX_PIPES: usize = 16;
 pub const PIPE_CAPACITY: usize = 4096;
@@ -85,12 +87,34 @@ impl Pipe {
 
 pub struct Fds {
     entries: [Option<Descriptor>; MAX_FDS],
+    nofile: [u8; 2],
 }
 impl Fds {
     pub const fn new() -> Self {
         Self {
             entries: [None; MAX_FDS],
+            nofile: [MAX_FDS as u8; 2],
         }
+    }
+
+    pub fn nofile(&self) -> (u64, u64) {
+        let [soft, hard] = self.nofile;
+        (u64::from(soft), u64::from(hard))
+    }
+
+    pub fn set_nofile(&mut self, soft: u64, hard: u64) -> Result<()> {
+        if soft > hard {
+            return Err(EINVAL);
+        }
+        if hard > MAX_FDS as u64 {
+            return Err(EPERM);
+        }
+        self.nofile = [soft as u8, hard as u8];
+        Ok(())
+    }
+
+    fn allocation_end(&self) -> usize {
+        usize::from(self.nofile[0])
     }
 }
 impl Default for Fds {
@@ -138,10 +162,7 @@ impl Files {
             .ok_or(EBADF)
     }
     fn free_fd(fds: &Fds, min: usize) -> Result<usize> {
-        if min >= MAX_FDS {
-            return Err(EINVAL);
-        }
-        (min..MAX_FDS)
+        (min..fds.allocation_end())
             .find(|&i| fds.entries[i].is_none())
             .ok_or(EMFILE)
     }
@@ -317,9 +338,27 @@ impl Files {
         d.cloexec = flags & FD_CLOEXEC != 0;
         Ok(())
     }
+    pub fn dup(&mut self, fds: &mut Fds, fd: i32) -> Result<i32> {
+        let old = Self::descriptor(fds, fd)?;
+        self.duplicate(fds, old, 0, false)
+    }
+
     pub fn dup_min(&mut self, fds: &mut Fds, fd: i32, min: i32, cloexec: bool) -> Result<i32> {
         let old = Self::descriptor(fds, fd)?;
         let min = usize::try_from(min).map_err(|_| EINVAL)?;
+        if min >= fds.allocation_end() {
+            return Err(EINVAL);
+        }
+        self.duplicate(fds, old, min, cloexec)
+    }
+
+    fn duplicate(
+        &mut self,
+        fds: &mut Fds,
+        old: Descriptor,
+        min: usize,
+        cloexec: bool,
+    ) -> Result<i32> {
         let dest = Self::free_fd(fds, min)?;
         let ofd = self.ofds[old.ofd].as_mut().ok_or(EBADF)?;
         ofd.refs = ofd.refs.checked_add(1).ok_or(ENFILE)?;
@@ -340,13 +379,13 @@ impl Files {
         fs: &mut Vfs<'_>,
         mut socket_closed: impl FnMut(usize),
     ) -> Result<i32> {
-        let source = Self::descriptor(fds, old)?;
-        let dest = usize::try_from(new).map_err(|_| EBADF)?;
-        if dest >= MAX_FDS {
-            return Err(EBADF);
-        }
         if old == new {
             return Err(EINVAL);
+        }
+        let source = Self::descriptor(fds, old)?;
+        let dest = usize::try_from(new).map_err(|_| EBADF)?;
+        if dest >= fds.allocation_end() {
+            return Err(EBADF);
         }
         self.ofds[source.ofd]
             .as_ref()
@@ -387,6 +426,7 @@ impl Files {
         }
         Ok(Fds {
             entries: fds.entries,
+            nofile: fds.nofile,
         })
     }
     pub fn close(
@@ -492,9 +532,7 @@ impl Files {
             return Err(EINVAL);
         }
         let r = Self::free_fd(fds, 0)?;
-        let w = (r + 1..MAX_FDS)
-            .find(|&i| fds.entries[i].is_none())
-            .ok_or(EMFILE)?;
+        let w = Self::free_fd(fds, r + 1)?;
         let mut slots = self
             .ofds
             .iter()
@@ -788,6 +826,44 @@ impl Default for Files {
 mod tests {
     use super::super::vfs::{OpenOptions, ROOT};
     use super::*;
+
+    #[test]
+    fn nofile_limits_allocations_without_invalidating_existing_descriptors() {
+        let mut arena = [0; 4096];
+        let mut fs = Vfs::new(&mut arena);
+        let mut files = Files::new();
+        let mut parent = Fds::new();
+        let fd = files
+            .install(&mut parent, Target::Console, 2, false)
+            .unwrap();
+        let high = files.dup_min(&mut parent, fd, 7, false).unwrap();
+        assert_eq!(parent.nofile(), (MAX_FDS as u64, MAX_FDS as u64));
+        assert_eq!(parent.set_nofile(4, 3), Err(EINVAL));
+        assert_eq!(parent.set_nofile(1, MAX_FDS as u64 + 1), Err(EPERM));
+        parent.set_nofile(2, 3).unwrap();
+        assert_eq!(files.target(&parent, high), Ok(Target::Console));
+        assert_eq!(files.dup_min(&mut parent, high, 2, false), Err(EINVAL));
+        assert_eq!(
+            files.dup_to(&mut parent, fd, high, false, &mut fs, |_| {}),
+            Err(EBADF),
+        );
+        assert_eq!(files.pipe2(&mut parent, 0), Err(EMFILE));
+        assert_eq!(files.dup(&mut parent, high), Ok(1));
+        assert_eq!(files.check_install(&parent), Err(EMFILE));
+
+        let mut child = files.fork(&parent).unwrap();
+        assert_eq!(child.nofile(), (2, 3));
+        assert_eq!(files.target(&child, high), Ok(Target::Console));
+        child.set_nofile(0, 3).unwrap();
+        assert_eq!(files.dup(&mut child, high), Err(EMFILE));
+        assert_eq!(files.dup_min(&mut child, high, 0, false), Err(EINVAL));
+        assert_eq!(files.pipe2(&mut child, 0), Err(EMFILE));
+        assert_eq!(parent.nofile(), (2, 3));
+        files.close(&mut child, high, &mut fs, |_| {}).unwrap();
+        child.set_nofile(3, 3).unwrap();
+        assert_eq!(files.dup(&mut child, fd), Ok(2));
+        assert_eq!(files.check_install(&child), Err(EMFILE));
+    }
 
     #[test]
     fn opened_link_tracks_its_own_renames_and_survives_replacement() {

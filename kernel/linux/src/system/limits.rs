@@ -1,0 +1,98 @@
+//! The guest's descriptor ceiling and fixed limits for bounded resources.
+use super::{EINVAL, EOPNOTSUPP, EPERM, ESRCH, Kernel, State, read_u64};
+use crate::exec;
+use keruba_linux::layout;
+
+const EFAULT: i32 = 14;
+const RLIMIT_NOFILE: u32 = 7;
+#[cfg(feature = "disk")]
+const FILE_SIZE_LIMIT: u64 = keruba_linux::ext4::MAX_FILE_BYTES;
+#[cfg(not(feature = "disk"))]
+const FILE_SIZE_LIMIT: u64 = layout::MAX_ARCHIVE as u64;
+
+impl Kernel<'_> {
+    pub(super) fn getrlimit(&mut self, resource: u32, out: usize) -> Result<usize, i32> {
+        if out == 0 {
+            return Err(EFAULT);
+        }
+        self.prlimit(0, resource, 0, out)
+    }
+
+    pub(super) fn setrlimit(&mut self, resource: u32, set: usize) -> Result<usize, i32> {
+        if set == 0 {
+            return Err(EFAULT);
+        }
+        self.prlimit(0, resource, set, 0)
+    }
+
+    pub(super) fn prlimit(
+        &mut self,
+        pid: i32,
+        resource: u32,
+        set: usize,
+        out: usize,
+    ) -> Result<usize, i32> {
+        let task = if pid == 0 {
+            self.current
+        } else {
+            self.tasks
+                .iter()
+                .position(|task| task.state != State::Free && task.pid == pid)
+                .ok_or(ESRCH)?
+        };
+        let previous = if resource == RLIMIT_NOFILE {
+            self.tasks[task].fds.nofile()
+        } else {
+            let fixed = fixed_limit(resource)?;
+            (fixed, fixed)
+        };
+        if set != 0 {
+            let mut bytes = [0; 16];
+            self.copyin(set, &mut bytes)?;
+            let requested = (read_u64(&bytes[..8]), read_u64(&bytes[8..]));
+            if requested.0 > requested.1 {
+                return Err(EINVAL);
+            }
+            if resource == RLIMIT_NOFILE {
+                self.tasks[task].fds.set_nofile(requested.0, requested.1)?;
+            } else if requested != previous {
+                return Err(EPERM);
+            }
+        }
+        if out != 0 {
+            let mut bytes = [0; 16];
+            bytes[..8].copy_from_slice(&previous.0.to_le_bytes());
+            bytes[8..].copy_from_slice(&previous.1.to_le_bytes());
+            self.copyout(out, &bytes)?;
+        }
+        Ok(0)
+    }
+}
+
+fn fixed_limit(resource: u32) -> Result<u64, i32> {
+    match resource {
+        1 => Ok(FILE_SIZE_LIMIT),           // RLIMIT_FSIZE, fixed storage ceiling
+        3 => Ok(exec::STACK_SIZE as u64),   // RLIMIT_STACK
+        4 => Ok(0),                         // RLIMIT_CORE, no core dump backend
+        6 => Ok(crate::TASKS as u64),       // RLIMIT_NPROC, single guest UID
+        8 => Ok(0),                         // RLIMIT_MEMLOCK, no mlock backend
+        9 => Ok(layout::POOL.len() as u64), // RLIMIT_AS, all pages are resident
+        0..16 => Err(EOPNOTSUPP),
+        _ => Err(EINVAL),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_limits_report_supported_bounds_and_refuse_unenforced_limits() {
+        assert_eq!(fixed_limit(3), Ok(exec::STACK_SIZE as u64));
+        assert_eq!(fixed_limit(4), Ok(0));
+        assert_eq!(fixed_limit(8), Ok(0));
+        assert_eq!(fixed_limit(1), Ok(FILE_SIZE_LIMIT));
+        assert_eq!(fixed_limit(15), Err(EOPNOTSUPP));
+        assert_eq!(fixed_limit(16), Err(EINVAL));
+    }
+}

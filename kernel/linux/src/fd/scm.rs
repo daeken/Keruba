@@ -76,4 +76,33 @@ mod tests {
             .unwrap();
         assert_eq!(closed, [3]);
     }
+
+    #[test]
+    fn full_receiver_cannot_install_a_right_and_queue_release_still_closes_it() {
+        let mut data = [0; 4096];
+        let mut fs = Vfs::new(&mut data);
+        let mut files = Files::new();
+        let (mut source, mut receiver) = (Fds::new(), Fds::new());
+        receiver.set_nofile(1, 1).unwrap();
+        files
+            .install(&mut receiver, Target::Console, 2, false)
+            .unwrap();
+        let socket = files
+            .install(&mut source, Target::Socket(5), 2, false)
+            .unwrap();
+        let (held, _) = files.hold_passed(&source, socket).unwrap();
+        let mut closed = Vec::new();
+        files
+            .close(&mut source, socket, &mut fs, |id| closed.push(id))
+            .unwrap();
+        assert_eq!(
+            files.install_passed(&mut receiver, held, false),
+            Err(super::super::EMFILE)
+        );
+        assert!(closed.is_empty());
+        files
+            .release_passed(held, &mut fs, |id| closed.push(id))
+            .unwrap();
+        assert_eq!(closed, [5]);
+    }
 }

@@ -728,7 +728,7 @@ impl Kernel<'_> {
         let fd = a[0] as i32;
         let i = self.current;
         match num {
-            23 => Ok(self.files.dup_min(&mut self.tasks[i].fds, fd, 0, false)? as usize),
+            23 => Ok(self.files.dup(&mut self.tasks[i].fds, fd)? as usize),
             24 => {
                 if a[2] & !(O_CLOEXEC as usize) != 0 {
                     return Err(EINVAL);

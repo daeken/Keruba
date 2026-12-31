@@ -1,6 +1,6 @@
 //! Time, credentials and global system queries for the Linux personality.
 
-use crate::{Kernel, RETRY, State, exec, memory};
+use crate::{Kernel, RETRY, State, memory};
 use keruba_linux::{fd, layout, signal::SignalInfo, vfs::Timespec};
 
 const EPERM: i32 = 1;
@@ -18,6 +18,7 @@ pub(crate) const INITIAL_HOSTNAME: [u8; 64] = {
     bytes
 };
 
+mod limits;
 mod local;
 
 const NS_PER_SEC: u64 = 1_000_000_000;
@@ -72,8 +73,9 @@ impl Kernel<'_> {
             159 => self.setgroups(a[0] as i32, a[1]),
             160 => self.uname(a[0]),
             161 => self.set_hostname(a[0], a[1] as i32),
-            163 => self.prlimit(0, a[0] as u32, 0, a[1]),
-            164 => self.prlimit(0, a[0] as u32, a[1], 0),
+            163 => self.getrlimit(a[0] as u32, a[1]),
+            164 => self.setrlimit(a[0] as u32, a[1]),
+            167 if a[0] as i32 == 47 => ambient(a[1], a[2], a[3], a[4]),
             167 => self.prctl(a[0] as i32, a[1]),
             168 => self.getcpu(a[0], a[1]),
             169 => self.gettimeofday(a[0], a[1]),
@@ -450,37 +452,6 @@ impl Kernel<'_> {
         if old != 0 { rounded.max(1) as usize } else { 0 }
     }
 
-    fn prlimit(&mut self, pid: i32, resource: u32, set: usize, out: usize) -> Result<usize, i32> {
-        if pid != 0
-            && !self
-                .tasks
-                .iter()
-                .any(|task| task.state != State::Free && task.pid == pid)
-        {
-            return Err(ESRCH);
-        }
-        let limit = resource_limit(resource)?;
-        if set != 0 {
-            let mut bytes = [0; 16];
-            self.copyin(set, &mut bytes)?;
-            let soft = read_u64(&bytes[..8]);
-            let hard = read_u64(&bytes[8..]);
-            if soft > hard {
-                return Err(EINVAL);
-            }
-            if soft != limit || hard != limit {
-                return Err(EPERM);
-            }
-        }
-        if out != 0 {
-            let mut bytes = [0; 16];
-            bytes[..8].copy_from_slice(&limit.to_le_bytes());
-            bytes[8..].copy_from_slice(&limit.to_le_bytes());
-            self.copyout(out, &bytes)?;
-        }
-        Ok(0)
-    }
-
     pub(crate) fn sample_load(&mut self, now: u64) {
         let runnable = self
             .tasks
@@ -597,6 +568,26 @@ fn next_alarm(deadline: u64, interval: u64, now: u64) -> Option<u64> {
     deadline.checked_add(interval.checked_mul(skipped)?)
 }
 
+/// PR_CAP_AMBIENT. The single-UID profile has no inheritable file or
+/// process capabilities. Its ambient set therefore stays empty across
+/// both fork and exec. Raising a bit requires an inheritable capability.
+fn ambient(op: usize, cap: usize, fourth: usize, fifth: usize) -> Result<usize, i32> {
+    const IS_SET: usize = 1;
+    const RAISE: usize = 2;
+    const LOWER: usize = 3;
+    const CLEAR_ALL: usize = 4;
+    const CAP_CHECKPOINT_RESTORE: usize = 40;
+    if fourth != 0 || fifth != 0 || cap > CAP_CHECKPOINT_RESTORE {
+        return Err(EINVAL);
+    }
+    match op {
+        IS_SET | LOWER => Ok(0),
+        RAISE => Err(EPERM),
+        CLEAR_ALL if cap == 0 => Ok(0),
+        _ => Err(EINVAL),
+    }
+}
+
 fn keep_ids(ids: &[usize], allow_unchanged: bool) -> Result<usize, i32> {
     if ids.iter().any(|&id| {
         let id = id as u32;
@@ -626,19 +617,6 @@ fn uname_bytes(fields: [&[u8]; 6]) -> [u8; 390] {
         slot[..len].copy_from_slice(&field[..len]);
     }
     bytes
-}
-
-fn resource_limit(resource: u32) -> Result<u64, i32> {
-    match resource {
-        1 => Ok(layout::MAX_ARCHIVE as u64), // RLIMIT_FSIZE, RAM file arena
-        3 => Ok(exec::STACK_SIZE as u64),    // RLIMIT_STACK
-        4 => Ok(0),                          // RLIMIT_CORE, no core dump backend
-        6 => Ok(crate::TASKS as u64),        // RLIMIT_NPROC
-        7 => Ok(fd::MAX_FDS as u64),         // RLIMIT_NOFILE
-        9 => Ok(layout::POOL.len() as u64),  // RLIMIT_AS, all pages are resident
-        0..16 => Err(EOPNOTSUPP),
-        _ => Err(EINVAL),
-    }
 }
 
 // Linux's load ABI is unsigned 16.16. Keep the scheduler average in
@@ -706,6 +684,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_ambient_set_supports_queries_and_never_grants_a_capability() {
+        for cap in 0..=40 {
+            assert_eq!(ambient(1, cap, 0, 0), Ok(0));
+            assert_eq!(ambient(2, cap, 0, 0), Err(EPERM));
+            assert_eq!(ambient(3, cap, 0, 0), Ok(0));
+        }
+        assert_eq!(ambient(4, 0, 0, 0), Ok(0));
+        for bad in [
+            (1, 41, 0, 0),
+            (4, 1, 0, 0),
+            (3, 1, 1, 0),
+            (3, 1, 0, 1),
+            (0, 0, 0, 0),
+        ] {
+            assert_eq!(ambient(bad.0, bad.1, bad.2, bad.3), Err(EINVAL));
+        }
+    }
+
+    #[test]
     fn setting_realtime_preserves_uptime_and_rejects_overflow() {
         assert_eq!(realtime_adjustment(42, 41), Ok(1));
         assert_eq!(realtime_adjustment(42, 42), Ok(0));
@@ -755,10 +752,6 @@ mod tests {
         assert_eq!(keep_ids(&[0, u32::MAX as usize], true), Ok(0));
         assert_eq!(keep_ids(&[u32::MAX as usize], false), Err(EPERM));
         assert_eq!(keep_ids(&[0, 1], true), Err(EPERM));
-        assert_eq!(resource_limit(7), Ok(fd::MAX_FDS as u64));
-        assert_eq!(resource_limit(3), Ok(exec::STACK_SIZE as u64));
-        assert_eq!(resource_limit(15), Err(EOPNOTSUPP));
-        assert_eq!(resource_limit(16), Err(EINVAL));
     }
 
     #[test]
