@@ -280,7 +280,9 @@ impl Kernel<'_> {
         match info {
             Info::Process(_) | Info::Descriptors(_) => return Err(21),
             #[cfg(feature = "disk")]
-            Info::Mounts => return mounts::read(&self.fs, self.mounts.pts(), offset, out),
+            Info::Mounts => return mounts::read(&self.fs, &self.mounts, offset, out, false),
+            #[cfg(feature = "large-root")]
+            Info::MountInfo => return mounts::read(&self.fs, &self.mounts, offset, out, true),
             #[cfg(feature = "disk")]
             Info::Filesystems => {
                 let supported: &[u8] = if cfg!(feature = "large-root") {

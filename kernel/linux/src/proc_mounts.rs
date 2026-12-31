@@ -65,75 +65,153 @@ impl Window<'_> {
     }
 }
 
+/// The two proc files enumerate the same mounts. mountinfo splits options
+/// for the mount point from options for the underlying filesystem.
+struct Row<'a> {
+    root: Node,
+    source: &'a [u8],
+    kind: &'static [u8],
+    readonly: bool,
+    flags: usize,
+    atime: &'static [u8],
+    quota: Option<&'a tmpfs::Mount>,
+}
+
+impl Window<'_> {
+    fn row(&mut self, fs: &Vfs<'_>, pts: Option<Node>, info: bool, row: Row<'_>) -> Result<()> {
+        let access: &[u8] = if row.readonly { b"ro" } else { b"rw" };
+        if info {
+            let m = fs.mount_identity(row.root, pts);
+            // The parent of the namespace root is outside this view.
+            let parent = if row.root == ROOT {
+                0
+            } else {
+                fs.mount_identity(fs.chdir(row.root, b"..")?, pts).id
+            };
+            self.number(m.id as usize, 10);
+            self.put(b" ");
+            self.number(parent as usize, 10);
+            self.put(b" ");
+            self.number(m.major as usize, 10);
+            self.put(b":");
+            self.number(m.minor as usize, 10);
+            self.put(b" / ");
+            self.path(fs, row.root)?;
+        } else {
+            self.escaped(row.source);
+            self.put(b" ");
+            self.path(fs, row.root)?;
+            self.put(b" ");
+            self.put(row.kind);
+        }
+        self.put(b" ");
+        self.put(access);
+        self.flags(row.flags);
+        self.put(row.atime);
+        if info {
+            self.put(b" - ");
+            self.put(row.kind);
+            self.put(b" ");
+            self.escaped(row.source);
+            self.put(b" ");
+            self.put(access);
+        }
+        if let Some(m) = row.quota {
+            self.put(b",size=");
+            self.number(m.pages * (PAGE / 1024), 10);
+            self.put(b"k,nr_inodes=");
+            self.number(m.inodes, 10);
+            self.put(b",mode=");
+            self.number(m.mode as usize, 8);
+        }
+        self.put(if info { b"\n" } else { b" 0 0\n" });
+        Ok(())
+    }
+}
+
 pub(super) fn read(
     fs: &Vfs<'_>,
-    pts: Option<Node>,
+    mounts: &crate::mount::Mounts,
     offset: u64,
     bytes: &mut [u8],
+    info: bool,
 ) -> Result<usize> {
     let mut w = Window {
         skip: offset,
         out: bytes,
         written: 0,
     };
+    let pts = mounts.pts();
+    let mut emit = |row| w.row(fs, pts, info, row);
     if fs.ext4_root() != Some(ROOT) {
-        w.put(b"rootfs / tmpfs rw 0 0\n");
+        emit(Row {
+            root: ROOT,
+            source: b"rootfs",
+            kind: b"tmpfs",
+            readonly: false,
+            flags: 0,
+            atime: b"",
+            quota: None,
+        })?;
     }
     if let Some(root) = fs.ext4_root() {
-        w.put(if root == ROOT {
-            b"/dev/root "
-        } else {
-            b"/dev/vda "
-        });
-        w.path(fs, root)?;
-        w.put(if fs.readonly_ext4(root) {
-            b" ext4 ro,relatime 0 0\n"
-        } else {
-            b" ext4 rw,relatime 0 0\n"
-        });
+        emit(Row {
+            root,
+            source: if root == ROOT {
+                b"/dev/root"
+            } else {
+                b"/dev/vda"
+            },
+            kind: b"ext4",
+            readonly: fs.readonly_ext4(root),
+            flags: 0,
+            atime: b",relatime",
+            quota: None,
+        })?;
     }
-    if let Some(proc) = fs.proc_root() {
-        w.put(b"proc ");
-        w.path(fs, proc)?;
-        w.put(b" proc ro");
-        w.flags(fs.proc_flags());
-        w.put(b" 0 0\n");
+    if let Some(root) = fs.proc_root() {
+        emit(Row {
+            root,
+            source: b"proc",
+            kind: b"proc",
+            readonly: true,
+            flags: fs.proc_flags(),
+            atime: b"",
+            quota: None,
+        })?;
     }
     if let Some(root) = pts {
-        w.put(b"devpts ");
-        w.path(fs, root)?;
-        w.put(b" devpts rw 0 0\n");
+        emit(Row {
+            root,
+            source: b"devpts",
+            kind: b"devpts",
+            readonly: false,
+            flags: mounts.pts_flags,
+            atime: b"",
+            quota: None,
+        })?;
     }
-    for mount in fs.tmpfs_mounts() {
-        w.escaped(mount.source());
-        w.put(b" ");
-        w.path(fs, mount.root)?;
-        w.put(match mount.kind {
-            tmpfs::Kind::Tmpfs => b" tmpfs",
-            tmpfs::Kind::Devtmpfs => b" devtmpfs",
-            tmpfs::Kind::Sysfs => b" sysfs",
-            tmpfs::Kind::Cgroup2 => b" cgroup2",
-        });
-        w.put(if mount.readonly() { b" ro" } else { b" rw" });
-        w.flags(mount.flags);
-        w.put(if mount.flags & tmpfs::MS_NOATIME != 0 {
-            b",noatime"
-        } else if mount.flags & tmpfs::MS_STRICTATIME != 0 {
-            b",strictatime"
-        } else {
-            b",relatime"
-        });
-        if matches!(mount.kind, tmpfs::Kind::Sysfs | tmpfs::Kind::Cgroup2) {
-            w.put(b" 0 0\n");
-            continue;
-        }
-        w.put(b",size=");
-        w.number(mount.pages * (PAGE / 1024), 10);
-        w.put(b"k,nr_inodes=");
-        w.number(mount.inodes, 10);
-        w.put(b",mode=");
-        w.number(mount.mode as usize, 8);
-        w.put(b" 0 0\n");
+    for m in fs.tmpfs_mounts() {
+        emit(Row {
+            root: m.root,
+            source: m.source(),
+            kind: match m.kind {
+                tmpfs::Kind::Tmpfs => b"tmpfs",
+                tmpfs::Kind::Devtmpfs => b"devtmpfs",
+                tmpfs::Kind::Sysfs => b"sysfs",
+                tmpfs::Kind::Cgroup2 => b"cgroup2",
+            },
+            readonly: m.readonly(),
+            flags: m.flags,
+            atime: if m.flags & tmpfs::MS_NOATIME != 0 {
+                b",noatime"
+            } else if m.flags & tmpfs::MS_STRICTATIME != 0 {
+                b",strictatime"
+            } else {
+                b",relatime"
+            },
+            quota: matches!(m.kind, tmpfs::Kind::Tmpfs | tmpfs::Kind::Devtmpfs).then_some(m),
+        })?;
     }
     Ok(w.written)
 }
@@ -141,6 +219,48 @@ pub(super) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mount::Mounts;
+
+    #[cfg(feature = "large-root")]
+    #[test]
+    fn nested_mountinfo_matches_statx_and_supports_short_reads() {
+        let mut ram = [0; 8 * PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let proc = fs.mkdir(ROOT, b"p q", 0o755, 0).unwrap();
+        fs.mount_proc_flags(proc, MS_NOEXEC).unwrap();
+        fs.publish_task(0, 1);
+        let entry = fs.lookup(proc, b"1/mountinfo", true).unwrap();
+        assert_eq!(
+            fs.info(entry),
+            Ok(Some(keruba_linux::vfs::info::Info::MountInfo))
+        );
+        let sys = fs.mkdir(ROOT, b"sys", 0o755, 0).unwrap();
+        fs.mount_sysfs(sys, MS_NODEV, 1).unwrap();
+        let covered = fs.chdir(ROOT, b"/sys/fs/cgroup").unwrap();
+        fs.mount_cgroup2(covered, MS_NOSUID).unwrap();
+        let group = fs.chdir(ROOT, b"/sys/fs/cgroup").unwrap();
+        let file = fs.lookup(group, b"cgroup.procs", true).unwrap();
+        let m = fs.mount_identity(group, None);
+        assert!(m.root);
+        assert_eq!(m.id, 21);
+        assert_eq!(m.minor, 5);
+        assert_eq!(fs.mount_identity(file, None).id, m.id);
+        assert!(!fs.mount_identity(file, None).root);
+        let expected = b"1 0 0:1 / / rw - tmpfs rootfs rw\n\
+3 1 0:2 / /p\\040q ro,noexec - proc proc ro\n\
+20 1 0:4 / /sys ro,nodev,relatime - sysfs sysfs ro\n\
+21 20 0:5 / /sys/fs/cgroup rw,nosuid,relatime - cgroup2 cgroup2 rw\n";
+        let mut bytes = [0; 11];
+        let mounts = Mounts::default();
+        for i in 0..=expected.len() {
+            let n = read(&fs, &mounts, i as u64, &mut bytes, true).unwrap();
+            assert_eq!(
+                &bytes[..n],
+                &expected[i..(i + bytes.len()).min(expected.len())]
+            );
+        }
+    }
+
     #[test]
     fn short_reads_can_split_octal_escapes() {
         let mut fs = Vfs::new(&mut []);
@@ -149,10 +269,13 @@ mod tests {
         let expected = b"rootfs / tmpfs rw 0 0\nproc /p\\040\\011\\043\\134\\012\xff proc ro 0 0\n";
         let mut bytes = [0; 7];
         for i in 0..=expected.len() {
-            let n = read(&fs, None, i as u64, &mut bytes).unwrap();
+            let n = read(&fs, &Mounts::default(), i as u64, &mut bytes, false).unwrap();
             assert_eq!(&bytes[..n], &expected[i..(i + 7).min(expected.len())]);
         }
-        assert_eq!(read(&fs, None, u64::MAX, &mut bytes), Ok(0));
+        assert_eq!(
+            read(&fs, &Mounts::default(), u64::MAX, &mut bytes, false),
+            Ok(0)
+        );
     }
 
     #[test]
@@ -162,7 +285,7 @@ mod tests {
         fs.mount_proc_flags(root, MS_NOSUID | MS_NODEV | MS_NOEXEC)
             .unwrap();
         let mut bytes = [0; 128];
-        let n = read(&fs, None, 0, &mut bytes).unwrap();
+        let n = read(&fs, &Mounts::default(), 0, &mut bytes, false).unwrap();
         assert_eq!(
             &bytes[..n],
             b"rootfs / tmpfs rw 0 0\nproc /proc proc ro,nosuid,nodev,noexec 0 0\n"

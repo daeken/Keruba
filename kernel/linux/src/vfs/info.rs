@@ -43,6 +43,8 @@ const FIELDS: &[&[u8]] = &[
     b"mounts",
     #[cfg(feature = "large-root")]
     b"cgroup",
+    #[cfg(feature = "large-root")]
+    b"mountinfo",
 ];
 const WIDTH: usize = 1 + FIELDS.len();
 const CPUINFO: usize = START + WIDTH * TASKS;
@@ -73,6 +75,46 @@ pub enum Info {
     Auxv(usize),
     #[cfg(feature = "large-root")]
     Cgroup(usize),
+    #[cfg(feature = "large-root")]
+    MountInfo,
+}
+
+/// Namespace-local identity shared by stat, statx and proc mountinfo.
+#[cfg(feature = "disk")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MountIdentity {
+    pub id: u64,
+    pub root: bool,
+    pub major: u32,
+    pub minor: u32,
+}
+#[cfg(feature = "disk")]
+impl Vfs<'_> {
+    pub fn in_devpts(&self, node: Node, pts: Option<Node>) -> bool {
+        // devpts is flat. The slave nodes and ptmx are character devices,
+        // so a directory-only ancestor walk would miss them.
+        pts.is_some_and(|p| node == p || self.inode(node).is_ok_and(|i| i.parent == p))
+    }
+
+    pub fn mount_identity(&self, node: Node, pts: Option<Node>) -> MountIdentity {
+        let (id, root, major, minor) = if self.in_proc(node) {
+            (3, self.proc_root() == Some(node), 0, 2)
+        } else if self.in_devpts(node, pts) {
+            (5, pts == Some(node), 0, 3)
+        } else if let Some(m) = self.tmpfs_for(node) {
+            (16 + u64::from(m.id()), m.root == node, 0, m.id())
+        } else if self.on_ext4(node) {
+            (2, self.ext4_root() == Some(node), disk::VDA_MAJOR, 0)
+        } else {
+            (1, node == ROOT, 0, 1)
+        };
+        MountIdentity {
+            id,
+            root,
+            major,
+            minor,
+        }
+    }
 }
 
 impl Node {
@@ -124,6 +166,8 @@ impl Vfs<'_> {
                     7 => Info::Mounts,
                     #[cfg(feature = "large-root")]
                     8 => Info::Cgroup(task),
+                    #[cfg(feature = "large-root")]
+                    9 => Info::MountInfo,
                     _ => unreachable!(),
                 }))
             }

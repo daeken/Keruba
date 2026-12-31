@@ -18,7 +18,8 @@ pub const FLAGS: usize = MS_NOSUID
 pub(super) const SLOTS: usize = if cfg!(feature = "large-root") { 8 } else { 1 };
 const _: () = assert!(SLOTS <= u8::MAX as usize);
 pub(super) type Slot = core::num::NonZeroU8;
-pub(super) const FIRST_ID: u32 = 2;
+// Anonymous minors 1 through 3 belong to the RAM root, proc and devpts.
+pub(super) const FIRST_ID: u32 = 4;
 const MAX_ID: u32 = (1 << 20) - 1;
 const EOPNOTSUPP: i32 = 95;
 

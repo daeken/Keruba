@@ -9,12 +9,19 @@ use keruba_linux::{
 #[derive(Default)]
 pub(crate) struct Mounts {
     pts: Option<Node>,
+    #[cfg(feature = "disk")]
+    pub pts_flags: usize,
     pub cmdline: vfs::info::CommandLine,
 }
 #[cfg(not(test))]
 impl Mounts {
     pub fn new(cmdline: vfs::info::CommandLine) -> Self {
-        Self { pts: None, cmdline }
+        Self {
+            pts: None,
+            cmdline,
+            #[cfg(feature = "disk")]
+            pts_flags: 0,
+        }
     }
 }
 #[cfg(feature = "disk")]
@@ -206,6 +213,10 @@ impl Kernel<'_> {
                 self.fs.insert_newc(entry)?;
                 self.files.ptys.set_slave_mode(mode);
                 self.mounts.pts = Some(root);
+                #[cfg(feature = "disk")]
+                {
+                    self.mounts.pts_flags = flags & PROC_FLAGS;
+                }
             }
             _ => return Err(19),
         }
@@ -280,34 +291,6 @@ impl Kernel<'_> {
             self.disk.umount(&mut self.fs, root)?;
         }
         Ok(0)
-    }
-
-    /// Namespace-local mount numbers, independent of device and inode
-    /// numbers. They may be reused after unmount (STATX_MNT_ID).
-    pub(crate) fn mount_id(&self, node: Node) -> Option<(u64, bool)> {
-        #[cfg(feature = "disk")]
-        {
-            if self.fs.in_proc(node) {
-                return Some((3, self.fs.proc_root() == Some(node)));
-            }
-            if let Some(pts) = self.mounts.pts
-                && self.fs.directory_within(node, pts)
-            {
-                return Some((5, node == pts));
-            }
-            if let Some(mount) = self.fs.tmpfs_for(node) {
-                return Some((16 + u64::from(mount.id()), mount.root == node));
-            }
-            if self.fs.on_ext4(node) {
-                return Some((2, self.fs.ext4_root() == Some(node)));
-            }
-            Some((1, node == ROOT))
-        }
-        #[cfg(not(feature = "disk"))]
-        {
-            let _ = node;
-            None
-        }
     }
 
     pub(crate) fn mount_root(&self, node: Node) -> bool {

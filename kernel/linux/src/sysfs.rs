@@ -803,23 +803,17 @@ impl Kernel<'_> {
     }
 
     fn node_stat(&self, node: vfs::Node) -> Result<AbiStat, i32> {
-        let mut stat = AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?);
-        stat.mount = self.mount_id(node);
+        let stat = AbiStat::ram(self.fs.stat(node)?, self.fs.blocks(node)?);
         #[cfg(feature = "disk")]
-        if let Some(mount) = self.fs.tmpfs_for(node) {
-            return Ok(AbiStat {
-                device_minor: mount.id(),
+        let stat = {
+            let mount = self.fs.mount_identity(node, self.mounts.pts());
+            AbiStat {
+                device_major: mount.major,
+                device_minor: mount.minor,
+                mount: Some((mount.id, mount.root)),
                 ..stat
-            });
-        }
-        #[cfg(feature = "disk")]
-        if self.fs.on_ext4(node) && self.fs.proc_root() != Some(node) {
-            return Ok(AbiStat {
-                device_major: vfs::disk::VDA_MAJOR,
-                device_minor: 0,
-                ..stat
-            });
-        }
+            }
+        };
         Ok(stat)
     }
 
@@ -832,7 +826,15 @@ impl Kernel<'_> {
             let len = self.cstr(a[0], &mut path)?;
             self.fs.lookup(self.task().cwd, &path[..len], true)?
         };
-        let stats = self.fs.statfs(node)?;
+        let stats = if self.fs.in_devpts(node, self.mounts.pts()) {
+            vfs::disk::FsStats {
+                magic: 0x1cd1,
+                flags: self.mounts.pts_flags as u64,
+                ..Default::default()
+            }
+        } else {
+            self.fs.statfs(node)?
+        };
         self.copyout(a[1], &statfs_bytes(stats))?;
         Ok(0)
     }
