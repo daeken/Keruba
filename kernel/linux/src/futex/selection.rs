@@ -4,7 +4,7 @@
 macro_rules! wake_source {
     ($step:ident, $scan:ident, $facts:ident) => {
         $step! {
-            fn candidate(wait: &Option<Wait>, identity: Identity, bits: u32) -> (out: Option<u64>)
+            pub(super) fn candidate(wait: &Option<Wait>, identity: Identity, bits: u32) -> (out: Option<u64>)
             [ensures out == eligible_sequence(*wait, identity, bits),]
             {
                 $facts! {
@@ -21,7 +21,7 @@ macro_rules! wake_source {
         }
 
         $scan! {
-            fn select(tasks: &[Task; TASKS], identity: Identity, bits: u32)
+            pub(super) fn select(tasks: &[Task; TASKS], identity: Identity, bits: u32)
                 -> (out: Option<(usize, u64)>)
             [ensures oldest(tasks@, TASKS as int, identity, bits, out),]
             {
@@ -69,7 +69,7 @@ macro_rules! wake_source {
         // A single caller owns the snapshot for the entire batch. A slot
         // with a published result cannot be selected again in this loop.
         $scan! {
-            fn wake_many(tasks: &mut [Task; TASKS], identity: Identity, bits: u32, limit: usize)
+            pub(super) fn wake_many(tasks: &mut [Task; TASKS], identity: Identity, bits: u32, limit: usize)
                 -> (out: usize)
             [
                 ensures
@@ -101,7 +101,7 @@ macro_rules! wake_source {
         }
 
         $scan! {
-            fn expire_all(tasks: &mut [Task; TASKS], now: Clock) -> (out: ())
+            pub(super) fn expire_all(tasks: &mut [Task; TASKS], now: Clock) -> (out: ())
             [ensures final(tasks)@ == sampled(old(tasks)@, now),]
             {
                 let mut index = 0usize;

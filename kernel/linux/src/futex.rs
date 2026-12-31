@@ -5,6 +5,7 @@ use crate::{Kernel, RETRY, memory, resources, vm::Vm};
 use keruba_linux::vfs::Result;
 
 mod enrollment;
+mod requeue;
 mod robust;
 mod selection;
 
@@ -16,6 +17,8 @@ const PRIVATE: u32 = 128;
 const REALTIME: u32 = 256;
 const WAIT: u32 = 0;
 const WAKE: u32 = 1;
+const REQUEUE: u32 = 3;
+const CMP_REQUEUE: u32 = 4;
 const WAIT_BITSET: u32 = 9;
 const WAKE_BITSET: u32 = 10;
 const AGAIN: i32 = 11;
@@ -39,8 +42,10 @@ impl Clock {
 
 fn operation(address: usize, flags: u32, bits: u32) -> Result<u32> {
     let op = flags & !(PRIVATE | REALTIME);
-    if !matches!(op, WAIT | WAKE | WAIT_BITSET | WAKE_BITSET)
-        || flags & REALTIME != 0 && op != WAIT_BITSET
+    if !matches!(
+        op,
+        WAIT | WAKE | REQUEUE | CMP_REQUEUE | WAIT_BITSET | WAKE_BITSET
+    ) || flags & REALTIME != 0 && op != WAIT_BITSET
     {
         return Err(38);
     }
@@ -107,6 +112,9 @@ impl Kernel<'_> {
         let [address, flags, value, timeout, _, mask] = a;
         let flags = flags as u32;
         let op = operation(address, flags, mask as u32)?;
+        if matches!(op, REQUEUE | CMP_REQUEUE) {
+            return self.requeue(op, a);
+        }
         let bits = if matches!(op, WAIT_BITSET | WAKE_BITSET) {
             mask as u32
         } else {

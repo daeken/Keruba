@@ -369,6 +369,15 @@ the address-space generation and virtual address with a separate key.
 On thread exit, clearing a registered TID word wakes a waiting joiner
 using the non-private key.
 
+`FUTEX_REQUEUE` and `FUTEX_CMP_REQUEUE` can wake some waiters and
+transfer others to the end of a second queue. A zero wake count moves
+waiters without waking any. The comparison variant checks the source
+word before touching the queues. Moved waiters keep their original
+bitsets and deadlines. Requeue to the same key counts each eligible
+waiter at most once and leaves its place unchanged. Keruba uses this
+path for Alpine musl condition broadcasts. Priority inheritance remains
+unsupported. See the [paired musl cases](../compat/alpine/threads/README.md).
+
 Each CPU saves general registers, TLS, FP and SIMD on a trap. The dispatcher
 rotates eligible tasks and respects their affinity masks. Siblings can run
 on any allowed CPU, one at a time. When a secondary runs a thread in a
