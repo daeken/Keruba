@@ -7,6 +7,8 @@
 //! occupy contiguous extents in the caller's RAM, including zero-filled holes.
 //! The disk profile can also operate on ranges without a resident copy.
 
+#[cfg(feature = "large-root")]
+pub mod cgroup;
 #[cfg(feature = "disk")]
 pub mod disk;
 #[path = "vfs/info.rs"]
@@ -235,6 +237,8 @@ struct Inode {
     backing: Option<disk::Backing>,
     #[cfg(feature = "disk")]
     tmpfs: Option<tmpfs::Slot>,
+    #[cfg(feature = "large-root")]
+    cgroup_field: Option<cgroup::Field>,
 }
 
 impl Inode {
@@ -261,6 +265,8 @@ impl Inode {
         backing: None,
         #[cfg(feature = "disk")]
         tmpfs: None,
+        #[cfg(feature = "large-root")]
+        cgroup_field: None,
     };
 
     fn changed(&mut self, _data: bool) {
@@ -776,7 +782,19 @@ impl<'a> Vfs<'a> {
             if options.write || options.truncate {
                 self.writable(node)?;
             }
-            if options.truncate && kind == S_IFREG {
+            let truncate = options.truncate;
+            #[cfg(feature = "large-root")]
+            let truncate = if let Some((_, field)) = self.cgroup_file(node) {
+                if (options.read && !field.readable())
+                    || ((options.write || options.truncate) && !field.writable())
+                {
+                    return Err(EACCES);
+                }
+                false
+            } else {
+                truncate
+            };
+            if truncate && kind == S_IFREG {
                 self.truncate(node, 0)?;
             }
         }
@@ -819,6 +837,17 @@ impl<'a> Vfs<'a> {
     }
 
     fn add(&mut self, parent: Node, name: Name, metadata: Stat, data: &[u8]) -> Result<Node> {
+        #[cfg(feature = "large-root")]
+        if self.cgroup_group(parent) {
+            if metadata.mode & S_IFMT != S_IFDIR {
+                return Err(EPERM);
+            }
+            return self.add_cgroup(parent, name, metadata);
+        }
+        self.add_entry(parent, name, metadata, data)
+    }
+
+    fn add_entry(&mut self, parent: Node, name: Name, metadata: Stat, data: &[u8]) -> Result<Node> {
         let slot = self.entry_slot(parent, &name)?;
         self.create_inode(parent, Some((slot, name)), metadata, data)
     }
@@ -872,6 +901,8 @@ impl<'a> Vfs<'a> {
             backing: disk_ino.map(|_| disk::Backing::NEW),
             #[cfg(feature = "disk")]
             tmpfs,
+            #[cfg(feature = "large-root")]
+            cgroup_field: None,
             data: Extent {
                 start,
                 len: data.len(),
@@ -954,6 +985,10 @@ impl<'a> Vfs<'a> {
         }
         #[cfg(feature = "disk")]
         self.same_mount(old_node, parent)?;
+        #[cfg(feature = "large-root")]
+        if self.cgroup_group(parent) {
+            return Err(EPERM);
+        }
         let slot = self.entry_slot(parent, &name)?;
         #[cfg(feature = "disk")]
         self.reserve_entry(parent, slot, &name, 0)?;
@@ -990,8 +1025,8 @@ impl<'a> Vfs<'a> {
         if dir && !remove_dir {
             return Err(EISDIR);
         }
-        if dir && self.has_children(entry.node) {
-            return Err(ENOTEMPTY);
+        if dir {
+            self.check_directory_removal(entry.node)?;
         }
         #[cfg(feature = "disk")]
         self.check_last_link(entry.node)?;
@@ -1003,7 +1038,26 @@ impl<'a> Vfs<'a> {
         self.entry_slots_from(dir, 0).next().is_some()
     }
 
+    fn check_directory_removal(&self, dir: Node) -> Result<()> {
+        #[cfg(feature = "large-root")]
+        if self.cgroup_group(dir) {
+            return if self.group_has_children(dir) {
+                Err(EBUSY)
+            } else {
+                Ok(())
+            };
+        }
+        if self.has_children(dir) {
+            return Err(ENOTEMPTY);
+        }
+        Ok(())
+    }
+
     fn remove_entry(&mut self, index: usize, entry: DirectoryEntry, dir: bool) {
+        #[cfg(feature = "large-root")]
+        if dir && self.cgroup_group(entry.node) {
+            self.remove_cgroup_files(entry.node);
+        }
         let entry_inode = usize::from(entry.node.index);
         if dir && self.inodes[entry_inode].refs != 0 {
             // The namespace has at most MAX_INODES directories and a
@@ -1043,6 +1097,10 @@ impl<'a> Vfs<'a> {
         let (new_parent, new_name, new_trailing) = self.parent_name(new_base, new_path)?;
         #[cfg(feature = "disk")]
         self.same_mount(old_parent, new_parent)?;
+        #[cfg(feature = "large-root")]
+        if self.cgroup_group(old.node) {
+            return Err(EPERM);
+        }
         if !dir && (old_trailing || new_trailing) {
             return Err(ENOTDIR);
         }
@@ -1331,6 +1389,10 @@ impl<'a> Vfs<'a> {
         if node.special() {
             return Err(ENXIO);
         }
+        #[cfg(feature = "large-root")]
+        if inode.cgroup_field.is_some() {
+            return Err(ENXIO);
+        }
         #[cfg(feature = "disk")]
         if inode.unloaded() {
             return Err(ENOSPC);
@@ -1418,6 +1480,10 @@ impl<'a> Vfs<'a> {
         let index = self.inode_index(node)?;
         let inode = &self.inodes[index];
         check_regular(inode)?;
+        #[cfg(feature = "large-root")]
+        if inode.cgroup_field.is_some() {
+            return Err(ENXIO);
+        }
         #[cfg(feature = "disk")]
         if inode.unloaded() {
             return Err(ENOSPC);
@@ -1453,6 +1519,10 @@ impl<'a> Vfs<'a> {
         self.writable(node)?;
         let index = self.inode_index(node)?;
         check_regular(&self.inodes[index])?;
+        #[cfg(feature = "large-root")]
+        if self.inodes[index].cgroup_field.is_some() {
+            return Err(ENXIO);
+        }
         let len = usize::try_from(len).map_err(|_| ENOSPC)?;
         let old_len = self.inodes[index].data.len;
         #[cfg(feature = "disk")]

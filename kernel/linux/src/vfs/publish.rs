@@ -33,6 +33,10 @@ impl Vfs<'_> {
         if self.dir(parent)?.metadata.nlink == 0 {
             return Err(ENOENT);
         }
+        #[cfg(feature = "large-root")]
+        if self.cgroup_group(parent) {
+            return Err(EPERM);
+        }
         self.writable(parent)?;
         let mode = self.new_mode(parent, S_IFREG, options.mode, options.umask)?;
         let node = self.create_inode(parent, None, mode, &[])?;
@@ -86,6 +90,10 @@ impl Vfs<'_> {
         let (b, right, right_dir) = self.exchange_entry(new_base, new_path)?;
         #[cfg(feature = "disk")]
         self.same_mount(left.parent, right.parent)?;
+        #[cfg(feature = "large-root")]
+        if self.cgroup_group(left.node) || self.cgroup_group(right.node) {
+            return Err(EINVAL);
+        }
         if left.node == right.node {
             return Ok(None);
         }

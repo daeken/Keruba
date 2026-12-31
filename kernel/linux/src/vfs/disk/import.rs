@@ -306,6 +306,8 @@ impl Vfs<'_> {
             data,
             backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
             tmpfs: None,
+            #[cfg(feature = "large-root")]
+            cgroup_field: None,
         };
         if kind == S_IFREG {
             self.pages.resize(i, data.len);

@@ -156,6 +156,8 @@ impl Kernel<'_> {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
                 let size = match self.fs.info(n)? {
                     Some(info) => self.read_proc(info, off, out)?,
+                    #[cfg(feature = "large-root")]
+                    None if self.fs.cgroup_file(n).is_some() => self.read_cgroup(n, off, out)?,
                     #[cfg(feature = "disk")]
                     None if self.fs.ext4_unloaded(n) => {
                         let size = self.fs.read_ext4_range(n, self.disk.media, off, out)?;
@@ -208,6 +210,21 @@ impl Kernel<'_> {
                 }
                 _ => Err(6),
             };
+        }
+        #[cfg(feature = "large-root")]
+        if let Target::File(n) = target
+            && let Some((group, field)) = self.fs.cgroup_file(n)
+        {
+            let off = pos.unwrap_or(self.files.offset(&self.task().fds, fd)?);
+            self.write_cgroup(group, field, data)?;
+            if pos.is_none() {
+                self.files.set_offset(
+                    &self.tasks[self.current].fds,
+                    fd,
+                    off.saturating_add(data.len() as u64),
+                )?;
+            }
+            return Ok(data.len());
         }
         let fds = &self.tasks[self.current].fds;
         match target {

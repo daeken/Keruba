@@ -130,6 +130,10 @@ impl Vfs<'_> {
     }
 
     pub(super) fn check_removal(&self, e: DirectoryEntry) -> Result<()> {
+        #[cfg(feature = "large-root")]
+        if self.cgroup_file(e.node).is_some() {
+            return Err(EPERM);
+        }
         if self.ext4_root() == Some(e.node)
             || self.tmpfs_covering(e.node).is_some()
             || self.on_ext4(e.parent) != self.on_ext4(e.node)

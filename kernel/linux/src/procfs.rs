@@ -125,7 +125,7 @@ impl Write for Text {
     }
 }
 
-fn slice_at(data: &[u8], offset: u64, out: &mut [u8]) -> usize {
+pub(crate) fn slice_at(data: &[u8], offset: u64, out: &mut [u8]) -> usize {
     let data = data.get(offset as usize..).unwrap_or_default();
     let n = out.len().min(data.len());
     out[..n].copy_from_slice(&data[..n]);
@@ -284,12 +284,14 @@ impl Kernel<'_> {
             #[cfg(feature = "disk")]
             Info::Filesystems => {
                 let supported: &[u8] = if cfg!(feature = "large-root") {
-                    b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\nnodev\tdevtmpfs\nnodev\tsysfs\n\text4\n"
+                    b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\nnodev\tdevtmpfs\nnodev\tsysfs\nnodev\tcgroup2\n\text4\n"
                 } else {
                     b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\n\text4\n"
                 };
                 return Ok(slice_at(supported, offset, out));
             }
+            #[cfg(feature = "large-root")]
+            Info::Cgroup(i) => return self.read_proc_cgroup(i, offset, out),
             Info::BootCommandLine => return Ok(slice_at(self.mounts.cmdline.line(), offset, out)),
             Info::CpuInfo => cpuinfo(&mut text, self.cpus),
             Info::CpuStat => cpu_stat(&mut text, &self.stats, self.cpus, memory::nanos()),

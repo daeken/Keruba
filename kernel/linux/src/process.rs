@@ -112,6 +112,8 @@ impl Kernel<'_> {
             last_cpu: parent.last_cpu,
             fds,
             cwd,
+            #[cfg(feature = "large-root")]
+            cgroup: parent.cgroup,
             exe: parent.exe,
             command: parent.command,
             usage: crate::procfs::Usage::new(),

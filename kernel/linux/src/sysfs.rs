@@ -231,7 +231,10 @@ impl Kernel<'_> {
             }
             if matches!(
                 link.target,
-                fd::Target::PipeRead(_) | fd::Target::PipeWrite(_) | fd::Target::Socket(_) | fd::Target::Event(_)
+                fd::Target::PipeRead(_)
+                    | fd::Target::PipeWrite(_)
+                    | fd::Target::Socket(_)
+                    | fd::Target::Event(_)
             ) {
                 return Err(ENXIO);
             }
@@ -393,6 +396,14 @@ impl Kernel<'_> {
             return Err(16);
         }
         self.fs.set_now(self.now());
+        #[cfg(feature = "large-root")]
+        if flags & AT_REMOVEDIR != 0
+            && let Ok(group) = self.fs.lookup(base, path, false)
+            && self.fs.cgroup_group(group)
+            && self.cgroup_populated(group)
+        {
+            return Err(16);
+        }
         self.fs.unlink(base, path, flags & AT_REMOVEDIR != 0)?;
         Ok(0)
     }

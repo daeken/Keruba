@@ -5,6 +5,8 @@
 #![cfg_attr(test, allow(dead_code, unused_imports))]
 #![deny(unsafe_code)]
 
+#[cfg(feature = "large-root")]
+mod cgroup;
 #[cfg(feature = "disk")]
 mod disk;
 mod exec;
@@ -89,6 +91,8 @@ struct Task {
     saved_regs: Option<Registers>,
     fds: Fds,
     cwd: Node,
+    #[cfg(feature = "large-root")]
+    cgroup: Option<Node>,
     exe: Option<vfs::DirectoryEntry>,
     command: procfs::Command,
     usage: procfs::Usage,
@@ -123,6 +127,8 @@ impl Task {
             saved_regs: None,
             fds: Fds::new(),
             cwd: ROOT,
+            #[cfg(feature = "large-root")]
+            cgroup: None,
             exe: None,
             command: procfs::Command::EMPTY,
             usage: procfs::Usage::EMPTY,

@@ -59,13 +59,19 @@ struct Slot {
     output: Output,
 }
 pub struct Ptys {
+    slave_mode: u32,
     slots: [Option<Slot>; PTY_COUNT],
 }
 impl Ptys {
     pub const fn new() -> Self {
         Self {
+            slave_mode: 0o620,
             slots: [const { None }; PTY_COUNT],
         }
+    }
+    /// The devpts mount sets the mode for subsequently allocated slaves.
+    pub fn set_slave_mode(&mut self, mode: u32) {
+        self.slave_mode = mode & 0o777;
     }
     fn slot(&self, id: usize) -> Result<&Slot> {
         self.slots.get(id).and_then(Option::as_ref).ok_or(EBADF)
@@ -88,7 +94,7 @@ impl Ptys {
             let entry = NewcEntry {
                 path: PATHS[id],
                 data: &[],
-                mode: 0o020620,
+                mode: 0o020000 | self.slave_mode,
                 uid: 0,
                 gid: 5,
                 major: 136,

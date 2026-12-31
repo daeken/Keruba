@@ -41,6 +41,8 @@ const FIELDS: &[&[u8]] = &[
     b"auxv",
     #[cfg(feature = "disk")]
     b"mounts",
+    #[cfg(feature = "large-root")]
+    b"cgroup",
 ];
 const WIDTH: usize = 1 + FIELDS.len();
 const CPUINFO: usize = START + WIDTH * TASKS;
@@ -69,6 +71,8 @@ pub enum Info {
     Cmdline(usize),
     Comm(usize),
     Auxv(usize),
+    #[cfg(feature = "large-root")]
+    Cgroup(usize),
 }
 
 impl Node {
@@ -118,6 +122,8 @@ impl Vfs<'_> {
                     6 => Info::Auxv(task),
                     #[cfg(feature = "disk")]
                     7 => Info::Mounts,
+                    #[cfg(feature = "large-root")]
+                    8 => Info::Cgroup(task),
                     _ => unreachable!(),
                 }))
             }

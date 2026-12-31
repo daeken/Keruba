@@ -75,6 +75,8 @@ impl Kernel<'_> {
                 #[cfg(feature = "large-root")]
                 b"sysfs" => MS_RDONLY | PROC_FLAGS | MS_RELATIME,
                 #[cfg(feature = "large-root")]
+                b"cgroup2" => PROC_FLAGS | MS_RELATIME,
+                #[cfg(feature = "large-root")]
                 b"devpts" => PROC_FLAGS | MS_RELATIME,
                 _ => 0,
             };
@@ -136,6 +138,15 @@ impl Kernel<'_> {
                 )?;
             }
             #[cfg(feature = "large-root")]
+            b"cgroup2" => {
+                // This system has only the initial cgroup namespace. The
+                // nsdelegate option places no further limits on its root.
+                if !matches!(options, b"" | b"nsdelegate") {
+                    return Err(UNSUPPORTED);
+                }
+                self.fs.mount_cgroup2(root, flags & PROC_FLAGS)?;
+            }
+            #[cfg(feature = "large-root")]
             b"sysfs" => {
                 if !options.is_empty() {
                     return Err(UNSUPPORTED);
@@ -169,17 +180,17 @@ impl Kernel<'_> {
                 {
                     return Err(UNSUPPORTED);
                 }
-                if !options.split(|b| *b == b',').all(|s| {
-                    matches!(
-                        s,
-                        b"" | b"mode=0620" | b"mode=620" | b"ptmxmode=0666" | b"ptmxmode=666"
-                    )
-                }) {
-                    return Err(UNSUPPORTED);
+                let mut mode = 0o620;
+                let mut public = false;
+                for option in options.split(|b| *b == b',') {
+                    match option {
+                        b"" | b"gid=5" => {}
+                        b"mode=0620" | b"mode=620" => mode = 0o620,
+                        b"mode=0600" | b"mode=600" => mode = 0o600,
+                        b"ptmxmode=0666" | b"ptmxmode=666" => public = true,
+                        _ => return Err(UNSUPPORTED),
+                    }
                 }
-                let public = options
-                    .split(|b| *b == b',')
-                    .any(|o| o.starts_with(b"ptmxmode="));
                 let entry = vfs::NewcEntry {
                     path: b"dev/pts/ptmx",
                     data: &[],
@@ -193,6 +204,7 @@ impl Kernel<'_> {
                 self.fs.insert_pty(entry)?;
                 #[cfg(not(feature = "large-root"))]
                 self.fs.insert_newc(entry)?;
+                self.files.ptys.set_slave_mode(mode);
                 self.mounts.pts = Some(root);
             }
             _ => return Err(19),
@@ -239,6 +251,15 @@ impl Kernel<'_> {
                 .mounts
                 .pts
                 .is_some_and(|pts| self.fs.directory_within(pts, root))
+            {
+                return Err(BUSY);
+            }
+            #[cfg(feature = "large-root")]
+            if self.fs.cgroup_root() == Some(root)
+                && self.tasks.iter().any(|t| {
+                    matches!(t.state, State::Live | State::Stopped | State::Vfork)
+                        && t.cgroup.is_some()
+                })
             {
                 return Err(BUSY);
             }
