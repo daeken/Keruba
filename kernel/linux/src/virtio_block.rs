@@ -42,6 +42,19 @@ enum Operation {
     Flush = 4,
 }
 
+impl Operation {
+    fn deadline(self, now: u64) -> u64 {
+        // Flush may have to make an entire newly populated disk durable.
+        // The first barrier on a 2 GiB raw HDD image can take several
+        // seconds. Keep transfers, configuration and reset on short waits.
+        let allowance = match self {
+            Self::Flush => 30_000_000_000,
+            Self::Read | Self::Write => super::WAIT_NS,
+        };
+        now.saturating_add(allowance)
+    }
+}
+
 #[repr(C)]
 struct Header {
     kind: u32,
@@ -297,7 +310,7 @@ impl Block {
         };
         self.queue.post(operation, sector, len)?;
         self.device.notify(QUEUE);
-        let limit = deadline();
+        let limit = operation.deadline(crate::memory::nanos());
         loop {
             self.check_live()?;
             if let Some(completion) = self.queue.complete(operation, len)? {
@@ -415,6 +428,17 @@ mod tests {
                     len: len.to_le(),
                 },
             );
+        }
+    }
+
+    #[test]
+    fn durability_barrier_has_a_separate_bounded_wait() {
+        for op in [Operation::Read, Operation::Write] {
+            assert_eq!(op.deadline(10), 10 + super::super::WAIT_NS);
+        }
+        assert_eq!(Operation::Flush.deadline(10), 30_000_000_010);
+        for op in [Operation::Read, Operation::Write, Operation::Flush] {
+            assert_eq!(op.deadline(u64::MAX - 1), u64::MAX);
         }
     }
 

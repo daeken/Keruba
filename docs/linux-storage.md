@@ -116,10 +116,16 @@ volume formatted by a different tool can carry unsupported features.
    for the volume. A media failure during publication leaves the mount
    failed and the disk dirty.
 4. [VirtIO block](../kernel/linux/src/virtio_block.rs) uses a modern
-   MMIO device, a split queue, one request in flight and a private
-   bounce buffer. It checks 512-byte sector bounds and transfers at most
-   64 KiB per request on Arm Server and 4 KiB elsewhere. No user page
-   or writeback batch becomes a DMA buffer.
+   MMIO device on Arm and a PCI device on x86-64. Both use a split
+   queue, one request in flight and a private bounce buffer. The driver
+   checks 512-byte sector bounds and transfers at most 64 KiB per
+   request on Server and 4 KiB elsewhere. User pages and writeback
+   batches stay out of the DMA buffer.
+
+   Reads and writes have a two-second deadline. Flushes can take up to
+   30 seconds because the first barrier can include a newly copied
+   multi-gigabyte disk on the host. A timeout still stops the device
+   for the rest of the boot.
 
 ## Visibility and recovery
 
