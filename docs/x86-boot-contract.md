@@ -1,5 +1,8 @@
 # Keruba x86-64 serial boot probe contract
 
+For native Linux userspace, see [the q35 Linux profile](x86-linux.md).
+The probe below remains a separate single-line boot test.
+
 This document is normative for the **early x86-64 serial boot probe**. It
 describes exactly one artifact: a bare-metal x86-64 image that QEMU boots on one
 pinned machine, enters Rust in long mode, writes one line to COM1, and stops the

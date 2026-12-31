@@ -60,9 +60,15 @@ A single core transaction from M2a onward owns admission and effect publication.
 
 M1 layout: `crates/arch-aarch64/` is the platform library; `kernel/` is the binary composition root that chooses what to link and how to boot it. Neither platform policy nor AArch64 register names belong in shared interfaces. Introduce a shared host-testable core when M2 needs it; do not create empty crates in M1. M2b wires the platform-neutral interface to AArch64. Begin an x86-64 QEMU boot/serial port in parallel with M2, not on the AArch64 critical path. A sibling `crates/arch-x86_64/` is the expected place for the x86-64 backend; use the same core predicates, not Arm-specific translation rules. That backend's first slice loads a PVH ELF64 on QEMU `pc-q35-10.0`, enters Rust in long mode and prints the hello line on COM1; [x86-boot-contract.md](x86-boot-contract.md) states its limits and `scripts/x86_smoke.py` checks it. Linux personality and drivers depend on public contracts; the core never depends on them. Any test-only fake platform must not be selectable as the production source of evidence.
 
-The M4 scheduler and blocking rules apply to the [fixed QEMU profile](smp.md).
+The Linux personality in `kernel/linux` runs on both the [AArch64
+profile](smp.md) and the [x86-64 q35 profile](x86-linux.md). They share
+the scheduler, ownership protocol, VFS, network service and disk code.
+Translation descriptors, trap frames, timers and device discovery are
+platform-specific. The fixed x86-64 translation design is exercised in
+guest tests and its user leaf codec has a source-linked proof.
+
 A stable public ABI, general page-table allocation, concurrent kernel
-services, x86-64 translation, device and IOMMU policy, compiler and
+services, hardware isolation proofs, IOMMU policy, compiler and
 assembly verification and wider Linux ABI support remain open. An
 unavailable operation must stay absent or return an explicit error.
 Revisit the affected contracts before extending the profile.

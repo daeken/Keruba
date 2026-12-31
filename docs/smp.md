@@ -1,5 +1,9 @@
 # AArch64 process scheduling on multiple CPUs
 
+The [x86-64 Linux profile](x86-linux.md) shares this scheduler, mailbox and
+ownership model. Its local APIC, CR3 switches, interrupt frames and
+worker wakeups have their own platform implementations.
+
 This extends the external initramfs profile on QEMU `virt-10.0`. The
 historical M1, M2b, M3 and x86-64 probes keep their single-CPU contracts.
 The working limit is four Cortex-A72 CPUs with contiguous Aff0 values

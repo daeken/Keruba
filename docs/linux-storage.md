@@ -1,9 +1,14 @@
-# Persistent storage on AArch64
+# Persistent storage on AArch64 and x86-64
 
 Keruba can boot an unmodified static BusyBox from a writable ext4 root.
 It can also boot from RAM and mount ext4 as a separate data disk. Files
 on that disk survive shutdown. Use one trusted, disposable raw image
 with no partition table. The host never needs to mount it.
+
+Both architectures share the VFS, ext4, journal and VirtIO block queue.
+The AArch64 examples use MMIO. Add `--x86_64` to the shell, disk, SSH
+and installer launchers for the [q35 PCI profile](x86-linux.md). For
+durable storage, boot through the disk launcher or the SSH disk option.
 
 ## Choose a boot path
 

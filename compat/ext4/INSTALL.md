@@ -1,7 +1,10 @@
 # Install BusyBox from a running Keruba guest
 
-Start with the [pinned BusyBox and QEMU](../../README.md#run-busybox-on-keruba)
-and [offline formatter](README.md). Use a **new directory**. The installer
+Start with the pinned [AArch64](../../README.md#run-busybox-on-aarch64)
+or [x86-64](../../README.md#run-busybox-on-x86-64) inputs and the
+[offline formatter](README.md). For x86-64 add `--x86_64` to both
+commands and use the matching Linux `bzImage` for reference boots.
+Use a **new directory**. The installer
 writes a disposable raw disk under it. No host mount or physical drive
 is involved.
 

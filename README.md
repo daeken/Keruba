@@ -47,7 +47,7 @@ the installer and application archive exchange, and the native process,
 signal, timer and SMP probes on KVM. See the
 [comparison commands](compat/x86_64/README.md#run-a-comparison).
 
-## Run BusyBox on Keruba
+## Run BusyBox on AArch64
 
 The AArch64 image boots an **external initramfs** or a
 [read-write ext4 root](#save-files-on-an-ext4-disk) in QEMU. Unmodified
@@ -279,7 +279,7 @@ shell still has mask `f`. Use `cat /proc/stat` to see CPU times and
 `cat /proc/uptime` to see elapsed time and total idle time across CPUs.
 The SSH launcher takes the same option.
 
-Each CPU can execute a different process at EL0. CPU 0 also handles
+Each CPU can run a different process in user mode. CPU 0 also handles
 syscalls, scheduling, memory changes and devices. Processes have private
 address spaces. Shared-address-space threads and CPU hotplug are outside
 this profile.
@@ -464,6 +464,7 @@ hardware effects still require a refinement proof.
 ## Design and evidence
 
 - [Architecture and component dependencies](docs/architecture.md)
+- [x86-64 boot, CPU and device profile](docs/x86-linux.md)
 - [Foundational contracts](docs/contracts.md)
 - [Decision records](docs/adr/0001-core-authority-boundaries.md)
 - [Verification workflow and trust inventory](docs/verification.md)
