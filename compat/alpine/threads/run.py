@@ -15,6 +15,7 @@ ROOT = HERE.parents[2]
 SMOKE = runpy.run_path(str(ROOT / 'scripts/linux_smoke.py'))
 DISK = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
 ARM_NETWORK = runpy.run_path(str(ROOT / 'compat/dropbear/run-ssh-reference.py'))
+THREAD_RECORD = runpy.run_path(str(ROOT / 'compat/threads/record.py'))
 LINUX_SHA = runpy.run_path(str(ROOT / 'compat/thread-exit/check.py'))['LINUX_SHA']
 shutdown_error = runpy.run_path(str(ROOT / 'compat/disk_shutdown.py'))['disk_shutdown_error']
 CASES = {
@@ -45,6 +46,15 @@ def select(cases):
     return tuple(cases)
 
 
+def probe_markers(case):
+    name, *steps = CASES[case]
+    prefix = f'MUSL-THREAD {case} '
+    markers = [prefix + 'BEGIN ' + name]
+    markers.extend(prefix + f'STEP {n:02d} ' + text for n, text in enumerate(steps, 1))
+    markers.append(prefix + 'PASS ' + name)
+    return [line.encode('ascii') for line in markers]
+
+
 def observe(raw, arch, system, cases):
     cases = select(cases)
     if error := shutdown_error(raw):
@@ -69,12 +79,8 @@ def observe(raw, arch, system, cases):
         markers = [line for line in lines[positions[start] + 1:positions[end]]
                    if line.startswith(b'MUSL-THREAD ')]
         seen += len(markers)
-        name, *steps = CASES[case]
-        expected = [f'MUSL-THREAD {case} BEGIN {name}']
-        expected.extend(f'MUSL-THREAD {case} STEP {n:02d} {text}' for n, text in enumerate(steps, 1))
-        expected.append(f'MUSL-THREAD {case} PASS {name}')
         rc = int(status[1])
-        results.append((case, rc, rc == 0 and markers == [line.encode() for line in expected]))
+        results.append((case, rc, rc == 0 and markers == probe_markers(case)))
     require(seen == sum(line.startswith(b'MUSL-THREAD ') for line in lines),
             'unexpected probe markers outside a case')
     tail = lines[positions[-1] + 1:]
@@ -133,20 +139,36 @@ def boot(args, out):
     return review(out)
 
 
-def review(out):
-    launch = json.loads((out / 'launch.json').read_text())
-    status = json.loads((out / 'status.json').read_text())
-    require(type(status) is int and status == 0 and not (out / 'qemu-stderr.bin').read_bytes(),
-            'QEMU reported an error')
+def check_launch(launch):
+    require(isinstance(launch, dict) and set(launch) == {'arch', 'system', 'cpus', 'cases', 'argv', 'sha256'},
+            'invalid boot launch')
     arch, system, cpus = (launch[key] for key in ('arch', 'system', 'cpus'))
     require(arch in LINUX_SHA and system in ('linux', 'keruba') and type(cpus) is int and cpus in (1, 4),
             'invalid boot profile')
+    cases = select(launch['cases'])
     digests = launch['sha256']
-    require(set(digests) == {'disk', 'kernel', 'qemu'}
-            and all(re.fullmatch('[0-9a-f]{64}', value) for value in digests.values()), 'invalid boot digests')
+    require(isinstance(digests, dict) and set(digests) == {'disk', 'kernel', 'qemu'}
+            and all(isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value)
+                    for value in digests.values()), 'invalid boot digests')
     if system == 'linux':
         require(digests['kernel'] == LINUX_SHA[arch], 'unexpected pinned Linux reference image')
-    return observe((out / 'serial.bin').read_bytes(), arch, system, launch['cases'])
+    portable = THREAD_RECORD['portable_argv']
+    try:
+        actual = portable(launch['argv'])
+        accel = actual[actual.index('-accel') + 1] if arch == 'x86_64' else None
+        expected = portable(command_for(arch, '$QEMU', '$KERNEL', '/root.img', cpus, cases, accel))
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        raise ValueError('invalid Alpine QEMU command') from error
+    require(actual == expected, 'QEMU command does not match the selected boot profile')
+    return dict(launch, argv=actual, cases=list(cases))
+
+
+def review(out):
+    launch = check_launch(json.loads((out / 'launch.json').read_text()))
+    status = json.loads((out / 'status.json').read_text())
+    require(type(status) is int and status == 0 and not (out / 'qemu-stderr.bin').read_bytes(),
+            'QEMU reported an error')
+    return observe((out / 'serial.bin').read_bytes(), launch['arch'], launch['system'], launch['cases'])
 
 
 def main():

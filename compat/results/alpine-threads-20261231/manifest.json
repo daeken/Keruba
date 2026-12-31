@@ -1,0 +1,1001 @@
+{
+  "alpine_release": "3.25.1",
+  "boots": {
+    "after-arm-tcg-1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 0,
+      "qemu_status": 0,
+      "serial_original_sha256": "2fe8c04e5a94b8d89bdf0e3b6a07df8ee0024adf7de4c3f8b029b6ae961a76a8",
+      "serial_retained_sha256": "2fe8c04e5a94b8d89bdf0e3b6a07df8ee0024adf7de4c3f8b029b6ae961a76a8",
+      "sha256": {
+        "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+        "kernel": "3c5a4c69272dc476e41b80b437438a0033e35ffef76388c61fc7c47ec8d7510c",
+        "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "after-arm-tcg-4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 3,
+      "qemu_status": 0,
+      "serial_original_sha256": "62cbc17bea9fdc58a8ba57fabd42ec91ebdd60d6f81125e29ff603f6a1f3c6b4",
+      "serial_retained_sha256": "62cbc17bea9fdc58a8ba57fabd42ec91ebdd60d6f81125e29ff603f6a1f3c6b4",
+      "sha256": {
+        "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+        "kernel": "3c5a4c69272dc476e41b80b437438a0033e35ffef76388c61fc7c47ec8d7510c",
+        "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "after-x86-kvm-1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 0,
+      "qemu_status": 0,
+      "serial_original_sha256": "f817e87b220f9077e488d377913da3cf6eca8dd187b613c052328ee02874fdf4",
+      "serial_retained_sha256": "f817e87b220f9077e488d377913da3cf6eca8dd187b613c052328ee02874fdf4",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "75324b14cdb0721fd9874fa71b02a891b9e4c9f20af631b67d373a66dfedd9e0",
+        "qemu": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "after-x86-kvm-4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 3,
+      "qemu_status": 0,
+      "serial_original_sha256": "01fea3617f77220b96d6c695b6b690c0e2a4612c72f16e628a5e56d6f04cb49b",
+      "serial_retained_sha256": "01fea3617f77220b96d6c695b6b690c0e2a4612c72f16e628a5e56d6f04cb49b",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "75324b14cdb0721fd9874fa71b02a891b9e4c9f20af631b67d373a66dfedd9e0",
+        "qemu": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "after-x86-tcg-1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 0,
+      "qemu_status": 0,
+      "serial_original_sha256": "f7b04fd4f3b9ce9b1edadc89b166766343543482f16cc409bac6fe25470cf933",
+      "serial_retained_sha256": "f7b04fd4f3b9ce9b1edadc89b166766343543482f16cc409bac6fe25470cf933",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "75324b14cdb0721fd9874fa71b02a891b9e4c9f20af631b67d373a66dfedd9e0",
+        "qemu": "b333f1df65c746ee63425d1fee34ec5d27bd5ef8478bfe5d354e0f67a4ba221b"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "after-x86-tcg-4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 3,
+      "qemu_status": 0,
+      "serial_original_sha256": "9fdecffecbc676b457d2bcaa8bc08802252b9f4abf5533657df966b57db9d122",
+      "serial_retained_sha256": "9fdecffecbc676b457d2bcaa8bc08802252b9f4abf5533657df966b57db9d122",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "75324b14cdb0721fd9874fa71b02a891b9e4c9f20af631b67d373a66dfedd9e0",
+        "qemu": "b333f1df65c746ee63425d1fee34ec5d27bd5ef8478bfe5d354e0f67a4ba221b"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "before-arm-tcg-1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": false,
+          "status": 142
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 0,
+      "qemu_status": 0,
+      "serial_original_sha256": "e3f6974b364505eee673546237f86f3015e34e217d53cc0df391a4df3262123c",
+      "serial_retained_sha256": "e3f6974b364505eee673546237f86f3015e34e217d53cc0df391a4df3262123c",
+      "sha256": {
+        "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+        "kernel": "a4e3c983f9c39dd6e7c00e22f84b430d699aa8b8cd8b72bf8b846cee113fde52",
+        "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "before-arm-tcg-4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": false,
+          "status": 142
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 3,
+      "qemu_status": 0,
+      "serial_original_sha256": "bbbee5246a38173665c8528225df7c8351e81c12d2ac963a9cb8fceb9a8c2ef7",
+      "serial_retained_sha256": "bbbee5246a38173665c8528225df7c8351e81c12d2ac963a9cb8fceb9a8c2ef7",
+      "sha256": {
+        "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+        "kernel": "a4e3c983f9c39dd6e7c00e22f84b430d699aa8b8cd8b72bf8b846cee113fde52",
+        "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "before-x86-tcg-1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": false,
+          "status": 142
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 0,
+      "qemu_status": 0,
+      "serial_original_sha256": "02f208449acc053cdcab78b6fef357d8bc37582151ed3b2c7c0a605ccfefc78c",
+      "serial_retained_sha256": "02f208449acc053cdcab78b6fef357d8bc37582151ed3b2c7c0a605ccfefc78c",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "31954f759e3dfe80674ec50f2289b9c6f89d5f32c361d9c681f7ec3603ddbdca",
+        "qemu": "b333f1df65c746ee63425d1fee34ec5d27bd5ef8478bfe5d354e0f67a4ba221b"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "before-x86-tcg-4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": false,
+          "status": 142
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": 3,
+      "qemu_status": 0,
+      "serial_original_sha256": "8bdc148f589e6edbe1f0d8b6827429c7cbe5e0ad44612f9aa3ad2c313d13d262",
+      "serial_retained_sha256": "8bdc148f589e6edbe1f0d8b6827429c7cbe5e0ad44612f9aa3ad2c313d13d262",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "31954f759e3dfe80674ec50f2289b9c6f89d5f32c361d9c681f7ec3603ddbdca",
+        "qemu": "b333f1df65c746ee63425d1fee34ec5d27bd5ef8478bfe5d354e0f67a4ba221b"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-arm-tcg-1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": null,
+      "qemu_status": 0,
+      "serial_original_sha256": "e5345c543e4f4e40119af057c6906a901efdba6c431a45f64d7dcdeb187b0d7b",
+      "serial_retained_sha256": "8cc63e4544a795e3061a524eeed1f0e5eed29b280cc4d4cc2f57bf89503eccf5",
+      "sha256": {
+        "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+        "kernel": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-arm-tcg-4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": null,
+      "qemu_status": 0,
+      "serial_original_sha256": "dcff34c6ed0a69955a6783bcc736b90b3c9bda52b743ad62f0e1235c20219bd4",
+      "serial_retained_sha256": "6b419328c574af88768d0c9594db2b186fe61a1580714ffe47efafb1539a111a",
+      "sha256": {
+        "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+        "kernel": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-x86-kvm-1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": null,
+      "qemu_status": 0,
+      "serial_original_sha256": "ba5179adfdb4be0b77bf04ad241e27c3f22dfd93d90915d44c88604faf6f85bf",
+      "serial_retained_sha256": "4554356c3b74b8b0878fb031667acf6608cc373008048680b2cb7bb7a4f7b470",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+        "qemu": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-x86-kvm-4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": null,
+      "qemu_status": 0,
+      "serial_original_sha256": "5dc6d34eafcd371eada804ef44c65b584218856d838f3bfd281a1d272eaea190",
+      "serial_retained_sha256": "77ec9f1dedb4f991b2e8eb0fe17cbfb0e027f86874d3f8a2fd549dd299b5d84d",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+        "qemu": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-x86-tcg-1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": null,
+      "qemu_status": 0,
+      "serial_original_sha256": "7f08861c2f2ebcda5f7da273631ec711ce9af6edb9c8d4b607e705c15da601f3",
+      "serial_retained_sha256": "20e7a2c98840ae9f337e749481b98eb9b61f25b5b7a7474a2c9d30d9c13cf6ce",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+        "qemu": "b333f1df65c746ee63425d1fee34ec5d27bd5ef8478bfe5d354e0f67a4ba221b"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-x86-tcg-4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "04",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "05",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "06",
+          "passed": true,
+          "status": 0
+        }
+      ],
+      "parked_workers": null,
+      "qemu_status": 0,
+      "serial_original_sha256": "3a131a4144c46eb77c977c790bcf7cc820307e526c09f2c409971ce3e47e0fc6",
+      "serial_retained_sha256": "e98c1c307d5e3dabb44a18df86f277102062cd972da37240e6e864950fbb7b12",
+      "sha256": {
+        "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+        "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+        "qemu": "b333f1df65c746ee63425d1fee34ec5d27bd5ef8478bfe5d354e0f67a4ba221b"
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "commands": {
+    "arm-tcg-1": [
+      "$QEMU",
+      "-machine",
+      "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+      "-global",
+      "fw_cfg_mem.dma_enabled=off",
+      "-no-user-config",
+      "-cpu",
+      "cortex-a72",
+      "-accel",
+      "tcg,thread=single",
+      "-smp",
+      "1",
+      "-m",
+      "512M",
+      "-nodefaults",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-device,rng=rng0",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-append",
+      "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 ro init=/sbin/init panic=1 keruba.musl_threads=01,02,03,04,05,06",
+      "-global",
+      "virtio-mmio.force-legacy=false",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":true},\"node-name\":\"rootfs\",\"read-only\":true}",
+      "-device",
+      "virtio-blk-device,drive=rootfs",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ],
+    "arm-tcg-4": [
+      "$QEMU",
+      "-machine",
+      "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+      "-global",
+      "fw_cfg_mem.dma_enabled=off",
+      "-no-user-config",
+      "-cpu",
+      "cortex-a72",
+      "-accel",
+      "tcg,thread=multi",
+      "-smp",
+      "4",
+      "-m",
+      "512M",
+      "-nodefaults",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-device,rng=rng0",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-append",
+      "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 ro init=/sbin/init panic=1 keruba.musl_threads=01,02,03,04,05,06",
+      "-global",
+      "virtio-mmio.force-legacy=false",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":true},\"node-name\":\"rootfs\",\"read-only\":true}",
+      "-device",
+      "virtio-blk-device,drive=rootfs",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ],
+    "x86-kvm-1": [
+      "$QEMU",
+      "-machine",
+      "pc-q35-9.2",
+      "-accel",
+      "kvm",
+      "-cpu",
+      "host,-x2apic",
+      "-smp",
+      "1",
+      "-m",
+      "512M",
+      "-no-user-config",
+      "-nodefaults",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-pci,disable-legacy=on,rng=rng0",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":true},\"node-name\":\"rootfs\",\"read-only\":true}",
+      "-device",
+      "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+      "-append",
+      "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 ro init=/sbin/init panic=-1 keruba.musl_threads=01,02,03,04,05,06",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ],
+    "x86-kvm-4": [
+      "$QEMU",
+      "-machine",
+      "pc-q35-9.2",
+      "-accel",
+      "kvm",
+      "-cpu",
+      "host,-x2apic",
+      "-smp",
+      "4",
+      "-m",
+      "512M",
+      "-no-user-config",
+      "-nodefaults",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-pci,disable-legacy=on,rng=rng0",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":true},\"node-name\":\"rootfs\",\"read-only\":true}",
+      "-device",
+      "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+      "-append",
+      "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 ro init=/sbin/init panic=-1 keruba.musl_threads=01,02,03,04,05,06",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ],
+    "x86-tcg-1": [
+      "$QEMU",
+      "-machine",
+      "pc-q35-9.2",
+      "-accel",
+      "tcg",
+      "-cpu",
+      "qemu64",
+      "-smp",
+      "1",
+      "-m",
+      "512M",
+      "-no-user-config",
+      "-nodefaults",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-pci,disable-legacy=on,rng=rng0",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":true},\"node-name\":\"rootfs\",\"read-only\":true}",
+      "-device",
+      "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+      "-append",
+      "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 ro init=/sbin/init panic=-1 keruba.musl_threads=01,02,03,04,05,06",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ],
+    "x86-tcg-4": [
+      "$QEMU",
+      "-machine",
+      "pc-q35-9.2",
+      "-accel",
+      "tcg",
+      "-cpu",
+      "qemu64",
+      "-smp",
+      "4",
+      "-m",
+      "512M",
+      "-no-user-config",
+      "-nodefaults",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-pci,disable-legacy=on,rng=rng0",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":true},\"node-name\":\"rootfs\",\"read-only\":true}",
+      "-device",
+      "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+      "-append",
+      "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 ro init=/sbin/init panic=-1 keruba.musl_threads=01,02,03,04,05,06",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ]
+  },
+  "inputs": {
+    "aarch64": {
+      "after": "3c5a4c69272dc476e41b80b437438a0033e35ffef76388c61fc7c47ec8d7510c",
+      "before": "a4e3c983f9c39dd6e7c00e22f84b430d699aa8b8cd8b72bf8b846cee113fde52",
+      "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+      "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+      "musl": "4723e4caefd84b40d4164d62762360d3e7ab0b968eae16ea4aa6781e6d59141e",
+      "probe": "ed505008918c283ba3c62cb0b5262729165589ef6e8c2486d0f6ebdbf19cd86c"
+    },
+    "x86_64": {
+      "after": "75324b14cdb0721fd9874fa71b02a891b9e4c9f20af631b67d373a66dfedd9e0",
+      "before": "31954f759e3dfe80674ec50f2289b9c6f89d5f32c361d9c681f7ec3603ddbdca",
+      "disk": "d8ba5b264b50020d7e0df20507222c8b4bacc1de4e6f10a4a3f2cefc2f796918",
+      "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "musl": "cc3e02006173e4d7c11c5d37deded8749cfe7786f71a70a5c87fa6f509714647",
+      "probe": "2a179e89dc2ea00d31b006dfe495c3458f9a48e7f5ac00d652a7ffdf05b6e2cc"
+    }
+  },
+  "keruba_revisions": {
+    "after": "b23135c0d277c42aa7940da533b8fc3e39324972",
+    "before": "09fd0646430d6cd5c80319e08faba055bdd44765"
+  },
+  "linux_release": "6.12.121",
+  "profiles": {
+    "arm-tcg": {
+      "accel": "tcg",
+      "arch": "aarch64",
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+    },
+    "x86-kvm": {
+      "accel": "kvm",
+      "arch": "x86_64",
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+    },
+    "x86-tcg": {
+      "accel": "tcg",
+      "arch": "x86_64",
+      "qemu_sha256": "b333f1df65c746ee63425d1fee34ec5d27bd5ef8478bfe5d354e0f67a4ba221b"
+    }
+  },
+  "schema": "keruba-alpine-threads/1",
+  "serial_redaction": "Linux build banner user@host field only"
+}

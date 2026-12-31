@@ -28,6 +28,26 @@ broadcast. Once the kernel could move a waiter with a zero wake count,
 all six cases passed on Keruba at one and four CPUs on AArch64 TCG,
 x86-64 TCG and x86-64 KVM. The x86-64 Linux KVM controls also passed.
 
+## Replay the recorded boots
+
+The [offline archive](../../results/alpine-threads-20261231/manifest.json)
+contains 16 boots. The six Linux 6.12.121 controls and six fixed Keruba
+`b23135c` boots passed all six cases. The four pre-fix Keruba `09fd064`
+boots ended case 03 with status 142 after its first step and passed the
+other five cases. Replay validates the exact case output, QEMU launch
+and exit, input digests, boot CPU count, and clean shutdown. It checks
+the retained serial bytes against the recorded hashes. The Linux
+build banner's user and host field was redacted, and the original
+serial digest is preserved alongside the retained digest.
+
+```sh
+python3 -B compat/alpine/threads/record.py review
+```
+
+Replay requires Python and the checked-in archive. To retain the
+original captures again from the local integration directory, supply a
+new output path to `record.py capture`.
+
 ## Build from the offline cache
 
 The builder checks the minirootfs against the existing architecture pin.
