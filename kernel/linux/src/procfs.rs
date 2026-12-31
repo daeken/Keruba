@@ -115,6 +115,11 @@ impl Usage {
         }
     }
 
+    pub(crate) fn add(&mut self, other: Self) {
+        self.user = self.user.saturating_add(other.user);
+        self.kernel = self.kernel.saturating_add(other.kernel);
+    }
+
     pub(crate) fn cpu_time_ns(self) -> u64 {
         self.user.saturating_add(self.kernel)
     }
@@ -262,7 +267,7 @@ impl Task {
             State::Live if self.pending.is_none() => "R (running)",
             State::Live | State::Vfork => "S (sleeping)",
             State::Stopped => "T (stopped)",
-            State::Zombie(_) => "Z (zombie)",
+            State::Zombie(_) | State::LeaderExited(_) => "Z (zombie)",
             State::Free => unreachable!("unpublished task"),
         }
     }
@@ -305,7 +310,11 @@ impl Task {
             u8::from(c.no_new_privs)
         )?;
         let kb = rss * (PAGE / 1024);
-        writeln!(text, "\nVmSize:\t{kb} kB\nVmRSS:\t{kb} kB\nThreads:\t1")?;
+        writeln!(
+            text,
+            "\nVmSize:\t{kb} kB\nVmRSS:\t{kb} kB\nThreads:\t{}",
+            process.threads.max(1)
+        )?;
         writeln!(
             text,
             "SigPnd:\t{:016x}\nShdPnd:\t{:016x}\nSigBlk:\t{:016x}\nCpus_allowed:\t{:08x}",
@@ -324,6 +333,7 @@ impl Task {
         tty: usize,
         fg: i32,
         rss: usize,
+        usage: Usage,
     ) -> fmt::Result {
         // All mappings are eager, so VSZ and RSS agree.
         write!(text, "{} (", process.pid)?;
@@ -338,11 +348,14 @@ impl Task {
         )?;
         write!(
             text,
-            "{} {} 0 0 {} {} 1 0 {} {} {}",
-            self.usage.user / TICK_NS,
-            self.usage.kernel / TICK_NS,
+            "{} {} {} {} {} {} {} 0 {} {} {}",
+            usage.user / TICK_NS,
+            usage.kernel / TICK_NS,
+            process.children.user / TICK_NS,
+            process.children.kernel / TICK_NS,
             i32::from(self.priority.nice()) + 20,
             self.priority.nice(),
+            process.threads.max(1),
             self.usage.start / TICK_NS,
             rss * PAGE,
             rss
@@ -440,7 +453,7 @@ impl Kernel<'_> {
                 let task = &self.tasks[i];
                 let process=&self.processes[task.group];
                 let (tty, fg) = self.terminal(process.sid);
-                task.stat(&mut text, process, tty, fg, task.rss(&self.spaces))
+                task.stat(&mut text, process, tty, fg, task.rss(&self.spaces),self.process_usage(task.group))
             }
             Info::Status(i) => self.tasks[i].status(&mut text, &self.processes[self.tasks[i].group], self.tasks[i].rss(&self.spaces)),
             Info::OomScoreAdj(i) => writeln!(text, "{}", self.processes[self.tasks[i].group].oom_score_adj.value()),
@@ -618,7 +631,8 @@ mod tests {
             task.state = state;
             task.last_cpu = cpu;
             let mut text = Text::new();
-            task.stat(&mut text, &process, 0, -1, 0).unwrap();
+            task.stat(&mut text, &process, 0, -1, 0, task.usage)
+                .unwrap();
             let record = std::str::from_utf8(&text.bytes[..text.len]).unwrap();
             let prefix =
                 format!("45 (real) {flag} 21 36 6 0 -1 0 0 0 0 0 7 11 0 0 20 0 1 0 4 0 0 ");

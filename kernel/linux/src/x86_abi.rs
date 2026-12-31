@@ -75,6 +75,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         95 => 166, // umask
         96 => 169, // gettimeofday
         97 => 163, // getrlimit
+        98 => 165, // getrusage
         99 => 179, // sysinfo
         102 => 174, // getuid
         104 => 176, // getgid
@@ -176,6 +177,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         424 => n,  // pidfd_send_signal
         429..=432 | 442 => n, // move_mount through fsmount, mount_setattr
         434 => n,  // pidfd_open
+        435 => n,  // clone3
         436 => n,  // close_range
         437 => n,  // openat2 (embedded flags converted in sysfs)
         439 => n,  // faccessat2

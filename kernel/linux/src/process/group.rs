@@ -20,6 +20,9 @@ impl GroupId {
 pub(crate) struct Process {
     pub pid: i32,
     pub ppid: i32,
+    pub threads: usize,
+    pub departed: procfs::Usage,
+    pub children: procfs::Usage,
     pub pgid: i32,
     pub sid: i32,
     pub cwd: Node,
@@ -40,6 +43,9 @@ impl Process {
         Self {
             pid,
             ppid,
+            threads: 1,
+            departed: procfs::Usage::EMPTY,
+            children: procfs::Usage::EMPTY,
             pgid: pid,
             sid: pid,
             cwd: ROOT,
@@ -71,6 +77,10 @@ impl Processes {
         GroupId { slot, pid }
     }
 
+    pub fn contains(&self, id: GroupId) -> bool {
+        id.pid > 0 && self.0.get(id.slot).is_some_and(|p| p.pid == id.pid)
+    }
+
     pub fn remove(&mut self, id: GroupId) {
         assert!(self[id].exe.is_none());
         self[id] = Process::new(0, 0);
@@ -98,6 +108,13 @@ impl IndexMut<GroupId> for Processes {
 }
 
 impl Task {
+    pub fn active(&self) -> bool {
+        matches!(
+            self.state,
+            crate::State::Live | crate::State::Vfork | crate::State::Stopped
+        )
+    }
+
     pub fn leader(&self) -> bool {
         self.tid == self.group.pid && self.tid > 0
     }

@@ -128,7 +128,8 @@ impl Kernel<'_> {
                 continue;
             };
             let pid = process.pid;
-            let usage = child.usage;
+            let mut usage = self.process_usage(child.group);
+            usage.add(process.children);
             // Validate both outputs before consuming any event, including
             // a stop or continue notification that cannot be regenerated.
             if request.out != 0 {
@@ -147,6 +148,7 @@ impl Kernel<'_> {
             }
             if request.flags & NOWAIT == 0 {
                 if matches!(self.tasks[i].state, State::Zombie(_)) && request.flags & EXITED != 0 {
+                    self.process_mut().children.add(usage);
                     self.fs.unpublish_task(i);
                     self.processes.remove(self.tasks[i].group);
                     self.tasks[i] = Task::empty();

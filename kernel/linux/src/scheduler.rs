@@ -349,6 +349,7 @@ impl Kernel<'_> {
     }
     fn serve(&mut self, call: Call, _fresh: bool, blocked: &mut [bool; TASKS]) {
         let i = self.current;
+        let group = self.tasks[i].group;
         #[cfg(feature = "trace")]
         if _fresh {
             self.uart.write_args(format_args!(
@@ -364,7 +365,11 @@ impl Kernel<'_> {
         let result = self.dispatch_x86(call.num, call.args);
         #[cfg(not(keruba_x86))]
         let result = self.dispatch(call.num, call.args);
-        self.tasks[i].usage.charge_kernel(start);
+        if self.task().active() {
+            self.task_mut().usage.charge_kernel(start);
+        } else if self.processes.contains(group) {
+            self.processes[group].departed.charge_kernel(start);
+        }
         if result == Err(RETRY) {
             blocked[i] = true;
         } else {

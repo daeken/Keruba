@@ -269,11 +269,10 @@ impl Kernel<'_> {
     fn clock_gettime(&mut self, clock: i32, out: usize) -> Result<usize, i32> {
         let query = ClockQuery::parse(clock)?;
         let time = match query {
-            ClockQuery::TaskCpu => {
-                // Every process has one thread, so both IDs account only
-                // for the caller's accumulated user and kernel time.
-                self.task().usage.cpu_time_ns()
+            ClockQuery::TaskCpu if clock == CLOCK_PROCESS_CPUTIME_ID => {
+                self.process_usage(self.task().group).cpu_time_ns()
             }
+            ClockQuery::TaskCpu => self.task().usage.cpu_time_ns(),
             ClockQuery::Counter { realtime, coarse } => {
                 let offset = if realtime { self.realtime_offset } else { 0 };
                 let now = memory::nanos().saturating_add(offset);

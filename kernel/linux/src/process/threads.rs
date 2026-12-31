@@ -1,0 +1,208 @@
+//! Linux thread-group operations. Every admitted thread clone shares the
+//! process, VM and descriptor table and gets a private continuation.
+use super::*;
+use crate::{GroupId, procfs::Usage};
+
+const FS: usize = 0x200;
+const FILES: usize = 0x400;
+const SIGHAND: usize = 0x800;
+pub(super) const THREAD: usize = 0x10000;
+const SYSVSEM: usize = 0x40000;
+const DETACHED: usize = 0x400000;
+const REQUIRED: usize = VM | FS | FILES | SIGHAND | THREAD;
+const OPTIONAL: usize = SYSVSEM | DETACHED | SETTLS | PARENT_SETTID | CHILD_SETTID | CHILD_CLEARTID;
+
+impl Kernel<'_> {
+    /// The first eight u64s are the original clone_args ABI. Only the
+    /// thread shape is implemented here. Process launchers still get
+    /// ENOSYS so they can use the supported legacy fork/vfork shapes.
+    pub(super) fn clone3_thread(&mut self, address: usize, size: usize) -> Result<usize> {
+        if size < 64 {
+            return Err(22);
+        }
+        if size > 4096 {
+            return Err(7);
+        }
+        let mut raw = [0; 88];
+        let n = raw.len().min(size);
+        self.copyin(address, &mut raw[..n])?;
+        let field = |n: usize| usize::from_le_bytes(raw[n * 8..n * 8 + 8].try_into().unwrap());
+        let flags = field(0);
+        if flags & THREAD == 0 {
+            return Err(38);
+        }
+        if size > raw.len() {
+            let mut rest = [0; 64];
+            let mut cursor = raw.len();
+            while cursor < size {
+                let chunk = (size - cursor).min(rest.len());
+                self.copyin(address.checked_add(cursor).ok_or(14)?, &mut rest[..chunk])?;
+                if rest[..chunk].iter().any(|b| *b != 0) {
+                    return Err(7);
+                }
+                cursor += chunk;
+            }
+        }
+        if field(4) != 0
+            || field(5) == 0
+            || field(6) == 0
+            || field(8) != 0
+            || field(9) != 0
+            || field(10) != 0
+        {
+            return Err(22);
+        }
+        let sp = field(5).checked_add(field(6)).ok_or(22)?;
+        self.clone_thread([flags, sp, field(3), field(7), field(2), 0])
+    }
+
+    pub(super) fn clone_thread(&mut self, args: [usize; 6]) -> Result<usize> {
+        let [flags, sp, ptid, tls, ctid, _] = args;
+        if flags & REQUIRED != REQUIRED
+            || flags & !(REQUIRED | OPTIONAL) != 0
+            || self.task().vfork_parent.is_some()
+            || sp == 0
+        {
+            return Err(22);
+        }
+        #[cfg(keruba_x86)]
+        if flags & SETTLS != 0 {
+            crate::x86_abi::validate_tls_base(tls)?;
+        }
+        #[cfg(not(keruba_x86))]
+        if sp & 15 != 0 {
+            return Err(22);
+        }
+        self.check_write(sp - 1, 1)?;
+        if flags & PARENT_SETTID != 0 {
+            self.check_write(ptid, 4)?;
+        }
+        if flags & CHILD_SETTID != 0 {
+            self.check_write(ctid, 4)?;
+        }
+        let slot = self
+            .tasks
+            .iter()
+            .position(|t| t.state == State::Free)
+            .ok_or(11)?;
+        let tid = self.next_pid;
+        let next = tid.checked_add(1).ok_or(11)?;
+        let parent = &self.tasks[self.current];
+        let group = parent.group;
+        let space = self.spaces[parent.mm].space();
+        let mut context = self.memory.thread(space, parent.ctx().regs)?;
+        context.regs.sp = sp;
+        context.regs.x[0] = 0;
+        if flags & SETTLS != 0 {
+            context.regs.tls = tls;
+        }
+        // All fallible admissions precede user stores and publication.
+        if flags & PARENT_SETTID != 0 {
+            self.memory.write(space, ptid, &tid.to_le_bytes()).unwrap();
+        }
+        if flags & CHILD_SETTID != 0 {
+            self.memory.write(space, ctid, &tid.to_le_bytes()).unwrap();
+        }
+        let mut signals = parent.signals.fork();
+        // CLONE_VM without CLONE_VFORK starts with the alternate stack disabled.
+        signals.exec();
+        self.tasks[slot] = Task {
+            group,
+            tid,
+            state: State::Live,
+            context: Some(context),
+            mm: self.spaces.share(parent.mm),
+            fd_table: self.tables.share(parent.fd_table),
+            affinity: parent.affinity,
+            last_cpu: parent.last_cpu,
+            priority: parent.priority.inherited(),
+            command: parent.command,
+            usage: Usage::new(),
+            groups: parent.groups,
+            caps: parent.caps,
+            signals,
+            clear_tid: if flags & CHILD_CLEARTID != 0 { ctid } else { 0 },
+            ..Task::empty()
+        };
+        self.next_pid = next;
+        self.processes[group].threads += 1;
+        Ok(tid as usize)
+    }
+
+    pub(crate) fn process_usage(&self, group: GroupId) -> Usage {
+        let mut total = self.processes[group].departed;
+        for t in self.tasks.iter().filter(|t| t.group == group && t.active()) {
+            total.add(t.usage);
+        }
+        total
+    }
+
+    pub(super) fn getrusage(&mut self, who: i32, out: usize) -> Result<usize> {
+        let usage = match who {
+            0 => self.process_usage(self.task().group),
+            1 => self.task().usage,
+            -1 => self.process().children,
+            _ => return Err(22),
+        };
+        self.copyout(out, &usage.rusage())?;
+        Ok(0)
+    }
+
+    /// The last exiting thread publishes one wait status for the process.
+    /// Keep a departed leader's slot reserved for its PID and proc records.
+    pub(super) fn exit_thread(&mut self, status: u32) {
+        let leader = self.task().group.slot;
+        if self.process().threads == 1 {
+            let final_status = match self.tasks[leader].state {
+                State::LeaderExited(s) => s,
+                _ => status,
+            };
+            self.exit_current(final_status);
+            return;
+        }
+        let i = self.current;
+        self.retire_thread(i);
+        if i == leader {
+            self.tasks[i].state = State::LeaderExited(status);
+        } else {
+            self.tasks[i] = Task::empty();
+        }
+    }
+
+    pub(super) fn retire_thread(&mut self, i: usize) {
+        assert!(self.tasks[i].active());
+        self.clear_child_tid(i, self.tasks[i].clear_tid);
+        self.release_vfork(i);
+        self.release_task(i);
+    }
+
+    /// All siblings use the caller's root. Worker slices of shared roots
+    /// return synchronously, so no sibling can have an outstanding ticket.
+    pub(super) fn retire_siblings(&mut self) {
+        let group = self.task().group;
+        for i in 0..self.tasks.len() {
+            if i != self.current && self.tasks[i].group == group && self.tasks[i].active() {
+                self.retire_thread(i);
+                if i != group.slot {
+                    self.tasks[i] = Task::empty();
+                }
+            }
+        }
+        assert_eq!(self.processes[group].threads, 1);
+    }
+
+    /// Commit only after loading and pinning the new image. A worker that
+    /// execs inherits the old leader's numeric TID and proc directory.
+    pub(super) fn become_leader(&mut self) {
+        self.retire_siblings();
+        let group = self.task().group;
+        self.release_vfork(self.current);
+        if self.current != group.slot {
+            let mut survivor = core::mem::replace(&mut self.tasks[self.current], Task::empty());
+            survivor.tid = group.pid;
+            self.tasks[group.slot] = survivor;
+            self.current = group.slot;
+            self.fs.set_caller(group.slot);
+        }
+    }
+}

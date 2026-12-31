@@ -11,6 +11,7 @@ use keruba_linux::{
 };
 
 mod group;
+mod threads;
 pub(crate) use group::{GroupId, Process, Processes};
 mod wait;
 
@@ -29,6 +30,9 @@ const CHILD_SETTID: usize = 0x1000000;
 impl Kernel<'_> {
     fn clone_process(&mut self, args: [usize; 6]) -> Result<usize> {
         let [flags, sp, ptid, tls, ctid, _] = args;
+        if flags & threads::THREAD != 0 {
+            return self.clone_thread(args);
+        }
         if flags & 0xff != SIGCHLD as usize
             || flags
                 & !(0xff
@@ -208,10 +212,11 @@ impl Kernel<'_> {
         ])
     }
 
-    fn release_vfork(&mut self) {
-        if let Some((slot, pid)) = self.task_mut().vfork_parent.take() {
+    fn release_vfork(&mut self, i: usize) {
+        let mm = self.tasks[i].mm;
+        if let Some((slot, pid)) = self.tasks[i].vfork_parent.take() {
             let parent = &mut self.tasks[slot];
-            if parent.state == State::Vfork && parent.tid == pid {
+            if parent.state == State::Vfork && parent.tid == pid && parent.mm == mm {
                 parent.state = State::Live;
             }
         }
@@ -331,10 +336,11 @@ impl Kernel<'_> {
             .replace(image.file)
             .expect("live executable");
         self.fs.release_executable(&old).unwrap();
+        self.become_leader();
         self.task_mut().command = image.command;
-        self.release_vfork();
         let task = &mut self.tasks[self.current];
-        if let Some(key) = new_mm {
+        if self.spaces.refs(mm) > 1 {
+            let key = new_mm.expect("preflighted shared exec");
             let (context, space) = self.memory.bind(image.space, image.regs).split();
             task.mm = self.spaces.put(key, crate::vm::Vm::new(space, image.brk));
             task.context = Some(context);
@@ -368,10 +374,14 @@ impl Kernel<'_> {
         }
         task.fd_table = crate::resources::Key::NONE;
         let process = &mut self.processes[task.group];
-        self.fs.release(process.cwd).unwrap();
-        self.fs
-            .release_executable(&process.exe.take().expect("live executable"))
-            .unwrap();
+        process.departed.add(task.usage);
+        process.threads = process.threads.checked_sub(1).expect("live thread");
+        if process.threads == 0 {
+            self.fs.release(process.cwd).unwrap();
+            self.fs
+                .release_executable(&process.exe.take().expect("live executable"))
+                .unwrap();
+        }
         assert!(task.context.take().is_some());
         if let Some(vm) = self.spaces.release(task.mm) {
             self.memory.destroy(vm.space.expect("retiring remote root"))
@@ -428,22 +438,22 @@ impl Kernel<'_> {
         memory::poweroff()
     }
     pub(crate) fn exit_current(&mut self, status: u32) {
-        let (pid, ppid, tid) = (
-            self.process().pid,
-            self.process().ppid,
-            self.task().clear_tid,
-        );
-        if tid != 0 {
-            self.clear_child_tid(self.current, tid);
-        }
+        let group = self.task().group;
+        let pid = group.pid;
+        let ppid = self.process().ppid;
         if pid == 1 {
             self.flush_serial();
             self.uart
                 .write_args(format_args!("Keruba init wait status {status}\n"));
             self.shutdown();
         }
-        self.release_vfork();
-        self.release_task(self.current);
+        self.retire_siblings();
+        self.retire_thread(self.current);
+        if self.current != group.slot {
+            self.tasks[self.current] = Task::empty();
+            self.current = group.slot;
+        }
+        self.tasks[group.slot].state = State::Zombie(status);
         if self.tty.session == pid {
             self.tty.session = 0;
             self.tty.fg = 0
@@ -464,19 +474,17 @@ impl Kernel<'_> {
                 child.ppid = 1;
                 *notice = (child.pid, t.parent_death_signal);
             }
-            if child.pid == ppid {
-                let disposition = child.dispositions.action(SIGCHLD).unwrap();
-                reap = disposition.handler == SIG_IGN || disposition.flags & SA_NOCLDWAIT != 0;
-                let (code, value) = if status & 127 == 0 {
-                    (1, status >> 8)
-                } else {
-                    (2, status & 127)
-                };
-                let _ = child.dispositions.queue(
-                    SignalInfo::child(code, pid, 0, value as i32),
-                    t.signals.mask(),
-                );
-            }
+        }
+        if let Some(i) = self.find_pid(ppid) {
+            let parent = self.tasks[i].group;
+            let disposition = self.processes[parent].dispositions.action(SIGCHLD).unwrap();
+            reap = disposition.handler == SIG_IGN || disposition.flags & SA_NOCLDWAIT != 0;
+            let (code, value) = if status & 127 == 0 {
+                (1, status >> 8)
+            } else {
+                (2, status & 127)
+            };
+            let _ = self.queue_group(parent, SignalInfo::child(code, pid, 0, value as i32));
         }
         // Use the ordinary signal path so SIGCONT and SIGKILL also wake
         // stopped children. Fork resets this setting and exec retains it.
@@ -485,16 +493,12 @@ impl Kernel<'_> {
                 let _ = self.send(child, SignalInfo::user(signal, 0, pid, 0));
             }
         }
-        self.task_mut().state = if reap {
-            self.fs.unpublish_task(self.current);
-            State::Free
-        } else {
-            State::Zombie(status)
-        };
         #[cfg(feature = "large-root")]
         self.cgroup_task_exited(self.current);
         if reap {
-            self.processes.remove(self.task().group);
+            self.fs.unpublish_task(self.current);
+            self.processes.remove(group);
+            self.tasks[self.current] = Task::empty();
         }
     }
     fn setpgid(&mut self, pid: i32, group: i32) -> Result<usize> {
@@ -535,7 +539,12 @@ impl Kernel<'_> {
     pub(crate) fn process_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
         match num {
             93 | 94 => {
-                self.exit_current(((a[0] as u32) & 255) << 8);
+                let status = ((a[0] as u32) & 255) << 8;
+                if num == 93 {
+                    self.exit_thread(status);
+                } else {
+                    self.exit_current(status);
+                }
                 Err(RESUME)
             }
             96 => {
@@ -568,10 +577,12 @@ impl Kernel<'_> {
                 self.process_mut().sid = pid;
                 Ok(pid as usize)
             }
+            165 => self.getrusage(a[0] as i32, a[1]),
             172 => Ok(self.process().pid as usize),
             178 => Ok(self.task().tid as usize),
             173 => Ok(self.process().ppid as usize),
             220 => self.clone_process(a),
+            435 => self.clone3_thread(a[0], a[1]),
             221 => self.execve(-100, a[0], a[1], a[2], 0),
             281 => self.execve(a[0] as i32, a[1], a[2], a[3], a[4] as u32),
             95 | 260 => self.wait(num == 95, a),

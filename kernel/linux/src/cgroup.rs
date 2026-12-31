@@ -8,7 +8,7 @@ use keruba_linux::{
 };
 
 fn participating(task: &Task) -> bool {
-    task.leader() && matches!(task.state, State::Live | State::Vfork | State::Stopped)
+    task.leader() && (task.active() || matches!(task.state, State::LeaderExited(_)))
 }
 
 fn member_id(data: &[u8], caller: i32) -> Result<i32> {

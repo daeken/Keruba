@@ -77,6 +77,7 @@ enum State {
     Free,
     Live,
     Stopped,
+    LeaderExited(u32),
     Zombie(u32),
     Vfork,
 }
@@ -469,7 +470,7 @@ impl Kernel<'_> {
             #[cfg(feature = "disk")]
             26..=28 => self.inotify_call(num, a),
             23..=25 | 29 | 32 | 57 | 59 | 63..=73 | 286 | 287 => self.io_call(num, a),
-            93..=96 | 154..=157 | 172 | 173 | 178 | 220 | 221 | 260 | 281 => {
+            93..=96 | 154..=157 | 172 | 173 | 178 | 220 | 221 | 260 | 281 | 165 | 435 => {
                 self.process_call(num, a)
             }
             129..=139 => self.signal_call(num, a),
