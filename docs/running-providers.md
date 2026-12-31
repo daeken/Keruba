@@ -60,6 +60,9 @@ after checking the corresponding leaf. The [conditional proof](../verification/s
 covers the walk across any mixture. It requires a stable, accurate view.
 Validating the concrete table selection, backing identity, translations and
 their stability through the byte transfer remains open under `PO-M4-COPY-VIEW`.
+[Tests](../kernel/linux/src/shared_tests.rs) cross those boundaries and
+exercise permission changes, fork, final alias removal and rejection
+at the last page against the software table backend.
 
 | Page kind | Lifetime and relevant observations |
 | --- | --- |
@@ -132,17 +135,21 @@ alias lifetimes and failure behavior remain open under `PO-M4-EXT4`.
 [journal ordering](../verification/journal-order/README.md),
 [replay](../verification/journal-replay/README.md).
 
-### Proposed first change
+### Writeback ownership
 
-Extract a narrow backing interface inside the existing Linux composition.
-Pass a generation-qualified backing identity and
-explicit ranges. Give the adapter inode lifetime, staged reads, filesystem
-allocation, writeback and flush policy. Keep mapping admission, alias counts,
-leaf publication and withdrawal, and frame retirement in memory. Specify when
-bytes and pins belong to each side and when retry is safe. Start with ext4
-shared writeback. Exercise a failed staged read or pin, failed writeback followed
-by retry, and a terminal flush failure. Check mapping state, recovered file bytes
-and offline filesystem status independently.
-[Mixed-copy tests](../kernel/linux/src/shared_tests.rs) already exercise
-boundary crossings, permission changes, fork, final alias removal and
-rejection at the last page against the software table backend.
+[The writeback interface](../kernel/linux/src/shared_disk/writeback.rs)
+has two operations. The backing store identifies inodes it handles and
+accepts a batch for a single pinned inode. The memory service selects
+the pages in slot order, lending a page loader and offset/slot pairs for
+one synchronous call. Ext4 checks the current size, stages data and owns
+the flush policy. A failure stops selection before later inodes. Earlier
+commits stand. The caller keeps pending pages and pins until a successful
+drain permits release.
+
+[The in-memory provider tests](../kernel/linux/src/shared_disk/writeback_tests.rs)
+use the production selection code and check repeated aliases, read-only
+pages, ordering, recovery after a later inode fails and retry without
+losing pending pages. Existing VFS tests cover storage failures. Reading
+and pinning new mappings still use the concrete VFS and disk. The
+interface does not move allocation, leaf publication, alias withdrawal
+or frame retirement out of memory.

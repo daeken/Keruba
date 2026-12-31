@@ -4,6 +4,14 @@
 use super::{AliasPlan, Backing, Mapping, Memory, Node, PAGE, Range, Result, SLOTS, Space, Vfs};
 use crate::disk::Disk;
 
+#[path = "shared_disk/writeback.rs"]
+mod writeback;
+use writeback::{Ext4Writeback, WritebackProvider};
+
+#[cfg(test)]
+#[path = "shared_disk/writeback_tests.rs"]
+mod writeback_tests;
+
 impl Memory {
     pub(super) fn clear_unpublished(&mut self, plan: &AliasPlan, count: usize) {
         for (_, slot) in plan.fresh(count) {
@@ -157,16 +165,14 @@ impl Memory {
 
     fn drain_matching(
         &self,
-        fs: &mut Vfs<'_>,
-        disk: &mut Disk<'_>,
+        provider: &mut impl WritebackProvider,
         include: impl Fn(usize, Node) -> bool,
     ) -> Result<()> {
         if self.shared.used == 0 {
             return Ok(());
         }
         let pages = self.shared.live_pages();
-        // Submit each inode once. The VFS compares the selected pages
-        // with the disk and stages changed bytes in a single transaction.
+        // Submit the selected pages of each inode once, in slot order.
         let mut done = [false; SLOTS];
         for (slot, page) in pages.iter().enumerate() {
             let Backing::File(node) = page.backing else {
@@ -174,7 +180,8 @@ impl Memory {
             };
             // Never-writable pages cannot contain user changes. No
             // transaction or readback is needed for a read-only scan.
-            if done[slot] || !page.user_writable || !include(slot, node) || !fs.on_ext4(node) {
+            if done[slot] || !page.user_writable || !include(slot, node) || !provider.handles(node)
+            {
                 continue;
             }
             let selected = pages.iter().enumerate().filter_map(|(i, p)| {
@@ -185,19 +192,15 @@ impl Memory {
                     None
                 }
             });
-            fs.writeback_shared_ext4(
-                node,
-                selected,
-                |i, data| self.mmu.load_cache(i, data),
-                disk.media,
-                disk.staging,
-            )?;
+            provider.write_pages(node, selected, |i, data| self.mmu.load_cache(i, data))?;
         }
         Ok(())
     }
 
     pub(super) fn drain_unmapped(&self, fs: &mut Vfs<'_>, disk: &mut Disk<'_>) -> Result<()> {
-        self.drain_matching(fs, disk, |i, _| self.shared.pages[i].users == 0)
+        self.drain_matching(&mut Ext4Writeback { fs, disk }, |i, _| {
+            self.shared.pages[i].users == 0
+        })
     }
 
     pub(crate) fn sync_disk_pages(
@@ -206,7 +209,9 @@ impl Memory {
         disk: &mut Disk<'_>,
         file: Option<Node>,
     ) -> Result<()> {
-        self.drain_matching(fs, disk, |_, n| file.is_none_or(|f| f == n))
+        self.drain_matching(&mut Ext4Writeback { fs, disk }, |_, n| {
+            file.is_none_or(|f| f == n)
+        })
     }
 
     pub(crate) fn sync_disk_range(
@@ -224,6 +229,6 @@ impl Memory {
                 selected[entry.index()] = true;
             }
         }
-        self.drain_matching(fs, disk, |i, _| selected[i])
+        self.drain_matching(&mut Ext4Writeback { fs, disk }, |i, _| selected[i])
     }
 }
