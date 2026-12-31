@@ -5,6 +5,8 @@ Rust. Its goal is to run ordinary Linux programs unchanged. Today you can
 **boot Alpine on Keruba**, log in over SSH, install packages and keep files
 across reboots. You can also boot **Ubuntu Base 26.04.1** on Arm and use
 Ubuntu's own Bash, GNU utilities and `dpkg` to install local packages.
+A separate disk boots **Ubuntu Server's systemd** as PID 1, starts
+journald and runs a service that checks the system from inside the VM.
 
 On 64-bit Arm, Keruba starts Alpine's own `/sbin/init` directly from
 a writable ext4 disk. BusyBox runs as process 1. It asks OpenRC to set
@@ -27,7 +29,7 @@ Keruba alpine 0.1.0 Keruba Linux personality aarch64 Linux
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static programs |
 | [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Boots to a shell | Untested |
 | [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | Untested |
-| [Ubuntu Server subset](compat/ubuntu/server.md) | systemd reaches the basic system target. Services still fail during setup | Untested |
+| [Ubuntu Server subset](compat/ubuntu/server.md) | systemd starts journald, runs a service and powers off | Untested |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
 runs as root. The test machines have 512 MiB of RAM and room for 16
@@ -87,8 +89,8 @@ on localhost and throws away its private disk when you exit.
 ## Boot Ubuntu Base on AArch64
 
 Ubuntu Base provides the command-line programs. A small BusyBox init
-starts the console. A [separate Ubuntu Server image](compat/ubuntu/server.md)
-boots systemd as PID 1 and exercises service startup.
+starts the console. For Ubuntu's own init and services, see
+[the Server boot](#boot-ubuntu-servers-systemd-on-aarch64).
 
 With the [pinned Arm BusyBox](compat/m4/README.md#reproduce) and the
 formatter container above cached, run these commands from the checkout.
@@ -108,6 +110,25 @@ by moving the same disk between Keruba and Linux. Each kernel could build
 and install a `.deb`, verify a package installed by the other kernel and
 remove it. All 12 boots passed with one or four CPUs. This test uses a
 small local package without dependencies or install scripts.
+
+## Boot Ubuntu Server's systemd on AArch64
+
+The [Server test](compat/ubuntu/server.md) boots a selection of files from
+Ubuntu's Arm cloud image. Systemd mounts `/tmp`, starts the journal and
+runs a service that checks PID 1, the active journal service and glibc.
+Then it remounts the root disk read-only and powers off. This image has
+no BusyBox, installer, cloud-init or login prompt.
+
+```sh
+python3 -B compat/ubuntu/server.py fetch
+python3 -B compat/ubuntu/server.py run --cpus 4
+```
+
+Look for the service's message on the serial console.
+
+```text
+KERUBA-UBUNTU-SERVER: Ubuntu 26.04.1 LTS | PID 1: systemd | aarch64 | glibc 2.43
+```
 
 ## How much is verified?
 

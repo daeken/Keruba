@@ -2,6 +2,7 @@
 Description=Verify Ubuntu Server userspace under systemd
 Requires=systemd-journald.service
 After=systemd-journald.service
+SuccessAction=poweroff
 
 [Service]
 Type=oneshot

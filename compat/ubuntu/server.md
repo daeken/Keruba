@@ -5,9 +5,11 @@ The [Server builder](server.py) takes a small, explicit set of files from
 The disk boots Ubuntu's own `/sbin/init` as PID 1. There is no BusyBox
 bootstrap on this image.
 
-Keruba has reached `basic.target` and launched Ubuntu's service executor.
-Individual services still fail during setup. The complete service check and
-poweroff have passed on the reference Linux kernel at one and four CPUs.
+Keruba reaches `basic.target`, starts Ubuntu's journal service, runs a
+test service and powers off. The console shows warnings about unsupported
+features including netlink, mount propagation and some cgroup options.
+Use this image with trusted programs in a disposable VM. The kernel
+doesn't enforce all of systemd's service isolation settings.
 
 ## Try it
 
@@ -38,15 +40,33 @@ libraries, selected utilities and units for early boot and shutdown.
 The builder adds an fstab for the VirtIO root, a [target](keruba-ubuntu-probe.target),
 a [oneshot service](keruba-ubuntu-probe.service) and its
 [shell script](keruba-ubuntu-probe.sh). The script checks the release,
-PID 1, UID, journal socket, CPU architecture and glibc, then asks
-`systemctl` to power off the VM. Look for this line followed by a clean
-shutdown.
+PID 1, UID, journal socket, CPU architecture and glibc. It also asks
+`systemctl` whether `systemd-journald.service` is active. Its unit uses
+`SuccessAction=poweroff` so PID 1 only starts shutdown once the service
+has finished successfully. Look for this line followed by a clean shutdown.
 
 ```text
 KERUBA-UBUNTU-SERVER: Ubuntu 26.04.1 LTS | PID 1: systemd | aarch64 | glibc 2.43
 ```
 
-The formatter and the launcher run `e2fsck -fn`. The
+## Compare with Linux
+
+With the reference Linux image cached, these commands run both kernels
+on one and four CPUs. Keep about 2 GiB free on the output volume.
+
+```sh
+python3 -B compat/ubuntu/server_check.py target/ubuntu-server --disk "$disk"
+python3 -B compat/ubuntu/server_check.py --review target/ubuntu-server
+```
+
+[The check](server_check.py) starts each VM with an identical disk and
+no console input. It requires the systemd version, journal startup,
+exact probe message, successful service completion and shutdown in order.
+The review checks the original commands, retained logs, kernel and disk
+hashes and reruns `e2fsck -fn`. The check covers a running journal service.
+It doesn't establish that a journal entry survived a reboot.
+
+The formatter and the launcher also run `e2fsck -fn`. The
 [fixture tests](test_server.py) rebuild the disk twice and compare Ubuntu's
 systemd, executor, journald, systemctl and Dash with the archive byte for
 byte. The full cloud filesystem, cloud-init, installer and multi-user
@@ -56,4 +76,4 @@ Base archive, see the [Ubuntu Base guide](README.md).
 | Input | SHA-256 |
 | --- | --- |
 | Server root archive | `ba571e764a704e8b51ae92fddb5e1d9646884f07a563abda78b90ec5f3e3d335` |
-| Pristine test disk | `64672e1befbc7c192cd7c4e82c9b47ff77acb0c8c459572cded013462ea36cfd` |
+| Pristine test disk | `176829d3da15fb1eb5d07dc59f3fb7b26c688c79ae3a4cab294f376b3f256c65` |
