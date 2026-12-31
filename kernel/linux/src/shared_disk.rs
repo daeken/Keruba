@@ -15,30 +15,40 @@ impl Memory {
         let node = map.node;
         let base = map.offset;
         let size = usize::try_from(fs.stat(node)?.size).map_err(|_| 75)?;
-        let missing = self.check_aliases(s, &map, size)?;
+        let plan = self.check_aliases(s, &map, size)?;
         let stop = base + map.range.len();
         let count = map.range.len() / PAGE;
         if count > disk.staging.len() {
             return Err(12);
         }
-        fs.prepare_shared_ext4(node, base..stop, map.writable, disk.media, disk.staging)?;
+        let ready =
+            fs.stage_shared_ext4(node, base..stop, map.writable, disk.media, disk.staging)?;
 
         // Stage every fallible read before MAP_FIXED can withdraw a leaf.
         // Existing aliases must keep their current (possibly dirty) data.
         let staged = &mut disk.staging[..count];
-        for (slot, page) in staged.iter_mut().enumerate() {
-            let off = base + slot * PAGE;
-            if self.shared.page(node, off).is_some() {
-                continue;
+        if !ready {
+            let mut cursor = 0;
+            while cursor < count {
+                if plan.at(cursor).is_some() {
+                    cursor += 1;
+                    continue;
+                }
+                let start = cursor;
+                while cursor < count && plan.at(cursor).is_none() {
+                    cursor += 1;
+                }
+                let off = base + start * PAGE;
+                let run = staged[start..cursor].as_flattened_mut();
+                let n = run.len().min(size - off);
+                if fs.read_ext4_range(node, disk.media, off as u64, &mut run[..n])? != n {
+                    return Err(5);
+                }
+                run[n..].fill(0);
             }
-            let n = PAGE.min(size - off);
-            if fs.read_ext4_range(node, disk.media, off as u64, &mut page[..n])? != n {
-                return Err(5);
-            }
-            page[n..].fill(0);
         }
-        fs.pin_shared(node, missing)?;
-        self.install_aliases(s, map, |off, dst| {
+        fs.pin_shared(node, plan.missing)?;
+        self.install_aliases(s, map, &plan, |off, dst| {
             dst.copy_from_slice(&staged[(off - base) / PAGE]);
         });
         Ok(())
@@ -126,11 +136,13 @@ impl Memory {
         let mut done = [false; SLOTS];
         for (slot, page) in pages.iter().enumerate() {
             let Some(node) = page.node else { continue };
-            if done[slot] || !include(slot, node) || !fs.on_ext4(node) {
+            // Never-writable pages cannot contain user changes. No
+            // transaction or readback is needed for a read-only scan.
+            if done[slot] || !page.user_writable || !include(slot, node) || !fs.on_ext4(node) {
                 continue;
             }
             let selected = pages.iter().enumerate().filter_map(|(i, p)| {
-                if p.node == Some(node) && include(i, node) {
+                if p.node == Some(node) && p.user_writable && include(i, node) {
                     done[i] = true;
                     Some((p.offset, i))
                 } else {

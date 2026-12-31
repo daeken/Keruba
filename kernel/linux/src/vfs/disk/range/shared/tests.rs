@@ -17,6 +17,71 @@ const OPEN: OpenOptions = OpenOptions {
 };
 
 #[test]
+fn clean_resident_mapping_stages_requested_pages_without_syncing_other_files() {
+    let mut dev = image(256);
+    let mut ram = vec![0; 8 * BLOCK_SIZE];
+    let mut fs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 64];
+    let root = fs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
+    fs.mount_ext4_cached(root, &mut dev, false).unwrap();
+    let node = fs.open(root, b"library", OPEN).unwrap();
+    let mut data = vec![0x24; 2 * BLOCK_SIZE + 3];
+    data[BLOCK_SIZE..2 * BLOCK_SIZE].fill(0x81);
+    data[2 * BLOCK_SIZE..].copy_from_slice(b"end");
+    fs.write(node, 0, &data, false).unwrap();
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+
+    let dirty = fs.open(root, b"unrelated", OPEN).unwrap();
+    fs.write(dirty, 0, b"pending", false).unwrap();
+    let transfers = (dev.writes.len(), dev.flushes);
+    staging[..3].fill([0xff; BLOCK_SIZE]);
+    let range = BLOCK_SIZE..3 * BLOCK_SIZE;
+    assert_eq!(
+        fs.stage_shared_ext4(node, range.clone(), false, &mut dev, &mut staging),
+        Ok(true)
+    );
+    assert!(fs.ext4_unloaded(node));
+    assert_eq!(staging[0], [0x81; BLOCK_SIZE]);
+    assert_eq!(&staging[1][..3], b"end");
+    assert!(staging[1][3..].iter().all(|&byte| byte == 0));
+    assert_eq!(staging[2], [0xff; BLOCK_SIZE]);
+    assert_eq!((dev.writes.len(), dev.flushes), transfers);
+    assert_eq!(
+        fs.stage_shared_ext4(node, range, false, &mut dev, &mut staging),
+        Ok(false)
+    );
+}
+
+#[test]
+fn stage_keeps_the_open_unlinked_file_and_publishes_dirty_data_before_releasing_it() {
+    let mut dev = image(256);
+    let mut ram = vec![0; 8 * BLOCK_SIZE];
+    let mut fs = Vfs::new(&mut ram);
+    let mut staging = vec![[0; BLOCK_SIZE]; 64];
+    let root = fs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
+    fs.mount_ext4_cached(root, &mut dev, false).unwrap();
+    let node = fs.open(root, b"orphan", OPEN).unwrap();
+    fs.write(node, 0, b"dirty bytes", false).unwrap();
+    fs.unlink(root, b"orphan", false).unwrap();
+    assert_eq!(
+        fs.stage_shared_ext4(node, 0..BLOCK_SIZE, false, &mut dev, &mut staging[..1]),
+        Err(ENOSPC)
+    );
+    assert_eq!(fs.regular(node).unwrap(), b"dirty bytes");
+    assert_eq!(
+        fs.stage_shared_ext4(node, 0..BLOCK_SIZE, false, &mut dev, &mut staging),
+        Ok(true)
+    );
+    assert_eq!(&staging[0][..11], b"dirty bytes");
+    assert!(staging[0][11..].iter().all(|&byte| byte == 0));
+    assert_eq!(fs.stat(node).unwrap().nlink, 0);
+
+    let mut read = [0; 11];
+    assert_eq!(fs.read_ext4_range(node, &mut dev, 0, &mut read), Ok(11));
+    assert_eq!(&read, b"dirty bytes");
+}
+
+#[test]
 fn header_mapping_survives_live_growth_and_persists_all_changed_pages() {
     let mut dev = image(256);
     let mut ram = vec![0; 8 * BLOCK_SIZE];
@@ -29,8 +94,11 @@ fn header_mapping_survives_live_growth_and_persists_all_changed_pages() {
     let original = fs.stat(node).unwrap();
     assert_eq!(fs.regular(node).unwrap(), b"header");
 
-    fs.prepare_shared_ext4(node, 0..BLOCK_SIZE, true, &mut dev, &mut staging)
-        .unwrap();
+    assert_eq!(
+        fs.stage_shared_ext4(node, 0..BLOCK_SIZE, true, &mut dev, &mut staging),
+        Ok(true)
+    );
+    assert_eq!(&staging[0][..6], b"header");
     fs.pin_shared(node, 1).unwrap();
     assert!(fs.ext4_unloaded(node));
     assert_eq!(fs.stat(node).unwrap(), original);
@@ -259,8 +327,10 @@ fn writable_admission_materializes_only_the_requested_holes_and_reservations() {
         Err(ENOSPC)
     );
     assert!(dev.bytes == before);
-    fs.prepare_shared_ext4(node, 0..BLOCK_SIZE, true, &mut dev, &mut staging)
-        .unwrap();
+    assert_eq!(
+        fs.stage_shared_ext4(node, 0..BLOCK_SIZE, true, &mut dev, &mut staging),
+        Ok(false)
+    );
     fs.prepare_shared_ext4(
         node,
         3 * BLOCK_SIZE..4 * BLOCK_SIZE,

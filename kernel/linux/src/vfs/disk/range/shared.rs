@@ -15,10 +15,28 @@ impl Vfs<'_> {
         dev: &mut dyn Device,
         staging: &mut [Block],
     ) -> Result<()> {
+        self.stage_shared_ext4(node, range, writable, dev, staging)
+            .map(|_| ())
+    }
+
+    /// Prepare a shared mapping and, when the file is resident, copy its
+    /// mapped pages into the start of staging before releasing the extent.
+    /// Returns false when the caller must obtain the pages via range I/O.
+    pub fn stage_shared_ext4(
+        &mut self,
+        node: Node,
+        range: Range<usize>,
+        writable: bool,
+        dev: &mut dyn Device,
+        staging: &mut [Block],
+    ) -> Result<bool> {
         let index = self.inode_index(node)?;
         let inode = &self.inodes[index];
         check_regular(inode)?;
-        if inode.backing.is_none() || !inode.needs_disk_entry() {
+        let Some(backing) = inode.backing else {
+            return Err(95);
+        };
+        if !inode.needs_disk_entry() {
             return Err(95);
         }
         if range.is_empty()
@@ -37,7 +55,8 @@ impl Vfs<'_> {
         if writable && mount.readonly {
             return Err(30);
         }
-        if !mount.readonly {
+        let persisted = backing.on_disk && !backing.dirty && !backing.contents;
+        if !mount.readonly && (writable || !persisted) {
             self.prepare_range(node, dev, staging)?;
         }
 
@@ -47,18 +66,30 @@ impl Vfs<'_> {
                 volume.materialize_shared(batch, ino, pages)
             })?;
         }
-        let inode = &mut self.inodes[index];
+        let inode = &self.inodes[index];
         if !inode
             .backing
             .is_some_and(|b| b.on_disk && !b.dirty && !b.contents)
         {
             return Err(EIO);
         }
+        let staged = if !inode.unloaded()
+            && let Some(dst) = staging.get_mut(..range.len() / BLOCK_SIZE)
+        {
+            let end = range.end.min(inode.metadata.size as usize);
+            let src = self.data(inode).get(range.start..end).ok_or(EIO)?;
+            let dst = dst.as_flattened_mut();
+            dst[..src.len()].copy_from_slice(src);
+            dst[src.len()..].fill(0);
+            true
+        } else {
+            false
+        };
         if inode.data.capacity != 0 {
             self.pages.resize(index, 0);
             self.set_extent(index, Extent::EMPTY);
         }
-        Ok(())
+        Ok(staged)
     }
 
     /// Commit changed bytes from one mapped inode as a single staged edit.

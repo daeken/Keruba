@@ -157,11 +157,19 @@ assumptions remains open.
 
 ## Shared file mappings
 
-The AArch64 `--large-root` build lets processes use `MAP_SHARED` on
-regular files on ext4 and tmpfs. Ubuntu's journal daemon maps a file
+Both AArch64 Ubuntu builds let processes use `MAP_SHARED` on regular
+files on ext4 and tmpfs. Ubuntu's journal daemon maps a file
 header and keeps using it while `fallocate` extends the file. The
 [shared page pool](linux-initramfs.md) has 16 MiB separate from the
-16 MiB file data arena. A mapped file may be larger than either pool.
+file data arena (16 MiB on `--large-root` or 44 MiB on `--server-root`).
+A mapped file may be larger than either pool.
+
+When admitting a mapping, Keruba makes one pass over the page table
+in the shared pool to find existing aliases. It stages missing pages
+from the resident file or reads contiguous runs from disk. Dirty aliases
+retain their current bytes. Pages that have never been user-writable can
+skip disk writeback. A page that has allowed stores keeps that status
+until its final release, even if a later `mprotect` removes write access.
 
 While a file is mapped, ext4 uses [range I/O](../kernel/linux/src/vfs/disk/range/shared.rs).
 Reads, `sendfile` and private snapshots see the current mapped bytes.

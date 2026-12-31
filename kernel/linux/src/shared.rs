@@ -81,14 +81,33 @@ struct Page {
     node: Option<Node>,
     offset: usize,
     users: usize,
+    // Stays set across mprotect and partial unmaps until the final scrub.
+    // Kernel updates to read-only aliases already came from the file.
+    user_writable: bool,
 }
 impl Page {
     const EMPTY: Self = Self {
         node: None,
         offset: 0,
         users: 0,
+        user_writable: false,
     };
 }
+
+/// A range can cover thousands of pages. Build its offset-to-slot map
+/// once, then share it across read staging and publication. No acquisition
+/// or release can race this plan on the serialized mapping path.
+struct AliasPlan {
+    existing: [u16; SLOTS],
+    missing: usize,
+}
+impl AliasPlan {
+    fn at(&self, page: usize) -> Option<usize> {
+        usize::from(self.existing[page]).checked_sub(1)
+    }
+}
+const _: () = assert!(SLOTS <= u16::MAX as usize);
+
 pub(super) struct Tables {
     entries: [[[Entry; PAGES]; REGIONS]; SPACES],
     pages: [Page; SLOTS],
@@ -106,10 +125,22 @@ impl Tables {
         used: 0,
         pending: false,
     };
-    fn page(&self, node: Node, offset: usize) -> Option<usize> {
-        self.pages
-            .iter()
-            .position(|p| p.node == Some(node) && p.offset == offset)
+    fn plan(&self, node: Node, start: usize, end: usize) -> AliasPlan {
+        let mut plan = AliasPlan {
+            existing: [0; SLOTS],
+            missing: (end - start) / PAGE,
+        };
+        if self.used != 0 {
+            for (slot, page) in self.pages.iter().enumerate() {
+                if page.node == Some(node) && (start..end).contains(&page.offset) {
+                    let i = (page.offset - start) / PAGE;
+                    assert_eq!(plan.existing[i], 0);
+                    plan.existing[i] = (slot + 1) as u16;
+                    plan.missing -= 1;
+                }
+            }
+        }
+        plan
     }
     pub(super) fn assert_drained(&self) {
         assert_eq!(self.used, 0);
@@ -195,7 +226,9 @@ impl Memory {
                 s.snapshots += 1;
             }
         } else {
-            self.shared.pages[e.index()].users += 1;
+            let page = &mut self.shared.pages[e.index()];
+            page.users += 1;
+            page.user_writable |= e.perm() == Perm::Write;
         }
         *target = e;
         s.regions[r].count += 1;
@@ -226,6 +259,9 @@ impl Memory {
             return;
         }
         let next = Entry::new(e.index(), perm, e.writable());
+        if perm == Perm::Write {
+            self.shared.pages[e.index()].user_writable = true;
+        }
         self.mmu.remove_alias(s.key.slot, r, va, e);
         self.shared.entries[s.key.slot][r][va / PAGE % PAGES] = next;
         self.mmu.add_alias(s.key.slot, r, va, next);
@@ -233,7 +269,7 @@ impl Memory {
 
     // All resource checks and fallible I/O precede any MAP_FIXED removal.
     // A replacement may use a page it is simultaneously withdrawing.
-    fn check_aliases(&self, s: &Space, map: &Mapping, size: usize) -> Result<usize> {
+    fn check_aliases(&self, s: &Space, map: &Mapping, size: usize) -> Result<AliasPlan> {
         let Mapping {
             range: Range { start, end },
             node,
@@ -266,14 +302,11 @@ impl Memory {
         if needed > s.regions.iter().filter(|r| r.base == super::EMPTY).count() {
             return Err(NO_MEMORY);
         }
-        let missing = (offset..stop)
-            .step_by(PAGE)
-            .filter(|&off| self.shared.page(node, off).is_none())
-            .count();
-        if missing > SLOTS - self.shared.used {
+        let plan = self.shared.plan(node, offset, stop);
+        if plan.missing > SLOTS - self.shared.used {
             return Err(NO_MEMORY);
         }
-        Ok(missing)
+        Ok(plan)
     }
 
     pub(crate) fn map_shared(
@@ -284,10 +317,10 @@ impl Memory {
     ) -> Result<()> {
         let node = map.node;
         let size = fs.shared_file(node, map.writable)?.len();
-        let missing = self.check_aliases(s, &map, size)?;
-        fs.pin_shared(node, missing)?;
+        let plan = self.check_aliases(s, &map, size)?;
+        fs.pin_shared(node, plan.missing)?;
         let file = fs.regular(node).expect("pinned tmpfs file");
-        self.install_aliases(s, map, |off, dst| {
+        self.install_aliases(s, map, &plan, |off, dst| {
             let n = PAGE.min(size - off);
             dst[..n].copy_from_slice(&file[off..off + n]);
         });
@@ -298,6 +331,7 @@ impl Memory {
         &mut self,
         s: &mut Space,
         map: Mapping,
+        plan: &AliasPlan,
         mut fill: impl FnMut(usize, &mut [u8; PAGE]),
     ) {
         let Mapping {
@@ -314,7 +348,7 @@ impl Memory {
         }
         let mut next = 0;
         for off in (offset..stop).step_by(PAGE) {
-            let index = match self.shared.page(node, off) {
+            let index = match plan.at((off - offset) / PAGE) {
                 Some(i) => i,
                 None => {
                     while self.shared.pages[next].node.is_some() {
@@ -327,6 +361,7 @@ impl Memory {
                         node: Some(node),
                         offset: off,
                         users: 0,
+                        user_writable: false,
                     };
                     self.shared.used += 1;
                     next

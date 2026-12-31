@@ -38,6 +38,52 @@ fn mapping(node: Node, va: usize) -> Mapping {
 }
 
 #[test]
+fn alias_plan_tracks_discontiguous_pages_and_new_writer_permissions() {
+    let mut ram = [0; PAGE * 6];
+    let (mut fs, node) = file(&mut ram);
+    fs.fallocate_tmpfs(node, 0, 0, (PAGE * 5) as i64).unwrap();
+    let mut m = test_bank();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+    for i in [3, 1] {
+        let map = Mapping {
+            offset: i * PAGE,
+            perm: Perm::Read,
+            ..mapping(node, VA + i * PAGE)
+        };
+        m.map_shared(&mut s, &mut fs, map).unwrap();
+    }
+    let plan = m.shared.plan(node, PAGE, 5 * PAGE);
+    assert_eq!(plan.missing, 2);
+    assert_eq!(
+        [plan.at(0), plan.at(1), plan.at(2), plan.at(3)],
+        [Some(1), None, Some(0), None]
+    );
+    assert!(!m.shared.pages[0].user_writable && !m.shared.pages[1].user_writable);
+    m.protect(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::Write)
+        .unwrap();
+    m.write(&s, VA + PAGE, b"abc").unwrap();
+    m.protect(&mut s, VA + PAGE, VA + 2 * PAGE, Perm::Read)
+        .unwrap();
+    assert!(!m.shared.pages[0].user_writable && m.shared.pages[1].user_writable);
+    let full = Mapping {
+        range: VA..VA + 5 * PAGE,
+        perm: Perm::Read,
+        replace: true,
+        ..mapping(node, VA)
+    };
+    m.map_shared(&mut s, &mut fs, full).unwrap();
+    assert_eq!(m.shared.used, 5);
+    let mut bytes = [0; 3];
+    m.read(&s, VA + PAGE, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"abc");
+    m.destroy(s);
+    m.release_idle(&mut fs);
+    assert_eq!(&fs.regular(node).unwrap()[PAGE..PAGE + 3], b"abc");
+    m.shared.assert_drained();
+}
+
+#[test]
 fn shared_tail_and_aliases_keep_one_pinned_page_until_the_last_exit() {
     let mut ram = [0; PAGE * 3];
     let (mut fs, node) = file(&mut ram);
