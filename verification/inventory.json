@@ -297,6 +297,28 @@
       ]
     },
     {
+      "id": "X86-PRIVATE-BANKS",
+      "scope": "kernel/linux/src/x86/banks.rs and verification/x86-banks/proof.rs, the two ordinary and four Server q35 private banks",
+      "status": "verified",
+      "claim": "The configured physical windows determine exactly which frames and complete permission words are admitted. Every encoded word decodes to its frame and permission, and encoding every occupied decode recovers the original word. Only zero means vacancy.",
+      "check": "python3 -B verification/x86-banks/verify.py",
+      "depends_on": [
+        "TOOL-VERUS",
+        "X86-USER-LEAF"
+      ]
+    },
+    {
+      "id": "X86-TEXT-LEAF",
+      "scope": "kernel/linux/src/x86/text_leaf.rs and verification/x86-banks/proof.rs, folded q35 Server text descriptors",
+      "status": "verified",
+      "claim": "The encoder admits 4095 frames in the exact two physical text windows, with address-only, read and execute words. It rejects write permission and excluded indices. The accepted words uniquely identify the frame and permission, and their physical address field lies outside each private bank.",
+      "check": "python3 -B verification/x86-banks/verify.py",
+      "depends_on": [
+        "TOOL-VERUS",
+        "X86-USER-LEAF"
+      ]
+    },
+    {
       "id": "M4-ELF-LOAD",
       "scope": "kernel/linux/src/elf_load.rs, one ELF64 segment and a supplied prefix of previous segments",
       "status": "verified",

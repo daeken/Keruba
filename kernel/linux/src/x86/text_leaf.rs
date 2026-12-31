@@ -3,22 +3,44 @@
 //! which is unused by a disk-only PVH boot.
 use super::{Perm, user_leaf};
 
-pub(super) const FRAMES: usize = 4095;
-const FOLD: usize = 3584;
-const START: u64 = 0x1f00_0000;
-const LOW: u64 = 0x0800_0000;
+macro_rules! x86_text_leaf_source {
+    ($data:ident, $step:ident) => {
+        $data! {
+            pub(super) const FRAMES: usize = 4095;
+            const FOLD: usize = 3584;
+            const START: u64 = 0x1f00_0000;
+            const LOW: u64 = 0x0800_0000;
+        }
 
-pub(super) fn encode(index: usize, perm: Perm) -> Option<u64> {
-    if index >= FRAMES || perm == Perm::Write {
-        return None;
-    }
-    let (base, offset) = if index < FOLD {
-        (START, index)
-    } else {
-        (LOW, index - FOLD)
+        $step! {
+            pub(super) fn encode(index: usize, perm: Perm) -> (out: Option<u64>)
+            [ensures out == text_word(index, perm),]
+            {
+                if index >= FRAMES || matches!(perm, Perm::Write) {
+                    return None;
+                }
+                let (base, offset) = if index < FOLD {
+                    (START, index)
+                } else {
+                    (LOW, index - FOLD)
+                };
+                Some(user_leaf::encode(offset, perm)? + (base - user_leaf::BASE))
+            }
+        }
     };
-    Some(user_leaf::encode(offset, perm)? + (base - user_leaf::BASE))
 }
+
+macro_rules! native_data {
+    ($($item:tt)*) => { $($item)* };
+}
+macro_rules! native_step {
+    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contracts:tt)*] $body:block) => {
+        $vis fn $name($($args)*) -> $ret $body
+    };
+}
+
+x86_text_leaf_source!(native_data, native_step);
 
 #[cfg(test)]
 mod tests {

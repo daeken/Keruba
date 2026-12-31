@@ -40,17 +40,29 @@ ELF64 with a Xen PVH entry note. The 32-bit bootstrap starts at 1 MiB.
 It builds temporary mappings and enables long mode, NX and write
 protection. The main image starts at physical 2 MiB with a 1 GiB virtual
 offset. The [start-info reader](../kernel/linux/src/pvh.rs) reads
-little-endian firmware fields bytewise. It accepts a page-aligned
-external initrd of at most 16 MiB in the upper 384 MiB of RAM. Direct
-ext4 root uses the disk build, no initrd and `init=/sbin/init`.
+little-endian firmware fields bytewise. It checks the entire memory
+interval used by the selected profile before installing the final page
+tables. A page-aligned initrd of at most 16 MiB can start at 128 MiB in
+the default profile and 240 MiB on a large root. Server requires a disk
+root with `init=/sbin/init` and leaves the top 2 MiB to firmware.
 
 The [final page tables](../kernel/linux/src/x86/platform.rs) separate
 read-only executable code, read-only data and writable non-executable
 data. The dispatcher and every worker have guarded stacks. The low
-1 GiB is reserved for the active process. Physical 64–128 MiB supplies
-16,384 user frames. The final supervisor map omits the frame bank and
-uses a single temporary page at 0x60000000 for kernel access. The upper
-PCI window at 3–4 GiB is supervisor-only and uncached.
+1 GiB is reserved for the active process. The supervisor map omits
+private banks. The kernel uses one temporary page at 0x60000000 for
+access. The PCI window at 3–4 GiB is supervisor-only and uncached.
+
+| Profile | Private physical ranges in MiB | Private pages | Shared file cache |
+| --- | --- | --- | --- |
+| Default | 64–128 | 16,384 | None |
+| Large root | 64–128 and 160–224 | 32,768 | 16 MiB |
+| Server | 64–128, 160–224 and 348–476 | 65,536 | 46 MiB |
+
+Server also has 4,095 immutable text pages. The final 2 MiB window
+uses the physical space at 128 MiB that an Arm boot reserves for the
+device tree. The [bank proofs](../verification/x86-banks/README.md)
+check the private descriptors and text encodings.
 
 CR3 loads invalidate local translations with PCID and global mappings
 disabled. A worker switches back to its idle root before publishing a

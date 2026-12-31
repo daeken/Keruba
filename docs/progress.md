@@ -508,12 +508,17 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **29 verified claims,
+The [inventory](../verification/inventory.json) has **31 verified claims,
 three conditional claims and 18 specified without proof**. Of 33 open
 obligations, ten concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [q35 bank proof](../verification/x86-banks/README.md) checked
+  the two-bank and four-bank builds separately. Each reported 60
+  verified items. Nine changed implementations failed verification.
+  The two new claims cover private page encodings and immutable
+  text pages, including q35's split physical text range.
 - The full verifier passed at `16a3ae6`, the same kernel revision used
   for the [Ubuntu Server results](../compat/results/README.md#ubuntu-server-on-aarch64).
   Verus reported 726 verified items across 26 source-linked suites.
