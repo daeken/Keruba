@@ -1,36 +1,17 @@
 //! Checked native ELF64 mapping plans for the 4 KiB user profile.
 
-const PAGE: usize = 4096;
+#[path = "elf_load.rs"]
+mod load;
+
+#[cfg(all(test, not(keruba_x86)))]
+use load::HIGH;
+pub use load::{Error, INTERP_BASE, INTERP_END, Segment};
+use load::{LoadHeader, MAX_SEGMENTS, biased, check_fit, load_geometry, placement};
+#[cfg(test)]
+use load::{PAGE, PIE_BASE};
+
 const MACHINE: u16 = if cfg!(keruba_x86) { 62 } else { 183 };
-const LOW: usize = 0x10000;
-const HIGH: usize = 0x8000000;
-const PIE_BASE: usize = 0x0040_0000;
-// AArch64 device blocks and the VirtIO transport table live below this
-// window. The mmap arena begins at its end.
-pub const INTERP_BASE: usize = 0x0c00_0000;
-pub const INTERP_END: usize = 0x1000_0000;
 const PATH_MAX: usize = 4096;
-const MAX_SEGMENTS: usize = 16;
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Error {
-    Truncated,
-    Invalid,
-    Unsupported,
-    Overflow,
-    Conflict,
-    Missing,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Segment {
-    pub va: usize,
-    pub memsz: usize,
-    pub offset: usize,
-    pub filesz: usize,
-    pub write: bool,
-    pub execute: bool,
-}
 const EMPTY: Segment = Segment {
     va: 0,
     memsz: 0,
@@ -38,6 +19,9 @@ const EMPTY: Segment = Segment {
     filesz: 0,
     write: false,
     execute: false,
+    page_lo: 0,
+    page_hi: 0,
+    file_end: 0,
 };
 
 #[derive(Debug)]
@@ -84,10 +68,6 @@ fn u64le(d: &[u8], p: usize) -> Result<u64, Error> {
 fn num(d: &[u8], p: usize) -> Result<usize, Error> {
     usize::try_from(u64le(d, p)?).map_err(|_| Error::Overflow)
 }
-fn up(n: usize) -> Result<usize, Error> {
-    Ok(n.checked_add(PAGE - 1).ok_or(Error::Overflow)? & !(PAGE - 1))
-}
-
 /// Plan the executable named by exec. AArch64 PIE can delegate relocation
 /// to its PT_INTERP loader or enter directly as a self-relocating image.
 /// Static ET_EXEC must be ready to enter as mapped.
@@ -108,16 +88,12 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
     if u16le(data, 18)? != MACHINE || u32le(data, 20)? != 1 {
         return Err(Error::Unsupported);
     }
-    let (base, low, high) = match u16le(data, 16)? {
-        2 if !interpreter => (0, LOW, HIGH),
-        3 if !cfg!(keruba_x86) && !interpreter => (PIE_BASE, PIE_BASE, HIGH),
-        3 if !cfg!(keruba_x86) => (INTERP_BASE, INTERP_BASE, INTERP_END),
-        _ => return Err(Error::Unsupported),
-    };
+    let window = placement(u16le(data, 16)?, interpreter, cfg!(keruba_x86))?;
+    let base = window.base;
     if u16le(data, 52)? != 64 || u16le(data, 54)? != 56 {
         return Err(Error::Invalid);
     }
-    let entry = base.checked_add(num(data, 24)?).ok_or(Error::Overflow)?;
+    let entry = biased(base, num(data, 24)?)?;
     if (!cfg!(keruba_x86) && entry % 4 != 0) || u32le(data, 48)? != 0 {
         return Err(Error::Invalid);
     }
@@ -155,9 +131,9 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
         let kind = u32le(data, p)?;
         let flags = u32le(data, p + 4)?;
         let offset = num(data, p + 8)?;
-        let va = base
-            .checked_add(num(data, p + 16)?)
-            .ok_or(Error::Overflow)?;
+        let va = num(data, p + 16)?;
+        // The PT_LOAD geometry check takes the unrelocated header address.
+        let va = if kind == 1 { va } else { biased(base, va)? };
         let filesz = num(data, p + 32)?;
         let memsz = num(data, p + 40)?;
         let align = num(data, p + 48)?;
@@ -209,58 +185,31 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
                 }
             }
             1 => {
-                if flags & !7 != 0 || flags & 4 == 0 || flags & 3 == 3 {
-                    return Err(Error::Unsupported);
-                }
-                if filesz > memsz || memsz == 0 {
-                    return Err(Error::Invalid);
-                }
-                if align > 1 && (!align.is_power_of_two() || offset % align != va % align) {
-                    return Err(Error::Invalid);
-                }
-                if offset % PAGE != va % PAGE {
-                    return Err(Error::Invalid);
-                }
-                bytes(data, offset, filesz)?;
-                let end = va.checked_add(memsz).ok_or(Error::Overflow)?;
-                let page_lo = va & !(PAGE - 1);
-                let page_hi = up(end)?;
-                if page_lo < low || page_hi > high {
-                    return Err(Error::Unsupported);
-                }
-                for other in plan.segments() {
-                    let other_lo = other.va & !(PAGE - 1);
-                    let other_hi = up(other.va.checked_add(other.memsz).ok_or(Error::Overflow)?)?;
-                    if page_lo < other_hi && other_lo < page_hi {
-                        return Err(Error::Conflict);
-                    }
-                }
-                if plan.count == MAX_SEGMENTS {
-                    return Err(Error::Unsupported);
-                }
-                let file_end = offset.checked_add(filesz).ok_or(Error::Overflow)?;
-                if phoff >= offset && phend <= file_end {
-                    let location = va.checked_add(phoff - offset).ok_or(Error::Overflow)?;
+                let segment = load_geometry(
+                    window,
+                    LoadHeader {
+                        flags,
+                        offset,
+                        va,
+                        filesz,
+                        memsz,
+                        align,
+                    },
+                    data.len(),
+                )?;
+                check_fit(plan.segments(), segment)?;
+                if phoff >= offset && phend <= segment.file_end {
+                    let location = biased(segment.va, phoff - offset)?;
                     if phdr.replace(location).is_some() {
                         return Err(Error::Conflict);
                     }
                 }
-                if flags & 1 != 0
-                    && entry >= va
-                    && entry < va.checked_add(filesz).ok_or(Error::Overflow)?
-                {
+                if segment.execute && entry >= segment.va && entry < biased(segment.va, filesz)? {
                     executable_entry = true;
                 }
-                plan.segments[plan.count] = Segment {
-                    va,
-                    memsz,
-                    offset,
-                    filesz,
-                    write: flags & 2 != 0,
-                    execute: flags & 1 != 0,
-                };
+                plan.segments[plan.count] = segment;
                 plan.count += 1;
-                plan.brk = plan.brk.max(page_hi);
+                plan.brk = plan.brk.max(segment.page_hi);
             }
             _ => return Err(Error::Unsupported),
         }
@@ -412,6 +361,54 @@ mod tests {
             assert!(parse(&v[..n]).is_err());
         }
     }
+
+    #[test]
+    fn unaligned_load_checks_the_page_prefix_and_the_last_file_byte() {
+        let mut bytes = image();
+        let file_end = 0x1083;
+        bytes.resize(file_end, 0);
+        w16(&mut bytes, 56, 2);
+        w32(&mut bytes, 120, 1);
+        w32(&mut bytes, 124, 6);
+        w64(&mut bytes, 128, 0x107b);
+        w64(&mut bytes, 136, 0x40307b);
+        w64(&mut bytes, 152, 8);
+        w64(&mut bytes, 160, 0xf86);
+        w64(&mut bytes, 168, 4096);
+        let plan = parse(&bytes).unwrap();
+        let segment = plan.segments()[1];
+        assert_eq!(segment.page_lo, 0x403000);
+        assert_eq!(segment.page_hi, 0x405000);
+        assert_eq!(segment.file_end, file_end);
+        assert_eq!(segment.offset - (segment.va - segment.page_lo), 0x1000);
+        assert!(segment.write && !segment.execute);
+        assert!(matches!(
+            parse(&bytes[..file_end - 1]),
+            Err(Error::Truncated)
+        ));
+        w64(&mut bytes, 168, 1);
+        w64(&mut bytes, 128, 0x107a);
+        assert!(matches!(parse(&bytes), Err(Error::Invalid)));
+    }
+
+    #[test]
+    fn adjacent_pages_fit_up_to_the_segment_limit() {
+        let mut bytes = image();
+        for i in 1..=MAX_SEGMENTS {
+            let header = 64 + i * 56;
+            w32(&mut bytes, header, 1);
+            w32(&mut bytes, header + 4, 6);
+            w64(&mut bytes, header + 16, (0x400000 + i * PAGE) as u64);
+            w64(&mut bytes, header + 40, PAGE as u64);
+        }
+        w16(&mut bytes, 56, MAX_SEGMENTS as u16);
+        let plan = parse(&bytes).unwrap();
+        assert_eq!(plan.segments().len(), MAX_SEGMENTS);
+        assert_eq!(plan.brk, 0x400000 + MAX_SEGMENTS * PAGE);
+        w16(&mut bytes, 56, MAX_SEGMENTS as u16 + 1);
+        assert!(matches!(parse(&bytes), Err(Error::Unsupported)));
+    }
+
     #[test]
     fn rejects_dynamic_stack_and_overlap() {
         let mut v = image();

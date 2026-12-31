@@ -297,6 +297,26 @@
       ]
     },
     {
+      "id": "M4-ELF-LOAD",
+      "scope": "kernel/linux/src/elf_load.rs, one ELF64 segment and a supplied prefix of previous segments",
+      "status": "verified",
+      "claim": "For a supplied role, machine profile and type, the window and bias policy is exact. Given the decoded fields and file length, the geometry check admits exactly the stated alignments, permissions, file coverage and rounded page ranges without overflow. It excludes writable executable segments. The prefix check enforces nonoverlap with the new segment and a limit of 16 segments. Byte decoding, path lookup, mappings and process entry are outside this proof.",
+      "check": "python3 -B verification/elf-load/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
+      "id": "M4-FILE-TAIL",
+      "scope": "kernel/linux/src/file_tail.rs, a 512-page region, one reservation word and a supplied access",
+      "status": "verified",
+      "claim": "Virtual addresses select the exact in-region word and bit. Setting and clearing a reservation have the specified presence and permission effects and preserve all other bits. Lookup and classification distinguish absence, denied access and a permitted access to an unbacked file page. Region selection, stores, frame lifetime, trap handling and signal delivery remain outside this claim.",
+      "check": "python3 -B verification/file-tail/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-USER-LEAF",
       "scope": "kernel/linux/src/user_leaf.rs and verification/retirement/leaf.rs, 64 MiB pool and four AArch64 L3 word formats",
       "status": "verified",
@@ -686,6 +706,12 @@
       "state": "open",
       "scope": "kernel/linux/src/{entry.S,platform.rs,fdt.rs,layout.rs,newc.rs} and linker.ld",
       "detail": "Establish the actual handoff, bootstrap mappings, FDT field extraction, reservation completeness, single pool owner, archive validation and exact transfer of the geometry result to the memory backend."
+    },
+    {
+      "id": "PO-M4-EXEC",
+      "state": "open",
+      "scope": "kernel/linux/src/{elf,elf_load,memory}.rs and the exec and file-mapping paths",
+      "detail": "Connect decoded headers and the actual file snapshot to each accepted segment. Establish interpreter selection, auxiliary vector identity, page contents and permissions through installation, failure and replacement. Relate file-tail reservations to backing length, the live mapping across fork, protection and replacement, and the actual fault and signal."
     },
     {
       "id": "PO-M4-MMU",

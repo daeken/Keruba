@@ -9,6 +9,8 @@
 mod access;
 #[path = "authority.rs"]
 mod authority;
+#[path = "file_tail.rs"]
+mod file_tail;
 #[path = "frame_ids.rs"]
 mod frame_ids;
 #[path = "handoff.rs"]
@@ -34,6 +36,8 @@ mod user_leaf;
 
 use authority::Authority;
 use core::ops::Range;
+pub(crate) use file_tail::FileFault;
+use file_tail::ReservedPages;
 use frame_ids::{FrameIds, Step};
 use handoff::{Outstanding, Ticket};
 use keruba_linux::{elf::INTERP_BASE, layout::PAGE};
@@ -50,9 +54,9 @@ pub use registers::Registers;
 pub(crate) use retirement::Perm;
 use retirement::{Effect, SpaceKey};
 
-const REGION: usize = 2 << 20;
+const REGION: usize = file_tail::REGION_BYTES;
 pub(crate) const MAX_CPUS: usize = handoff::CPUS;
-const _: () = assert!(PAGE == range::PAGE_SIZE);
+const _: () = assert!(PAGE == range::PAGE_SIZE && PAGE == file_tail::PAGE_BYTES);
 const _: () = assert!(FRAMES <= u16::MAX as usize + 1);
 const EMPTY: usize = usize::MAX;
 const NO_MEMORY: i32 = 12;
@@ -60,12 +64,6 @@ const BAD_ADDRESS: i32 = 14;
 const SPACE_IDS: u64 = 2; // space generation and prospective principal
 const FRAME_IDS: u64 = 2; // lease and initial mapping revision
 type Result<T> = core::result::Result<T, i32>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FileFault {
-    BeyondEof,
-    Permission,
-}
 
 struct IdBatch {
     last: u64,
@@ -89,64 +87,6 @@ const UNUSED: Region = Region {
     base: EMPTY,
     count: 0,
 };
-
-/// Software-only occupancy and protection for pages outside a file's extent.
-/// The owner indexes these bitsets by its live space and L3 table slot.
-#[derive(Clone, Copy)]
-struct ReservedPages {
-    present: [u64; REGION / PAGE / 64],
-    permission_low: [u64; REGION / PAGE / 64],
-    permission_high: [u64; REGION / PAGE / 64],
-}
-
-impl ReservedPages {
-    const EMPTY: Self = Self {
-        present: [0; REGION / PAGE / 64],
-        permission_low: [0; REGION / PAGE / 64],
-        permission_high: [0; REGION / PAGE / 64],
-    };
-
-    fn index(va: usize) -> (usize, u64) {
-        let page = va / PAGE % (REGION / PAGE);
-        (page / 64, 1 << (page % 64))
-    }
-    fn get(&self, va: usize) -> Option<Perm> {
-        let (word, mask) = Self::index(va);
-        if self.present[word] & mask == 0 {
-            return None;
-        }
-        Some(
-            match (
-                self.permission_low[word] & mask != 0,
-                self.permission_high[word] & mask != 0,
-            ) {
-                (false, false) => Perm::None,
-                (true, false) => Perm::Read,
-                (false, true) => Perm::Write,
-                (true, true) => Perm::Execute,
-            },
-        )
-    }
-    fn set(&mut self, va: usize, perm: Perm) {
-        let (word, mask) = Self::index(va);
-        self.present[word] |= mask;
-        let low = u64::from(matches!(perm, Perm::Read | Perm::Execute));
-        let high = u64::from(matches!(perm, Perm::Write | Perm::Execute));
-        self.permission_low[word] = (self.permission_low[word] & !mask) | (low * mask);
-        self.permission_high[word] = (self.permission_high[word] & !mask) | (high * mask);
-    }
-    fn clear(&mut self, va: usize) -> bool {
-        let (word, mask) = Self::index(va);
-        let present = self.present[word] & mask != 0;
-        self.present[word] &= !mask;
-        self.permission_low[word] &= !mask;
-        self.permission_high[word] &= !mask;
-        present
-    }
-    fn empty(&self) -> bool {
-        self.present.iter().all(|word| *word == 0)
-    }
-}
 
 pub struct Space {
     key: SpaceKey,
@@ -414,17 +354,7 @@ impl Memory {
         execute: bool,
     ) -> Option<FileFault> {
         self.authorize(s);
-        let allowed = match self.beyond_eof(s, addr)? {
-            Perm::Read => !write && !execute,
-            Perm::Write => !execute,
-            Perm::Execute => !write,
-            Perm::None => false,
-        };
-        Some(if allowed {
-            FileFault::BeyondEof
-        } else {
-            FileFault::Permission
-        })
+        file_tail::classify(self.beyond_eof(s, addr), write, execute)
     }
 
     /// Range arithmetic is always done before touching user memory. The bank

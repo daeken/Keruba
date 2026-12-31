@@ -16,7 +16,7 @@ CONTRACT_FAILURE = re.compile(
 
 def check_mutations(command, env, scratch, inputs, mutations):
     for path in inputs:
-        (scratch / path.parent).mkdir(parents=True)
+        (scratch / path.parent).mkdir(parents=True, exist_ok=True)
     for path, name, original, _ in mutations:
         if inputs[path].count(original) != 1:
             raise ValueError(f"mutation must match exactly once: {name}")

@@ -419,8 +419,13 @@ and selection of each continuously eligible slot within 16 decisions.
 Run `python3 -B verification/verify.py --status` to see the recorded
 claims and remaining obligations. This only needs Python. With the
 [pinned verifier](docs/verification.md), run
-`python3 -B verification/verify.py --linked` for the 21 kernel suites, including the
+`python3 -B verification/verify.py --linked` for the 23 kernel suites, including the
 [x86-64 page-table entry codec](verification/x86-leaf/README.md).
+The [ELF proof](verification/elf-load/README.md) checks placement and
+geometry for a supplied load segment and its predecessors. The
+[file mapping proof](verification/file-tail/README.md) covers the page
+reservations used to classify accesses beyond a file's end. Mapping
+those results into a process and delivering signals remain open.
 The [block proof](verification/block-range/README.md) covers disk capacity,
 sector ranges and the progress of each transfer chunk.
 The ext4 proofs cover [directory record bounds and placement](verification/ext4-record/README.md)
