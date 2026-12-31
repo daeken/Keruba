@@ -321,9 +321,18 @@ description owns the offset, status flags and advisory `flock` lock on
 a regular file. Duplication and fork share these. Competing descriptions
 can hold shared locks or one exclusive lock. A nonblocking conflict
 reports `EAGAIN`. The final reference drops any lock and its backing object.
-There are 64 descriptors per task, 256 open descriptions, 16 pipes of 4096 bytes each,
-and four PTYs. Staged transfers are at most 16 KiB. A pipe reader observes
-EOF only after all write descriptions close and buffered data drains.
+The default limits are 64 descriptors per task, 256 open descriptions
+and 16 pipes. The Arm Server build raises these to 256, 1,024 and 64
+respectively. Each pipe holds 4 KiB. Both builds have four PTYs and
+stage transfers of at most 16 KiB. A pipe reader observes EOF only
+after all write descriptions close and buffered data drains.
+
+The Arm Server build exposes `/dev/kmsg` as a character device. It
+retains 64 records of up to 1,024 message bytes each. Separate opens
+have independent cursors. Duplicated and inherited descriptors share a
+cursor. Readers that fall behind see `EPIPE` and resume at the oldest
+retained record. The boot record and messages written by userspace are
+available to journald. The ring does not mirror all serial diagnostics.
 
 Regular-file `/proc/self/fd/N` links preserve the selected alias. Each
 open description holds one reference to its parent. A cross-directory

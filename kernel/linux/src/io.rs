@@ -13,6 +13,7 @@ mod events;
 #[cfg(feature = "disk")]
 mod inotify;
 mod record_lock;
+mod select;
 
 const STAGE: usize = 16384;
 const MAX_IOV: usize = 64;
@@ -136,6 +137,13 @@ impl Kernel<'_> {
         if let Some(device) = self.device(target)? {
             return match device {
                 (1, 3) => Ok(0),
+                #[cfg(feature = "server-root")]
+                (1, 11) => {
+                    if pos.is_some() {
+                        return Err(29);
+                    }
+                    self.files.kmsg_read(&self.tasks[self.current].fds, fd, out)
+                }
                 #[cfg(keruba_network)]
                 (1, 8 | 9) => {
                     self.net.entropy(out)?;
@@ -212,6 +220,13 @@ impl Kernel<'_> {
             return match device {
                 (1, 3 | 5) => Ok(data.len()),
                 (1, 7) => Err(28),
+                #[cfg(feature = "server-root")]
+                (1, 11) => {
+                    if pos.is_some() {
+                        return Err(29);
+                    }
+                    self.files.kmsg_write(crate::memory::nanos(), data)
+                }
                 (5, 0 | 1) | keruba_linux::tty::SERIAL => {
                     if pos.is_some() {
                         return Err(29);
@@ -477,6 +492,10 @@ impl Kernel<'_> {
             return Ok(ready);
         }
         let target = self.fd_target(fd)?;
+        #[cfg(feature = "server-root")]
+        if self.device(target)? == Some((1, 11)) {
+            return self.files.kmsg_poll(&self.task().fds, fd);
+        }
         let ready = self.ready_target(target)?;
         #[cfg(feature = "disk")]
         if ready & POLLIN != 0
@@ -527,10 +546,10 @@ impl Kernel<'_> {
     }
     fn ppoll(&mut self, a: [usize; 6], timeout: crate::system::RelativeTimeout) -> Result<usize> {
         let n = a[1];
-        if n > 64 {
+        if n > self.task().fds.nofile().0 as usize {
             return Err(EINVAL);
         }
-        let mut raw = [0; 64 * 8];
+        let mut raw = [0; fd::MAX_FDS * 8];
         self.copyin(a[0], &mut raw[..n * 8])?;
         self.check_write(a[0], n * 8)?;
         self.poll_mask(a[3], a[4])?;
@@ -559,20 +578,21 @@ impl Kernel<'_> {
         Ok(count)
     }
     fn pselect(&mut self, a: [usize; 6], timeout: crate::system::RelativeTimeout) -> Result<usize> {
-        if (a[0] as i32) < 0 {
+        let nfds = a[0] as i32;
+        if nfds < 0 {
             return Err(EINVAL);
         }
-        let nfds = a[0].min(64);
-        let mut input = [0u64; 3];
-        let mut output = [0u64; 3];
+        let nfds = (nfds as usize).min(fd::MAX_FDS);
+        // Both supported ABIs use little-endian 64-bit fd_set words.
+        // Touch only the words through nfds, even for a large task table.
+        let bytes = nfds.div_ceil(64) * 8;
+        let mut input = select::EMPTY;
         for (i, &ptr) in a[1..4].iter().enumerate() {
             if ptr == 0 || nfds == 0 {
                 continue;
             }
-            let mut data = [0; 8];
-            self.copyin(ptr, &mut data)?;
-            self.check_write(ptr, 8)?;
-            input[i] = u64::from_le_bytes(data);
+            self.copyin(ptr, &mut input[i][..bytes])?;
+            self.check_write(ptr, bytes)?;
         }
         if a[5] != 0 {
             let mut m = [0; 16];
@@ -584,29 +604,13 @@ impl Kernel<'_> {
         }
         let expired = self.sleep_deadline(timeout)?;
         self.refresh_events();
-        let mut count = 0;
-        for fd in 0..nfds {
-            let bit = 1 << fd;
-            if (input[0] | input[1] | input[2]) & bit == 0 {
-                continue;
-            }
-            let ready = self.ready(fd as i32)?;
-            for (i, mask) in [POLLIN | POLLHUP | POLLERR, POLLOUT | POLLERR, 2]
-                .iter()
-                .enumerate()
-            {
-                if input[i] & bit != 0 && ready & mask != 0 {
-                    output[i] |= bit;
-                    count += 1
-                }
-            }
-        }
+        let (count, output) = select::filter(nfds, &input, |fd| self.ready(fd))?;
         if count == 0 && !expired {
             return Err(RETRY);
         }
         for (i, &ptr) in a[1..4].iter().enumerate() {
             if ptr != 0 && nfds > 0 {
-                self.copyout(ptr, &output[i].to_le_bytes())?
+                self.copyout(ptr, &output[i][..bytes])?
             }
         }
         Ok(count)

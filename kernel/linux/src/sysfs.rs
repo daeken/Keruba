@@ -344,6 +344,8 @@ impl Kernel<'_> {
                 #[cfg(keruba_network)]
                 (1, 8 | 9) => {}
                 (1, 3 | 5 | 7) | (5, 1) | keruba_linux::tty::SERIAL => {}
+                #[cfg(feature = "server-root")]
+                (1, 11) => {}
                 (5, 0) if sid != 0 && sid == self.tty.session => {}
                 (5, 0) => {
                     let id = self.files.ptys.controlling(sid).ok_or(ENXIO)?;
@@ -389,6 +391,10 @@ impl Kernel<'_> {
         }
         #[cfg(feature = "disk")]
         if !path_only {
+            #[cfg(feature = "server-root")]
+            if stat.mode & vfs::S_IFMT == vfs::S_IFCHR && (stat.major, stat.minor) == (1, 11) {
+                self.files.kmsg_seek(&self.tasks[self.current].fds, installed?, 0, 0)?;
+            }
             use vfs::info::Info;
             let source = match self.fs.info(node) {
                 Ok(Some(Info::Mounts)) => Some(fd::ProcSource::Mounts),
@@ -802,6 +808,10 @@ impl Kernel<'_> {
         }
         let node = self.fs_fd_node(fd, ESPIPE)?;
         let stat = self.fs.stat(node)?;
+        #[cfg(feature = "server-root")]
+        if stat.mode & vfs::S_IFMT == vfs::S_IFCHR && (stat.major, stat.minor) == (1, 11) {
+            return self.files.kmsg_seek(&self.tasks[self.current].fds, fd, offset, whence);
+        }
         let new_pos = if stat.mode & vfs::S_IFMT == vfs::S_IFCHR
             && matches!((stat.major, stat.minor), (1, 3 | 5 | 7))
         {

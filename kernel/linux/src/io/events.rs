@@ -90,6 +90,11 @@ impl Kernel<'_> {
                 observed[slot] = Some(ready.into());
                 continue;
             }
+            #[cfg(feature = "server-root")]
+            if self.device(target) == Ok(Some((1, 11))) {
+                observed[slot] = Some(self.files.kmsg_watch(slot).into());
+                continue;
+            }
             let ready = match target {
                 Target::Event(event) => self.event_readiness(event, registration),
                 _ => self.ready_target(target).map(Readiness::from),
@@ -130,6 +135,12 @@ impl Kernel<'_> {
             .proc_poll_fd(&self.task().fds, fd, self.proc_poll_epochs())?;
         #[cfg(not(feature = "disk"))]
         let proc_ready = None::<u16>;
+        #[cfg(feature = "server-root")]
+        let proc_ready = if self.device(target)? == Some((1, 11)) {
+            Some(self.files.kmsg_poll(&self.task().fds, fd)?)
+        } else {
+            proc_ready
+        };
         if matches!(target, Target::File(_))
             && proc_ready.is_none()
             && !self.is_tty(target)?

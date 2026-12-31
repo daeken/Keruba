@@ -312,6 +312,8 @@ fn start(boot: memory::Boot) -> ! {
         }
     };
     let mut files = Files::new();
+    #[cfg(feature = "server-root")]
+    files.boot_log(memory::nanos());
     let mut init = Task {
         state: State::Live,
         pid: 1,

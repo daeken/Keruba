@@ -3,6 +3,8 @@ use super::vfs::{DirectoryEntry, Node, Vfs};
 use event::{ClockSample, Control, Delivery, Events, Key, MAX_WATCHES, Readiness, TimerSpec};
 
 pub mod event;
+#[cfg(feature = "server-root")]
+mod kmsg;
 mod record_lock;
 pub use record_lock::{FileRange, RecordKind, RecordLock};
 #[cfg(feature = "large-root")]
@@ -39,10 +41,24 @@ const ENFILE: i32 = 23;
 const EMFILE: i32 = 24;
 const EPERM: i32 = 1;
 const EPIPE: i32 = 32;
-pub const MAX_FDS: usize = 64;
-const _: () = assert!(MAX_FDS <= u8::MAX as usize);
-pub const MAX_OFD: usize = 256;
-const MAX_PIPES: usize = 16;
+// PID 1 holds service sockets, watchers and a directory hierarchy open
+// together when loading all units from a distribution root.
+pub const MAX_FDS: usize = if cfg!(feature = "server-root") {
+    256
+} else {
+    64
+};
+const _: () = assert!(MAX_FDS <= u16::MAX as usize && MAX_FDS.is_multiple_of(64));
+pub const MAX_OFD: usize = if cfg!(feature = "server-root") {
+    1024
+} else {
+    256
+};
+const MAX_PIPES: usize = if cfg!(feature = "server-root") {
+    64
+} else {
+    16
+};
 pub const PIPE_CAPACITY: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,14 +115,14 @@ impl Pipe {
 
 pub struct Fds {
     entries: [Option<Descriptor>; MAX_FDS],
-    nofile: [u8; 2],
+    nofile: [u16; 2],
     record_owner: i32,
 }
 impl Fds {
     pub const fn new() -> Self {
         Self {
             entries: [None; MAX_FDS],
-            nofile: [MAX_FDS as u8; 2],
+            nofile: [MAX_FDS as u16; 2],
             record_owner: 0,
         }
     }
@@ -128,7 +144,7 @@ impl Fds {
         if hard > MAX_FDS as u64 {
             return Err(EPERM);
         }
-        self.nofile = [soft as u8, hard as u8];
+        self.nofile = [soft as u16, hard as u16];
         Ok(())
     }
 
@@ -146,6 +162,8 @@ pub struct Files {
     ofds: [Option<Ofd>; MAX_OFD],
     pipes: [Pipe; MAX_PIPES],
     events: Events,
+    #[cfg(feature = "server-root")]
+    kmsg: kmsg::Ring,
     records: record_lock::RecordLocks,
     #[cfg(feature = "large-root")]
     mount_contexts: [Option<mount_context::Context>; mount_context::CONTEXTS],
@@ -157,6 +175,8 @@ impl Files {
             ptys: crate::pty::Ptys::new(),
             pipes: [Pipe::EMPTY; MAX_PIPES],
             events: Events::new(),
+            #[cfg(feature = "server-root")]
+            kmsg: kmsg::Ring::EMPTY,
             records: record_lock::RecordLocks::new(),
             #[cfg(feature = "large-root")]
             mount_contexts: [const { None }; mount_context::CONTEXTS],
@@ -712,7 +732,14 @@ impl Files {
         self.install_named(fds, Target::Event(event), 2, flags & O_CLOEXEC != 0, None)
     }
 
-    pub fn signalfd4(&mut self, fds: &mut Fds, fd: i32, mask: u64, flags: u32, pid: i32) -> Result<i32> {
+    pub fn signalfd4(
+        &mut self,
+        fds: &mut Fds,
+        fd: i32,
+        mask: u64,
+        flags: u32,
+        pid: i32,
+    ) -> Result<i32> {
         if flags & !(O_CLOEXEC | O_NONBLOCK) != 0 {
             return Err(EINVAL);
         }
@@ -727,7 +754,13 @@ impl Files {
         }
         self.check_install(fds)?;
         let event = self.events.signalfd(mask)?;
-        self.install_named(fds, Target::Event(event), 2 | (flags & O_NONBLOCK), flags & O_CLOEXEC != 0, None)
+        self.install_named(
+            fds,
+            Target::Event(event),
+            2 | (flags & O_NONBLOCK),
+            flags & O_CLOEXEC != 0,
+            None,
+        )
     }
 
     pub fn signalfd_mask(&self, id: usize) -> Result<u64> {
@@ -750,10 +783,22 @@ impl Files {
         }
         self.check_install(fds)?;
         let event = self.events.timerfd(clock)?;
-        self.install_named(fds, Target::Event(event), 2 | (flags & O_NONBLOCK), flags & O_CLOEXEC != 0, None)
+        self.install_named(
+            fds,
+            Target::Event(event),
+            2 | (flags & O_NONBLOCK),
+            flags & O_CLOEXEC != 0,
+            None,
+        )
     }
 
-    pub fn timerfd_settime(&mut self, id: usize, flags: u32, spec: TimerSpec, clock: ClockSample) -> Result<TimerSpec> {
+    pub fn timerfd_settime(
+        &mut self,
+        id: usize,
+        flags: u32,
+        spec: TimerSpec,
+        clock: ClockSample,
+    ) -> Result<TimerSpec> {
         let result = self.events.set_timer(id, flags, spec, clock);
         if flags & !3 == 0 {
             self.notify(Target::Event(EventTarget::Timer(id)), POLLIN);
@@ -1180,19 +1225,23 @@ mod tests {
         let mut fs = Vfs::new(&mut memory);
         let mut files = Files::new();
         let mut fds = Fds::new();
-        for _ in 0..63 {
+        let last = (MAX_FDS - 1) as i32;
+        for _ in 0..last {
             files.install(&mut fds, Target::Console, 2, false).unwrap();
         }
         assert_eq!(files.pipe2(&mut fds, O_CLOEXEC), Err(EMFILE));
         assert_eq!(files.check_install(&fds), Ok(()));
-        assert_eq!(files.install(&mut fds, Target::Console, 2, false), Ok(63));
+        assert_eq!(files.install(&mut fds, Target::Console, 2, false), Ok(last));
         assert_eq!(files.check_install(&fds), Err(EMFILE));
         assert_eq!(
             files.dup_to(&mut fds, 0, 0, false, &mut fs, |_| {}),
             Err(EINVAL)
         );
-        assert_eq!(files.dup_to(&mut fds, 0, 63, true, &mut fs, |_| {}), Ok(63));
-        assert_eq!(files.getfd(&fds, 63), Ok(FD_CLOEXEC));
+        assert_eq!(
+            files.dup_to(&mut fds, 0, last, true, &mut fs, |_| {}),
+            Ok(last)
+        );
+        assert_eq!(files.getfd(&fds, last), Ok(FD_CLOEXEC));
     }
     #[test]
     fn check_install_detects_global_description_exhaustion() {
@@ -1243,7 +1292,10 @@ mod tests {
             *pair = files.pipe2(&mut fds, 0).unwrap();
         }
         assert_eq!(files.pipe2(&mut fds, 0), Err(ENFILE));
-        assert_eq!(files.install(&mut fds, Target::Console, 0, false), Ok(32));
+        assert_eq!(
+            files.install(&mut fds, Target::Console, 0, false),
+            Ok((MAX_PIPES * 2) as i32)
+        );
         files.close(&mut fds, pairs[0].0, &mut fs, |_| {}).unwrap();
         files.close(&mut fds, pairs[0].1, &mut fs, |_| {}).unwrap();
         assert_eq!(files.pipe2(&mut fds, O_CLOEXEC), Ok((0, 1)));

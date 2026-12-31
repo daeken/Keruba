@@ -43,6 +43,8 @@ impl Vfs<'_> {
             (b"null", S_IFCHR | 0o666, 1, 3),
             (b"zero", S_IFCHR | 0o666, 1, 5),
             (b"full", S_IFCHR | 0o666, 1, 7),
+            #[cfg(feature = "server-root")]
+            (b"kmsg", S_IFCHR | 0o644, 1, 11),
             (b"vda", S_IFBLK | 0o600, VDA_MAJOR, 0),
         ] {
             self.volatile_endpoint(dev, name, mode, major, minor)?;
