@@ -135,6 +135,11 @@ impl Vfs<'_> {
         } else {
             self.touch_dir(left.parent, 0);
         }
+        #[cfg(feature = "disk")]
+        {
+            self.notify_move(left, at_right, left_dir);
+            self.notify_move(right, at_left, right_dir);
+        }
         Ok(Some([at_left, at_right]))
     }
 }

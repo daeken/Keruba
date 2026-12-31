@@ -398,6 +398,7 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
         let tables = core::mem::size_of_val(&*fs.inodes)
             + core::mem::size_of_val(&*fs.entries)
             + core::mem::size_of_val(&*fs.detached)
+            + core::mem::size_of_val(&*fs.notifications)
             + attributes;
         #[cfg(feature = "large-root")]
         let tables = tables + core::mem::size_of_val(&*fs.directory_slots);

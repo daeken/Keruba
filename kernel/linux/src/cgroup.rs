@@ -64,6 +64,33 @@ impl Kernel<'_> {
             .any(|task| self.participates_below(task, group))
     }
 
+    // There is a populated edge only where the changed task is the sole
+    // difference. Stop at the first shared or otherwise populated ancestor.
+    fn notify_cgroup_edge(
+        &mut self,
+        mut group: Option<Node>,
+        other: Option<Node>,
+        except: Option<usize>,
+    ) {
+        while let Some(node) = group {
+            if other.is_some_and(|other| self.fs.directory_within(other, node))
+                || self
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .any(|(i, task)| Some(i) != except && self.participates_below(task, node))
+            {
+                break;
+            }
+            self.fs.notify_cgroup_events(node);
+            group = self.fs.cgroup_parent(node);
+        }
+    }
+
+    pub(crate) fn cgroup_task_exited(&mut self, task: usize) {
+        self.notify_cgroup_edge(self.tasks[task].cgroup, None, None);
+    }
+
     pub(crate) fn read_proc_cgroup(
         &self,
         slot: usize,
@@ -116,18 +143,23 @@ impl Kernel<'_> {
             Field::Procs | Field::Threads => {
                 let pid = member_id(data, caller)?;
                 let root = self.fs.cgroup_root();
-                let task = self
+                let index = self
                     .tasks
-                    .iter_mut()
-                    .find(|t| t.pid == pid && participating(t))
+                    .iter()
+                    .position(|t| t.pid == pid && participating(t))
                     .ok_or(3)?;
                 // No threaded subtrees. cgroup.threads may only move within
                 // the same resource domain.
                 let destination = (root != Some(group)).then_some(group);
-                if field == Field::Threads && task.cgroup != destination {
+                let source = self.tasks[index].cgroup;
+                if field == Field::Threads && source != destination {
                     return Err(95);
                 }
-                task.cgroup = destination;
+                if source != destination {
+                    self.tasks[index].cgroup = destination;
+                    self.notify_cgroup_edge(source, destination, None);
+                    self.notify_cgroup_edge(destination, source, Some(index));
+                }
                 Ok(())
             }
             Field::Kill => {

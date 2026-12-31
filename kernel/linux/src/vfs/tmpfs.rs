@@ -301,6 +301,8 @@ impl Vfs<'_> {
         {
             return Err(EBUSY);
         }
+        self.notifications[0]
+            .unmount(|node| self.inodes[usize::from(node.index)].tmpfs == Some(slot));
         for index in 0..MAX_DIRENTS {
             if self.entries[index]
                 .is_some_and(|e| self.inodes[usize::from(e.parent.index)].tmpfs == Some(slot))

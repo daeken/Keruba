@@ -373,6 +373,8 @@ impl Kernel<'_> {
         } else {
             State::Zombie(status)
         };
+        #[cfg(feature = "large-root")]
+        self.cgroup_task_exited(self.current);
     }
     fn wait(&mut self, a: [usize; 6]) -> Result<usize> {
         let pid = a[0] as i32;

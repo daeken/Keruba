@@ -13,6 +13,8 @@ pub mod cgroup;
 pub mod disk;
 #[path = "vfs/info.rs"]
 pub mod info;
+#[cfg(feature = "disk")]
+pub mod inotify;
 #[path = "vfs/pages.rs"]
 mod pages;
 mod publish;
@@ -312,6 +314,8 @@ pub struct Vfs<'a> {
     // never need slots, and no attributes occupy the file-data cache.
     #[cfg(feature = "disk")]
     disk_attrs: tables::Attributes<'a>,
+    #[cfg(feature = "disk")]
+    notifications: tables::Notifications<'a>,
 }
 
 impl<'a> Vfs<'a> {
@@ -320,15 +324,17 @@ impl<'a> Vfs<'a> {
         #[cfg(all(feature = "disk", target_os = "none"))] tables: &'a mut DiskTables,
     ) -> Self {
         #[cfg(all(feature = "disk", target_os = "none"))]
-        let (inodes, entries, detached, disk_attrs, directory_slots) = tables.reset();
+        let (inodes, entries, detached, disk_attrs, directory_slots, notifications) =
+            tables.reset();
         #[cfg(all(feature = "disk", not(feature = "large-root"), target_os = "none"))]
         let () = directory_slots;
         #[cfg(all(feature = "disk", not(target_os = "none")))]
-        let (mut inodes, entries, detached, disk_attrs) = (
+        let (mut inodes, entries, detached, disk_attrs, notifications) = (
             tables::filled(Inode::EMPTY),
             tables::filled(None),
             tables::filled(Name::EMPTY),
             tables::filled(None),
+            tables::filled(inotify::State::EMPTY),
         );
         #[cfg(not(feature = "disk"))]
         let (mut inodes, entries, detached) = (
@@ -366,6 +372,8 @@ impl<'a> Vfs<'a> {
             disk: None,
             #[cfg(feature = "disk")]
             disk_attrs,
+            #[cfg(feature = "disk")]
+            notifications,
         }
     }
 
@@ -694,6 +702,8 @@ impl<'a> Vfs<'a> {
                 self.pages.resize(index, 0);
             }
             let generation = inode.generation;
+            #[cfg(feature = "disk")]
+            self.notifications[0].remove_inode(Node::new(index as u16, generation));
             *inode = Inode {
                 generation,
                 ..Inode::EMPTY
@@ -723,12 +733,12 @@ impl<'a> Vfs<'a> {
         }
         let follow = !(options.nofollow || create && options.exclusive);
         let mut buffer = [0; PATH_MAX];
-        let (node, name) = match self.walk(base, path, follow, create, &mut buffer)? {
+        let (node, name, created) = match self.walk(base, path, follow, create, &mut buffer)? {
             Walk::Found(node, name) => {
                 if create && options.exclusive {
                     return Err(EEXIST);
                 }
-                (node, name.copied())
+                (node, name.copied(), false)
             }
             Walk::Missing(parent, name) => {
                 let mode = self.new_mode(parent, S_IFREG, options.mode, options.umask)?;
@@ -742,10 +752,21 @@ impl<'a> Vfs<'a> {
                         node,
                         name,
                     }),
+                    true,
                 )
             }
         };
-        self.open_existing(node, options)?;
+        self.open_existing(
+            node,
+            OpenOptions {
+                truncate: options.truncate && !created,
+                ..options
+            },
+        )?;
+        #[cfg(feature = "disk")]
+        if !options.path_only {
+            self.notify_file(node, inotify::OPEN, name.as_ref());
+        }
         Ok((node, name))
     }
 
@@ -759,6 +780,10 @@ impl<'a> Vfs<'a> {
             return Err(ELOOP);
         }
         self.open_existing(entry.node, options)?;
+        #[cfg(feature = "disk")]
+        if !options.path_only {
+            self.notify_file(entry.node, inotify::OPEN, Some(entry));
+        }
         Ok(entry.node)
     }
 
@@ -842,9 +867,20 @@ impl<'a> Vfs<'a> {
             if metadata.mode & S_IFMT != S_IFDIR {
                 return Err(EPERM);
             }
-            return self.add_cgroup(parent, name, metadata);
+            let node = self.add_cgroup(parent, name, metadata)?;
+            self.notify_name(parent, inotify::CREATE, 0, name, true);
+            return Ok(node);
         }
-        self.add_entry(parent, name, metadata, data)
+        let node = self.add_entry(parent, name, metadata, data)?;
+        #[cfg(feature = "disk")]
+        self.notify_name(
+            parent,
+            inotify::CREATE,
+            0,
+            name,
+            metadata.mode & S_IFMT == S_IFDIR,
+        );
+        Ok(node)
     }
 
     fn add_entry(&mut self, parent: Node, name: Name, metadata: Stat, data: &[u8]) -> Result<Node> {
@@ -1008,6 +1044,11 @@ impl<'a> Vfs<'a> {
             }),
         );
         self.touch_dir(parent, 0);
+        #[cfg(feature = "disk")]
+        {
+            self.notifications[0].emit(old_node, inotify::ATTRIB, 0, Name::EMPTY, false);
+            self.notify_name(parent, inotify::CREATE, 0, name, false);
+        }
         Ok(())
     }
 
@@ -1030,6 +1071,13 @@ impl<'a> Vfs<'a> {
         }
         #[cfg(feature = "disk")]
         self.check_last_link(entry.node)?;
+        #[cfg(feature = "disk")]
+        {
+            self.notify_name(parent, inotify::DELETE, 0, entry.name, dir);
+            if !dir {
+                self.notifications[0].emit(entry.node, inotify::ATTRIB, 0, Name::EMPTY, false);
+            }
+        }
         self.remove_entry(index, entry, dir);
         Ok(())
     }
@@ -1157,6 +1205,8 @@ impl<'a> Vfs<'a> {
         self.inodes[old_index].changed(dir && old_parent != new_parent);
         self.touch_dir(old_parent, if dir { -1 } else { 0 });
         self.touch_dir(new_parent, if dir { 1 } else { 0 });
+        #[cfg(feature = "disk")]
+        self.notify_move(old, self.entries[old_slot].expect("renamed entry"), dir);
         Ok(if self.inodes[old_index].kind() == S_IFREG {
             self.entries[old_slot]
         } else {
@@ -1297,6 +1347,8 @@ impl<'a> Vfs<'a> {
         inode.metadata.mode = inode.kind() | (mode & PERMS);
         inode.metadata.ctime = self.now;
         inode.changed(false);
+        #[cfg(feature = "disk")]
+        self.notify_file(node, inotify::ATTRIB, None);
         Ok(())
     }
 
@@ -1318,6 +1370,8 @@ impl<'a> Vfs<'a> {
         }
         inode.metadata.ctime = self.now;
         inode.changed(false);
+        #[cfg(feature = "disk")]
+        self.notify_file(node, inotify::ATTRIB, None);
         Ok(())
     }
 
@@ -1371,6 +1425,8 @@ impl<'a> Vfs<'a> {
         if atime.is_some() || mtime.is_some() {
             metadata.ctime = self.now;
             self.inodes[index].changed(false);
+            #[cfg(feature = "disk")]
+            self.notify_file(node, inotify::ATTRIB, None);
         }
         Ok(())
     }
@@ -1420,6 +1476,7 @@ impl<'a> Vfs<'a> {
         }
         #[cfg(feature = "disk")]
         {
+            self.notify_file(node, inotify::ACCESS, None);
             let mount = self.tmpfs_for(node);
             if self.readonly_ext4(node)
                 || mount.is_some_and(|m| m.readonly() || m.flags & tmpfs::MS_NOATIME != 0)
@@ -1512,6 +1569,8 @@ impl<'a> Vfs<'a> {
         self.ram[start + offset..start + end].copy_from_slice(&buf[..count]);
         self.set_len(index, old_len.max(end));
         self.pages.write(index, offset, end);
+        #[cfg(feature = "disk")]
+        self.notify_file(node, inotify::MODIFY, None);
         Ok((count, end as u64))
     }
 
@@ -1539,6 +1598,8 @@ impl<'a> Vfs<'a> {
             self.inodes[index].data.capacity = len;
         }
         self.set_len(index, len);
+        #[cfg(feature = "disk")]
+        self.notify_file(node, inotify::MODIFY, None);
         Ok(())
     }
 

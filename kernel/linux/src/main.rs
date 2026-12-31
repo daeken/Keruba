@@ -428,7 +428,9 @@ impl Kernel<'_> {
             | 291
             | 439
             | 452 => self.fs_call(num, a),
-            19..=22 | 441 => self.event_call(num, a),
+            19..=22 | 74 | 85..=87 | 441 => self.event_call(num, a),
+            #[cfg(feature = "disk")]
+            26..=28 => self.inotify_call(num, a),
             23..=25 | 29 | 32 | 57 | 59 | 63..=68 | 71..=73 => self.io_call(num, a),
             93 | 94 | 96 | 154..=157 | 172 | 173 | 178 | 220 | 221 | 260 | 281 => {
                 self.process_call(num, a)

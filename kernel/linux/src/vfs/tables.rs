@@ -10,6 +10,9 @@ pub(super) type Detached<'a> = Table<'a, Name, MAX_INODES>;
 #[cfg(feature = "disk")]
 pub(super) type Attributes<'a> = Table<'a, Option<crate::ext4::Attributes>, MAX_INODES>;
 
+#[cfg(feature = "disk")]
+pub(super) type Notifications<'a> = Table<'a, super::inotify::State, 1>;
+
 #[cfg(feature = "large-root")]
 pub(super) type DirectorySlots<'a> =
     Table<'a, super::namespace::SlotLinks, { super::namespace::SLOTS }>;
@@ -54,6 +57,7 @@ pub struct DiskTables {
     entries: [Option<DirectoryEntry>; MAX_DIRENTS + info::SLOTS],
     detached: [Name; MAX_INODES],
     attrs: [Option<crate::ext4::Attributes>; MAX_INODES],
+    notifications: [super::inotify::State; 1],
     #[cfg(feature = "large-root")]
     directory_slots: [super::namespace::SlotLinks; super::namespace::SLOTS],
 }
@@ -68,6 +72,7 @@ impl DiskTables {
         entries: [None; MAX_DIRENTS + info::SLOTS],
         detached: [Name::EMPTY; MAX_INODES],
         attrs: [None; MAX_INODES],
+        notifications: [super::inotify::State::EMPTY],
         #[cfg(feature = "large-root")]
         directory_slots: [super::namespace::SlotLinks::EMPTY; super::namespace::SLOTS],
     };
@@ -80,11 +85,13 @@ impl DiskTables {
         Detached<'_>,
         Attributes<'_>,
         DirectorySlots<'_>,
+        Notifications<'_>,
     ) {
         let inodes = self.inodes.write([Inode::EMPTY; MAX_INODES + info::SLOTS]);
         self.entries.fill(None);
         self.detached.fill(Name::EMPTY);
         self.attrs.fill(None);
+        self.notifications.fill(super::inotify::State::EMPTY);
         #[cfg(feature = "large-root")]
         self.directory_slots
             .fill(super::namespace::SlotLinks::EMPTY);
@@ -97,6 +104,7 @@ impl DiskTables {
             &mut self.directory_slots,
             #[cfg(not(feature = "large-root"))]
             (),
+            &mut self.notifications,
         )
     }
 }

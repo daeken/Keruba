@@ -10,6 +10,8 @@ use keruba_linux::{
 };
 
 mod events;
+#[cfg(feature = "disk")]
+mod inotify;
 
 const STAGE: usize = 16384;
 const MAX_IOV: usize = 64;
@@ -427,7 +429,8 @@ impl Kernel<'_> {
             return Ok(POLLOUT | if self.tty.readable() { POLLIN } else { 0 });
         }
         match target {
-            Target::PipeRead(_) | Target::PipeWrite(_) | Target::Event(_) => self.files.poll_target(target),
+            Target::PipeRead(_) | Target::PipeWrite(_) => self.files.poll_target(target),
+            Target::Event(event) => self.event_readiness(event, None).map(|ready| ready.mask),
             Target::File(_) => Ok(POLLIN | POLLOUT),
             #[cfg(keruba_network)]
             Target::Socket(id) => Ok(self.net.ready(id)),
@@ -579,6 +582,13 @@ impl Kernel<'_> {
             self.files
                 .setfl(&self.tasks[self.current].fds, fd, (old & !O_NONBLOCK) | add)?;
             return Ok(0);
+        }
+        #[cfg(feature = "disk")]
+        if request == 0x541b
+            && let Target::Event(fd::EventTarget::Inotify(id)) = target
+        {
+            let count = self.fs.inotify_bytes(id)? as i32;
+            return self.copyout(arg, &count.to_le_bytes()).map(|_| 0);
         }
         #[cfg(keruba_network)]
         if let Target::Socket(id) = target {

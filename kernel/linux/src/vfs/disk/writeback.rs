@@ -98,6 +98,8 @@ impl Vfs<'_> {
         }
         self.finish_ext4(dev, staging)?;
         let mount = self.disk.take().expect("checked mount");
+        self.notifications[0]
+            .unmount(|node| self.inodes[usize::from(node.index)].backing.is_some());
         self.drop_cached(root, mount.covered);
         Ok(())
     }

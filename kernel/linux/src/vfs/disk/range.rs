@@ -259,6 +259,8 @@ impl Vfs<'_> {
         inode.metadata = stat;
         inode.data = Extent::EMPTY;
         inode.backing = Some(Backing::persisted(sectors, layout, unwritten));
+        let node = Node::new(index as u16, inode.generation);
+        self.notify_file(node, inotify::MODIFY, None);
         Ok(())
     }
 }

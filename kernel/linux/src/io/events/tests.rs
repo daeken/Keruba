@@ -206,3 +206,231 @@ fn native_epoll_copy_fault_preserves_unreported_ready_interests() {
         Ok(0)
     );
 }
+
+#[test]
+fn signalfd_delivers_blocked_records_and_replaces_masks_across_dup() {
+    use keruba_linux::signal::{SIG_BLOCK, SignalInfo};
+
+    let mut memory = [0; PAGE];
+    let mut kernel = kernel(&mut memory);
+    let wanted = (1u64 << (17 - 1)) | (1 << (10 - 1));
+    let mask = USER + 32;
+    kernel.copyout(mask, &wanted.to_le_bytes()).unwrap();
+    assert_eq!(
+        syscall(
+            &mut kernel,
+            (135, 14),
+            [SIG_BLOCK as usize, mask, 0, 8, 0, 0]
+        ),
+        Ok(0)
+    );
+    let flags = (fd::O_NONBLOCK | fd::O_CLOEXEC) as usize;
+    assert_eq!(
+        syscall(&mut kernel, (74, 289), [usize::MAX, mask, 7, flags, 0, 0]),
+        Err(EINVAL)
+    );
+    let signal = syscall(&mut kernel, (74, 289), [usize::MAX, mask, 8, flags, 0, 0]).unwrap();
+    let alias = syscall(&mut kernel, (23, 32), [signal, 0, 0, 0, 0, 0]).unwrap();
+    assert_eq!(
+        syscall(&mut kernel, (25, 72), [signal, 1, 0, 0, 0, 0]),
+        Ok(1)
+    );
+    let out = USER + 1024;
+    assert_eq!(
+        syscall(&mut kernel, (63, 0), [alias, out, 127, 0, 0, 0]),
+        Err(EINVAL)
+    );
+    assert_eq!(
+        syscall(&mut kernel, (63, 0), [alias, out, 128, 0, 0, 0]),
+        Err(11)
+    );
+
+    let poller = syscall(&mut kernel, (20, 291), [0; 6]).unwrap();
+    register(
+        &mut kernel,
+        poller,
+        1,
+        signal,
+        13,
+        u32::from(fd::POLLIN) | (1 << 31),
+    );
+    kernel
+        .task_mut()
+        .signals
+        .queue(SignalInfo::child(1, 42, 7, 23))
+        .unwrap();
+    let wait = [poller, out, 1, 0, 0, 0];
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
+
+    // A second matching signal wakes the edge-triggered interest while the first is still queued.
+    kernel
+        .task_mut()
+        .signals
+        .queue(SignalInfo::user(10, 0, 24, 12))
+        .unwrap();
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
+    let last_record = USER + PAGE - SIGNALFD_RECORD;
+    assert_eq!(
+        syscall(&mut kernel, (63, 0), [alias, last_record, 256, 0, 0, 0]),
+        Ok(128)
+    );
+    let mut record = [0; SIGNALFD_RECORD];
+    kernel.copyin(last_record, &mut record).unwrap();
+    assert_eq!(&record[..4], &10u32.to_le_bytes());
+    assert_eq!(&record[12..20], &[24, 0, 0, 0, 12, 0, 0, 0]);
+    assert_eq!(
+        syscall(&mut kernel, (63, 0), [signal, out, 256, 0, 0, 0]),
+        Ok(128)
+    );
+    kernel.copyin(out, &mut record).unwrap();
+    assert_eq!(&record[..4], &17u32.to_le_bytes());
+    assert_eq!(&record[8..20], &[1, 0, 0, 0, 42, 0, 0, 0, 7, 0, 0, 0]);
+    assert_eq!(&record[40..44], &23i32.to_le_bytes());
+    assert_eq!(kernel.task().signals.pending(), 0);
+
+    let only_child = 1u64 << (17 - 1);
+    kernel.copyout(mask, &only_child.to_le_bytes()).unwrap();
+    assert_eq!(
+        syscall(&mut kernel, (74, 289), [alias, mask, 8, 0, 0, 0]),
+        Ok(alias)
+    );
+    kernel
+        .task_mut()
+        .signals
+        .queue(SignalInfo::user(10, 0, 1, 0))
+        .unwrap();
+    assert_eq!(
+        syscall(&mut kernel, (63, 0), [signal, out, 128, 0, 0, 0]),
+        Err(11)
+    );
+    assert_eq!(kernel.task().signals.pending(), 1 << (10 - 1));
+}
+
+#[test]
+fn signal_readiness_uses_registration_task_across_fork_and_pid_switch() {
+    use keruba_linux::signal::{SIG_BLOCK, SignalInfo};
+
+    let mut memory = [0; PAGE];
+    let mut kernel = kernel(&mut memory);
+    let wanted = 1u64 << (17 - 1);
+    let mask = USER + 32;
+    kernel.copyout(mask, &wanted.to_le_bytes()).unwrap();
+    kernel
+        .task_mut()
+        .signals
+        .set_mask(SIG_BLOCK, wanted)
+        .unwrap();
+    let signal = syscall(&mut kernel, (74, 289), [usize::MAX, mask, 8, 0, 0, 0]).unwrap();
+    assert_eq!(
+        syscall(&mut kernel, (63, 0), [signal, USER + 512, 128, 0, 0, 0]),
+        Err(RETRY)
+    );
+    let poller = syscall(&mut kernel, (20, 291), [0; 6]).unwrap();
+    register(&mut kernel, poller, 1, signal, 13, u32::from(fd::POLLIN));
+    kernel.tasks[1].fds = kernel.files.fork(&kernel.tasks[0].fds).unwrap();
+    kernel.tasks[1].state = State::Live;
+    kernel.tasks[1].pid = 2;
+    kernel.tasks[1].signals = kernel.tasks[0].signals.fork();
+    kernel.tasks[1]
+        .signals
+        .queue(SignalInfo::child(1, 40, 0, 0))
+        .unwrap();
+    kernel.refresh_events();
+    let wait = [poller, USER + 256, 1, 0, 0, 0];
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
+
+    kernel.tasks[0]
+        .signals
+        .queue(SignalInfo::child(1, 2, 0, 0))
+        .unwrap();
+    kernel.current = 1;
+    kernel.refresh_events();
+    assert_eq!(kernel.ready(signal as i32), Ok(fd::POLLIN));
+    assert_eq!(kernel.ready(poller as i32), Ok(0));
+    kernel.current = 0;
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
+}
+
+#[test]
+fn timerfd_native_interval_and_cancellation_are_readable_through_epoll() {
+    let mut memory = [0; PAGE];
+    let mut kernel = kernel(&mut memory);
+    let flags = fd::O_NONBLOCK as usize;
+    let timer = syscall(&mut kernel, (85, 283), [1, flags, 0, 0, 0, 0]).unwrap();
+    let poller = syscall(&mut kernel, (20, 291), [0; 6]).unwrap();
+    register(&mut kernel, poller, 1, timer, 55, u32::from(fd::POLLIN));
+    let spec_at = USER + 32;
+    let old_at = USER + 64;
+    let interval = 100_000_000;
+    kernel
+        .copyout(
+            spec_at,
+            &timer_spec_bytes(TimerSpec {
+                interval,
+                value: interval,
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        syscall(&mut kernel, (86, 286), [timer, 1, spec_at, old_at, 0, 0]),
+        Ok(0)
+    );
+    let mut old = [0xff; 32];
+    kernel.copyin(old_at, &mut old).unwrap();
+    assert_eq!(old, [0; 32]);
+    let wait = [poller, USER + 128, 1, 0, 0, 0];
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
+    assert_eq!(
+        syscall(&mut kernel, (87, 287), [timer, old_at, 0, 0, 0, 0]),
+        Ok(0)
+    );
+    kernel.copyin(old_at, &mut old).unwrap();
+    assert_eq!(
+        old,
+        timer_spec_bytes(TimerSpec {
+            interval,
+            value: interval
+        })
+    );
+    let timer_alias = syscall(&mut kernel, (23, 32), [timer, 0, 0, 0, 0, 0]).unwrap();
+    assert_eq!(syscall(&mut kernel, (57, 3), [timer, 0, 0, 0, 0, 0]), Ok(0));
+    let read = [timer_alias, USER + 256, 8, 0, 0, 0];
+    assert_eq!(syscall(&mut kernel, (63, 0), read), Ok(8));
+    let mut count = [0; 8];
+    kernel.copyin(read[1], &mut count).unwrap();
+    assert_eq!(u64::from_le_bytes(count), 10);
+    assert_eq!(syscall(&mut kernel, (63, 0), read), Err(11));
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
+
+    let wall = syscall(&mut kernel, (85, 283), [0, flags, 0, 0, 0, 0]).unwrap();
+    register(
+        &mut kernel,
+        poller,
+        1,
+        wall,
+        77,
+        u32::from(fd::POLLIN) | (1 << 31),
+    );
+    kernel
+        .copyout(
+            spec_at,
+            &timer_spec_bytes(TimerSpec {
+                interval: 0,
+                value: 3 * NS_PER_SEC,
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        syscall(&mut kernel, (86, 286), [wall, 3, spec_at, 0, 0, 0]),
+        Ok(0)
+    );
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
+    kernel.realtime_offset += 1;
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
+    assert_eq!(
+        syscall(&mut kernel, (63, 0), [wall, read[1], 8, 0, 0, 0]),
+        Err(125)
+    );
+    assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(0));
+}

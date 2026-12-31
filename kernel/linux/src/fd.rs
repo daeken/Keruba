@@ -1,8 +1,10 @@
 //! Bounded descriptor tables, shared open descriptions, and pipe FIFOs.
 use super::vfs::{DirectoryEntry, Node, Vfs};
-use event::{Control, Delivery, Events, Key};
+use event::{ClockSample, Control, Delivery, Events, Key, MAX_WATCHES, Readiness, TimerSpec};
 
 pub mod event;
+#[cfg(feature = "disk")]
+mod inotify;
 pub use event::EventTarget;
 
 pub type Result<T> = core::result::Result<T, i32>;
@@ -398,6 +400,16 @@ impl Files {
             return Ok(());
         }
         let target = ofd.target;
+        #[cfg(feature = "disk")]
+        if let Target::File(node) = target
+            && ofd.flags & inotify::O_PATH == 0
+        {
+            fs.inotify_file_closed(
+                node,
+                matches!(ofd.flags & O_ACCMODE, 1 | 2),
+                ofd.opened_link.as_ref(),
+            );
+        }
         if let Some(link) = &ofd.opened_link {
             fs.release(link.parent)?;
         }
@@ -411,6 +423,8 @@ impl Files {
         );
         match target {
             Target::File(node) => fs.release(node)?,
+            #[cfg(feature = "disk")]
+            Target::Event(EventTarget::Inotify(id)) => fs.inotify_close(id)?,
             Target::Socket(id) => socket_closed(id),
             Target::Pty { node, id, master } => {
                 self.ptys.close(id, master, fs)?;
@@ -561,6 +575,10 @@ impl Files {
     }
 
     pub fn poll_target(&self, target: Target) -> Result<u16> {
+        self.poll_target_for(target, None)
+    }
+
+    pub fn poll_target_for(&self, target: Target, pid: Option<i32>) -> Result<u16> {
         match target {
             Target::PipeRead(id) => {
                 let p = &self.pipes[id];
@@ -571,7 +589,7 @@ impl Files {
                 Ok((if p.len < PIPE_CAPACITY { POLLOUT } else { 0 })
                     | (if !p.reader { POLLERR } else { 0 }))
             }
-            Target::Event(event) => Ok(self.events.ready(event)),
+            Target::Event(event) => Ok(self.events.ready(event, pid)),
             _ => Err(EINVAL),
         }
     }
@@ -599,6 +617,64 @@ impl Files {
         self.check_install(fds)?;
         let event = self.events.poller()?;
         self.install_named(fds, Target::Event(event), 2, flags & O_CLOEXEC != 0, None)
+    }
+
+    pub fn signalfd4(&mut self, fds: &mut Fds, fd: i32, mask: u64, flags: u32, pid: i32) -> Result<i32> {
+        if flags & !(O_CLOEXEC | O_NONBLOCK) != 0 {
+            return Err(EINVAL);
+        }
+        let mask = crate::signal::signalfd_mask(mask);
+        if fd != -1 {
+            let ofd = Self::index(fds, fd)?;
+            let Target::Event(EventTarget::Signal(id)) = self.target(fds, fd)? else {
+                return Err(EINVAL);
+            };
+            self.events.set_signal_mask(id, ofd, pid, mask)?;
+            return Ok(fd);
+        }
+        self.check_install(fds)?;
+        let event = self.events.signalfd(mask)?;
+        self.install_named(fds, Target::Event(event), 2 | (flags & O_NONBLOCK), flags & O_CLOEXEC != 0, None)
+    }
+
+    pub fn signalfd_mask(&self, id: usize) -> Result<u64> {
+        self.events.signal_mask(id)
+    }
+
+    pub fn timerfd_create(&mut self, fds: &mut Fds, clock: i32, flags: u32) -> Result<i32> {
+        if flags & !(O_CLOEXEC | O_NONBLOCK) != 0 {
+            return Err(EINVAL);
+        }
+        self.check_install(fds)?;
+        let event = self.events.timerfd(clock)?;
+        self.install_named(fds, Target::Event(event), 2 | (flags & O_NONBLOCK), flags & O_CLOEXEC != 0, None)
+    }
+
+    pub fn timerfd_settime(&mut self, id: usize, flags: u32, spec: TimerSpec, clock: ClockSample) -> Result<TimerSpec> {
+        let result = self.events.set_timer(id, flags, spec, clock);
+        if flags & !3 == 0 {
+            self.notify(Target::Event(EventTarget::Timer(id)), POLLIN);
+        }
+        result
+    }
+
+    pub fn timerfd_gettime(&mut self, id: usize, clock: ClockSample) -> Result<TimerSpec> {
+        self.events.get_timer(id, clock)
+    }
+
+    pub fn advance_timers(&mut self, clock: ClockSample) {
+        let mut wake = self.events.advance_timers(clock);
+        while wake != 0 {
+            let id = wake.trailing_zeros() as usize;
+            self.notify(Target::Event(EventTarget::Timer(id)), POLLIN);
+            wake &= wake - 1;
+        }
+    }
+
+    pub fn timerfd_read(&mut self, id: usize, clock: ClockSample) -> Result<u64> {
+        let result = self.events.read_timer(id, clock);
+        self.notify(Target::Event(EventTarget::Timer(id)), 0);
+        result
     }
 
     pub fn event_read(&mut self, event: EventTarget) -> Result<u64> {
@@ -635,13 +711,13 @@ impl Files {
         self.events.has_watches()
     }
 
-    pub fn event_watch_targets(&self) -> impl Iterator<Item = (usize, Target)> + '_ {
+    pub fn event_watch_targets(&self) -> impl Iterator<Item = (usize, Target, Option<i32>)> + '_ {
         self.events
             .external_watches()
-            .map(|id| (id, self.ofds[id].expect("live epoll watch").target))
+            .map(|(slot, id, pid)| (slot, self.ofds[id].expect("live epoll watch").target, pid))
     }
 
-    pub fn observe_events(&mut self, observations: &[Option<u16>; MAX_OFD]) {
+    pub fn observe_events(&mut self, observations: &[Option<Readiness>; MAX_WATCHES]) {
         self.events.observe(observations);
     }
 
@@ -658,7 +734,8 @@ impl Files {
         epfd: i32,
         fd: i32,
         op: Control,
-        ready: u16,
+        ready: Readiness,
+        signal_pid: Option<i32>,
     ) -> Result<()> {
         let owner = self.epoll_id(fds, epfd)?;
         let ofd = Self::index(fds, fd)?;
@@ -667,11 +744,11 @@ impl Files {
             _ => None,
         };
         self.events
-            .control(owner, Key { ofd, fd }, nested, op, ready)
+            .control(owner, Key { ofd, fd }, nested, signal_pid, op, ready)
     }
 
-    pub fn epoll_ready(&self, poller: usize, out: &mut [Delivery]) -> usize {
-        self.events.deliveries(poller, out)
+    pub fn epoll_ready(&self, poller: usize, pid: Option<i32>, out: &mut [Delivery]) -> usize {
+        self.events.deliveries(poller, pid, out)
     }
 
     pub fn epoll_delivered(&mut self, poller: usize, events: &[Delivery]) {

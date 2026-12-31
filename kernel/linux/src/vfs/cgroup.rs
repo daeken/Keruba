@@ -66,11 +66,27 @@ impl Vfs<'_> {
             && self.dir(node).is_ok_and(|inode| inode.metadata.nlink != 0)
     }
 
+    pub fn cgroup_parent(&self, group: Node) -> Option<Node> {
+        let mount = self.tmpfs_for(group)?;
+        let inode = self.dir(group).ok()?;
+        (mount.kind == tmpfs::Kind::Cgroup2 && mount.root != group && inode.metadata.nlink != 0)
+            .then_some(inode.parent)
+    }
+
     /// An open control file retains its identity after its group is removed.
     /// Check cgroup_group on the owner before operating on a live group.
     pub fn cgroup_file(&self, node: Node) -> Option<(Node, Field)> {
         let inode = self.inode(node).ok()?;
         Some((inode.parent, inode.cgroup_field?))
+    }
+
+    /// Publish a populated-state change made by the task dispatcher.
+    pub fn notify_cgroup_events(&mut self, group: Node) {
+        if self.cgroup_group(group)
+            && let Some(events) = self.child(group, Field::Events.name())
+        {
+            self.notify_file(events, inotify::MODIFY, None);
+        }
     }
 
     pub fn mount_cgroup2(&mut self, covered: Node, flags: usize) -> Result<()> {

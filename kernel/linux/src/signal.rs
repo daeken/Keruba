@@ -25,6 +25,11 @@ pub const SIG_UNBLOCK: i32 = 1;
 pub const SIG_SETMASK: i32 = 2;
 const UNBLOCKABLE: u64 = (1u64 << (SIGKILL - 1)) | (1u64 << (SIGSTOP - 1));
 const QUEUE: usize = 64;
+pub const SIGNALFD_RECORD: usize = 128;
+
+pub const fn signalfd_mask(mask: u64) -> u64 {
+    mask & !UNBLOCKABLE
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Action {
@@ -71,6 +76,49 @@ impl SignalInfo {
         put32(&mut bytes, 4, self.errno as u32);
         put32(&mut bytes, 8, self.code as u32);
         bytes[16..].copy_from_slice(&self.payload);
+        bytes
+    }
+
+    /// signalfd exposes a fixed layout on both native ABIs, distinct from siginfo_t.
+    pub fn encode_signalfd(&self) -> [u8; SIGNALFD_RECORD] {
+        let mut bytes = [0; SIGNALFD_RECORD];
+        put32(&mut bytes, 0, self.signal as u32);
+        put32(&mut bytes, 4, self.errno as u32);
+        put32(&mut bytes, 8, self.code as u32);
+        match (self.signal, self.code) {
+            (17, 1..=6) => {
+                bytes[12..20].copy_from_slice(&self.payload[..8]);
+                bytes[40..44].copy_from_slice(&self.payload[8..12]);
+                bytes[56..72].copy_from_slice(&self.payload[16..32]);
+            }
+            (_, -2) => {
+                bytes[24..28].copy_from_slice(&self.payload[..4]);
+                bytes[32..36].copy_from_slice(&self.payload[4..8]);
+                bytes[44..48].copy_from_slice(&self.payload[8..12]);
+                bytes[48..56].copy_from_slice(&self.payload[8..16]);
+            }
+            (_, -5) | (29, 1..=6) => {
+                bytes[20..24].copy_from_slice(&self.payload[8..12]);
+                bytes[28..32].copy_from_slice(&self.payload[..4]);
+            }
+            (31, 1..=2) => {
+                bytes[84..88].copy_from_slice(&self.payload[8..12]);
+                bytes[88..96].copy_from_slice(&self.payload[..8]);
+                bytes[96..100].copy_from_slice(&self.payload[12..16]);
+            }
+            (4 | 5 | 7 | 8 | 11, 1..=127) => {
+                bytes[72..80].copy_from_slice(&self.payload[..8]);
+                if self.signal == 7 && matches!(self.code, 4 | 5) {
+                    bytes[80..82].copy_from_slice(&self.payload[8..10]);
+                }
+            }
+            (_, -6 | 0..=i32::MAX) => bytes[12..20].copy_from_slice(&self.payload[..8]),
+            _ => {
+                bytes[12..20].copy_from_slice(&self.payload[..8]);
+                bytes[44..48].copy_from_slice(&self.payload[8..12]);
+                bytes[48..56].copy_from_slice(&self.payload[8..16]);
+            }
+        }
         bytes
     }
 }
@@ -226,6 +274,17 @@ impl Signals {
     /// Uncatchable signals are excluded from synchronous waiting.
     pub fn take_matching(&mut self, wanted: u64) -> Option<SignalInfo> {
         self.take_from(wanted & !UNBLOCKABLE).map(|(info, _)| info)
+    }
+    pub fn signalfd_pending(&self, wanted: u64) -> u8 {
+        let blocked = wanted & self.mask;
+        self.queue[..self.len]
+            .iter()
+            .flatten()
+            .filter(|info| blocked & (1u64 << (info.signal - 1)) != 0)
+            .count() as u8
+    }
+    pub fn take_signalfd(&mut self, wanted: u64) -> Option<SignalInfo> {
+        self.take_matching(wanted & self.mask)
     }
     #[cfg(keruba_x86)]
     pub fn has_matching(&self, wanted: u64) -> bool {

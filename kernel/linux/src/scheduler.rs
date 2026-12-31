@@ -163,6 +163,7 @@ impl Kernel<'_> {
             self.poll_input();
             let now = memory::nanos();
             self.sample_load(now);
+            self.advance_event_timers();
             #[cfg(keruba_network)]
             self.net.poll(now);
             for cpu in 1..self.cpus {

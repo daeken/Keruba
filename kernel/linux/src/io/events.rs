@@ -1,11 +1,12 @@
 //! Syscall ABI for Linux anonymous event descriptors.
 use super::{EINVAL, Kernel};
-use crate::{RETRY, memory, system::RelativeTimeout};
+use crate::{RETRY, State, memory, system::RelativeTimeout};
 use keruba_linux::{
     fd::{
         self, EventTarget, Target,
-        event::{Control, Delivery, Event, MAX_WATCHES},
+        event::{ClockSample, Control, Delivery, Event, MAX_WATCHES, Readiness, TimerSpec},
     },
+    signal::SIGNALFD_RECORD,
     vfs::Result,
 };
 
@@ -15,20 +16,65 @@ const ESPIPE: i32 = 29;
 // x86-64 deliberately uses the packed ABI; AArch64 aligns data to 8 bytes.
 const DATA_OFFSET: usize = if cfg!(keruba_x86) { 4 } else { 8 };
 const EVENT_SIZE: usize = DATA_OFFSET + 8;
+const NS_PER_SEC: u64 = 1_000_000_000;
 
 #[cfg(all(test, not(any(feature = "disk", keruba_network))))]
 mod tests;
 
 impl Kernel<'_> {
+    fn event_clock(&self) -> ClockSample {
+        ClockSample {
+            monotonic: memory::nanos(),
+            realtime_offset: self.realtime_offset,
+        }
+    }
+
+    pub(crate) fn advance_event_timers(&mut self) {
+        self.files.advance_timers(self.event_clock());
+    }
+
+    pub(super) fn event_readiness(
+        &self,
+        event: EventTarget,
+        registration: Option<i32>,
+    ) -> Result<Readiness> {
+        #[cfg(feature = "disk")]
+        if let EventTarget::Inotify(id) = event {
+            return Ok(self.inotify_ready(id).into());
+        }
+        if let EventTarget::Signal(id) = event {
+            let mask = self.files.signalfd_mask(id)?;
+            let reader = if let Some(pid) = registration {
+                self.tasks.iter().find(|task| {
+                    task.pid == pid
+                        && matches!(task.state, State::Live | State::Stopped | State::Vfork)
+                })
+            } else {
+                Some(self.task())
+            };
+            let signals = reader.map_or(0, |task| task.signals.signalfd_pending(mask));
+            return Ok(Readiness {
+                mask: if signals != 0 { fd::POLLIN } else { 0 },
+                signals,
+            });
+        }
+        self.files
+            .poll_target_for(Target::Event(event), Some(self.task().pid))
+            .map(Readiness::from)
+    }
+
     pub(crate) fn refresh_events(&mut self) {
+        self.advance_event_timers();
         if !self.files.has_event_watches() {
             return;
         }
-        let mut observed = [None; fd::MAX_OFD];
-        for (ofd, target) in self.files.event_watch_targets() {
-            if observed[ofd].is_none() {
-                observed[ofd] = Some(self.ready_target(target).unwrap_or(fd::POLLERR));
-            }
+        let mut observed = [None; MAX_WATCHES];
+        for (slot, target, registration) in self.files.event_watch_targets() {
+            let ready = match target {
+                Target::Event(event) => self.event_readiness(event, registration),
+                _ => self.ready_target(target).map(Readiness::from),
+            };
+            observed[slot] = Some(ready.unwrap_or_else(|_| Readiness::from(fd::POLLERR)));
         }
         self.files.observe_events(&observed);
     }
@@ -65,9 +111,20 @@ impl Kernel<'_> {
             return Err(EPERM);
         }
         self.refresh_events();
-        let ready = self.ready_target(target)?;
-        self.files
-            .epoll_ctl(&self.tasks[self.current].fds, epfd, fd, op, ready)?;
+        let ready = match target {
+            Target::Event(event) => self.event_readiness(event, None)?,
+            _ => self.ready_target(target)?.into(),
+        };
+        let signal_pid =
+            matches!(target, Target::Event(EventTarget::Signal(_))).then_some(self.task().pid);
+        self.files.epoll_ctl(
+            &self.tasks[self.current].fds,
+            epfd,
+            fd,
+            op,
+            ready,
+            signal_pid,
+        )?;
         Ok(0)
     }
 
@@ -88,9 +145,11 @@ impl Kernel<'_> {
         let expired = self.sleep_deadline(timeout)?;
         self.refresh_events();
         let mut events = [Delivery::default(); MAX_WATCHES];
-        let count = self
-            .files
-            .epoll_ready(poller, &mut events[..max.min(MAX_WATCHES)]);
+        let count = self.files.epoll_ready(
+            poller,
+            Some(self.task().pid),
+            &mut events[..max.min(MAX_WATCHES)],
+        );
         if count == 0 {
             return if expired { Ok(0) } else { Err(RETRY) };
         }
@@ -131,8 +190,64 @@ impl Kernel<'_> {
                 let result = self.epoll_wait(a, timeout);
                 self.complete_poll(result)
             }
+            74 => self.signalfd4(a),
+            85 => self
+                .files
+                .timerfd_create(fds, a[0] as i32, a[1] as u32)
+                .map(|fd| fd as usize),
+            86 => self.timerfd_settime(a),
+            87 => self.timerfd_gettime(a[0] as i32, a[1]),
             _ => unreachable!(),
         }
+    }
+
+    fn signalfd4(&mut self, a: [usize; 6]) -> Result<usize> {
+        if a[2] != 8 {
+            return Err(EINVAL);
+        }
+        let mut mask = [0; 8];
+        self.copyin(a[1], &mut mask)?;
+        let task = &mut self.tasks[self.current];
+        self.files
+            .signalfd4(
+                &mut task.fds,
+                a[0] as i32,
+                u64::from_le_bytes(mask),
+                a[3] as u32,
+                task.pid,
+            )
+            .map(|fd| fd as usize)
+    }
+
+    fn timerfd_id(&self, fd: i32) -> Result<usize> {
+        match self.fd_target(fd)? {
+            Target::Event(EventTarget::Timer(id)) => Ok(id),
+            _ => Err(EINVAL),
+        }
+    }
+
+    fn timerfd_settime(&mut self, a: [usize; 6]) -> Result<usize> {
+        let mut raw = [0; 32];
+        self.copyin(a[2], &mut raw)?;
+        let spec = TimerSpec {
+            interval: parse_duration(&raw[..16])?,
+            value: parse_duration(&raw[16..])?,
+        };
+        let id = self.timerfd_id(a[0] as i32)?;
+        let previous = self
+            .files
+            .timerfd_settime(id, a[1] as u32, spec, self.event_clock())?;
+        if a[3] != 0 {
+            self.copyout(a[3], &timer_spec_bytes(previous))?;
+        }
+        Ok(0)
+    }
+
+    fn timerfd_gettime(&mut self, fd: i32, out: usize) -> Result<usize> {
+        let id = self.timerfd_id(fd)?;
+        let spec = self.files.timerfd_gettime(id, self.event_clock())?;
+        self.copyout(out, &timer_spec_bytes(spec))?;
+        Ok(0)
     }
 
     pub(super) fn transfer_event(
@@ -143,16 +258,20 @@ impl Kernel<'_> {
         num: usize,
         iov: &[(usize, usize)],
     ) -> Result<usize> {
+        #[cfg(feature = "disk")]
+        if let EventTarget::Inotify(id) = event {
+            return self.inotify_transfer(id, pos, flags, num, iov);
+        }
         if pos.is_some() {
             return Err(ESPIPE);
-        }
-        if !matches!(event, EventTarget::Counter(_)) {
-            return Err(EINVAL);
         }
         if iov.iter().any(|&(_, length)| length > isize::MAX as usize) {
             return Err(EINVAL);
         }
         if num == 64 || num == 66 {
+            if !matches!(event, EventTarget::Counter(_)) {
+                return Err(EINVAL);
+            }
             let mut done = 0;
             for &(address, length) in iov {
                 if num == 66 && length == 0 {
@@ -176,6 +295,12 @@ impl Kernel<'_> {
             }
             return Ok(done);
         }
+        if let EventTarget::Signal(id) = event {
+            return self.read_signalfd(id, flags, iov);
+        }
+        if !matches!(event, EventTarget::Counter(_) | EventTarget::Timer(_)) {
+            return Err(EINVAL);
+        }
         if iov.iter().map(|&(_, length)| length.min(8)).sum::<usize>() < 8 {
             return Err(EINVAL);
         }
@@ -188,7 +313,12 @@ impl Kernel<'_> {
                 break;
             }
         }
-        let value = match self.files.event_read(event) {
+        let result = if let EventTarget::Timer(id) = event {
+            self.files.timerfd_read(id, self.event_clock())
+        } else {
+            self.files.event_read(event)
+        };
+        let value = match result {
             Ok(value) => value.to_le_bytes(),
             Err(error) => return self.transfer_result(Err(error), flags),
         };
@@ -203,4 +333,81 @@ impl Kernel<'_> {
         }
         Ok(8)
     }
+
+    fn read_signalfd(&mut self, id: usize, flags: u32, iov: &[(usize, usize)]) -> Result<usize> {
+        let total = iov
+            .iter()
+            .fold(0usize, |total, &(_, len)| total.saturating_add(len));
+        if total < SIGNALFD_RECORD {
+            return Err(EINVAL);
+        }
+        let mask = self.files.signalfd_mask(id)?;
+        let mut done = 0;
+        while total - done >= SIGNALFD_RECORD && self.task().signals.signalfd_pending(mask) != 0 {
+            if let Err(error) = self.signal_buffer(iov, done, &[0; SIGNALFD_RECORD], false) {
+                return if done == 0 { Err(error) } else { Ok(done) };
+            }
+            let signal = self
+                .task_mut()
+                .signals
+                .take_signalfd(mask)
+                .expect("pending blocked signal");
+            self.signal_buffer(iov, done, &signal.encode_signalfd(), true)?;
+            done += SIGNALFD_RECORD;
+        }
+        if done == 0 {
+            self.transfer_result(Err(super::EAGAIN), flags)
+        } else {
+            Ok(done)
+        }
+    }
+
+    fn signal_buffer(
+        &mut self,
+        iov: &[(usize, usize)],
+        mut offset: usize,
+        record: &[u8],
+        write: bool,
+    ) -> Result<()> {
+        let mut done = 0;
+        for &(start, length) in iov {
+            if offset >= length {
+                offset -= length;
+                continue;
+            }
+            let n = (length - offset).min(record.len() - done);
+            let address = start.checked_add(offset).ok_or(EFAULT)?;
+            if write {
+                self.copyout(address, &record[done..done + n])?;
+            } else {
+                self.check_write(address, n)?;
+            }
+            offset = 0;
+            done += n;
+            if done == record.len() {
+                return Ok(());
+            }
+        }
+        Err(EFAULT)
+    }
+}
+
+fn parse_duration(bytes: &[u8]) -> Result<u64> {
+    let sec = i64::from_le_bytes(bytes[..8].try_into().unwrap());
+    let nanos = u64::from_le_bytes(bytes[8..].try_into().unwrap());
+    if sec < 0 || nanos >= NS_PER_SEC {
+        return Err(EINVAL);
+    }
+    Ok((sec as u64)
+        .saturating_mul(NS_PER_SEC)
+        .saturating_add(nanos))
+}
+
+fn timer_spec_bytes(spec: TimerSpec) -> [u8; 32] {
+    let mut bytes = [0; 32];
+    for (raw, nanos) in bytes.chunks_exact_mut(16).zip([spec.interval, spec.value]) {
+        raw[..8].copy_from_slice(&(nanos / NS_PER_SEC).to_le_bytes());
+        raw[8..].copy_from_slice(&(nanos % NS_PER_SEC).to_le_bytes());
+    }
+    bytes
 }

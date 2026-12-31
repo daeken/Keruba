@@ -121,6 +121,10 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         231 => 94,            // exit_group
         233 => 21,            // epoll_ctl (packed native layout selected in io)
         234 => 131,           // tgkill
+        #[cfg(feature = "disk")]
+        254 => 27,            // inotify_add_watch
+        #[cfg(feature = "disk")]
+        255 => 28,            // inotify_rm_watch
         258 => 34,            // mkdirat
         260 => 54,            // fchownat
         262 => 79,            // newfstatat (native output layout selected in sysfs)
@@ -135,12 +139,18 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         271 => 73,            // ppoll
         280 => 88,            // utimensat
         281 => 22,            // epoll_pwait
+        283 => 85,            // timerfd_create
         285 => 47,            // fallocate
+        286 => 86,            // timerfd_settime
+        287 => 87,            // timerfd_gettime
         288 => 242,           // accept4
+        289 => 74,            // signalfd4
         290 => 19,            // eventfd2
         291 => 20,            // epoll_create1
         292 => 24,            // dup3
         293 => 59,            // pipe2
+        #[cfg(feature = "disk")]
+        294 => 26,            // inotify_init1
         302 => 261,           // prlimit64
         306 => 267,           // syncfs
         309 => 168,           // getcpu
@@ -212,6 +222,8 @@ impl Kernel<'_> {
             213 if a0 as i32 <= 0 => Err(22),
             213 => self.dispatch(20, [0; 6]), // epoll_create
             232 => self.dispatch(22, [a0, a1, a2, a3, 0, 0]), // epoll_wait
+            #[cfg(feature = "disk")]
+            253 => self.dispatch(26, [0; 6]), // inotify_init
             235 => self.utime_x86(AT_FDCWD as i32, a0, a1, true), // utimes
             257 => self.dispatch(56, [a0, a1, sysfs::from_x86_open(a2), a3, 0, 0]), // openat
             261 => self.utime_x86(a0 as i32, a1, a2, true), // futimesat
@@ -226,6 +238,7 @@ impl Kernel<'_> {
                 }
                 result
             }
+            282 => self.dispatch(74, [a0, a1, a2, 0, 0, 0]), // signalfd
             284 => self.dispatch(19, [a0, 0, 0, 0, 0, 0]), // eventfd
             297 => self.signal_call(240, a),               // rt_tgsigqueueinfo
             _ => self.dispatch(common_number(n).ok_or(38)?, a),

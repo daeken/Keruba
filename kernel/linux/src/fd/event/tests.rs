@@ -13,13 +13,13 @@ fn event(files: &Files, fds: &Fds, fd: i32) -> EventTarget {
 
 fn control(files: &mut Files, fds: &Fds, epoll: i32, fd: i32, op: Control) -> Result<()> {
     let ready = files.poll(fds, fd)?;
-    files.epoll_ctl(fds, epoll, fd, op, ready)
+    files.epoll_ctl(fds, epoll, fd, op, ready.into(), None)
 }
 
 fn collect(files: &mut Files, fds: &Fds, poller: i32, limit: usize) -> Vec<Event> {
     let id = files.epoll_id(fds, poller).unwrap();
     let mut ready = [Delivery::default(); MAX_WATCHES];
-    let len = files.epoll_ready(id, &mut ready[..limit]);
+    let len = files.epoll_ready(id, None, &mut ready[..limit]);
     files.epoll_delivered(id, &ready[..len]);
     ready[..len].iter().map(|r| r.event).collect()
 }
@@ -185,4 +185,62 @@ fn level_triggered_delivery_rotates_and_nested_graph_is_bounded() {
     files.event_read(event(&files, &fds, other)).unwrap();
     assert_eq!(files.poll(&fds, pollers[0]), Ok(0));
     assert!(collect(&mut files, &fds, pollers[0], 1).is_empty());
+}
+
+#[test]
+fn signal_and_timer_descriptions_share_state_across_fork_and_restart_clean_on_reuse() {
+    let mut arena = [0; 4096];
+    let mut vfs = Vfs::new(&mut arena);
+    let mut files = Files::new();
+    let mut parent = Fds::new();
+    let timer = files.timerfd_create(&mut parent, 1, 0).unwrap();
+    let signal = files.signalfd4(&mut parent, -1, 1 << 9, 0, 1).unwrap();
+    let timer_target = event(&files, &parent, timer);
+    let signal_target = event(&files, &parent, signal);
+    let EventTarget::Timer(timer_id) = timer_target else {
+        unreachable!()
+    };
+    let EventTarget::Signal(signal_id) = signal_target else {
+        unreachable!()
+    };
+    let spec = TimerSpec {
+        interval: 5,
+        value: 10,
+    };
+    files
+        .timerfd_settime(
+            timer_id,
+            1,
+            spec,
+            ClockSample {
+                monotonic: 0,
+                realtime_offset: 0,
+            },
+        )
+        .unwrap();
+
+    let mut child = files.fork(&parent).unwrap();
+    let alias = files.dup_min(&mut child, signal, 0, false).unwrap();
+    assert_eq!(files.signalfd4(&mut child, alias, 1 << 16, 0, 2), Ok(alias));
+    assert_eq!(files.signalfd_mask(signal_id), Ok(1 << 16));
+    files.close_all(&mut parent, &mut vfs, |_| {}).unwrap();
+    let now = ClockSample {
+        monotonic: 20,
+        realtime_offset: 0,
+    };
+    files.advance_timers(now);
+    assert_eq!(files.poll(&child, timer), Ok(POLLIN));
+    assert_eq!(files.timerfd_read(timer_id, now), Ok(3));
+    assert_eq!(files.timerfd_read(timer_id, now), Err(EAGAIN));
+    files.close_all(&mut child, &mut vfs, |_| {}).unwrap();
+
+    let timer = files.timerfd_create(&mut parent, 1, 0).unwrap();
+    let signal = files.signalfd4(&mut parent, -1, 1 << 11, 0, 1).unwrap();
+    assert_eq!(event(&files, &parent, timer), timer_target);
+    assert_eq!(event(&files, &parent, signal), signal_target);
+    assert_eq!(
+        files.timerfd_gettime(timer_id, now),
+        Ok(TimerSpec::default())
+    );
+    assert_eq!(files.signalfd_mask(signal_id), Ok(1 << 11));
 }

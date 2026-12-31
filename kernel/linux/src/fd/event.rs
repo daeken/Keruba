@@ -1,8 +1,14 @@
 //! Anonymous event descriptors and bounded epoll interest lists.
 use super::{EAGAIN, EBADF, EINVAL, ENFILE, POLLERR, POLLHUP, POLLIN, POLLOUT, Result};
+use timer::Timer;
+
+mod timer;
+pub use timer::{ClockSample, TimerSpec};
 
 const MAX_COUNTERS: usize = 32;
 const MAX_POLLERS: usize = 16;
+const MAX_SIGNALFDS: usize = 16;
+const MAX_TIMERFDS: usize = 32;
 pub const MAX_WATCHES: usize = 128;
 const MAX_NESTING: usize = 4;
 const EVENTFD_MAX: u64 = u64::MAX - 1;
@@ -16,6 +22,10 @@ const IMPLICIT: u16 = POLLERR | POLLHUP;
 pub enum EventTarget {
     Counter(usize),
     Poller(usize),
+    Signal(usize),
+    Timer(usize),
+    #[cfg(feature = "disk")]
+    Inotify(usize),
 }
 
 impl EventTarget {
@@ -23,6 +33,10 @@ impl EventTarget {
         match self {
             Self::Counter(_) => b"anon_inode:[eventfd]",
             Self::Poller(_) => b"anon_inode:[eventpoll]",
+            Self::Signal(_) => b"anon_inode:[signalfd]",
+            Self::Timer(_) => b"anon_inode:[timerfd]",
+            #[cfg(feature = "disk")]
+            Self::Inotify(_) => b"anon_inode:inotify",
         }
     }
 }
@@ -44,6 +58,18 @@ pub enum Control {
 pub struct Delivery {
     pub event: Event,
     slot: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Readiness {
+    pub mask: u16,
+    pub signals: u8,
+}
+
+impl From<u16> for Readiness {
+    fn from(mask: u16) -> Self {
+        Self { mask, signals: 0 }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -70,8 +96,10 @@ struct Watch {
     owner: usize,
     key: Key,
     nested: Option<usize>,
+    signal_pid: Option<i32>,
     event: Event,
     ready: u16,
+    signals: u8,
     pending: bool,
     enabled: bool,
 }
@@ -101,6 +129,16 @@ impl Watch {
         triggered
     }
 
+    fn observe_source(&mut self, ready: Readiness, exclusive: &mut bool) -> bool {
+        let wake = if ready.signals > self.signals {
+            POLLIN
+        } else {
+            0
+        };
+        self.signals = ready.signals;
+        self.observe(ready.mask, wake, exclusive)
+    }
+
     fn available(self) -> bool {
         self.enabled && self.pending && self.ready != 0
     }
@@ -109,9 +147,13 @@ impl Watch {
 pub(super) struct Events {
     counters: [Option<Counter>; MAX_COUNTERS],
     cursor: [Option<usize>; MAX_POLLERS],
+    signal_masks: [Option<u64>; MAX_SIGNALFDS],
+    timers: [Option<Timer>; MAX_TIMERFDS],
+    timer_count: usize,
     watches: [Option<Watch>; MAX_WATCHES],
     watch_count: usize,
     nested_count: usize,
+    signal_count: usize,
 }
 
 impl Events {
@@ -119,9 +161,13 @@ impl Events {
         Self {
             counters: [None; MAX_COUNTERS],
             cursor: [None; MAX_POLLERS],
+            signal_masks: [None; MAX_SIGNALFDS],
+            timers: [None; MAX_TIMERFDS],
+            timer_count: 0,
             watches: [None; MAX_WATCHES],
             watch_count: 0,
             nested_count: 0,
+            signal_count: 0,
         }
     }
 
@@ -144,13 +190,93 @@ impl Events {
         Ok(EventTarget::Poller(id))
     }
 
+    pub(super) fn signalfd(&mut self, mask: u64) -> Result<EventTarget> {
+        let id = self
+            .signal_masks
+            .iter()
+            .position(Option::is_none)
+            .ok_or(ENFILE)?;
+        self.signal_masks[id] = Some(mask);
+        Ok(EventTarget::Signal(id))
+    }
+
+    pub(super) fn signal_mask(&self, id: usize) -> Result<u64> {
+        self.signal_masks[id].ok_or(EBADF)
+    }
+
+    pub(super) fn set_signal_mask(
+        &mut self,
+        id: usize,
+        ofd: usize,
+        pid: i32,
+        mask: u64,
+    ) -> Result<()> {
+        *self.signal_masks[id].as_mut().ok_or(EBADF)? = mask;
+        for watch in self.watches.iter_mut().flatten() {
+            if watch.key.ofd == ofd && watch.signal_pid == Some(pid) {
+                // Linux wakes the registration task's signal wait queue after changing the mask.
+                watch.ready = 0;
+                watch.signals = 0;
+                watch.pending = false;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn timerfd(&mut self, clock: i32) -> Result<EventTarget> {
+        let timer = Timer::new(clock)?;
+        let id = self.timers.iter().position(Option::is_none).ok_or(ENFILE)?;
+        self.timers[id] = Some(timer);
+        self.timer_count += 1;
+        Ok(EventTarget::Timer(id))
+    }
+
+    pub(super) fn advance_timers(&mut self, clock: ClockSample) -> u32 {
+        let mut wake = 0;
+        if self.timer_count != 0 {
+            for (id, timer) in self.timers.iter_mut().enumerate() {
+                if let Some(timer) = timer
+                    && timer.advance(clock)
+                {
+                    wake |= 1 << id;
+                }
+            }
+        }
+        wake
+    }
+
+    pub(super) fn set_timer(
+        &mut self,
+        id: usize,
+        flags: u32,
+        spec: TimerSpec,
+        clock: ClockSample,
+    ) -> Result<TimerSpec> {
+        self.timers[id]
+            .as_mut()
+            .ok_or(EBADF)?
+            .set(flags, spec, clock)
+    }
+
+    pub(super) fn get_timer(&mut self, id: usize, clock: ClockSample) -> Result<TimerSpec> {
+        let timer = self.timers[id].as_mut().ok_or(EBADF)?;
+        timer.advance(clock);
+        Ok(timer.get(clock))
+    }
+
+    pub(super) fn read_timer(&mut self, id: usize, clock: ClockSample) -> Result<u64> {
+        self.timers[id].as_mut().ok_or(EBADF)?.read(clock)
+    }
+
     pub(super) fn release(&mut self, ofd: usize, event: Option<EventTarget>) {
         if self.has_watches() {
             for slot in &mut self.watches {
                 if slot.is_some_and(|w| {
                     w.key.ofd == ofd || event == Some(EventTarget::Poller(w.owner))
                 }) {
-                    self.nested_count -= usize::from(slot.take().unwrap().nested.is_some());
+                    let watch = slot.take().unwrap();
+                    self.nested_count -= usize::from(watch.nested.is_some());
+                    self.signal_count -= usize::from(watch.signal_pid.is_some());
                     self.watch_count -= 1;
                 }
             }
@@ -159,6 +285,13 @@ impl Events {
         match event {
             Some(EventTarget::Counter(id)) => self.counters[id] = None,
             Some(EventTarget::Poller(id)) => self.cursor[id] = None,
+            Some(EventTarget::Signal(id)) => self.signal_masks[id] = None,
+            Some(EventTarget::Timer(id)) => {
+                self.timers[id] = None;
+                self.timer_count -= 1;
+            }
+            #[cfg(feature = "disk")]
+            Some(EventTarget::Inotify(_)) => {}
             None => {}
         }
     }
@@ -185,16 +318,20 @@ impl Events {
         Ok(())
     }
 
-    pub(super) fn ready(&self, target: EventTarget) -> u16 {
+    pub(super) fn ready(&self, target: EventTarget, pid: Option<i32>) -> u16 {
         match target {
             EventTarget::Counter(id) => self.counters[id].map_or(0, Counter::ready),
             EventTarget::Poller(id) => {
-                if self.readable_pollers() & (1 << id) != 0 {
+                if self.readable_for(pid) & (1 << id) != 0 {
                     POLLIN
                 } else {
                     0
                 }
             }
+            EventTarget::Signal(_) => 0,
+            EventTarget::Timer(id) => self.timers[id].map_or(0, Timer::ready),
+            #[cfg(feature = "disk")]
+            EventTarget::Inotify(_) => 0,
         }
     }
 
@@ -202,11 +339,16 @@ impl Events {
         self.watch_count != 0
     }
 
-    pub(super) fn external_watches(&self) -> impl Iterator<Item = usize> + '_ {
-        self.watches
-            .iter()
-            .flatten()
-            .filter_map(|w| w.nested.is_none().then_some(w.key.ofd))
+    pub(super) fn external_watches(
+        &self,
+    ) -> impl Iterator<Item = (usize, usize, Option<i32>)> + '_ {
+        self.watches.iter().enumerate().filter_map(|(slot, watch)| {
+            let watch = watch.as_ref()?;
+            watch
+                .nested
+                .is_none()
+                .then_some((slot, watch.key.ofd, watch.signal_pid))
+        })
     }
 
     pub(super) fn control(
@@ -214,8 +356,9 @@ impl Events {
         owner: usize,
         key: Key,
         nested: Option<usize>,
+        signal_pid: Option<i32>,
         op: Control,
-        ready: u16,
+        ready: Readiness,
     ) -> Result<()> {
         if nested == Some(owner) {
             return Err(EINVAL);
@@ -224,7 +367,7 @@ impl Events {
             .watches
             .iter()
             .position(|w| w.is_some_and(|w| w.owner == owner && w.key == key));
-        let (slot, event) = match op {
+        let (slot, event, registration) = match op {
             Control::Add(event) => {
                 if event.mask & EPOLLEXCLUSIVE != 0
                     && (nested.is_some()
@@ -246,11 +389,13 @@ impl Events {
                 let free = self.watches.iter().position(Option::is_none).ok_or(28)?;
                 self.watch_count += 1;
                 self.nested_count += usize::from(nested.is_some());
-                (free, event)
+                self.signal_count += usize::from(signal_pid.is_some());
+                (free, event, signal_pid)
             }
             Control::Delete => {
                 let old = self.watches[slot.ok_or(2)?].take().unwrap();
                 self.nested_count -= usize::from(old.nested.is_some());
+                self.signal_count -= usize::from(old.signal_pid.is_some());
                 self.watch_count -= 1;
                 self.refresh_nested(0);
                 return Ok(());
@@ -260,22 +405,32 @@ impl Events {
                     return Err(EINVAL);
                 }
                 let slot = slot.ok_or(2)?;
-                if self.watches[slot].is_some_and(Watch::exclusive) {
+                let old = self.watches[slot].unwrap();
+                if old.exclusive() {
                     return Err(EINVAL);
                 }
-                (slot, event)
+                (slot, event, old.signal_pid)
             }
         };
         let mut watch = Watch {
             owner,
             key,
             nested,
+            signal_pid: registration,
             event,
             ready: 0,
+            signals: 0,
             pending: false,
             enabled: true,
         };
-        let pending = watch.observe(ready, 0, &mut false);
+        let pending = watch.observe_source(
+            if registration == signal_pid {
+                ready
+            } else {
+                Readiness::default()
+            },
+            &mut false,
+        );
         self.watches[slot] = Some(watch);
         self.refresh_nested(if pending { 1 << owner } else { 0 });
         Ok(())
@@ -299,15 +454,15 @@ impl Events {
         Err(40)
     }
 
-    pub(super) fn observe(&mut self, observations: &[Option<u16>; super::MAX_OFD]) {
+    pub(super) fn observe(&mut self, observations: &[Option<Readiness>; MAX_WATCHES]) {
         let mut exclusive = [false; super::MAX_OFD];
         let mut pending = 0;
-        for watch in self.watches.iter_mut().flatten() {
+        for (watch, ready) in self.watches.iter_mut().zip(observations) {
+            let (Some(watch), Some(ready)) = (watch, ready) else {
+                continue;
+            };
             let ofd = watch.key.ofd;
-            if watch.nested.is_none()
-                && let Some(ready) = observations[ofd]
-                && watch.observe(ready, 0, &mut exclusive[ofd])
-            {
+            if watch.observe_source(*ready, &mut exclusive[ofd]) {
                 pending |= 1 << watch.owner;
             }
         }
@@ -338,6 +493,34 @@ impl Events {
             .fold(0, |mask, w| mask | (1 << w.owner))
     }
 
+    fn readable_for(&self, pid: Option<i32>) -> u32 {
+        if self.signal_count == 0 || pid.is_none() {
+            return self.readable_pollers();
+        }
+        let mut readable = 0;
+        for _ in 0..=MAX_NESTING {
+            let next = self
+                .watches
+                .iter()
+                .flatten()
+                .filter(|w| Self::visible(w, pid, readable))
+                .fold(readable, |mask, w| mask | (1 << w.owner));
+            if next == readable {
+                break;
+            }
+            readable = next;
+        }
+        readable
+    }
+
+    fn visible(watch: &Watch, pid: Option<i32>, readable: u32) -> bool {
+        watch.available()
+            && (pid.is_none() || watch.signal_pid.is_none() || watch.signal_pid == pid)
+            && watch
+                .nested
+                .is_none_or(|child| readable & (1 << child) != 0)
+    }
+
     pub(super) fn refresh_nested(&mut self, mut notified: u32) {
         if self.nested_count == 0 {
             return;
@@ -366,8 +549,9 @@ impl Events {
         }
     }
 
-    pub(super) fn deliveries(&self, owner: usize, out: &mut [Delivery]) -> usize {
+    pub(super) fn deliveries(&self, owner: usize, pid: Option<i32>, out: &mut [Delivery]) -> usize {
         let start = self.cursor[owner].expect("open epoll descriptor");
+        let readable = self.readable_for(pid);
         let mut count = 0;
         for slot in (start..MAX_WATCHES).chain(0..start) {
             if count == out.len() {
@@ -375,7 +559,7 @@ impl Events {
             }
             if let Some(w) = self.watches[slot]
                 && w.owner == owner
-                && w.available()
+                && Self::visible(&w, pid, readable)
             {
                 out[count] = Delivery {
                     event: Event {
