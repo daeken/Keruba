@@ -49,6 +49,8 @@ pub struct Tty {
     pub session: i32,
     pub winsize: [u8; 8],
     settings: [u8; 36],
+    // BOTHER retains explicit termios2 speeds across legacy TCSETS.
+    speeds: [u32; 2],
     data: [u8; CAP],
     marks: [u8; CAP],
     head: usize,
@@ -83,6 +85,7 @@ impl Tty {
             session: 0,
             winsize: [0; 8],
             settings,
+            speeds: [0; 2],
             data: [0; CAP],
             marks: [0; CAP],
             head: 0,
@@ -465,6 +468,44 @@ impl Tty {
     pub fn termios(&self) -> [u8; 36] {
         self.settings
     }
+    /// The asm-generic termios2 layout appends numeric input/output rates.
+    /// Conventional speeds come from c_cflag. A zero input code follows
+    /// the output speed. The serial backend is virtual and has no divider.
+    pub fn termios2(&self) -> [u8; 44] {
+        const MASK: u32 = 0x100f;
+        fn baud(code: u32, explicit: u32) -> u32 {
+            const STANDARD: [u32; 16] = [
+                0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400,
+            ];
+            const EXTENDED: [u32; 15] = [
+                57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000,
+                2000000, 2500000, 3000000, 3500000, 4000000,
+            ];
+            match code {
+                0x1000 => explicit,
+                0x1001..=0x100f => EXTENDED[(code - 0x1001) as usize],
+                _ => STANDARD[code as usize],
+            }
+        }
+        let flags = self.word(8);
+        let output = baud(flags & MASK, self.speeds[1]);
+        let input = match (flags >> 16) & MASK {
+            0 => output,
+            code => baud(code, self.speeds[0]),
+        };
+        let mut bytes = [0; 44];
+        bytes[..36].copy_from_slice(&self.settings);
+        bytes[36..40].copy_from_slice(&input.to_le_bytes());
+        bytes[40..].copy_from_slice(&output.to_le_bytes());
+        bytes
+    }
+    pub fn set_termios2(&mut self, bytes: [u8; 44], flush: bool) {
+        self.speeds = [
+            u32::from_le_bytes(bytes[36..40].try_into().unwrap()),
+            u32::from_le_bytes(bytes[40..].try_into().unwrap()),
+        ];
+        self.set_termios(bytes[..36].try_into().unwrap(), flush);
+    }
     pub fn set_termios(&mut self, bytes: [u8; 36], flush: bool) {
         let was_canonical = self.word(12) & ICANON != 0;
         self.settings = bytes;
@@ -503,6 +544,28 @@ impl Default for Tty {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn termios2_round_trips_standard_and_explicit_rates() {
+        let mut tty = Tty::serial();
+        let mut settings = tty.termios2();
+        assert_eq!(&settings[..36], &tty.termios());
+        assert_eq!(&settings[36..40], &115200u32.to_le_bytes());
+        assert_eq!(&settings[40..], &115200u32.to_le_bytes());
+        assert_eq!(&Tty::new().termios2()[40..], &38400u32.to_le_bytes());
+        settings[8..12].copy_from_slice(&0x1000_1000u32.to_le_bytes());
+        settings[36..40].copy_from_slice(&33333u32.to_le_bytes());
+        settings[40..].copy_from_slice(&44444u32.to_le_bytes());
+        tty.set_termios2(settings, false);
+        assert_eq!(tty.termios2(), settings);
+        let mut old = tty.termios();
+        old[8..12].copy_from_slice(&0x000d_1000u32.to_le_bytes());
+        tty.set_termios(old, false);
+        assert_eq!(&tty.termios2()[36..40], &9600u32.to_le_bytes());
+        assert_eq!(&tty.termios2()[40..], &44444u32.to_le_bytes());
+        old[8..12].copy_from_slice(&0x100fu32.to_le_bytes());
+        tty.set_termios(old, false);
+        assert_eq!(&tty.termios2()[36..40], &4000000u32.to_le_bytes());
+    }
     #[test]
     fn serial_flow_waits_for_a_complete_record_and_resumes_once() {
         let mut tty = Tty::serial();

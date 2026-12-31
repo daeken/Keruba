@@ -278,6 +278,9 @@ impl Kernel<'_> {
         }
         let stat = self.fs.stat(node)?;
         let mut target = fd::Target::File(node);
+        let serial = !path_only
+            && stat.mode & vfs::S_IFMT == vfs::S_IFCHR
+            && (stat.major, stat.minor) == keruba_linux::tty::SERIAL;
         if !path_only && stat.mode & vfs::S_IFMT == vfs::S_IFCHR {
             let sid = self.task().sid;
             match (stat.major, stat.minor) {
@@ -321,22 +324,32 @@ impl Kernel<'_> {
             saved_flags,
             flags & fd::O_CLOEXEC != 0,
         );
-        if let fd::Target::Pty { master, id, .. } = target {
-            if installed.is_err() {
+        if installed.is_err() {
+            if let fd::Target::Pty { master, id, .. } = target {
                 self.files.ptys.close(id, master, &mut self.fs)?;
-            } else if !master && flags & O_NOCTTY == 0 {
-                let sid = self.task().sid;
-                let pgid = self.task().pgid;
-                if self.task().pid == sid
-                    && sid != self.tty.session
-                    && self.files.ptys.controlling(sid).is_none()
-                {
-                    let tty = self.files.ptys.tty_mut(id).expect("open slave");
-                    if tty.session == 0 {
-                        tty.session = sid;
-                        tty.fg = pgid
-                    }
-                }
+            }
+            return installed;
+        }
+        // A session leader acquires an unowned serial port or PTY slave on
+        // open. Neither /dev/console nor a lookup via /dev/tty can assign it.
+        let sid = self.task().sid;
+        let pgid = self.task().pgid;
+        if flags & O_NOCTTY == 0
+            && self.task().pid == sid
+            && sid > 0
+            && sid != self.tty.session
+            && self.files.ptys.controlling(sid).is_none()
+        {
+            let tty = match target {
+                fd::Target::Pty {
+                    master: false, id, ..
+                } => self.files.ptys.tty_mut(id).expect("open slave"),
+                _ if serial => &mut self.tty,
+                _ => return installed,
+            };
+            if tty.session == 0 {
+                tty.session = sid;
+                tty.fg = pgid;
             }
         }
         installed

@@ -577,6 +577,16 @@ impl Kernel<'_> {
         let tty = self.tty_for(target)?;
         match request {
             0x5401 => self.copyout(arg, &tty.termios())?,
+            0x802c542a => self.copyout(arg, &tty.termios2())?, // TCGETS2
+            0x402c542b..=0x402c542d => {
+                let mut data = [0; 44];
+                self.copyin(arg, &mut data)?;
+                if request != 0x402c542b && !matches!(target, Target::Pty { .. }) {
+                    self.uart.sync()
+                }
+                self.tty_for_mut(target)?
+                    .set_termios2(data, request == 0x402c542d);
+            }
             0x5402..=0x5404 => {
                 let mut data = [0; 36];
                 self.copyin(arg, &mut data)?;
