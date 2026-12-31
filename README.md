@@ -51,6 +51,12 @@ second and `cat /mnt/root/hello` over SSH. After shutdown,
 `python3 -B compat/ext4/fixture.py check --x86_64 x64.img` checks a
 private copy.
 
+You can also [install BusyBox from inside Keruba](compat/ext4/INSTALL.md#install-on-x86-64).
+That path boots an initramfs once to populate an empty filesystem,
+then boots the installed disk directly. With the Linux reference image,
+the installer can check the same disk from Linux and exchange a compressed
+application tree between the two kernels.
+
 On a Ryzen 7 3700X with KVM, Keruba and Linux 6.12.121 matched all
 **21 batch cases and the interactive shell transcript** on both the
 serial and network images at each CPU count. The x86-64 tests also cover

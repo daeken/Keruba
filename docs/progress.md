@@ -54,6 +54,21 @@ and general distribution boot remain open.
   launcher tests. Docker Desktop needed the amd64 copy of the pinned
   Alpine image for the x86 helper. `00fb8e2` documents both platforms
   and exposes the standalone x86 fixture commands.
+- At `55b9714` on Apple Silicon, Keruba installed 402 applet links on
+  a 64 MiB journaled volume, booted the disk without an initrd and
+  handed it to Linux for a read-only check. Four more boots exchanged
+  a compressed application tree on a copy. The original disk passed
+  the offline checker. A four-CPU serial session booted it read-only.
+  A separate four-CPU Dropbear session ran BusyBox from `/mnt` and
+  counted all 402 applets. After both sessions the disk still matched
+  the installer's output byte for byte. On a writable copy, a file
+  from the serial shell reached the SSH session. The reply written
+  over SSH survived a direct disk reboot. Linux 6.12.121 also booted
+  the same volume and read both files. All four filesystem checks
+  passed. The [installer reviewer](../compat/x86_64/review_install.py)
+  independently checked the seven installation and exchange boots.
+- The original x86-64 banner and panic probes passed on QEMU 11.1.4.
+  The six matrix tests and 64 x86-64 host tests passed on both hosts.
 
 ### AArch64 regression checks during the port
 
@@ -64,8 +79,15 @@ Keruba pair. Linux reordered the Ctrl-C echo on three CPUs twice and
 on four CPUs once, including the 100 ms pause. The expanded run passed
 both 500-interrupt tests and 25 successive SSH logins. Two separate
 Keruba boots at each affected CPU count matched accepted Linux references
-using the same archive and kernel digests. The combined runs remain
-failed. Raw captures and review logs are kept under the ignored
+using the same archive and kernel digests.
+
+A final combined run had 39 passes, three Linux failures and three
+skipped pairs. The Linux console placed `^C` after the newline on two,
+three and four CPUs. Both immediate 500-interrupt runs, the 25 SSH
+logins and the 12 dedicated SMP boots passed. Separate Keruba runs
+matched the accepted transcripts and all 21 cases twice at each
+affected CPU count. The combined runs remain failed. Raw captures
+and review logs are kept under the ignored
 `target/integration/x86_64-2026-12-31/` directory.
 
 ## Persistent storage

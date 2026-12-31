@@ -2,11 +2,10 @@
 
 Start with the pinned [AArch64](../../README.md#run-busybox-on-aarch64)
 or [x86-64](../../README.md#run-busybox-on-x86-64) inputs and the
-[offline formatter](README.md). For x86-64 add `--x86_64` to both
-commands and use the matching Linux `bzImage` for reference boots.
-Use a **new directory**. The installer
-writes a disposable raw disk under it. No host mount or physical drive
-is involved.
+[offline formatter](README.md). The default commands use AArch64. See
+[the x86-64 example](#install-on-x86-64) for the other platform.
+Use a **new directory**. The installer writes a disposable raw disk under
+it. No host mount or physical drive is involved.
 
 ```sh
 python3 -B scripts/linux_install.py --cpus 4 --out ~/keruba-oracle/installed
@@ -23,14 +22,47 @@ second command again and use `cat /root/note`. File changes persist in
 python3 -B compat/ext4/fixture.py check ~/keruba-oracle/installed/root.img
 ```
 
+## Install on x86-64
+
+With the [x86-64 guest inputs](../x86_64/README.md#build-the-reference-inputs)
+in place, this example creates a 64 MiB journaled root. Choose a fresh
+output directory. On Apple Silicon, [cache both Docker images](../x86_64/README.md#use-apple-silicon)
+first. The Linux reference boot uses the x86-64 `bzImage`.
+
+```sh
+python3 -B scripts/linux_install.py --x86_64 --cpus 4 --size-mib 64 \
+  --linux-image ~/keruba-oracle/x86_64/guestbin/bzImage --check-archive \
+  --out ~/keruba-oracle/x86_64/installed
+python3 -B scripts/linux_disk.py --x86_64 --cpus 4 \
+  --root ~/keruba-oracle/x86_64/installed/root.img
+```
+
+After `exit` shuts down the serial guest, start a separate Dropbear
+guest to inspect the same disk at `/mnt`. Try `/mnt/bin/busybox --list | wc -l`.
+The pinned BusyBox has 402 applets.
+
+```sh
+python3 -B scripts/linux_ssh.py --x86_64 --cpus 4 --read-only \
+  --disk ~/keruba-oracle/x86_64/installed/root.img
+```
+
+To check files from either Keruba session under Linux, shut down the
+guest and boot the same disk read-only with the reference kernel.
+
+```sh
+python3 -B scripts/linux_disk.py --x86_64 --cpus 4 --read-only \
+  --linux-image ~/keruba-oracle/x86_64/guestbin/bzImage \
+  --root ~/keruba-oracle/x86_64/installed/root.img
+```
+
 ## What the installer does
 
-1. Format a 16 MiB journaled ext4 image with 4,096 inode slots. The
-   disk starts with just `lost+found`. Boot Keruba from its RAM archive
-   and mount the disk at `/mnt`. Inside the guest, create the directory
-   tree, copy BusyBox and four files from `/etc`, compare the copies,
-   install all 402 applet links in `/bin`, link `/sbin/init`, sync and
-   unmount.
+1. Format a journaled ext4 image with 4,096 inode slots. The default
+   size is 16 MiB. The disk starts with just `lost+found`. Boot Keruba
+   from its RAM archive and mount the disk at `/mnt`. Inside the guest,
+   create the directory tree, copy BusyBox and four files from `/etc`,
+   compare the copies, install all 402 applet links in `/bin`, link
+   `/sbin/init`, sync and unmount.
 2. Boot Keruba again on the same disk, this time with
    `root=/dev/vda rootfstype=ext4 rw init=/sbin/init` and no initrd.
    Verify PID 1, the ext4 filesystem type, the BusyBox digest, modes,
