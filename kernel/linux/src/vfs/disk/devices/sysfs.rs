@@ -85,6 +85,7 @@ mod tests {
             assert_eq!(&buf[..len], expected.as_bytes());
             assert_eq!(fs.write(entry, 0, b"0", false), Err(30));
             assert_eq!(fs.mkdir(root, b"new", 0o777, 0), Err(30));
+            assert_eq!(fs.mkdir(root, b"fs/cgroup", 0o755, 0), Err(EEXIST));
             fs.umount_tmpfs(root).unwrap();
             assert_eq!(fs.lookup(ROOT, b"/sys", true), Ok(covered));
         }

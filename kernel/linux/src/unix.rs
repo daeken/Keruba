@@ -322,6 +322,7 @@ struct Endpoint {
     rx: Queue,
     rcvbuf: usize,
     sndbuf: usize,
+    reuse_addr: bool,
     passcred: bool,
     error: Option<i32>,
     read_closed: bool,
@@ -341,6 +342,7 @@ impl Endpoint {
         rx: Queue::EMPTY,
         rcvbuf: BUFFER,
         sndbuf: BUFFER,
+        reuse_addr: false,
         passcred: false,
         error: None,
         read_closed: false,
@@ -553,6 +555,7 @@ impl<'a> Unix<'a> {
         let peer_credentials = listener.credentials;
         let child = self.open(kind)?;
         self.entries[child].local = self.entries[remote].local;
+        self.entries[child].reuse_addr = self.entries[remote].reuse_addr;
         self.entries[child].passcred = self.entries[remote].passcred;
         self.entries[child].rcvbuf = self.entries[remote].rcvbuf;
         self.entries[child].sndbuf = self.entries[remote].sndbuf;
@@ -748,6 +751,7 @@ impl<'a> Unix<'a> {
         let kind = self.kind(slot);
         let endpoint = &mut self.entries[slot];
         match (level, opt) {
+            (1, 2) => Ok(i32::from(endpoint.reuse_addr)),
             (1, 3) => Ok(kind as i32),
             (1, 4) => Ok(endpoint.error.take().unwrap_or(0)),
             (1, 38) => Ok(0),
@@ -763,6 +767,7 @@ impl<'a> Unix<'a> {
     pub(crate) fn set_opt(&mut self, slot: usize, level: i32, opt: i32, value: i32) -> Result<()> {
         let endpoint = &mut self.entries[slot];
         match (level, opt) {
+            (1, 2) => endpoint.reuse_addr = value != 0,
             (1, 7 | 32) => {
                 endpoint.sndbuf = value.max(1024).saturating_mul(2).min(BUFFER as i32) as usize
             }

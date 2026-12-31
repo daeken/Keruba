@@ -29,6 +29,23 @@ fn sockaddr_retains_abstract_nuls_and_normalizes_path_terminator() {
 }
 
 #[test]
+fn reuseaddr_round_trips_without_allowing_duplicate_names() {
+    let mut arena = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut arena);
+    let (address, name) = abstract_name(b"\0unique");
+    let a = unix.open(Kind::Datagram).unwrap();
+    let b = unix.open(Kind::Datagram).unwrap();
+    assert_eq!(unix.get_opt(a, 1, 2), Ok(0));
+    unix.set_opt(a, 1, 2, 3).unwrap();
+    unix.set_opt(b, 1, 2, 1).unwrap();
+    assert_eq!(unix.get_opt(a, 1, 2), Ok(1));
+    unix.bind(a, address, name).unwrap();
+    assert_eq!(unix.bind(b, address, name), Err(ADDRESS_IN_USE));
+    unix.set_opt(a, 1, 2, 0).unwrap();
+    assert_eq!(unix.get_opt(a, 1, 2), Ok(0));
+}
+
+#[test]
 fn listener_backlog_preserves_accept_order_and_connection_credentials() {
     let mut arena = [[0; BUFFER]; SOCKETS];
     let mut unix = Unix::new(&mut arena);

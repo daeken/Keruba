@@ -578,6 +578,15 @@ impl<'a> Vfs<'a> {
     }
 
     fn parent_name(&self, base: Node, path: &[u8]) -> Result<(Node, Name, bool)> {
+        let parts = self.split_parent(base, path)?;
+        self.writable(parts.0)?;
+        if matches!(parts.1.bytes(), b"." | b"..") {
+            return Err(EINVAL);
+        }
+        Ok(parts)
+    }
+
+    fn split_parent(&self, base: Node, path: &[u8]) -> Result<(Node, Name, bool)> {
         validate_path(path)?;
         let end = path.iter().rposition(|&byte| byte != b'/').ok_or(EBUSY)? + 1;
         let trailing = end != path.len();
@@ -587,10 +596,6 @@ impl<'a> Vfs<'a> {
             None => (&path[..end], base),
         };
         self.dir(parent)?;
-        self.writable(parent)?;
-        if part == b"." || part == b".." {
-            return Err(EINVAL);
-        }
         Ok((parent, Name::new(part)?, trailing))
     }
 
@@ -988,8 +993,15 @@ impl<'a> Vfs<'a> {
 
     pub fn mkdir(&mut self, base: Node, path: &[u8], mode: u32, umask: u32) -> Result<Node> {
         let (parent, name, _) = self
-            .parent_name(base, path)
+            .split_parent(base, path)
             .map_err(|err| if err == EBUSY { EEXIST } else { err })?;
+        // mkdir must see an existing mountpoint on a read-only parent,
+        // e.g. a writable cgroup2 mounted under /sys/fs.
+        if matches!(name.bytes(), b"." | b"..") || self.entry_index(parent, name.bytes()).is_some()
+        {
+            return Err(EEXIST);
+        }
+        self.writable(parent)?;
         let mode = self.new_mode(parent, S_IFDIR, mode, umask)?;
         self.add(parent, name, mode, &[])
     }
