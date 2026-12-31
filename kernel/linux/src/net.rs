@@ -562,12 +562,23 @@ impl<'a> Network<'a> {
         }
         tcp.send_slice(bytes).map_err(|_| 32)
     }
-    pub fn write(&mut self, i: usize, bytes: &[u8], pid: i32) -> Result<usize> {
+    pub fn write(
+        &mut self,
+        i: usize,
+        bytes: &[u8],
+        pid: i32,
+        now: keruba_linux::vfs::Timespec,
+    ) -> Result<usize> {
         if let Some(slot) = unix_slot(i) {
             self.unix.maybe_autobind(slot)?;
-            return self
-                .unix
-                .send(slot, bytes, None, unix::Credentials::root(pid));
+            return self.unix.send_with_rights(
+                slot,
+                bytes,
+                None,
+                unix::Credentials::root(pid),
+                unix::Rights::EMPTY,
+                now,
+            );
         }
         self.send(i, bytes, None)
     }

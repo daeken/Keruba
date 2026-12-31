@@ -308,8 +308,15 @@ fn ordinary_read_discards_a_queued_right_and_peek_preserves_it() {
     let (fd, _) = files.hold_passed(&descriptors, fd).unwrap();
     let mut rights = Rights::EMPTY;
     rights.0[0] = Some(Right { fd, socket: None });
-    unix.send_with_rights(source, b"abc", None, Credentials::root(1), rights)
-        .unwrap();
+    unix.send_with_rights(
+        source,
+        b"abc",
+        None,
+        Credentials::root(1),
+        rights,
+        Timespec::default(),
+    )
+    .unwrap();
     unix.send(source, b"def", None, Credentials::root(1))
         .unwrap();
     let mut out = [0; 6];
@@ -356,19 +363,72 @@ fn queued_unix_socket_edges_reject_cycles_and_release_on_close() {
         socket: Some(right),
     });
     assert_eq!(
-        unix.send_with_rights(left_sender, b"self", None, cred, left_rights),
+        unix.send_with_rights(
+            left_sender,
+            b"self",
+            None,
+            cred,
+            left_rights,
+            Timespec::default()
+        ),
         Err(40)
     );
     assert_eq!(
-        unix.send_with_rights(left_sender, b"first", None, cred, right_rights),
+        unix.send_with_rights(
+            left_sender,
+            b"first",
+            None,
+            cred,
+            right_rights,
+            Timespec::default()
+        ),
         Ok(5)
     );
     assert_eq!(
-        unix.send_with_rights(right_sender, b"cycle", None, cred, left_rights),
+        unix.send_with_rights(
+            right_sender,
+            b"cycle",
+            None,
+            cred,
+            left_rights,
+            Timespec::default()
+        ),
         Err(40)
     );
     assert_eq!(unix.released_fd(), None);
     unix.close(left);
     assert_eq!(unix.released_fd(), Some(right_fd));
     assert_eq!(unix.released_fd(), None);
+}
+
+#[test]
+fn datagram_timestamps_survive_peek_and_follow_the_receiving_socket() {
+    let mut buffers = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut buffers);
+    let cred = Credentials::root(3);
+    let (a, b) = unix.pair(Kind::Datagram, cred).unwrap();
+    unix.set_opt(b, 1, 16, 1).unwrap();
+    let mut buf = [0; 8];
+    for (i, option) in [29, 35, 63, 64].into_iter().enumerate() {
+        let time = Timespec {
+            sec: 12 + i as i64,
+            nsec: 123_456_789,
+        };
+        unix.set_opt(b, 1, option, 1).unwrap();
+        assert_eq!(unix.get_opt(b, 1, option), Ok(1));
+        assert_eq!(unix.get_opt(a, 1, option), Ok(0));
+        unix.send_with_rights(a, b"time", None, cred, Rights::EMPTY, time)
+            .unwrap();
+        let peeked = unix.receive(b, &mut buf, true, true).unwrap();
+        assert_eq!(peeked.timestamp, Some((option, time)));
+        assert_eq!(peeked.credentials, Some(cred));
+        assert_eq!(unix.receive(b, &mut buf, false, true), Ok(peeked));
+    }
+    assert_eq!(unix.get_opt(b, 1, 63), Ok(0));
+    unix.set_opt(b, 1, 64, 0).unwrap();
+    unix.send(a, b"", None, cred).unwrap();
+    assert_eq!(
+        unix.receive(b, &mut buf, false, true).unwrap().timestamp,
+        None
+    );
 }

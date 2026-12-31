@@ -19,10 +19,41 @@ const MAX_IOV: usize = 64;
 const CMSG_HEADER: usize = 16;
 const CMSG_LEN: usize = CMSG_HEADER + 12;
 const CMSG_SPACE: usize = 32;
-const CONTROL_OUT: usize = CMSG_SPACE + CMSG_HEADER + MAX_RIGHTS * 4;
+// Receive timestamps, credentials and descriptor rights may arrive together.
+const CONTROL_OUT: usize = 2 * CMSG_SPACE + CMSG_HEADER + MAX_RIGHTS * 4;
 const CONTROL_IN: usize = MAX_RIGHTS * (CMSG_HEADER + 8) + CMSG_SPACE;
 
 type Views = [(usize, usize); MAX_IOV];
+
+/// Append a SOL_SOCKET record with the Linux LP64 header, including
+/// partially fitting records. The caller pre-zeroes alignment padding.
+fn put_control(out: &mut [u8], kind: i32, payload: &[u8], flags: &mut u32) -> usize {
+    let full = CMSG_HEADER + payload.len();
+    if out.len() < full {
+        *flags |= CTRUNC;
+    }
+    if out.len() < CMSG_HEADER {
+        return 0;
+    }
+    let len = full.min(out.len());
+    out[..8].copy_from_slice(&len.to_le_bytes());
+    out[8..12].copy_from_slice(&1u32.to_le_bytes());
+    out[12..16].copy_from_slice(&kind.to_le_bytes());
+    out[CMSG_HEADER..len].copy_from_slice(&payload[..len - CMSG_HEADER]);
+    full.next_multiple_of(8).min(out.len())
+}
+
+fn timestamp_bytes(kind: i32, time: keruba_linux::vfs::Timespec) -> [u8; 16] {
+    let subsecond = if matches!(kind, 29 | 63) {
+        time.nsec / 1000
+    } else {
+        time.nsec
+    };
+    let mut bytes = [0; 16];
+    bytes[..8].copy_from_slice(&time.sec.to_le_bytes());
+    bytes[8..].copy_from_slice(&i64::from(subsecond).to_le_bytes());
+    bytes
+}
 
 fn word(data: &[u8], offset: usize) -> usize {
     usize::from_le_bytes(data[offset..offset + 8].try_into().unwrap())
@@ -246,10 +277,14 @@ impl Kernel<'_> {
         let data = &mut bytes[..a[2].min(BUFFER)];
         self.copyin(a[1], data)?;
         self.net.unix.maybe_autobind(slot)?;
-        let result = self
-            .net
-            .unix
-            .send(slot, data, name, self.unix_credentials());
+        let result = self.net.unix.send_with_rights(
+            slot,
+            data,
+            name,
+            self.unix_credentials(),
+            Rights::EMPTY,
+            self.now(),
+        );
         self.unix_send_result(result, flags)
     }
 
@@ -432,6 +467,7 @@ impl Kernel<'_> {
             dest,
             controls.credentials,
             rights,
+            self.now(),
         );
         if result.is_err() {
             for right in rights.iter() {
@@ -530,17 +566,21 @@ impl Kernel<'_> {
         };
         let mut control = [0; CONTROL_OUT];
         let mut control_len = 0;
+        if let Some((kind, time)) = received.timestamp {
+            control_len = put_control(
+                &mut control[..control_capacity],
+                kind,
+                &timestamp_bytes(kind, time),
+                &mut out_flags,
+            );
+        }
         if let Some(credentials) = received.credentials {
-            if control_capacity < CMSG_LEN {
-                out_flags |= CTRUNC;
-            }
-            if control_capacity >= CMSG_HEADER {
-                control[..8].copy_from_slice(&CMSG_LEN.min(control_capacity).to_le_bytes());
-                control[8..12].copy_from_slice(&1u32.to_le_bytes());
-                control[12..16].copy_from_slice(&2u32.to_le_bytes());
-                control[16..CMSG_LEN].copy_from_slice(&credentials_bytes(credentials));
-                control_len = control_capacity.min(CMSG_SPACE);
-            }
+            control_len += put_control(
+                &mut control[control_len..control_capacity],
+                2,
+                &credentials_bytes(credentials),
+                &mut out_flags,
+            );
         }
         let (rights_len, truncated) = self.write_unix_rights(
             &mut control[control_len..control_capacity],
@@ -621,6 +661,59 @@ impl Kernel<'_> {
             211 => self.unix_sendmsg(slot, a[1], a[2] as u32),
             212 => self.unix_recvmsg(slot, a[1], a[2] as u32),
             _ => Err(NOT_SUPPORTED),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keruba_linux::vfs::Timespec;
+
+    #[test]
+    fn timestamps_and_credentials_share_aligned_control_space() {
+        let t = Timespec {
+            sec: 123,
+            nsec: 987_654_321,
+        };
+        for (kind, sub) in [
+            (29, 987_654),
+            (35, 987_654_321),
+            (63, 987_654),
+            (64, 987_654_321),
+        ] {
+            let time = timestamp_bytes(kind, t);
+            let mut control = [0u8; 64];
+            let mut flags = 0;
+            let n = put_control(&mut control, kind, &time, &mut flags);
+            assert_eq!(n, 32);
+            assert_eq!(
+                put_control(
+                    &mut control[n..],
+                    2,
+                    &credentials_bytes(Credentials::root(9)),
+                    &mut flags
+                ),
+                32
+            );
+            assert_eq!(flags, 0);
+            assert_eq!(word(&control, 0), 32);
+            assert_eq!(&control[12..16], &kind.to_le_bytes());
+            assert_eq!(word(&control, 16), 123);
+            assert_eq!(word(&control, 24), sub);
+            assert_eq!(word(&control, 32), 28);
+            assert_eq!(&control[48..52], &9_i32.to_le_bytes());
+            for capacity in 0..32 {
+                let mut limited = [0xff; 32];
+                let mut flags = 0;
+                let used = put_control(&mut limited[..capacity], kind, &time, &mut flags);
+                assert_eq!(flags, CTRUNC);
+                assert_eq!(used, if capacity < 16 { 0 } else { capacity });
+                assert!(limited[used..].iter().all(|&b| b == 0xff));
+                if used != 0 {
+                    assert_eq!(word(&limited, 0), used);
+                }
+            }
         }
     }
 }

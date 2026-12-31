@@ -4,7 +4,7 @@
 use keruba_linux::vfs::Node;
 use keruba_linux::{
     fd::{POLLERR, POLLHUP, POLLIN, POLLOUT, PassedFd},
-    vfs::Result,
+    vfs::{Result, Timespec},
 };
 
 pub(crate) const SOCKETS: usize = 32;
@@ -176,6 +176,7 @@ impl Rights {
 struct Record {
     size: usize,
     from: Address,
+    arrival: Timespec,
     credentials: Credentials,
     rights: Rights,
 }
@@ -184,6 +185,7 @@ impl Record {
     const EMPTY: Self = Self {
         size: 0,
         from: Address::UNNAMED,
+        arrival: Timespec { sec: 0, nsec: 0 },
         credentials: Credentials::UNKNOWN,
         rights: Rights::EMPTY,
     };
@@ -314,6 +316,7 @@ impl Queue {
             copied,
             size: if packet { available } else { copied },
             from: record.from,
+            timestamp: None,
             credentials: passcred.then_some(record.credentials),
             rights: record.rights,
         })
@@ -330,6 +333,7 @@ pub(crate) struct Received {
     pub(crate) copied: usize,
     pub(crate) size: usize,
     pub(crate) from: Address,
+    pub(crate) timestamp: Option<(i32, Timespec)>,
     pub(crate) credentials: Option<Credentials>,
     pub(crate) rights: Rights,
 }
@@ -339,6 +343,7 @@ impl Received {
         copied: 0,
         size: 0,
         from: Address::UNNAMED,
+        timestamp: None,
         credentials: None,
         rights: Rights::EMPTY,
     };
@@ -366,6 +371,7 @@ struct Endpoint {
     sndbuf: usize,
     reuse_addr: bool,
     passcred: bool,
+    timestamp: Option<i32>,
     error: Option<i32>,
     read_closed: bool,
     write_closed: bool,
@@ -386,6 +392,7 @@ impl Endpoint {
         sndbuf: BUFFER,
         reuse_addr: false,
         passcred: false,
+        timestamp: None,
         error: None,
         read_closed: false,
         write_closed: false,
@@ -620,6 +627,7 @@ impl<'a> Unix<'a> {
         self.entries[child].local = self.entries[remote].local;
         self.entries[child].reuse_addr = self.entries[remote].reuse_addr;
         self.entries[child].passcred = self.entries[remote].passcred;
+        self.entries[child].timestamp = self.entries[remote].timestamp;
         self.entries[child].rcvbuf = self.entries[remote].rcvbuf;
         self.entries[child].sndbuf = self.entries[remote].sndbuf;
         self.link(slot, child, peer_credentials);
@@ -706,14 +714,22 @@ impl<'a> Unix<'a> {
         Ok(())
     }
 
-    pub(crate) fn send(
+    #[cfg(test)]
+    fn send(
         &mut self,
         slot: usize,
         bytes: &[u8],
         destination: Option<BoundName>,
         credentials: Credentials,
     ) -> Result<usize> {
-        self.send_with_rights(slot, bytes, destination, credentials, Rights::EMPTY)
+        self.send_with_rights(
+            slot,
+            bytes,
+            destination,
+            credentials,
+            Rights::EMPTY,
+            Timespec::default(),
+        )
     }
 
     fn ownership_edges(&self, slot: usize) -> u32 {
@@ -754,6 +770,7 @@ impl<'a> Unix<'a> {
         destination: Option<BoundName>,
         credentials: Credentials,
         rights: Rights,
+        arrival: Timespec,
     ) -> Result<usize> {
         let kind = self.kind(slot);
         if kind == Kind::Stream && bytes.is_empty() && rights != Rights::EMPTY {
@@ -805,6 +822,7 @@ impl<'a> Unix<'a> {
             } else {
                 Address::UNNAMED
             },
+            arrival,
             credentials,
             rights,
         };
@@ -850,6 +868,15 @@ impl<'a> Unix<'a> {
             return Err(AGAIN);
         }
         let passcred = read_control && endpoint.passcred;
+        // Local datagrams and sequenced packets are delivered to the
+        // receive queue at send time. Peeking must retain their timestamp.
+        let timestamp = if read_control && kind.packet() {
+            endpoint
+                .timestamp
+                .zip(endpoint.rx.front().map(|r| r.arrival))
+        } else {
+            None
+        };
         let mut message = self.entries[slot].rx.receive(
             &self.buffers[slot],
             bytes,
@@ -857,6 +884,7 @@ impl<'a> Unix<'a> {
             peek,
             passcred,
         )?;
+        message.timestamp = timestamp;
         if !peek {
             self.defer_release(message.rights);
         }
@@ -881,6 +909,7 @@ impl<'a> Unix<'a> {
             (1, 7) => Ok(endpoint.sndbuf as i32),
             (1, 8) => Ok(endpoint.rcvbuf as i32),
             (1, 16) => Ok(i32::from(endpoint.passcred)),
+            (1, 29 | 35 | 63 | 64) => Ok(i32::from(endpoint.timestamp == Some(opt))),
             (1, 30) => Ok(i32::from(endpoint.listener.is_some())),
             (1, 39) => Ok(1),
             _ => Err(92),
@@ -898,6 +927,7 @@ impl<'a> Unix<'a> {
                 endpoint.rcvbuf = value.max(1024).saturating_mul(2).min(BUFFER as i32) as usize
             }
             (1, 16) => endpoint.passcred = value != 0,
+            (1, 29 | 35 | 63 | 64) => endpoint.timestamp = (value != 0).then_some(opt),
             _ => return Err(92),
         }
         Ok(())
