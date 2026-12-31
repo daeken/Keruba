@@ -60,6 +60,33 @@ fixed starting clock. Subsequent interactive boots use the host clock.
 Use only trusted local images. This is a serial BusyBox environment.
 It does not configure networking or install a distribution.
 
+## Install a compressed tree across two kernels
+
+Add `--check-archive` with `--linux-image` to run four more boots.
+The installer makes a separate `archive/root.img` and checks that the
+original installed image stays unchanged.
+
+```sh
+python3 -B scripts/linux_install.py --cpus 4 --check-archive \
+  --linux-image ~/keruba-oracle/6.12.121/out/Image \
+  --out ~/keruba-oracle/archive-check
+```
+
+1. Keruba packs BusyBox, an executable symlink and two hard links to
+   one settings file with `tar -czf`. It removes the source tree.
+2. Linux unpacks the archive, executes the extracted program, changes
+   the settings through the second name and creates a replacement
+   archive. Linux remounts the root read-only before forced poweroff.
+3. Keruba unpacks the update, runs the program and renames the tree
+   to `/root/installed`.
+4. Linux mounts the disk read-only and checks the installation. The
+   executable must still match the original. Both names for the settings
+   must share an inode, have mode `0640` and contain the updated value.
+
+The logs and offline checks are in `archive/`. The `archive_boots` field
+of the main manifest records the four disk transitions. No archive
+leaves the guest disk.
+
 Run `python3 -B scripts/linux_install_test.py` for the host checks.
 See the separate [applet test](APPLETS.md) for a directory rename
 across writable Keruba and Linux boots.

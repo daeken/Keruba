@@ -83,6 +83,64 @@ def boot(args, kernel, stage, steps, *, initrd=None, readonly=False):
             'initrd': initrd is not None, 'read_only': readonly}
 
 
+# Exchange an ordinary compressed tree on a copy of the installed disk.
+# Check the extracted executable in place, the symlink used to run it,
+# and the mode and identity of two names for the configuration file.
+CHECK_TREE = [
+    'cmp bin/busybox /bin/busybox', '[ "$(readlink bin/echo)" = busybox ]',
+    '[ "$(./bin/echo fromdisk)" = fromdisk ]', '[ "$(stat -c %a etc/settings)" = 640 ]',
+    '[ "$(stat -c %h etc/settings)" = 2 ]',
+    '[ "$(stat -c %i var/link)" = "$(stat -c %i etc/settings)" ]', 'cmp etc/settings var/link',
+]
+PACK = [
+    'umask 022', 'mkdir -p /root/pkg/bin /root/pkg/etc /root/pkg/var', 'cd /root/pkg',
+    'cp /bin/busybox bin/busybox', 'chmod 755 bin/busybox', 'ln -s busybox bin/echo',
+    'echo first >etc/settings', 'ln etc/settings var/link', 'chmod 640 var/link',
+    *CHECK_TREE, 'cd /root', 'tar -czf out.tgz pkg', 'rm -r pkg', 'sync',
+]
+UNPACK = ['cd /root', '[ ! -e pkg ]', 'tar -xzf out.tgz', 'cd pkg', *CHECK_TREE]
+REPACK = [
+    *UNPACK, '[ "$(cat etc/settings)" = first ]', 'echo second >var/link', 'cd /root',
+    'tar -czf new.tgz pkg', 'mv new.tgz out.tgz', 'rm -r pkg', 'sync',
+    # The reference init forces poweroff on exit. Finish its writable mount first.
+    'mount -n -t ext4 -o remount,ro /dev/vda /',
+]
+DEPLOY = [
+    *UNPACK, '[ "$(cat var/link)" = second ]', 'cd /root', 'mv pkg installed',
+    'rm out.tgz', 'sync',
+]
+INSPECT = [
+    'cd /root', '[ ! -e out.tgz ]', '[ ! -e pkg ]', 'cd installed',
+    *CHECK_TREE, '[ "$(cat etc/settings)" = second ]',
+]
+
+
+def check_archive(args, kernel, result):
+    out = args.out / 'archive'
+    out.mkdir(mode=0o700)
+    source = args.out / 'root.img'
+    shutil.copyfile(source, out / 'root.img')
+    trial = argparse.Namespace(**vars(args))
+    trial.out = out
+    previous = result['root_sha256']
+    records = result['archive_boots'] = {}
+    for name, image, steps, readonly in (
+        ('keruba-pack', kernel, PACK, False),
+        ('linux-repack', args.linux_image, REPACK, False),
+        ('keruba-deploy', kernel, DEPLOY, False),
+        ('linux-inspect', args.linux_image, INSPECT, True),
+    ):
+        record = boot(trial, image, name, steps, readonly=readonly)
+        records[name] = record
+        if record['before'] != previous:
+            raise RuntimeError(f'{name}: archive disk changed between boots')
+        if not readonly and record['after'] == previous:
+            raise RuntimeError(f'{name}: archive disk was not updated')
+        previous = record['after']
+    if test_root.digest(source) != result['root_sha256']:
+        raise RuntimeError('the installed image changed during the archive check')
+
+
 def install(args, result):
     args.qemu = shutil.which(args.qemu)
     if not args.qemu:
@@ -120,6 +178,8 @@ def install(args, result):
             raise RuntimeError(f'{stage}: disk changed between boots')
         previous = record['after']
     result['root_sha256'] = previous
+    if args.check_archive:
+        check_archive(args, kernel, result)
 
 
 def main(argv=None):
@@ -127,6 +187,8 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, required=True, help='new directory for root.img and boot logs')
     parser.add_argument('--kernel', type=Path, help='prebuilt Keruba disk Image')
     parser.add_argument('--linux-image', type=Path, help='also boot the pinned Linux Image read-only')
+    parser.add_argument('--check-archive', action='store_true',
+                        help='exchange a compressed application tree with Linux on a copy of root.img')
     parser.add_argument('--busybox', type=Path, default=fixture.BUSYBOX)
     parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     parser.add_argument('--size-mib', type=int, default=16, help='disk capacity from 16 through 512 MiB')
@@ -135,6 +197,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 16 <= args.size_mib <= 512 or args.timeout <= 0:
         parser.error('choose 16 through 512 MiB and a positive timeout')
+    if args.check_archive and not args.linux_image:
+        parser.error('--check-archive needs --linux-image to repack the tree and verify the installation')
     args.out = args.out.expanduser().absolute()
     try:
         args.out.mkdir(mode=0o700, parents=True)

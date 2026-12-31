@@ -102,6 +102,10 @@ python3 -B scripts/linux_install.py --cpus 4 --out ~/keruba-oracle/installed
 python3 -B scripts/linux_disk.py --root --cpus 4 ~/keruba-oracle/installed/root.img
 ```
 
+The optional [archive check](compat/ext4/INSTALL.md#install-a-compressed-tree-across-two-kernels)
+uses a copy of the installation. Keruba and Linux exchange a compressed
+application tree and execute the extracted program on each kernel.
+
 For a smaller prepopulated test image, use a new filename.
 
 ```sh

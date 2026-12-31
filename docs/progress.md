@@ -219,6 +219,22 @@ and [open work](#boundaries-and-next-work).
   RAM build and 257 in the combined network and disk build passed.
   Both passed Clippy with warnings denied.
 
+- Keruba installed and booted a 64 MiB journaled root with all 402 applets
+  on four CPUs. Pinned Linux verified it read-only. On a second copy the
+  interactive shell created, linked and renamed a file. The next boot
+  preserved its bytes, mode 0600 and link count of two.
+- The [archive check](../compat/ext4/INSTALL.md#install-a-compressed-tree-across-two-kernels)
+  passed all seven four-CPU boots and nine host tests. The three initial
+  boots used the installed image. The other four exchanged a compressed
+  application on a separate copy. Both kernels ran the extracted binary
+  and agreed on the hard-linked settings. Linux verified the deployment
+  read-only. Each boot left a clean filesystem.
+- In an earlier manual trial, exiting the Linux login after `sync` left
+  the journal recovery flag set. The offline check rejected the image.
+  Keruba recovered a copy of those exact bytes and installed the update.
+  Linux verified it read-only. The repeatable test remounts Linux's root
+  read-only before the forced poweroff, as in the other disk-root tests.
+
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **23 verified claims,

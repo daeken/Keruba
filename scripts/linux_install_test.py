@@ -94,5 +94,64 @@ class InstallerTests(unittest.TestCase):
             BOOT(args, self.root / 'Image', 'linux', [], readonly=True)
 
 
+    def test_archive_requires_a_linux_reference_before_creating_output(self):
+        with self.assertRaises(SystemExit):
+            MAIN(self.args + ['--check-archive'])
+        self.assertFalse(self.out.exists())
+
+    def archive_trial(self, *, skip_write=False, swap=False):
+        kernel = self.root / 'keruba'
+        linux = self.root / 'linux'
+        source = self.root / 'root.img'
+        for f in kernel, linux, source:
+            f.write_bytes(f.name.encode())
+        args = SimpleNamespace(out=self.root, cpus=4, qemu='qemu', linux_image=linux, timeout=1)
+        result = {'root_sha256': INSTALLER['test_root'].digest(source)}
+        calls = []
+
+        def guest(command, steps, serial, stderr, timeout):
+            stage = serial.name.removesuffix('.serial.log')
+            self.assertNotIn('-initrd', command)
+            device = json.loads(command[command.index('-blockdev') + 1])
+            copy = Path(device['file']['filename'])
+            self.assertEqual(copy, self.root.resolve() / 'archive' / 'root.img')
+            self.assertFalse(copy.samefile(source))
+            calls.append((command[command.index('-kernel') + 1], device['read-only']))
+            if stage == 'linux-repack':
+                self.assertIn('mount -n -t ext4 -o remount,ro /dev/vda /', steps)
+            if not skip_write and not device['read-only']:
+                copy.write_bytes(stage.encode())
+            serial.write_bytes(f'INSTALL-OK-{stage}\r\n'.encode())
+
+        def transition(trial, image, stage, steps, **kwargs):
+            if swap and stage == 'keruba-deploy':
+                (trial.out / 'root.img').write_bytes(b'changed')
+            return BOOT(trial, image, stage, steps, **kwargs)
+
+        run = INSTALLER['check_archive']
+        with (patch.object(INSTALLER['test_root'], 'boot', side_effect=guest),
+              patch.object(INSTALLER['fixture'], 'check', return_value='checked') as checker,
+              patch.dict(run.__globals__, boot=transition)):
+            run(args, kernel, result)
+        self.assertEqual(checker.call_count, 4)
+        self.assertEqual(source.read_bytes(), b'root.img')
+        self.assertEqual(args.out, self.root)
+        self.assertEqual(calls, [(str(kernel), False), (str(linux), False),
+                                 (str(kernel), False), (str(linux), True)])
+        verify = result['archive_boots']['linux-inspect']
+        self.assertEqual(verify['before'], verify['after'])
+
+    def test_archive_only_edits_a_separate_disk(self):
+        self.archive_trial()
+
+    def test_archive_fails_if_writable_disk_did_not_change(self):
+        with self.assertRaisesRegex(RuntimeError, 'was not updated'):
+            self.archive_trial(skip_write=True)
+
+    def test_archive_fails_on_a_substitution_between_boots(self):
+        with self.assertRaisesRegex(RuntimeError, 'changed between boots'):
+            self.archive_trial(swap=True)
+
+
 if __name__ == '__main__':
     unittest.main()
