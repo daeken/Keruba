@@ -119,6 +119,13 @@ suites cover 48 cases in 56 boots across the recorded revisions.
 Replay the priority runs with
 `python3 -B compat/threads/record.py review --suite ioprio`.
 
+The [SQLite recovery record](ubuntu-wal-exit-20261231.json) covers
+16 boots at `db45c7e`. In both handoff directions the
+[Ubuntu Server workload](../threads/README.md#recover-a-sqlite-log-after-the-writer-exits)
+found all four committed rows, discarded 32 pending rows and preserved
+a fifth row after checkpointing. The first interrupted console review
+is recorded separately.
+
 ## Threads on Alpine
 
 The [musl archive](alpine-threads-20261231/manifest.json) keeps all

@@ -215,6 +215,15 @@ pending rows. A fifth insert, truncating checkpoint and immutable reopen
 must yield all five rows with a clean integrity check. Both kernels
 produce a disk and recover the other's disk.
 
+[All 16 paired boots](../results/ubuntu-wal-exit-20261231.json) passed at
+`db45c7e` on Arm and x86-64 with one and four CPUs. The first x86-64
+four-CPU Linux attempt also produced the log successfully. The reviewer
+stopped because a terminal wrap split an echoed command that included
+an error message in the Python source. The record keeps that attempt
+separate. A fresh run with the same input bytes passed both handoffs.
+The [echo check](../ubuntu/service_check.py) recognizes only the matching
+transferred command at the terminal margin.
+
 This covers abrupt **process exit**. It assumes successful filesystem
 shutdown and says nothing about durability on power loss. As in the pool
 check, use a private Ubuntu Server cloud comparison on each architecture.

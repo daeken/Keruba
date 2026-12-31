@@ -1,0 +1,990 @@
+{
+  "first_attempt": {
+    "arch": "x86_64",
+    "cpus": 4,
+    "disk_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+    "observations": [
+      "KERUBA-WAL child=23 main-rows=0 wal=present shm=present",
+      "KERUBA-WAL produce=0",
+      "KERUBA-WAL system=running"
+    ],
+    "result": "The producer passed. The reviewer treated echoed Python source as a warning when a terminal wrap split the command after column 320. This capture has no handoffs. The full repeat used identical input bytes.",
+    "serial_sha256": "c5d44413251fa80f439c78fd7f4fd85c5df0dcb251a0b7c8b482b9c6485ba3fb",
+    "stdin_sha256": "b65c5a9990dc8f14dfa6e041b9296dfc49dcce859aff6651fa774b56ca83a75f",
+    "system": "linux"
+  },
+  "keruba_revision": "db45c7e924baae07bb48e01eccbb606a95460023",
+  "runs": [
+    {
+      "arch": "aarch64",
+      "boots": [
+        {
+          "after": "d9cf97bf0445801b5b824358a3010c84958359b0fe60df6e155d8eae26adf04b",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "case": "linux",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54652/65536 files (0.1% non-contiguous), 315749/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "4c1b9f70b2d1664ae06a7f38d20e06dc6f24be2c871939e99ee28dd1a415795c",
+          "system": "linux",
+          "wal_exit": [
+            "worker=nonleader threads=3 committed=4 pending=32 spill=ok",
+            "child=23 main-rows=0 wal=present shm=present",
+            "produce=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "f9182f236dffffaee5c5e2087387fa69ea7a33ab86f8b10d481146d6817f069f",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "case": "keruba",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54652/65536 files (0.1% non-contiguous), 315749/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "b80067db5edf998ece3868e1d4487de8dbf3d03ca4778dacdad4916dec36a7eb",
+          "system": "keruba",
+          "wal_exit": [
+            "worker=nonleader threads=3 committed=4 pending=32 spill=ok",
+            "child=23 main-rows=0 wal=present shm=present",
+            "produce=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "f7437d4eaa8b926dea51799f36c52996a468157af25a4f7f9dedb9c9e9b5a683",
+          "before": "d9cf97bf0445801b5b824358a3010c84958359b0fe60df6e155d8eae26adf04b",
+          "case": "linux-to-keruba",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54651/65536 files (0.1% non-contiguous), 317762/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "5e6a9417f8ecc6ef788d6453701e32ad38ff42f8c3d498bf19dc231f956191a7",
+          "system": "keruba",
+          "wal_exit": [
+            "recovered=4 pending=0 integrity=ok",
+            "persisted=5 checkpoint=truncate integrity=ok",
+            "recover=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "fc0b52daaefa5711a4671aae9db633c0702ca870adfc80c016630c8a1501043c",
+          "before": "f9182f236dffffaee5c5e2087387fa69ea7a33ab86f8b10d481146d6817f069f",
+          "case": "keruba-to-linux",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54651/65536 files (0.1% non-contiguous), 315898/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "0651a133b449d024cc91181f6216e24655456f2fc71073fe031e354995e5e6b6",
+          "system": "linux",
+          "wal_exit": [
+            "recovered=4 pending=0 integrity=ok",
+            "persisted=5 checkpoint=truncate integrity=ok",
+            "recover=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        }
+      ],
+      "cpus": 1,
+      "disk_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "guest_sha256": "30d130ad1328c9f1f3cc04950b72c6c4d9a9d1802c233a13ddcaa42890d29315",
+      "kernels": {
+        "keruba": "17320aba723338f4b31835cbc602bf5dd7ef936dd88a6ef2d22ae75139a2b6d6",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "workload": "wal-exit"
+    },
+    {
+      "arch": "aarch64",
+      "boots": [
+        {
+          "after": "dd5368c167d8be30d5dd071644d06cca834bd25fe54d9e75f53d55f398393192",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "case": "linux",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54652/65536 files (0.1% non-contiguous), 315749/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "6b67b3964bce3afd410a0d59f72240b6e116940fcdb1dc4f0c8d32b07aeea9f8",
+          "system": "linux",
+          "wal_exit": [
+            "worker=nonleader threads=3 committed=4 pending=32 spill=ok",
+            "child=23 main-rows=0 wal=present shm=present",
+            "produce=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "1e6659e4da73799c4d3173d263737035aa25c7cf8d025063884a18f8ebbe70f7",
+          "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+          "case": "keruba",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54652/65536 files (0.1% non-contiguous), 315749/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "d53ba075c9979fa05990e5d36fa7be33e8c208e776056ebb3f38ebdd0203d6e6",
+          "system": "keruba",
+          "wal_exit": [
+            "worker=nonleader threads=3 committed=4 pending=32 spill=ok",
+            "child=23 main-rows=0 wal=present shm=present",
+            "produce=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "c2ee7b17bcc16d992ffed3df3d598a7ef399d84fc9871358546745304bebc15b",
+          "before": "dd5368c167d8be30d5dd071644d06cca834bd25fe54d9e75f53d55f398393192",
+          "case": "linux-to-keruba",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54651/65536 files (0.1% non-contiguous), 317762/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "23badf4ea8812325bdca35da8543102ad927cc2b96160f0d772872c3110886d0",
+          "system": "keruba",
+          "wal_exit": [
+            "recovered=4 pending=0 integrity=ok",
+            "persisted=5 checkpoint=truncate integrity=ok",
+            "recover=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "85c97beff0c2eff83aa3a983839af95bc965abbe3380984757abf02e55fdc82c",
+          "before": "1e6659e4da73799c4d3173d263737035aa25c7cf8d025063884a18f8ebbe70f7",
+          "case": "keruba-to-linux",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54651/65536 files (0.1% non-contiguous), 315898/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 aarch64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=614",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33163072 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "500a9f1121adb8730daea952f8543dd56700bc5b86068cd31f4b3e5205a3ce6c",
+          "system": "linux",
+          "wal_exit": [
+            "recovered=4 pending=0 integrity=ok",
+            "persisted=5 checkpoint=truncate integrity=ok",
+            "recover=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        }
+      ],
+      "cpus": 4,
+      "disk_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "guest_sha256": "30d130ad1328c9f1f3cc04950b72c6c4d9a9d1802c233a13ddcaa42890d29315",
+      "kernels": {
+        "keruba": "17320aba723338f4b31835cbc602bf5dd7ef936dd88a6ef2d22ae75139a2b6d6",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "workload": "wal-exit"
+    },
+    {
+      "arch": "x86_64",
+      "boots": [
+        {
+          "after": "6463e145f4832f57a6bfda2be3f51a885a0ee65ab84ce51058da147045b1d9fe",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "case": "linux",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319471/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "47f96f083cc45e71ebd44735a43fdc27213188f3d9866ee787fc9067b746a9ef",
+          "system": "linux",
+          "wal_exit": [
+            "worker=nonleader threads=3 committed=4 pending=32 spill=ok",
+            "child=23 main-rows=0 wal=present shm=present",
+            "produce=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "e578c5c68c0653ecb952025e07fef05a652722c4cf459bdb12c5fd92d4f5c888",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "case": "keruba",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319471/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "86ee2cd436582c21fbd0d905c835656997a1489d218d6e28dff92d1ad432c324",
+          "system": "keruba",
+          "wal_exit": [
+            "worker=nonleader threads=3 committed=4 pending=32 spill=ok",
+            "child=23 main-rows=0 wal=present shm=present",
+            "produce=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "c028abb3d5f9f074dbde78072b925dd3b48fb0efacbab91d21aeb3979de7ff8e",
+          "before": "6463e145f4832f57a6bfda2be3f51a885a0ee65ab84ce51058da147045b1d9fe",
+          "case": "linux-to-keruba",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54550/65536 files (0.1% non-contiguous), 319436/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "85e4e553ce46a8d7e045b6ed0ea9c1fb8775fd06eaa1fd1fd2e89c638dc9c235",
+          "system": "keruba",
+          "wal_exit": [
+            "recovered=4 pending=0 integrity=ok",
+            "persisted=5 checkpoint=truncate integrity=ok",
+            "recover=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "0c368519c86917d34e4648c09216e9a64fcd4ca2f5b16a5aea023a72896f1a5d",
+          "before": "e578c5c68c0653ecb952025e07fef05a652722c4cf459bdb12c5fd92d4f5c888",
+          "case": "keruba-to-linux",
+          "cpus": 1,
+          "e2fsck": "cloudimg-rootfs: 54550/65536 files (0.1% non-contiguous), 319436/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "8fc3f0d5e75fd5cc7a6a3d73f5378f66b5e8cb1ffb6cc03232bfda3fc6b0110c",
+          "system": "linux",
+          "wal_exit": [
+            "recovered=4 pending=0 integrity=ok",
+            "persisted=5 checkpoint=truncate integrity=ok",
+            "recover=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        }
+      ],
+      "cpus": 1,
+      "disk_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "guest_sha256": "30d130ad1328c9f1f3cc04950b72c6c4d9a9d1802c233a13ddcaa42890d29315",
+      "kernels": {
+        "keruba": "abf434f154f02968dbfa15b8f390442ba5c35f75d86714a76b74fef31e3576ae",
+        "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b"
+      },
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "workload": "wal-exit"
+    },
+    {
+      "arch": "x86_64",
+      "boots": [
+        {
+          "after": "bca73d040477f98b46b9ad5417f10c9d689f1fd6859e527ba02b0c1cf664c022",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "case": "linux",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319471/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "aff57c40ca679794ceb6eeceaa0e84890a9776198ef2daa5b50684ee788be983",
+          "system": "linux",
+          "wal_exit": [
+            "worker=nonleader threads=3 committed=4 pending=32 spill=ok",
+            "child=23 main-rows=0 wal=present shm=present",
+            "produce=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "92b71d65b683b92c66ca4a285e26585e39404a412c1adc5201d160d7463abb3b",
+          "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+          "case": "keruba",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54552/65536 files (0.1% non-contiguous), 319471/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "f4fce03069567d0a814740eb396339fa6fcc498f99c4255f84387ef8c87d90fa",
+          "system": "keruba",
+          "wal_exit": [
+            "worker=nonleader threads=3 committed=4 pending=32 spill=ok",
+            "child=23 main-rows=0 wal=present shm=present",
+            "produce=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "2973648cdcc60e36e06f0f5e2773c39900a274e4508c885648aaccfcd9ca7988",
+          "before": "bca73d040477f98b46b9ad5417f10c9d689f1fd6859e527ba02b0c1cf664c022",
+          "case": "linux-to-keruba",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54550/65536 files (0.1% non-contiguous), 319436/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121-keruba x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "2adc47447ec31b197d4ed20c00782167e5656d855f4c27967b888628e850bb6b",
+          "system": "keruba",
+          "wal_exit": [
+            "recovered=4 pending=0 integrity=ok",
+            "persisted=5 checkpoint=truncate integrity=ok",
+            "recover=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [
+              "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+              "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+              "Failed to open netlink, ignoring: Address family not supported by protocol",
+              "Failed to set RLIMIT_CORE: Operation not permitted",
+              "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+            ],
+            "removed": [
+              "Failed to create timezone change event source: Bad file descriptor"
+            ],
+            "repeated": {}
+          },
+          "warnings": [
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        },
+        {
+          "after": "c270f45ce14428f5ec2a9625a1d30242c78e7ec462bdbc55e4f8a8dbde512967",
+          "before": "92b71d65b683b92c66ca4a285e26585e39404a412c1adc5201d160d7463abb3b",
+          "case": "keruba-to-linux",
+          "cpus": 4,
+          "e2fsck": "cloudimg-rootfs: 54550/65536 files (0.1% non-contiguous), 319436/524288 blocks",
+          "observations": [
+            "BEGIN",
+            "shell=interactive-tty-root",
+            "release=Ubuntu 26.04.1 LTS",
+            "pid1=systemd",
+            "uname=Linux 6.12.121 x86_64",
+            "journal=active",
+            "ssh=masked-inactive",
+            "cloud-init=disabled",
+            "packages=623",
+            "package=python3 installed 3.14.3-0ubuntu2",
+            "package=systemd installed 259.9-0ubuntu0.1",
+            "job-control=ok",
+            "system=running",
+            "journal=synced",
+            "linker-cache=icu,python",
+            "python=42",
+            "runtime=3.14.4 Linux 6.12.121 [255]",
+            "shared=33117904 7f454c46 True",
+            "END"
+          ],
+          "serial_sha256": "6bda457860c7487b1b9362b3f0654fc4cc49c6696aa6ddab1e48b4a220d857ac",
+          "system": "linux",
+          "wal_exit": [
+            "recovered=4 pending=0 integrity=ok",
+            "persisted=5 checkpoint=truncate integrity=ok",
+            "recover=0",
+            "system=running"
+          ],
+          "warning_changes": {
+            "new": [],
+            "only_vs_linux": [],
+            "removed": [],
+            "repeated": {}
+          },
+          "warnings": [
+            "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+            "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+            "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+            "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+            "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+          ]
+        }
+      ],
+      "cpus": 4,
+      "disk_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "guest_sha256": "30d130ad1328c9f1f3cc04950b72c6c4d9a9d1802c233a13ddcaa42890d29315",
+      "kernels": {
+        "keruba": "abf434f154f02968dbfa15b8f390442ba5c35f75d86714a76b74fef31e3576ae",
+        "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b"
+      },
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "workload": "wal-exit"
+    }
+  ],
+  "schema": "keruba-ubuntu-wal-exit/1",
+  "warnings_note": "Each run compares the console with the retained cloud baseline at that CPU count. The warning lists still show differences from Linux, including cgroup options, netlink and RLIMIT_CORE.",
+  "workload_revision": "422059d401309293af2c29926e17181556442828"
+}

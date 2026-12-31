@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MIT
 """The WAL check requires a successful producer and independent recovery."""
+import hashlib
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from compat.threads import wal_exit
+from compat.threads import gate, wal_exit
 
 
 def console(recovery):
@@ -17,6 +19,30 @@ def console(recovery):
 
 
 class WalExitTests(unittest.TestCase):
+    def test_published_recovery_record_is_paired_and_keeps_the_interrupted_review(self):
+        path = Path(__file__).resolve().parents[1] / 'results/ubuntu-wal-exit-20261231.json'
+        report = json.loads(path.read_bytes())
+        self.assertEqual(report['schema'], 'keruba-ubuntu-wal-exit/1')
+        self.assertEqual(report['keruba_revision'], gate.REC['PROCFS'].revision)
+        self.assertEqual([(r['arch'], r['cpus']) for r in report['runs']],
+                         [(arch, n) for arch in ('aarch64', 'x86_64') for n in (1, 4)])
+        first = report['first_attempt']
+        self.assertEqual((first['arch'], first['cpus'], first['system']), ('x86_64', 4, 'linux'))
+        self.assertEqual(first['disk_sha256'], report['runs'][-1]['disk_sha256'])
+        self.assertIn('KERUBA-WAL produce=0', first['observations'])
+        self.assertNotEqual(first['serial_sha256'], report['runs'][-1]['boots'][0]['serial_sha256'])
+        for run in report['runs']:
+            self.assertEqual(run['guest_sha256'], hashlib.sha256(wal_exit.GUEST.read_bytes()).hexdigest())
+            pins = gate.REC['PROCFS'].inputs[run['arch']]
+            inputs = {'arch': run['arch'], 'kernels': {s: pins[f'{s}_sha256'] for s in gate.SYSTEMS},
+                      'qemu_sha256': pins['qemu_executable_sha256' if run['arch'] == 'aarch64'
+                                          else 'qemu_launcher_sha256']}
+            gate.check_server(run, inputs, 'wal-exit', run['cpus'], run['disk_sha256'])
+            for i, boot in enumerate(run['boots']):
+                self.assertEqual(boot['wal_exit'], wal_exit.observations(console(i >= 2), i >= 2))
+                self.assertTrue(boot['e2fsck'])
+                self.assertEqual(boot['warning_changes']['new'], [])
+
     def test_incomplete_or_wrong_phase_is_not_a_success(self):
         for recovery in (True, False):
             output = console(recovery)

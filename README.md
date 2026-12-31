@@ -113,6 +113,12 @@ used four connections to one database. Writers took turns while readers
 kept their old snapshots. All 16 boots passed, including reading the 12
 committed rows and the previous journal after switching kernels.
 
+In a [separate recovery test](compat/threads/README.md#recover-a-sqlite-log-after-the-writer-exits),
+a worker ended the process while a second thread had a read transaction
+open. The other kernel recovered the four committed rows and none of
+the 32 pending rows. All 16 boots passed. The filesystem shut down
+cleanly, so this tests losing a process while SQLite is busy.
+
 We also ran a [Python service under systemd](compat/ubuntu/service.md)
 five times per boot. It handles a signal during a pipe read, recovers from
 running out of file descriptors and commits a row to SQLite on each start.
