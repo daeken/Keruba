@@ -1,12 +1,16 @@
-//! Track logical data pages independently of the contiguous RAM reservation.
-//! Growing a file by truncate reserves and zeroes storage but does not turn
-//! holes into data. Any write, including a write of zeros, marks its pages.
+//! Track initialized and fallocated pages independently of RAM extents.
+//! Truncate can extend a file with holes. Fallocate charges blocks without
+//! turning those holes into initialized data, and writes initialize pages.
 use super::{ENXIO, MAX_INODES, Result};
 use crate::layout::{MAX_ARCHIVE, PAGE};
 
-const COVER: usize = 64 * PAGE;
-// The sum of logical lengths cannot exceed the arena. Each inode can
-// contribute at most one partially used word after rounding its length up.
+// Disk profiles also track unwritten tmpfs allocations. Keep the same
+// per-inode rounding bound by storing both page states in a single word.
+const BITS: usize = if cfg!(feature = "disk") { 2 } else { 1 };
+const PER_WORD: usize = u64::BITS as usize / BITS;
+const COVER: usize = PER_WORD * PAGE;
+// The sum of tracked extents cannot exceed the arena. Each inode can
+// contribute at most one partially used word.
 const WORDS: usize = MAX_ARCHIVE.div_ceil(COVER) + MAX_INODES;
 
 const _: () = assert!(WORDS <= u16::MAX as usize);
@@ -48,7 +52,7 @@ impl Pages {
                 *e = (usize::from(*e) - old_end + end) as u16;
             }
         }
-        let kept = len.div_ceil(PAGE) % 64;
+        let kept = len.div_ceil(PAGE) % PER_WORD * BITS;
         if kept != 0 {
             self.bits[end - 1] &= (1 << kept) - 1;
         }
@@ -57,17 +61,34 @@ impl Pages {
         if start == end {
             return;
         }
-        let base = self.start(inode);
-        let words = &mut self.bits[base..usize::from(self.ends[inode])];
+        let words = self.words_mut(inode);
         for page in start / PAGE..end.div_ceil(PAGE) {
-            words[page / 64] |= 1 << (page % 64);
+            let bit = page % PER_WORD * BITS;
+            let word = &mut words[page / PER_WORD];
+            *word &= !(((1 << BITS) - 1) << bit);
+            *word |= 1 << bit;
         }
+    }
+    #[cfg(feature = "disk")]
+    pub(super) fn reserve(&mut self, inode: usize, start: usize, end: usize) {
+        let words = self.words_mut(inode);
+        for page in start / PAGE..end.div_ceil(PAGE) {
+            let bit = 1 << (page % PER_WORD * BITS);
+            let word = &mut words[page / PER_WORD];
+            if *word & bit == 0 {
+                *word |= bit << 1;
+            }
+        }
+    }
+    fn words_mut(&mut self, inode: usize) -> &mut [u64] {
+        let start = self.start(inode);
+        &mut self.bits[start..usize::from(self.ends[inode])]
     }
     #[cfg(feature = "disk")]
     pub(super) fn initialized(&self, inode: usize, page: usize) -> bool {
         self.words(inode)
-            .get(page / 64)
-            .is_some_and(|w| w & (1 << (page % 64)) != 0)
+            .get(page / PER_WORD)
+            .is_some_and(|w| w & (1 << (page % PER_WORD * BITS)) != 0)
     }
 
     pub(super) fn blocks(&self, inode: usize) -> u64 {
@@ -90,7 +111,7 @@ impl Pages {
         let words = self.words(inode);
         while at < len {
             let page = at / PAGE;
-            let data = words[page / 64] & (1 << (page % 64)) != 0;
+            let data = words[page / PER_WORD] & (1 << (page % PER_WORD * BITS)) != 0;
             if data == want_data {
                 return Ok(at as u64);
             }
@@ -117,7 +138,7 @@ mod tests {
         m.write(0, 0, COVER);
         m.resize(2, PAGE);
         m.write(2, 1, 3);
-        assert_eq!(m.blocks(0), 512);
+        assert_eq!(m.blocks(0), (COVER / 512) as u64);
         assert_eq!(m.blocks(1), 16);
         assert_eq!(m.blocks(2), 8);
         m.resize(0, 0);

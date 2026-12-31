@@ -83,6 +83,10 @@ impl Kernel<'_> {
                 }
                 let node = self.fs_fd_node(fd, ESPIPE)?;
                 self.fs.set_now(self.now());
+                if self.fs.on_tmpfs(node) {
+                    self.fs.fallocate_tmpfs(node, a[1] as u32, a[2] as i64, a[3] as i64)?;
+                    return Ok(0);
+                }
                 self.fs.fallocate_ext4(
                     node,
                     a[1] as u32,

@@ -1697,8 +1697,18 @@ impl<'a> Vfs<'a> {
             self.ram[start + old_len..start + len].fill(0);
         } else if len == 0 {
             self.inodes[index].data = Extent::EMPTY;
-        } else if len < old_len {
-            self.inodes[index].data.capacity = len;
+        } else {
+            let limit = (len < old_len).then_some(len);
+            #[cfg(feature = "disk")]
+            let limit = if self.inodes[index].tmpfs.is_some() {
+                Some(len.next_multiple_of(crate::layout::PAGE))
+            } else {
+                limit
+            };
+            if let Some(limit) = limit {
+                let capacity = &mut self.inodes[index].data.capacity;
+                *capacity = (*capacity).min(limit);
+            }
         }
         self.set_len(index, len);
         #[cfg(feature = "disk")]
@@ -1707,8 +1717,12 @@ impl<'a> Vfs<'a> {
     }
 
     fn set_len(&mut self, index: usize, len: usize) {
-        self.pages.resize(index, len);
         let inode = &mut self.inodes[index];
+        #[cfg(not(feature = "disk"))]
+        let page_len = len;
+        #[cfg(feature = "disk")]
+        let page_len = inode.tmpfs.map_or(len, |_| inode.data.capacity);
+        self.pages.resize(index, page_len);
         inode.changed(true);
         inode.data.len = len;
         inode.metadata.size = len as u64;

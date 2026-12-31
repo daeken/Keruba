@@ -3,6 +3,8 @@
 use super::*;
 use crate::layout::{PAGE, RAM};
 
+mod allocate;
+
 pub const S_IFSOCK: u32 = 0o140000;
 pub const MS_NOATIME: usize = 1 << 10;
 pub const MS_RELATIME: usize = 1 << 21;
