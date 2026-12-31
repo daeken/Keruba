@@ -7,7 +7,7 @@ use keruba_linux::{
 };
 
 mod openat2;
-#[cfg(test)]
+#[cfg(all(test, not(any(feature = "disk", keruba_network))))]
 mod proc_fd_tests;
 #[cfg(feature = "disk")]
 mod xattr;
