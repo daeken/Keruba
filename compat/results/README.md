@@ -1,4 +1,79 @@
-# Reading the AArch64 observations
+# Reading the Linux observations
+
+## x86-64 on q35
+
+The [userspace record](x86_64-2026-12-31.json) and
+[storage record](x86_64-ext4-2026-12-31.json) use source revision
+`e09ad0e`, Rust 1.100.1, x86-64 Linux and a Ryzen 7 3700X.
+The [guest recipe](../x86_64/README.md#build-the-reference-inputs)
+reproduced all seven pinned outputs. Ubuntu Clang and LLD 18.1.8 built
+the native guest probes. QEMU 9.2.1 used `pc-q35-9.2`, KVM,
+`host,-x2apic` and 512 MiB of guest RAM. KVM executed guest instructions
+on the host processor. QEMU provided the board and devices.
+
+The QEMU field in the records hashes the launcher, which sets the private
+library and firmware directories and directly executes QEMU. These are
+the measured SHA-256 values.
+
+| Input | SHA-256 |
+| --- | --- |
+| Launcher | `88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59` |
+| QEMU executable | `18f4d767e5ad356d8f76d2ea57ed3d99409b800043002e28ef35d472a7f05371` |
+| SeaBIOS `bios-256k.bin` | `1a9ea4f17bcfb27bda5728e2c21d9fa074cf7947b9b4910bb28213a735c96735` |
+| PVH option ROM | `1703b779814fc0c701dd648032e10dc758767a8dd85b37a7c52b7349f5e52f81` |
+
+All 34 userspace checks passed review. The serial and network plans
+each ran 29 smoke boots at one CPU and 31 at each of two, three and
+four CPUs. Those **244 boots** include 12 dedicated SMP boots. At four
+CPUs Keruba recorded 151 migrations on serial and 152 with VirtIO.
+Both runs collected three outstanding worker contexts at shutdown.
+
+The paired BusyBox corpus adds **32 boots** across the same eight
+profiles, twice per kernel. All 21 cases matched, including raw streams,
+termination and expected filesystem effects. On every boot, Ctrl-C
+after 100 ms, the subsequent command, `false` and shell exit 7 matched
+the expected transcript. Four further cases checked a script initrd
+packed by system cpio, BusyBox init, task names and file metadata.
+
+The SSH checks include a shared temporary key-bearing archive, concurrent
+command and PTY sessions on one and four CPUs, 25 successive logins
+on Keruba and a four-boot data exchange. The installer exchanged an
+application archive with Linux in a seven-boot sequence at one CPU and
+again at four CPUs.
+
+The extra immediate-interrupt test passed 500 iterations on each
+kernel. In a separate run of the same revision with prebuilt probes,
+Linux returned `\r\n^Ckeruba$ ` at zero-based iteration 486 instead
+of `^C\r\nkeruba$ `. That run failed one of its 34 checks. Keruba
+passed all 500 iterations. Both forms remain distinct in the tests.
+
+The disk record uses one freshly built kernel for all four CPU counts.
+Its digest matches `kernels.disk.Image` in the userspace record.
+Each CPU profile includes 39 guest workloads on classic, modern and
+journaled disks. Each had 100 Keruba boots, 94 Linux boots, 190 clean
+filesystem checks and four intentional interruptions requiring recovery.
+The host passed 265 ordinary Rust tests, all 15 fixture-dependent tests,
+seven formatter tests and five offline filesystem checks. See
+[the reproduction commands](../x86_64/README.md#run-and-review-both-complete-suites).
+
+The [round trip](cross-ext4-2026-12-31.json) records seven more boots
+of a single journaled volume. AArch64 Keruba created a sparse file,
+a hard link, a relative symlink and a copy of its BusyBox. After Linux
+checked the volume, x86-64 Keruba renamed the directory, appended through
+the hard link and copied its own BusyBox. The two Linux guests appended
+through the symlink and the original file. Both Keruba guests checked
+both executable digests and the shared data. All seven filesystem checks
+passed. All three read-only boots preserved the entire image digest.
+
+Run `python3 -B compat/test_linux_matrix.py` to check the published
+records and their JSON Pointers. It compares the ARM and x86 batch
+results, exact interactive sessions, SSH streams and ext4 effects.
+Three workloads size files using native BusyBox. The tests account for
+the different binary lengths, cache copy counts and block placements.
+Use the [raw reviewers](../x86_64/README.md) for the boot logs, disk
+images and commands. Compact records cannot replace those checks.
+
+## AArch64 userspace
 
 The [one-CPU network record](arm64-2026-12-31.json) covers all 29
 `--network` checks at `63e70f5`. The [separate SMP record](arm64-smp-2026-12-31.json)

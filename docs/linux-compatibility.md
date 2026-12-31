@@ -1,6 +1,29 @@
 # Linux behavior reference
 
-**Pin:** upstream Linux stable **`v6.12.121`**, commit **`9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4`**. This is a fixed point in the [6.12 longterm series](https://www.kernel.org/category/releases.html), not a floating `6.12.y`, a distro kernel, or a security-update policy. Use the same pin for both native LP64 profiles; AArch64 is primary, x86-64 is opt-in. A change of kernel, Kconfig, machine, or oracle inputs requires a new profile revision and paired reruns, not silent reuse of results.
+Both native LP64 profiles use upstream Linux stable **v6.12.121** at
+`9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4`. This is a fixed reference in
+the [6.12 longterm series](https://www.kernel.org/category/releases.html).
+Changing the kernel, configuration, machine or oracle inputs requires a
+new paired comparison. Each architecture has its own binaries and results.
+
+## Measured x86-64 behavior
+
+The [q35 profile](x86-linux.md) runs native static x86-64 programs in
+ring 3. Linux uses a `bzImage` and Keruba uses a PVH ELF. The paired
+runs share an initramfs, device configuration and CPU count. Each uses
+the same 21 batch cases and exact interactive transcript as the ARM
+profile, with architecture-specific process entry, syscall numbers and
+terminal device. The six SMP programs check affinity, process turnover,
+job control, register state and shutdown on two, three and four CPUs.
+The migration check includes x87 state, XMM0–15, MXCSR and FS and GS
+bases. SSH and persistent storage have their own device profiles.
+
+Use the [native build and review instructions](../compat/x86_64/README.md#run-and-review-both-complete-suites)
+to reproduce the comparisons. See the [observations](../compat/results/README.md#x86-64-on-q35)
+for counts, source revisions, tool digests and observed Linux console
+variation. The [matrix](../compat/linux-matrix.json) limits each claim to
+its named behavior. The earlier [x86 boot probe](x86-boot-contract.md)
+uses a different machine and has its own acceptance criteria.
 
 ## Measured AArch64 behavior
 
@@ -48,8 +71,7 @@ profile with a restricted loopback forward. All four boots shared one
 temporary key-bearing archive. Only the kernel, host serial log and
 ephemeral loopback port varied. The PTY shell saw `/sbin/dropbear`
 for both PID 1 and its parent on all four boots. No general socket, networking or
-authentication conformance follows from those cases. The x86-64 Linux
-guest and broader Linux interfaces remain unmeasured.
+authentication conformance follows from those cases. Broader Linux interfaces remain unmeasured.
 
 Run `python3 -B scripts/linux_check.py --network --smp` with the
 [local prerequisites](linux-initramfs.md) for the full set. Omit
@@ -73,17 +95,22 @@ They include full-disk writes, reuse after truncation, publication by
 file descriptor, atomic name exchange and recovery after selected
 interruptions. The [storage guide](linux-storage.md) gives the supported
 formats, limits and persistence assumptions. General VFS compatibility
-and the x86-64 Linux profile remain unmeasured.
+remains unmeasured.
 
 ## Pinned virtual machines
 
-The baseline profiles below cover the offline corpus. See the [separate Keruba boot and DMA contract](linux-initramfs.md). Use QEMU **11.1.4**, full-system emulation with `-accel tcg,thread=single`, one vCPU, 512 MiB RAM, serial only, no networking, no drives, no added PCI or virtio devices, no host passthrough. Boot a matching native 64-bit Linux image and external, uncompressed `newc` initramfs containing a small trusted `/init` collector and the fixture; don't use a distro rootfs. Record hashes of the QEMU executable and boot artifacts for a run.
+The offline corpus uses 512 MiB RAM, an external uncompressed `newc`
+initramfs, one serial console and no drives or network devices. Start
+with one vCPU. The [ARM contract](linux-initramfs.md) and [q35
+contract](x86-linux.md) describe address spaces, DMA and optional devices.
+Record the executable and boot artifact digests for each run.
 
-| Item | AArch64 primary | Early x86-64 opt-in |
+| Item | AArch64 | x86-64 |
 | --- | --- | --- |
+| QEMU and accelerator | 11.1.4, `tcg,thread=single` | 9.2.1, KVM |
 | ABI and pages | Little-endian LP64, 4 KiB base pages, 48-bit VA config; no AArch32 | Little-endian LP64, 4 KiB base pages, four-level paging; no i386 or x32 |
-| QEMU board | `virt-10.0`, GICv3, no ITS/MSI or SMMU | `pc-q35-10.0`, ACPI and PC interrupt hardware; SMM and USB off |
-| CPU | `cortex-a72` | `qemu64-v1` |
+| QEMU board | `virt-10.0`, GICv3, no ITS/MSI or SMMU | `pc-q35-9.2`, ACPI and local APIC |
+| CPU | `cortex-a72` | `host,-x2apic` |
 | Boot | Direct Linux `Image`, QEMU-supplied FDT; ACPI, TrustZone and guest EL2 off; no UEFI or external firmware | `bzImage` via QEMU Linux boot with bundled SeaBIOS `bios-256k.bin`; no UEFI |
 | Serial | PL011, `ttyAMA0`, 115200 8N1 | COM1/16550, `ttyS0`, 115200 8N1 |
 
@@ -95,7 +122,10 @@ devices and retains its own boot commands.
 
 The [Keruba M1 smoke](boot-contract.md) uses `virt-10.0`, the same CPU, one core and PL011, but uses GICv2 (unused by the polled M1 serial path), 128 MiB and a bare-metal ELF. Its serial marker is not Linux userspace output. No change to the M1 smoke is implied by this reference. Confirm the Keruba M2b/M3 platform, closed DMA profile and C8 independently with [the foundational contracts](contracts.md); Linux's FDT or QEMU's board name is not authority provenance in Keruba.
 
-Launch commands for the oracle run (`IMAGE`, `BZIMAGE`, `INITRAMFS`, `LOG`, and `SEABIOS` name external files; use separate log/initramfs files per profile). `compat/run-linux-reference.py` emits exactly the AArch64 arguments below:
+The following commands show the single-CPU Linux profiles. Supply the
+matching kernel and initramfs for each command. The ARM run uses a
+file for its serial log. The [x86 paired runner](../compat/x86_64/check_busybox.py)
+drives standard input and output for the interactive session.
 
 ```sh
 qemu-system-aarch64 \
@@ -106,16 +136,26 @@ qemu-system-aarch64 \
   -append 'console=ttyAMA0,115200n8 rdinit=/init panic=1'
 
 qemu-system-x86_64 \
-  -machine pc-q35-10.0,smm=off,usb=off,acpi=on \
-  -cpu qemu64-v1 -accel tcg,thread=single -smp 1 -m 512M \
-  -nodefaults -nic none -display none -monitor none -serial "file:$LOG" -no-reboot \
-  -bios "$SEABIOS" -kernel "$BZIMAGE" -initrd "$INITRAMFS" \
-  -append 'console=ttyS0,115200n8 rdinit=/init panic=1'
+  -machine pc-q35-9.2 -accel kvm -cpu host,-x2apic -smp 1 -m 512M \
+  -no-user-config -nodefaults -display none -monitor none -serial stdio \
+  -no-reboot -kernel "$BZIMAGE" -nic none -initrd "$INITRAMFS" \
+  -append 'console=ttyS0,115200 rdinit=/init panic=-1'
 ```
 
-For `SEABIOS`, use QEMU 11.1.4's bundled public SeaBIOS ROM; the local package's `bios-256k.bin` SHA-256 is `ae6f6aa973aaccc143f57aa960fb035fd9de4daee4ad0cd713322f8c259e7650`. Treat a different ROM or QEMU build as a provenance change to review. Record raw console and emulator diagnostics; do not treat VM exit status, serial presence, or a timeout as user exit evidence.
+Use the recorded QEMU firmware and a machine with KVM support to
+reproduce the x86 profile. The [q35 launcher](../scripts/linux_x86.py)
+also supports TCG with `qemu64` for development. Keep raw console and
+emulator diagnostics. The collector records each child’s wait status
+independently of guest shutdown.
 
 ## Reproduce the kernel configuration
+
+For current x86-64 comparisons use the [native recipe](../compat/x86_64/README.md#build-the-reference-inputs)
+and [output hashes](../compat/x86_64/artifacts.sha256). It builds the
+Linux reference with GCC 14.2.0 and a dedicated configuration. The Debian
+recipe below describes the AArch64 reference and a historical x86-64
+configuration experiment. Only the ARM output of this recipe is used
+in the measured profiles.
 
 Do this in external scratch space, not in the Keruba repository. Don't copy Linux source, headers, generated tables, kernel images, or initramfs contents into Keruba. The [in-tree MIT shell recipe](../compat/configure-linux-reference.sh) invokes upstream build tools **in the external source tree**; it does not contain those tools. Start from an untouched release archive; do not use local `oldconfig`, distro defaults, or a `.config` from another profile.
 
@@ -169,7 +209,10 @@ The dated Debian archive relaxes only `Valid-Until`; APT still checks signed rel
 | `arm64` | `12.2.0-14+deb12u1` | `5829d0ac95989bfdd7850b9d77cabc2f80e23b0ec710bc8f19a7c6f910c32c85` |
 | `x86_64` | `12.2.0-14` | `524853dd3260ba6fc97678f17bb2c3619370dfa739791cb4f6f0a4f4a8a3c6b8` |
 
-Check the generated hashes against this table. For a later build, use the same container and out-of-tree `make -C "$src" O=/out/arm64 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image` or `make -C "$src" O=/out/x86_64 ARCH=x86_64 CROSS_COMPILE=x86_64-linux-gnu- bzImage`. Collect the binary from `arch/arm64/boot/Image` or `arch/x86/boot/bzImage` under the respective output directory. Recheck `.config`, record the complete build inputs and resulting image hash, and keep artifacts outside the repository. The image build targets are a recipe, not a completed image build or a bit-for-bit image claim.
+Check the generated hashes against the table. In the same container,
+build AArch64 with `make -C "$src" O=/out/arm64 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image`.
+Collect `arch/arm64/boot/Image` under the output directory, recheck
+`.config` and record the image hash. Keep the artifacts outside Git.
 
 ### Run one Linux-side observation
 
@@ -196,14 +239,17 @@ or archives are included here.
 - **M1**: Keruba's serial/boot smoke only. **M2a**: executable authority foundation. **M2b**: hardware-backed frame/translation/retirement foundation. These use their own architecture evidence, not Linux comparisons.
 - **M3 delivery** is governed by [architecture and C8](contracts.md#c8--linux-init-fixture-at-el0-m3): one known AArch64 static Linux init ELF at EL0, a marker through the checked personality, and a controlled exit, subject to the foundation and teardown obligations. No scheduler, broad ELF/ABI conformance, real Linux PID 1 contract, or approval to run untrusted binaries.
 - **M3 paired-observation claim**: the six cases below define the evidence for claiming this differential set, not additional requirements for delivery. All six AArch64 observations must match the Linux reference.
-- **Early x86-64**: independent QEMU boot/serial is useful but proves no Linux ABI cases. Claim the analogous fixture behavior only after a separate x86-64 paired run; it is not an AArch64 M3 dependency. A fixture executable is identical across the two kernels **on each architecture**, never across ISAs.
+- **x86-64** has an independent gate for the six M3 cases, BusyBox, SMP, Dropbear and ext4. Each paired fixture is byte-identical across kernels on the same architecture. Its machine code differs across architectures.
 - Treat matrix rows as behavior-specific, not coverage units. `unknown` means no accepted result, `match` and `mismatch` require paired evidence, `unsupported` requires evidence of an explicit reviewed Keruba rejection, and `out_of_scope` defines an exclusion. Neither a reviewed rejection nor a skipped case is a Linux match. In each row, key `evidence` by profile and reference the accepted manifest(s); never promote an entire syscall family or one architecture on another case's evidence.
 
 ## M3 cases in the paired corpus
 
-The collector invokes the original [400-byte fixture](../kernel/m3-fixture-probe/fixture/README.md)
-for `m3-write-exit` and a [static raw ABI probe](../compat/m4/abi-probe.S)
-for the other five cases. Each runs as a child of the same static PID 1 on
+For `m3-write-exit` the AArch64 collector invokes the original
+[400-byte fixture](../kernel/m3-fixture-probe/fixture/README.md) and the
+x86 collector uses its [native counterpart](../compat/x86_64/m4/fixture.S).
+The other five cases use [AArch64](../compat/m4/abi-probe.S) and
+[x86-64](../compat/x86_64/m4/abi-probe.S) assembly probes.
+Each runs as a child of the same architecture’s static PID 1 on
 both kernels. The probe selects the case with one digit in `argv[1]` and
 checks raw returns before exiting. The collector drains stdout and stderr
 through EOF and records the child's actual wait status separately from
@@ -212,12 +258,12 @@ bounded frames, raw interactive bytes and each child's streams and status.
 
 | Matrix ID | Inputs and acceptance condition |
 | --- | --- |
-| `m3-static-entry` | Enter the curated ELF at its user entry with the declared stack alignment; check one initialized datum and one zero-fill datum, then raw `exit(0)` with empty stdout. Keruba evidence must establish EL0 entry, not just a privileged marker. |
+| `m3-static-entry` | Enter the curated ELF at its user entry with the declared stack alignment; check one initialized datum and one zero-fill datum, then raw `exit(0)` with empty stdout. Keruba evidence must establish user entry at EL0 or ring 3. |
 | `m3-write-exit` | Raw `write` of `KERUBA M3` followed by bytes `00 0a` to fd 1. Require return 11, exactly those 11 stdout bytes with no CRLF conversion, then raw `exit(42)` observed as an exited code 42. No subsequent user continuation or output. |
 | `m3-bad-fd` | Write one valid byte to a known closed fd: raw `-EBADF`, empty stdout, normal fixture exit after confirming the errno. |
 | `m3-bad-range` | Write one byte from address zero (unmapped in both controlled profiles) to valid fd 1: raw `-EFAULT`, empty stdout, normal fixture exit after confirming the errno. A kernel panic or signal is not an errno. |
 | `m3-unknown-number` | Issue native syscall number `0x3fffffff` (verify unassigned at the pin, not an x32-tagged number). Require raw `-ENOSYS`, empty stdout, and normal exit after checking the result, not silently succeeding. |
-| `m3-deferred-call` | Call AArch64 `getcpu` (168) with a writable destination initialized to `0x42`. Both kernels must report success and the probe must exit 0 with both streams empty. The name is historical. The [SMP probe](smp.md) checks the actual CPU and node values after migration. |
+| `m3-deferred-call` | Call `getcpu` (168 on AArch64, 309 on x86-64) with a writable destination initialized to `0x42`. Both kernels must report success and the probe must exit 0 with both streams empty. The name is historical. The [SMP probe](smp.md) checks the actual CPU and node values after migration. |
 
 To record a **reproduced oracle observation**, retain a run manifest for the exact case/profile: tag and commit, archive/config/kernel/ROM/QEMU/initramfs/fixture digests as applicable, toolchain IDs, exact arguments and collector revision, bounded environment and run limits, raw logs and parsed results, and the observation repeated in a fresh Linux guest. No instrumentation may substitute for executing the fixture. A matrix `match` additionally needs the corresponding Keruba revision, launch/fixture provenance and paired observation. Byte comparisons are literal; any later normalization (e.g. addresses, times or PIDs) must be per case with raw values retained and an explicit semantic predicate. Missing results stay unknown; publish unexpected Linux outcomes rather than adjusting the comparator to make Keruba pass.
 

@@ -51,9 +51,13 @@ journal recovery. One [seven-boot exchange](compat/x86_64/README.md#exchange-a-f
 moved a writable volume from AArch64 to x86-64 and back. Both kernels
 checked the same files on each architecture.
 
-See the [x86-64 platform contract](docs/x86-linux.md) and
-[complete comparison commands](compat/x86_64/README.md#run-and-review-both-complete-suites).
-The machine and devices are virtual. Physical board boot is untested.
+The [x86-64 results](compat/results/README.md#x86-64-on-q35) include
+34 userspace checks and 776 ext4 boots, with 16 deliberately interrupted
+for recovery. A separate stress run caught a reordered Ctrl-C echo on
+Linux. The [platform contract](docs/x86-linux.md) and
+[comparison commands](compat/x86_64/README.md#run-and-review-both-complete-suites)
+describe these tests. The machine and devices are virtual. Physical
+board boot is untested.
 
 ## Run BusyBox on AArch64
 

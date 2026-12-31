@@ -1,0 +1,84 @@
+{
+  "cpus": 4,
+  "final_sha256": "a86f9d7ec7004dc1c554379ee3beb58d170d2c2f4e4e4c2b69c12fdaa452516b",
+  "schema": "keruba-ext4-cross-arch/1",
+  "stages": {
+    "arm": {
+      "accel": "tcg",
+      "artifacts": "81d098b5597e01e30d8a3da924755275cef93ec5725cea99e9ee8d4f62a89e8f",
+      "boots": [
+        {
+          "after": "c934952e3c8ee020a5aea11c672198d2561143dc35baeeb8fb4ec410702d00b0",
+          "before": "1e551d9f36286b1129046befffe6af320f195b3c06b62c196cda06bbd2757e89",
+          "name": "0-keruba"
+        },
+        {
+          "after": "c934952e3c8ee020a5aea11c672198d2561143dc35baeeb8fb4ec410702d00b0",
+          "before": "c934952e3c8ee020a5aea11c672198d2561143dc35baeeb8fb4ec410702d00b0",
+          "name": "1-linux"
+        }
+      ],
+      "busybox": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+      "driver": "9617e488299f07e95da555a9ca98a9d45a8d24f23ee65e4df295b339e938f2fe",
+      "emulator": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "keruba": "4cca4cfc2a8e01f0d2b26da3b013c63941b3fe1f3ec06cbc84de4f85d88e2a1e",
+      "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+      "native_tools": false,
+      "schema": "keruba-ext4-cross-arch/1",
+      "stage": "arm"
+    },
+    "return": {
+      "accel": "tcg",
+      "artifacts": "dc4a00a7b02ace23bb08386fae04ae12e9f2c7618e976857a35e1b543d95d20f",
+      "boots": [
+        {
+          "after": "a86f9d7ec7004dc1c554379ee3beb58d170d2c2f4e4e4c2b69c12fdaa452516b",
+          "before": "f16baab1ed8b31c5676fd7f946c9f1ba1bf3cd7be9a40dc48069869fefe79199",
+          "name": "0-linux"
+        },
+        {
+          "after": "a86f9d7ec7004dc1c554379ee3beb58d170d2c2f4e4e4c2b69c12fdaa452516b",
+          "before": "a86f9d7ec7004dc1c554379ee3beb58d170d2c2f4e4e4c2b69c12fdaa452516b",
+          "name": "1-keruba"
+        }
+      ],
+      "busybox": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+      "driver": "9617e488299f07e95da555a9ca98a9d45a8d24f23ee65e4df295b339e938f2fe",
+      "emulator": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "keruba": "4cca4cfc2a8e01f0d2b26da3b013c63941b3fe1f3ec06cbc84de4f85d88e2a1e",
+      "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+      "native_tools": false,
+      "schema": "keruba-ext4-cross-arch/1",
+      "stage": "return"
+    },
+    "x86": {
+      "accel": "kvm",
+      "artifacts": "52f82ca3376d131f792a7956bd9324705ad7282124d79e12523907c47aad1881",
+      "boots": [
+        {
+          "after": "31551478532c5c2e0ac69428e152e64f674adefeb6457317a6f5b8da47123fb7",
+          "before": "c934952e3c8ee020a5aea11c672198d2561143dc35baeeb8fb4ec410702d00b0",
+          "name": "0-keruba"
+        },
+        {
+          "after": "f16baab1ed8b31c5676fd7f946c9f1ba1bf3cd7be9a40dc48069869fefe79199",
+          "before": "31551478532c5c2e0ac69428e152e64f674adefeb6457317a6f5b8da47123fb7",
+          "name": "1-linux"
+        },
+        {
+          "after": "f16baab1ed8b31c5676fd7f946c9f1ba1bf3cd7be9a40dc48069869fefe79199",
+          "before": "f16baab1ed8b31c5676fd7f946c9f1ba1bf3cd7be9a40dc48069869fefe79199",
+          "name": "2-keruba"
+        }
+      ],
+      "busybox": "37a231ea6e957223e8961bcca06bdeafb13587a6530b5ff21fb8240ecd352346",
+      "driver": "9617e488299f07e95da555a9ca98a9d45a8d24f23ee65e4df295b339e938f2fe",
+      "emulator": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "keruba": "db5ca86e5570f5707722b836426df4f28392ce1c44e3916508ee8ebefb843434",
+      "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+      "native_tools": true,
+      "schema": "keruba-ext4-cross-arch/1",
+      "stage": "x86"
+    }
+  }
+}
