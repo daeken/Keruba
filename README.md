@@ -77,11 +77,12 @@ running out of file descriptors and commits a row to SQLite on each start.
 After a clean shutdown, Linux and Keruba could each read the other's five
 rows and previous boot journal on both architectures.
 
-**Disk activity can still stall other programs.** During eight large
-`fsync` calls, the 99th percentile for a small pipe round trip reached
-0.53 seconds in one four-CPU x86 KVM run. Even a worker that has finished
-can wait for CPU 0 to collect its result. The [measurements](compat/latency/README.md)
-include Linux controls, timers, fork/exec and shared writes on both architectures.
+**Disk activity can still stall other programs.** Grouping ext4 reads
+reduced the number of requests on one workload from 18,138 reads to
+1,334 for the same bytes. In [paired four-CPU x86 KVM runs](compat/results/README.md#comparing-ext4-reads-in-groups),
+the 99th percentile for a pipe round trip during large `fsync` calls
+fell from 484 ms to 134 ms. The [test](compat/latency/README.md) also
+measures timers, fork/exec and shared writes on both architectures.
 An optional [diagnostic build](compat/diagnostics/README.md) records the
 last calls, waits and disk errors without putting them on the console.
 

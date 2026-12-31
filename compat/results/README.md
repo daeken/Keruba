@@ -31,6 +31,33 @@ per-run hashes, overlap counts and distributions for all phases. The
 earlier single-sampler experiments are excluded because a slow pipe
 reply could prevent the next timer from being armed during the work.
 
+### Comparing ext4 reads in groups
+
+A [second set of paired runs](latency-batching-20261231.json) compares
+the standard builds immediately before (`1202f41`) and after (`ff628e5`)
+the [staged file comparison change](../../docs/linux-storage.md).
+Here are the 99th percentiles in milliseconds for Keruba during the
+same eight `fsync` operations. Both sets use the same two sampler
+processes, 128 observations per metric, and freshly copied filesystems.
+Every pair has a Linux control. Full distributions and work overlap
+counts are summarized in the JSON.
+
+| Guest | Pipe before | Pipe after | Timer late before | Timer late after |
+| --- | ---: | ---: | ---: | ---: |
+| Arm TCG, 1 CPU | 5,379 | 618 | 5,377 | 616 |
+| Arm TCG, 4 CPUs | 8,842 | 545 | 8,845 | 715 |
+| x86 KVM, 1 CPU | 493 | 129 | 492 | 127 |
+| x86 KVM, 4 CPUs | 484 | 134 | 482 | 132 |
+
+With the counters enabled, `ff628e5` issued **1,334 reads** in every
+configuration, down from 18,138 in the initial instrumented runs.
+The byte totals, 1,351 writes and 130 flushes were identical. All
+disks passed the offline filesystem and file-content checks. Reading
+adjacent blocks in one request reduces the work CPU 0 spends submitting
+requests. The driver still waits synchronously, and long delays remain.
+These are individual runs under variable host load. The shared-mapping
+phase already compared adjacent pages in groups.
+
 The [diagnostic controls](diagnostics-20261231.json) separately exercise
 five checks per machine at `b5d491f`. A stopped pipe read, a recovered
 descriptor limit and two different single-flush failures were identified

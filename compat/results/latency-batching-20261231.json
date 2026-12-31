@@ -1,0 +1,4469 @@
+{
+  "schema": "keruba-latency-batching/1",
+  "notes": "One Linux/Keruba pair per profile and build. Compare standard images 1202f41 and ff628e5 at fixed architecture and CPU count. Counters compare ff628e5 to the earlier b5d491f diagnostic series in latency-20261231.json. Durations include emulation and host load.",
+  "before": [
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "aarch64",
+      "cpus": 1,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+        "version": "QEMU emulator version 11.1.4"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "9d5ddcacf8eda678c8da082555012ba43daa41722ab13d3bd064ad68c6bdd193",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "53f51df9fb90eeeec00397345d7b0a365356a175974729950a591395dc5cd40d",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 202000,
+                "p99_ns": 438000,
+                "max_ns": 546992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1302000,
+                "p99_ns": 2794992,
+                "max_ns": 2922992
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1353784000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 198000,
+                "p99_ns": 2022000,
+                "max_ns": 3248000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1187008,
+                "p99_ns": 2526000,
+                "max_ns": 3001008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 33,
+                "timer_intervals": 40,
+                "armed_timer_intervals": 40,
+                "pipe_roundtrip": {
+                  "count": 33,
+                  "p50_ns": 250000,
+                  "p99_ns": 3248000,
+                  "max_ns": 3248000
+                },
+                "timer_lateness": {
+                  "count": 40,
+                  "p50_ns": 1150000,
+                  "p99_ns": 2234000,
+                  "max_ns": 2234000
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1943366992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 188000,
+                "p99_ns": 2014992,
+                "max_ns": 2352000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1241008,
+                "p99_ns": 2901008,
+                "max_ns": 3046000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 19,
+                "timer_intervals": 27,
+                "armed_timer_intervals": 27,
+                "pipe_roundtrip": {
+                  "count": 19,
+                  "p50_ns": 268000,
+                  "p99_ns": 2352000,
+                  "max_ns": 2352000
+                },
+                "timer_lateness": {
+                  "count": 27,
+                  "p50_ns": 1330000,
+                  "p99_ns": 3046000,
+                  "max_ns": 3046000
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2374448000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 208000,
+                "p99_ns": 3564000,
+                "max_ns": 3891008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1246000,
+                "p99_ns": 4522000,
+                "max_ns": 4648000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 56,
+                "timer_intervals": 64,
+                "armed_timer_intervals": 64,
+                "pipe_roundtrip": {
+                  "count": 56,
+                  "p50_ns": 231008,
+                  "p99_ns": 3891008,
+                  "max_ns": 3891008
+                },
+                "timer_lateness": {
+                  "count": 64,
+                  "p50_ns": 1306000,
+                  "p99_ns": 3062000,
+                  "max_ns": 3062000
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "d6ab85b3b416843fe7eab2032e70506c83afe25649858c9eebbd1b8add078d82",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "1b73c4a28f576d43cbc83b436025aea445551acd48d40e8bb49eb01113a9df33",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3406000,
+                "p99_ns": 8447008,
+                "max_ns": 8697008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1507008,
+                "p99_ns": 6677008,
+                "max_ns": 10931008
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1666558000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 4078000,
+                "p99_ns": 5379042000,
+                "max_ns": 7507096000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2146992,
+                "p99_ns": 5376906000,
+                "max_ns": 7505128992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 2041936992,
+                  "p99_ns": 7507096000,
+                  "max_ns": 7507096000
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 2039620000,
+                  "p99_ns": 7505128992,
+                  "max_ns": 7505128992
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 39375770000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 4230000,
+                "p99_ns": 41411008,
+                "max_ns": 47893008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2366000,
+                "p99_ns": 35422000,
+                "max_ns": 42454000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 22,
+                "timer_intervals": 30,
+                "armed_timer_intervals": 25,
+                "pipe_roundtrip": {
+                  "count": 22,
+                  "p50_ns": 21548992,
+                  "p99_ns": 47893008,
+                  "max_ns": 47893008
+                },
+                "timer_lateness": {
+                  "count": 30,
+                  "p50_ns": 20661008,
+                  "p99_ns": 42454000,
+                  "max_ns": 42454000
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 41382106000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 4150000,
+                "p99_ns": 355832992,
+                "max_ns": 470512000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2347008,
+                "p99_ns": 335586000,
+                "max_ns": 466516992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 15,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 299354992,
+                  "p99_ns": 470512000,
+                  "max_ns": 470512000
+                },
+                "timer_lateness": {
+                  "count": 15,
+                  "p50_ns": 212112000,
+                  "p99_ns": 466516992,
+                  "max_ns": 466516992
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "keruba": "8cfc6ef5b8588e967572c828bdb24c7e718a2db80681949111bb9671d05af2da",
+        "fixture": "7d3d1a4a26fff6b901309b3d24166119a861a4f713611d588ffeadd81ee38841"
+      },
+      "accel": "tcg,thread=single",
+      "kernel_revision": "1202f41c331a19fde4f972ab81e352a0a899ca42",
+      "diagnostic_build": false
+    },
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "aarch64",
+      "cpus": 4,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+        "version": "QEMU emulator version 11.1.4"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "00078e56c9df0e8eca09b20c75b8ae2c3766be63041c0bb48553cca11ddeba9d",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "c19aff93998fb15797e9badc19112beebd47560a89a3d10b10f15678865b0d5e",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 133008,
+                "p99_ns": 1646000,
+                "max_ns": 2488992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1132992,
+                "p99_ns": 2608000,
+                "max_ns": 2642000
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1626001008,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 138000,
+                "p99_ns": 2072992,
+                "max_ns": 2197008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1121008,
+                "p99_ns": 2557008,
+                "max_ns": 2757008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 30,
+                "timer_intervals": 35,
+                "armed_timer_intervals": 35,
+                "pipe_roundtrip": {
+                  "count": 30,
+                  "p50_ns": 172000,
+                  "p99_ns": 2197008,
+                  "max_ns": 2197008
+                },
+                "timer_lateness": {
+                  "count": 35,
+                  "p50_ns": 954992,
+                  "p99_ns": 2056000,
+                  "max_ns": 2056000
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2185340000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 198000,
+                "p99_ns": 8165008,
+                "max_ns": 13468992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1174000,
+                "p99_ns": 6140000,
+                "max_ns": 10079008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 26,
+                "timer_intervals": 32,
+                "armed_timer_intervals": 32,
+                "pipe_roundtrip": {
+                  "count": 26,
+                  "p50_ns": 304000,
+                  "p99_ns": 8165008,
+                  "max_ns": 8165008
+                },
+                "timer_lateness": {
+                  "count": 32,
+                  "p50_ns": 1334992,
+                  "p99_ns": 6140000,
+                  "max_ns": 6140000
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2663309008,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 157008,
+                "p99_ns": 986992,
+                "max_ns": 1004992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1118992,
+                "p99_ns": 2140000,
+                "max_ns": 2528000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 60,
+                "timer_intervals": 67,
+                "armed_timer_intervals": 67,
+                "pipe_roundtrip": {
+                  "count": 60,
+                  "p50_ns": 172000,
+                  "p99_ns": 1004992,
+                  "max_ns": 1004992
+                },
+                "timer_lateness": {
+                  "count": 67,
+                  "p50_ns": 1126000,
+                  "p99_ns": 2528000,
+                  "max_ns": 2528000
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "e429d062d27c133add177c8a7a76a40f04fcba226bd4e6856e69247bbb2e4dc3",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "6b3d16a5e42b2982191326dabf5766f30a7a99037ccc1ad501b8d8df917893e8",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 2368000,
+                "p99_ns": 3862000,
+                "max_ns": 3900000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1052992,
+                "p99_ns": 4506000,
+                "max_ns": 4564000
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1084698000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 6273008,
+                "p99_ns": 8842306992,
+                "max_ns": 10008590992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 5160992,
+                "p99_ns": 8844953008,
+                "max_ns": 10011387008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 10,
+                "armed_timer_intervals": 7,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 9119008,
+                  "p99_ns": 10008590992,
+                  "max_ns": 10008590992
+                },
+                "timer_lateness": {
+                  "count": 10,
+                  "p50_ns": 4119355008,
+                  "p99_ns": 10011387008,
+                  "max_ns": 10011387008
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 62468458992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 12706992,
+                "p99_ns": 114308992,
+                "max_ns": 116329008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 8425008,
+                "p99_ns": 89420992,
+                "max_ns": 122552992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 27,
+                "timer_intervals": 33,
+                "armed_timer_intervals": 29,
+                "pipe_roundtrip": {
+                  "count": 27,
+                  "p50_ns": 22742992,
+                  "p99_ns": 116329008,
+                  "max_ns": 116329008
+                },
+                "timer_lateness": {
+                  "count": 33,
+                  "p50_ns": 32126992,
+                  "p99_ns": 122552992,
+                  "max_ns": 122552992
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 66505200000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 7517008,
+                "p99_ns": 443652000,
+                "max_ns": 570812000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 5596000,
+                "p99_ns": 533271008,
+                "max_ns": 939614000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 9,
+                "timer_intervals": 15,
+                "armed_timer_intervals": 9,
+                "pipe_roundtrip": {
+                  "count": 9,
+                  "p50_ns": 288892992,
+                  "p99_ns": 570812000,
+                  "max_ns": 570812000
+                },
+                "timer_lateness": {
+                  "count": 15,
+                  "p50_ns": 323712000,
+                  "p99_ns": 939614000,
+                  "max_ns": 939614000
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "keruba": "8cfc6ef5b8588e967572c828bdb24c7e718a2db80681949111bb9671d05af2da",
+        "fixture": "7d3d1a4a26fff6b901309b3d24166119a861a4f713611d588ffeadd81ee38841"
+      },
+      "accel": "tcg,thread=multi",
+      "kernel_revision": "1202f41c331a19fde4f972ab81e352a0a899ca42",
+      "diagnostic_build": false
+    },
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "x86_64",
+      "cpus": 1,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "e08b76367694d121519c106b304a55c83d54439792190c72c2f5d3d6461ee11c",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "e7d7f4537b930e92cc474cb1f114d4c6a30913adccd367de51caf99695e11c9b",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3130,
+                "p99_ns": 5050,
+                "max_ns": 5200
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 10151,
+                "p99_ns": 14881,
+                "max_ns": 15441
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1183939280,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3260,
+                "p99_ns": 5810,
+                "max_ns": 6250
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 14051,
+                "p99_ns": 48211,
+                "max_ns": 227651
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 119,
+                "timer_intervals": 127,
+                "armed_timer_intervals": 127,
+                "pipe_roundtrip": {
+                  "count": 119,
+                  "p50_ns": 3290,
+                  "p99_ns": 5810,
+                  "max_ns": 6250
+                },
+                "timer_lateness": {
+                  "count": 127,
+                  "p50_ns": 14071,
+                  "p99_ns": 48211,
+                  "max_ns": 227651
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1496028073,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 2940,
+                "p99_ns": 5630,
+                "max_ns": 199321
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 8801,
+                "p99_ns": 20352,
+                "max_ns": 27231
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 1,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 1,
+                  "p50_ns": 199321,
+                  "p99_ns": 199321,
+                  "max_ns": 199321
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 12182,
+                  "p99_ns": 20352,
+                  "max_ns": 20352
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1753436146,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 2980,
+                "p99_ns": 6870,
+                "max_ns": 1235530
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 8411,
+                "p99_ns": 31161,
+                "max_ns": 34722
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 121,
+                "timer_intervals": 127,
+                "armed_timer_intervals": 127,
+                "pipe_roundtrip": {
+                  "count": 121,
+                  "p50_ns": 2990,
+                  "p99_ns": 6870,
+                  "max_ns": 1235530
+                },
+                "timer_lateness": {
+                  "count": 127,
+                  "p50_ns": 8411,
+                  "p99_ns": 31161,
+                  "max_ns": 34722
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "d8fd16c7d264b0b14cfb90e7c480d2eec9b2c7053e3929f05d2a054dbb8abd39",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "ed629bacd5ae2206ffafeb366494b2eea33666e2ae478723a8dae1304feb293f",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 183247,
+                "p99_ns": 197612,
+                "max_ns": 217511
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 297859,
+                "p99_ns": 619009,
+                "max_ns": 619449
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 918726795,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 241505,
+                "p99_ns": 493309202,
+                "max_ns": 567451614
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 386135,
+                "p99_ns": 491643710,
+                "max_ns": 565771956
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 293769457,
+                  "p99_ns": 567451614,
+                  "max_ns": 567451614
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 292103075,
+                  "p99_ns": 565771956,
+                  "max_ns": 565771956
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 4453535176,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 242405,
+                "p99_ns": 773385,
+                "max_ns": 796850
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 385406,
+                "p99_ns": 1231014,
+                "max_ns": 1240155
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 16,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 656758,
+                  "p99_ns": 796850,
+                  "max_ns": 796850
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 322712,
+                  "p99_ns": 1240155,
+                  "max_ns": 1240155
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 4775884932,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 242734,
+                "p99_ns": 203372556,
+                "max_ns": 211930337
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 389032,
+                "p99_ns": 195699635,
+                "max_ns": 203727244
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 184331524,
+                  "p99_ns": 211930337,
+                  "max_ns": 211930337
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 318807,
+                  "p99_ns": 203727244,
+                  "max_ns": 203727244
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "keruba": "e74d1d7e6ab0dbdf7a57fc41698b8f68768a29d773528960206f0022f3d9d740",
+        "fixture": "f1ac7530061bf7ccaadab8992cee49a7c2f0943a7688ad74fb5cf079e550db3f"
+      },
+      "accel": "kvm",
+      "kernel_revision": "1202f41c331a19fde4f972ab81e352a0a899ca42",
+      "diagnostic_build": false
+    },
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "x86_64",
+      "cpus": 4,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "4ca45cf6c3ccb3f8f9542e7daed850eb78a59fec5d1c71eec62308c3cc08b32f",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "ddc73610d919a314f97d3ce558b78d947d8cf02b0adff655a67cca20b64fdfc0",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 30260,
+                "p99_ns": 40670,
+                "max_ns": 61490
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 12892,
+                "p99_ns": 21081,
+                "max_ns": 30291
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1196708155,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 30550,
+                "p99_ns": 60570,
+                "max_ns": 66900
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 8771,
+                "p99_ns": 20121,
+                "max_ns": 22541
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 116,
+                "timer_intervals": 119,
+                "armed_timer_intervals": 119,
+                "pipe_roundtrip": {
+                  "count": 116,
+                  "p50_ns": 30570,
+                  "p99_ns": 60570,
+                  "max_ns": 66900
+                },
+                "timer_lateness": {
+                  "count": 119,
+                  "p50_ns": 8731,
+                  "p99_ns": 20121,
+                  "max_ns": 22541
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1500645604,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 29100,
+                "p99_ns": 37970,
+                "max_ns": 38820
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 9551,
+                "p99_ns": 15551,
+                "max_ns": 16321
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 19950,
+                  "p99_ns": 23040,
+                  "max_ns": 23040
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 12161,
+                  "p99_ns": 14971,
+                  "max_ns": 14971
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1758511617,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 28780,
+                "p99_ns": 39380,
+                "max_ns": 39970
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 9821,
+                "p99_ns": 23571,
+                "max_ns": 33111
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 103,
+                "timer_intervals": 106,
+                "armed_timer_intervals": 106,
+                "pipe_roundtrip": {
+                  "count": 103,
+                  "p50_ns": 28840,
+                  "p99_ns": 39380,
+                  "max_ns": 39970
+                },
+                "timer_lateness": {
+                  "count": 106,
+                  "p50_ns": 10312,
+                  "p99_ns": 23571,
+                  "max_ns": 33111
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "dec7a524e367b542b7d54269d2c91510110b731be38ea3d56e9cca2d6e3082df",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "b0cee92c89e239f9ddd19bfad2902d5abee020fed3ca901edb9329d9ebce5ffb",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 240843,
+                "p99_ns": 271432,
+                "max_ns": 276458
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 370205,
+                "p99_ns": 643586,
+                "max_ns": 646274
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 966588830,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 353884,
+                "p99_ns": 483523002,
+                "max_ns": 552028756
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 513266,
+                "p99_ns": 481874987,
+                "max_ns": 550350092
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 368681861,
+                  "p99_ns": 552028756,
+                  "max_ns": 552028756
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 367077166,
+                  "p99_ns": 550350092,
+                  "max_ns": 550350092
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 4674389184,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 307347,
+                "p99_ns": 1020572,
+                "max_ns": 1840813
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 471175,
+                "p99_ns": 1424763,
+                "max_ns": 1901253
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 10,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 12,
+                "pipe_roundtrip": {
+                  "count": 10,
+                  "p50_ns": 583115,
+                  "p99_ns": 1840813,
+                  "max_ns": 1840813
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 372434,
+                  "p99_ns": 1901253,
+                  "max_ns": 1901253
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 5011180783,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 310834,
+                "p99_ns": 187630852,
+                "max_ns": 202124955
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 480329,
+                "p99_ns": 185966709,
+                "max_ns": 200429124
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 165987651,
+                  "p99_ns": 202124955,
+                  "max_ns": 202124955
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 606611,
+                  "p99_ns": 200429124,
+                  "max_ns": 200429124
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "keruba": "e74d1d7e6ab0dbdf7a57fc41698b8f68768a29d773528960206f0022f3d9d740",
+        "fixture": "f1ac7530061bf7ccaadab8992cee49a7c2f0943a7688ad74fb5cf079e550db3f"
+      },
+      "accel": "kvm",
+      "kernel_revision": "1202f41c331a19fde4f972ab81e352a0a899ca42",
+      "diagnostic_build": false
+    }
+  ],
+  "after": [
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "aarch64",
+      "cpus": 1,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+        "version": "QEMU emulator version 11.1.4"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "c38eeb7297ae68adf790d4a3af6c9eb837987e661a3da1f0a1202431b719b400",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "65011037b7d19c3d3295a8b23fab6d3664bc5006312f4243082d971c0636cbbc",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 280000,
+                "p99_ns": 3127008,
+                "max_ns": 3311008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2065008,
+                "p99_ns": 8588000,
+                "max_ns": 9992000
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2111302000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 260000,
+                "p99_ns": 2930000,
+                "max_ns": 2989008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2214000,
+                "p99_ns": 14414992,
+                "max_ns": 14944000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 50,
+                "timer_intervals": 64,
+                "armed_timer_intervals": 64,
+                "pipe_roundtrip": {
+                  "count": 50,
+                  "p50_ns": 282992,
+                  "p99_ns": 2989008,
+                  "max_ns": 2989008
+                },
+                "timer_lateness": {
+                  "count": 64,
+                  "p50_ns": 1924000,
+                  "p99_ns": 14414992,
+                  "max_ns": 14414992
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 3040582992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 232000,
+                "p99_ns": 3824000,
+                "max_ns": 80750992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1892000,
+                "p99_ns": 11736000,
+                "max_ns": 67456992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 21,
+                "timer_intervals": 28,
+                "armed_timer_intervals": 28,
+                "pipe_roundtrip": {
+                  "count": 21,
+                  "p50_ns": 260000,
+                  "p99_ns": 80750992,
+                  "max_ns": 80750992
+                },
+                "timer_lateness": {
+                  "count": 28,
+                  "p50_ns": 1907008,
+                  "p99_ns": 67456992,
+                  "max_ns": 67456992
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 3683698992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 319008,
+                "p99_ns": 2200000,
+                "max_ns": 4126992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1684000,
+                "p99_ns": 6257008,
+                "max_ns": 7518992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 97,
+                "timer_intervals": 105,
+                "armed_timer_intervals": 105,
+                "pipe_roundtrip": {
+                  "count": 97,
+                  "p50_ns": 350000,
+                  "p99_ns": 4126992,
+                  "max_ns": 4126992
+                },
+                "timer_lateness": {
+                  "count": 105,
+                  "p50_ns": 1665008,
+                  "p99_ns": 6257008,
+                  "max_ns": 7518992
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "f0c67143699e925e4e99264688d3544d8109b626ef5e54c134740456a25dfbb3",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "a3ee18ac9e653c901bbe1a2c442f4efe8b4bca32eeace751e6cb8a3826019371",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3328000,
+                "p99_ns": 10980000,
+                "max_ns": 16734000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1671008,
+                "p99_ns": 7918000,
+                "max_ns": 8074000
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1574006992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3996992,
+                "p99_ns": 618158000,
+                "max_ns": 724682000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2006992,
+                "p99_ns": 616036000,
+                "max_ns": 722654992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 486728992,
+                  "p99_ns": 724682000,
+                  "max_ns": 724682000
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 484737008,
+                  "p99_ns": 722654992,
+                  "max_ns": 722654992
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 14833428000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3350000,
+                "p99_ns": 18166000,
+                "max_ns": 19372000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1488000,
+                "p99_ns": 19708000,
+                "max_ns": 20182992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 24,
+                "timer_intervals": 24,
+                "armed_timer_intervals": 24,
+                "pipe_roundtrip": {
+                  "count": 24,
+                  "p50_ns": 12519008,
+                  "p99_ns": 19372000,
+                  "max_ns": 19372000
+                },
+                "timer_lateness": {
+                  "count": 24,
+                  "p50_ns": 12600000,
+                  "p99_ns": 20182992,
+                  "max_ns": 20182992
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 16147826992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3442992,
+                "p99_ns": 239426992,
+                "max_ns": 241246992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1514000,
+                "p99_ns": 222904992,
+                "max_ns": 230163008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 13,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 163332000,
+                  "p99_ns": 241246992,
+                  "max_ns": 241246992
+                },
+                "timer_lateness": {
+                  "count": 13,
+                  "p50_ns": 97552992,
+                  "p99_ns": 230163008,
+                  "max_ns": 230163008
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "keruba": "b6d01259c402997fc73478799dc6911c8c8e9fc75a220cad3a978baf1b75c169",
+        "fixture": "7d3d1a4a26fff6b901309b3d24166119a861a4f713611d588ffeadd81ee38841"
+      },
+      "accel": "tcg,thread=single",
+      "kernel_revision": "ff628e55d727f144c5b108fa5366fa2b3536dcc9",
+      "diagnostic_build": false
+    },
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "aarch64",
+      "cpus": 4,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+        "version": "QEMU emulator version 11.1.4"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "1f044f24dcdf874f811d91743226ee764ac409e870cefc8d4418f00fac74be84",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "ba76a05bc0ee771300f873a5b8120f66b5d56d7e7835611d210ed5ee97720d33",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 163008,
+                "p99_ns": 2148000,
+                "max_ns": 3274000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1164992,
+                "p99_ns": 4359008,
+                "max_ns": 4876000
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1745372992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 128000,
+                "p99_ns": 282992,
+                "max_ns": 298000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1114000,
+                "p99_ns": 1658992,
+                "max_ns": 1672000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 30,
+                "timer_intervals": 33,
+                "armed_timer_intervals": 33,
+                "pipe_roundtrip": {
+                  "count": 30,
+                  "p50_ns": 126000,
+                  "p99_ns": 298000,
+                  "max_ns": 298000
+                },
+                "timer_lateness": {
+                  "count": 33,
+                  "p50_ns": 1150000,
+                  "p99_ns": 1672000,
+                  "max_ns": 1672000
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2300152000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 164000,
+                "p99_ns": 858000,
+                "max_ns": 992000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1158992,
+                "p99_ns": 2564000,
+                "max_ns": 2684992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 24,
+                "timer_intervals": 24,
+                "armed_timer_intervals": 24,
+                "pipe_roundtrip": {
+                  "count": 24,
+                  "p50_ns": 208000,
+                  "p99_ns": 992000,
+                  "max_ns": 992000
+                },
+                "timer_lateness": {
+                  "count": 24,
+                  "p50_ns": 1170000,
+                  "p99_ns": 2081008,
+                  "max_ns": 2081008
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2713380000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 188000,
+                "p99_ns": 3324992,
+                "max_ns": 4526000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1146992,
+                "p99_ns": 2990000,
+                "max_ns": 3069008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 63,
+                "timer_intervals": 70,
+                "armed_timer_intervals": 70,
+                "pipe_roundtrip": {
+                  "count": 63,
+                  "p50_ns": 236000,
+                  "p99_ns": 4526000,
+                  "max_ns": 4526000
+                },
+                "timer_lateness": {
+                  "count": 70,
+                  "p50_ns": 1146992,
+                  "p99_ns": 3069008,
+                  "max_ns": 3069008
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "f8b3fc3b7120108ee326aaa9f3571be8bb87f83b4d9ec7075e553d6379287f87",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "e9ae17cb01c29c020cac05d799e7f2fec3ba4714521aecee5fece50febc27c2f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3094000,
+                "p99_ns": 7935008,
+                "max_ns": 8046992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2092000,
+                "p99_ns": 6448000,
+                "max_ns": 7708992
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1224872000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 4612000,
+                "p99_ns": 544945008,
+                "max_ns": 710925008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2588000,
+                "p99_ns": 715106000,
+                "max_ns": 930774000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 11,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 5546992,
+                  "p99_ns": 710925008,
+                  "max_ns": 710925008
+                },
+                "timer_lateness": {
+                  "count": 11,
+                  "p50_ns": 340866992,
+                  "p99_ns": 930774000,
+                  "max_ns": 930774000
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 14767286000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 5462000,
+                "p99_ns": 39046000,
+                "max_ns": 39728000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 4062000,
+                "p99_ns": 31576000,
+                "max_ns": 49212992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 26,
+                "timer_intervals": 33,
+                "armed_timer_intervals": 28,
+                "pipe_roundtrip": {
+                  "count": 26,
+                  "p50_ns": 14118000,
+                  "p99_ns": 39728000,
+                  "max_ns": 39728000
+                },
+                "timer_lateness": {
+                  "count": 33,
+                  "p50_ns": 14426992,
+                  "p99_ns": 49212992,
+                  "max_ns": 49212992
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 16688724000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 4615008,
+                "p99_ns": 282681008,
+                "max_ns": 325384000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2760992,
+                "p99_ns": 279218992,
+                "max_ns": 298684000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 11,
+                "timer_intervals": 15,
+                "armed_timer_intervals": 11,
+                "pipe_roundtrip": {
+                  "count": 11,
+                  "p50_ns": 132370992,
+                  "p99_ns": 325384000,
+                  "max_ns": 325384000
+                },
+                "timer_lateness": {
+                  "count": 15,
+                  "p50_ns": 130288992,
+                  "p99_ns": 298684000,
+                  "max_ns": 298684000
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "keruba": "b6d01259c402997fc73478799dc6911c8c8e9fc75a220cad3a978baf1b75c169",
+        "fixture": "7d3d1a4a26fff6b901309b3d24166119a861a4f713611d588ffeadd81ee38841"
+      },
+      "accel": "tcg,thread=multi",
+      "kernel_revision": "ff628e55d727f144c5b108fa5366fa2b3536dcc9",
+      "diagnostic_build": false
+    },
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "x86_64",
+      "cpus": 1,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "2eacce82c359410b54ae9e380bc79e7d122185834499e301a7acfeb1f8bf9d65",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "d9cc477fe54a2df9f982511ef9ad70447b36fa4d1da3e1f456566455293e5c30",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3180,
+                "p99_ns": 9210,
+                "max_ns": 10950
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 10751,
+                "p99_ns": 18731,
+                "max_ns": 23051
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1157746666,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3220,
+                "p99_ns": 11720,
+                "max_ns": 13650
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 14871,
+                "p99_ns": 28011,
+                "max_ns": 31051
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 117,
+                "timer_intervals": 125,
+                "armed_timer_intervals": 125,
+                "pipe_roundtrip": {
+                  "count": 117,
+                  "p50_ns": 3280,
+                  "p99_ns": 11720,
+                  "max_ns": 13650
+                },
+                "timer_lateness": {
+                  "count": 125,
+                  "p50_ns": 15011,
+                  "p99_ns": 28011,
+                  "max_ns": 31051
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1466528697,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 2970,
+                "p99_ns": 4490,
+                "max_ns": 13080
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 9021,
+                "p99_ns": 17551,
+                "max_ns": 17612
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 0,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": null,
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 9521,
+                  "p99_ns": 11311,
+                  "max_ns": 11311
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1723878100,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3190,
+                "p99_ns": 1238580,
+                "max_ns": 1358521
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 9671,
+                "p99_ns": 20531,
+                "max_ns": 40951
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 113,
+                "timer_intervals": 122,
+                "armed_timer_intervals": 122,
+                "pipe_roundtrip": {
+                  "count": 113,
+                  "p50_ns": 3190,
+                  "p99_ns": 1238580,
+                  "max_ns": 1358521
+                },
+                "timer_lateness": {
+                  "count": 122,
+                  "p50_ns": 9571,
+                  "p99_ns": 20531,
+                  "max_ns": 40951
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "57cd1bc16363efba746f26189f0fe7eddbad1585b8b1e17d37c70f68995e89fd",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "ef11b92be5363149f929c52d9a34bcf9753dd06ad9da21d4bf099875927e73dc",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 183286,
+                "p99_ns": 194965,
+                "max_ns": 195805
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 299193,
+                "p99_ns": 604344,
+                "max_ns": 611797
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1121349344,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 242350,
+                "p99_ns": 128526019,
+                "max_ns": 138083768
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 388109,
+                "p99_ns": 126849282,
+                "max_ns": 136468115
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 117706883,
+                  "p99_ns": 138083768,
+                  "max_ns": 138083768
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 116028659,
+                  "p99_ns": 136468115,
+                  "max_ns": 136468115
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2788578005,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 243519,
+                "p99_ns": 694302,
+                "max_ns": 790502
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 389497,
+                "p99_ns": 1236495,
+                "max_ns": 1252111
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 16,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 678267,
+                  "p99_ns": 790502,
+                  "max_ns": 790502
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 344640,
+                  "p99_ns": 1252111,
+                  "max_ns": 1252111
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 3112976632,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 243060,
+                "p99_ns": 189003882,
+                "max_ns": 189888685
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 390926,
+                "p99_ns": 180886845,
+                "max_ns": 181705799
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 161922046,
+                  "p99_ns": 189888685,
+                  "max_ns": 189888685
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 325448,
+                  "p99_ns": 181705799,
+                  "max_ns": 181705799
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "keruba": "cb5b7a5d1e16914e02161e311a52823e78bbfb51156da6d8ce0e9f828cc37d20",
+        "fixture": "f1ac7530061bf7ccaadab8992cee49a7c2f0943a7688ad74fb5cf079e550db3f"
+      },
+      "accel": "kvm",
+      "kernel_revision": "ff628e55d727f144c5b108fa5366fa2b3536dcc9",
+      "diagnostic_build": false
+    },
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "x86_64",
+      "cpus": 4,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "a73c62304fe59e1d2aa4d78ef383f46113d683cb33e8f22a3fdba02be734dd64",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "0a737f117cc3afdcfe40e51b840b3fb2eb8df85cf8ba8a0efc169e63878beea9",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 30560,
+                "p99_ns": 45050,
+                "max_ns": 54680
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 34141,
+                "p99_ns": 41181,
+                "max_ns": 56151
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1225197051,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 53400,
+                "p99_ns": 63960,
+                "max_ns": 68830
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 13311,
+                "p99_ns": 35202,
+                "max_ns": 41961
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 115,
+                "timer_intervals": 120,
+                "armed_timer_intervals": 120,
+                "pipe_roundtrip": {
+                  "count": 115,
+                  "p50_ns": 53670,
+                  "p99_ns": 63960,
+                  "max_ns": 68830
+                },
+                "timer_lateness": {
+                  "count": 120,
+                  "p50_ns": 13211,
+                  "p99_ns": 35202,
+                  "max_ns": 41961
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1518777124,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 29690,
+                "p99_ns": 62850,
+                "max_ns": 68450
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 12871,
+                "p99_ns": 26181,
+                "max_ns": 35291
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 24350,
+                  "p99_ns": 57790,
+                  "max_ns": 57790
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 12231,
+                  "p99_ns": 16991,
+                  "max_ns": 16991
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1777110427,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 30360,
+                "p99_ns": 42790,
+                "max_ns": 44200
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 13801,
+                "p99_ns": 20322,
+                "max_ns": 22431
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 116,
+                "timer_intervals": 119,
+                "armed_timer_intervals": 119,
+                "pipe_roundtrip": {
+                  "count": 116,
+                  "p50_ns": 29870,
+                  "p99_ns": 42790,
+                  "max_ns": 44200
+                },
+                "timer_lateness": {
+                  "count": 119,
+                  "p50_ns": 13851,
+                  "p99_ns": 20322,
+                  "max_ns": 22431
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "72488fbf67415e66bdd96ab52da1eb9313799ba1a39ae517910dd0c28754bb7a",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "be3e4fcd67850d1d5a17a0a143364288bac4d983371cd4a7f48421891ca9e3da",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 207431,
+                "p99_ns": 269393,
+                "max_ns": 323512
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 365821,
+                "p99_ns": 652081,
+                "max_ns": 652800
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 883740249,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 352819,
+                "p99_ns": 133722961,
+                "max_ns": 134474662
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 509780,
+                "p99_ns": 132091936,
+                "max_ns": 132860076
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 118851615,
+                  "p99_ns": 134474662,
+                  "max_ns": 134474662
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 117212247,
+                  "p99_ns": 132860076,
+                  "max_ns": 132860076
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2577706505,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 300968,
+                "p99_ns": 841263,
+                "max_ns": 2053881
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 465734,
+                "p99_ns": 1107231,
+                "max_ns": 1109249
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 9,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 14,
+                "pipe_roundtrip": {
+                  "count": 9,
+                  "p50_ns": 737333,
+                  "p99_ns": 2053881,
+                  "max_ns": 2053881
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 499788,
+                  "p99_ns": 1109249,
+                  "max_ns": 1109249
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2914295890,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 302607,
+                "p99_ns": 196629911,
+                "max_ns": 196990783
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 459528,
+                "p99_ns": 195019621,
+                "max_ns": 195364376
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 165490444,
+                  "p99_ns": 196990783,
+                  "max_ns": 196990783
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 423277,
+                  "p99_ns": 195364376,
+                  "max_ns": 195364376
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "keruba": "cb5b7a5d1e16914e02161e311a52823e78bbfb51156da6d8ce0e9f828cc37d20",
+        "fixture": "f1ac7530061bf7ccaadab8992cee49a7c2f0943a7688ad74fb5cf079e550db3f"
+      },
+      "accel": "kvm",
+      "kernel_revision": "ff628e55d727f144c5b108fa5366fa2b3536dcc9",
+      "diagnostic_build": false
+    }
+  ],
+  "diagnostic": [
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "aarch64",
+      "cpus": 1,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+        "version": "QEMU emulator version 11.1.4"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "72e946a5f796e96308e05550fdc62be05a7bfaa78a1121a5c6501569ce8ef11d",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "e93403d06d0360e507a7dfdfa4d91f17749b91b470b66119e33cb6e5af6f6221",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 328000,
+                "p99_ns": 11602992,
+                "max_ns": 14572000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2280000,
+                "p99_ns": 16280000,
+                "max_ns": 65234000
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2143738992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 342000,
+                "p99_ns": 5218992,
+                "max_ns": 5276000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2482000,
+                "p99_ns": 10047008,
+                "max_ns": 12376000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 54,
+                "timer_intervals": 66,
+                "armed_timer_intervals": 66,
+                "pipe_roundtrip": {
+                  "count": 54,
+                  "p50_ns": 396992,
+                  "p99_ns": 5218992,
+                  "max_ns": 5218992
+                },
+                "timer_lateness": {
+                  "count": 66,
+                  "p50_ns": 2378992,
+                  "p99_ns": 12376000,
+                  "max_ns": 12376000
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 3111472992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 383008,
+                "p99_ns": 4676992,
+                "max_ns": 11365008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2238000,
+                "p99_ns": 9732000,
+                "max_ns": 10584000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 47,
+                "timer_intervals": 52,
+                "armed_timer_intervals": 52,
+                "pipe_roundtrip": {
+                  "count": 47,
+                  "p50_ns": 481008,
+                  "p99_ns": 11365008,
+                  "max_ns": 11365008
+                },
+                "timer_lateness": {
+                  "count": 52,
+                  "p50_ns": 2978000,
+                  "p99_ns": 10584000,
+                  "max_ns": 10584000
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 3770842992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 380000,
+                "p99_ns": 8404000,
+                "max_ns": 10832000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2418000,
+                "p99_ns": 10700000,
+                "max_ns": 16815008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 115,
+                "timer_intervals": 120,
+                "armed_timer_intervals": 120,
+                "pipe_roundtrip": {
+                  "count": 115,
+                  "p50_ns": 390000,
+                  "p99_ns": 8404000,
+                  "max_ns": 10832000
+                },
+                "timer_lateness": {
+                  "count": 120,
+                  "p50_ns": 2313008,
+                  "p99_ns": 10700000,
+                  "max_ns": 16815008
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "diagnostics": {
+            "counters": {
+              "events": 19632,
+              "overwritten": 18608,
+              "calls": 8999,
+              "returned": 8998,
+              "blocked": 1635,
+              "retries": 12633,
+              "interrupted": 0,
+              "canceled": 0,
+              "service_ns": 24872622256,
+              "max_attempt_ns": 2198272000,
+              "slowest_call": 4159,
+              "slowest_operation": 82,
+              "serving": 8999,
+              "last_event_ns": 28972450992,
+              "outstanding": 0,
+              "max_outstanding": 0,
+              "issued": 0,
+              "collected": 0,
+              "worker_roundtrip_ns": 0,
+              "max_worker_roundtrip_ns": 0,
+              "serial_waits": 0,
+              "serial_wait_ns": 0,
+              "max_serial_wait_ns": 0,
+              "worker_idle_wait_ns": 0,
+              "fd_limit_errors": 0,
+              "limit_errors": 0,
+              "first_limit_errno": 0,
+              "first_limit_call": 0,
+              "first_writeback_errno": 0,
+              "first_writeback_call": 0,
+              "first_writeback_ns": 0,
+              "writeback_errors": 0,
+              "device_timeouts": 0,
+              "collection_lag_ns": 0,
+              "max_collection_lag_ns": 0
+            },
+            "devices": {
+              "read": {
+                "requests": 1334,
+                "total_ns": 4879936320,
+                "max_ns": 91428000,
+                "bytes": 82169856,
+                "errors": 0,
+                "last_errno": 0
+              },
+              "write": {
+                "requests": 1351,
+                "total_ns": 3386195152,
+                "max_ns": 41288000,
+                "bytes": 68640768,
+                "errors": 0,
+                "last_errno": 0
+              },
+              "flush": {
+                "requests": 130,
+                "total_ns": 557063920,
+                "max_ns": 45044000,
+                "bytes": 0,
+                "errors": 0,
+                "last_errno": 0
+              }
+            },
+            "pools": {
+              "tasks": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "spaces": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "fd_tables": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "current_fds": {
+                "last": 3,
+                "peak": 13,
+                "capacity": 256
+              },
+              "open_files": {
+                "last": 3,
+                "peak": 18,
+                "capacity": 1024
+              },
+              "pipes": {
+                "last": 0,
+                "peak": 6,
+                "capacity": 64
+              },
+              "private_frames": {
+                "last": 144,
+                "peak": 720,
+                "capacity": 65536
+              },
+              "waiting": {
+                "last": 0,
+                "peak": 4,
+                "capacity": 32
+              }
+            },
+            "sha256": "3eb0447e0393d392e9568233f8d5a2ac5462b73ef4715eefb5dc698abbab5ed3"
+          },
+          "disk_sha256": "3a7229f50b97b21eaa56d224d63b81f51921301b58d010b6a70f9fbb437f27b6",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "377577935b64064f2f52e343d31007a6b1f22d251e565581cc39a8ac095697e8",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 4149008,
+                "p99_ns": 11607008,
+                "max_ns": 14788992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2282992,
+                "p99_ns": 10788000,
+                "max_ns": 13858992
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2353974000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 4982000,
+                "p99_ns": 1282712992,
+                "max_ns": 2203278992
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 3038000,
+                "p99_ns": 1280508000,
+                "max_ns": 2201138992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 786872992,
+                  "p99_ns": 2203278992,
+                  "max_ns": 2203278992
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 785544000,
+                  "p99_ns": 2201138992,
+                  "max_ns": 2201138992
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 21697094992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 5178000,
+                "p99_ns": 81682992,
+                "max_ns": 98811008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 3477008,
+                "p99_ns": 78746992,
+                "max_ns": 90599008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 22,
+                "timer_intervals": 26,
+                "armed_timer_intervals": 24,
+                "pipe_roundtrip": {
+                  "count": 22,
+                  "p50_ns": 23651008,
+                  "p99_ns": 98811008,
+                  "max_ns": 98811008
+                },
+                "timer_lateness": {
+                  "count": 26,
+                  "p50_ns": 26529008,
+                  "p99_ns": 90599008,
+                  "max_ns": 90599008
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 24364684992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 4166000,
+                "p99_ns": 350812000,
+                "max_ns": 967288000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2421008,
+                "p99_ns": 332860000,
+                "max_ns": 943992000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 14,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 242991008,
+                  "p99_ns": 967288000,
+                  "max_ns": 967288000
+                },
+                "timer_lateness": {
+                  "count": 14,
+                  "p50_ns": 176474000,
+                  "p99_ns": 943992000,
+                  "max_ns": 943992000
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "keruba": "9b70e347e072bd09183cdba7e96fefa4a43b33e982e585196ce057ac816f807d",
+        "fixture": "7d3d1a4a26fff6b901309b3d24166119a861a4f713611d588ffeadd81ee38841"
+      },
+      "accel": "tcg,thread=single",
+      "kernel_revision": "ff628e55d727f144c5b108fa5366fa2b3536dcc9",
+      "diagnostic_build": true
+    },
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "aarch64",
+      "cpus": 4,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+        "version": "QEMU emulator version 11.1.4"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "9f704ca1b4e9c4ab598eadcac8ba355c1ea7c56f602fa37a4c483f360d09cb08",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "077242e2aaecbf1a70b53a8b0cb564d623f44c8d1ff19383f60d57caa55d8b85",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 502992,
+                "p99_ns": 5388992,
+                "max_ns": 6564000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1802000,
+                "p99_ns": 6709008,
+                "max_ns": 6748000
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1997579008,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 580000,
+                "p99_ns": 4224992,
+                "max_ns": 4683008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1672000,
+                "p99_ns": 7907008,
+                "max_ns": 10778992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 46,
+                "timer_intervals": 60,
+                "armed_timer_intervals": 60,
+                "pipe_roundtrip": {
+                  "count": 46,
+                  "p50_ns": 697008,
+                  "p99_ns": 4224992,
+                  "max_ns": 4224992
+                },
+                "timer_lateness": {
+                  "count": 60,
+                  "p50_ns": 1642000,
+                  "p99_ns": 10778992,
+                  "max_ns": 10778992
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2856002000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 411008,
+                "p99_ns": 5876000,
+                "max_ns": 6844000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 1792992,
+                "p99_ns": 8377008,
+                "max_ns": 8780000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 32,
+                "timer_intervals": 46,
+                "armed_timer_intervals": 46,
+                "pipe_roundtrip": {
+                  "count": 32,
+                  "p50_ns": 616000,
+                  "p99_ns": 5876000,
+                  "max_ns": 5876000
+                },
+                "timer_lateness": {
+                  "count": 46,
+                  "p50_ns": 2570000,
+                  "p99_ns": 8780000,
+                  "max_ns": 8780000
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 3513172000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 260000,
+                "p99_ns": 9514000,
+                "max_ns": 10660000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2139008,
+                "p99_ns": 14942000,
+                "max_ns": 16868000
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 71,
+                "timer_intervals": 86,
+                "armed_timer_intervals": 86,
+                "pipe_roundtrip": {
+                  "count": 71,
+                  "p50_ns": 252000,
+                  "p99_ns": 10660000,
+                  "max_ns": 10660000
+                },
+                "timer_lateness": {
+                  "count": 86,
+                  "p50_ns": 2240000,
+                  "p99_ns": 16868000,
+                  "max_ns": 16868000
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "diagnostics": {
+            "counters": {
+              "events": 19258,
+              "overwritten": 18234,
+              "calls": 8999,
+              "returned": 8998,
+              "blocked": 1261,
+              "retries": 12308,
+              "interrupted": 0,
+              "canceled": 0,
+              "service_ns": 25671563072,
+              "max_attempt_ns": 1548686000,
+              "slowest_call": 4157,
+              "slowest_operation": 82,
+              "serving": 8999,
+              "last_event_ns": 30313944000,
+              "outstanding": 0,
+              "max_outstanding": 3,
+              "issued": 3101,
+              "collected": 3101,
+              "worker_roundtrip_ns": 25149405792,
+              "max_worker_roundtrip_ns": 1549689008,
+              "serial_waits": 17,
+              "serial_wait_ns": 121442000,
+              "max_serial_wait_ns": 18524000,
+              "worker_idle_wait_ns": 487508736,
+              "fd_limit_errors": 0,
+              "limit_errors": 0,
+              "first_limit_errno": 0,
+              "first_limit_call": 0,
+              "first_writeback_errno": 0,
+              "first_writeback_call": 0,
+              "first_writeback_ns": 0,
+              "writeback_errors": 0,
+              "device_timeouts": 0,
+              "collection_lag_ns": 21617276576,
+              "max_collection_lag_ns": 1548205008
+            },
+            "devices": {
+              "read": {
+                "requests": 1334,
+                "total_ns": 3994148032,
+                "max_ns": 22514992,
+                "bytes": 82169856,
+                "errors": 0,
+                "last_errno": 0
+              },
+              "write": {
+                "requests": 1351,
+                "total_ns": 4494615312,
+                "max_ns": 28165008,
+                "bytes": 68640768,
+                "errors": 0,
+                "last_errno": 0
+              },
+              "flush": {
+                "requests": 130,
+                "total_ns": 676331984,
+                "max_ns": 29228000,
+                "bytes": 0,
+                "errors": 0,
+                "last_errno": 0
+              }
+            },
+            "pools": {
+              "tasks": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "spaces": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "fd_tables": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "current_fds": {
+                "last": 3,
+                "peak": 13,
+                "capacity": 256
+              },
+              "open_files": {
+                "last": 3,
+                "peak": 18,
+                "capacity": 1024
+              },
+              "pipes": {
+                "last": 0,
+                "peak": 6,
+                "capacity": 64
+              },
+              "private_frames": {
+                "last": 144,
+                "peak": 720,
+                "capacity": 65536
+              },
+              "waiting": {
+                "last": 0,
+                "peak": 4,
+                "capacity": 32
+              }
+            },
+            "sha256": "91a784195b913521df9592070e6646072b4519a3605485ee21e4f69a09c06802"
+          },
+          "disk_sha256": "0ecb264eee34d20ca312582662d41d4e05648622615ed1180ad31e64e593234c",
+          "logs": {
+            "debugfs.log": "cddb3733f17dc351f3e4938fdbbb9bad8dc85125b029eb91ba5eb24fd21d0c1e",
+            "e2fsck.log": "4f0a38e7d66ace0ba48113b1f847e654d0c569a15ba03c30196118ea4b46eec5",
+            "serial.log": "82aacc9bfc871f89d51f18288dbd8ca3028c94174915c695d1c56fa05bdb291b",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3176000,
+                "p99_ns": 8949008,
+                "max_ns": 9040000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 2492000,
+                "p99_ns": 10604000,
+                "max_ns": 15420000
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1405122000,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 6526000,
+                "p99_ns": 900820000,
+                "max_ns": 1553208000
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 5235008,
+                "p99_ns": 1052488992,
+                "max_ns": 1557637008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 9,
+                "armed_timer_intervals": 6,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 251406000,
+                  "p99_ns": 1553208000,
+                  "max_ns": 1553208000
+                },
+                "timer_lateness": {
+                  "count": 9,
+                  "p50_ns": 418958992,
+                  "p99_ns": 1557637008,
+                  "max_ns": 1557637008
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 19689060992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 8260000,
+                "p99_ns": 38374992,
+                "max_ns": 42105008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 8008992,
+                "p99_ns": 53746000,
+                "max_ns": 72271008
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 27,
+                "timer_intervals": 32,
+                "armed_timer_intervals": 31,
+                "pipe_roundtrip": {
+                  "count": 27,
+                  "p50_ns": 21413008,
+                  "p99_ns": 42105008,
+                  "max_ns": 42105008
+                },
+                "timer_lateness": {
+                  "count": 32,
+                  "p50_ns": 24058992,
+                  "p99_ns": 72271008,
+                  "max_ns": 72271008
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 22563398992,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 7450000,
+                "p99_ns": 602548000,
+                "max_ns": 616361008
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 7006992,
+                "p99_ns": 536820000,
+                "max_ns": 686796992
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 10,
+                "timer_intervals": 15,
+                "armed_timer_intervals": 12,
+                "pipe_roundtrip": {
+                  "count": 10,
+                  "p50_ns": 263924000,
+                  "p99_ns": 616361008,
+                  "max_ns": 616361008
+                },
+                "timer_lateness": {
+                  "count": 15,
+                  "p50_ns": 231518000,
+                  "p99_ns": 686796992,
+                  "max_ns": 686796992
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "keruba": "9b70e347e072bd09183cdba7e96fefa4a43b33e982e585196ce057ac816f807d",
+        "fixture": "7d3d1a4a26fff6b901309b3d24166119a861a4f713611d588ffeadd81ee38841"
+      },
+      "accel": "tcg,thread=multi",
+      "kernel_revision": "ff628e55d727f144c5b108fa5366fa2b3536dcc9",
+      "diagnostic_build": true
+    },
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "x86_64",
+      "cpus": 1,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "2c6f0434fab200e172f24a009bffb923beb351b43c88c89c41400810719a9ec6",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "ed2e64daf28d2b1170651c3261381c45a3a66e5241ae9eb73429cf4646736dbb",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3140,
+                "p99_ns": 5410,
+                "max_ns": 6510
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 10061,
+                "p99_ns": 15042,
+                "max_ns": 17411
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1128452700,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3000,
+                "p99_ns": 5020,
+                "max_ns": 5090
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 10191,
+                "p99_ns": 22851,
+                "max_ns": 23281
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 116,
+                "timer_intervals": 126,
+                "armed_timer_intervals": 126,
+                "pipe_roundtrip": {
+                  "count": 116,
+                  "p50_ns": 3030,
+                  "p99_ns": 5020,
+                  "max_ns": 5090
+                },
+                "timer_lateness": {
+                  "count": 126,
+                  "p50_ns": 10191,
+                  "p99_ns": 22851,
+                  "max_ns": 23281
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1425607115,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 2930,
+                "p99_ns": 4650,
+                "max_ns": 5610
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 8051,
+                "p99_ns": 16371,
+                "max_ns": 16621
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 3,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 3,
+                  "p50_ns": 3560,
+                  "p99_ns": 3730,
+                  "max_ns": 3730
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 8101,
+                  "p99_ns": 14521,
+                  "max_ns": 14521
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1682840968,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 3150,
+                "p99_ns": 722381,
+                "max_ns": 1155621
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 7931,
+                "p99_ns": 18911,
+                "max_ns": 20411
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 101,
+                "timer_intervals": 110,
+                "armed_timer_intervals": 110,
+                "pipe_roundtrip": {
+                  "count": 101,
+                  "p50_ns": 3140,
+                  "p99_ns": 722381,
+                  "max_ns": 1155621
+                },
+                "timer_lateness": {
+                  "count": 110,
+                  "p50_ns": 7951,
+                  "p99_ns": 18911,
+                  "max_ns": 20411
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "diagnostics": {
+            "counters": {
+              "events": 20192,
+              "overwritten": 19168,
+              "calls": 8999,
+              "returned": 8998,
+              "blocked": 2195,
+              "retries": 12476,
+              "interrupted": 0,
+              "canceled": 0,
+              "service_ns": 2845825069,
+              "max_attempt_ns": 138540126,
+              "slowest_call": 4155,
+              "slowest_operation": 82,
+              "serving": 8999,
+              "last_event_ns": 5575061980,
+              "outstanding": 0,
+              "max_outstanding": 0,
+              "issued": 0,
+              "collected": 0,
+              "worker_roundtrip_ns": 0,
+              "max_worker_roundtrip_ns": 0,
+              "serial_waits": 0,
+              "serial_wait_ns": 0,
+              "max_serial_wait_ns": 0,
+              "worker_idle_wait_ns": 0,
+              "fd_limit_errors": 0,
+              "limit_errors": 0,
+              "first_limit_errno": 0,
+              "first_limit_call": 0,
+              "first_writeback_errno": 0,
+              "first_writeback_call": 0,
+              "first_writeback_ns": 0,
+              "writeback_errors": 0,
+              "device_timeouts": 0,
+              "collection_lag_ns": 0,
+              "max_collection_lag_ns": 0
+            },
+            "devices": {
+              "read": {
+                "requests": 1334,
+                "total_ns": 160315224,
+                "max_ns": 245401,
+                "bytes": 82169856,
+                "errors": 0,
+                "last_errno": 0
+              },
+              "write": {
+                "requests": 1351,
+                "total_ns": 178277562,
+                "max_ns": 205660,
+                "bytes": 68640768,
+                "errors": 0,
+                "last_errno": 0
+              },
+              "flush": {
+                "requests": 130,
+                "total_ns": 2051586848,
+                "max_ns": 300804996,
+                "bytes": 0,
+                "errors": 0,
+                "last_errno": 0
+              }
+            },
+            "pools": {
+              "tasks": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "spaces": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "fd_tables": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "current_fds": {
+                "last": 3,
+                "peak": 13,
+                "capacity": 256
+              },
+              "open_files": {
+                "last": 3,
+                "peak": 18,
+                "capacity": 1024
+              },
+              "pipes": {
+                "last": 0,
+                "peak": 6,
+                "capacity": 64
+              },
+              "private_frames": {
+                "last": 144,
+                "peak": 720,
+                "capacity": 65536
+              },
+              "waiting": {
+                "last": 0,
+                "peak": 4,
+                "capacity": 32
+              }
+            },
+            "sha256": "6628a8ead5637bb9b832154db8b404a3775cd2fa4f115fd9cd636fa49b7ef11b"
+          },
+          "disk_sha256": "98557c320f2c2f47c701947601fedaed437980618c0a241d0b551c7559bed99e",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "b86202226557e544d3ce4d17f88b14dbf64386e3882f4fcf17d2b69ba802bfc6",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 175170,
+                "p99_ns": 208058,
+                "max_ns": 212403
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 287123,
+                "p99_ns": 580227,
+                "max_ns": 643565
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 916781167,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 231165,
+                "p99_ns": 130087089,
+                "max_ns": 138799943
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 370402,
+                "p99_ns": 128392671,
+                "max_ns": 137107813
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 118964600,
+                  "p99_ns": 138799943,
+                  "max_ns": 138799943
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 117285328,
+                  "p99_ns": 137107813,
+                  "max_ns": 137107813
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2592900745,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 230096,
+                "p99_ns": 772388,
+                "max_ns": 2388144
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 371950,
+                "p99_ns": 1108852,
+                "max_ns": 1130401
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 14,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 16,
+                "pipe_roundtrip": {
+                  "count": 14,
+                  "p50_ns": 712126,
+                  "p99_ns": 2388144,
+                  "max_ns": 2388144
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 511524,
+                  "p99_ns": 1130401,
+                  "max_ns": 1130401
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2914980582,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 230345,
+                "p99_ns": 170638216,
+                "max_ns": 174062261
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 369222,
+                "p99_ns": 162409551,
+                "max_ns": 165827732
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 167032307,
+                  "p99_ns": 174062261,
+                  "max_ns": 174062261
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 314146,
+                  "p99_ns": 165827732,
+                  "max_ns": 165827732
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "keruba": "4fa2baac6f7e11e704328a675e4f01af16456d904236005bc232e9fd40923c50",
+        "fixture": "f1ac7530061bf7ccaadab8992cee49a7c2f0943a7688ad74fb5cf079e550db3f"
+      },
+      "accel": "kvm",
+      "kernel_revision": "ff628e55d727f144c5b108fa5366fa2b3536dcc9",
+      "diagnostic_build": true
+    },
+    {
+      "schema": "keruba-server-latency/3",
+      "arch": "x86_64",
+      "cpus": 4,
+      "timeout_seconds": 600.0,
+      "qemu": {
+        "sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)"
+      },
+      "runner_sha256": "13527ff10c3328f4204307e0a5eff6d3f69e7b8e015a879852497926001f5f09",
+      "boots": [
+        {
+          "guest": "linux",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "disk_sha256": "1a167ea1b2f9da1a2369f1bccb62060b66c809792707ffbbc3f7078f1eddfe4f",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "26b25ffc7131c01a7719045fc2b3ff6aebe06947f48468c1a4d1b44a3cb5db26",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 31940,
+                "p99_ns": 312120,
+                "max_ns": 420671
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 12281,
+                "p99_ns": 18121,
+                "max_ns": 18481
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1190169072,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 44890,
+                "p99_ns": 375300,
+                "max_ns": 430650
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 10061,
+                "p99_ns": 20131,
+                "max_ns": 21161
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 113,
+                "timer_intervals": 119,
+                "armed_timer_intervals": 119,
+                "pipe_roundtrip": {
+                  "count": 113,
+                  "p50_ns": 49780,
+                  "p99_ns": 375300,
+                  "max_ns": 430650
+                },
+                "timer_lateness": {
+                  "count": 119,
+                  "p50_ns": 9981,
+                  "p99_ns": 20131,
+                  "max_ns": 21161
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1470896148,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 35720,
+                "p99_ns": 48400,
+                "max_ns": 57740
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 11401,
+                "p99_ns": 16681,
+                "max_ns": 17782
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 27430,
+                  "p99_ns": 37850,
+                  "max_ns": 37850
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 15171,
+                  "p99_ns": 17782,
+                  "max_ns": 17782
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 1729092041,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 34970,
+                "p99_ns": 67540,
+                "max_ns": 78950
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 9691,
+                "p99_ns": 44451,
+                "max_ns": 46341
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 110,
+                "timer_intervals": 116,
+                "armed_timer_intervals": 116,
+                "pipe_roundtrip": {
+                  "count": 110,
+                  "p50_ns": 34721,
+                  "p99_ns": 67540,
+                  "max_ns": 78950
+                },
+                "timer_lateness": {
+                  "count": 116,
+                  "p50_ns": 9772,
+                  "p99_ns": 44451,
+                  "max_ns": 46341
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        },
+        {
+          "guest": "keruba",
+          "qemu_status": 0,
+          "persisted_data": {
+            "fsync.bin": {
+              "bytes": 16777216,
+              "sha256": "3de6abfa3aa9cbd2df1b879628514e7957ef0b9fb158727388e1c0218339aa22"
+            },
+            "shared.bin": {
+              "bytes": 8388608,
+              "sha256": "a0fa5ee50822367696198d2d70beecb72a98894a9978f101f43d74ac07b4b42c"
+            }
+          },
+          "diagnostics": {
+            "counters": {
+              "events": 20183,
+              "overwritten": 19159,
+              "calls": 8999,
+              "returned": 8998,
+              "blocked": 2186,
+              "retries": 12440,
+              "interrupted": 0,
+              "canceled": 0,
+              "service_ns": 2940537224,
+              "max_attempt_ns": 138106299,
+              "slowest_call": 4155,
+              "slowest_operation": 82,
+              "serving": 8999,
+              "last_event_ns": 5825410085,
+              "outstanding": 0,
+              "max_outstanding": 3,
+              "issued": 5431,
+              "collected": 5431,
+              "worker_roundtrip_ns": 909038864,
+              "max_worker_roundtrip_ns": 138126214,
+              "serial_waits": 16,
+              "serial_wait_ns": 7213135,
+              "max_serial_wait_ns": 1606006,
+              "worker_idle_wait_ns": 0,
+              "fd_limit_errors": 0,
+              "limit_errors": 0,
+              "first_limit_errno": 0,
+              "first_limit_call": 0,
+              "first_writeback_errno": 0,
+              "first_writeback_call": 0,
+              "first_writeback_ns": 0,
+              "writeback_errors": 0,
+              "device_timeouts": 0,
+              "collection_lag_ns": 815407489,
+              "max_collection_lag_ns": 138086933
+            },
+            "devices": {
+              "read": {
+                "requests": 1334,
+                "total_ns": 160937718,
+                "max_ns": 205462,
+                "bytes": 82169856,
+                "errors": 0,
+                "last_errno": 0
+              },
+              "write": {
+                "requests": 1351,
+                "total_ns": 178387021,
+                "max_ns": 207779,
+                "bytes": 68640768,
+                "errors": 0,
+                "last_errno": 0
+              },
+              "flush": {
+                "requests": 130,
+                "total_ns": 2140876341,
+                "max_ns": 308228733,
+                "bytes": 0,
+                "errors": 0,
+                "last_errno": 0
+              }
+            },
+            "pools": {
+              "tasks": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "spaces": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "fd_tables": {
+                "last": 1,
+                "peak": 5,
+                "capacity": 32
+              },
+              "current_fds": {
+                "last": 3,
+                "peak": 13,
+                "capacity": 256
+              },
+              "open_files": {
+                "last": 3,
+                "peak": 18,
+                "capacity": 1024
+              },
+              "pipes": {
+                "last": 0,
+                "peak": 6,
+                "capacity": 64
+              },
+              "private_frames": {
+                "last": 144,
+                "peak": 720,
+                "capacity": 65536
+              },
+              "waiting": {
+                "last": 0,
+                "peak": 4,
+                "capacity": 32
+              }
+            },
+            "sha256": "5390e93fdd3048f9af6ff10c1ab44e449b6471c85c7d7a17b6f08d796f19fe71"
+          },
+          "disk_sha256": "b6a8be0e31f5cc3b326863b4f18ac065454ce7d6d4df5f2ad1343d648656f5cf",
+          "logs": {
+            "e2fsck.log": "84a7e25c19a4672f33fef3371dffd7a33616becc36336d4f15ca65de5ed5614f",
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "serial.log": "8e0ff3fbfdae0022b3e798be477f984a93a09c0cc70c912eaa1a6b07237dad84",
+            "debugfs.log": "70dd34b02bde6ac434da430f8a0cd52eae4d7d6400e52389a49a82d2612db84f"
+          },
+          "phases": {
+            "baseline": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 0,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 240398,
+                "p99_ns": 287699,
+                "max_ns": 300752
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 363796,
+                "p99_ns": 630611,
+                "max_ns": 642118
+              },
+              "overlap": {
+                "epochs": 0,
+                "pipe_intervals": 0,
+                "timer_intervals": 0,
+                "armed_timer_intervals": 0,
+                "pipe_roundtrip": null,
+                "timer_lateness": null
+              },
+              "operations": 0,
+              "bytes": 0
+            },
+            "fsync": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 972895411,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 341592,
+                "p99_ns": 131349491,
+                "max_ns": 138405124
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 495631,
+                "p99_ns": 129697495,
+                "max_ns": 136752150
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 8,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 119072516,
+                  "p99_ns": 138405124,
+                  "max_ns": 138405124
+                },
+                "timer_lateness": {
+                  "count": 8,
+                  "p50_ns": 117365059,
+                  "p99_ns": 136752150,
+                  "max_ns": 136752150
+                }
+              },
+              "operations": 8,
+              "bytes": 16777216
+            },
+            "fork_exec": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2654433258,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 296898,
+                "p99_ns": 935118,
+                "max_ns": 2411346
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 455291,
+                "p99_ns": 1210604,
+                "max_ns": 1226704
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 11,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 13,
+                "pipe_roundtrip": {
+                  "count": 11,
+                  "p50_ns": 740471,
+                  "p99_ns": 2411346,
+                  "max_ns": 2411346
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 558832,
+                  "p99_ns": 1226704,
+                  "max_ns": 1226704
+                }
+              },
+              "operations": 32,
+              "bytes": 0
+            },
+            "shared": {
+              "timer_mode": "independent-timerfd",
+              "worker_ready_ns": 2991212912,
+              "pipe_roundtrip": {
+                "count": 128,
+                "p50_ns": 294810,
+                "p99_ns": 188332680,
+                "max_ns": 199289482
+              },
+              "timer_lateness": {
+                "count": 128,
+                "p50_ns": 450247,
+                "p99_ns": 186696754,
+                "max_ns": 197653696
+              },
+              "overlap": {
+                "epochs": 8,
+                "pipe_intervals": 8,
+                "timer_intervals": 16,
+                "armed_timer_intervals": 8,
+                "pipe_roundtrip": {
+                  "count": 8,
+                  "p50_ns": 177306776,
+                  "p99_ns": 199289482,
+                  "max_ns": 199289482
+                },
+                "timer_lateness": {
+                  "count": 16,
+                  "p50_ns": 406203,
+                  "p99_ns": 197653696,
+                  "max_ns": 197653696
+                }
+              },
+              "operations": 8,
+              "bytes": 8388608
+            }
+          }
+        }
+      ],
+      "result": "pass",
+      "inputs": {
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "keruba": "4fa2baac6f7e11e704328a675e4f01af16456d904236005bc232e9fd40923c50",
+        "fixture": "f1ac7530061bf7ccaadab8992cee49a7c2f0943a7688ad74fb5cf079e550db3f"
+      },
+      "accel": "kvm",
+      "kernel_revision": "ff628e55d727f144c5b108fa5366fa2b3536dcc9",
+      "diagnostic_build": true
+    }
+  ]
+}

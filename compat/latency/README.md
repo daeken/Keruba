@@ -7,6 +7,7 @@ runner takes a prebuilt network-enabled Keruba `--server-root` kernel.
 Each guest gets a private writable copy of the pristine disk.
 
 See the [initial paired results](../results/README.md#what-other-programs-wait-for)
+and [the follow-up after grouping ext4 reads](../results/README.md#comparing-ext4-reads-in-groups)
 for both architectures and CPU counts.
 
 ## Build and run
