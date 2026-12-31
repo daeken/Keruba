@@ -87,8 +87,9 @@ def require(condition, message):
         raise ValueError(message)
 
 
-IDENTITY = r"""uname=$(/usr/bin/uname -srm)
-[[ "$uname" = "$(</proc/sys/kernel/ostype) $(</proc/sys/kernel/osrelease) aarch64" ]]
+def identity_probe(machine='aarch64'):
+    return rf"""uname=$(/usr/bin/uname -srm)
+[[ "$uname" = "$(</proc/sys/kernel/ostype) $(</proc/sys/kernel/osrelease) {machine}" ]]
 [[ "$(/usr/bin/uname -v)" = "$(</proc/sys/kernel/version)" ]]
 [[ "$(</proc/version)" = "Linux version $(</proc/sys/kernel/osrelease) "* ]]
 echo "$uname"
@@ -97,13 +98,13 @@ echo "$uname"
 
 def drive(phase, *, legacy=False):
     script = "shopt -q login_shell && [[ $- == *m* ]] && /bin/bash -euo pipefail -s <<'UBUNTU-CHECK'\n"
-    script += 'echo UBUNTU-BEGIN\n' + ('/usr/bin/uname -sm\n' if legacy else IDENTITY)
+    script += 'echo UBUNTU-BEGIN\n' + ('/usr/bin/uname -sm\n' if legacy else identity_probe())
     script += OBSERVE + WORKLOAD[phase]
     script += "echo UBUNTU-END\nUBUNTU-CHECK\nprintf '\\nUBUNTU-STATUS:%s\\n' \"$?\"\n"
     return [(CONSOLE['PROMPT'], script.encode()), (b'\r\nUBUNTU-STATUS:', b'exit\n')]
 
 
-def serial_observation(raw, system, cpus):
+def serial_observation(raw, system, cpus, *, entry='EL0'):
     text = raw.decode().replace('\r', '')
     lines = text.splitlines()
     diagnostics = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'Keruba disk shutdown errno',
@@ -120,7 +121,7 @@ def serial_observation(raw, system, cpus):
     shutdown = '\n'.join(lines[status + 1:])
     require('ubuntu# ' in boot, 'missing Ubuntu login prompt')
     if system == 'keruba':
-        require('Keruba EL0 /sbin/init entry=' in boot and shutdown.rstrip().endswith('Keruba power down'),
+        require(f'Keruba {entry} /sbin/init entry=' in boot and shutdown.rstrip().endswith('Keruba power down'),
                 'incomplete Keruba boot or shutdown')
         if cpus == 4:
             require(boot.splitlines().count('Keruba SMP online=4') == 1
@@ -138,12 +139,16 @@ def serial_observation(raw, system, cpus):
     return observed
 
 
+def base_observations(identity, package_arch='arm64'):
+    return [identity, *RELEASE,
+            'bash=5.3.9(1)-release', 'dash=42', 'bash\t5.3-2ubuntu1', 'dash\t0.5.12-12ubuntu3',
+            f'libc6:{package_arch}\t2.43-2ubuntu2.3', RELEASE[0], f'apt 3.2.0 ({package_arch})',
+            'UBUNTU-PIPELINE', 'mounts=proc:tmpfs']
+
+
 def check_serial(raw, system, cpus, phase, *, legacy=False):
     observed = serial_observation(raw, system, cpus)
-    wanted = [CONSOLE['identity'](system, legacy=legacy), *RELEASE,
-              'bash=5.3.9(1)-release', 'dash=42', 'bash\t5.3-2ubuntu1', 'dash\t0.5.12-12ubuntu3',
-              'libc6:arm64\t2.43-2ubuntu2.3', RELEASE[0], 'apt 3.2.0 (arm64)',
-              'UBUNTU-PIPELINE', 'mounts=proc:tmpfs']
+    wanted = base_observations(CONSOLE['identity'](system, legacy=legacy))
     if phase == 'write':
         wanted.extend(['cg-self=0::/demo/sub', 'cg-child=0::/demo/sub', 'cg-back=0::/'])
     wanted.extend(['ubuntu-durable', 'ubuntu-volatile' if phase == 'write' else 'ubuntu-volatile-cleared'])
@@ -154,19 +159,22 @@ def write_json(path, data):
     path.write_text(json.dumps(data, indent=2, sort_keys=True) + '\n')
 
 
-def boot_case(case, source, command, phase, timeout, *, requests=None):
+def boot_case(case, source, command, phase, timeout, *, requests=None, before=None):
     case.mkdir()
     shutil.copyfile(source, case / 'root.img')
     if requests is None:
         requests = drive(phase)
-    write_json(case / 'launch.json', {'argv': command, 'before': sha(case / 'root.img')})
+    digest = sha(case / 'root.img')
+    if before is not None:
+        require(digest == before, f'initial disk changed before boot in {case}')
+    write_json(case / 'launch.json', {'argv': command, 'before': digest})
     (case / 'stdin.bin').write_bytes(b''.join(data for _, data in requests))
     _, _, status = SMOKE['boot'](command, timeout, case, drive=requests)
     write_json(case / 'status.json', status)
 
 
 def inspect_case(case, command, before, system, cpus, phase, *, requests=None,
-                 validate=check_serial, expect_change=None):
+                 validate=check_serial, expect_change=None, filesystem_check=None):
     require(json.loads((case / 'launch.json').read_text()) == {'argv': command, 'before': before},
             f'wrong QEMU command or initial disk in {case}')
     require((case / 'status.json').read_bytes() == b'0\n' and not (case / 'qemu-stderr.bin').read_bytes(),
@@ -185,7 +193,9 @@ def inspect_case(case, command, before, system, cpus, phase, *, requests=None,
         expect_change = phase == 'write'
     if expect_change:
         require(digest != before, f'guest disk did not change in {case}')
-    report = EXT4['check'](disk)
+    if filesystem_check is None:
+        filesystem_check = EXT4['check']
+    report = filesystem_check(disk)
     return {'case': case.name, 'before': before, 'after': digest, 'e2fsck': report.splitlines()[-1],
             'serial_sha256': sha(case / 'serial.bin')}
 

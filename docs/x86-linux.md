@@ -2,7 +2,7 @@
 
 Keruba runs native x86-64 Linux programs in ring 3. The [launch
 commands](running.md#run-busybox-on-x86-64) and [reproducible inputs](../compat/x86_64/README.md)
-cover BusyBox, Dropbear and read-write ext4. This is the same Linux
+cover BusyBox, Dropbear, writable ext4, Alpine and Ubuntu. This is the same Linux
 personality that runs on AArch64. The older [one-line serial
 probe](x86-boot-contract.md) has its own build and acceptance criteria.
 
@@ -12,6 +12,12 @@ ELF interpreter receive separate address windows. On one and four
 virtual CPUs, Alpine 3.25.1 reached a serial shell through OpenRC.
 On four CPUs, `apk` installed ed, jq, oniguruma and tree offline. The
 new `jq` evaluated `[2,3,5] | add` to `10` on both Linux and Keruba.
+
+[Ubuntu Server 26.04.1 LTS](../compat/x86_64/ubuntu/README.md)
+boots the complete amd64 cloud root. Ubuntu's own systemd reaches
+the local console target. On both CPU counts, Linux and Keruba could
+each start from the other's shutdown disk, read the previous journal
+and launch a Python oneshot through systemd.
 
 ## Measured machine
 

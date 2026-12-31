@@ -1,6 +1,10 @@
 # Native x86-64 guest checks
 
-The reference and Keruba run the same static Linux x86-64 programs. A
+For an interactive distribution, use [Alpine](alpine/README.md) or
+[Ubuntu Server](ubuntu/README.md). Both boot their own x86-64 user programs.
+Ubuntu's systemd checks use a [dedicated Linux build](ubuntu/README.md#reproduce-the-comparisons).
+
+The checks below run the same static Linux x86-64 programs on the reference and Keruba. A
 comparison uses one archive, one q35 configuration and clean guest boots.
 The two kernel images have different boot protocols. Supply a Linux
 `bzImage` and Keruba's unstripped PVH ELF.

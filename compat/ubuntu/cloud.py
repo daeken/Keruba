@@ -44,9 +44,9 @@ _FORMAT = r'''
 set -eu
 export E2FSPROGS_FAKE_TIME="$1" LC_ALL=C TZ=UTC
 umask 022
-image=/out/root.img
+image="$8"
 size="$2" inodes="$3" uuid="$4" label="$5" features="$6" expected="$7"
-shift 7
+shift 8
 cd /stage
 mkdir -m 0755 root
 # The pinned formatter's RAM staging filesystem cannot restore ACLs.
@@ -89,6 +89,7 @@ awk -v epoch="$E2FSPROGS_FAKE_TIME" '/Inode [0-9]+ is marked in use/ {
     print "set_inode_field <" $2 "> ctime " epoch
 }' allocated > normalize
 debugfs -w -f normalize "$image" >/dev/null 2>&1
+if [ "$image" != /out/root.img ]; then cp --sparse=always "$image" /out/root.img; fi
 '''
 
 
@@ -101,12 +102,12 @@ def _bind(source, target, *, writable=False):
     return result.getvalue().removesuffix('\n')
 
 
-def _container(bind, script, *args, stage=False):
+def _container(bind, script, *args, stage_mib=0, container=EXT4['CONTAINER']):
     command = ['docker', 'run', '--rm', '-i', '--read-only', '--pull', 'never',
                '--network', 'none', '--mount', bind]
-    if stage:
-        command.extend(['--tmpfs', f'/stage:rw,size={_TMPFS_MIB}m,mode=0700'])
-    return [*command, EXT4['CONTAINER'], 'sh', '-c', script, 'cloud-root', *map(str, args)]
+    if stage_mib:
+        command.extend(['--tmpfs', f'/stage:rw,size={stage_mib}m,mode=0700'])
+    return [*command, container, 'sh', '-c', script, 'ubuntu-root', *map(str, args)]
 
 
 def _canonical_acl(value):
@@ -123,9 +124,9 @@ def _canonical_acl(value):
     return bytes(normalized)
 
 
-def _attributes(source, output):
+def _attributes(source, output, attributes=_ATTRIBUTES):
     output.mkdir()
-    pending = {(name, 'SCHILY.xattr.' + key): index for index, (name, key) in enumerate(_ATTRIBUTES)}
+    pending = {(name, 'SCHILY.xattr.' + key): index for index, (name, key) in enumerate(attributes)}
     with tarfile.open(fileobj=source, mode='r|xz') as archive:
         for entry in archive:
             for key, value in entry.pax_headers.items():
@@ -139,9 +140,9 @@ def _attributes(source, output):
                 break
     if pending:
         raise ValueError(f'missing Ubuntu archive xattrs: {list(pending)}')
-    (output / 'list').write_text(''.join(f'{n} {name} {key}\n' for n, (name, key) in enumerate(_ATTRIBUTES)))
+    (output / 'list').write_text(''.join(f'{n} {name} {key}\n' for n, (name, key) in enumerate(attributes)))
     (output / 'set').write_text(''.join(f'ea_set -f /out/attributes/{n} /{name} {key}\n'
-                                      for n, (name, key) in enumerate(_ATTRIBUTES)))
+                                      for n, (name, key) in enumerate(attributes)))
 
 
 def sha(image):
@@ -153,30 +154,35 @@ def sha(image):
     return digest.hexdigest()
 
 
-def check(image):
-    """Run the pinned read-only e2fsck directly against the external image."""
+def check(image, *, size_mib=SIZE_MIB, inodes=INODES, label=LABEL,
+          container=EXT4['CONTAINER'], native=False):
+    """Run read-only e2fsck directly against the external Ubuntu image."""
     image = Path(image).expanduser().resolve(strict=True)
     with image.open('rb') as source:
-        EXT4['_check_generated_geometry'](source, SIZE_MIB, BLOCKS_PER_GROUP, GROUPS)
+        groups = (size_mib * 256 + BLOCKS_PER_GROUP - 1) // BLOCKS_PER_GROUP
+        EXT4['_check_generated_geometry'](source, size_mib, BLOCKS_PER_GROUP, groups)
         source.seek(1024)
-        if int.from_bytes(source.read(4), 'little') != INODES:
-            raise ValueError('unexpected cloud root inode count')
+        if int.from_bytes(source.read(4), 'little') != inodes:
+            raise ValueError('unexpected Ubuntu root inode count')
         source.seek(1024 + 0x3a)
         state = source.read(2)
         source.seek(1024 + 0x5c)
         features, incompat = struct.unpack('<II', source.read(8))
         if not features & 4:
-            raise ValueError('cloud root ext4 journal is missing')
+            raise ValueError('Ubuntu root ext4 journal is missing')
         if incompat & 4 or state != b'\x01\x00':
-            raise RuntimeError('cloud root ext4 needs journal recovery or repair')
-    result = subprocess.run(_container(_bind(image, '/image'), 'LC_ALL=C e2fsck -fn /image'),
+            raise RuntimeError('Ubuntu root ext4 needs journal recovery or repair')
+    path = str(image) if native else '/image'
+    command = (['e2fsck', '-fn', path] if native else
+               _container(_bind(image, path), 'LC_ALL=C e2fsck -fn /image', container=container))
+    result = subprocess.run(command, env={**os.environ, 'LC_ALL': 'C'},
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     report = result.stdout.decode(errors='replace')
     lines = report.strip().splitlines()
     if (result.returncode != 0 or len(lines) != 7 or not lines[0].startswith('e2fsck ')
             or not all(lines[n].startswith(f'Pass {n}: ') for n in range(1, 6))
-            or not lines[-1].startswith(f'{LABEL}: ') or not lines[-1].endswith(' blocks')):
-        raise RuntimeError(f'cloud root e2fsck failed (exit {result.returncode}):\n{report}')
+            or not lines[-1].startswith(f'{label or path}: ') or not lines[-1].endswith(' blocks')):
+        raise RuntimeError(f'Ubuntu root e2fsck failed (exit {result.returncode}):\n{report}')
     return report
 
 
@@ -193,6 +199,36 @@ def _publish(image, output):
     return digest
 
 
+def _format(source, work, *, size_mib=SIZE_MIB, inodes=INODES, uuid=UUID, label=LABEL,
+            attributes=_ATTRIBUTES, entries=_STAGED_ENTRIES, container=EXT4['CONTAINER'],
+            format_in_tmpfs=False):
+    for unit in UNITS:
+        (work / unit).write_bytes((HERE / unit).read_bytes())
+    _attributes(source, work / 'attributes', attributes)
+    source.seek(0)
+    image = work / 'root.img'
+    image.touch(mode=0o600, exist_ok=False)
+    stage_mib = _TMPFS_MIB
+    path = '/out/root.img'
+    if format_in_tmpfs:
+        stage_mib += size_mib
+        path = '/stage/root.img'
+    command = _container(_bind(work, '/out', writable=True), _FORMAT, EPOCH, size_mib << 20,
+                         inodes, uuid, label, EXT4['NATIVE_MODERN'] + ',has_journal', entries,
+                         path, *(f'--exclude={name}' for name in DEVICES),
+                         stage_mib=stage_mib, container=container)
+    with subprocess.Popen(['xz', '--decompress', '--stdout'], stdin=source,
+                          stdout=subprocess.PIPE) as unpack:
+        try:
+            result = subprocess.run(command, stdin=unpack.stdout,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        finally:
+            unpack.stdout.close()
+        if result.returncode != 0 or unpack.wait() != 0:
+            raise RuntimeError('cloud root formatter failed:\n' + result.stdout.decode(errors='replace'))
+    return image
+
+
 def create(output, archive=ARCHIVE):
     """Create the full archive image on the destination volume and pin its bytes."""
     output = Path(output).expanduser().absolute()
@@ -201,25 +237,7 @@ def create(output, archive=ARCHIVE):
         SERVER['_verify'](source)
         source.seek(0)
         with tempfile.TemporaryDirectory(prefix='keruba-cloud-', dir=output.parent) as folder:
-            work = Path(folder)
-            for unit in UNITS:
-                (work / unit).write_bytes((HERE / unit).read_bytes())
-            _attributes(source, work / 'attributes')
-            source.seek(0)
-            image = work / 'root.img'
-            image.touch(mode=0o600, exist_ok=False)
-            command = _container(_bind(work, '/out', writable=True), _FORMAT, EPOCH, SIZE_MIB << 20,
-                                 INODES, UUID, LABEL, EXT4['NATIVE_MODERN'] + ',has_journal', _STAGED_ENTRIES,
-                                 *(f'--exclude={name}' for name in DEVICES), stage=True)
-            with subprocess.Popen(['xz', '--decompress', '--stdout'], stdin=source,
-                                  stdout=subprocess.PIPE) as unpack:
-                try:
-                    result = subprocess.run(command, stdin=unpack.stdout,
-                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                finally:
-                    unpack.stdout.close()
-                if result.returncode != 0 or unpack.wait() != 0:
-                    raise RuntimeError('cloud root formatter failed:\n' + result.stdout.decode(errors='replace'))
+            image = _format(source, Path(folder))
             check(image)
             return _publish(image, output)
 

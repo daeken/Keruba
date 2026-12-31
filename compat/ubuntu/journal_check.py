@@ -50,6 +50,18 @@ finish() {
 }
 trap finish EXIT
 
+'''
+
+INIT_X86_DEVICES = b'''\
+# The reference kernel assigns the virtio-blk major at boot.
+/bin/busybox mount -n -t devtmpfs -o nosuid devtmpfs /dev
+for _ in 1 2 3 4 5; do
+    test ! -b /dev/vda || break
+    /bin/busybox sleep 1
+done
+'''
+
+INIT_ROOT = b'''\
 test "$(/bin/busybox blockdev --getro /dev/vda)" -eq 1
 /bin/busybox mount -n -t ext4 -o ro,noload,nodev,nosuid /dev/vda /mnt
 mounted=1
@@ -117,23 +129,29 @@ printf 'KERUBA-JOURNAL-UNMOUNTED\\n'
 '''
 
 
-def initramfs(busybox, *, handoff=False):
+def initramfs(busybox, *, handoff=False, x86=False):
     image = Path(busybox).expanduser().read_bytes()
-    require(hashlib.sha256(image).hexdigest() == EXT4['BUSYBOX_SHA256'],
-            'unexpected pinned AArch64 BusyBox digest')
+    machine = 'x86-64' if x86 else 'AArch64'
+    expected = EXT4['X86']['BUSYBOX_SHA'] if x86 else EXT4['BUSYBOX_SHA256']
+    require(hashlib.sha256(image).hexdigest() == expected, f'unexpected pinned {machine} BusyBox digest')
     entry = REF.Entry
-    init = INIT_MOUNT + (INIT_ROTATED if handoff else b'') + INIT_VERIFY
+    init = INIT_MOUNT + (INIT_X86_DEVICES if x86 else b'') + INIT_ROOT
+    init += (INIT_ROTATED if handoff else b'') + INIT_VERIFY
     init += (INIT_HANDOFF if handoff else INIT_FRESH) + INIT_UNMOUNT
-    return REF.pack_newc([
+    entries = [
         entry('bin', stat.S_IFDIR | 0o755),
         entry('bin/busybox', stat.S_IFREG | 0o755, image),
         entry('dev', stat.S_IFDIR | 0o755),
         entry('dev/console', stat.S_IFCHR | 0o600, major=5, minor=1),
         entry('dev/null', stat.S_IFCHR | 0o666, major=1, minor=3),
-        entry('dev/vda', stat.S_IFBLK | 0o600, major=CONSOLE['DISK']['VDA_MAJOR'], minor=0),
+    ]
+    if not x86:
+        entries.append(entry('dev/vda', stat.S_IFBLK | 0o600, major=CONSOLE['DISK']['VDA_MAJOR'], minor=0))
+    entries.extend([
         entry('mnt', stat.S_IFDIR | 0o755),
         entry('init', stat.S_IFREG | 0o755, init),
     ])
+    return REF.pack_newc(entries)
 
 
 def check_stages(lines, files, entry_stages):
@@ -306,7 +324,8 @@ def retained_cloud_inputs(directory):
     return run, inputs
 
 
-def verify_disk(out, qemu, kernel, initrd, source, expected, timeout, *, probe=PROBE, handoff=None, review=False):
+def verify_disk(out, qemu, kernel, initrd, source, expected, timeout, *, probe=PROBE, handoff=None,
+                review=False, command_for=None):
     initial = sha(source)
     require(expected is None or initial == expected, f'post-shutdown disk digest differs for {source}')
     copy = out / 'journal.img'
@@ -315,7 +334,9 @@ def verify_disk(out, qemu, kernel, initrd, source, expected, timeout, *, probe=P
         shutil.copyfile(source, copy)
         require(sha(copy) == initial, f'private verifier disk differs from its source {source}')
     require(not copy.samefile(source), f'verifier disk aliases its source {source}')
-    command = CONSOLE['DISK']['fixture_command'](qemu, kernel, initrd, copy, readonly=True)
+    if command_for is None:
+        command_for = CONSOLE['DISK']['fixture_command']
+    command = command_for(qemu, kernel, initrd, copy, readonly=True)
     launch = {'argv': command, 'source': str(source), 'before_sha256': initial}
     serial = out / 'serial.bin'
     try:

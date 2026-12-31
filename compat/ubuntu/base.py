@@ -57,7 +57,7 @@ touch -m -r opt-time root/opt
 touch -m -r sbin-time root/usr/sbin
 '''
 
-_FORMAT = r'''
+_FORMAT_TO_FILE = r'''
 truncate -s "$1" image
 mke2fs -q -F -t ext4 -b 4096 -I 256 -N "$2" -m 0 -U "$3" \
     -E "hash_seed=$3,root_owner=0:0,nodiscard,lazy_itable_init=0,lazy_journal_init=0" \
@@ -72,8 +72,8 @@ awk '/Inode [0-9]+ is marked in use/ {
     print "set_inode_field <" $2 "> ctime " ENVIRON["E2FSPROGS_FAKE_TIME"]
 }' allocated > normalize
 debugfs -w -f normalize image >/dev/null 2>&1
-cat image
 '''
+_FORMAT = _FORMAT_TO_FILE + 'cat image\n'
 
 
 def fetch(output=ARCHIVE):
@@ -85,14 +85,14 @@ def fetch(output=ARCHIVE):
     return ALPINE['fetch_verified'](URL, SHA256, output)
 
 
-def _payload(archive, busybox):
-    ubuntu = ALPINE['_verified_archive'](archive, SHA256)
+def _payload(archive, busybox, *, archive_sha=SHA256, busybox_sha=BUSYBOX_SHA256, tty=b'ttyAMA0'):
+    ubuntu = ALPINE['_verified_archive'](archive, archive_sha)
     executable = Path(busybox).expanduser().read_bytes()
-    if hashlib.sha256(executable).hexdigest() != BUSYBOX_SHA256:
-        raise ValueError('BusyBox does not match the pinned AArch64 SHA-256')
+    if hashlib.sha256(executable).hexdigest() != busybox_sha:
+        raise ValueError('BusyBox does not match the pinned SHA-256')
     payload = io.BytesIO()
     entries = [('archive.tar.gz', ubuntu), ('busybox', executable),
-               ('inittab', (HERE / 'inittab').read_bytes()),
+               ('inittab', (HERE / 'inittab').read_bytes().replace(b'ttyAMA0', tty)),
                ('console.sh', (HERE / 'console.sh').read_bytes())]
     with tarfile.open(fileobj=payload, mode='w') as tar:
         for name, content in entries:

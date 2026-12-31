@@ -35,7 +35,7 @@ def one_line(lines, pattern, message):
     return matches[0]
 
 
-def check_serial(raw, system, cpus):
+def check_serial(raw, system, cpus, *, probe=PROBE, entry='EL0', uuid=SERVER['UUID']):
     lines = serial_lines(raw)
     diagnostics = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'EXT4-fs error',
                    'Keruba disk shutdown errno', 'Failed to start Journal Service')
@@ -45,7 +45,7 @@ def check_serial(raw, system, cpus):
                        'missing or duplicated stock systemd startup banner')
     journal = one_line(lines, r'\[\s*OK\s*\] Started systemd-journald\.service - Journal Service\.',
                        'missing or duplicated journal service start')
-    probe = one_line(lines, rf'(?:keruba-ubuntu-probe\[\d+\]: )?{re.escape(PROBE)}',
+    probe = one_line(lines, rf'(?:keruba-ubuntu-probe\[\d+\]: )?{re.escape(probe)}',
                      'missing or duplicated exact Ubuntu Server probe')
     require(sum('KERUBA-UBUNTU-SERVER:' in line for line in lines) == 1,
             'ambiguous Ubuntu Server probe output')
@@ -70,10 +70,10 @@ def check_serial(raw, system, cpus):
         require(any(line.startswith(f'Linux version {REF.LINUX_VERSION} ') for line in boot)
                 and 'Run /sbin/init as init process' in boot, 'incomplete pinned Linux boot')
         require(count in boot, 'Linux CPU count differs from the requested count')
-        require(f"EXT4-fs (vda): re-mounted {SERVER['UUID']} ro." in lines[target + 1:powering_off]
+        require(f'EXT4-fs (vda): re-mounted {uuid} ro.' in lines[target + 1:powering_off]
                 and shutdown[-1] == 'reboot: Power down', 'incomplete Linux root shutdown')
     else:
-        require(any(line.startswith('Keruba EL0 /sbin/init entry=') for line in boot)
+        require(any(line.startswith(f'Keruba {entry} /sbin/init entry=') for line in boot)
                 and shutdown[-1] == 'Keruba power down', 'incomplete Keruba boot or shutdown')
         require(any(line.startswith("Remounting '/' read-only") for line in lines[target + 1:powering_off])
                 and 'All filesystems unmounted.' in lines[target + 1:powering_off],
@@ -110,18 +110,18 @@ def boot_case(case, pristine, command, timeout):
     write_json(case / 'status.json', status)
 
 
-def inspect_case(case, command, before, system, cpus):
+def inspect_case(case, command, before, system, cpus, *, check_disk=None, **expected):
     require(json.loads((case / 'launch.json').read_text()) == {'argv': command, 'before': before},
             f'wrong QEMU command or pristine disk in {case}')
     require((case / 'status.json').read_bytes() == b'0\n' and not (case / 'qemu-stderr.bin').read_bytes(),
             f'QEMU failed in {case}')
     serial = case / 'serial.bin'
     try:
-        check_serial(serial.read_bytes(), system, cpus)
+        check_serial(serial.read_bytes(), system, cpus, **expected)
     except ValueError as error:
         raise ValueError(f'{serial}: {error}') from error
     disk = case / 'root.img'
-    report = SERVER['EXT4']['check'](disk)
+    report = (check_disk or SERVER['EXT4']['check'])(disk)
     return {'case': case.name, 'system': system, 'cpus': cpus, 'before': before, 'after': sha(disk),
             'e2fsck': report.splitlines()[-1], 'serial_sha256': sha(serial)}
 

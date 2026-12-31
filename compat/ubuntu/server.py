@@ -99,19 +99,18 @@ awk -v epoch="$1" '/Inode [0-9]+ is marked in use/ {
 }' allocated > normalize
 debugfs -w -f normalize image >/dev/null 2>&1
 e2fsck -fn image >&2
-cat image
 '''
 
 
-def _selected_paths():
-    files = {*FILES, *(f'usr/lib/systemd/system/{name}' for name in UNITS), LIB_DIR}
+def _selected_paths(files=FILES, lib_dir=LIB_DIR):
+    files = {*files, *(f'usr/lib/systemd/system/{name}' for name in UNITS), lib_dir}
     parents = {str(parent) for file in files for parent in PurePosixPath(file).parents}
     return files | (parents - {'.'})
 
 
-def _library(path):
+def _library(path, lib_dir=LIB_DIR, libraries=LIBRARIES):
     directory, _, name = path.rpartition('/')
-    return directory == LIB_DIR and any(name.startswith(stem + '.') for stem in LIBRARIES)
+    return directory == lib_dir and any(name.startswith(stem + '.') for stem in libraries)
 
 
 def _add_file(archive, name, data, mode):
@@ -120,12 +119,13 @@ def _add_file(archive, name, data, mode):
     archive.addfile(info, BytesIO(data))
 
 
-def _payload(source, payload):
-    expected = _selected_paths()
+def _payload(source, payload, *, files=FILES, lib_dir=LIB_DIR, libraries=LIBRARIES,
+             machine=b'aarch64'):
+    expected = _selected_paths(files, lib_dir)
     seen = set()
     with tarfile.open(fileobj=source, mode='r|xz') as ubuntu, tarfile.open(fileobj=payload, mode='w') as result:
         for member in ubuntu:
-            if member.name in expected or _library(member.name):
+            if member.name in expected or _library(member.name, lib_dir, libraries):
                 if member.name in seen:
                     raise ValueError(f'duplicate Ubuntu archive entry: {member.name}')
                 if not (member.isdir() or member.isfile() or member.issym() or member.islnk()):
@@ -143,33 +143,38 @@ def _payload(source, payload):
         default.type, default.linkname = tarfile.SYMTYPE, 'keruba-ubuntu-probe.target'
         default.mtime = EPOCH
         result.addfile(default)
-        _add_file(result, 'usr/local/bin/keruba-ubuntu-probe',
-                  (HERE / 'keruba-ubuntu-probe.sh').read_bytes(), 0o755)
+        probe = (HERE / 'keruba-ubuntu-probe.sh').read_bytes().replace(
+            b'test "$machine" = aarch64\n', b'test "$machine" = ' + machine + b'\n')
+        _add_file(result, 'usr/local/bin/keruba-ubuntu-probe', probe, 0o755)
     payload.seek(0)
 
 
-def _verify(source, dest=None):
+def _verify(source, dest=None, *, expected=SHA256, label='Ubuntu Server'):
     checksum = hashlib.sha256()
     while chunk := source.read(1 << 20):
         checksum.update(chunk)
         if dest is not None:
             dest.write(chunk)
     actual = checksum.hexdigest()
-    if actual != SHA256:
-        raise ValueError(f'Ubuntu Server archive SHA-256 mismatch: expected {SHA256}, got {actual}')
+    if actual != expected:
+        raise ValueError(f'{label} archive SHA-256 mismatch: expected {expected}, got {actual}')
     return actual
 
 
 def fetch(output=ARCHIVE):
     """Publish a complete verified file and leave any existing cache alone."""
+    return _fetch(output, URL, SHA256)
+
+
+def _fetch(output, url, sha256, *, label='Ubuntu Server'):
     output = Path(output).expanduser()
     if output.exists():
         with output.open('rb') as source:
-            return _verify(source)
+            return _verify(source, expected=sha256, label=label)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=output.parent) as target:
-        with urllib.request.urlopen(URL, timeout=120) as response:
-            digest = _verify(response, target)
+        with urllib.request.urlopen(url, timeout=120) as response:
+            digest = _verify(response, target, expected=sha256, label=label)
         target.flush()
         os.link(target.name, output)
     return digest
@@ -187,8 +192,9 @@ def create(output, archive=ARCHIVE):
             source.seek(0)
             _payload(source, payload)
         features = EXT4['NATIVE_MODERN'] + ',has_journal'
-        proc = subprocess.run(EXT4['tools'](_CREATE, EPOCH, SIZE_MIB * 1024 * 1024, INODES, UUID, features),
-                              stdin=payload, stdout=image, stderr=subprocess.PIPE)
+        command = EXT4['tools'](_CREATE + 'cat image\n', EPOCH, SIZE_MIB << 20,
+                                INODES, UUID, features)
+        proc = subprocess.run(command, stdin=payload, stdout=image, stderr=subprocess.PIPE)
         if proc.returncode:
             raise RuntimeError('formatter failed:\n' + proc.stderr.decode(errors='replace'))
         image.flush()

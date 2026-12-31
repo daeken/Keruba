@@ -39,25 +39,27 @@ SERVICE = (
 )
 
 
-def drive(*, legacy=False):
-    requests = CHECK['drive'](True)
+def drive(*, legacy=False, platform=CHECK['ARM']):
+    requests = CHECK['drive'](True, platform=platform)
     commands = BOOT_HISTORY + (() if legacy else PLATFORM) + SERVICE
     requests[-2:-2] = [(CONSOLE['PROMPT'], line + b'\n') for line in commands]
     return requests
 
 
-def check_handoff(raw, system, *, legacy=False):
+def check_handoff(raw, system, *, legacy=False, platform=CHECK['ARM']):
     """Match the two boot IDs with procfs and collect only active console observations."""
     lines = CHECK['serial_lines'](raw)
     observed = [line.removeprefix('HANDOFF ') for line in lines if line.startswith('HANDOFF ')]
-    platform = []
+    platform_fields = []
     if not legacy:
         # A reload may return success despite a generator failing to load.
         for line in lines:
             require(not re.search(r'/system-generators/\S+ (?:failed|was killed)\b', line),
                     f'systemd generator error: {line}')
-        platform = ['package-arch=arm64', 'platform=linux-aarch64 aarch64-linux-gnu .cpython-314-aarch64-linux-gnu.so']
-    require(len(observed) == 8 + len(platform), f'missing or duplicated handoff observations: {observed!r}')
+        abi = platform.machine + '-linux-gnu'
+        platform_fields = [f'package-arch={platform.package_arch}',
+                           f'platform=linux-{platform.machine} {abi} .cpython-314-{abi}.so']
+    require(len(observed) == 8 + len(platform_fields), f'missing or duplicated handoff observations: {observed!r}')
     start = CHECK['one_line'](lines, r'CLOUD-CHECK shared=.+', 'missing or repeated Python mapping check')
     end = CHECK['one_line'](lines, r'CLOUD-CHECK END', 'missing or repeated console end')
     require(start < lines.index('HANDOFF ' + observed[0]) < lines.index('HANDOFF ' + observed[-1]) < end,
@@ -66,8 +68,8 @@ def check_handoff(raw, system, *, legacy=False):
     current = re.fullmatch(r'boot=0 ([0-9a-f]{32})', observed[1])
     require(previous and current and previous[1] != current[1] and observed[2] == 'current=' + current[1],
             'expected the previous boot and a distinct current boot matching /proc')
-    uname = CONSOLE['identity'](system).removesuffix(' aarch64')
-    expected = ['previous=' + CHECK['JOURNAL_MESSAGE'].decode(), *platform, 'unit=installed', 'unit=started',
+    uname = CONSOLE['identity'](system, machine=platform.machine).removesuffix(' ' + platform.machine)
+    expected = ['previous=' + CHECK['JOURNAL_MESSAGE'].decode(), *platform_fields, 'unit=installed', 'unit=started',
                 f'python={uname}', 'system=running']
     require(observed[3:] == expected, f'wrong handoff observations: {observed!r}')
     return {'previous_boot': previous[1], 'current_boot': current[1], 'handoff': observed[3:]}

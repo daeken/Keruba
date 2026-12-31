@@ -2,14 +2,17 @@
 
 Keruba is an experimental operating system kernel written from scratch in
 Rust. Its goal is to run ordinary Linux programs unchanged. Today you can
-**boot Ubuntu Server 26.04.1 LTS and Alpine Linux on Keruba** in a 64-bit
-Arm VM. Ubuntu starts its own systemd, runs the journal and gives you a
-local Bash prompt with Python 3.14. Alpine starts OpenRC, lets you log
-in over SSH and can install packages. Both boot from writable ext4 disks.
-On x86-64, [Alpine](compat/x86_64/alpine/README.md) also runs OpenRC,
-its own package manager and SSH. Ubuntu Base runs Bash and `dpkg`.
-The smaller Ubuntu Server disk starts systemd and journald, runs a service
-and powers off.
+**boot Ubuntu Server 26.04.1 LTS and Alpine 3.25.1 on both AArch64
+and x86-64** in QEMU. Ubuntu starts its own systemd, runs journald
+and gives you a local Bash prompt with Python 3.14.4. Alpine starts
+OpenRC, lets you log in over SSH and installs packages with `apk`.
+Both distributions boot from writable ext4 disks.
+
+On each architecture we booted Ubuntu with Linux, shut down, then
+booted that disk with Keruba. We also did it in reverse. Ubuntu could
+read the previous boot's journal and run a new service after each
+switch. These tests use a local console target with cloud-init and
+SSH disabled on Ubuntu.
 
 Both architectures report `Linux 6.12.121-keruba` to `uname -sr`.
 Programs that check for Linux see the expected system name. The release
@@ -18,9 +21,8 @@ The matching files are `/proc/version` and `/proc/sys/kernel/{ostype,osrelease,v
 The version names our compatibility target. Some Linux features are
 [still missing](docs/progress.md#boundaries-and-next-work).
 
-[Boot Ubuntu Server](#boot-ubuntu-server-on-aarch64) ·
-[Boot Alpine](#boot-alpine-linux-on-aarch64) ·
-[Try BusyBox on x86-64](docs/running.md#run-busybox-on-x86-64)
+Ubuntu Server on [Arm](#boot-ubuntu-server-on-aarch64) or [x86-64](compat/x86_64/ubuntu/README.md) ·
+Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/README.md)
 
 [![Ubuntu Server on Keruba showing four CPUs, systemd, the journal and Python](docs/images/ubuntu-server-aarch64.png)](docs/images/ubuntu-server-aarch64.png)
 
@@ -34,10 +36,10 @@ The version names our compatibility target. Some Linux features are
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static, musl and glibc programs |
 | [Alpine 3.25.1](compat/alpine/README.md) with OpenRC and `apk` | Shell, SSH and offline packages | [Shell, SSH and offline packages](compat/x86_64/alpine/README.md) |
-| [Ubuntu Server 26.04.1 LTS](compat/ubuntu/cloud.md) | Full cloud root, systemd, Bash and Python 3.14.4 | Untested |
-| [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | Same |
-| [Smaller Ubuntu systemd console](compat/ubuntu/README.md#start-a-systemd-console) | Boots to Bash with journald active | Untested |
-| [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | Same |
+| [Ubuntu Server 26.04.1 LTS](compat/ubuntu/cloud.md) | Full cloud root, systemd, Bash and Python 3.14.4 | [Full cloud root, systemd, Bash and Python 3.14.4](compat/x86_64/ubuntu/README.md) |
+| [Ubuntu Base 26.04.1](compat/ubuntu/README.md) | Bash with job control, persistent files and offline `dpkg` installs | [Bash and offline `dpkg` installs](compat/x86_64/ubuntu/README.md#smaller-images) |
+| [Smaller Ubuntu systemd console](compat/ubuntu/README.md#start-a-systemd-console) | Boots to Bash with journald active | [Bash and journald](compat/x86_64/ubuntu/README.md#smaller-images) |
+| [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | systemd runs a test service and powers off |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
 runs as root. The test machines have 512 MiB of RAM. Keruba has room for

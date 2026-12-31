@@ -62,14 +62,15 @@ done < base-dirs
 '''
 
 
-def _overlay(base_members, source, destination):
-    expected = SERVER['_selected_paths']()
+def _overlay(base_members, source, destination, *, files=SERVER['FILES'],
+             lib_dir=SERVER['LIB_DIR'], libraries=SERVER['LIBRARIES']):
+    expected = SERVER['_selected_paths'](files, lib_dir)
     seen = set()
     with (tarfile.open(fileobj=source, mode='r|xz') as server,
           tarfile.open(fileobj=destination, mode='w') as overlay):
         for member in server:
             name = member.name
-            if name not in expected and not SERVER['_library'](name):
+            if name not in expected and not SERVER['_library'](name, lib_dir, libraries):
                 continue
             if name in seen:
                 raise ValueError(f'duplicate Ubuntu Server entry {name}')
@@ -95,15 +96,17 @@ def _overlay(base_members, source, destination):
         overlay.addfile(link)
 
 
-def _payload(destination, base_archive, server_archive, scratch):
-    ubuntu = BASE['ALPINE']['_verified_archive'](base_archive, BASE['SHA256'])
+def _payload(destination, base_archive, server_archive, scratch, *, base_sha=None,
+             server_sha=SERVER['SHA256'], overlay_builder=_overlay):
+    ubuntu = BASE['ALPINE']['_verified_archive'](
+        base_archive, BASE['SHA256'] if base_sha is None else base_sha)
     with tarfile.open(fileobj=io.BytesIO(ubuntu), mode='r:gz') as base:
         base_members = {member.name.removeprefix('./') for member in base}
     with (Path(server_archive).expanduser().open('rb') as source,
           tempfile.TemporaryFile(dir=scratch) as overlay):
-        SERVER['_verify'](source)
+        SERVER['_verify'](source, expected=server_sha)
         source.seek(0)
-        _overlay(base_members, source, overlay)
+        overlay_builder(base_members, source, overlay)
         with tarfile.open(fileobj=destination, mode='w') as payload:
             for name, data in (('archive.tar.gz', io.BytesIO(ubuntu)), ('overlay.tar', overlay)):
                 size = data.seek(0, os.SEEK_END)

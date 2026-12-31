@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Boot and review the complete Ubuntu Server console on Arm64."""
 import argparse
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
@@ -66,7 +67,19 @@ WARNINGS = re.compile(r'\b(?:failed|warning|warn|ignored|ignoring|not supported|
 FATAL = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'EXT4-fs error', 'Keruba disk shutdown errno')
 
 
-def drive(python=False, *, legacy=False):
+@dataclass(frozen=True)
+class Platform:
+    machine: str
+    package_arch: str
+    entry: str
+    packages: int
+    icu_bytes: int
+
+
+ARM = Platform('aarch64', 'arm64', 'EL0', INSTALLED_PACKAGES, 33163072)
+
+
+def drive(python=False, *, legacy=False, platform=ARM):
     if legacy:
         commands = (*START, PID + b"; printf 'CLOUD-CHECK uname='; uname -sm", *COMMANDS)
     else:
@@ -74,10 +87,11 @@ def drive(python=False, *, legacy=False):
     if python:
         commands += (PYTHON,) if legacy else (PYTHON, RUNTIME, LARGE_MAP)
     commands += (b"echo 'CLOUD-CHECK END'", b'exit 0')
-    return [(CONSOLE['PROMPT'], entry + b'\n') for entry in commands]
+    machine = platform.machine.encode()
+    return [(CONSOLE['PROMPT'], entry.replace(b'aarch64', machine) + b'\n') for entry in commands]
 
 
-def check_transport(lines, system, cpus):
+def check_transport(lines, system, cpus, *, platform=ARM):
     require(not any(token in line for line in lines for token in FATAL), 'unexpected kernel diagnostic')
     startup = one_line(lines, rf'systemd {re.escape(SYSTEMD_VERSION)} running in system mode \(.+\)',
                        'missing or duplicated pinned systemd startup banner')
@@ -113,7 +127,7 @@ def check_transport(lines, system, cpus):
                 and 'Run /sbin/init as init process' in boot and shutdown[-1] == 'reboot: Power down',
                 'incomplete pinned Linux boot or shutdown')
     else:
-        require(any(line.startswith('Keruba EL0 /sbin/init entry=') for line in boot)
+        require(any(line.startswith(f'Keruba {platform.entry} /sbin/init entry=') for line in boot)
                 and shutdown[-1] == 'Keruba power down', 'incomplete Keruba boot or shutdown')
         online = [line for line in boot if line.startswith('Keruba SMP online=')]
         require(online == ([f'Keruba SMP online={cpus}'] if cpus > 1 else []),
@@ -123,14 +137,14 @@ def check_transport(lines, system, cpus):
     return console, stopped
 
 
-def check_serial(raw, system, cpus, python=False, *, legacy=False):
+def check_serial(raw, system, cpus, python=False, *, legacy=False, platform=ARM):
     lines = serial_lines(raw)
-    console, stopped = check_transport(lines, system, cpus)
-    uname = CONSOLE['identity'](system, legacy=legacy)
+    console, stopped = check_transport(lines, system, cpus, platform=platform)
+    uname = CONSOLE['identity'](system, legacy=legacy, machine=platform.machine)
     fields = [
         'BEGIN', 'shell=interactive-tty-root', 'release=Ubuntu 26.04.1 LTS', 'pid1=systemd',
         f'uname={uname}', 'journal=active', 'ssh=masked-inactive', 'cloud-init=disabled',
-        f'packages={INSTALLED_PACKAGES}', f'package=python3 installed {PYTHON_VERSION}',
+        f'packages={platform.packages}', f'package=python3 installed {PYTHON_VERSION}',
         f'package=systemd installed {SYSTEMD_VERSION}', 'job-control=ok',
     ]
     if not legacy:
@@ -138,8 +152,8 @@ def check_serial(raw, system, cpus, python=False, *, legacy=False):
     if python:
         fields.append('python=42')
         if not legacy:
-            fields.extend((f'runtime=3.14.4 {uname.removesuffix(" aarch64")} [255]',
-                           'shared=33163072 7f454c46 True'))
+            fields.extend((f'runtime=3.14.4 {uname.removesuffix(" " + platform.machine)} [255]',
+                           f'shared={platform.icu_bytes} 7f454c46 True'))
     fields.append('END')
     observed = [line.removeprefix(PROBE_PREFIX) for line in lines if line.startswith(PROBE_PREFIX)]
     require(observed == fields, f'wrong full Server observations: {observed!r}')
@@ -179,7 +193,8 @@ def launch_case(case, command, timeout, requests, before):
     write_json(case / 'status.json', status)
 
 
-def inspect_case(case, command, before, system, cpus, python, requests, *, legacy=False):
+def inspect_case(case, command, before, system, cpus, python, requests, *, legacy=False,
+                 platform=ARM, check_disk=None, validate=None):
     require(json.loads((case / 'launch.json').read_text()) == {'argv': command, 'before': before},
             f'wrong QEMU command or initial disk in {case}')
     require((case / 'stdin.bin').read_bytes() == b''.join(data for _, data in requests),
@@ -188,11 +203,13 @@ def inspect_case(case, command, before, system, cpus, python, requests, *, legac
             f'QEMU failed in {case}')
     serial = case / 'serial.bin'
     try:
-        observed = check_serial(serial.read_bytes(), system, cpus, python, legacy=legacy)
+        raw = serial.read_bytes()
+        observed = (validate(raw, system, cpus) if validate is not None
+                    else check_serial(raw, system, cpus, python, legacy=legacy, platform=platform))
     except ValueError as error:
         raise ValueError(f'{serial}: {error}') from error
     disk = case / 'root.img'
-    report = CLOUD['check'](disk)
+    report = (check_disk or CLOUD['check'])(disk)
     return {'case': case.name, 'system': system, 'cpus': cpus, 'before': before, 'after': CLOUD['sha'](disk),
             'e2fsck': report.splitlines()[-1], 'serial_sha256': CLOUD['sha'](serial), **observed}
 

@@ -23,11 +23,11 @@ PROMPT = b'ubuntu# '
 sha = NETWORK['sha']
 
 
-def identity(system, *, legacy=False):
+def identity(system, *, legacy=False, machine='aarch64'):
     if legacy:
         return 'Keruba aarch64' if system == 'keruba' else 'Linux aarch64'
     release = KERUBA_RELEASE if system == 'keruba' else REF.LINUX_VERSION
-    return f'Linux {release} aarch64'
+    return f'Linux {release} {machine}'
 
 
 def qemu_binary(name):

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Install, exchange, and purge an offline Ubuntu Base package on Arm64."""
 import argparse
+from functools import partial
 import json
 from pathlib import Path
 import runpy
@@ -92,25 +93,48 @@ EXPECTED = {
 }
 
 
-def drive(phase):
+def drive(phase, *, preamble=''):
     script = "shopt -q login_shell && [[ $- == *m* ]] && /bin/bash -euo pipefail -s <<'UBUNTU-PACKAGES'\n"
-    script += "echo UBUNTU-BEGIN\n" + COMMON + WORKLOAD[phase]
+    script += "echo UBUNTU-BEGIN\n" + preamble + COMMON + WORKLOAD[phase]
     script += "echo UBUNTU-END\nUBUNTU-PACKAGES\nprintf '\\nUBUNTU-STATUS:%s\\n' \"$?\"\n"
     return [(CONSOLE['PROMPT'], script.encode()), (b'\r\nUBUNTU-STATUS:', b'exit\n')]
 
 
-def check_serial(raw, system, cpus, phase):
-    observed = CHECK['serial_observation'](raw, system, cpus)
+def check_serial(raw, system, cpus, phase, *, entry='EL0', prefix=()):
+    observed = CHECK['serial_observation'](raw, system, cpus, entry=entry)
     if system == 'linux':
         count = f'smp: Brought up 1 node, {cpus} CPU' + ('s' if cpus > 1 else '')
         require(any(line.endswith(count.encode()) for line in raw.splitlines()),
                 'Linux boot CPU count differs from the requested count')
-    require(observed == list(EXPECTED[phase]), f'wrong package observations: {observed!r}')
+    require(observed == [*prefix, *EXPECTED[phase]], f'wrong package observations: {observed!r}')
 
 
 def phases(origin):
     other, = (system for system in SYSTEMS if system != origin)
     return (('install', origin), ('purge', other), ('verify', origin))
+
+
+def run_cases(out, kernels, cpus_list, base_sha, timeout, *, review, command_for,
+              requests_for=drive, validate=check_serial, filesystem_check=None):
+    boots = []
+    for cpus in cpus_list:
+        for origin in SYSTEMS:
+            previous, before = out / 'base.img', base_sha
+            for phase, system in phases(origin):
+                case = out / f'{cpus}cpu-from-{origin}-{phase}'
+                command = command_for(kernels[system], case / 'root.img', cpus)
+                requests = requests_for(phase)
+                print(f'Checking {case.name} on {system}', flush=True)
+                if not review:
+                    CHECK['boot_case'](case, previous, command, phase, timeout,
+                                       requests=requests, before=before)
+                record = CHECK['inspect_case'](case, command, before, system, cpus, phase,
+                                               requests=requests, validate=validate,
+                                               expect_change=phase in ('install', 'purge'),
+                                               filesystem_check=filesystem_check)
+                boots.append({'origin': origin, 'system': system, 'phase': phase, 'cpus': cpus, **record})
+                previous, before = case / 'root.img', record['after']
+    return boots
 
 
 def run(args):
@@ -126,22 +150,9 @@ def run(args):
     require(base_sha == CONSOLE['BASE_SHA'], 'unexpected pristine disk SHA-256')
     require(sha(out / 'linux.Image') == REF.LINUX_IMAGE_SHA, 'unexpected Linux Image SHA-256')
 
-    boots = []
-    for cpus in cpus_list:
-        for origin in SYSTEMS:
-            previous, before = base, base_sha
-            for phase, system in phases(origin):
-                case = out / f'{cpus}cpu-from-{origin}-{phase}'
-                command = CONSOLE['command'](qemu, out / f'{system}.Image', case / 'root.img', cpus)
-                requests = drive(phase)
-                print(f'Checking {case.name} on {system}', flush=True)
-                if not args.review:
-                    CHECK['boot_case'](case, previous, command, phase, args.timeout, requests=requests)
-                record = CHECK['inspect_case'](case, command, before, system, cpus, phase,
-                                               requests=requests, validate=check_serial,
-                                               expect_change=phase in ('install', 'purge'))
-                boots.append({'origin': origin, 'system': system, 'phase': phase, 'cpus': cpus, **record})
-                previous, before = case / 'root.img', record['after']
+    kernels = {system: out / f'{system}.Image' for system in SYSTEMS}
+    boots = run_cases(out, kernels, cpus_list, base_sha, args.timeout, review=args.review,
+                      command_for=partial(CONSOLE['command'], qemu))
 
     results = {'schema': 'keruba-ubuntu-packages/1', 'base_sha256': base_sha,
                'keruba_sha256': sha(out / 'keruba.Image'), 'linux_sha256': REF.LINUX_IMAGE_SHA,
