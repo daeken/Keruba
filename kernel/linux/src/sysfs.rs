@@ -393,7 +393,8 @@ impl Kernel<'_> {
         if !path_only {
             #[cfg(feature = "server-root")]
             if stat.mode & vfs::S_IFMT == vfs::S_IFCHR && (stat.major, stat.minor) == (1, 11) {
-                self.files.kmsg_seek(&self.tasks[self.current].fds, installed?, 0, 0)?;
+                self.files
+                    .kmsg_seek(&self.tasks[self.current].fds, installed?, 0, 0)?;
             }
             use vfs::info::Info;
             let source = match self.fs.info(node) {
@@ -810,7 +811,9 @@ impl Kernel<'_> {
         let stat = self.fs.stat(node)?;
         #[cfg(feature = "server-root")]
         if stat.mode & vfs::S_IFMT == vfs::S_IFCHR && (stat.major, stat.minor) == (1, 11) {
-            return self.files.kmsg_seek(&self.tasks[self.current].fds, fd, offset, whence);
+            return self
+                .files
+                .kmsg_seek(&self.tasks[self.current].fds, fd, offset, whence);
         }
         let new_pos = if stat.mode & vfs::S_IFMT == vfs::S_IFCHR
             && matches!((stat.major, stat.minor), (1, 3 | 5 | 7))

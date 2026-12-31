@@ -32,7 +32,9 @@ mod tests {
         let mut fs = Vfs::new(&mut []);
         let mut files = Files::new();
         let mut parent = Fds::new();
-        let fd = files.inotify_init(&mut parent, &mut fs, O_NONBLOCK | O_CLOEXEC).unwrap();
+        let fd = files
+            .inotify_init(&mut parent, &mut fs, O_NONBLOCK | O_CLOEXEC)
+            .unwrap();
         let alias = files.dup_min(&mut parent, fd, 0, false).unwrap();
         let mut child = files.fork(&parent).unwrap();
         let Target::Event(EventTarget::Inotify(id)) = files.target(&child, alias).unwrap() else {
@@ -51,7 +53,10 @@ mod tests {
         files.close(&mut child, alias, &mut fs, |_| {}).unwrap();
         assert_eq!(fs.inotify_first(id, &mut record), Err(EBADF));
         let new = files.inotify_init(&mut parent, &mut fs, 0).unwrap();
-        assert_eq!(files.target(&parent, new), Ok(Target::Event(EventTarget::Inotify(id))));
+        assert_eq!(
+            files.target(&parent, new),
+            Ok(Target::Event(EventTarget::Inotify(id)))
+        );
         assert!(!fs.inotify_ready(id));
     }
 }

@@ -184,7 +184,8 @@ impl Vfs<'_> {
     }
 
     pub fn on_detached_tmpfs(&self, node: Node) -> bool {
-        self.tmpfs_for(node).is_some_and(|mount| mount.covered.is_none())
+        self.tmpfs_for(node)
+            .is_some_and(|mount| mount.covered.is_none())
     }
 
     pub fn directory_within(&self, mut node: Node, ancestor: Node) -> bool {

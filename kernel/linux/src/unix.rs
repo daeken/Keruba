@@ -7,7 +7,11 @@ use keruba_linux::{
     vfs::{Result, Timespec},
 };
 
-pub(crate) const SOCKETS: usize = if cfg!(feature = "server-root") { 96 } else { 32 };
+pub(crate) const SOCKETS: usize = if cfg!(feature = "server-root") {
+    96
+} else {
+    32
+};
 // Every listener and queued descriptor must fit the ownership traversal.
 #[cfg(feature = "server-root")]
 type SocketMask = u128;

@@ -13,9 +13,6 @@ pub mod cgroup;
 pub mod disk;
 #[path = "vfs/info.rs"]
 pub mod info;
-pub mod resolve;
-#[cfg(keruba_shared)]
-mod shared;
 #[cfg(feature = "disk")]
 pub mod inotify;
 pub mod memfd;
@@ -24,6 +21,9 @@ mod pages;
 mod publish;
 #[cfg(feature = "server-root")]
 mod resident;
+pub mod resolve;
+#[cfg(keruba_shared)]
+mod shared;
 mod tables;
 #[cfg(feature = "disk")]
 pub mod tmpfs;
@@ -627,7 +627,10 @@ impl<'a> Vfs<'a> {
             if inode.kind() == S_IFLNK && (trailing || follow_final) {
                 resolve.check_symlink()?;
                 #[cfg(feature = "disk")]
-                if self.tmpfs_for(node).is_some_and(|mount| mount.flags & tmpfs::MS_NOSYMFOLLOW != 0) {
+                if self
+                    .tmpfs_for(node)
+                    .is_some_and(|mount| mount.flags & tmpfs::MS_NOSYMFOLLOW != 0)
+                {
                     return Err(ELOOP);
                 }
                 followed += 1;
@@ -776,7 +779,10 @@ impl<'a> Vfs<'a> {
         }
         let index = self.inode_index(node)?;
         #[cfg(feature = "large-root")]
-        let detached_root = self.tmpfs_for(node).filter(|m| m.covered.is_none()).map(|m| m.root);
+        let detached_root = self
+            .tmpfs_for(node)
+            .filter(|m| m.covered.is_none())
+            .map(|m| m.root);
         let refs = &mut self.inodes[index].refs;
         *refs = refs.checked_sub(1).ok_or(EINVAL)?;
         #[cfg(feature = "disk")]
@@ -923,8 +929,8 @@ impl<'a> Vfs<'a> {
             if options.require_owner && self.inode(node)?.metadata.uid != 0 {
                 return Err(EPERM);
             }
-            let proc_oom = (options.write || options.truncate)
-                && self.writable_proc_oom_task(node)?.is_some();
+            let proc_oom =
+                (options.write || options.truncate) && self.writable_proc_oom_task(node)?.is_some();
             if (options.write || options.truncate) && !proc_oom {
                 self.writable(node)?;
             }

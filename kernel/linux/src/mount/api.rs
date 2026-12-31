@@ -247,7 +247,8 @@ impl Kernel<'_> {
         let parent = self.fs.mount_identity(covered, self.mounts.pts()).id;
         self.fs.attach_tmpfs(root, covered)?;
         if self.mounts.is_shared(parent) {
-            self.mounts.set_shared(self.fs.mount_identity(root, self.mounts.pts()).id, true);
+            self.mounts
+                .set_shared(self.fs.mount_identity(root, self.mounts.pts()).id, true);
         }
         self.mounts.changed();
         Ok(0)
@@ -267,10 +268,19 @@ impl Kernel<'_> {
                 return Err(EINVAL);
             }
             let root = self.mount_api_path(
-                a[0] as i32, a[1], flags & AT_EMPTY_PATH != 0, flags & AT_SYMLINK_NOFOLLOW == 0,
+                a[0] as i32,
+                a[1],
+                flags & AT_EMPTY_PATH != 0,
+                flags & AT_SYMLINK_NOFOLLOW == 0,
             )?;
-            let recursive = if flags & AT_RECURSIVE != 0 { super::propagation::REC } else { 0 };
-            return self.mounts.propagation(&self.fs, root, propagation as usize | recursive);
+            let recursive = if flags & AT_RECURSIVE != 0 {
+                super::propagation::REC
+            } else {
+                0
+            };
+            return self
+                .mounts
+                .propagation(&self.fs, root, propagation as usize | recursive);
         }
         if (set | clear) & !SUPPORTED_ATTR != 0 {
             return Err(EINVAL);

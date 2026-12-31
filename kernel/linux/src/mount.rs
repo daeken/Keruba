@@ -102,7 +102,9 @@ impl Kernel<'_> {
         }
         let k = self.cstr(a[2], &mut kind)?;
         #[cfg(feature = "large-root")]
-        let shared = self.mounts.is_shared(self.fs.mount_identity(root, self.mounts.pts).id);
+        let shared = self
+            .mounts
+            .is_shared(self.fs.mount_identity(root, self.mounts.pts).id);
         const PROC_FLAGS: usize = vfs::MS_NOSUID | vfs::MS_NODEV | vfs::MS_NOEXEC;
         let allowed = MS_SILENT
             | match &kind[..k] {
@@ -196,7 +198,8 @@ impl Kernel<'_> {
                 if !options.is_empty() {
                     return Err(UNSUPPORTED);
                 }
-                self.fs.mount_proc_flags(root, flags & (MS_RDONLY | PROC_FLAGS))?;
+                self.fs
+                    .mount_proc_flags(root, flags & (MS_RDONLY | PROC_FLAGS))?;
                 for (slot, task) in self.tasks.iter().enumerate() {
                     if task.state != State::Free {
                         self.fs.publish_task(slot, task.pid);
@@ -291,7 +294,12 @@ impl Kernel<'_> {
     pub(crate) fn umount(&mut self, a: [usize; 6]) -> Result<usize> {
         const UMOUNT_NOFOLLOW: usize = 8;
         const MNT_DETACH: usize = 2;
-        let allowed = UMOUNT_NOFOLLOW | if cfg!(feature = "large-root") { MNT_DETACH } else { 0 };
+        let allowed = UMOUNT_NOFOLLOW
+            | if cfg!(feature = "large-root") {
+                MNT_DETACH
+            } else {
+                0
+            };
         if a[1] & !allowed != 0 {
             return Err(22);
         }
@@ -304,7 +312,11 @@ impl Kernel<'_> {
         let id = self.fs.mount_identity(root, self.mounts.pts).id;
         #[cfg(feature = "large-root")]
         if a[1] & MNT_DETACH != 0 {
-            if self.mounts.pts.is_some_and(|pts| self.fs.directory_within(pts, root)) {
+            if self
+                .mounts
+                .pts
+                .is_some_and(|pts| self.fs.directory_within(pts, root))
+            {
                 return Err(BUSY);
             }
             self.fs.detach_tmpfs(root)?;
