@@ -536,7 +536,7 @@ fn immutable_text_keeps_exact_contents_permissions_and_fork_references() {
     assert!(m.map_text(&mut s, VA..end, ROOT, 0, &input, false).unwrap());
     assert_eq!(m.available(), before);
     assert_eq!(s.resident(), 2);
-    assert!(!s.has_shared());
+    assert_eq!(s.sharing(1).aliases, s.sharing(1).snapshots);
     assert_eq!(m.shared.snapshots.used, 2);
     let first = m.alias(&s, VA).unwrap();
     assert_eq!(first.perm(), Perm::Execute);

@@ -9,6 +9,17 @@ from linked_checks import verify
 SOURCE = Path("kernel/linux/src/handoff.rs")
 PROOF = Path("verification/handoff/proof.rs")
 MUTATIONS = (
+    (SOURCE, "share a reference-free VM", "sharing.owners == 0 || ", ""),
+    (SOURCE, "accept impossible snapshot count", "sharing.snapshots > sharing.aliases", "false"),
+    (SOURCE, "let a second owner overlap", "sharing.owners > 1", "sharing.owners > 2"),
+    (SOURCE, "let shared mutable pages overlap", "sharing.aliases > sharing.snapshots", "false"),
+    (SOURCE, "serialize immutable text", "sharing.aliases > sharing.snapshots", "sharing.aliases != 0"),
+    (SOURCE, "wait on the wrong CPU", "self.waiting = ticket.cpu;", "self.waiting = 1;"),
+    (SOURCE, "admit another entry before return", "if self.waiting != 0 { return false; }", ""),
+    (SOURCE, "overlook a required return", "self.waiting != 0\n                }", "false\n                }"),
+    (SOURCE, "touch an alias before return", "!self.must_wait() && self.idle(slot)", "self.idle(slot)"),
+    (SOURCE, "open after an unrelated return", "if self.waiting == source {", "if self.waiting != 0 {"),
+    (SOURCE, "never reopen after return", "self.waiting = 0;", "self.waiting = source;"),
     (SOURCE, "exclude the dispatcher", "let mut free = 1usize;", "let mut free = 0usize;"),
     (SOURCE, "skip the last online CPU", "while [i < count]", "while [i + 1 < count]"),
     (SOURCE, "offer a busy CPU", "if self.active[i].is_none() {", "if self.active[i].is_some() {"),
@@ -50,4 +61,4 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "memory::", 28)
+    verify(SOURCE, PROOF, MUTATIONS, "memory::", 32)

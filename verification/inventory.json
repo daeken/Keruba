@@ -437,7 +437,7 @@
       "id": "M4-EXECUTION-RESERVATIONS",
       "scope": "kernel/linux/src/handoff.rs, the single dispatcher's table of outstanding user executions",
       "status": "verified",
-      "claim": "Issue requires a free online secondary, a distinct task, principal and space slot, nonzero principal and generation, and a fresh nonwrapping sequence. Local admission, idle, task and timestamp queries are exact. The placement mask contains the dispatcher and exactly the online unreserved workers. For each secondary request meeting the non-CPU prerequisites, its bit is set exactly when issue succeeds on that snapshot. Each reservation retains the supplied context and dispatch time. Only the exact outstanding receipt on the correct CPU releases it and returns that context. Every other transition preserves the record. Stale receipts stay stale through subsequent steps. Refusals preserve state and a denied issue returns the input context unchanged. In a finite client with no new issues, a collection pass leaves all space slots unreserved exactly when every original reservation was on a worker in the supplied online set and received its matching reply.",
+      "claim": "Issue requires a free online secondary, a distinct task, principal and space slot, nonzero principal and generation, and a fresh nonwrapping sequence. The owner count must be positive and snapshots cannot exceed all aliases. Given these inputs, multiple owners or any non-snapshot alias block all subsequent reservations, local entries and mapping access decisions until the exact receipt. Refusals and unrelated returns preserve the wait. Local admission, idle, task and timestamp queries are exact. The placement mask contains the dispatcher and exactly the online unreserved workers. For each secondary request meeting the non-CPU prerequisites, its bit is set exactly when issue succeeds on that snapshot. Each reservation retains the supplied context and dispatch time. Only the exact outstanding receipt on the correct CPU releases it and returns that context. Every other transition preserves the record. Stale receipts stay stale through subsequent steps. Refusals preserve state and a denied issue returns the input context unchanged. In a finite client with no new issues, a collection pass leaves all space slots unreserved exactly when every original reservation was on a worker in the supplied online set and received its matching reply.",
       "check": "python3 -B verification/handoff/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -823,7 +823,7 @@
       "id": "PO-M4-THREADS",
       "state": "open",
       "scope": "kernel/linux/src/{process,process/threads,resources,scheduler,memory}.rs and compat/threads",
-      "detail": "Relate task, group, VM and descriptor ownership across clone, fork, vfork, exec, exit, wait and reuse. Show every key refers to the intended slot, every publication has an uninterrupted reservation and counts equal all live references. Prove exclusion of sibling execution, worker return before mutation and retirement after the last owner."
+      "detail": "Relate task, group, VM and descriptor ownership across clone, fork, vfork, exec, exit, wait and reuse. Show every key refers to the intended slot, every publication has an uninterrupted reservation and counts equal all live references. Establish the owner and alias counts supplied to the worker reservation proof and show the scheduler and all mutation paths obey its return and access checks. Prove retirement after the last owner."
     },
     {
       "id": "PO-M4-FUTEX",

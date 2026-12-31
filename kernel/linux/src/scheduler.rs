@@ -225,10 +225,7 @@ impl Kernel<'_> {
                 // Siblings may run on any allowed CPU, one at a time.
                 // A remote slice must return its entire root before CPU 0
                 // can touch it or a mutable file alias through another task.
-                let serial = self.spaces.refs(mm) > 1;
-                #[cfg(keruba_shared)]
-                let serial = serial || ctx.space.has_shared();
-                let sent = self.memory.assign(cpu, i, ctx);
+                let (sent, serial) = self.memory.assign(cpu, i, ctx, self.spaces.refs(mm));
                 assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
                 if serial {
                     self.memory.await_trap(cpu, i);

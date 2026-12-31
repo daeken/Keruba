@@ -17,7 +17,7 @@ The proof and the image expand the same executable bodies. All three array
 scans share their initialization, loop condition, body, increment and
 result. The proof expansion adds contracts and loop invariants. The runner
 uses `--no-cheating`, checks the Verus and Rust versions, challenges the
-contracts with 30 changes in private copies and runs the host memory tests.
+contracts with 41 changes in private copies and runs the host memory tests.
 
 ## What the contracts establish
 
@@ -32,9 +32,12 @@ contracts with 30 changes in private copies and runs the host memory tests.
   satisfying the non-CPU requirements, its bit is set exactly when
   issue would succeed on this snapshot. The scheduler still has to
   supply the right process and use the snapshot before it changes.
-- The admission scan checks every entry. Issue succeeds exactly for a
-  compatible request, an online secondary within the four-CPU bound,
-  nonzero generation and principal, and room to advance the sequence.
+- The admission scan denies all entries while a shared run requires
+  collection. Otherwise it checks every entry. Issue succeeds exactly
+  for a compatible request with a positive owner count and a snapshot
+  count no greater than the alias count, an online secondary within
+  the four-CPU bound, nonzero generation and principal, and room to
+  advance the sequence.
   It changes one slot, preserves all other reservations and advances the
   sequence exactly once. The sequence never wraps.
 - Each reservation holds its ticket, dispatch time and suspended context
@@ -57,6 +60,27 @@ contracts with 30 changes in private copies and runs the host memory tests.
   the same request and rejects the first receipt during the second run.
   It recovers both original contexts in order. A native test also collects
   two processors out of order using noncopyable values.
+
+## Waiting for a shared run
+
+A dispatch with multiple owners of one address space, or any alias
+outside the immutable snapshot pool, records the CPU that must return.
+Already running independent workers may finish. The table denies new
+worker reservations, local admission and mapping access to every slot
+until the matching receipt. The proof binds the wait to the newest
+live ticket, shows that both refused requests and unrelated returns
+preserve it, and checks that collecting the matching receipt releases it.
+With one owner and only immutable snapshots or no aliases, an independent
+dispatch can still overlap. An idle slot and a free CPU can therefore
+both be unavailable for another dispatch while a return is required.
+
+The [scheduler](../../kernel/linux/src/scheduler.rs) supplies the number
+of owners from the VM pool before assignment. The [memory service](../../kernel/linux/src/memory.rs)
+supplies the root's alias and immutable snapshot counts and uses the table
+decision to request collection. Completeness and accuracy of these inputs,
+routing of all accesses through the guard, and hardware progress are
+outside the proof. In particular the table cannot infer whether the
+scheduler counted all siblings.
 
 ## Shutdown
 

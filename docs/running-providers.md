@@ -102,8 +102,10 @@ Both architectures and all image profiles use the same entry operations in
 descriptor tables. The [entry proof](../verification/resource-lifetime/README.md)
 covers publication, generation checks, sharing and final release for a
 single slot. The [thread paths](../kernel/linux/src/process/threads.rs) must
-still balance every reference. CPU 0 waits for a worker running a shared
-space before admitting a sibling. The proof does not establish that exclusion.
+still balance every reference. A separate [reservation proof](../verification/handoff/README.md#waiting-for-a-shared-run)
+shows that after assigning a shared root the table denies further admission
+and mapping access until its matching receipt. It assumes the caller
+supplies accurate counts and uses the guards at the right times.
 
 [Wake](../kernel/linux/src/futex.rs) checks for timeout and calls the
 [verified step](../verification/futex-wake/README.md) once per selection.

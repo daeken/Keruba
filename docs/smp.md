@@ -185,12 +185,17 @@ aliases, or parallel kernel services would require changes to the
 The [scheduling proof](../verification/selection/README.md) checks the
 first eligible task and the choice of CPU. If a slot stays eligible and
 the dispatcher carries the cursor forward, it wins within 16 decisions
-on the default build or 32 on the Arm Server build.
+on the default build or 32 on the Server build.
 These decisions may see different task tables and CPU masks. The proof
 gives no wall-clock bound.
 
 The [execution reservation proof](../verification/handoff/README.md)
 covers issue, local admission, lookup, return and the edit guard.
+For a dispatch with multiple owners or mutable aliases, the table
+[denies new admission and mapping access](../verification/handoff/README.md#waiting-for-a-shared-run)
+until the same worker returns its current receipt. Other workers can
+finish without releasing that wait. This relies on the scheduler and
+memory service supplying the right owner and alias counts.
 The free CPU mask comes from the same table. It includes CPU 0 and
 exactly the online workers with no outstanding reservation, even if a
 worker has already published a response. The proof also establishes

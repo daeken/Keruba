@@ -58,7 +58,19 @@ mod checked {
         t.cpu != u.cpu && t.task != u.task && t.principal != u.principal && t.slot != u.slot
     }
 
+    spec fn observed(x: Sharing) -> bool {
+        x.owners >= 1 && x.aliases >= x.snapshots
+    }
+
+    spec fn serial(x: Sharing) -> bool {
+        !(x.owners == 1 && x.snapshots == x.aliases)
+    }
+
     spec fn valid<C>(s: &Outstanding<C>) -> bool {
+        &&& s.waiting == 0 || (s.waiting < CPUS && match s.active@[s.waiting as int] {
+            Some(last) => last.ticket.epoch == s.epoch,
+            None => false,
+        })
         &&& forall |i: int| 0 <= i < CPUS ==> match #[trigger] s.active@[i] {
             None => true,
             Some(run) => {
@@ -135,6 +147,7 @@ mod checked {
     }
 
     spec fn admissible<C>(s: &Outstanding<C>, request: Ticket, count: usize) -> bool {
+        &&& s.waiting == 0
         &&& 0 < request.cpu < count <= CPUS
         &&& request.principal > 0 && request.generation > 0
         &&& s.epoch < u64::MAX
@@ -145,7 +158,7 @@ mod checked {
     // placement is exactly the CPU admission decision for this request.
     proof fn free_matches_issue<C>(s: &Outstanding<C>, request: Ticket, count: usize, mask: usize)
         requires
-            valid(s), 1 <= count <= CPUS, free_prefix(s, count, mask),
+            valid(s), s.waiting == 0, 1 <= count <= CPUS, free_prefix(s, count, mask),
             1 <= request.cpu < CPUS,
             request.principal > 0, request.generation > 0, s.epoch < u64::MAX,
             forall |j: int| 0 <= j < CPUS ==> match #[trigger] s.active@[j] {
@@ -183,21 +196,21 @@ mod checked {
 
     /// Execute two complete reservations of the same CPU and space.
     /// The first receipt stays unusable while the second is outstanding.
-    fn round_trip<C>(s: &mut Outstanding<C>, t: Ticket, count: usize, x: C, y: C)
+    fn round_trip<C>(s: &mut Outstanding<C>, t: Ticket, count: usize, sharing: Sharing, x: C, y: C)
         -> (out: Option<(C, C)>)
-        requires valid(old(s)), admissible(old(s), t, count),
+        requires valid(old(s)), observed(sharing), admissible(old(s), t, count),
             old(s).epoch as int + 2 <= u64::MAX,
         ensures
             out == Some((x, y)),
-            final(s).active@ == old(s).active@,
+            final(s).active@ == old(s).active@, final(s).waiting == 0,
             final(s).epoch as int == old(s).epoch as int + 2,
     {
         assert(old(s).active@[t.cpu as int].is_none());
-        let Ok(first) = s.issue(t, count, 10, x) else { return None; };
+        let Ok(first) = s.issue(t, count, 10, sharing, x) else { return None; };
         if s.idle(t.slot) || s.available(t) { return None; }
         let a = s.accept(t.cpu, first)?;
         assert(s.active@ =~= old(s).active@);
-        let Ok(second) = s.issue(t, count, 11, y) else { return None; };
+        let Ok(second) = s.issue(t, count, 11, sharing, y) else { return None; };
         if s.accept(t.cpu, first).is_some() || s.idle(t.slot) {
             return None;
         }
@@ -211,6 +224,17 @@ mod checked {
     // the named one, or populates an empty CPU with a fresh dispatch.
     spec fn step<C>(before: &Outstanding<C>, after: &Outstanding<C>, removed: Option<Ticket>) -> bool {
         &&& before.epoch <= after.epoch
+        &&& match removed {
+            Some(t) => exact(before, t.cpu, t),
+            None => true,
+        }
+        &&& before.waiting != 0 ==> {
+            &&& before.epoch == after.epoch
+            &&& after.waiting == (match removed {
+                Some(t) if t.cpu == before.waiting => 0usize,
+                _ => before.waiting,
+            })
+        }
         &&& forall |i: int| 0 <= i < CPUS ==>
             match (#[trigger] before.active@[i], #[trigger] after.active@[i]) {
                 (Some(t), Some(u)) => t == u,
@@ -218,6 +242,16 @@ mod checked {
                 (None, Some(u)) => u.ticket.epoch > before.epoch,
                 (None, None) => true,
             }
+    }
+
+    // While a shared run is out, no local entry, new issue or mapping
+    // access can pass. This holds after any number of unrelated receipts.
+    fn blocked_until_return<C>(s: &Outstanding<C>, t: Ticket, request: Ticket, slot: usize)
+        -> (denied: bool)
+        requires valid(s), exact(s, t.cpu, t), s.waiting == t.cpu,
+        ensures denied, forall |n: usize| !admissible(s, request, n),
+    {
+        s.must_wait() && !s.available(request) && !s.may_access(slot)
     }
 
     proof fn only_owner_can_finish<C>(s: &Outstanding<C>, source: usize, t: Ticket)
@@ -249,6 +283,7 @@ mod checked {
             step(s, next, removed), removed != Some(t),
         ensures
             exact(next, t.cpu, t),
+            s.waiting == t.cpu ==> next.waiting == t.cpu,
             next.active@[t.cpu as int] == s.active@[t.cpu as int],
             !unreserved(next, t.slot),
     {

@@ -56,7 +56,7 @@ use core::ops::Range;
 pub(crate) use file_tail::FileFault;
 use file_tail::ReservedPages;
 use frame_ids::{FrameIds, Step};
-use handoff::{Outstanding, Ticket};
+use handoff::{Outstanding, Sharing, Ticket};
 use keruba_linux::{elf::INTERP_BASE, layout::PAGE};
 #[cfg(not(test))]
 pub use platform::{Boot, realtime_seconds};
@@ -161,14 +161,21 @@ impl Space {
     fn has_aliases(&self) -> bool {
         self.shared != 0
     }
-    /// Only mutable file-cache users need to rendezvous with CPU 0.
-    #[cfg(keruba_shared)]
-    pub(crate) fn has_shared(&self) -> bool {
+    // Omit unused counters entirely in profiles without these pools.
+    fn sharing(&self, owners: usize) -> Sharing {
+        #[cfg(keruba_shared)]
+        let aliases = self.shared;
+        #[cfg(not(keruba_shared))]
+        let aliases = 0;
         #[cfg(feature = "server-root")]
-        let immutable = self.snapshots;
+        let snapshots = self.snapshots;
         #[cfg(not(feature = "server-root"))]
-        let immutable = 0;
-        self.shared > immutable
+        let snapshots = 0;
+        Sharing {
+            owners,
+            aliases,
+            snapshots,
+        }
     }
 }
 
@@ -358,7 +365,10 @@ impl Memory {
         }
     }
     fn authorize(&self, space: &Space) {
-        assert!(self.runs.idle(space.key.slot), "space executing remotely");
+        assert!(
+            self.runs.may_access(space.key.slot),
+            "remote execution excludes mapping access"
+        );
         assert!(
             authority::live(self.live[space.key.slot], space.key),
             "stale address space"
@@ -422,19 +432,27 @@ impl Memory {
         assert_eq!(self.runs.task(cpu), Some(task));
         platform::await_trap(cpu);
     }
-    pub fn assign(&mut self, cpu: usize, task: usize, context: Context) -> u64 {
+    pub fn assign(
+        &mut self,
+        cpu: usize,
+        task: usize,
+        context: Context,
+        owners: usize,
+    ) -> (u64, bool) {
         self.authorize(&context.space);
         let request = context.request(cpu, task);
         let slot = request.slot;
         // CPU 0 must give up its own translations before another CPU can
-        // acquire the context. No user mapping is shared across roots.
+        // acquire this root. Distinct roots can alias file or anonymous
+        // pages. Such a worker must be collected before the next entry.
+        let sharing = context.space.sharing(owners);
         if self.mmu.active(slot) {
             self.mmu.switch(None);
         }
         let table = self.mmu.user_table(slot);
         let regs = context.regs;
         let sent = nanos();
-        let Ok(ticket) = self.runs.issue(request, self.cpus, sent, context) else {
+        let Ok(ticket) = self.runs.issue(request, self.cpus, sent, sharing, context) else {
             panic!("exclusive execution reservation");
         };
         #[cfg(feature = "diagnostics")]
@@ -447,7 +465,7 @@ impl Memory {
             sent,
         );
         platform::post(ticket, table, regs);
-        sent
+        (sent, self.runs.must_wait())
     }
     pub fn collect(&mut self, cpu: usize) -> Option<(usize, Context, Slice)> {
         platform::healthy();
@@ -761,7 +779,7 @@ impl Memory {
     /// A new caller can no longer obtain the frame effect after cut.
     /// A fatal hardware or receipt error cannot expose a reusable frame.
     fn withdraw(&mut self, e: Effect, region: usize) -> Withdrawal {
-        assert!(self.runs.idle(e.space.slot), "remote withdrawal");
+        assert!(self.runs.may_access(e.space.slot), "remote withdrawal");
         assert!(
             self.ledger.advance(e.frame, e, Step::Cut),
             "current frame authority"
@@ -792,7 +810,7 @@ impl Memory {
     }
     fn recycle(&mut self, receipt: Withdrawal) {
         let e = receipt.effect();
-        assert!(self.runs.idle(e.space.slot), "remote frame reuse");
+        assert!(self.runs.may_access(e.space.slot), "remote frame reuse");
         // The backend takes the linear acknowledgement. Publication of
         // FreeClean comes after exclusive scrub and scratch invalidation.
         self.mmu.scrub(receipt);
