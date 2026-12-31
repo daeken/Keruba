@@ -376,9 +376,9 @@ impl Memory {
                 return true;
             }
         }
-        self.lookup(s, addr).is_some() || self.beyond_eof(s, addr).is_some()
+        self.lookup(s, addr).is_some() || self.reservation(s, addr).is_some()
     }
-    fn beyond_eof(&self, s: &Space, addr: usize) -> Option<Perm> {
+    fn reservation(&self, s: &Space, addr: usize) -> Option<Perm> {
         self.reservations[s.key.slot][s.region(addr)?].get(addr)
     }
     pub fn file_fault(
@@ -389,7 +389,7 @@ impl Memory {
         execute: bool,
     ) -> Option<FileFault> {
         self.authorize(s);
-        file_tail::classify(self.beyond_eof(s, addr), write, execute)
+        file_tail::classify(self.reservation(s, addr), write, execute)
     }
 
     /// Range arithmetic is always done before touching user memory. The bank
@@ -518,6 +518,26 @@ impl Memory {
             let off = offset.min(bytes.len());
             &bytes[off..bytes.len().min(off + PAGE)]
         })
+    }
+    /// Dynamic loaders reserve an aligned span with PROT_NONE and then
+    /// replace its subranges with file pages. No data or frame needs to
+    /// survive in the original untouched anonymous reservation.
+    pub fn map_anonymous(
+        &mut self,
+        s: &mut Space,
+        range: Range<usize>,
+        perm: Perm,
+        replace: bool,
+    ) -> Result<()> {
+        if perm != Perm::None {
+            let len = range.len();
+            return self.map_private(s, range, perm, len, replace, |_| &[]);
+        }
+        self.map_private(s, range.clone(), perm, 0, replace, |_| unreachable!())?;
+        for va in range.step_by(PAGE) {
+            self.reservations[s.key.slot][s.region(va).unwrap()].defer_zero(va);
+        }
+        Ok(())
     }
     /// Replace the overlapping private pages only after validating capacity
     /// and taking all new identities. Every replaced frame goes through the
@@ -651,7 +671,8 @@ impl Memory {
         if !Self::valid(start, end) {
             return Err(22);
         }
-        let mut revisions = 0;
+        let mut revisions = 0u64;
+        let mut materialize = 0;
         for va in (start..end).step_by(PAGE) {
             #[cfg(keruba_shared)]
             if let Some(entry) = self.alias(s, va) {
@@ -665,8 +686,11 @@ impl Memory {
                 Some(e) => (e.perm, e.text),
                 None => {
                     let r = s.region(va).ok_or(NO_MEMORY)?;
-                    let tail = &self.reservations[s.key.slot][r];
-                    (tail.get(va).ok_or(NO_MEMORY)?, tail.text(va))
+                    let reserved = &self.reservations[s.key.slot][r];
+                    if reserved.zero(va) && perm != Perm::None {
+                        materialize += 1;
+                    }
+                    (reserved.get(va).ok_or(NO_MEMORY)?, reserved.text(va))
                 }
             };
             if !retirement::permitted(text, perm) {
@@ -674,7 +698,15 @@ impl Memory {
             }
             revisions += u64::from(effect.is_some() && old != perm);
         }
-        let mut ids = self.reserve_ids(revisions)?;
+        // Preflight the whole range before changing a resident permission
+        // or committing a fresh zero page to an anonymous reservation.
+        if materialize > self.available() {
+            return Err(NO_MEMORY);
+        }
+        let needed = revisions
+            .checked_add(Self::mapping_ids(materialize)?)
+            .ok_or(NO_MEMORY)?;
+        let mut ids = self.reserve_ids(needed)?;
         for va in (start..end).step_by(PAGE) {
             let r = s.region(va).unwrap();
             #[cfg(keruba_shared)]
@@ -682,9 +714,17 @@ impl Memory {
                 self.protect_alias(s, r, va, entry, perm);
                 continue;
             }
-            let beyond_eof = &mut self.reservations[s.key.slot][r];
-            if beyond_eof.get(va).is_some() {
-                beyond_eof.set(va, perm);
+            let reserved = &mut self.reservations[s.key.slot][r];
+            if reserved.get(va).is_some() {
+                if reserved.zero(va) && perm != Perm::None {
+                    assert!(reserved.clear(va));
+                    // Transfer this slot to install without dropping the
+                    // L3 table, even if this is its only mapped page.
+                    s.regions[r].count -= 1;
+                    self.install(s, va, perm, false, &[], &mut ids);
+                } else {
+                    reserved.set(va, perm);
+                }
                 continue;
             }
             let old = self.lookup(s, va).unwrap();
@@ -737,6 +777,10 @@ impl Memory {
                 if let Some(perm) = self.reservations[s.key.slot][i].get(va) {
                     let text = self.reservations[s.key.slot][i].text(va);
                     self.reserve_unbacked(&mut child, va, perm, text);
+                    if self.reservations[s.key.slot][i].zero(va) {
+                        let r = child.region(va).unwrap();
+                        self.reservations[child.key.slot][r].defer_zero(va);
+                    }
                     continue;
                 }
                 let Some(e) = self.lookup(s, va) else {

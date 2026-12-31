@@ -788,3 +788,87 @@ fn access_rejects_inactive_wrong_space_and_out_of_range_records() {
     assert!(!read(&pages, &slots, records, key));
     m.destroy(s);
 }
+
+#[test]
+fn no_access_anonymous_reservation_survives_fork_and_replacement() {
+    let (mut m, mut s) = mapped(1);
+    let end = VA + (FRAMES + 2) * PAGE;
+    m.map_anonymous(&mut s, VA..end, Perm::None, true).unwrap();
+    assert_eq!(m.available(), FRAMES);
+    assert!(m.mapped(&s, VA) && m.mapped(&s, end - 1));
+    assert_eq!(
+        m.file_fault(&s, VA, true, false),
+        Some(FileFault::Permission)
+    );
+    assert_eq!(
+        m.map_anonymous(&mut s, VA..end, Perm::Read, false),
+        Err(NO_MEMORY)
+    );
+    assert_eq!(
+        m.map_anonymous(&mut s, VA..VA + PAGE, Perm::None, false),
+        Err(17)
+    );
+    m.protect(&mut s, VA, end, Perm::None).unwrap();
+    let mut child = m.duplicate(&s).unwrap();
+    assert_eq!(m.available(), FRAMES);
+    // Demand for the whole range exceeds capacity, but the child can
+    // still enable the last two pages in a different region.
+    assert_eq!(m.protect(&mut child, VA, end, Perm::Read), Err(NO_MEMORY));
+    assert_eq!(m.available(), FRAMES);
+    assert_eq!(m.protect(&mut child, VA, VA + PAGE, Perm::Execute), Err(13));
+    m.protect(&mut child, end - 2 * PAGE, end, Perm::Write)
+        .unwrap();
+    assert_eq!(m.available(), FRAMES - 2);
+    m.activate(&child);
+    let mut bytes = [9; 8];
+    m.read(&child, end - PAGE - 4, &mut bytes).unwrap();
+    assert_eq!(bytes, [0; 8]);
+    m.write(&child, end - 5, b"child").unwrap();
+    m.protect(&mut child, end - PAGE, end, Perm::None).unwrap();
+    m.protect(&mut child, end - PAGE, end, Perm::Read).unwrap();
+    m.read(&child, end - 5, &mut bytes[..5]).unwrap();
+    assert_eq!(&bytes[..5], b"child");
+    // File holes installed over these slots must lose the zero marker.
+    m.map_private(
+        &mut child,
+        VA..VA + PAGE,
+        Perm::None,
+        0,
+        true,
+        |_| unreachable!(),
+    )
+    .unwrap();
+    m.protect(&mut child, VA, VA + PAGE, Perm::Read).unwrap();
+    assert_eq!(
+        m.file_fault(&child, VA, false, false),
+        Some(FileFault::BeyondEof)
+    );
+    m.activate(&s);
+    assert_eq!(m.check(&s, end - 1, 1, false), Err(BAD_ADDRESS));
+    m.protect(&mut s, end - PAGE, end, Perm::Read).unwrap();
+    m.read(&s, end - 5, &mut bytes[..5]).unwrap();
+    assert_eq!(bytes, [0; 8]);
+    m.destroy(child);
+    m.destroy(s);
+    assert_eq!(m.available(), FRAMES);
+}
+
+#[test]
+fn protect_reserves_new_and_existing_page_identities_together() {
+    let (mut m, mut s) = mapped(1);
+    let next = VA + PAGE;
+    let end = next + PAGE;
+    m.map_anonymous(&mut s, next..end, Perm::None, false)
+        .unwrap();
+    m.serial = u64::MAX - 2;
+    assert_eq!(m.protect(&mut s, VA, end, Perm::Read), Err(NO_MEMORY));
+    assert_eq!(m.available(), FRAMES - 1);
+    assert_eq!(m.check(&s, VA, 1, true), Ok(()));
+    assert_eq!(m.check(&s, next, 1, false), Err(BAD_ADDRESS));
+    assert_eq!(m.serial, u64::MAX - 2);
+    m.serial -= 1;
+    m.protect(&mut s, VA, end, Perm::Read).unwrap();
+    assert_eq!(m.serial, u64::MAX);
+    assert_eq!(m.available(), FRAMES - 2);
+    m.destroy(s);
+}

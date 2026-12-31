@@ -177,7 +177,7 @@ impl Kernel<'_> {
                 })?;
         } else {
             self.memory
-                .map_private(s, start..start + bytes, perm, bytes, replace, |_| &[])?;
+                .map_anonymous(s, start..start + bytes, perm, replace)?;
         }
         Ok(start)
     }

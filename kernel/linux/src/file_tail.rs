@@ -1,4 +1,5 @@
-//! Software reservations for whole pages beyond the end of a mapped file.
+//! Software reservations for whole pages beyond the end of a mapped file
+//! and for untouched anonymous PROT_NONE ranges.
 //! Each word records presence and two permission bits for 64 virtual pages.
 use super::retirement::Perm;
 
@@ -155,6 +156,9 @@ pub(super) struct ReservedPages {
     words: [ReservationWord; WORDS],
     // Keep the original mapping class independently of the current access bits.
     text: [u64; WORDS],
+    // A no-access anonymous reservation produces a fresh zero page if
+    // access is granted. A file hole beyond EOF must keep raising SIGBUS.
+    zero: [u64; WORDS],
 }
 
 impl ReservedPages {
@@ -165,6 +169,7 @@ impl ReservedPages {
             high: 0,
         }; WORDS],
         text: [0; WORDS],
+        zero: [0; WORDS],
     };
 
     pub(super) fn get(&self, va: usize) -> Option<Perm> {
@@ -186,6 +191,17 @@ impl ReservedPages {
         self.set(va, perm);
     }
 
+    pub(super) fn defer_zero(&mut self, va: usize) {
+        assert!(self.get(va) == Some(Perm::None) && !self.text(va));
+        let (word, bit) = location(va);
+        self.zero[word] |= 1 << bit;
+    }
+
+    pub(super) fn zero(&self, va: usize) -> bool {
+        let (word, bit) = location(va);
+        self.zero[word] & (1 << bit) != 0
+    }
+
     pub(super) fn set(&mut self, va: usize, perm: Perm) {
         let (word, bit) = location(va);
         self.words[word] = set_word(self.words[word], bit, perm);
@@ -196,10 +212,13 @@ impl ReservedPages {
         let (after, present) = clear_word(self.words[word], bit);
         self.words[word] = after;
         self.text[word] &= !(1 << bit);
+        self.zero[word] &= !(1 << bit);
         present
     }
 
     pub(super) fn empty(&self) -> bool {
-        self.words.iter().all(|word| word.present == 0) && self.text == [0; WORDS]
+        self.words.iter().all(|word| word.present == 0)
+            && self.text == [0; WORDS]
+            && self.zero == [0; WORDS]
     }
 }

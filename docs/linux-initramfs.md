@@ -258,8 +258,13 @@ The initial 16-byte-aligned stack has argc, argv, environment, auxiliary
 vector and the executable name. Argument and environment storage together
 fit in 32 KiB and 256 strings. The 512 KiB RW/NX stack ends at
 `0x3ff00000` with an unmapped guard below. The RX signal-return trampoline
-is at `0x3ffff000`. A separate `brk` and eager private anonymous or
-file-backed mappings in `0x10000000..0x38000000` support musl.
+is at `0x3ffff000`. A separate `brk` and private anonymous or file-backed
+mappings in `0x10000000..0x38000000` support musl and glibc. A fresh
+anonymous `PROT_NONE` mapping reserves addresses without allocating
+physical pages. When `mprotect` grants access, Keruba first checks that
+the entire request fits, then supplies zero-filled pages. Removing access
+to resident data preserves its contents. Fork copies untouched reservations
+without allocating frames for them.
 `MAP_FIXED` can replace a complete or partial range within this arena.
 `MAP_FIXED_NOREPLACE` also detects [reserved pages](../verification/file-tail/README.md)
 wholly beyond the file, where a permitted access raises `SIGBUS`.
