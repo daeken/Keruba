@@ -396,7 +396,7 @@ With the [pinned verifier](verification.md) installed, use
 python3 -B verification/verify.py --linked
 ```
 
-This runs the 23 suites for code shared with kernel builds. Omit
+This runs the 24 suites for code shared with kernel builds. Omit
 `--linked` to include the standalone proofs and tool checks. See the
 [proof results](progress.md#proof-status) for the counts and the
 [guide to individual contracts](verification.md) for scope and assumptions.

@@ -170,7 +170,9 @@ impl Memory {
     ) -> Result<()> {
         let mut selected = [false; SLOTS];
         for va in range.step_by(PAGE) {
-            if let Some(entry) = self.alias(s, va) {
+            if let Some(entry) = self.alias(s, va)
+                && entry.text_index().is_none()
+            {
                 selected[entry.index()] = true;
             }
         }

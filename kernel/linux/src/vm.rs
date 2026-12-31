@@ -171,6 +171,19 @@ impl Kernel<'_> {
             let offset = offset.min(data.len());
             let data = &data[offset..];
             let backed = data.len().min(bytes);
+            #[cfg(feature = "server-root")]
+            if perm == Perm::Execute
+                && self.memory.map_text(
+                    s,
+                    start..start + bytes,
+                    node,
+                    offset,
+                    &data[..backed],
+                    replace,
+                )?
+            {
+                return Ok(start);
+            }
             self.memory
                 .map_private(s, start..start + bytes, perm, backed, replace, |off| {
                     &data[off..backed.min(off + PAGE)]

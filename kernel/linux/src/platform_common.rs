@@ -221,8 +221,11 @@ impl Mmu {
         Withdrawal(e)
     }
     fn scratch(&mut self, e: Effect, op: impl FnOnce(&mut [u8; PAGE])) {
+        self.scratch_frame(frame_address(e.frame).expect("managed frame"), op);
+    }
+    fn scratch_frame(&mut self, address: u64, op: impl FnOnce(&mut [u8; PAGE])) {
         assert_eq!(self.tables.scratch.get(0), 0);
-        let word = frame_address(e.frame).expect("managed frame") | KERNEL | 3;
+        let word = address | KERNEL | 3;
         self.tables.scratch.set(0, word);
         publish();
         assert_eq!(self.tables.scratch.get(0), word);

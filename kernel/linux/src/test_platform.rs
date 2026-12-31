@@ -33,6 +33,26 @@ pub(super) struct Mmu {
     pub(super) dirty: Option<usize>,
 }
 impl Mmu {
+    #[cfg(feature = "server-root")]
+    pub(super) fn same_text(&self, i: usize, bytes: &[u8]) -> bool {
+        let page = &self.pages[&(FRAMES + super::shared::SLOTS + i)];
+        page.starts_with(bytes) && page[bytes.len()..].iter().all(|&b| b == 0)
+    }
+    #[cfg(feature = "server-root")]
+    pub(super) fn fill_text(&mut self, i: usize, bytes: &[u8]) {
+        let index = super::shared::SLOTS + i;
+        assert!(!self.aliases.values().any(|e| e.index() == index));
+        let mut page = Box::new([0; PAGE]);
+        page[..bytes.len()].copy_from_slice(bytes);
+        assert!(self.pages.insert(FRAMES + index, page).is_none());
+    }
+    #[cfg(feature = "server-root")]
+    pub(super) fn clear_text(&mut self, i: usize) {
+        let index = super::shared::SLOTS + i;
+        assert!(!self.aliases.values().any(|e| e.index() == index));
+        self.pages.remove(&(FRAMES + index)).unwrap().fill(0);
+    }
+
     pub(super) fn start_workers(&self, _: usize) {}
     pub(super) fn user_table(&self, slot: usize) -> u64 {
         assert!(!self.active(slot));

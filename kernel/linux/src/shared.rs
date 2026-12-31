@@ -1,7 +1,9 @@
-//! Resident file pages in a disjoint, non-executable pool. Each
+//! Mutable file pages reside in a disjoint, non-executable pool. Each
 //! (inode generation, page offset) has one copy visible to every alias.
 //! The last withdrawal is followed by writeback, scrub and release.
 //! Kernel access takes place with file-mapping users stopped.
+//! Server also uses the alias table for immutable executable snapshots.
+//! These have a separate pool, no write permission and no VFS writeback.
 use super::{
     BAD_ADDRESS, Memory, NO_MEMORY, PAGE, Perm, REGION, REGIONS, Result, SPACES, Space, range,
 };
@@ -9,17 +11,23 @@ use core::ops::Range;
 
 #[path = "shared_disk.rs"]
 mod disk;
+#[cfg(feature = "server-root")]
+#[path = "text_snapshot.rs"]
+mod text;
 use keruba_linux::{
     layout::SHARED,
     vfs::{Node, Vfs},
 };
 
-const SLOTS: usize = (SHARED.end - SHARED.start) / PAGE;
+pub(super) const SLOTS: usize = (SHARED.end - SHARED.start) / PAGE;
 const PAGES: usize = REGION / PAGE;
 const WRITE_ALLOWED: u16 = 1 << 13;
 const READ: u16 = 1 << 14;
 const WRITE: u16 = 1 << 15;
-const _: () = assert!(SLOTS < WRITE_ALLOWED as usize);
+const EXEC: u16 = READ | WRITE;
+const TEXT_SLOTS: usize =
+    (keruba_linux::layout::TEXT.end - keruba_linux::layout::TEXT.start) / PAGE;
+const _: () = assert!(SLOTS + TEXT_SLOTS < WRITE_ALLOWED as usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Entry(u16);
@@ -27,11 +35,14 @@ impl Entry {
     const EMPTY: Self = Self(0);
 
     fn new(index: usize, perm: Perm, writable: bool) -> Self {
-        assert!(index < SLOTS);
+        assert!(index < SLOTS + TEXT_SLOTS);
+        let text = index >= SLOTS;
+        assert!(!text || !writable);
         let flags = match perm {
             Perm::None => 0,
             Perm::Read => READ,
             Perm::Write if writable => WRITE,
+            Perm::Execute if text => EXEC,
             _ => unreachable!(),
         };
         let rights = if writable { WRITE_ALLOWED } else { 0 };
@@ -41,10 +52,14 @@ impl Entry {
     pub(super) fn index(self) -> usize {
         usize::from(self.0 & (WRITE_ALLOWED - 1)) - 1
     }
+    pub(super) fn text_index(self) -> Option<usize> {
+        self.index().checked_sub(SLOTS)
+    }
     pub(super) fn perm(self) -> Perm {
         match self.0 & (READ | WRITE) {
             READ => Perm::Read,
             WRITE => Perm::Write,
+            EXEC => Perm::Execute,
             0 => Perm::None,
             _ => unreachable!(),
         }
@@ -53,7 +68,11 @@ impl Entry {
         self.0 & WRITE_ALLOWED != 0
     }
     pub(super) fn allows(self, perm: Perm) -> bool {
-        perm != Perm::Execute && (perm != Perm::Write || self.writable())
+        if self.text_index().is_some() {
+            super::retirement::permitted(true, perm)
+        } else {
+            perm != Perm::Execute && (perm != Perm::Write || self.writable())
+        }
     }
 }
 
@@ -73,6 +92,8 @@ impl Page {
 pub(super) struct Tables {
     entries: [[[Entry; PAGES]; REGIONS]; SPACES],
     pages: [Page; SLOTS],
+    #[cfg(feature = "server-root")]
+    snapshots: text::Store,
     used: usize,
     pending: bool,
 }
@@ -80,6 +101,8 @@ impl Tables {
     pub(super) const EMPTY: Self = Self {
         entries: [[[Entry::EMPTY; PAGES]; REGIONS]; SPACES],
         pages: [Page::EMPTY; SLOTS],
+        #[cfg(feature = "server-root")]
+        snapshots: text::Store::EMPTY,
         used: 0,
         pending: false,
     };
@@ -90,6 +113,8 @@ impl Tables {
     }
     pub(super) fn assert_drained(&self) {
         assert_eq!(self.used, 0);
+        #[cfg(feature = "server-root")]
+        self.snapshots.assert_drained();
         assert!(
             self.entries
                 .iter()
@@ -113,8 +138,13 @@ impl Memory {
             return None;
         }
         assert!(super::authority::owns_effects(self.live[s.key.slot], s.key));
-        let page = self.shared.pages[e.index()];
-        assert!(page.node.is_some() && page.users > 0);
+        if let Some(_i) = e.text_index() {
+            #[cfg(feature = "server-root")]
+            self.shared.snapshots.assert_live(_i);
+        } else {
+            let page = self.shared.pages[e.index()];
+            assert!(page.node.is_some() && page.users > 0);
+        }
         self.mmu.verify_alias(s.key.slot, r, va, e);
         Some(e)
     }
@@ -139,7 +169,8 @@ impl Memory {
         while let Some((va, next)) = range::next_page(walk) {
             let allowed = match self.alias(s, va) {
                 Some(entry) => {
-                    entry.perm() == Perm::Write || (!write && entry.perm() == Perm::Read)
+                    entry.perm() == Perm::Write
+                        || (!write && matches!(entry.perm(), Perm::Read | Perm::Execute))
                 }
                 None => self
                     .lookup(s, va)
@@ -157,7 +188,15 @@ impl Memory {
         let r = self.ensure_region(s, va);
         let target = &mut self.shared.entries[s.key.slot][r][va / PAGE % PAGES];
         assert_eq!(*target, Entry::EMPTY);
-        self.shared.pages[e.index()].users += 1;
+        if let Some(_i) = e.text_index() {
+            #[cfg(feature = "server-root")]
+            {
+                self.shared.snapshots.retain(_i);
+                s.snapshots += 1;
+            }
+        } else {
+            self.shared.pages[e.index()].users += 1;
+        }
         *target = e;
         s.regions[r].count += 1;
         s.shared += 1;
@@ -167,10 +206,18 @@ impl Memory {
         self.mmu.remove_alias(s.key.slot, r, va, e);
         self.shared.entries[s.key.slot][r][va / PAGE % PAGES] = Entry::EMPTY;
         s.shared -= 1;
-        let page = &mut self.shared.pages[e.index()];
-        page.users -= 1;
-        if page.users == 0 {
-            self.shared.pending = true;
+        if let Some(_i) = e.text_index() {
+            #[cfg(feature = "server-root")]
+            {
+                s.snapshots -= 1;
+                self.shared.snapshots.release(_i, &mut self.mmu);
+            }
+        } else {
+            let page = &mut self.shared.pages[e.index()];
+            page.users -= 1;
+            if page.users == 0 {
+                self.shared.pending = true;
+            }
         }
         self.release_region_page(s, r);
     }
@@ -374,6 +421,9 @@ impl Memory {
         self.authorize(s);
         for addr in (start..end).step_by(PAGE) {
             if let Some(entry) = self.alias(s, addr) {
+                if entry.text_index().is_some() {
+                    continue;
+                }
                 let page = self.shared.pages[entry.index()];
                 if fs.on_ext4(page.node.unwrap()) {
                     continue;

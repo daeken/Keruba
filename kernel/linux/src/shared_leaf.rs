@@ -1,6 +1,7 @@
 //! Arm file-cache window. Only the management CPU has a privileged mapping.
 //! Each published alias must agree with the software page table, including
-//! its access bits. File pages can never be executed.
+//! its access bits. Mutable cache pages can never be executed. Immutable
+//! text snapshots have distinct physical storage and no writable user tag.
 use super::super::shared::Entry;
 use super::{KERNEL, Mmu, PAGE, Perm, RO, clear, layout, publish};
 
@@ -10,6 +11,10 @@ fn location(index: usize) -> usize {
 }
 
 fn descriptor(entry: Entry) -> u64 {
+    #[cfg(feature = "server-root")]
+    if let Some(index) = entry.text_index() {
+        return super::text_leaf::encode(index, entry.perm()).expect("immutable snapshot");
+    }
     let base = location(entry.index()) as u64;
     // EL0 data, non-global, inner-shareable, UXN and PXN.
     const USER_PAGE: u64 = KERNEL | 0x843;
@@ -94,5 +99,43 @@ impl Mmu {
                 0
             );
         }
+    }
+}
+
+#[cfg(feature = "server-root")]
+impl Mmu {
+    pub(in super::super) fn same_text(&self, index: usize, data: &[u8]) -> bool {
+        let address = super::text_leaf::encode(index, Perm::None).expect("text frame");
+        // SAFETY: the whole frame has a read-only CPU 0 identity mapping.
+        // The caller has an active immutable snapshot reference.
+        let saved = unsafe { &*(address as *const [u8; PAGE]) };
+        saved.starts_with(data) && saved[data.len()..].iter().all(|&b| b == 0)
+    }
+
+    pub(in super::super) fn fill_text(&mut self, index: usize, data: &[u8]) {
+        let address = super::text_leaf::encode(index, Perm::None).expect("text frame");
+        // Only a slot with no users can be initialized. Retire the sole
+        // writable scratch alias before allowing executable publication.
+        self.scratch_frame(address, |page| {
+            page[..data.len()].copy_from_slice(data);
+            page[data.len()..].fill(0);
+        });
+        super::sync_code();
+    }
+
+    pub(in super::super) fn clear_text(&mut self, index: usize) {
+        let address = super::text_leaf::encode(index, Perm::None).expect("text frame");
+        self.scratch_frame(address, |page| {
+            page.fill(0);
+            super::sync_zero();
+            for i in 0..PAGE / 8 {
+                // SAFETY: the checked frame is page-aligned and the last
+                // alias has already been withdrawn and invalidated.
+                assert_eq!(
+                    unsafe { core::ptr::read_volatile(page.as_ptr().cast::<u64>().add(i)) },
+                    0
+                );
+            }
+        });
     }
 }

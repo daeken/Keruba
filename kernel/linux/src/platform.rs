@@ -5,6 +5,14 @@ use super::{Effect, Ledger, Memory, Perm, Registers, user_leaf};
 #[cfg(keruba_shared)]
 #[path = "shared_leaf.rs"]
 mod shared_leaf;
+#[cfg(feature = "server-root")]
+#[path = "text_leaf.rs"]
+mod text_leaf;
+#[cfg(feature = "server-root")]
+const _: () = {
+    assert!(text_leaf::START as usize == layout::TEXT.start);
+    assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
+};
 use arch_aarch64::{
     console::Uart,
     cpu, emergency,
@@ -211,6 +219,8 @@ impl Tables {
                 self.ram.set((pa / BLOCK) % 512, pa as u64 | KERNEL | 1);
                 continue;
             }
+            // The immutable text store, like the remaining loader inputs,
+            // has only a privileged read-only, non-executable identity view.
             self.ram
                 .set((pa / BLOCK) % 512, pa as u64 | KERNEL | RO | 1);
         }

@@ -164,3 +164,92 @@ fn fixed_replacements_clean_up_only_superseded_pages() {
     mem.destroy(s);
     mem.assert_drained();
 }
+
+#[cfg(feature = "server-root")]
+#[test]
+fn immutable_text_keeps_exact_contents_permissions_and_fork_references() {
+    let mut m = test_bank();
+    let before = m.available();
+    let mut s = m.space().unwrap();
+    let end = VA + 2 * PAGE;
+    let mut input = [b'x'; PAGE + 3];
+    assert!(m.map_text(&mut s, VA..end, ROOT, 0, &input, false).unwrap());
+    assert_eq!(m.available(), before);
+    assert_eq!(s.resident(), 2);
+    assert!(!s.has_shared());
+    assert_eq!(m.shared.snapshots.used, 2);
+    let first = m.alias(&s, VA).unwrap();
+    assert_eq!(first.perm(), Perm::Execute);
+    assert!(first.text_index().is_some());
+    assert_eq!(m.map_text(&mut s, VA..end, ROOT, 0, &input, false), Err(17));
+    let child = m.duplicate(&s).unwrap();
+    assert_eq!(m.shared.snapshots.used, 2);
+    m.activate(&s);
+    assert!(m.executable(&s, VA));
+    assert!(!m.executable(&s, VA + 1));
+    assert_eq!(m.write(&s, VA, b"change"), Err(BAD_ADDRESS));
+    assert_eq!(m.protect(&mut s, VA, end, Perm::Write), Err(13));
+    m.protect(&mut s, VA, end, Perm::None).unwrap();
+    assert_eq!(m.check(&s, VA, 1, false), Err(BAD_ADDRESS));
+    m.protect(&mut s, VA, end, Perm::Read).unwrap();
+    assert!(!m.executable(&s, VA));
+    let mut bytes = [0xff; 8];
+    m.read(&s, VA + PAGE - 2, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"xxxxx\0\0\0");
+    m.protect(&mut s, VA, end, Perm::Execute).unwrap();
+    assert!(m.executable(&s, VA));
+
+    // Same node and offset, different last page. The new mapping reuses
+    // only the unchanged page. The old bytes remain readable in the child.
+    input[PAGE] = b'z';
+    assert!(m.map_text(&mut s, VA..end, ROOT, 0, &input, true).unwrap());
+    assert_eq!(m.alias(&s, VA), Some(first));
+    assert_eq!(m.shared.snapshots.used, 3);
+    m.read(&s, VA + PAGE, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"zxx\0\0\0\0\0");
+    let mut fs = Vfs::new(&mut []);
+    m.sync_mapping(&mut fs, &s, VA, end).unwrap();
+    m.activate(&child);
+    m.read(&child, VA + PAGE, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"xxx\0\0\0\0\0");
+    m.destroy(child);
+    assert_eq!(m.shared.snapshots.used, 2);
+    m.activate(&s);
+    m.map_anonymous(&mut s, VA..end, Perm::Write, true).unwrap();
+    m.shared.snapshots.assert_drained();
+    assert_eq!(m.available(), before - 2);
+    assert!(!m.executable(&s, VA));
+    m.destroy(s);
+    m.shared.assert_drained();
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn snapshot_capacity_failure_returns_pins_and_preserves_the_old_mapping() {
+    let mut m = test_bank();
+    let mut s = m.space().unwrap();
+    let data = vec![0x31; PAGE * (TEXT_SLOTS - 1)];
+    let end = VA + data.len();
+    assert!(m.map_text(&mut s, VA..end, ROOT, 0, &data, false).unwrap());
+    assert_eq!(m.shared.snapshots.used, TEXT_SLOTS - 1);
+    assert!(m.map_text(&mut s, VA..end, ROOT, 0, &data, true).unwrap());
+    let before = m.alias(&s, VA);
+    let change = [0x77; PAGE * 2];
+    assert!(
+        !m.map_text(&mut s, VA..VA + PAGE * 2, ROOT, 0, &change, true)
+            .unwrap()
+    );
+    assert_eq!(m.alias(&s, VA), before);
+    assert_eq!(m.shared.snapshots.used, TEXT_SLOTS - 1);
+    assert!(
+        !m.map_text(&mut s, VA..VA + PAGE * 2, ROOT, 0, b"x", true)
+            .unwrap()
+    );
+    assert_eq!(m.alias(&s, VA), before);
+    m.activate(&s);
+    let mut got = [0; 4];
+    m.read(&s, VA, &mut got).unwrap();
+    assert_eq!(got, [0x31; 4]);
+    m.destroy(s);
+    m.shared.assert_drained();
+}

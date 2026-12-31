@@ -102,6 +102,8 @@ pub struct Space {
     resident: usize,
     #[cfg(keruba_shared)]
     shared: usize,
+    #[cfg(feature = "server-root")]
+    snapshots: usize,
 }
 impl Space {
     fn region(&self, addr: usize) -> Option<usize> {
@@ -116,8 +118,17 @@ impl Space {
         self.resident + shared
     }
     #[cfg(keruba_shared)]
-    pub(crate) fn has_shared(&self) -> bool {
+    fn has_aliases(&self) -> bool {
         self.shared != 0
+    }
+    /// Only mutable file-cache users need to rendezvous with CPU 0.
+    #[cfg(keruba_shared)]
+    pub(crate) fn has_shared(&self) -> bool {
+        #[cfg(feature = "server-root")]
+        let immutable = self.snapshots;
+        #[cfg(not(feature = "server-root"))]
+        let immutable = 0;
+        self.shared > immutable
     }
 }
 
@@ -243,6 +254,8 @@ impl Memory {
             resident: 0,
             #[cfg(keruba_shared)]
             shared: 0,
+            #[cfg(feature = "server-root")]
+            snapshots: 0,
         }
     }
     fn authorize(&self, space: &Space) {
@@ -370,7 +383,7 @@ impl Memory {
     }
     pub fn mapped(&self, s: &Space, addr: usize) -> bool {
         #[cfg(keruba_shared)]
-        if s.has_shared() {
+        if s.has_aliases() {
             self.authorize(s);
             if self.alias(s, addr).is_some() {
                 return true;
@@ -399,7 +412,7 @@ impl Memory {
             self.authorize(s);
         }
         #[cfg(keruba_shared)]
-        if s.has_shared() {
+        if s.has_aliases() {
             return self.check_mixed(s, addr, len, write);
         }
         let pages = CopyPages {
@@ -835,10 +848,18 @@ impl Memory {
 
     #[cfg(not(keruba_x86))]
     pub fn executable(&self, s: &Space, addr: usize) -> bool {
-        addr.is_multiple_of(4)
-            && self
-                .lookup(s, addr)
-                .is_some_and(|e| e.perm == Perm::Execute)
+        if !addr.is_multiple_of(4) {
+            return false;
+        }
+        #[cfg(feature = "server-root")]
+        if s.snapshots != 0 {
+            self.authorize(s);
+            if let Some(entry) = self.alias(s, addr) {
+                return entry.perm() == Perm::Execute;
+            }
+        }
+        self.lookup(s, addr)
+            .is_some_and(|e| e.perm == Perm::Execute)
     }
 }
 impl Memory {

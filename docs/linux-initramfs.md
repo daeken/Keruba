@@ -109,7 +109,9 @@ frames at `0x4e000000..0x4f000000`. The Arm `--server-root` build also
 reserves `0x4f000000..0x55c00000` for the VFS tables and 44 MiB of file
 storage. It adds two more private banks at `0x55c00000..0x5dc00000` for a
 total of 256 MiB of private memory. The 20 MiB disk writeback staging
-area occupies `0x5dc00000..0x5f000000`. CPU 0 has a 40 MiB stack on Server.
+area occupies `0x5dc00000..0x5f000000`. Another 4,095 pages at
+`0x5f000000..0x5ffff000` hold immutable text snapshots. CPU 0 has a
+40 MiB stack on Server.
 
 All additional regions are excluded from the input mapping. Overlapping
 FDT or initrd inputs are rejected. Only CPU 0 maps the shared file frames
@@ -273,7 +275,16 @@ without allocating frames for them.
 wholly beyond the file, where a permitted access raises `SIGBUS`.
 The unused tail of a partially populated page reads as zero.
 Private file mappings are snapshots. Subsequent changes to file length
-do not update them. `mprotect` can make relocated data read-only in the
+do not update them. In the Server build, processes mapping executable
+pages of the same file can share frames when the offset and every byte,
+including zero padding, match. Existing mappings retain their versions
+after a file changes. The last reference releases the frame after
+withdrawal and scrub. If the snapshot store fills, the loader can still
+use private frames. The [descriptor proof](../verification/text-leaf/README.md)
+covers the allowed words, including rejection of writes. Reference
+counts, byte comparison and the hardware mapping sequence remain outside
+that proof.
+`mprotect` can make relocated data read-only in the
 main image, interpreter and library ranges. Copy-on-write, futexes and
 shared-memory threads remain unsupported.
 

@@ -328,6 +328,16 @@
       ]
     },
     {
+      "id": "M4-TEXT-LEAF",
+      "scope": "kernel/linux/src/text_leaf.rs, encoding of immutable Arm Server text snapshots",
+      "status": "verified",
+      "claim": "The 4095 valid frame indices encode exactly address-only, read and execute descriptors within the text store. Writes and out-of-range frames are rejected. A specification decoder recovers the unique index and permission from every emitted word. Reference counts, content equality, installation and hardware interpretation require separate evidence.",
+      "check": "python3 -B verification/text-leaf/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-FRAME-INDICES",
       "scope": "kernel/linux/src/frame_ids.rs with the software retirement records",
       "status": "verified",

@@ -401,12 +401,18 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **26 verified claims,
+The [inventory](../verification/inventory.json) has **27 verified claims,
 three conditional claims and 18 specified without proof**. Of 33 open
 obligations, ten concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [Arm text snapshot check](../verification/text-leaf/README.md)
+  verified 34 items and rejected seven altered encoders. Its host test
+  covered each of 4,095 frame indices with all four permissions. It
+  checks the descriptor encoding only. The separate private page checks
+  now cover one, two and four banks. The task selection checks cover
+  tables of both 16 and 32 slots.
 - The full run with the two suites introduced at `6268b0c` passed
   all 23 source-linked suites. Verus verified 596 items. The controls
   rejected 182 altered variants, six leaf changes and eight user-copy

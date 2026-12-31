@@ -51,6 +51,17 @@ pub const WRITEBACK: Range<usize> = if cfg!(feature = "server-root") {
 };
 #[cfg(keruba_shared)]
 const _: () = assert!(WRITEBACK.end <= RAM.end);
+/// Immutable file-text snapshots. Keep the last page outside the store
+/// so the tagged 13-bit index can also represent an empty entry.
+#[cfg(keruba_shared)]
+pub const TEXT: Range<usize> = if cfg!(feature = "server-root") {
+    WRITEBACK.end..RAM.end - PAGE
+} else {
+    WRITEBACK.end..WRITEBACK.end
+};
+#[cfg(keruba_shared)]
+const _: () = assert!(TEXT.start <= TEXT.end && TEXT.end <= RAM.end);
+
 pub const FILE_ARENA: usize = if cfg!(feature = "server-root") {
     44 * 1024 * 1024
 } else {
@@ -87,7 +98,7 @@ pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
 
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 fn extra_overlaps(start: usize, end: usize) -> bool {
-    start < end && start < WRITEBACK.end && POOL_EXTRA.start < end
+    start < end && start < TEXT.end && POOL_EXTRA.start < end
 }
 
 /// The whole linked image, including tables, RAM filesystem arena, guard,
@@ -163,7 +174,11 @@ mod tests {
             assert_eq!(dtb_range(WRITEBACK.start, 40), Err(Error::Dtb));
             assert_eq!(dtb_range(WRITEBACK.end - 8, 40), Err(Error::Dtb));
         }
-        assert_eq!(dtb_range(WRITEBACK.end, 40).unwrap().start, WRITEBACK.end);
+        if !TEXT.is_empty() {
+            assert_eq!(dtb_range(TEXT.start, 40), Err(Error::Dtb));
+            assert_eq!(dtb_range(TEXT.end - 8, 40), Err(Error::Dtb));
+        }
+        assert_eq!(dtb_range(TEXT.end, 40).unwrap().start, TEXT.end);
         assert_eq!(
             admit(&boot, IMAGE.end, POOL_EXTRA.start, 40).unwrap_err(),
             Error::Dtb
@@ -209,8 +224,16 @@ mod tests {
                     Error::Initrd
                 );
             }
-            boot.initrd_start = WRITEBACK.end;
-            boot.initrd_end = WRITEBACK.end + PAGE;
+            if !TEXT.is_empty() {
+                boot.initrd_start = TEXT.end - PAGE;
+                boot.initrd_end = TEXT.end;
+                assert_eq!(
+                    admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap_err(),
+                    Error::Initrd
+                );
+            }
+            boot.initrd_start = TEXT.end;
+            boot.initrd_end = TEXT.end + PAGE;
             assert!(admit(&boot, IMAGE.end, INPUTS.start, 40).is_ok());
         }
     }
