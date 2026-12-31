@@ -306,7 +306,10 @@ We check Keruba in two different ways.
   Then the two kernels traded places. The filesystem passed its check
   after every boot.
   The [compatibility matrix](compat/linux-matrix.json) records exactly
-  which behaviors have a comparison.
+  which behaviors have a comparison. A [separate check](compat/known-differences/README.md)
+  tracks known differences in the default build, including limits on the
+  stack and sharing memory between processes. It flags fixes as well as
+  changed failures for review.
 - **Prove individual rules in the kernel.** For example, [Verus checks](verification/elf-load/README.md)
   that an accepted program segment fits in its address range and doesn't
   overlap an earlier segment. Whether the kernel reads the file correctly

@@ -121,6 +121,16 @@ spaced mappings, partial changes and a fork. It touches only selected
 pages, so this measures address space behavior under a small physical
 memory budget.
 
+## Known differences
+
+The [separate ledger](../known-differences/README.md) tracks three
+default initramfs cases at `1ff99ef`. Both [AArch64](known-differences-20261231/aarch64/manifest.json)
+and [x86-64](known-differences-20261231/x86_64/manifest.json) differed
+from Linux when reading the data limit, changing the soft stack limit
+and sharing an anonymous page across fork. Each case ran twice per
+kernel at one CPU. An unexpected match requires review, as does a change
+in the error. The Server profile already supports shared anonymous pages.
+
 ## Raw blocking calls
 
 The [34-case comparison](blocking-20261231.json) ran two repetitions on
