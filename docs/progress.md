@@ -345,12 +345,18 @@ obligations, nine concern the Linux personality and platform. User copies need s
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- With the proof and kernel sources at `5303193`, all 21 source-linked
+  suites passed. Verus verified 532 items. The negative checks rejected
+  162 altered implementations plus six leaf and eight user-copy
+  variants. The full verifier also passed the standalone byte-range
+  proof, 217 authority items, 60 memory-planner items, 28 authority
+  tests, 24 planner tests and 33 tooling tests. The external API,
+  instance identity and planner structure checks passed.
 - The [x86-64 user leaf suite](../verification/x86-leaf/README.md)
   at `ae40a31` added 35 verified items and eight rejected variants.
-  The 21 source-linked suites now verify 532 items. Native tests
-  covered all 65,536 frame and permission combinations. Page walks,
-  TLB effects, register save and restore, CPU startup and device I/O
-  remain outside this proof.
+  Native tests covered all 65,536 frame and permission combinations.
+  Page walks, TLB effects, register save and restore, CPU startup and
+  device I/O remain outside this proof.
 - At `f9818ba` all 20 source-linked suites passed. Verus verified 497
   items and rejected 154 altered variants. The ten storage suites
   account for 114 items and 85 variants. The full verifier also passed
