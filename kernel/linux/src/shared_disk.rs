@@ -1,10 +1,60 @@
 //! Live aliases of ext4 files use the disk's range path. The frames are
 //! authoritative until writeback, so ordinary reads overlay them and
 //! ordinary writes update just the accepted prefix in every alias.
-use super::{Mapping, Memory, Node, PAGE, Range, Result, SLOTS, Space, Vfs};
+use super::{AliasPlan, Mapping, Memory, Node, PAGE, Range, Result, SLOTS, Space, Vfs};
 use crate::disk::Disk;
 
 impl Memory {
+    pub(super) fn clear_unpublished(&mut self, plan: &AliasPlan, count: usize) {
+        for (_, slot) in plan.fresh(count) {
+            assert!(self.shared.pages[slot].node.is_none());
+            self.mmu.scrub_cache(slot);
+        }
+    }
+
+    // Empty slots belong to CPU 0 until install_aliases publishes the
+    // mapping. Reuse the disk staging buffer for successive runs. On
+    // failure discard exactly the completed prefix, never a live alias.
+    pub(super) fn stage_aliases(
+        &mut self,
+        plan: &AliasPlan,
+        count: usize,
+        staging: &mut [[u8; PAGE]],
+        ready: bool,
+        mut read: impl FnMut(usize, &mut [u8]) -> Result<()>,
+    ) -> Result<()> {
+        if ready {
+            assert!(count <= staging.len());
+            for (i, slot) in plan.fresh(count) {
+                self.mmu.store_cache(slot, 0, &staging[i]);
+            }
+            return Ok(());
+        }
+        if staging.is_empty() && plan.missing != 0 {
+            return Err(12);
+        }
+        let mut cursor = 0;
+        while cursor < count {
+            if plan.at(cursor).is_some() {
+                cursor += 1;
+                continue;
+            }
+            let start = cursor;
+            while cursor < count && cursor - start < staging.len() && plan.at(cursor).is_none() {
+                cursor += 1;
+            }
+            let chunk = &mut staging[..cursor - start];
+            if let Err(error) = read(start, chunk.as_flattened_mut()) {
+                self.clear_unpublished(plan, start);
+                return Err(error);
+            }
+            for (i, page) in chunk.iter().enumerate() {
+                self.mmu.store_cache(plan.slot(start + i), 0, page);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn map_shared_disk(
         &mut self,
         s: &mut Space,
@@ -18,39 +68,23 @@ impl Memory {
         let plan = self.check_aliases(s, &map, size)?;
         let stop = base + map.range.len();
         let count = map.range.len() / PAGE;
-        if count > disk.staging.len() {
-            return Err(12);
-        }
         let ready =
             fs.stage_shared_ext4(node, base..stop, map.writable, disk.media, disk.staging)?;
 
-        // Stage every fallible read before MAP_FIXED can withdraw a leaf.
-        // Existing aliases must keep their current (possibly dirty) data.
-        let staged = &mut disk.staging[..count];
-        if !ready {
-            let mut cursor = 0;
-            while cursor < count {
-                if plan.at(cursor).is_some() {
-                    cursor += 1;
-                    continue;
-                }
-                let start = cursor;
-                while cursor < count && plan.at(cursor).is_none() {
-                    cursor += 1;
-                }
-                let off = base + start * PAGE;
-                let run = staged[start..cursor].as_flattened_mut();
-                let n = run.len().min(size - off);
-                if fs.read_ext4_range(node, disk.media, off as u64, &mut run[..n])? != n {
-                    return Err(5);
-                }
-                run[n..].fill(0);
+        self.stage_aliases(&plan, count, disk.staging, ready, |start, run| {
+            let off = base + start * PAGE;
+            let n = run.len().min(size - off);
+            if fs.read_ext4_range(node, disk.media, off as u64, &mut run[..n])? != n {
+                return Err(5);
             }
+            run[n..].fill(0);
+            Ok(())
+        })?;
+        if let Err(error) = fs.pin_shared(node, plan.missing) {
+            self.clear_unpublished(&plan, count);
+            return Err(error);
         }
-        fs.pin_shared(node, plan.missing)?;
-        self.install_aliases(s, map, &plan, |off, dst| {
-            dst.copy_from_slice(&staged[(off - base) / PAGE]);
-        });
+        self.install_aliases(s, map, &plan);
         Ok(())
     }
 
@@ -65,7 +99,7 @@ impl Memory {
             return;
         }
         let mut data = [0; PAGE];
-        for (slot, page) in self.shared.pages.iter().enumerate() {
+        for (slot, page) in self.shared.live_pages().iter().enumerate() {
             if page.node != Some(node) {
                 continue;
             }
@@ -85,7 +119,7 @@ impl Memory {
         range: Range<usize>,
         bytes: Option<&[u8]>,
     ) {
-        for (slot, page) in self.shared.pages.iter().enumerate() {
+        for (slot, page) in self.shared.live_pages().iter().enumerate() {
             if page.node != Some(node) {
                 continue;
             }
@@ -130,7 +164,7 @@ impl Memory {
         if self.shared.used == 0 {
             return Ok(());
         }
-        let pages = &self.shared.pages;
+        let pages = self.shared.live_pages();
         // Submit each inode once. The VFS compares the selected pages
         // with the disk and stages changed bytes in a single transaction.
         let mut done = [false; SLOTS];

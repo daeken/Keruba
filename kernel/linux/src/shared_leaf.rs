@@ -5,28 +5,39 @@
 use super::super::shared::Entry;
 use super::{KERNEL, Mmu, PAGE, Perm, RO, clear, layout, publish};
 
-fn location(index: usize) -> usize {
-    assert!(index < layout::SHARED.len() / PAGE);
-    layout::SHARED.start + index * PAGE
-}
-
-fn descriptor(entry: Entry) -> u64 {
-    #[cfg(feature = "server-root")]
-    if let Some(index) = entry.text_index() {
-        return super::text_leaf::encode(index, entry.perm()).expect("immutable snapshot");
-    }
-    let base = location(entry.index()) as u64;
-    // EL0 data, non-global, inner-shareable, UXN and PXN.
-    const USER_PAGE: u64 = KERNEL | 0x843;
-    match entry.perm() {
-        Perm::None => base,
-        Perm::Read => base | USER_PAGE | RO,
-        Perm::Write => base | USER_PAGE,
-        Perm::Execute => unreachable!(),
-    }
-}
-
 impl Mmu {
+    fn location(&self, index: usize) -> usize {
+        let pa = layout::shared_cache_address(index).expect("shared cache index");
+        #[cfg(feature = "server-root")]
+        if layout::SHARED_EXTRA.contains(&pa) {
+            // Optional cache pages may be used only after CPU 0 has promoted
+            // the containing block from read-only loader input.
+            let block = pa / super::BLOCK;
+            assert_eq!(
+                self.tables.ram.get(block % 512),
+                (block * super::BLOCK) as u64 | KERNEL | 1,
+                "optional shared cache is disabled"
+            );
+        }
+        pa
+    }
+
+    fn shared_descriptor(&self, entry: Entry) -> u64 {
+        #[cfg(feature = "server-root")]
+        if let Some(index) = entry.text_index() {
+            return super::text_leaf::encode(index, entry.perm()).expect("immutable snapshot");
+        }
+        let base = self.location(entry.index()) as u64;
+        // EL0 data, non-global, inner-shareable, UXN and PXN.
+        const USER_PAGE: u64 = KERNEL | 0x843;
+        match entry.perm() {
+            Perm::None => base,
+            Perm::Read => base | USER_PAGE | RO,
+            Perm::Write => base | USER_PAGE,
+            Perm::Execute => unreachable!(),
+        }
+    }
+
     pub(in super::super) fn verify_alias(
         &self,
         slot: usize,
@@ -36,7 +47,10 @@ impl Mmu {
     ) {
         let u = &self.tables.users[slot];
         assert_eq!(u.l2.get(va / super::BLOCK), u.leaves[region].descriptor());
-        assert_eq!(u.leaves[region].get(va / PAGE % 512), descriptor(entry));
+        assert_eq!(
+            u.leaves[region].get(va / PAGE % 512),
+            self.shared_descriptor(entry)
+        );
     }
 
     pub(in super::super) fn add_alias(
@@ -46,10 +60,11 @@ impl Mmu {
         va: usize,
         entry: Entry,
     ) {
+        let word = self.shared_descriptor(entry);
         let leaf = &mut self.tables.users[slot].leaves[region];
         let i = va / PAGE % 512;
         assert_eq!(leaf.get(i), 0);
-        leaf.set(i, descriptor(entry));
+        leaf.set(i, word);
         publish();
         self.verify_alias(slot, region, va, entry);
     }
@@ -69,7 +84,11 @@ impl Mmu {
         // SAFETY: location checks the entire dedicated frame. CPU 0 alone
         // can access file bytes while user aliases are stopped.
         unsafe {
-            core::ptr::copy_nonoverlapping(location(index) as *const u8, out.as_mut_ptr(), PAGE)
+            core::ptr::copy_nonoverlapping(
+                self.location(index) as *const u8,
+                out.as_mut_ptr(),
+                PAGE,
+            )
         };
     }
 
@@ -80,14 +99,14 @@ impl Mmu {
         unsafe {
             core::ptr::copy_nonoverlapping(
                 bytes.as_ptr(),
-                (location(index) + offset) as *mut u8,
+                (self.location(index) + offset) as *mut u8,
                 bytes.len(),
             )
         };
     }
 
     pub(in super::super) fn scrub_cache(&mut self, index: usize) {
-        let ptr = location(index) as *mut u8;
+        let ptr = self.location(index) as *mut u8;
         // SAFETY: every leaf for this frame has been withdrawn. The
         // physical window is disjoint from the image and boot inputs.
         unsafe { core::ptr::write_bytes(ptr, 0, PAGE) };

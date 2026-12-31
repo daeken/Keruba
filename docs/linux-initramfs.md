@@ -113,9 +113,14 @@ area occupies `0x5dc00000..0x5f000000`. Another 4,095 pages at
 `0x5f000000..0x5ffff000` hold immutable text snapshots. CPU 0 has a
 40 MiB stack on Server.
 
-All additional regions are excluded from the input mapping. Overlapping
-FDT or initrd inputs are rejected. Only CPU 0 maps the shared file frames
-and both VFS areas writable and non-executable in its privileged map.
+Boot admission rejects an FDT or initrd overlapping those fixed regions.
+On Server, `0x48200000..0x4a000000` can supply another 30 MiB of shared
+file frames. This space starts just beyond the usual 2 MiB FDT allowance.
+If either input overlaps it, the entire optional area stays read-only and
+the file cache retains its original capacity. Otherwise CPU 0 removes
+the read-only entries, invalidates the old translations and installs
+writable, non-executable entries before starting any secondary.
+Only CPU 0 maps shared file frames and the VFS areas in its privileged map.
 Private banks have no identity mapping. The [descriptor proof](../verification/retirement/README.md)
 covers private frame words in the one-, two- and four-bank builds.
 The boot checks, shared mappings and hardware interpretation need

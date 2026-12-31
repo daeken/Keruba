@@ -251,6 +251,24 @@ impl Tables {
         // SAFETY: the identity mappings cover all CPU 0 bootstrap state.
         unsafe { enable_mmu(self.root.descriptor() & !3) }
     }
+
+    #[cfg(feature = "server-root")]
+    fn enable_extra_shared_cache(&mut self) {
+        // Boot admission has excluded both loader inputs from this region.
+        // CPU 0 is still on the bootstrap root and no workers have started.
+        // Break the old read-only descriptors before changing permissions.
+        for pa in layout::SHARED_EXTRA.step_by(BLOCK) {
+            let slot = (pa / BLOCK) % 512;
+            assert_eq!(self.worker_ram.get(slot), 0);
+            assert_eq!(self.ram.get(slot), pa as u64 | KERNEL | RO | 1);
+            self.ram.set(slot, 0);
+        }
+        invalidate();
+        for pa in layout::SHARED_EXTRA.step_by(BLOCK) {
+            self.ram.set((pa / BLOCK) % 512, pa as u64 | KERNEL | 1);
+        }
+        publish();
+    }
 }
 
 /// Entered once per CPU with its private root and an identity-mapped stack.
@@ -341,6 +359,10 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
             poweroff()
         }
     };
+    #[cfg(feature = "server-root")]
+    if plan.extra_shared {
+        tables.enable_extra_shared_cache();
+    }
     // SAFETY: single owner, validated immutable archive, distinct BSS arenas.
     unsafe {
         start_personality(
@@ -352,6 +374,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
                 cpus,
                 audit,
                 root,
+                #[cfg(feature = "server-root")]
+                extra_shared: plan.extra_shared,
                 archive: plan.archive,
             },
         )
@@ -382,6 +406,11 @@ const _: () = {
     }
     #[cfg(not(feature = "large-root"))]
     assert!(FRAMES == user_leaf::FRAME_COUNT);
+    #[cfg(feature = "server-root")]
+    {
+        assert!(layout::SHARED_EXTRA.start.is_multiple_of(BLOCK));
+        assert!(layout::SHARED_EXTRA.end.is_multiple_of(BLOCK));
+    }
 };
 
 fn clear(table: &mut Table, i: usize) {

@@ -160,14 +160,21 @@ assumptions remains open.
 Both AArch64 Ubuntu builds let processes use `MAP_SHARED` on regular
 files on ext4 and tmpfs. Ubuntu's journal daemon maps a file
 header and keeps using it while `fallocate` extends the file. The
-[shared page pool](linux-initramfs.md) has 16 MiB separate from the
-file data arena (16 MiB on `--large-root` or 44 MiB on `--server-root`).
-A mapped file may be larger than either pool.
+[shared page pool](linux-initramfs.md) has 16 MiB. On Server it grows
+to 46 MiB if the boot inputs leave the optional area free. This lets a
+single process map a 31.6 MiB library while journald has its journal
+mapped. At most 16 MiB of distinct pages can carry write permission or
+the right to request it later, keeping writeback within the original
+budget. The file data arena is separate (16 MiB on `--large-root` or
+44 MiB on `--server-root`). Files can be larger than either pool.
 
 When admitting a mapping, Keruba makes one pass over the page table
-in the shared pool to find existing aliases. It stages missing pages
-from the resident file or reads contiguous runs from disk. Dirty aliases
-retain their current bytes. Pages that have never been user-writable can
+in the shared pool to find existing aliases. It reserves empty slots
+for missing pages, then fills them from the resident file or in batches
+through the disk staging buffer. If a later read fails, only the new
+frames are scrubbed. The old mapping stays in place until all reads and
+inode pins succeed, including for `MAP_FIXED`. Dirty aliases retain
+their current bytes. Pages that have never been user-writable can
 skip disk writeback. A page that has allowed stores keeps that status
 until its final release, even if a later `mprotect` removes write access.
 

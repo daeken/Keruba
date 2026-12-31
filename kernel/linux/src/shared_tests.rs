@@ -349,3 +349,119 @@ fn executable_span_shares_only_the_file_prefix_and_preserves_eof_faults() {
     m.shared.assert_drained();
     assert_eq!(m.available(), free);
 }
+
+#[test]
+fn a_late_read_error_scrubs_only_unpublished_frames_before_fixed_replacement() {
+    let mut ram = [0; PAGE * 8];
+    let (mut fs, node) = file(&mut ram);
+    fs.fallocate_tmpfs(node, 0, 0, (6 * PAGE) as i64).unwrap();
+    let mut m = test_bank();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+    let old = VA + PAGE;
+    m.map_shared(
+        &mut s,
+        &mut fs,
+        Mapping {
+            offset: PAGE,
+            ..mapping(node, old)
+        },
+    )
+    .unwrap();
+    m.write(&s, old, b"live").unwrap();
+
+    let map = Mapping {
+        range: VA..VA + 6 * PAGE,
+        replace: true,
+        perm: Perm::Read,
+        writable: false,
+        ..mapping(node, VA)
+    };
+    let plan = m.check_aliases(&s, &map, 6 * PAGE).unwrap();
+    assert_eq!(plan.missing, 5);
+    let mut staging = [[0; PAGE]; 2];
+    assert_eq!(
+        m.stage_aliases(&plan, 6, &mut [], false, |_, _| unreachable!()),
+        Err(NO_MEMORY)
+    );
+    let mut calls = Vec::new();
+    let result = m.stage_aliases(&plan, 6, &mut staging, false, |i, data| {
+        calls.push((i, data.len() / PAGE));
+        data.fill(0xcd);
+        if i == 4 { Err(5) } else { Ok(()) }
+    });
+    assert_eq!(result, Err(5));
+    assert_eq!(calls, [(0, 1), (2, 2), (4, 2)]);
+    assert_eq!(m.shared.used, 1);
+    assert_eq!(m.shared.write_reserved, 1);
+    for (_, slot) in plan.fresh(4) {
+        let mut page = [0xff; PAGE];
+        m.mmu.load_cache(slot, &mut page);
+        assert_eq!(page, [0; PAGE]);
+    }
+    let mut data = [0; 4];
+    assert!(!m.mapped(&s, VA));
+    m.read(&s, old, &mut data).unwrap();
+    assert_eq!(&data, b"live");
+    m.write(&s, old, b"keep").unwrap();
+
+    m.stage_aliases(&plan, 6, &mut staging, false, |i, data| {
+        for (j, page) in data.chunks_mut(PAGE).enumerate() {
+            page.fill((i + j) as u8);
+        }
+        Ok(())
+    })
+    .unwrap();
+    fs.pin_shared(node, plan.missing).unwrap();
+    m.install_aliases(&mut s, map, &plan);
+    m.read(&s, old, &mut data).unwrap();
+    assert_eq!(&data, b"keep");
+    assert_eq!(m.write(&s, old, b"hold"), Err(BAD_ADDRESS));
+    m.read(&s, VA + 6 * PAGE - 4, &mut data).unwrap();
+    assert_eq!(data, [5; 4]);
+    assert_eq!(m.shared.used, 6);
+    assert_eq!(m.shared.write_reserved, 1);
+    m.destroy(s);
+    m.release_idle(&mut fs);
+    m.shared.assert_drained();
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn optional_file_cache_stays_disjoint_from_text_and_preserves_writeback_budget() {
+    let mut ram = [0; PAGE * 3];
+    let (_fs, node) = file(&mut ram);
+    let mut m = test_bank();
+    let s = m.space().unwrap();
+    m.activate(&s);
+    let size = SLOTS * PAGE;
+    let mut map = Mapping {
+        range: VA..VA + size,
+        perm: Perm::Read,
+        writable: false,
+        ..mapping(node, VA)
+    };
+    assert_eq!(m.check_aliases(&s, &map, size).err(), Some(NO_MEMORY));
+    m.enable_extra_shared();
+    let plan = m.check_aliases(&s, &map, size).unwrap();
+    assert_eq!(plan.missing, SLOTS);
+    for (page, slot) in plan.fresh(SLOTS) {
+        assert_eq!(page, slot);
+        let entry = Entry::new(slot, Perm::Read, false);
+        assert_eq!(entry.index(), slot);
+        assert_eq!(entry.text_index(), None);
+        assert!(!entry.allows(Perm::Write));
+    }
+    for i in 0..TEXT_SLOTS {
+        let entry = Entry::new(SLOTS + i, Perm::Execute, false);
+        assert_eq!(entry.text_index(), Some(i));
+        assert_eq!(entry.perm(), Perm::Execute);
+    }
+    map.writable = true;
+    map.range.end = VA + BASE_SLOTS * PAGE;
+    assert!(m.check_aliases(&s, &map, size).is_ok());
+    map.range.end += PAGE;
+    assert_eq!(m.check_aliases(&s, &map, size).err(), Some(NO_MEMORY));
+    m.destroy(s);
+    m.shared.assert_drained();
+}

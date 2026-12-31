@@ -20,6 +20,36 @@ pub const POOL_EXTRA: Range<usize> = 0x4a00_0000..0x4e00_0000;
 pub const SHARED: Range<usize> = POOL_EXTRA.end..0x4f00_0000;
 #[cfg(keruba_shared)]
 const _: () = assert!(SHARED.start < SHARED.end && SHARED.end <= RAM.end);
+/// Server can lend this region to the file cache after checking the loader inputs.
+#[cfg(keruba_shared)]
+pub const SHARED_EXTRA: Range<usize> = if cfg!(feature = "server-root") {
+    0x4820_0000..0x4a00_0000
+} else {
+    POOL_EXTRA.start..POOL_EXTRA.start
+};
+#[cfg(keruba_shared)]
+const _: () = {
+    assert!(INPUTS.start + MAX_DTB <= SHARED_EXTRA.start);
+    assert!(SHARED_EXTRA.start <= SHARED_EXTRA.end);
+    assert!(SHARED_EXTRA.end <= POOL_EXTRA.start && POOL_EXTRA.end <= SHARED.start);
+    assert!(SHARED_EXTRA.start.is_multiple_of(PAGE) && SHARED_EXTRA.end.is_multiple_of(PAGE));
+};
+
+/// Physical page for a cache index. The caller must enable the optional bank
+/// before using indices beyond the ordinary cache.
+#[cfg(keruba_shared)]
+pub fn shared_cache_address(index: usize) -> Option<usize> {
+    let ordinary = SHARED.len() / PAGE;
+    if index < ordinary {
+        return Some(SHARED.start + index * PAGE);
+    }
+    let extra = index - ordinary;
+    if extra < SHARED_EXTRA.len() / PAGE {
+        return Some(SHARED_EXTRA.start + extra * PAGE);
+    }
+    None
+}
+
 /// Optional supervisor-only VFS tables and staging arena. Contiguous with
 /// the shared pool so both loader inputs can be checked against one span.
 #[cfg(keruba_shared)]
@@ -84,6 +114,8 @@ pub struct Plan {
     pub pool: Range<usize>,
     #[cfg(all(feature = "large-root", not(keruba_x86)))]
     pub extra_pool: Range<usize>,
+    #[cfg(feature = "server-root")]
+    pub extra_shared: bool,
     pub archive: Range<usize>,
 }
 
@@ -99,6 +131,14 @@ pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
 #[cfg(all(feature = "large-root", not(keruba_x86)))]
 fn extra_overlaps(start: usize, end: usize) -> bool {
     start < end && start < TEXT.end && POOL_EXTRA.start < end
+}
+
+#[cfg(feature = "server-root")]
+fn shared_extra_available(dtb: Range<usize>, supplied_initrd: Range<usize>) -> bool {
+    let overlaps = |extent: Range<usize>| {
+        !extent.is_empty() && extent.start < SHARED_EXTRA.end && SHARED_EXTRA.start < extent.end
+    };
+    !overlaps(dtb) && !overlaps(supplied_initrd)
 }
 
 /// The whole linked image, including tables, RAM filesystem arena, guard,
@@ -133,6 +173,9 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
         pool: checked.pool.start..checked.pool.end,
         #[cfg(all(feature = "large-root", not(keruba_x86)))]
         extra_pool: POOL_EXTRA,
+        // Use the supplied initrd extent even when the archive is unused.
+        #[cfg(feature = "server-root")]
+        extra_shared: shared_extra_available(dtb..dtb + len, boot.initrd_start..boot.initrd_end),
         archive: checked.archive.start..checked.archive.end,
     })
 }
@@ -140,6 +183,67 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(keruba_shared)]
+    #[test]
+    fn cache_indices_end_at_each_banks_last_page() {
+        #[cfg(feature = "server-root")]
+        assert_eq!(SHARED_EXTRA, 0x4820_0000..0x4a00_0000);
+        #[cfg(not(feature = "server-root"))]
+        assert!(SHARED_EXTRA.is_empty());
+        let ordinary = SHARED.len() / PAGE;
+        assert_eq!(shared_cache_address(0), Some(SHARED.start));
+        assert_eq!(shared_cache_address(ordinary - 1), Some(SHARED.end - PAGE));
+        if SHARED_EXTRA.is_empty() {
+            assert_eq!(shared_cache_address(ordinary), None);
+        } else {
+            let end = ordinary + SHARED_EXTRA.len() / PAGE;
+            assert_eq!(shared_cache_address(ordinary), Some(SHARED_EXTRA.start));
+            assert_eq!(shared_cache_address(end - 1), Some(SHARED_EXTRA.end - PAGE));
+            assert_eq!(shared_cache_address(end), None);
+        }
+        assert_eq!(shared_cache_address(usize::MAX), None);
+    }
+
+    #[cfg(feature = "server-root")]
+    #[test]
+    fn overlapping_loader_inputs_disable_the_optional_cache_without_rejecting_boot() {
+        let mut boot = Boot {
+            ram_start: RAM.start,
+            ram_size: RAM.len(),
+            initrd_start: 0,
+            initrd_end: 0,
+            bootargs: b"root=/dev/vda rootfstype=ext4 rw init=/sbin/init",
+        };
+        let plan = |boot: &Boot<'_>, dtb, len| admit(boot, IMAGE.end, dtb, len).unwrap();
+        assert!(plan(&boot, INPUTS.start, MAX_DTB).extra_shared);
+        assert!(!plan(&boot, SHARED_EXTRA.start - 8, 40).extra_shared);
+        assert!(!plan(&boot, SHARED_EXTRA.end - 40, 40).extra_shared);
+
+        boot.bootargs = b"rdinit=/init";
+        boot.initrd_start = SHARED_EXTRA.start - PAGE;
+        boot.initrd_end = SHARED_EXTRA.start;
+        assert!(plan(&boot, INPUTS.start, 40).extra_shared);
+        boot.initrd_end += 1;
+        let overlapping = plan(&boot, INPUTS.start, 40);
+        assert!(!overlapping.extra_shared);
+        assert_eq!(overlapping.archive, boot.initrd_start..boot.initrd_end);
+
+        boot.initrd_start = SHARED_EXTRA.end - PAGE;
+        boot.initrd_end = SHARED_EXTRA.end;
+        assert!(!plan(&boot, INPUTS.start, 40).extra_shared);
+        let dtb = INPUTS.start..INPUTS.start + 40;
+        // The eligibility test sees the raw reservation, independently of
+        // whether boot selection passes that initrd to the personality.
+        assert!(!shared_extra_available(
+            dtb.clone(),
+            boot.initrd_start..boot.initrd_end
+        ));
+        assert!(shared_extra_available(
+            dtb,
+            SHARED_EXTRA.end..SHARED_EXTRA.end + PAGE
+        ));
+    }
 
     #[cfg(all(feature = "large-root", not(keruba_x86)))]
     #[test]

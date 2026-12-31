@@ -59,6 +59,8 @@ struct Inputs {
     cpus: usize,
     audit: bool,
     root: Option<bool>,
+    #[cfg(feature = "server-root")]
+    extra_shared: bool,
     archive: core::ops::Range<usize>,
 }
 
@@ -74,6 +76,8 @@ unsafe fn start_personality(
         cpus,
         audit,
         root,
+        #[cfg(feature = "server-root")]
+        extra_shared,
         archive,
     } = inputs;
     let archive = if let Some(ro) = root {
@@ -118,6 +122,12 @@ unsafe fn start_personality(
             &mut *addr_of_mut!(SHARED_TABLES)
         },
     );
+    #[cfg(feature = "server-root")]
+    let mut memory = memory;
+    #[cfg(feature = "server-root")]
+    if extra_shared {
+        memory.enable_extra_shared();
+    }
     // SAFETY: one bootstrap entry, transport pages mapped above. The
     // disk profile reserves a distinct queue and DMA storage for the disk.
     #[cfg(feature = "disk")]

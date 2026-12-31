@@ -15,22 +15,29 @@ mod disk;
 #[path = "text_snapshot.rs"]
 mod text;
 use keruba_linux::{
-    layout::SHARED,
+    layout::{SHARED, SHARED_EXTRA},
     vfs::{Node, Vfs},
 };
 
-pub(super) const SLOTS: usize = (SHARED.end - SHARED.start) / PAGE;
+const BASE_SLOTS: usize = (SHARED.end - SHARED.start) / PAGE;
+pub(super) const SLOTS: usize = BASE_SLOTS + (SHARED_EXTRA.end - SHARED_EXTRA.start) / PAGE;
 const PAGES: usize = REGION / PAGE;
-const WRITE_ALLOWED: u16 = 1 << 13;
-const READ: u16 = 1 << 14;
-const WRITE: u16 = 1 << 15;
-const EXEC: u16 = READ | WRITE;
+// The small profile fits in a 16-bit entry. Server has two disjoint
+// file-cache windows plus the immutable text store.
+#[cfg(not(feature = "server-root"))]
+type Tag = u16;
+#[cfg(feature = "server-root")]
+type Tag = u32;
+const WRITE_ALLOWED: Tag = 1 << (Tag::BITS - 3);
+const READ: Tag = WRITE_ALLOWED << 1;
+const WRITE: Tag = READ << 1;
+const EXEC: Tag = READ | WRITE;
 const TEXT_SLOTS: usize =
     (keruba_linux::layout::TEXT.end - keruba_linux::layout::TEXT.start) / PAGE;
 const _: () = assert!(SLOTS + TEXT_SLOTS < WRITE_ALLOWED as usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Entry(u16);
+pub(super) struct Entry(Tag);
 impl Entry {
     const EMPTY: Self = Self(0);
 
@@ -46,11 +53,11 @@ impl Entry {
             _ => unreachable!(),
         };
         let rights = if writable { WRITE_ALLOWED } else { 0 };
-        Self((index + 1) as u16 | flags | rights)
+        Self((index + 1) as Tag | flags | rights)
     }
 
     pub(super) fn index(self) -> usize {
-        usize::from(self.0 & (WRITE_ALLOWED - 1)) - 1
+        (self.0 & (WRITE_ALLOWED - 1)) as usize - 1
     }
     pub(super) fn text_index(self) -> Option<usize> {
         self.index().checked_sub(SLOTS)
@@ -84,6 +91,9 @@ struct Page {
     // Stays set across mprotect and partial unmaps until the final scrub.
     // Kernel updates to read-only aliases already came from the file.
     user_writable: bool,
+    // An O_RDWR alias may acquire write access with mprotect. Reserve
+    // writeback capacity even before the first writable user leaf.
+    write_reserved: bool,
 }
 impl Page {
     const EMPTY: Self = Self {
@@ -91,6 +101,7 @@ impl Page {
         offset: 0,
         users: 0,
         user_writable: false,
+        write_reserved: false,
     };
 }
 
@@ -98,15 +109,32 @@ impl Page {
 /// once, then share it across read staging and publication. No acquisition
 /// or release can race this plan on the serialized mapping path.
 struct AliasPlan {
-    existing: [u16; SLOTS],
+    slots: [u16; SLOTS],
     missing: usize,
 }
+const FRESH: u16 = 1 << 15;
+const _: () = assert!(SLOTS < FRESH as usize);
+
 impl AliasPlan {
     fn at(&self, page: usize) -> Option<usize> {
-        usize::from(self.existing[page]).checked_sub(1)
+        let entry = self.slots[page];
+        if entry & FRESH == 0 {
+            usize::from(entry).checked_sub(1)
+        } else {
+            None
+        }
+    }
+
+    fn slot(&self, page: usize) -> usize {
+        usize::from(self.slots[page] & !FRESH) - 1
+    }
+
+    fn fresh(&self, count: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        (0..count)
+            .filter(|&i| self.at(i).is_none())
+            .map(|i| (i, self.slot(i)))
     }
 }
-const _: () = assert!(SLOTS <= u16::MAX as usize);
 
 pub(super) struct Tables {
     entries: [[[Entry; PAGES]; REGIONS]; SPACES],
@@ -114,6 +142,10 @@ pub(super) struct Tables {
     #[cfg(feature = "server-root")]
     snapshots: text::Store,
     used: usize,
+    // Exclusive upper bound on live slots. Keep small maps cheap.
+    upper: usize,
+    write_reserved: usize,
+    extra: bool,
     pending: bool,
 }
 impl Tables {
@@ -123,26 +155,63 @@ impl Tables {
         #[cfg(feature = "server-root")]
         snapshots: text::Store::EMPTY,
         used: 0,
+        upper: 0,
+        write_reserved: 0,
+        extra: false,
         pending: false,
     };
+    fn capacity(&self) -> usize {
+        if self.extra { SLOTS } else { BASE_SLOTS }
+    }
+    fn live_pages(&self) -> &[Page] {
+        &self.pages[..self.upper]
+    }
     fn plan(&self, node: Node, start: usize, end: usize) -> AliasPlan {
         let mut plan = AliasPlan {
-            existing: [0; SLOTS],
+            slots: [0; SLOTS],
             missing: (end - start) / PAGE,
         };
         if self.used != 0 {
-            for (slot, page) in self.pages.iter().enumerate() {
+            for (slot, page) in self.live_pages().iter().enumerate() {
                 if page.node == Some(node) && (start..end).contains(&page.offset) {
                     let i = (page.offset - start) / PAGE;
-                    assert_eq!(plan.existing[i], 0);
-                    plan.existing[i] = (slot + 1) as u16;
+                    assert_eq!(plan.slots[i], 0);
+                    plan.slots[i] = (slot + 1) as u16;
                     plan.missing -= 1;
                 }
             }
         }
         plan
     }
+    // Claim only unoccupied slots, without changing any page or mapping.
+    // The original 16 MiB bound on possible writeback remains in force.
+    fn assign(&self, plan: &mut AliasPlan, count: usize, writable: bool) -> Result<()> {
+        if plan.missing > self.capacity() - self.used {
+            return Err(NO_MEMORY);
+        }
+        let mut free = self.pages[..self.capacity()]
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.node.is_none());
+        let mut writers = self.write_reserved;
+        for i in 0..count {
+            let reserved = if let Some(index) = plan.at(i) {
+                self.pages[index].write_reserved
+            } else {
+                let (index, _) = free.next().expect("checked free file-cache capacity");
+                plan.slots[i] = FRESH | (index + 1) as u16;
+                false
+            };
+            writers += usize::from(writable && !reserved);
+        }
+        if writers > BASE_SLOTS {
+            return Err(NO_MEMORY);
+        }
+        Ok(())
+    }
     pub(super) fn assert_drained(&self) {
+        assert_eq!(self.write_reserved, 0);
+        assert_eq!(self.upper, 0);
         assert_eq!(self.used, 0);
         #[cfg(feature = "server-root")]
         self.snapshots.assert_drained();
@@ -158,6 +227,12 @@ impl Tables {
 }
 
 impl Memory {
+    #[cfg(feature = "server-root")]
+    pub(super) fn enable_extra_shared(&mut self) {
+        assert!(self.shared.used == 0 && !self.shared.extra);
+        self.shared.extra = true;
+    }
+
     pub(super) fn alias(&self, s: &Space, addr: usize) -> Option<Entry> {
         if s.shared == 0 {
             return None;
@@ -227,6 +302,11 @@ impl Memory {
             }
         } else {
             let page = &mut self.shared.pages[e.index()];
+            if e.writable() && !page.write_reserved {
+                page.write_reserved = true;
+                self.shared.write_reserved += 1;
+                assert!(self.shared.write_reserved <= BASE_SLOTS);
+            }
             page.users += 1;
             page.user_writable |= e.perm() == Perm::Write;
         }
@@ -289,7 +369,7 @@ impl Memory {
         if stop > size.checked_next_multiple_of(PAGE).ok_or(75)? {
             return Err(95);
         }
-        if (end - start) / PAGE > SLOTS {
+        if (end - start) / PAGE > self.shared.capacity() {
             return Err(NO_MEMORY);
         }
         if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
@@ -302,10 +382,9 @@ impl Memory {
         if needed > s.regions.iter().filter(|r| r.base == super::EMPTY).count() {
             return Err(NO_MEMORY);
         }
-        let plan = self.shared.plan(node, offset, stop);
-        if plan.missing > SLOTS - self.shared.used {
-            return Err(NO_MEMORY);
-        }
+        let mut plan = self.shared.plan(node, offset, stop);
+        self.shared
+            .assign(&mut plan, (end - start) / PAGE, writable)?;
         Ok(plan)
     }
 
@@ -320,20 +399,20 @@ impl Memory {
         let plan = self.check_aliases(s, &map, size)?;
         fs.pin_shared(node, plan.missing)?;
         let file = fs.regular(node).expect("pinned tmpfs file");
-        self.install_aliases(s, map, &plan, |off, dst| {
+        for (i, slot) in plan.fresh(map.range.len() / PAGE) {
+            let off = map.offset + i * PAGE;
             let n = PAGE.min(size - off);
-            dst[..n].copy_from_slice(&file[off..off + n]);
-        });
+            let mut data = [0; PAGE];
+            data[..n].copy_from_slice(&file[off..off + n]);
+            self.mmu.store_cache(slot, 0, &data);
+        }
+        self.install_aliases(s, map, &plan);
         Ok(())
     }
 
-    fn install_aliases(
-        &mut self,
-        s: &mut Space,
-        map: Mapping,
-        plan: &AliasPlan,
-        mut fill: impl FnMut(usize, &mut [u8; PAGE]),
-    ) {
+    // All new frames have been populated without publishing a leaf. No
+    // fallible operations remain, including on the MAP_FIXED path.
+    fn install_aliases(&mut self, s: &mut Space, map: Mapping, plan: &AliasPlan) {
         let Mapping {
             range: Range { start, end },
             node,
@@ -342,32 +421,22 @@ impl Memory {
             writable,
             replace,
         } = map;
-        let stop = offset + (end - start);
         if replace {
             self.unmap(s, start, end).expect("checked shared range");
         }
-        let mut next = 0;
-        for off in (offset..stop).step_by(PAGE) {
-            let index = match plan.at((off - offset) / PAGE) {
-                Some(i) => i,
-                None => {
-                    while self.shared.pages[next].node.is_some() {
-                        next += 1;
-                    }
-                    let mut data = [0; PAGE];
-                    fill(off, &mut data);
-                    self.mmu.store_cache(next, 0, &data);
-                    self.shared.pages[next] = Page {
-                        node: Some(node),
-                        offset: off,
-                        users: 0,
-                        user_writable: false,
-                    };
-                    self.shared.used += 1;
-                    next
-                }
-            };
-            self.attach_alias(s, start + off - offset, Entry::new(index, perm, writable));
+        for (i, va) in (start..end).step_by(PAGE).enumerate() {
+            let index = plan.slot(i);
+            if plan.at(i).is_none() {
+                assert!(self.shared.pages[index].node.is_none());
+                self.shared.pages[index] = Page {
+                    node: Some(node),
+                    offset: offset + i * PAGE,
+                    ..Page::EMPTY
+                };
+                self.shared.used += 1;
+                self.shared.upper = self.shared.upper.max(index + 1);
+            }
+            self.attach_alias(s, va, Entry::new(index, perm, writable));
         }
     }
 
@@ -375,7 +444,7 @@ impl Memory {
         if !fs.has_shared_pages(node) || fs.on_ext4(node) {
             return;
         }
-        for (i, page) in self.shared.pages.iter().enumerate() {
+        for (i, page) in self.shared.live_pages().iter().enumerate() {
             if page.node == Some(node)
                 && page.offset < range.end
                 && page.offset + PAGE > range.start
@@ -400,7 +469,7 @@ impl Memory {
             return;
         }
         let data = fs.regular(node).expect("mapped regular inode");
-        for (i, page) in self.shared.pages.iter().enumerate() {
+        for (i, page) in self.shared.live_pages().iter().enumerate() {
             if page.node != Some(node) {
                 continue;
             }
@@ -428,7 +497,10 @@ impl Memory {
     }
 
     fn release_idle(&mut self, fs: &mut Vfs<'_>) {
-        for (i, page) in self.shared.pages.iter_mut().enumerate() {
+        for (i, page) in self.shared.pages[..self.shared.upper]
+            .iter_mut()
+            .enumerate()
+        {
             if let Some(node) = page.node
                 && page.users == 0
             {
@@ -438,10 +510,14 @@ impl Memory {
                     fs.writeback_shared(node, page.offset, &data);
                 }
                 self.mmu.scrub_cache(i);
+                self.shared.write_reserved -= usize::from(page.write_reserved);
                 *page = Page::EMPTY;
                 self.shared.used -= 1;
                 fs.unpin_shared(node);
             }
+        }
+        while self.shared.upper > 0 && self.shared.pages[self.shared.upper - 1].node.is_none() {
+            self.shared.upper -= 1;
         }
         self.shared.pending = false;
     }
