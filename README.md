@@ -77,6 +77,14 @@ running out of file descriptors and commits a row to SQLite on each start.
 After a clean shutdown, Linux and Keruba could each read the other's five
 rows and previous boot journal on both architectures.
 
+**Disk activity can still stall other programs.** During eight large
+`fsync` calls, the 99th percentile for a small pipe round trip reached
+0.53 seconds in one four-CPU x86 KVM run. Even a worker that has finished
+can wait for CPU 0 to collect its result. The [measurements](compat/latency/README.md)
+include Linux controls, timers, fork/exec and shared writes on both architectures.
+An optional [diagnostic build](compat/diagnostics/README.md) records the
+last calls, waits and disk errors without putting them on the console.
+
 [![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 
 [See the SSH session and package install](docs/images/alpine-aarch64-ssh.png)

@@ -1,5 +1,43 @@
 # Reading the Linux observations
 
+## What other programs wait for
+
+The [first latency series](latency-20261231.json) has one standard and
+one diagnostic pair of boots at each setting. The standard Keruba image
+is from `308d00b`. The measurements below use the standard builds. A pair
+runs the [same checked work](../latency/README.md) on Linux 6.12.121
+and Keruba, with 128 pipe and 128 timer samples per phase on each.
+Here are the guest-clock 99th percentiles in milliseconds while the
+writer issues eight `fsync` calls.
+
+| Guest machine | Linux pipe | Keruba pipe | Linux timer late | Keruba timer late |
+| --- | ---: | ---: | ---: | ---: |
+| AArch64 TCG, 1 CPU | 7.28 | 10,349.83 | 7.33 | 10,347.82 |
+| AArch64 TCG, 4 CPUs | 13.05 | 8,297.29 | 11.09 | 10,564.03 |
+| x86-64 KVM, 1 CPU | 0.006 | 503.93 | 0.048 | 502.23 |
+| x86-64 KVM, 4 CPUs | 0.048 | 532.17 | 0.023 | 530.53 |
+
+The second series used the optional counters in `b5d491f`. Every Keruba
+boot issued 18,138 reads (82,169,856 bytes), 1,351 writes (68,640,768
+bytes) and 130 flushes across all phases. The four-CPU runs had up to
+three outstanding worker tickets. The longest delay between release
+and collection was 4.88 s on Arm and 596 ms on x86. All tickets came
+back. Every disk passed offline checks, including the contents of all
+24 MiB written by the two workloads.
+
+The timings include emulation and host load. Arm times varied by seconds
+between runs, so these are individual observations. The JSON preserves
+per-run hashes, overlap counts and distributions for all phases. The
+earlier single-sampler experiments are excluded because a slow pipe
+reply could prevent the next timer from being armed during the work.
+
+The [diagnostic controls](diagnostics-20261231.json) separately exercise
+five checks per machine at `b5d491f`. A stopped pipe read, a recovered
+descriptor limit and two different single-flush failures were identified
+from the [kernel counters](../diagnostics/README.md) alone. A fifth
+clean case passed shutdown, filesystem and byte checks. A deliberate
+timeout and two reported I/O errors per machine are expected here.
+
 ## Threads on Ubuntu
 
 [Native pthreads](threads-20261231/native.json) and

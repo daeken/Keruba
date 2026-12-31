@@ -1,0 +1,2428 @@
+{
+  "schema": "keruba-diagnostic-series/1",
+  "feature": "diagnostics",
+  "source": "b5d491fc80b96545ad66cf6102af7b1297011bab",
+  "notes": "Binaries built before final module declaration sorting. Active rows included only for the deliberate blocked read. Each injected EIO is a required negative control.",
+  "machines": [
+    {
+      "schema": "keruba-diagnostic-check/1",
+      "arch": "aarch64",
+      "cpus": 1,
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "runs": [
+        {
+          "case": "fd-limit",
+          "status": 0,
+          "sha256": "b873ece86a70ba7db2112a4b7f01121f0998f9762ea2f9ea9ae6b9586d868d10",
+          "image": "528183e32676d65f83d1a89bf3977fd5e7e0de2a5d4574ecb397552855162dc9",
+          "fixture": "159c113fbe5ab69cdca65c0fb24afc3ccd83edcbe7f7fa9d2ca8942c9bbd90d4",
+          "serial": "8c323690820320bbdb85a5fa8958d786185d6519702e6b5c6c75b17ccf9a3974",
+          "state": "powered-off",
+          "counters": {
+            "events": 265,
+            "overwritten": 0,
+            "calls": 133,
+            "returned": 132,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 2226704,
+            "max_attempt_ns": 1154000,
+            "slowest_call": 1,
+            "slowest_operation": 64,
+            "serving": 133,
+            "last_event_ns": 48484000,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 1,
+            "limit_errors": 1,
+            "first_limit_errno": 24,
+            "first_limit_call": 64,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 64,
+              "capacity": 64
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 3,
+              "capacity": 256
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 16
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 16384
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 16
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": []
+        },
+        {
+          "case": "blocked-read",
+          "status": "timeout",
+          "sha256": "eb5d80ed1450d43ca45c69870541ad12d944d32f5e9f547b4da8196894672b16",
+          "image": "528183e32676d65f83d1a89bf3977fd5e7e0de2a5d4574ecb397552855162dc9",
+          "fixture": "01a8592f80a147afa58c831f85461ecf520615147705dadc46fdec53a4695adb",
+          "serial": "3f3a9634f8292ebc87340a0e6f554b7c4c870761d8be8642b98cce9a59762d0b",
+          "state": "running",
+          "counters": {
+            "events": 8,
+            "overwritten": 0,
+            "calls": 4,
+            "returned": 3,
+            "blocked": 1,
+            "retries": 2174,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 63511184,
+            "max_attempt_ns": 1609008,
+            "slowest_call": 1,
+            "slowest_operation": 64,
+            "serving": 0,
+            "last_event_ns": 50450992,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "current_fds": {
+              "last": 5,
+              "peak": 5,
+              "capacity": 64
+            },
+            "open_files": {
+              "last": 5,
+              "peak": 5,
+              "capacity": 256
+            },
+            "pipes": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 16384
+            },
+            "waiting": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": [
+            {
+              "sequence": 8,
+              "call": 4,
+              "phase": "wait",
+              "slot": 0,
+              "tid": 1,
+              "principal": 2,
+              "cpu": 0,
+              "native": 63,
+              "operation": 63,
+              "category": "pipe-read",
+              "errno": 0,
+              "retries": 2174,
+              "start_ns": 50110000,
+              "observed_ns": 7958040992,
+              "elapsed_ns": 7907930992,
+              "service_ns": 61329184,
+              "attempt_ns": 6992
+            }
+          ]
+        },
+        {
+          "case": "shared-write",
+          "status": 0,
+          "sha256": "2f28191619e810d74688d51a7c3c47ffb50d3020b45a48ed7aac3bd2a36608c7",
+          "image": "874c09594ff2780334790711de6b6ca4cb406d2186eb96214804024ebb330dfe",
+          "fixture": "1ba0ea21efe097978428965b14f3a2b7b7d713aadeb116b06d2461b12067dd02",
+          "serial": "c78ee15bebcadbffb0aa0749beddce1c47cce4a346ec701f61bf2cce857319d9",
+          "state": "powered-off",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 65875008,
+            "max_attempt_ns": 48080000,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 378968000,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 45628016,
+              "max_ns": 10853008,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 4,
+              "total_ns": 6833984,
+              "max_ns": 2990992,
+              "bytes": 16384,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 5,
+              "total_ns": 70932992,
+              "max_ns": 35272992,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": [],
+          "e2fsck_sha256": "4f846928445e3b7aa7de1289a620a11ad3dac01dc5c320feedf034dba086a7f8",
+          "checked_bytes": 4096
+        },
+        {
+          "case": "deferred-failure",
+          "status": 0,
+          "sha256": "190442c44de747278045ceb757014cae3b3420abc5d58862178d54a1810f50c6",
+          "image": "874c09594ff2780334790711de6b6ca4cb406d2186eb96214804024ebb330dfe",
+          "fixture": "1ba0ea21efe097978428965b14f3a2b7b7d713aadeb116b06d2461b12067dd02",
+          "serial": "645ea8d8af52899423fcbf2d111a1d419ce0772f45e1c2bbe23dad912f2aadf4",
+          "state": "shutdown-error",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 34708960,
+            "max_attempt_ns": 19670000,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 405542992,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 5,
+            "first_writeback_call": 7,
+            "first_writeback_ns": 390052000,
+            "writeback_errors": 5,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 33426992,
+              "max_ns": 9242992,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 3,
+              "total_ns": 4592000,
+              "max_ns": 3537008,
+              "bytes": 12288,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 2,
+              "total_ns": 2294016,
+              "max_ns": 1377008,
+              "bytes": 0,
+              "errors": 1,
+              "last_errno": 5
+            }
+          },
+          "active": []
+        },
+        {
+          "case": "shutdown-failure",
+          "status": 0,
+          "sha256": "de89ef5347d2f8929008b0ab09666b306b7fec77fb200f6573fb58a4fb3e787f",
+          "image": "874c09594ff2780334790711de6b6ca4cb406d2186eb96214804024ebb330dfe",
+          "fixture": "1ba0ea21efe097978428965b14f3a2b7b7d713aadeb116b06d2461b12067dd02",
+          "serial": "aa69fc7937c0722787a6099a99a20e9b340a0879bce6ccaa89b880f05134c320",
+          "state": "shutdown-error",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 58579008,
+            "max_attempt_ns": 47548000,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 418090992,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 41338992,
+              "max_ns": 12882000,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 4,
+              "total_ns": 3506992,
+              "max_ns": 1341008,
+              "bytes": 16384,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 5,
+              "total_ns": 36559008,
+              "max_ns": 32704000,
+              "bytes": 0,
+              "errors": 1,
+              "last_errno": 5
+            }
+          },
+          "active": []
+        }
+      ]
+    },
+    {
+      "schema": "keruba-diagnostic-check/1",
+      "arch": "aarch64",
+      "cpus": 4,
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "runs": [
+        {
+          "case": "fd-limit",
+          "status": 0,
+          "sha256": "0232f3a0f5620595d9f1fe3cf841845c5d1135a3fb769b69efd423d547ef2dda",
+          "image": "528183e32676d65f83d1a89bf3977fd5e7e0de2a5d4574ecb397552855162dc9",
+          "fixture": "159c113fbe5ab69cdca65c0fb24afc3ccd83edcbe7f7fa9d2ca8942c9bbd90d4",
+          "serial": "daacf720a26bd57f08adfcc078b0406e8d9b4af4cd849337ccd1de461ac8b46c",
+          "state": "powered-off",
+          "counters": {
+            "events": 265,
+            "overwritten": 0,
+            "calls": 133,
+            "returned": 132,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 2258992,
+            "max_attempt_ns": 1154992,
+            "slowest_call": 1,
+            "slowest_operation": 64,
+            "serving": 133,
+            "last_event_ns": 60610992,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 1,
+            "limit_errors": 1,
+            "first_limit_errno": 24,
+            "first_limit_call": 64,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 64,
+              "capacity": 64
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 3,
+              "capacity": 256
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 16
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 16384
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 16
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": []
+        },
+        {
+          "case": "blocked-read",
+          "status": "timeout",
+          "sha256": "86669bbdd8091312c6875cbb085146a40250597dd3b73df8dfec8c1b3434ed07",
+          "image": "528183e32676d65f83d1a89bf3977fd5e7e0de2a5d4574ecb397552855162dc9",
+          "fixture": "01a8592f80a147afa58c831f85461ecf520615147705dadc46fdec53a4695adb",
+          "serial": "d762168ddd359b925e65731541e943b33245ffc1c1e498180441236e1e03ea8f",
+          "state": "running",
+          "counters": {
+            "events": 8,
+            "overwritten": 0,
+            "calls": 4,
+            "returned": 3,
+            "blocked": 1,
+            "retries": 2178,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 91382816,
+            "max_attempt_ns": 9620000,
+            "slowest_call": 4,
+            "slowest_operation": 63,
+            "serving": 0,
+            "last_event_ns": 90980992,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "current_fds": {
+              "last": 5,
+              "peak": 5,
+              "capacity": 64
+            },
+            "open_files": {
+              "last": 5,
+              "peak": 5,
+              "capacity": 256
+            },
+            "pipes": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 16384
+            },
+            "waiting": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": [
+            {
+              "sequence": 8,
+              "call": 4,
+              "phase": "wait",
+              "slot": 0,
+              "tid": 1,
+              "principal": 2,
+              "cpu": 0,
+              "native": 63,
+              "operation": 63,
+              "category": "pipe-read",
+              "errno": 0,
+              "retries": 2178,
+              "start_ns": 90524000,
+              "observed_ns": 7953076992,
+              "elapsed_ns": 7862552992,
+              "service_ns": 89105808,
+              "attempt_ns": 42000
+            }
+          ]
+        },
+        {
+          "case": "shared-write",
+          "status": 0,
+          "sha256": "b46f9e3eed175cb11e8b39ea6cfec0e0c398c48106f95123457d9260aacdd517",
+          "image": "874c09594ff2780334790711de6b6ca4cb406d2186eb96214804024ebb330dfe",
+          "fixture": "1ba0ea21efe097978428965b14f3a2b7b7d713aadeb116b06d2461b12067dd02",
+          "serial": "1e64bf7c3feb3c8fcec6fa181b8a4404497787856bde9086f6999eb17fb13410",
+          "state": "powered-off",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 51543008,
+            "max_attempt_ns": 39805008,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 367604000,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 32540000,
+              "max_ns": 5860992,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 4,
+              "total_ns": 6715008,
+              "max_ns": 4462000,
+              "bytes": 16384,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 5,
+              "total_ns": 65357008,
+              "max_ns": 23526992,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": [],
+          "e2fsck_sha256": "4f846928445e3b7aa7de1289a620a11ad3dac01dc5c320feedf034dba086a7f8",
+          "checked_bytes": 4096
+        },
+        {
+          "case": "deferred-failure",
+          "status": 0,
+          "sha256": "9ed167dd0ea0f3e32dd3ecb74a56a9a84a842c560df78e50fa928196a18bb5dd",
+          "image": "874c09594ff2780334790711de6b6ca4cb406d2186eb96214804024ebb330dfe",
+          "fixture": "1ba0ea21efe097978428965b14f3a2b7b7d713aadeb116b06d2461b12067dd02",
+          "serial": "faf658c2eaf997b400a636d872ceceecdb099e8712c0139b0b6abc9828ea16b1",
+          "state": "shutdown-error",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 37195984,
+            "max_attempt_ns": 15144000,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 404946000,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 5,
+            "first_writeback_call": 7,
+            "first_writeback_ns": 390914992,
+            "writeback_errors": 5,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 47244960,
+              "max_ns": 6792992,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 3,
+              "total_ns": 6328000,
+              "max_ns": 3714000,
+              "bytes": 12288,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 2,
+              "total_ns": 7917984,
+              "max_ns": 6252992,
+              "bytes": 0,
+              "errors": 1,
+              "last_errno": 5
+            }
+          },
+          "active": []
+        },
+        {
+          "case": "shutdown-failure",
+          "status": 0,
+          "sha256": "d0cb97e4d82780a6c0d036fb58c027e6a9af07f629b06c0f54b7797ea76a4c6d",
+          "image": "874c09594ff2780334790711de6b6ca4cb406d2186eb96214804024ebb330dfe",
+          "fixture": "1ba0ea21efe097978428965b14f3a2b7b7d713aadeb116b06d2461b12067dd02",
+          "serial": "2a191cb67c2b7fa28358b037d7ec869ef2f71cb3c00c206e29cab7605dca8751",
+          "state": "shutdown-error",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 20090992,
+            "max_attempt_ns": 10112000,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 301108992,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 13854960,
+              "max_ns": 2496000,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 4,
+              "total_ns": 2268000,
+              "max_ns": 772000,
+              "bytes": 16384,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 5,
+              "total_ns": 1619984,
+              "max_ns": 690000,
+              "bytes": 0,
+              "errors": 1,
+              "last_errno": 5
+            }
+          },
+          "active": []
+        }
+      ]
+    },
+    {
+      "schema": "keruba-diagnostic-check/1",
+      "arch": "x86_64",
+      "cpus": 1,
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "runs": [
+        {
+          "case": "fd-limit",
+          "status": 0,
+          "sha256": "e363b8ce39705c0f1f9071fa11d941d85db5711b5f19b18a6eebdf4db2c8e441",
+          "image": "ce374dc1eb1f7ae536747067025ef21d19b62b9b6c766414b5ca2a4f2e61b05d",
+          "fixture": "a98b9f91edae0508c6bbca648e3cdbe4fde8c737d16f1dd3c5737b253e6bad5c",
+          "serial": "19253acd1edf74af26a7fafaf8cb68dbda363b334ced9c871a2ebde62d06ab06",
+          "state": "powered-off",
+          "counters": {
+            "events": 265,
+            "overwritten": 0,
+            "calls": 133,
+            "returned": 132,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 113872,
+            "max_attempt_ns": 37555,
+            "slowest_call": 1,
+            "slowest_operation": 64,
+            "serving": 133,
+            "last_event_ns": 19036424,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 1,
+            "limit_errors": 1,
+            "first_limit_errno": 24,
+            "first_limit_call": 64,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 64,
+              "capacity": 64
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 3,
+              "capacity": 256
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 16
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 16384
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 16
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": []
+        },
+        {
+          "case": "blocked-read",
+          "status": "timeout",
+          "sha256": "5ec48554dce301a3e8805749b0abb34094c94806443b7d50a755a698819d345c",
+          "image": "ce374dc1eb1f7ae536747067025ef21d19b62b9b6c766414b5ca2a4f2e61b05d",
+          "fixture": "6c793b16ec572fdc8e272c51c7c0346c56ac13099525f74814bbd2d57991a0e9",
+          "serial": "afcdede35f865f4c8a0d1f190e7f2305b874e07fc540f97b106604d615129322",
+          "state": "running",
+          "counters": {
+            "events": 8,
+            "overwritten": 0,
+            "calls": 4,
+            "returned": 3,
+            "blocked": 1,
+            "retries": 3866,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 5008718,
+            "max_attempt_ns": 36164,
+            "slowest_call": 1,
+            "slowest_operation": 64,
+            "serving": 0,
+            "last_event_ns": 16550516,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "current_fds": {
+              "last": 5,
+              "peak": 5,
+              "capacity": 64
+            },
+            "open_files": {
+              "last": 5,
+              "peak": 5,
+              "capacity": 256
+            },
+            "pipes": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 16384
+            },
+            "waiting": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": [
+            {
+              "sequence": 8,
+              "call": 4,
+              "phase": "wait",
+              "slot": 0,
+              "tid": 1,
+              "principal": 2,
+              "cpu": 0,
+              "native": 0,
+              "operation": 63,
+              "category": "pipe-read",
+              "errno": 0,
+              "retries": 3866,
+              "start_ns": 16545540,
+              "observed_ns": 7884086940,
+              "elapsed_ns": 7867541400,
+              "service_ns": 4966048,
+              "attempt_ns": 1219
+            }
+          ]
+        },
+        {
+          "case": "shared-write",
+          "status": 0,
+          "sha256": "eeeb0f14ef4015edbf9f6f8feb162147a4237ad447243e16bdb6b2caecc78d27",
+          "image": "45f3f0424eb2001f84ec151b90c59c977d54795e75eae8964c82b23b4bc891cb",
+          "fixture": "e137d4e37fca3c47eb024551eaa2b68a90ca5f7ab29224546ba1739693be9e83",
+          "serial": "82b0971206131538ce4e2f9e5f026fb10249a43af761a29950101a7c949e6cb1",
+          "state": "powered-off",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 22272915,
+            "max_attempt_ns": 19443879,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 428951870,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 2212636,
+              "max_ns": 204688,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 4,
+              "total_ns": 486965,
+              "max_ns": 137407,
+              "bytes": 16384,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 5,
+              "total_ns": 180086899,
+              "max_ns": 153007666,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": [],
+          "e2fsck_sha256": "8b56e8f00227c097069b15740c1cd5d096fd5a0dd5902596cf41978abb285d76",
+          "checked_bytes": 4096
+        },
+        {
+          "case": "deferred-failure",
+          "status": 0,
+          "sha256": "b7895d1017d5d6cb2978eb832990a59673a0beb053994ce47765c1ed8718b808",
+          "image": "45f3f0424eb2001f84ec151b90c59c977d54795e75eae8964c82b23b4bc891cb",
+          "fixture": "e137d4e37fca3c47eb024551eaa2b68a90ca5f7ab29224546ba1739693be9e83",
+          "serial": "623feca8b6ee2c0b503defbe0637cfa6846e7b657e910f13f3ef0a2a67ff3d64",
+          "state": "shutdown-error",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 5745283,
+            "max_attempt_ns": 2942874,
+            "slowest_call": 3,
+            "slowest_operation": 18446744073709551615,
+            "serving": 10,
+            "last_event_ns": 367848414,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 5,
+            "first_writeback_call": 7,
+            "first_writeback_ns": 366604944,
+            "writeback_errors": 5,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 2119322,
+              "max_ns": 164107,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 3,
+              "total_ns": 368635,
+              "max_ns": 140513,
+              "bytes": 12288,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 2,
+              "total_ns": 120254895,
+              "max_ns": 120077568,
+              "bytes": 0,
+              "errors": 1,
+              "last_errno": 5
+            }
+          },
+          "active": []
+        },
+        {
+          "case": "shutdown-failure",
+          "status": 0,
+          "sha256": "6d3c80065cb14d3f82527ccb4944d887cbb7273f877818ef81a8cd7e1345f034",
+          "image": "45f3f0424eb2001f84ec151b90c59c977d54795e75eae8964c82b23b4bc891cb",
+          "fixture": "e137d4e37fca3c47eb024551eaa2b68a90ca5f7ab29224546ba1739693be9e83",
+          "serial": "030972a8514c6d3b161887ad8e0602fd97adb01574203208e49636e7b3837dff",
+          "state": "shutdown-error",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 23352050,
+            "max_attempt_ns": 20319194,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 386835732,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 2196139,
+              "max_ns": 174174,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 4,
+              "total_ns": 472872,
+              "max_ns": 138513,
+              "bytes": 16384,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 5,
+              "total_ns": 132427097,
+              "max_ns": 113742532,
+              "bytes": 0,
+              "errors": 1,
+              "last_errno": 5
+            }
+          },
+          "active": []
+        }
+      ]
+    },
+    {
+      "schema": "keruba-diagnostic-check/1",
+      "arch": "x86_64",
+      "cpus": 4,
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "runs": [
+        {
+          "case": "fd-limit",
+          "status": 0,
+          "sha256": "c2878ac6ded0432ff85cb68ed8f561621b752535523b7601dfcb76b0e3ed65bb",
+          "image": "ce374dc1eb1f7ae536747067025ef21d19b62b9b6c766414b5ca2a4f2e61b05d",
+          "fixture": "a98b9f91edae0508c6bbca648e3cdbe4fde8c737d16f1dd3c5737b253e6bad5c",
+          "serial": "1dca4c8f0aec4defb2f918be70fc5a762b2575553f30939a1064e271d6aeeb5a",
+          "state": "powered-off",
+          "counters": {
+            "events": 265,
+            "overwritten": 0,
+            "calls": 133,
+            "returned": 132,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 107649,
+            "max_attempt_ns": 33689,
+            "slowest_call": 1,
+            "slowest_operation": 64,
+            "serving": 133,
+            "last_event_ns": 54451852,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 1,
+            "limit_errors": 1,
+            "first_limit_errno": 24,
+            "first_limit_call": 64,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 64,
+              "capacity": 64
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 3,
+              "capacity": 256
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 16
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 16384
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 16
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": []
+        },
+        {
+          "case": "blocked-read",
+          "status": "timeout",
+          "sha256": "c4fc8c957e411125e337d0778ca23ae73a54257b850a890e63f0686f1e761078",
+          "image": "ce374dc1eb1f7ae536747067025ef21d19b62b9b6c766414b5ca2a4f2e61b05d",
+          "fixture": "6c793b16ec572fdc8e272c51c7c0346c56ac13099525f74814bbd2d57991a0e9",
+          "serial": "21335651f96d6bb02efbb47978f13cc7e8363a48dd088fc45a73b7e2afd17148",
+          "state": "running",
+          "counters": {
+            "events": 8,
+            "overwritten": 0,
+            "calls": 4,
+            "returned": 3,
+            "blocked": 1,
+            "retries": 3843,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 5104969,
+            "max_attempt_ns": 32797,
+            "slowest_call": 1,
+            "slowest_operation": 64,
+            "serving": 0,
+            "last_event_ns": 48275972,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "current_fds": {
+              "last": 5,
+              "peak": 5,
+              "capacity": 64
+            },
+            "open_files": {
+              "last": 5,
+              "peak": 5,
+              "capacity": 256
+            },
+            "pipes": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 16384
+            },
+            "waiting": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 16
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 0,
+              "total_ns": 0,
+              "max_ns": 0,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": [
+            {
+              "sequence": 8,
+              "call": 4,
+              "phase": "wait",
+              "slot": 0,
+              "tid": 1,
+              "principal": 2,
+              "cpu": 0,
+              "native": 0,
+              "operation": 63,
+              "category": "pipe-read",
+              "errno": 0,
+              "retries": 3843,
+              "start_ns": 48270806,
+              "observed_ns": 7882976830,
+              "elapsed_ns": 7834706024,
+              "service_ns": 5066206,
+              "attempt_ns": 2238
+            }
+          ]
+        },
+        {
+          "case": "shared-write",
+          "status": 0,
+          "sha256": "de86726e35ccee34e2a5cf82a682df4e98c80807c32db68a3e85ed125179e91c",
+          "image": "45f3f0424eb2001f84ec151b90c59c977d54795e75eae8964c82b23b4bc891cb",
+          "fixture": "e137d4e37fca3c47eb024551eaa2b68a90ca5f7ab29224546ba1739693be9e83",
+          "serial": "ab6777ea1ee899a07921a555716adb6f6fc2562a6bbfc6372caa8cef51f71ad9",
+          "state": "powered-off",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 31955222,
+            "max_attempt_ns": 28847490,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 435176112,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 2040718,
+              "max_ns": 176894,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 4,
+              "total_ns": 463592,
+              "max_ns": 143295,
+              "bytes": 16384,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 5,
+              "total_ns": 139191236,
+              "max_ns": 103511879,
+              "bytes": 0,
+              "errors": 0,
+              "last_errno": 0
+            }
+          },
+          "active": [],
+          "e2fsck_sha256": "8b56e8f00227c097069b15740c1cd5d096fd5a0dd5902596cf41978abb285d76",
+          "checked_bytes": 4096
+        },
+        {
+          "case": "deferred-failure",
+          "status": 0,
+          "sha256": "e7b3bc9c5a26b15bd3df897a5e5912082034981dcf4ae155877ed7b5c4873229",
+          "image": "45f3f0424eb2001f84ec151b90c59c977d54795e75eae8964c82b23b4bc891cb",
+          "fixture": "e137d4e37fca3c47eb024551eaa2b68a90ca5f7ab29224546ba1739693be9e83",
+          "serial": "d7549ebf92daa217f700b74dbd87caf002d00af17f14b89fe961d98830c4ddca",
+          "state": "shutdown-error",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 5158461,
+            "max_attempt_ns": 2863748,
+            "slowest_call": 3,
+            "slowest_operation": 18446744073709551615,
+            "serving": 10,
+            "last_event_ns": 414901290,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 5,
+            "first_writeback_call": 7,
+            "first_writeback_ns": 409887755,
+            "writeback_errors": 5,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 2019781,
+              "max_ns": 180576,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 3,
+              "total_ns": 342792,
+              "max_ns": 130884,
+              "bytes": 12288,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 2,
+              "total_ns": 125624921,
+              "max_ns": 125499870,
+              "bytes": 0,
+              "errors": 1,
+              "last_errno": 5
+            }
+          },
+          "active": []
+        },
+        {
+          "case": "shutdown-failure",
+          "status": 0,
+          "sha256": "98c5908b0020c4d3ff7812e25287478c1453ae014bab970a901cb567ae70f456",
+          "image": "45f3f0424eb2001f84ec151b90c59c977d54795e75eae8964c82b23b4bc891cb",
+          "fixture": "e137d4e37fca3c47eb024551eaa2b68a90ca5f7ab29224546ba1739693be9e83",
+          "serial": "63b1dee10919288fa5a038a1609dfbdc19c1ba6b975fad6cdcfe3ed65ebfb828",
+          "state": "shutdown-error",
+          "counters": {
+            "events": 19,
+            "overwritten": 0,
+            "calls": 10,
+            "returned": 9,
+            "blocked": 0,
+            "retries": 0,
+            "interrupted": 0,
+            "canceled": 0,
+            "service_ns": 28304390,
+            "max_attempt_ns": 25744835,
+            "slowest_call": 7,
+            "slowest_operation": 215,
+            "serving": 10,
+            "last_event_ns": 455570337,
+            "outstanding": 0,
+            "max_outstanding": 0,
+            "issued": 0,
+            "collected": 0,
+            "worker_roundtrip_ns": 0,
+            "max_worker_roundtrip_ns": 0,
+            "serial_waits": 0,
+            "serial_wait_ns": 0,
+            "max_serial_wait_ns": 0,
+            "worker_idle_wait_ns": 0,
+            "fd_limit_errors": 0,
+            "limit_errors": 0,
+            "first_limit_errno": 0,
+            "first_limit_call": 0,
+            "first_writeback_errno": 0,
+            "first_writeback_call": 0,
+            "first_writeback_ns": 0,
+            "writeback_errors": 0,
+            "device_timeouts": 0,
+            "collection_lag_ns": 0,
+            "max_collection_lag_ns": 0
+          },
+          "pools": {
+            "tasks": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "spaces": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "fd_tables": {
+              "last": 1,
+              "peak": 1,
+              "capacity": 32
+            },
+            "current_fds": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 256
+            },
+            "open_files": {
+              "last": 3,
+              "peak": 4,
+              "capacity": 1024
+            },
+            "pipes": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 64
+            },
+            "private_frames": {
+              "last": 131,
+              "peak": 131,
+              "capacity": 65536
+            },
+            "waiting": {
+              "last": 0,
+              "peak": 0,
+              "capacity": 32
+            }
+          },
+          "devices": {
+            "read": {
+              "requests": 19,
+              "total_ns": 2116703,
+              "max_ns": 175850,
+              "bytes": 86016,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "write": {
+              "requests": 4,
+              "total_ns": 429918,
+              "max_ns": 127683,
+              "bytes": 16384,
+              "errors": 0,
+              "last_errno": 0
+            },
+            "flush": {
+              "requests": 5,
+              "total_ns": 177860674,
+              "max_ns": 153317060,
+              "bytes": 0,
+              "errors": 1,
+              "last_errno": 5
+            }
+          },
+          "active": []
+        }
+      ]
+    }
+  ]
+}

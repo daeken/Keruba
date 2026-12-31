@@ -6,6 +6,9 @@ journaled ext4 fixture at one and four vCPUs, on AArch64 or x86-64. The
 runner takes a prebuilt network-enabled Keruba `--server-root` kernel.
 Each guest gets a private writable copy of the pristine disk.
 
+See the [initial paired results](../results/README.md#what-other-programs-wait-for)
+for both architectures and CPU counts.
+
 ## Build and run
 
 Use the Clang, linker and [ext4 tools](../ext4/README.md) from the
