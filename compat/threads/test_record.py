@@ -143,5 +143,22 @@ class ProcessRecordTests(unittest.TestCase):
             record.check_boot(changed, b'', 0, 'x86_64', 4, 'keruba', suite=record.PROCESS)
 
 
+class RequeueRecordTests(unittest.TestCase):
+    def test_replay_shared_and_private_requeues(self):
+        suite = record.REQUEUE
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        self.assertEqual(suite.capture_name('keruba-a4'), 'rq5-mem0-a4')
+        self.assertEqual(suite.capture_name('linux-x1'), 'rq5-linux-x1')
+
+    def test_retained_exit_status_does_not_hide_an_altered_deadline_or_seal(self):
+        suite = record.REQUEUE
+        raw = (suite.result / 'requeue/keruba-a4.serial.bin').read_bytes()
+        for old in (b'original deadline', b'last writable alias'):
+            with self.subTest(old=old):
+                self.assertIn(old, raw)
+                with self.assertRaisesRegex(ValueError, 'payload changed'):
+                    record.check_boot(raw.replace(old, b'other', 1), b'', 0, 'aarch64', 4, 'keruba', suite=suite)
+
+
 if __name__ == '__main__':
     unittest.main()

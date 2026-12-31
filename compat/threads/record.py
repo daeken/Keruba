@@ -152,7 +152,31 @@ PROCESS = Suite(
     capture_prefix='proc0', capture_candidate='gate3', disk='thread-process-dev/fixtures/{deb}/root.img',
     binary='thread-process-dev/fixtures/pthread-{deb}', kernel=SYNC.kernel, linux_x86=SYNC.linux_x86,
 )
-SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS)})
+REQUEUE = Suite(
+    name='requeue', result=HERE.parent / 'results/thread-requeue-20261231',
+    revision='2d9c8b9efe36d51dc8498b81f2b2fef60c4dfe19',
+    cases=case_map('requeue-arguments', 'private-counts', 'timed-bitset',
+                   'shared-aliases', 'shared-memfd'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'disk_sha256': 'be029e6cfb6906c782e80744608e9779d62f34b8d13ed576f190122b68725735',
+            'pthread_sha256': 'eb64fec366dd134a92b6b2343c037f445f74bb5ddcaa65101380772958df2d51',
+            'keruba_sha256': '14243daf94eef492a27afc4029209387bbc137720b97b317419dbbee7387a6e6',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': '8a5cb00b0d141971533ce9e1c762536c804c3015159b8b0f4bcfeff48b703616',
+            'pthread_sha256': '9395d19cba74623f7038d5c96d53ad44b2ca5d7f5e5697eee1303a8283ad5076',
+            'keruba_sha256': '39cce66d12fb687b7268c6de291e618f4df81281c371b35f768608320e3baca7',
+        },
+    }),
+    payload_sha='42c3c9d1777d76f80e4e8579e91f3a95ceec640571ad1ef6ef4136a531f6c143',
+    capture_prefix='rq5', capture_candidate='mem0', disk='requeue-five-dev/fixtures/{deb}/root.img',
+    binary='requeue-five-dev/fixtures/pthread-{deb}', kernel='mem0-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
+SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE)})
 
 
 def require(condition, message):

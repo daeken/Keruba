@@ -96,6 +96,22 @@ and four CPUs on both architectures, with separate revisions and input
 hashes. Replay the fourth with
 `python3 -B compat/threads/record.py review --suite process`.
 
+The [requeue archive](thread-requeue-20261231/requeue.json) includes
+[four direct futex tests and one shared memfd test](../thread-requeue/README.md)
+using glibc at `2d9c8b9`. The five suites now cover 39 cases in 40 boots.
+Replay the additional eight with
+`python3 -B compat/threads/record.py review --suite requeue`.
+
+## Threads on Alpine
+
+The [musl archive](alpine-threads-20261231/manifest.json) keeps all
+[16 Alpine probe boots](../alpine/threads/README.md#replay-the-recorded-boots).
+Before futex requeue, condition broadcast timed out in the four Keruba
+TCG boots. All six cases passed on both ABIs with requeue, including
+the additional x86-64 KVM boots. The Linux controls passed throughout.
+Replay the recorded successes and failures with
+`python3 -B compat/alpine/threads/record.py review`.
+
 ## Repeated Ubuntu service
 
 The [service record](ubuntu-service-20261231.json) covers 16 boots at

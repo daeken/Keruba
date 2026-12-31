@@ -1,0 +1,51 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02,03,04,05
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN requeue-arguments
+KERUBA-PTHREAD 01 STEP 01 empty queues returned zero and comparison used the source word
+KERUBA-PTHREAD 01 STEP 02 negative counts and misaligned words failed without modifying either word
+KERUBA-PTHREAD 01 PASS requeue-arguments
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN private-counts
+KERUBA-PTHREAD 02 STEP 01 compare mismatch and zero counts preserved the queues and same-key moves were counted
+KERUBA-PTHREAD 02 STEP 02 one waiter woke one moved one stayed and the destination retained its original waiter
+KERUBA-PTHREAD 02 PASS private-counts
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN timed-bitset
+KERUBA-PTHREAD 03 STEP 01 moved waiters kept distinct wake masks at the destination
+KERUBA-PTHREAD 03 STEP 02 the moved timed waiter expired at its original deadline and left the destination empty
+KERUBA-PTHREAD 03 PASS timed-bitset
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN shared-aliases
+KERUBA-PTHREAD 04 STEP 01 shared aliases named one queue and counted a same-key compare requeue
+KERUBA-PTHREAD 04 STEP 02 only a shared wake on the destination offset released the moved waiter
+KERUBA-PTHREAD 04 PASS shared-aliases
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN shared-memfd
+KERUBA-PTHREAD 05 STEP 01 two writable aliases and file I/O shared data across a page boundary
+KERUBA-PTHREAD 05 STEP 02 future-write sealing preserved existing writers and refused new writable access
+KERUBA-PTHREAD 05 STEP 03 write sealing waited for the last writable alias and retained bytes through unmap and close
+KERUBA-PTHREAD 05 PASS shared-memfd
+
+K-THREADS end 05 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1495 timer=54
+Keruba SMP cpu=1 runs=92 timer=1
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=52 overlap_ns=586000
+Keruba power down
