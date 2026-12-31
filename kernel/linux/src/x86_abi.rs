@@ -94,6 +94,8 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         122 => 151,           // setfsuid
         123 => 152,           // setfsgid
         124 => 156,           // getsid
+        125 => 90,            // capget
+        126 => 91,            // capset
         127 => 136,           // rt_sigpending
         128 => 137,           // rt_sigtimedwait
         129 => 138,           // rt_sigqueueinfo
@@ -125,9 +127,9 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         234 => 131,           // tgkill
         247 => 95,            // waitid
         #[cfg(feature = "disk")]
-        254 => 27,            // inotify_add_watch
+        254 => 27, // inotify_add_watch
         #[cfg(feature = "disk")]
-        255 => 28,            // inotify_rm_watch
+        255 => 28, // inotify_rm_watch
         258 => 34,            // mkdirat
         260 => 54,            // fchownat
         262 => 79,            // newfstatat (native output layout selected in sysfs)
@@ -153,7 +155,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         292 => 24,            // dup3
         293 => 59,            // pipe2
         #[cfg(feature = "disk")]
-        294 => 26,            // inotify_init1
+        294 => 26, // inotify_init1
         302 => 261,           // prlimit64
         306 => 267,           // syncfs
         309 => 168,           // getcpu
@@ -245,8 +247,8 @@ impl Kernel<'_> {
                 result
             }
             282 => self.dispatch(74, [a0, a1, a2, 0, 0, 0]), // signalfd
-            284 => self.dispatch(19, [a0, 0, 0, 0, 0, 0]), // eventfd
-            297 => self.signal_call(240, a),               // rt_tgsigqueueinfo
+            284 => self.dispatch(19, [a0, 0, 0, 0, 0, 0]),   // eventfd
+            297 => self.signal_call(240, a),                 // rt_tgsigqueueinfo
             _ => self.dispatch(common_number(n).ok_or(38)?, a),
         }
     }

@@ -159,8 +159,10 @@ impl Kernel<'_> {
             exe: parent.exe,
             command: parent.command,
             usage: crate::procfs::Usage::new(),
+            oom_score_adj: parent.oom_score_adj,
             umask: parent.umask,
             groups: parent.groups,
+            caps: parent.caps,
             signals: parent.signals.fork(),
             clear_tid: if flags & CHILD_CLEARTID != 0 { ctid } else { 0 },
             vfork_parent: vfork.then_some(p),
@@ -314,6 +316,7 @@ impl Kernel<'_> {
         task.signals.exec();
         task.clear_tid = 0;
         task.execed = true;
+        task.caps.exec();
         task.floor = image.brk;
         task.brk = image.brk;
         self.files

@@ -1,4 +1,4 @@
-//! Read-only process entries. An open descriptor can outlive removal without
+//! Synthetic process entries. An open descriptor can outlive removal without
 //! pinning the task or referring to a successor. PIDs never repeat in a boot.
 use super::*;
 
@@ -39,6 +39,7 @@ const FIELDS: &[&[u8]] = &[
     b"cmdline",
     b"comm",
     b"auxv",
+    b"oom_score_adj",
     #[cfg(feature = "disk")]
     b"mounts",
     #[cfg(feature = "large-root")]
@@ -82,6 +83,7 @@ pub enum Info {
     Cmdline(usize),
     Comm(usize),
     Auxv(usize),
+    OomScoreAdj(usize),
     #[cfg(feature = "large-root")]
     Cgroup(usize),
     #[cfg(feature = "large-root")]
@@ -177,16 +179,27 @@ impl Vfs<'_> {
                     4 => Info::Cmdline(task),
                     5 => Info::Comm(task),
                     6 => Info::Auxv(task),
+                    7 => Info::OomScoreAdj(task),
                     #[cfg(feature = "disk")]
-                    7 => Info::Mounts,
+                    8 => Info::Mounts,
                     #[cfg(feature = "large-root")]
-                    8 => Info::Cgroup(task),
+                    9 => Info::Cgroup(task),
                     #[cfg(feature = "large-root")]
-                    9 => Info::MountInfo,
+                    10 => Info::MountInfo,
                     _ => unreachable!(),
                 }))
             }
         }
+    }
+
+    pub fn writable_proc_oom_task(&self, node: Node) -> Result<Option<usize>> {
+        if node.special() && let Some(Info::OomScoreAdj(task)) = self.info(node)? {
+            if self.proc_flags & MS_RDONLY != 0 {
+                return Err(30);
+            }
+            return Ok(Some(task));
+        }
+        Ok(None)
     }
 
     pub fn proc_root(&self) -> Option<Node> {
@@ -198,7 +211,7 @@ impl Vfs<'_> {
     }
 
     pub fn mount_proc_flags(&mut self, root: Node, flags: usize) -> Result<()> {
-        if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC) != 0 {
+        if flags & !(MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC) != 0 {
             return Err(95);
         }
         #[cfg(feature = "disk")]
@@ -285,6 +298,8 @@ impl Vfs<'_> {
                 S_IFDIR | 0o500
             } else if *name == b"auxv" {
                 S_IFREG | 0o400
+            } else if *name == b"oom_score_adj" {
+                S_IFREG | 0o644
             } else {
                 S_IFREG | 0o444
             };
@@ -425,7 +440,41 @@ mod tests {
     }
 
     #[test]
-    fn proc_nodes_and_parents_are_read_only_and_do_not_consume_ram_slots() {
+    fn oom_score_adjustment_is_writable_only_for_live_nodes_on_rw_proc() {
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+        fs.mount_proc(root).unwrap();
+        fs.publish_task(2, 7);
+        fs.set_caller(2);
+        let writable = OpenOptions { write: true, truncate: true, ..OpenOptions::default() };
+        let old = fs.open(root, b"self/oom_score_adj", writable).unwrap();
+        assert_eq!(fs.lookup(root, b"7/oom_score_adj", true), Ok(old));
+        assert_eq!(fs.info(old), Ok(Some(Info::OomScoreAdj(2))));
+        assert_eq!(fs.stat(old).unwrap().mode, S_IFREG | 0o644);
+        assert_eq!(fs.access(old, 2), Ok(()));
+        assert_eq!(fs.chmod(old, 0o777), Err(30));
+        fs.unpublish_task(2);
+        fs.publish_task(2, 8);
+        fs.set_caller(2);
+        assert_eq!(fs.writable_proc_oom_task(old), Err(ENOENT));
+        let new = fs.lookup(root, b"self/oom_score_adj", true).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(fs.writable_proc_oom_task(new), Ok(Some(2)));
+        fs.release(old).unwrap();
+
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+        fs.mount_proc_flags(root, MS_RDONLY).unwrap();
+        fs.publish_task(2, 7);
+        fs.set_caller(2);
+        let node = fs.open(root, b"self/oom_score_adj", OpenOptions::default()).unwrap();
+        assert_eq!(fs.info(node), Ok(Some(Info::OomScoreAdj(2))));
+        assert_eq!(fs.access(node, 2), Err(30));
+        assert_eq!(fs.open(root, b"self/oom_score_adj", writable), Err(30));
+    }
+
+    #[test]
+    fn proc_nodes_preserve_read_only_operations_and_ram_slots() {
         let mut fs = Vfs::new(&mut []);
         let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
         fs.mount_proc(root).unwrap();

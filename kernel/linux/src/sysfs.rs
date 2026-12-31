@@ -593,7 +593,11 @@ impl Kernel<'_> {
     }
 
     fn fs_chmod(&mut self, node: vfs::Node, mode: u32) -> Result<usize, i32> {
-        if self.fs.stat(node)?.mode & vfs::S_IFMT == vfs::S_IFLNK {
+        let stat = self.fs.stat(node)?;
+        if stat.uid != 0 {
+            self.task().caps.require(crate::system::caps::FOWNER)?;
+        }
+        if stat.mode & vfs::S_IFMT == vfs::S_IFLNK {
             return Err(EOPNOTSUPP);
         }
         self.fs.set_now(self.now());
@@ -607,6 +611,16 @@ impl Kernel<'_> {
     }
 
     fn fs_chown(&mut self, node: vfs::Node, uid: u32, gid: u32) -> Result<usize, i32> {
+        let stat = self.fs.stat(node)?;
+        if stat.uid != 0
+            || (uid != u32::MAX && uid != stat.uid)
+            || (gid != u32::MAX
+                && gid != stat.gid
+                && gid != 0
+                && !self.task().groups.ids().contains(&gid))
+        {
+            self.task().caps.require(crate::system::caps::CHOWN)?;
+        }
         self.fs.set_now(self.now());
         self.fs.chown(
             node,

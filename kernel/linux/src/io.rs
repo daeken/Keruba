@@ -213,6 +213,11 @@ impl Kernel<'_> {
                 _ => Err(6),
             };
         }
+        if let Target::File(n) = target
+            && let Some(task) = self.fs.writable_proc_oom_task(n)?
+        {
+            return self.write_oom_score_adj(task, data);
+        }
         #[cfg(feature = "large-root")]
         if let Target::File(n) = target
             && let Some((group, field)) = self.fs.cgroup_file(n)

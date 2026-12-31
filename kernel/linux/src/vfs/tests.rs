@@ -418,11 +418,11 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
     #[cfg(not(feature = "disk"))]
     {
         // Keep the original 72 KiB RAM namespace budget. Reserve an additional
-        // 48 KiB for process entries, independent of file and directory quotas.
+        // 56 KiB for process entries, independent of file and directory quotas.
         let views = (core::mem::size_of::<Option<DirectoryEntry>>()
             + core::mem::size_of::<Inode>())
             * info::SLOTS;
-        assert!(views <= 48 * 1024);
+        assert!(views <= 56 * 1024);
         let maps = core::mem::size_of::<Pages>();
         assert!(maps <= 2 * 1024);
         // Detached ancestors have their own bounded cache, one basename per

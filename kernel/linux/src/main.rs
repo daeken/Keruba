@@ -99,8 +99,10 @@ struct Task {
     exe: Option<vfs::DirectoryEntry>,
     command: procfs::Command,
     usage: procfs::Usage,
+    oom_score_adj: procfs::OomScoreAdj,
     umask: u32,
     groups: system::Groups,
+    caps: system::caps::Caps,
     signals: Signals,
     stop_event: Option<u32>,
     parent_death_signal: u8,
@@ -136,8 +138,10 @@ impl Task {
             exe: None,
             command: procfs::Command::EMPTY,
             usage: procfs::Usage::EMPTY,
+            oom_score_adj: procfs::OomScoreAdj::ZERO,
             umask: 0o022,
             groups: system::Groups::EMPTY,
+            caps: system::caps::Caps::INIT,
             signals: Signals::new(),
             stop_event: None,
             parent_death_signal: 0,
@@ -415,8 +419,14 @@ impl Kernel<'_> {
             #[cfg(feature = "disk")]
             5..=16 => self.fs_xattr(num, a),
             #[cfg(feature = "disk")]
-            39 => self.umount(a),
-            40 => self.mount(a),
+            39 => {
+                self.task().caps.require(system::caps::SYS_ADMIN)?;
+                self.umount(a)
+            }
+            40 => {
+                self.task().caps.require(system::caps::SYS_ADMIN)?;
+                self.mount(a)
+            }
             #[cfg(feature = "disk")]
             43 | 44 => self.fs_statfs(num, a),
             #[cfg(feature = "disk")]

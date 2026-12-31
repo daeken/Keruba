@@ -12,6 +12,9 @@ use keruba_linux::{
     vfs::{Result, info::Info},
 };
 
+mod oom;
+pub use oom::OomScoreAdj;
+
 #[cfg(feature = "disk")]
 #[path = "proc_mounts.rs"]
 mod mounts;
@@ -253,6 +256,17 @@ impl Task {
         for id in self.groups.ids() {
             write!(text, "{id} ")?;
         }
+        let c = self.caps;
+        write!(
+            text,
+            "\nCapInh:\t{:016x}\nCapPrm:\t{:016x}\nCapEff:\t{:016x}\nCapBnd:\t{:016x}\nCapAmb:\t{:016x}\nNoNewPrivs:\t{}",
+            c.inheritable,
+            c.permitted,
+            c.effective,
+            c.bounding,
+            c.ambient,
+            u8::from(c.no_new_privs)
+        )?;
         let kb = self.rss() * (PAGE / 1024);
         writeln!(text, "\nVmSize:\t{kb} kB\nVmRSS:\t{kb} kB\nThreads:\t1")?;
         writeln!(
@@ -365,6 +379,7 @@ impl Kernel<'_> {
                 task.stat(&mut text, tty, fg)
             }
             Info::Status(i) => self.tasks[i].status(&mut text),
+            Info::OomScoreAdj(i) => writeln!(text, "{}", self.tasks[i].oom_score_adj.value()),
             Info::Cmdline(i) | Info::Auxv(i) => {
                 let task = &self.tasks[i];
                 if matches!(task.state, State::Zombie(_)) {

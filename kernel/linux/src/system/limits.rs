@@ -54,6 +54,9 @@ impl Kernel<'_> {
                 return Err(EINVAL);
             }
             if resource == RLIMIT_NOFILE {
+                if requested.1 > previous.1 {
+                    self.task().caps.require(super::caps::SYS_RESOURCE)?;
+                }
                 self.tasks[task].fds.set_nofile(requested.0, requested.1)?;
             } else if requested != previous {
                 return Err(EPERM);

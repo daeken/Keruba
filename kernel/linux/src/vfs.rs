@@ -59,6 +59,7 @@ const S_ISUID: u32 = 0o4000;
 const NAME_MAX: usize = 255;
 const PATH_MAX: usize = 4096;
 const MAX_SYMLINKS: usize = 40;
+const MS_RDONLY: usize = 1;
 pub const MS_NOSUID: usize = 2;
 pub const MS_NODEV: usize = 4;
 pub const MS_NOEXEC: usize = 8;
@@ -818,10 +819,12 @@ impl<'a> Vfs<'a> {
             if kind == S_IFDIR && (options.write || options.create || options.truncate) {
                 return Err(EISDIR);
             }
-            if options.write || options.truncate {
+            let proc_oom = (options.write || options.truncate)
+                && self.writable_proc_oom_task(node)?.is_some();
+            if (options.write || options.truncate) && !proc_oom {
                 self.writable(node)?;
             }
-            let truncate = options.truncate;
+            let truncate = options.truncate && !proc_oom;
             #[cfg(feature = "large-root")]
             let truncate = if let Some((_, field)) = self.cgroup_file(node) {
                 if (options.read && !field.readable())
@@ -1408,7 +1411,7 @@ impl<'a> Vfs<'a> {
         if mask & !7 != 0 {
             return Err(EINVAL);
         }
-        if mask & 2 != 0 {
+        if mask & 2 != 0 && self.writable_proc_oom_task(node)?.is_none() {
             self.writable(node)?;
         }
         if mask & 1 != 0

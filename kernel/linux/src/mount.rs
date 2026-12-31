@@ -168,7 +168,7 @@ impl Kernel<'_> {
                 if !options.is_empty() {
                     return Err(UNSUPPORTED);
                 }
-                self.fs.mount_proc_flags(root, flags & PROC_FLAGS)?;
+                self.fs.mount_proc_flags(root, flags & (MS_RDONLY | PROC_FLAGS))?;
                 for (slot, task) in self.tasks.iter().enumerate() {
                     if task.state != State::Free {
                         self.fs.publish_task(slot, task.pid);

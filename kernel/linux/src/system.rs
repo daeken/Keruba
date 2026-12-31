@@ -18,6 +18,7 @@ pub(crate) const INITIAL_HOSTNAME: [u8; 64] = {
     bytes
 };
 
+pub(crate) mod caps;
 mod limits;
 mod local;
 
@@ -45,6 +46,7 @@ pub(crate) enum RelativeTimeout {
 impl Kernel<'_> {
     pub(crate) fn system_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
         match num {
+            90 | 91 => self.capability_call(num, a),
             98 => self.local_futex(a),
             101 => self.nanosleep(CLOCK_MONOTONIC, 0, a[0]),
             102 => self.getitimer(a[0] as i32, a[1]),
@@ -75,7 +77,9 @@ impl Kernel<'_> {
             161 => self.set_hostname(a[0], a[1] as i32),
             163 => self.getrlimit(a[0] as u32, a[1]),
             164 => self.setrlimit(a[0] as u32, a[1]),
-            167 if a[0] as i32 == 47 => ambient(a[1], a[2], a[3], a[4]),
+            167 if matches!(a[0] as i32, 23 | 24 | 27 | 28 | 38 | 39 | 47) => {
+                self.capability_call(num, a)
+            }
             167 => self.prctl(a[0] as i32, a[1]),
             168 => self.getcpu(a[0], a[1]),
             169 => self.gettimeofday(a[0], a[1]),
@@ -184,6 +188,7 @@ impl Kernel<'_> {
     /// Keruba's initial user namespace has only UID 0. Move the guest
     /// wall clock independently of uptime, the host and the hardware RTC.
     fn set_realtime(&mut self, time: u64) -> Result<usize, i32> {
+        self.task().caps.require(caps::SYS_TIME)?;
         let offset = realtime_adjustment(time, memory::nanos())?;
         // Record ticks due under the old offset before canceling or
         // expiring absolute realtime timerfds against the new sample.
@@ -409,6 +414,7 @@ impl Kernel<'_> {
     }
 
     fn set_hostname(&mut self, name: usize, len: i32) -> Result<usize, i32> {
+        self.task().caps.require(caps::SYS_ADMIN)?;
         // The current personality has a single UTS namespace and runs as
         // root. Publish the new name only after copying the full input.
         self.hostname = hostname_bytes(len, |dst| self.copyin(name, dst))?;
@@ -484,6 +490,7 @@ impl Kernel<'_> {
     }
 
     fn reboot(&mut self, magic1: u32, magic2: u32, command: u32) -> Result<usize, i32> {
+        self.task().caps.require(caps::SYS_BOOT)?;
         if magic1 != REBOOT_MAGIC
             || !matches!(magic2, 672274793 | 85072278 | 369367448 | 537993216)
             || command != REBOOT_POWER_OFF
@@ -566,26 +573,6 @@ fn timer_bytes(alarm: Option<u64>, interval: u64, now: u64) -> [u8; 32] {
 fn next_alarm(deadline: u64, interval: u64, now: u64) -> Option<u64> {
     let skipped = (now - deadline).checked_div(interval)?.checked_add(1)?;
     deadline.checked_add(interval.checked_mul(skipped)?)
-}
-
-/// PR_CAP_AMBIENT. The single-UID profile has no inheritable file or
-/// process capabilities. Its ambient set therefore stays empty across
-/// both fork and exec. Raising a bit requires an inheritable capability.
-fn ambient(op: usize, cap: usize, fourth: usize, fifth: usize) -> Result<usize, i32> {
-    const IS_SET: usize = 1;
-    const RAISE: usize = 2;
-    const LOWER: usize = 3;
-    const CLEAR_ALL: usize = 4;
-    const CAP_CHECKPOINT_RESTORE: usize = 40;
-    if fourth != 0 || fifth != 0 || cap > CAP_CHECKPOINT_RESTORE {
-        return Err(EINVAL);
-    }
-    match op {
-        IS_SET | LOWER => Ok(0),
-        RAISE => Err(EPERM),
-        CLEAR_ALL if cap == 0 => Ok(0),
-        _ => Err(EINVAL),
-    }
 }
 
 fn keep_ids(ids: &[usize], allow_unchanged: bool) -> Result<usize, i32> {
@@ -682,25 +669,6 @@ fn sysinfo_bytes(uptime: u64, load: [u64; 3], total: u64, free: u64, procs: u16)
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn empty_ambient_set_supports_queries_and_never_grants_a_capability() {
-        for cap in 0..=40 {
-            assert_eq!(ambient(1, cap, 0, 0), Ok(0));
-            assert_eq!(ambient(2, cap, 0, 0), Err(EPERM));
-            assert_eq!(ambient(3, cap, 0, 0), Ok(0));
-        }
-        assert_eq!(ambient(4, 0, 0, 0), Ok(0));
-        for bad in [
-            (1, 41, 0, 0),
-            (4, 1, 0, 0),
-            (3, 1, 1, 0),
-            (3, 1, 0, 1),
-            (0, 0, 0, 0),
-        ] {
-            assert_eq!(ambient(bad.0, bad.1, bad.2, bad.3), Err(EINVAL));
-        }
-    }
 
     #[test]
     fn setting_realtime_preserves_uptime_and_rejects_overflow() {
@@ -851,6 +819,7 @@ impl Kernel<'_> {
         Ok(groups.count)
     }
     fn setgroups(&mut self, count: i32, ptr: usize) -> Result<usize, i32> {
+        self.task().caps.require(caps::SETGID)?;
         let count = usize::try_from(count).map_err(|_| EINVAL)?;
         if count > MAX_GROUPS {
             return Err(EINVAL);
