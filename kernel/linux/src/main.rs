@@ -199,6 +199,8 @@ fn start(boot: memory::Boot) -> ! {
     );
     #[cfg(feature = "disk")]
     let mut block = boot.block;
+    #[cfg(keruba_shared)]
+    let mut block = disk::cache::Cached::new(&mut block, boot.read_cache);
     #[cfg(feature = "disk")]
     let mut disk = disk::Disk {
         media: &mut block,

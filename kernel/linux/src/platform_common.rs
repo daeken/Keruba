@@ -17,6 +17,8 @@ static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_B
     [[0; keruba_linux::ext4::BLOCK_SIZE]; keruba_linux::vfs::disk::STAGE_BLOCKS];
 #[cfg(feature = "disk")]
 static mut DISK_TABLES: keruba_linux::vfs::DiskTables = keruba_linux::vfs::DiskTables::EMPTY;
+#[cfg(keruba_shared)]
+static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::EMPTY;
 static mut FILES: [u8; layout::MAX_ARCHIVE] = [0; layout::MAX_ARCHIVE];
 
 pub(super) struct Mmu {
@@ -38,6 +40,8 @@ pub struct Boot {
     pub block: crate::virtio::Block,
     #[cfg(feature = "disk")]
     pub staging: &'static mut [keruba_linux::ext4::Block],
+    #[cfg(keruba_shared)]
+    pub read_cache: &'static mut crate::disk::cache::Store,
     pub memory: Memory,
     pub archive: &'static [u8],
     #[cfg(feature = "disk")]
@@ -95,7 +99,9 @@ unsafe fn start_personality(
         reservations,
         // SAFETY: one boot invocation, disjoint zero-initialized table.
         #[cfg(keruba_shared)]
-        unsafe { &mut *addr_of_mut!(SHARED_TABLES) },
+        unsafe {
+            &mut *addr_of_mut!(SHARED_TABLES)
+        },
     );
     // SAFETY: one bootstrap entry, transport pages mapped above. The
     // disk profile reserves a distinct queue and DMA storage for the disk.
@@ -134,6 +140,9 @@ unsafe fn start_personality(
         // SAFETY: the unique mutable borrow lasts for this boot.
         #[cfg(feature = "disk")]
         staging: unsafe { &mut *addr_of_mut!(STAGING) },
+        // SAFETY: exclusive boot borrow of disjoint, CPU-only kernel BSS.
+        #[cfg(keruba_shared)]
+        read_cache: unsafe { &mut *addr_of_mut!(READ_CACHE) },
         audit,
         #[cfg(keruba_network)]
         devices,

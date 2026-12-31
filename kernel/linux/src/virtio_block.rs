@@ -256,7 +256,7 @@ impl Block {
         }
     }
 
-    fn check_ready(&mut self) -> Result<(), i32> {
+    pub(crate) fn check_ready(&mut self) -> Result<(), i32> {
         self.check_live().inspect_err(|_| self.stop())
     }
 

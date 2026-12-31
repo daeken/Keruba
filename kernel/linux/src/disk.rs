@@ -5,7 +5,13 @@ use keruba_linux::{
     vfs::{Node, Result, Vfs},
 };
 
+#[cfg(keruba_shared)]
+#[path = "disk_cache.rs"]
+pub(crate) mod cache;
+
 pub(crate) trait Media: Device {
+    #[cfg(keruba_shared)]
+    fn ready(&mut self) -> Result<()>;
     fn readonly(&self) -> bool;
     fn stop(&mut self);
 }
@@ -28,6 +34,10 @@ impl Device for crate::virtio::Block {
 
 #[cfg(not(test))]
 impl Media for crate::virtio::Block {
+    #[cfg(keruba_shared)]
+    fn ready(&mut self) -> Result<()> {
+        self.check_ready()
+    }
     fn readonly(&self) -> bool {
         self.is_read_only()
     }

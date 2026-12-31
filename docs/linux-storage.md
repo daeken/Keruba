@@ -28,6 +28,12 @@ block device. Never attach the same image to two writers. Use a copy
 when comparing independent boots. A read-only drive cannot replay a
 dirty journal.
 
+The AArch64 `--large-root` profile caches up to 512 recently read
+4 KiB disk blocks (2 MiB) in kernel memory. The cache has one owner.
+A hit still checks the device state. Writes go through to the disk,
+including journal and checkpoint writes. A failed write drops the old
+copy and a failed flush or device shutdown drops the entire cache.
+
 ## Formats and limits
 
 The [fixture tool](../compat/ext4/README.md) formats 4 KiB blocks with
