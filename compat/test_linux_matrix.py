@@ -90,7 +90,7 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(root['qemu_version'], MATRIX['reference']['profiles'][ARM]['qemu_version'])
         self.assertEqual(root['qemu_version'], apps['qemu']['version'])
         self.assertEqual(MATRIX['gates']['alpine']['profile'], ARM)
-        for case in MATRIX['gates']['alpine']['linux_cases']:
+        for case in ('alpine-musl', 'private-file-mapping'):
             self.assertEqual(ROWS[case]['status'][X86], 'unknown')
             self.assertNotIn(X86, ROWS[case]['evidence'])
         for case in ('alpine-musl', 'private-file-mapping'):
@@ -119,12 +119,127 @@ class MatrixTests(unittest.TestCase):
                 self.assertEqual(record['sha256']['qemu-stderr.bin'], sha256(b'').hexdigest())
                 previous = record['disk_after']
 
+    def test_x86_alpine_openrc_and_package_exchange(self):
+        record = result('x86_64-alpine-2026-12-31')
+        self.assertEqual(record['profile']['machine'], MATRIX['reference']['profiles'][X86]['machine'])
+        self.assertEqual(record['profile']['network'], 'none')
+        self.assertEqual(record['cpus'], [1, 4])
+        session = (HERE / 'alpine/session.sh').read_bytes().replace(b'ld-musl-aarch64', b'ld-musl-x86_64')
+        self.assertEqual(record['session_sha256'], sha256(session).hexdigest())
+        boots = observation('alpine-boot', X86)
+        self.assertEqual(boots, record['boots'])
+        self.assertEqual(len(boots), 12)
+        inventory = [(26, 30), (30, 30), (30, 26), (26, 30), (30, 26), (26, 26)]
+        for cpus in record['cpus']:
+            previous = record['base_sha256']
+            history = []
+            cases = [boot for boot in boots if boot['cpus'] == cpus]
+            self.assertEqual([boot['system'] for boot in cases],
+                             ['keruba', 'keruba', 'linux', 'linux', 'keruba', 'linux'])
+            self.assertEqual([boot['action'] for boot in cases],
+                             ['install', 'verify', 'remove', 'install', 'remove', 'clean'])
+            for boot, counts in zip(cases, inventory, strict=True):
+                history.append(boot['boot'])
+                with self.subTest(case=boot['boot']):
+                    self.assertEqual(boot['disk_before'], previous)
+                    self.assertNotEqual(boot['disk_after'], previous)
+                    self.assertEqual(boot['qemu_status'], 0)
+                    self.assertRegex(boot['e2fsck'], r'/4096 files .+ \d+/16384 blocks$')
+                    observed = boot['observations']
+                    self.assertEqual(observed['boot_history'], history)
+                    self.assertEqual((observed['packages_before'], observed['packages_after']), counts)
+                    output = [] if boot['action'] == 'clean' else ['10', 'tree v2.3.2', 'GNU ed 1.22.6']
+                    self.assertEqual(observed['program_output'], output)
+                previous = boot['disk_after']
+
+    def test_x86_ubuntu_roots_and_package_exchange(self):
+        record = result('x86_64-ubuntu-server-2026-12-31')
+        self.assertEqual(record['linux_commit'], MATRIX['reference']['commit'])
+        self.assertEqual(record['profile']['machine'], MATRIX['reference']['profiles'][X86]['machine'])
+        self.assertEqual(record['profile']['cpus'], [1, 4])
+        for case, key in (('ubuntu-server-console', 'console'),
+                          ('ubuntu-systemd-console', 'small_console'),
+                          ('ubuntu-systemd-service', 'service')):
+            section = record[key]
+            boots = observation(case, X86)
+            self.assertEqual(boots, section['boots'])
+            self.assertEqual({(boot['system'], boot['cpus']) for boot in boots},
+                             {(system, cpu) for system in ('linux', 'keruba') for cpu in (1, 4)})
+            self.assertEqual(len(boots), 4)
+            for boot in boots:
+                with self.subTest(case=case, boot=boot['case']):
+                    self.assertEqual(boot['before'], section['disk_sha256'])
+                    self.assertNotEqual(boot['after'], boot['before'])
+                    self.assertEqual(boot['qemu_status'], 0)
+                    self.assertRegex(boot['serial_sha256'], r'^[a-f0-9]{64}$')
+                    if key == 'service':
+                        self.assertIn('x86_64 | glibc 2.43', boot['observations']['probe'])
+                        self.assertEqual(boot['observations']['probe_service'], 'finished')
+                    else:
+                        self.assertIn('pid1=systemd', boot['observations'])
+                        self.assertIn('job-control=ok', boot['observations'])
+                    if key == 'console':
+                        self.assertIn('packages=623', boot['observations'])
+                        self.assertIn('shared=33117904 7f454c46 True', boot['observations'])
+
+        boots = observation('ubuntu-base-packages', X86)
+        self.assertEqual(boots, record['base']['boots'])
+        self.assertEqual(len(boots), 12)
+        for cpus in (1, 4):
+            for origin, peer in (('linux', 'keruba'), ('keruba', 'linux')):
+                chain = [b for b in boots if (b['cpus'], b['origin']) == (cpus, origin)]
+                self.assertEqual([(b['phase'], b['system']) for b in chain],
+                                 [('install', origin), ('purge', peer), ('verify', origin)])
+                self.assertEqual([b['before'] for b in chain],
+                                 [record['base']['disk_sha256'], chain[0]['after'], chain[1]['after']])
+                for boot in chain:
+                    self.assertEqual(boot['qemu_status'], 0)
+                    self.assertIn('dpkg-arch=amd64', boot['observations'])
+                    self.assertEqual(boot['observations'][-1], 'audit=clean')
+                self.assertIn('payload=installed on Ubuntu', chain[1]['observations'])
+                self.assertIn('package=absent', chain[2]['observations'])
+
+    def test_x86_ubuntu_handoff_and_read_only_journal_hashes(self):
+        record = result('x86_64-ubuntu-server-2026-12-31')
+        initial = {(boot['system'], boot['cpus']): boot for boot in record['console']['boots']}
+        boots = observation('ubuntu-server-handoff', X86)
+        self.assertEqual(boots, record['handoff']['boots'])
+        self.assertEqual(len(boots), 4)
+        for boot in boots:
+            sys, cpus = boot['system'], boot['cpus']
+            self.assertEqual({boot['from'], sys}, {'linux', 'keruba'})
+            self.assertEqual(boot['before'], initial[boot['from'], cpus]['after'])
+            self.assertEqual(boot['observations'], initial[sys, cpus]['observations'])
+            self.assertIn('package-arch=amd64', boot['handoff'])
+            self.assertIn('platform=linux-x86_64 x86_64-linux-gnu .cpython-314-x86_64-linux-gnu.so',
+                          boot['handoff'])
+
+        for section, check in (('console', 'journal'), ('handoff', 'handoff_journal'),
+                               ('service', 'service_journal')):
+            boots = {boot['case']: boot for boot in record[section]['boots']}
+            verifier = record[check]
+            self.assertEqual(verifier['linux_sha256'], record[section]['kernels']['linux'])
+            self.assertEqual(verifier['journalctl_verify'], 'PASS')
+            self.assertIs(verifier['mounted_read_only'], True)
+            self.assertEqual({boot['case'] for boot in verifier['boots']}, boots.keys())
+            self.assertEqual(len(verifier['boots']), len(boots))
+            for boot in verifier['boots']:
+                source = boots[boot['case']]
+                self.assertEqual(boot['verified_journal'], 'system.journal')
+                self.assertEqual(boot['qemu_status'], 0)
+                for key in ('before_sha256', 'source_after_sha256', 'verifier_after_sha256'):
+                    self.assertEqual(boot[key], source['after'], key)
+                if section == 'handoff':
+                    for key in ('previous_boot', 'current_boot'):
+                        self.assertEqual(boot[key], source[key])
+                    self.assertIn('python=' + boot['python'], source['handoff'])
+                    self.assertEqual(boot['verified_rotated_files'], 0)
+
     def test_ubuntu_server_console_covers_both_kernels_and_cpu_counts(self):
         case = "ubuntu-server-console"
         evidence = result("arm64-ubuntu-server-2026-12-31")
         self.assertEqual(evidence["schema"], "keruba-ubuntu-server-evidence/2")
-        self.assertEqual(ROWS[case]["status"], {ARM: "match", X86: "unknown"})
-        self.assertNotIn(X86, ROWS[case]["evidence"])
+        self.assertEqual(ROWS[case]["status"], {ARM: "match", X86: "match"})
 
         profile = evidence["profile"]
         arm = MATRIX["reference"]["profiles"][ARM]
@@ -205,8 +320,7 @@ class MatrixTests(unittest.TestCase):
         case = "ubuntu-server-handoff"
         evidence = result("arm64-ubuntu-server-2026-12-31")
         console, handoff, journal = (evidence[k] for k in ("console", "handoff", "handoff_journal"))
-        self.assertEqual(ROWS[case]["status"], {ARM: "match", X86: "unknown"})
-        self.assertNotIn(X86, ROWS[case]["evidence"])
+        self.assertEqual(ROWS[case]["status"], {ARM: "match", X86: "match"})
         self.assertEqual(handoff["schema"], "keruba-ubuntu-cloud-handoff/2")
         self.assertEqual(handoff["cloud_result_sha256"], evidence["console_result_sha256"])
         canonical = (json.dumps(handoff, sort_keys=True, indent=2) + "\n").encode()

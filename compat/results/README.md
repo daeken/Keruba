@@ -1,5 +1,65 @@
 # Reading the Linux observations
 
+## Ubuntu and Alpine on x86-64
+
+The [Ubuntu record](x86_64-ubuntu-server-2026-12-31.json) and
+[Alpine record](x86_64-alpine-2026-12-31.json) use QEMU 9.2.1 with
+`pc-q35-9.2`, KVM, `host,-x2apic` and 512 MiB of guest RAM on an
+AMD Ryzen 7 3700X running Ubuntu 25.04. Both use Linux 6.12.121. The
+Ubuntu and Alpine runs used separate pinned Linux builds. The records
+retain the launcher, kernel, initial disk and input digests as well
+as per-boot CPU counts, observations and filesystem checks.
+
+### Ubuntu
+
+The Ubuntu Server 26.04.1 LTS cloud image booted on Keruba at `2ada175`
+and on Linux. Both kernels reached interactive Bash under stock systemd
+at one and four CPUs. The console reported 623 installed packages,
+journald active and synced, masked and inactive SSH, and disabled
+cloud-init. Python 3.14.4 saw the running kernel's Linux identity and
+selected descriptor 255. It mapped all 33,117,904 bytes of the native
+ICU data library, checked the ELF magic and compared the last page to
+a separate file read. On handoff, `uname` reported `x86_64` and
+`dpkg` reported `amd64`. Python used
+`linux-x86_64`, `x86_64-linux-gnu` and
+`.cpython-314-x86_64-linux-gnu.so`.
+
+Four cross-kernel reboots repeated the console checks and saw the
+previous boot's journal entry. The one-shot Python service logged the
+current kernel identity. On both kernels the stock units warned about
+the removed `CPUAccounting=` option. Keruba also logged warnings
+about resource limits, cgroup options, netlink, timezone monitoring
+and service IP firewalling. Linux reported that its BPF LSM hook was
+unavailable. The per-boot warning lists preserve the differences.
+
+At `96baac9`, Ubuntu Base completed twelve package boots across both
+kernel directions and CPU counts. Each installing kernel built
+`keruba-check` offline. Its peer read the package record and file,
+purged the package, and returned a disk on which the original kernel
+observed clean absence. Four more boots ran the reduced systemd
+probe with glibc 2.43. The smaller systemd console also reached
+interactive Bash with job control and an active journal on both
+kernels at both CPU counts.
+
+All 28 Ubuntu root boots shut down cleanly and passed offline
+`e2fsck`. Linux additionally ran twelve journal verifiers on read-only
+copies. It verified each active system journal and checked the
+probe messages and shutdown entries. The handoff verifiers checked
+both boot IDs and found the Python service message in the second
+boot. They observed zero rotated files. Each verifier left its input
+and copy byte-identical to the corresponding post-shutdown disk.
+
+### Alpine
+
+At `380c8d9`, Alpine 3.25.1 booted BusyBox init and OpenRC on one and
+four CPUs. Each CPU count ran six boots with a clean filesystem check
+after every boot. The sequence exchanged the same ext4 disk between
+Keruba and Linux, grew the package set from 26 to 30, ran the installed
+programs, removed the four packages and confirmed the original package
+set and complete boot history. The observed program output includes
+`jq`, `tree` and `ed`. The boot record covers the stock loader and
+libraries used by these executables.
+
 ## Ubuntu Server on AArch64
 
 The [Server observations](arm64-ubuntu-server-2026-12-31.json) cover the

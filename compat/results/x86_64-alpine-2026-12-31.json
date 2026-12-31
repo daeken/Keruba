@@ -1,0 +1,494 @@
+{
+  "accel": "kvm",
+  "alpine_release": "3.25.1",
+  "base_file_sha256": {
+    "/bin/busybox": "93c69241638bb5507938c9c6c60be12edfdc47aa94ed4292fb77264fb4ca140d",
+    "/lib/ld-musl-x86_64.so.1": "cc3e02006173e4d7c11c5d37deded8749cfe7786f71a70a5c87fa6f509714647",
+    "/sbin/apk": "5f2a69b1d2c5cce60246b32208ed7c4dec23225a140a2739a6b2b72bdf0b9504",
+    "/sbin/openrc": "c2ddeedfb6a77dbac0e200ff83fa90e22d512db83e65dc5f818f8088c59de51b"
+  },
+  "base_sha256": "8683a325c42f02608936c08260ee3250fe90ec0562c2b0ff903788c8ddc47387",
+  "boot_checks": [
+    "BusyBox init",
+    "OpenRC mounts proc and tmpfs at /run",
+    "hostname and local services start",
+    "working interactive serial shell",
+    "flock across duplicate descriptors",
+    "local service stop and orderly poweroff"
+  ],
+  "boots": [
+    {
+      "action": "install",
+      "boot": "1cpu-01-keruba-install",
+      "cpus": 1,
+      "disk_after": "c6f9f00c26f97519600f572ad662e4262fdf154a11d7b10b0994672965d7a078",
+      "disk_before": "8683a325c42f02608936c08260ee3250fe90ec0562c2b0ff903788c8ddc47387",
+      "e2fsck": "image: 787/4096 files (0.1% non-contiguous), 4466/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "1cpu-01-keruba-install"
+        ],
+        "packages_after": 30,
+        "packages_before": 26,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121-keruba x86_64"
+      },
+      "observations_sha256": "9f624fca4884009b5cdc93a7c38a2adf74d9300f4fe90b82f2d1afdc1f630d30",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "9c01a353d09222937628a6aa79cdfd08253210c1bbaaedeb04dff9f0800407c0",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "8d215bd4726a2ce9aa74d11e167458e531244564e16fc44f0c79d14c49272d78",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "b0f55594aa1a87000440d38a503434ab9f57bd23b6a6d293a88cb944e94e85a0"
+      },
+      "system": "keruba",
+      "warnings": []
+    },
+    {
+      "action": "verify",
+      "boot": "1cpu-02-keruba-verify",
+      "cpus": 1,
+      "disk_after": "36cfbe6b322ae6f6242691fbbfa01820b0256fd334b2e40346d83898710844b4",
+      "disk_before": "c6f9f00c26f97519600f572ad662e4262fdf154a11d7b10b0994672965d7a078",
+      "e2fsck": "image: 787/4096 files (0.1% non-contiguous), 4466/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "1cpu-01-keruba-install",
+          "1cpu-02-keruba-verify"
+        ],
+        "packages_after": 30,
+        "packages_before": 30,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121-keruba x86_64"
+      },
+      "observations_sha256": "3afd346ec1f1c3d70ca409bd9910b6850047500ec290ecaf1b3a98f40fbde0bf",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "6309fd9b7bb92c9e46f399a4d6a3e831742e955db5e03118183beba31328231b",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "c688e95e34878574c8c23ef9bfd555994a81daf5c2115e6253b0d78eb659de61",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "fc8dd40ea7bb5c1b51a91d9aae074fb0f40d263f7fa6a14690d07cafaa106b29"
+      },
+      "system": "keruba",
+      "warnings": []
+    },
+    {
+      "action": "remove",
+      "boot": "1cpu-03-linux-remove",
+      "cpus": 1,
+      "disk_after": "aedbfe076aacc5239fa8f61c449c3994f634e31c8431268384f7bc598224d4a9",
+      "disk_before": "36cfbe6b322ae6f6242691fbbfa01820b0256fd334b2e40346d83898710844b4",
+      "e2fsck": "image: 780/4096 files (0.3% non-contiguous), 4210/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "1cpu-01-keruba-install",
+          "1cpu-02-keruba-verify",
+          "1cpu-03-linux-remove"
+        ],
+        "packages_after": 26,
+        "packages_before": 30,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121 x86_64"
+      },
+      "observations_sha256": "7887d355ecc3a06f97f311e342a5185949a8bf769ee5a2cd483f719b63140160",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "a61e29265ab6ed5e3d07b518809d707248acfb4dfb9e15c2eb8f9e92758c9f01",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "0c44025f29c74b09c80378104b1f9eafc6974914aef7b988f6364ed7fbfe5dba",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "08140c0e2684b72fd655635e2ee295479a152a2fbe37ce140d85f9bfb2082fbb"
+      },
+      "system": "linux",
+      "warnings": []
+    },
+    {
+      "action": "install",
+      "boot": "1cpu-04-linux-install",
+      "cpus": 1,
+      "disk_after": "1420f04a933cd4ab66211134a3a32a803b041497e5a981b163335aad0473d5d1",
+      "disk_before": "aedbfe076aacc5239fa8f61c449c3994f634e31c8431268384f7bc598224d4a9",
+      "e2fsck": "image: 787/4096 files (0.3% non-contiguous), 4467/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "1cpu-01-keruba-install",
+          "1cpu-02-keruba-verify",
+          "1cpu-03-linux-remove",
+          "1cpu-04-linux-install"
+        ],
+        "packages_after": 30,
+        "packages_before": 26,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121 x86_64"
+      },
+      "observations_sha256": "9d52ef9df41a4c23f5027123528417133a681ee44dff542762a72e530c4d01ad",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "321668b52029ecd542260bd1f4b2e8e03310492281a9f22cd21cd3f562b86130",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "711ba8f5b93fc72b5826cbf12168d4d6aefc3c78b78233e5f5241724d04fb392",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "29e5a0af40d802cdaabd0d189eddde8ee7ff241f5d97b1ab7792c48eaaddbc54"
+      },
+      "system": "linux",
+      "warnings": []
+    },
+    {
+      "action": "remove",
+      "boot": "1cpu-05-keruba-remove",
+      "cpus": 1,
+      "disk_after": "8fbc9a1fa2eb761bc2dd401fb59b6d3e0c17943b7952c04adb32334c1f6e16b8",
+      "disk_before": "1420f04a933cd4ab66211134a3a32a803b041497e5a981b163335aad0473d5d1",
+      "e2fsck": "image: 780/4096 files (0.3% non-contiguous), 4211/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "1cpu-01-keruba-install",
+          "1cpu-02-keruba-verify",
+          "1cpu-03-linux-remove",
+          "1cpu-04-linux-install",
+          "1cpu-05-keruba-remove"
+        ],
+        "packages_after": 26,
+        "packages_before": 30,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121-keruba x86_64"
+      },
+      "observations_sha256": "b7ca1f8de41541dc7f879334776f2c22d1a8e03e99f4719d16da355f9574b9b8",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "36a1aafe733e14414bf92706a15112712f20e0c1ab84403107c299510291c870",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "515e27ef5957bd8ad0c9a5430f15a0cea5a48fdbd057cc8b584baca63c022670",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "7314ffeab9fdb3954d2b4f6bbadfa071fa8b466c545d47b539f10582f9018d6e"
+      },
+      "system": "keruba",
+      "warnings": []
+    },
+    {
+      "action": "clean",
+      "boot": "1cpu-06-linux-clean",
+      "cpus": 1,
+      "disk_after": "1004a40a408f9975b3343d960150d0e93da0ccaafba9f6a6a2be3c9016432cfd",
+      "disk_before": "8fbc9a1fa2eb761bc2dd401fb59b6d3e0c17943b7952c04adb32334c1f6e16b8",
+      "e2fsck": "image: 780/4096 files (0.3% non-contiguous), 4211/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "1cpu-01-keruba-install",
+          "1cpu-02-keruba-verify",
+          "1cpu-03-linux-remove",
+          "1cpu-04-linux-install",
+          "1cpu-05-keruba-remove",
+          "1cpu-06-linux-clean"
+        ],
+        "packages_after": 26,
+        "packages_before": 26,
+        "program_output": [],
+        "uname": "Linux 6.12.121 x86_64"
+      },
+      "observations_sha256": "095930e683d31a3bc75306aa743b1ba8c6808b9544462892503382606a3699b8",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "3d1326e2771eb020e4c34eaaf08a2f8fc0b5b9c619986424d1edb0b58562cc14",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "6f8161c53f121907f6100b9ccdffab6ca49e2196d03bb4cca91344e113c85d5f",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "877666439617c78f28d91f8028c32788131a9d562b759dc0ee238ef76ae0d844"
+      },
+      "system": "linux",
+      "warnings": []
+    },
+    {
+      "action": "install",
+      "boot": "4cpu-01-keruba-install",
+      "cpus": 4,
+      "disk_after": "015c176505b457e07c9946e218e483f44248a9fb39518084343f3247c853f59e",
+      "disk_before": "8683a325c42f02608936c08260ee3250fe90ec0562c2b0ff903788c8ddc47387",
+      "e2fsck": "image: 787/4096 files (0.1% non-contiguous), 4466/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "4cpu-01-keruba-install"
+        ],
+        "packages_after": 30,
+        "packages_before": 26,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121-keruba x86_64"
+      },
+      "observations_sha256": "c448001dd04c19bfe40f876ecef8abb8c6216366d087c03528c89b4454075a1d",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "3b02bc88f4ac781cf3b3c325de83066d564b5294c0b48dbc0deb3c84af19bb24",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "c7c2f9850c683ead9d6751c416393b54319875d9d821f37a695c26da111a73f3",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "0ec5ec2e8050c824374b9001db7c0383f40bab5c40b562da74fe21f2c8d19c40"
+      },
+      "system": "keruba",
+      "warnings": []
+    },
+    {
+      "action": "verify",
+      "boot": "4cpu-02-keruba-verify",
+      "cpus": 4,
+      "disk_after": "10219c353327de0b504c54a742acdcef9bc5e4869994644be68a5cd0a06e3220",
+      "disk_before": "015c176505b457e07c9946e218e483f44248a9fb39518084343f3247c853f59e",
+      "e2fsck": "image: 787/4096 files (0.1% non-contiguous), 4466/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "4cpu-01-keruba-install",
+          "4cpu-02-keruba-verify"
+        ],
+        "packages_after": 30,
+        "packages_before": 30,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121-keruba x86_64"
+      },
+      "observations_sha256": "78d55df2abb3a749927fec3338eb905c89f54fa0203111a3113636a6244375a2",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "e0b8fc31cbce7225f46a38dae886165f3d2aa73dd97f6820238127fd9e8702c6",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "724a6ffcd85cc49d19e8df186802c21a81a013100dba10450a07ee4205e32029",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "d3035350af075f6b50594b867718ffca0958cb509a82f81783bfbf394440d873"
+      },
+      "system": "keruba",
+      "warnings": []
+    },
+    {
+      "action": "remove",
+      "boot": "4cpu-03-linux-remove",
+      "cpus": 4,
+      "disk_after": "e6bc01c0cb3b2d3de712ce9ad6c3203b3e9485bce08cb09fa3901cfe70053b2d",
+      "disk_before": "10219c353327de0b504c54a742acdcef9bc5e4869994644be68a5cd0a06e3220",
+      "e2fsck": "image: 780/4096 files (0.3% non-contiguous), 4210/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "4cpu-01-keruba-install",
+          "4cpu-02-keruba-verify",
+          "4cpu-03-linux-remove"
+        ],
+        "packages_after": 26,
+        "packages_before": 30,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121 x86_64"
+      },
+      "observations_sha256": "41526b7ec046b8cca9201cd59e5b04e2eb03669686ea67ec89ca4098f87c58c7",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "c448c33f77b452493d1b5e05b16496dfabeacbb4488d3ab9e0c0ab326bff478e",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "0cbd80c5f113cfde9cd95076e43e37e42fa6d38814a2d5d5ea82c03fb78dd59e",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "21fde553d9ac6b83820ba2df95c32661feddd0aafb06d0e141196048456da170"
+      },
+      "system": "linux",
+      "warnings": []
+    },
+    {
+      "action": "install",
+      "boot": "4cpu-04-linux-install",
+      "cpus": 4,
+      "disk_after": "ae73264f40d02a71d23bdab6cfe93150b2f918c9b0d2232cd6cdf2b8a7e0030f",
+      "disk_before": "e6bc01c0cb3b2d3de712ce9ad6c3203b3e9485bce08cb09fa3901cfe70053b2d",
+      "e2fsck": "image: 787/4096 files (0.3% non-contiguous), 4467/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "4cpu-01-keruba-install",
+          "4cpu-02-keruba-verify",
+          "4cpu-03-linux-remove",
+          "4cpu-04-linux-install"
+        ],
+        "packages_after": 30,
+        "packages_before": 26,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121 x86_64"
+      },
+      "observations_sha256": "b1c5d6eed5dcc45fbd35e5b6e1f37ee913da80d2c3cfd931fda0be2be33803a7",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "98b8d5bc0705f6380240b52e99477fdb9e982aa341013b3c55672c81a107a83f",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "31a3622b690d6b673e6ec86945b2f99f7ebb1cfdd6acd510e9ebdf9b43affb46",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "303e471ea6be4131eadb1655c47043fa67e9cf1250257b765704974ee64df8ac"
+      },
+      "system": "linux",
+      "warnings": []
+    },
+    {
+      "action": "remove",
+      "boot": "4cpu-05-keruba-remove",
+      "cpus": 4,
+      "disk_after": "d33052c18bfb15e5a5185b0bda25c6600c07862fd2f99a0d91cbbe69d48fadc5",
+      "disk_before": "ae73264f40d02a71d23bdab6cfe93150b2f918c9b0d2232cd6cdf2b8a7e0030f",
+      "e2fsck": "image: 780/4096 files (0.3% non-contiguous), 4211/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "4cpu-01-keruba-install",
+          "4cpu-02-keruba-verify",
+          "4cpu-03-linux-remove",
+          "4cpu-04-linux-install",
+          "4cpu-05-keruba-remove"
+        ],
+        "packages_after": 26,
+        "packages_before": 30,
+        "program_output": [
+          "10",
+          "tree v2.3.2",
+          "GNU ed 1.22.6"
+        ],
+        "uname": "Linux 6.12.121-keruba x86_64"
+      },
+      "observations_sha256": "a562a9570e146e1de417be7e7ded4791a443200a958ce5ca387ad5f54493dc37",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "7b64c164d4e223fd2daa484837edc8933ffa95eac5172fa477d804a96cba3043",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "b2d6267eeae3b226f5d1077fbbb116b52fd3a2f89368326f06ce12600a12968f",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "0cb6dce67f45044595fe5e310ef5d85415a3488857341ac3ea1db13a2b0c41ba"
+      },
+      "system": "keruba",
+      "warnings": []
+    },
+    {
+      "action": "clean",
+      "boot": "4cpu-06-linux-clean",
+      "cpus": 4,
+      "disk_after": "3d2203adc4c4259eb6b6bc099b7c8272f338373609c2ce3d4f6cdb364e5d1d48",
+      "disk_before": "d33052c18bfb15e5a5185b0bda25c6600c07862fd2f99a0d91cbbe69d48fadc5",
+      "e2fsck": "image: 780/4096 files (0.3% non-contiguous), 4211/16384 blocks",
+      "observations": {
+        "boot_history": [
+          "4cpu-01-keruba-install",
+          "4cpu-02-keruba-verify",
+          "4cpu-03-linux-remove",
+          "4cpu-04-linux-install",
+          "4cpu-05-keruba-remove",
+          "4cpu-06-linux-clean"
+        ],
+        "packages_after": 26,
+        "packages_before": 26,
+        "program_output": [],
+        "uname": "Linux 6.12.121 x86_64"
+      },
+      "observations_sha256": "5233272c24c888f42d9ad27be7338d85bb52f87c551613b6239833e182f4d54a",
+      "qemu_status": 0,
+      "sha256": {
+        "argv.json": "b50add58bc679ace20a2817ac1a1fa8f902b6dc2a8ccbee8c32d25b09deb86cc",
+        "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "serial.bin": "20b7f0cd924e7e568177dffd9f6e101cb0eda25ebd6f0a40d54e169c0670258b",
+        "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "stdin.bin": "e666211d4755833575155a925b4a82f724a0337df8b238a74a00e153e9dd91a1"
+      },
+      "system": "linux",
+      "warnings": []
+    }
+  ],
+  "capture_sha256": "b8790a867ce4f4325a2d3a67bd4f5a100601492d76fd751d7ba8ea9635a6fb37",
+  "cpus": [
+    1,
+    4
+  ],
+  "inputs": {
+    "archive": {
+      "name": "alpine-minirootfs-3.25.1-x86_64.tar.gz",
+      "sha256": "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53"
+    },
+    "linux_config_sha256": "eeb228d435a1c2e550a2f4086671d8a882703d2d8faf58734da875eb23e6ba15",
+    "linux_source_sha256": "7b2d2012e6ec4014dd5c4762100e110bc48ee03852ca687afde8a21e85d62608",
+    "packages": {
+      "alpine-base-3.25.1-r0.apk": "89ba98b394d58e7b945514b14517d8cd8dfe92f7ce167851b27d6fbfd1542ddf",
+      "alpine-conf-3.23.0-r0.apk": "d27e1663f664b6bb8ea015bbd198c245896e67a9cacb5dbdf8041cde03ee7ba0",
+      "busybox-1.38.0-r13.apk": "c052b732278c0ddae64ae49c1e1c0c0243a2657402a3dbd2028d6e75f24b1c8b",
+      "busybox-binsh-1.38.0-r13.apk": "dff14c9e59422138bc9317b8a6eedaf23aae8ed05b82b02a7d3a1dbf12cad7a4",
+      "busybox-ifupdown-1.38.0-r13.apk": "be0e257fa5e9df57d81f18169086718c041d30ddf2ab71453b3a54bfabf0d854",
+      "busybox-mdev-openrc-1.38.0-r13.apk": "348ddc641f51c2aa3292da9c496702f17627ed3d354e1778786f48c3673573eb",
+      "busybox-openrc-1.38.0-r13.apk": "69cb6774350959c6ed6fd4945e2b108a75469979ac98f3a44a1f5ec334e9cffa",
+      "busybox-suid-1.38.0-r13.apk": "de2b8c970e9c89131ac664eaa99a879b10ab20d0153e94cdd88b7b8cb8366546",
+      "ed-1.22.6-r0.apk": "a79edff3f19558a49a51d8ab8ea4ff2f49b38a19369233a427024ffd4293d6e9",
+      "jq-1.8.2-r0.apk": "0b71bf2a038f7dbba917cd6d67d4e979b8ed03f59587c3eb0664298a5317cb64",
+      "libcap2-2.78-r1.apk": "8631839ce731173f4071578c685abfe175d71045a2aa48b359905b5f08e63192",
+      "mdev-conf-4.11.2-r0.apk": "0ac9490557ccb74a53bc092df62fd77b25690b91b96be9d8cf5181e79c58b211",
+      "oniguruma-6.9.10-r0.apk": "3efa411c733aea150b53f8217c4d5202e36dbce97d28ceba07cf7c2b7e84bdcc",
+      "openrc-0.64.3-r1.apk": "329fe8d18b442311839e68da1759561908cface8f45a6f61edbe409321bda867",
+      "openrc-user-0.64.3-r1.apk": "66307a4b3f0a9057b9e8c25e406a8e4fb07922a7e09fa98cd05cce306f1641ef",
+      "ssl_client-1.38.0-r13.apk": "5933ae84f4ad0d1e60752ff39a8016e4a649f0e6817f3cb712f82234a7e97b0f",
+      "tree-2.3.2-r0.apk": "d7298f278c844ccae2518aef3846bd103f1867cbd06b44f5d6a8de6222a21b54"
+    }
+  },
+  "installed_file_sha256": {
+    "/usr/bin/jq": "08eee682e6f041c89a61b7b95bdfcdac182d4ced3c342f57884e603ace4430ed",
+    "/usr/lib/libjq.so.1": "59d38cbad1e15be199449f7ebc1b1d74194d9bd50fe1ea3320257264577ee4ce",
+    "/usr/lib/libonig.so.5": "5c2f25ea34db8ab4408ad220f8760fb037346c20f683bd16787963ac7308524f"
+  },
+  "kernel_sha256": {
+    "keruba": "daa158e6222389eac7ae922e0a6c86c18871c0f987588acb7f4acdf7b345c32d",
+    "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15"
+  },
+  "keruba_commit": "380c8d90b958ea6221c1bc63fd6ad6c7956fc64f",
+  "linux_commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
+  "openrc_release": "0.64.3",
+  "profile": {
+    "accel": "kvm",
+    "arch": "x86_64-lp64",
+    "cpu": "host,-x2apic",
+    "cpus": [
+      1,
+      4
+    ],
+    "host_cpu": "AMD Ryzen 7 3700X 8-Core Processor",
+    "host_cpu_family": "0x17",
+    "host_cpu_model": "0x71",
+    "host_cpu_stepping": "0x0",
+    "host_os": "Ubuntu 25.04 x86_64",
+    "machine": "pc-q35-9.2",
+    "network": "none",
+    "qemu_build": "Debian 1:9.2.1+ds-1ubuntu5.2",
+    "qemu_version": "9.2.1",
+    "ram_mib": 512
+  },
+  "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+  "qemu_version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)",
+  "schema": "keruba-x86-alpine/1",
+  "session_sha256": "b9ac3da246c48cfb86c344ed7d763d664b37809c8bc254eda2665613f4abaaff"
+}
