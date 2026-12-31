@@ -1,6 +1,5 @@
-//! Pseudo-filesystems, ext4 and volatile tmpfs. Each task retains its own
-//! executable. Descriptor links always use the calling task's open file table.
-use crate::{Kernel, State};
+//! Pseudo-filesystems, ext4 and volatile tmpfs.
+use crate::{Kernel, State, Task};
 use keruba_linux::{
     fd::Target,
     vfs::{self, DirectoryEntry, Node, ROOT, Result, S_IFCHR, info::Info},
@@ -377,6 +376,16 @@ impl Kernel<'_> {
         }
         self.mounts.pts == Some(node) || self.fs.proc_root() == Some(node)
     }
+    /// Look up the process leader named by this group's proc directory.
+    /// A departed leader has dropped its table even if siblings remain.
+    pub(crate) fn proc_fd_owner(&self, info: Option<Info>) -> Option<&Task> {
+        let Some(Info::Descriptors(slot)) = info else {
+            return None;
+        };
+        let task = &self.tasks[slot];
+        (task.group == self.task().group && task.active()).then_some(task)
+    }
+
     /// Only the final path component can be a magic link in this subset.
     pub(crate) fn proc_link(&self, base: Node, path: &[u8]) -> Result<Option<ProcLink>> {
         if self.fs.proc_root().is_none() {
@@ -410,9 +419,9 @@ impl Kernel<'_> {
                 entry,
             }));
         }
-        if info != Some(Info::Descriptors(self.current)) {
+        let Some(owner) = self.proc_fd_owner(info) else {
             return Ok(None);
-        }
+        };
         if name.is_empty()
             || (name.len() > 1 && name[0] == b'0')
             || !name.iter().all(u8::is_ascii_digit)
@@ -425,8 +434,9 @@ impl Kernel<'_> {
                 num.checked_mul(10)?.checked_add(i32::from(b - b'0'))
             })
             .ok_or(2)?;
-        let target = self.fd_target(fd).map_err(|_| 2)?;
-        let entry = self.files.opened_link(self.fds(), fd).map_err(|_| 2)?;
+        let table = &self.tables[owner.fd_table];
+        let target = self.files.target(table, fd).map_err(|_| 2)?;
+        let entry = self.files.opened_link(table, fd).map_err(|_| 2)?;
         Ok(Some(ProcLink { target, entry }))
     }
     pub(crate) fn proc_name(&self, link: &ProcLink, out: &mut [u8]) -> Result<usize> {

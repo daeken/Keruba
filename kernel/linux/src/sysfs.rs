@@ -7,6 +7,8 @@ use keruba_linux::{
 };
 
 mod openat2;
+#[cfg(test)]
+mod proc_fd_tests;
 #[cfg(feature = "disk")]
 mod xattr;
 
@@ -855,19 +857,23 @@ impl Kernel<'_> {
         let node = self.fs_fd_node(fd, ENOTDIR)?;
         let mut cookie = self.files.offset(self.fds(), fd)?;
         let mut used = 0usize;
-        // Magic fd links live in the calling task's table, not in the VFS
-        // dentry array. Cookies 0 and 1 still name "." and "..". A later
-        // read resumes at the next descriptor number even after closes.
-        let list_fds = self.fs.info(node)? == Some(vfs::info::Info::Descriptors(self.current));
+        // Magic fd links come from the directory owner's table. Cookies 0
+        // and 1 still name "." and "..". A later read resumes at the next
+        // descriptor number even after closes.
+        let owner = self
+            .proc_fd_owner(self.fs.info(node)?)
+            .map(|task| (task.tid, task.fd_table));
         loop {
-            let ((bytes, len), next) = if list_fds && cookie >= 2 {
-                let Some(n) =
-                    (cookie - 2..fd::MAX_FDS as u64).find(|&n| self.fd_target(n as i32).is_ok())
+            let ((bytes, len), next) = if let Some((tid, table)) = owner
+                && cookie >= 2
+            {
+                let Some(n) = (cookie - 2..fd::MAX_FDS as u64)
+                    .find(|&n| self.files.target(&self.tables[table], n as i32).is_ok())
                 else {
                     break;
                 };
                 let next = n + 3;
-                (descriptor_dirent(layout, self.process().pid, n), next)
+                (descriptor_dirent(layout, tid, n), next)
             } else {
                 let Some(entry) = self.fs.next_dirent(node, cookie)? else {
                     break;
