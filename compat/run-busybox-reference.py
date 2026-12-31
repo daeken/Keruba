@@ -407,7 +407,7 @@ def parse_case(records, name):
     raise ObservationError(f"{name}: missing case end")
 
 
-def parse_serial(raw, initial=False):
+def parse_serial(raw, initial=False, *, linux_notices=None):
     if len(raw) > SERIAL_LIMIT:
         raise ObservationError("serial log exceeds limit")
     if not raw.endswith(b"\n"):
@@ -429,6 +429,16 @@ def parse_serial(raw, initial=False):
     if any(line.startswith(PREFIX) for line in lines[:begin]):
         raise ObservationError("collector frame before begin")
     batch = lines[begin:first]
+    if linux_notices is not None:
+        # Linux may print this warning once on a busy TCG host. Admit only
+        # a complete, separately timestamped line between two intact batch
+        # frames. Never repair a split frame or edit interactive bytes.
+        timer = rb"\[ *\d+\.\d{6}\] hrtimer: interrupt took [1-9]\d* ns\r"
+        for i in range(1, len(batch) - 1):
+            if re.fullmatch(timer, batch[i]):
+                linux_notices.append({"line": begin + i + 1, "text": batch[i][:-1].decode("ascii")})
+                batch = batch[:i] + batch[i + 1:]
+                break
     if any(not line.startswith(PREFIX) or not line.endswith(b"\r") for line in batch):
         raise ObservationError("unframed or malformed output in batch")
     if any(line.startswith(PREFIX) for line in lines[first+1:last]):
@@ -817,7 +827,10 @@ def linux(args):
             if (boot / "qemu-stderr.log").read_bytes():
                 raise ObservationError("unexpected QEMU stderr")
             validate_timings(json.loads((boot / "serial-timing.json").read_text(encoding="utf-8")))
-            actual = parse_serial(raw, initial)
+            notices = []
+            actual = parse_serial(raw, initial, linux_notices=notices)
+            if notices:
+                evidence["linux_notices"] = notices
             check_linux_transport(raw, status, cpus=args.cpus)
             record_json(boot / "result.json", actual)
             compare(expected, actual)
@@ -889,7 +902,10 @@ def reviewed_baseline(path, *, cpus=1):
         for log in ("serial.log", "qemu-stderr.log", "serial-input.json", "serial-timing.json", "result.json"):
             require_digest(dirpath / log, run["logs"][log])
         raw = (dirpath / "serial.log").read_bytes()
-        observed = parse_serial(raw, initial)
+        notices = []
+        observed = parse_serial(raw, initial, linux_notices=notices)
+        if notices != run.get("linux_notices", []):
+            raise RunError(f"{run['run']} Linux notices differ from the serial log")
         if (dirpath / "qemu-stderr.log").read_bytes():
             raise RunError(f"{run['run']} has unexpected QEMU stderr")
         if json.loads((dirpath / "result.json").read_text(encoding="utf-8")) != observed:
@@ -963,7 +979,10 @@ def paired(args):
 
 
 def diff(args):
-    reference = parse_serial(args.reference.read_bytes(), args.initial)
+    notices = []
+    reference = parse_serial(args.reference.read_bytes(), args.initial, linux_notices=notices)
+    for notice in notices:
+        print(f"Linux reference line {notice['line']}: {notice['text']}")
     candidate = parse_serial(args.candidate.read_bytes(), args.initial)
     compare(expected_observation(args.initial), reference)
     policy = compare(reference, candidate, args.allow_deferred_policy)

@@ -162,11 +162,16 @@ and each stream's EOF remain exact. Filesystem comparisons include only the
 listed types, modes, contents, targets or absence of paths. File timestamps,
 process IDs and boot log timing are outside the declared observations. The
 interactive transcript comparison uses the exact serial bytes, including CRLF,
-terminal echo and `^C`. Collector frame lines must use CRLF and all bytes between
-the collector's begin and interactive markers must be framed; unexpected output
-is an error. Boot and powerdown logs are retained in full as transport evidence,
-but their variable bytes are not part of the program-output comparison. The run
-deadline is 30 seconds and the complete serial log limit is 1 MiB.
+terminal echo and `^C`. Collector frame lines must use CRLF. Between the
+collector's begin and interactive markers, the Arm Linux runner can also
+recognize one complete timestamped `hrtimer: interrupt took N ns` notice
+between records. It retains that line in the log and records the line
+number and text in `linux_notices` for independent review. Split frames,
+duplicate notices, other unframed text and changes to interactive bytes
+still fail. The Keruba parser requires every batch line to be framed.
+The runner retains the full boot and powerdown logs and compares program
+output separately. The deadline is 30 seconds and the serial log limit
+is 1 MiB.
 
 On both kernels the host waits at least 100 ms after observing the complete
 `READY` line before sending Ctrl-C. Each boot records the observed marker and

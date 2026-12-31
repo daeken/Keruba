@@ -47,6 +47,15 @@ archive member was `/init`. The control does not constrain the other
 tests or establish an IRQ routing guarantee. Unsolicited kernel lines
 can still fail a strict comparison.
 
+The next run at `ca2ee8d` stopped on Linux boot 2 at four CPUs.
+A complete Linux timer notice appeared between the shebang case header
+and its stdout frame. The log had SHA-256
+`99b1ea276b56e2b3d8ff3a7c763e19ee2d99519318084480c95d6104d466deed`.
+With the [new notice rule](../compat/m4/README.md), replay identified
+line 330 and matched all 21 cases and the interactive bytes against
+boot 1. That replay leaves the original failed run and its skipped
+Keruba pair out of the pass count.
+
 ## Native glibc threads
 
 **31 December 2026 UTC.** At `cdfbd2d`, all 13 cases of the

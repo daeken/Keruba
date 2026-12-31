@@ -189,6 +189,28 @@ class ObservationTests(unittest.TestCase):
         with self.assertRaises(OBS_ERROR):
             PARSE(raw)
 
+    def test_one_linux_timer_notice_between_frames_is_retained(self):
+        raw = frames_for_observation(EXPECTED)
+        notice = b"[    3.871646] hrtimer: interrupt took 11330000 ns\r\n"
+        frame = PREFIX + b"case busybox-true\r\n"
+        changed = raw.replace(frame, frame + notice, 1)
+        with self.assertRaises(OBS_ERROR):
+            PARSE(changed)
+        notices = []
+        self.assertEqual(PARSE(changed, linux_notices=notices), EXPECTED)
+        self.assertEqual(notices, [{"line": changed.splitlines().index(notice[:-2]) + 1,
+                                    "text": notice[:-2].decode("ascii")}])
+        for extra in (notice * 2, notice[16:], notice.replace(b"11330000", b"0"),
+                      notice.replace(b" ns", b" ns extra"), notice.replace(b"\r\n", b"\n"),
+                      notice.replace(b"hrtimer", b"other")):
+            with self.subTest(extra=extra), self.assertRaises(OBS_ERROR):
+                PARSE(raw.replace(frame, frame + extra, 1), linux_notices=[])
+        with self.assertRaises(OBS_ERROR):
+            PARSE(raw.replace(frame, frame[:-3] + notice + frame[-3:], 1), linux_notices=[])
+        interactive = raw.replace(b"^C\r\n", b"^C\r\n" + notice, 1)
+        with self.assertRaises(RUN_ERROR):
+            COMPARE(EXPECTED, PARSE(interactive, linux_notices=[]))
+
     def test_duplicate_ready_or_extra_prompt_is_not_normalized_away(self):
         raw = frames_for_observation(EXPECTED)
         for duplicate in (b"READY\r\n", b"READY", b"keruba$ "):
