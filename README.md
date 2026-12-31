@@ -51,8 +51,9 @@ python3 -B compat/alpine/console.py --cpus 4
 ```
 
 OpenRC starts Dropbear. The launcher connects over IPv4 loopback
-and discards that disk on exit. See the [SSH console](compat/alpine/README.md#local-ssh-console)
-and the [repeatable disk exchange](compat/alpine/README.md#repeat-the-disk-exchange).
+and discards that disk on exit. See the [SSH screenshot](docs/images/alpine-aarch64-ssh.png),
+[console setup](compat/alpine/README.md#local-ssh-console) and
+[repeatable disk exchange](compat/alpine/README.md#repeat-the-disk-exchange).
 
 ## Run BusyBox on x86-64
 

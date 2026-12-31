@@ -80,6 +80,12 @@ serial image stays untouched. Changes in the SSH guest disappear on exit.
 python3 -B compat/alpine/console.py --cpus 4
 ```
 
+[![Installing packages over local SSH on Alpine](../../docs/images/alpine-aarch64-ssh.png)](../../docs/images/alpine-aarch64-ssh.png)
+
+The first three lines and window title in the capture come from the
+launcher and terminal. The remaining text is the live SSH session.
+The new `jq` executable runs immediately after `apk` installs it.
+
 OpenRC's `local` service runs the [startup script](console.start). It
 mounts devpts, sets up the guest's network interface and uses the guest
 RNG to generate a fresh Dropbear host key under `/run`. The launcher
