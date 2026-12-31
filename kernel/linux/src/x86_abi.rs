@@ -34,6 +34,8 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         19 => 65,             // readv
         20 => 66,             // writev
         24 => 124,            // sched_yield
+        #[cfg(keruba_shared)]
+        26 => 227, // msync
         32 => 23,             // dup
         35 => 101,            // nanosleep
         36 => 102,            // getitimer
@@ -60,6 +62,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         61 => 260,            // wait4
         62 => 129,            // kill
         63 => 160,            // uname
+        73 => 32,             // flock
         74 => 82,             // fsync
         75 => 83,             // fdatasync
         76 => 45,             // truncate
@@ -112,6 +115,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         165 => 40,            // mount
         166 => 39,            // umount2
         169 => 142,           // reboot
+        170 => 161,           // sethostname
         186 => 178,           // gettid
         188..=199 => n - 183, // setxattr through fremovexattr
         200 => 130,           // tkill

@@ -54,16 +54,16 @@ macro_rules! elf_load_source {
         }
 
         $step! {
-            pub(super) fn placement(kind: u16, interpreter: bool, x86: bool)
+            pub(super) fn placement(kind: u16, interpreter: bool)
                 -> (out: Result<Window, Error>)
             [
-                ensures out == placement_spec(kind, interpreter, x86),
+                ensures out == placement_spec(kind, interpreter),
             ]
             {
                 match kind {
                     2 if !interpreter => Ok(Window { base: 0, low: LOW, high: HIGH }),
-                    3 if !x86 && !interpreter => Ok(Window { base: PIE_BASE, low: PIE_BASE, high: HIGH }),
-                    3 if !x86 => Ok(Window { base: INTERP_BASE, low: INTERP_BASE, high: INTERP_END }),
+                    3 if !interpreter => Ok(Window { base: PIE_BASE, low: PIE_BASE, high: HIGH }),
+                    3 => Ok(Window { base: INTERP_BASE, low: INTERP_BASE, high: INTERP_END }),
                     _ => Err(Error::Unsupported),
                 }
             }

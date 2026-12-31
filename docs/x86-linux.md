@@ -1,10 +1,17 @@
 # Linux userspace on x86-64
 
-Keruba runs native, static x86-64 Linux programs in ring 3. The [launch
+Keruba runs native x86-64 Linux programs in ring 3. The [launch
 commands](running.md#run-busybox-on-x86-64) and [reproducible inputs](../compat/x86_64/README.md)
 cover BusyBox, Dropbear and read-write ext4. This is the same Linux
 personality that runs on AArch64. The older [one-line serial
 probe](x86-boot-contract.md) has its own build and acceptance criteria.
+
+The [ELF loader](../kernel/linux/src/elf.rs) supports native static
+and dynamic executables. A position-independent main program and its
+ELF interpreter receive separate address windows. On one and four
+virtual CPUs, Alpine 3.25.1 reached a serial shell through OpenRC.
+On four CPUs, `apk` installed ed, jq, oniguruma and tree offline. The
+new `jq` evaluated `[2,3,5] | add` to `10` on both Linux and Keruba.
 
 ## Measured machine
 
@@ -91,7 +98,7 @@ coherent memory, trusted devices, correct DMA completion and no IOMMU.
 Use private disk images and one writer at a time.
 
 The [compatibility matrix](../compat/linux-matrix.json) limits claims
-to observed Linux behavior. Dynamic ELF loading, shared-memory threads,
+to observed Linux behavior. Shared-memory threads,
 general Linux networking, arbitrary ext4 images, i386 and x32 remain
 outside this profile. The [proof inventory](verification.md) distinguishes
 source-linked software proofs from tests. The PVH bootstrap, assembly,

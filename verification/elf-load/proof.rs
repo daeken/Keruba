@@ -39,10 +39,10 @@ mod checked {
 
 verus! {
 
-spec fn placement_spec(kind: u16, interpreter: bool, x86: bool) -> Result<Window, Error> {
+spec fn placement_spec(kind: u16, interpreter: bool) -> Result<Window, Error> {
     if kind == 2 && !interpreter {
         Ok(Window { base: 0, low: 0x10000, high: 0x0800_0000 })
-    } else if kind == 3 && !x86 {
+    } else if kind == 3 {
         if interpreter {
             Ok(Window { base: 0x0c00_0000, low: 0x0c00_0000, high: 0x1000_0000 })
         } else {

@@ -80,6 +80,43 @@ fn native_stat_and_open_use_the_x86_layout_and_flags() {
 }
 
 #[test]
+fn native_flock_retries_and_releases_open_description_locks() {
+    const LOCK_EX: usize = 2;
+    const LOCK_NB: usize = 4;
+    const LOCK_UN: usize = 8;
+    let mut ram = [0; PAGE];
+    let mut k = kernel(&mut ram);
+    k.copyout(USER, b"/init\0").unwrap();
+    let first = k.dispatch_x86(2, [USER, 0, 0, 0, 0, 0]).unwrap();
+    let second = k.dispatch_x86(2, [USER, 0, 0, 0, 0, 0]).unwrap();
+    assert_eq!(k.dispatch_x86(73, [first, LOCK_EX, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(
+        k.dispatch_x86(73, [second, LOCK_EX | LOCK_NB, 0, 0, 0, 0]),
+        Err(11)
+    );
+    assert_eq!(
+        k.dispatch_x86(73, [second, LOCK_EX, 0, 0, 0, 0]),
+        Err(crate::RETRY)
+    );
+    assert_eq!(k.dispatch_x86(73, [first, LOCK_UN, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(k.dispatch_x86(73, [second, LOCK_EX, 0, 0, 0, 0]), Ok(0));
+}
+
+#[test]
+fn native_sethostname_updates_the_nodename_in_uname() {
+    let mut ram = [0; PAGE];
+    let mut k = kernel(&mut ram);
+    let name = b"native-host";
+    k.copyout(USER, name).unwrap();
+    assert_eq!(k.dispatch_x86(170, [USER, name.len(), 0, 0, 0, 0]), Ok(0));
+    assert_eq!(k.dispatch_x86(63, [USER, 0, 0, 0, 0, 0]), Ok(0));
+    let mut nodename = [0; 65];
+    k.copyin(USER + 65, &mut nodename).unwrap();
+    assert_eq!(&nodename[..name.len()], name);
+    assert_eq!(nodename[name.len()..], [0; 54]);
+}
+
+#[test]
 fn native_clone_places_child_tid_and_tls_in_the_x86_operands() {
     let mut ram = [0; PAGE];
     let mut k = kernel(&mut ram);

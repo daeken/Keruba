@@ -3,7 +3,7 @@
 #[path = "elf_load.rs"]
 mod load;
 
-#[cfg(all(test, not(keruba_x86)))]
+#[cfg(test)]
 use load::HIGH;
 pub use load::{Error, INTERP_BASE, INTERP_END, Segment};
 use load::{LoadHeader, MAX_SEGMENTS, biased, check_fit, load_geometry, placement};
@@ -68,14 +68,14 @@ fn u64le(d: &[u8], p: usize) -> Result<u64, Error> {
 fn num(d: &[u8], p: usize) -> Result<usize, Error> {
     usize::try_from(u64le(d, p)?).map_err(|_| Error::Overflow)
 }
-/// Plan the executable named by exec. AArch64 ET_EXEC and PIE can delegate
+/// Plan the executable named by exec. Native ET_EXEC and PIE can delegate
 /// relocation to PT_INTERP, and a self-relocating ET_DYN can enter directly.
 /// Static ET_EXEC must be ready to enter as mapped.
 pub fn parse(data: &[u8]) -> Result<Plan, Error> {
     parse_image(data, false)
 }
 
-/// Plan a self-relocating AArch64 ELF interpreter in its separate window.
+/// Plan a self-relocating native ELF interpreter in its separate window.
 pub fn parse_interpreter(data: &[u8]) -> Result<Plan, Error> {
     parse_image(data, true)
 }
@@ -88,7 +88,7 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
     if u16le(data, 18)? != MACHINE || u32le(data, 20)? != 1 {
         return Err(Error::Unsupported);
     }
-    let window = placement(u16le(data, 16)?, interpreter, cfg!(keruba_x86))?;
+    let window = placement(u16le(data, 16)?, interpreter)?;
     let base = window.base;
     if u16le(data, 52)? != 64 || u16le(data, 54)? != 56 {
         return Err(Error::Invalid);
@@ -111,12 +111,11 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
     // An ET_EXEC keeps its specified addresses even when an interpreter
     // performs relocation. Only an ET_EXEC without PT_INTERP is static.
     let dynamic_image = base != 0
-        || (!cfg!(keruba_x86)
-            && headers
-                .as_chunks::<56>()
-                .0
-                .iter()
-                .any(|p| p[..4] == [3, 0, 0, 0]));
+        || headers
+            .as_chunks::<56>()
+            .0
+            .iter()
+            .any(|p| p[..4] == [3, 0, 0, 0]);
     if !dynamic_image {
         check_static_sections(data)?;
     }
@@ -458,7 +457,11 @@ mod tests {
         assert!(matches!(parse(&v), Err(Error::Unsupported)));
     }
 
-    const INTERP_PATH: &[u8] = b"/lib/ld-musl-aarch64.so.1";
+    const INTERP_PATH: &[u8] = if cfg!(keruba_x86) {
+        b"/lib64/ld-linux-x86-64.so.2"
+    } else {
+        b"/lib/ld-musl-aarch64.so.1"
+    };
 
     fn shared_object() -> Vec<u8> {
         let mut v = image();
@@ -505,10 +508,6 @@ mod tests {
         w32(&mut v, 0x404, 4);
         w64(&mut v, 0x408, 2);
         w64(&mut v, 0x420, 24);
-        if cfg!(keruba_x86) {
-            assert!(matches!(parse(&v), Err(Error::Unsupported)));
-            return;
-        }
         let plan = parse(&v).unwrap();
         assert_eq!(plan.base, 0);
         assert_eq!(plan.entry, 0x400300);
@@ -519,7 +518,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(keruba_x86))]
     fn fixed_dynamic_executable_requires_bounded_dynamic_and_interp_headers() {
         let mut v = fixed_dynamic();
         w32(&mut v, 176, 0);
@@ -539,14 +537,6 @@ mod tests {
     fn pie_and_interpreter_use_separate_biases() {
         let program = pie();
         let loader = shared_object();
-        if cfg!(keruba_x86) {
-            assert!(matches!(parse(&program), Err(Error::Unsupported)));
-            assert!(matches!(
-                parse_interpreter(&loader),
-                Err(Error::Unsupported)
-            ));
-            return;
-        }
         let p = parse(&program).unwrap();
         assert_eq!(p.base, PIE_BASE);
         assert_eq!(p.entry, PIE_BASE + 0x300);
@@ -572,7 +562,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(keruba_x86))]
     fn direct_dynamic_image_still_requires_entry_and_dynamic_table() {
         let mut no_entry = shared_object();
         w64(&mut no_entry, 24, 0);
@@ -585,7 +574,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(keruba_x86))]
     fn rejects_malformed_elf_interpreter_and_wrapped_loads() {
         let mut v = pie();
         v[0x220 + INTERP_PATH.len()] = b'x';
