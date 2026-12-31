@@ -7,7 +7,13 @@ use keruba_linux::{
     vfs::{Result, Timespec},
 };
 
-pub(crate) const SOCKETS: usize = 32;
+pub(crate) const SOCKETS: usize = if cfg!(feature = "server-root") { 96 } else { 32 };
+// Every listener and queued descriptor must fit the ownership traversal.
+#[cfg(feature = "server-root")]
+type SocketMask = u128;
+#[cfg(not(feature = "server-root"))]
+type SocketMask = u32;
+const _: () = assert!(SOCKETS <= SocketMask::BITS as usize);
 pub(crate) const BUFFER: usize = 8192;
 pub(crate) const ADDRESS_MAX: usize = 110;
 const RECORDS: usize = 8;
@@ -165,7 +171,7 @@ impl Rights {
         self.0.into_iter().flatten()
     }
 
-    fn socket_mask(self) -> u32 {
+    fn socket_mask(self) -> SocketMask {
         self.iter()
             .filter_map(|right| right.socket)
             .fold(0, |set, socket| set | (1 << socket))
@@ -732,7 +738,7 @@ impl<'a> Unix<'a> {
         )
     }
 
-    fn ownership_edges(&self, slot: usize) -> u32 {
+    fn ownership_edges(&self, slot: usize) -> SocketMask {
         let endpoint = &self.entries[slot];
         let queued = endpoint
             .rx

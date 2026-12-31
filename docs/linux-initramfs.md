@@ -334,18 +334,28 @@ implement general credentials, namespaces or resource accounting.
 
 ## RAM files and terminals
 
-The RAM filesystem has a 16 MiB data arena, 128 inode slots, 192 directory
+The default RAM filesystem has a 16 MiB arena, 128 inode slots, 192 directory
 entries and generation-checked node identities. A retained executable,
 working directory or open file can outlive its directory entry. The open
 description owns the offset, status flags and advisory `flock` lock on
 a regular file. Duplication and fork share these. Competing descriptions
 can hold shared locks or one exclusive lock. A nonblocking conflict
 reports `EAGAIN`. The final reference drops any lock and its backing object.
+
+The `fcntl` byte-range table supports both traditional process locks and
+Linux open-file-description locks (`F_OFD_GETLK`, `F_OFD_SETLK` and
+`F_OFD_SETLKW`). The two kinds conflict with each other. Closing a
+descriptor drops that process's traditional locks on the file. An open
+description lock survives `dup` and `fork` until the last reference closes.
+A query reports PID −1 for a blocking open description lock.
+
 The default limits are 64 descriptors per task, 256 open descriptions
 and 16 pipes. The Arm Server build raises these to 256, 1,024 and 64
 respectively. Each pipe holds 4 KiB. Both builds have four PTYs and
 stage transfers of at most 16 KiB. A pipe reader observes EOF only
-after all write descriptions close and buffered data drains.
+after all write descriptions close and buffered data drains. Network
+builds support 32 Unix domain sockets by default and 96 on Arm Server.
+The queued descriptor ownership check covers the entire socket table.
 
 The Arm Server build exposes `/dev/kmsg` as a character device. It
 retains 64 records of up to 1,024 message bytes each. Separate opens

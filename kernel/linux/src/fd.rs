@@ -6,7 +6,7 @@ pub mod event;
 #[cfg(feature = "server-root")]
 mod kmsg;
 mod record_lock;
-pub use record_lock::{FileRange, RecordKind, RecordLock};
+pub use record_lock::{FileRange, RecordKind, RecordLock, RecordScope};
 #[cfg(feature = "large-root")]
 pub mod mount_context;
 #[cfg(feature = "disk")]
@@ -509,6 +509,9 @@ impl Files {
             return Ok(());
         }
         let target = ofd.target;
+        if matches!(target, Target::File(_)) {
+            self.records.close_description(index);
+        }
         #[cfg(feature = "disk")]
         if let Target::File(node) = target
             && ofd.flags & O_PATH == 0

@@ -341,7 +341,13 @@ fn queued_unix_socket_edges_reject_cycles_and_release_on_close() {
     let mut arena = [[0; BUFFER]; SOCKETS];
     let mut unix = Unix::new(&mut arena);
     let cred = Credentials::root(1);
+    // Exercise the upper end of the graph, including ownership edges
+    // above bit 63 on Server.
+    for _ in 0..SOCKETS - 4 {
+        unix.open(Kind::Datagram).unwrap();
+    }
     let (left, left_sender) = unix.pair(Kind::Seqpacket, cred).unwrap();
+    assert_eq!(left, SOCKETS - 4);
     let (right, right_sender) = unix.pair(Kind::Seqpacket, cred).unwrap();
     let mut files = Files::new();
     let mut descriptors = Fds::new();

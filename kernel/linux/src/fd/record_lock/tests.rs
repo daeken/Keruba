@@ -165,7 +165,9 @@ fn close_fork_replacement_and_cloexec_follow_process_inode_ownership() {
         .unwrap();
 
     let path_only = file(&mut files, &mut fs, &mut parent, b"lock", crate::fd::O_PATH);
-    files.close(&mut parent, path_only, &mut fs, |_| {}).unwrap();
+    files
+        .close(&mut parent, path_only, &mut fs, |_| {})
+        .unwrap();
 
     let mut child = files.fork(&parent).unwrap();
     child.set_record_owner(2);
@@ -209,6 +211,117 @@ fn close_fork_replacement_and_cloexec_follow_process_inode_ownership() {
 }
 
 #[test]
+fn description_locks_survive_dup_fork_and_other_closes_until_the_last_reference() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let mut files = Files::new();
+    let (mut parent, mut observer) = (owner(1), owner(3));
+    let held = file(&mut files, &mut fs, &mut parent, b"lock", 2);
+    let unrelated = file(&mut files, &mut fs, &mut parent, b"lock", 2);
+    let witness = file(&mut files, &mut fs, &mut observer, b"lock", 2);
+    let dup = files.dup(&mut parent, held).unwrap();
+    let scope = RecordScope::OpenDescription;
+    let range = bytes(10, 20);
+    files
+        .set_record_lock_for(&parent, held, scope, Some(RecordKind::Write), range)
+        .unwrap();
+    let mut child = files.fork(&parent).unwrap();
+    child.set_record_owner(2);
+    assert_eq!(
+        files.get_record_lock_for(&child, dup, scope, RecordKind::Write, range),
+        Ok(None)
+    );
+    files
+        .set_record_lock_for(&child, dup, scope, Some(RecordKind::Read), bytes(16, 4))
+        .unwrap();
+    assert_eq!(
+        files.get_record_lock_for(&observer, witness, scope, RecordKind::Read, bytes(16, 4)),
+        Ok(None)
+    );
+    assert_eq!(
+        files
+            .get_record_lock_for(&observer, witness, scope, RecordKind::Write, bytes(16, 4))
+            .unwrap()
+            .unwrap(),
+        RecordLock {
+            pid: -1,
+            kind: RecordKind::Read,
+            range: bytes(16, 4),
+        }
+    );
+    files.close(&mut child, unrelated, &mut fs, |_| {}).unwrap();
+    files
+        .close(&mut parent, unrelated, &mut fs, |_| {})
+        .unwrap();
+    files.close_all(&mut parent, &mut fs, |_| {}).unwrap();
+    files.close(&mut child, held, &mut fs, |_| {}).unwrap();
+    assert_eq!(
+        files.set_record_lock_for(&observer, witness, scope, Some(RecordKind::Write), range),
+        Err(EAGAIN)
+    );
+    files.close(&mut child, dup, &mut fs, |_| {}).unwrap();
+    files.close_all(&mut child, &mut fs, |_| {}).unwrap();
+    assert_eq!(
+        files.get_record_lock_for(&observer, witness, scope, RecordKind::Write, range),
+        Ok(None)
+    );
+    let reused = file(&mut files, &mut fs, &mut observer, b"lock", 2);
+    assert_eq!(
+        files.set_record_lock_for(&observer, reused, scope, Some(RecordKind::Write), range),
+        Ok(())
+    );
+}
+
+#[test]
+fn process_and_description_locks_conflict_even_on_the_same_descriptor() {
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let mut files = Files::new();
+    let mut fds = owner(99);
+    let fd = file(&mut files, &mut fs, &mut fds, b"lock", 2);
+    let scope = RecordScope::OpenDescription;
+    let range = bytes(0, 0);
+    files
+        .set_record_lock(&fds, fd, Some(RecordKind::Read), range)
+        .unwrap();
+    assert_eq!(
+        files
+            .get_record_lock_for(&fds, fd, scope, RecordKind::Write, range)
+            .unwrap()
+            .unwrap()
+            .pid,
+        99
+    );
+    assert_eq!(
+        files.set_record_lock_for(&fds, fd, scope, Some(RecordKind::Write), range),
+        Err(EAGAIN)
+    );
+    files
+        .set_record_lock_for(&fds, fd, scope, Some(RecordKind::Read), range)
+        .unwrap();
+    files.set_record_lock(&fds, fd, None, range).unwrap();
+    assert_eq!(
+        files.get_record_lock(&fds, fd, RecordKind::Write, range),
+        Ok(Some(RecordLock {
+            pid: -1,
+            kind: RecordKind::Read,
+            range,
+        }))
+    );
+    assert_eq!(
+        files.set_record_lock(&fds, fd, Some(RecordKind::Write), range),
+        Err(EAGAIN)
+    );
+    files
+        .set_record_lock_for(&fds, fd, scope, None, range)
+        .unwrap();
+    assert_eq!(
+        files.get_record_lock(&fds, fd, RecordKind::Write, range),
+        Ok(None)
+    );
+}
+
+#[test]
 fn exhaustion_rejects_an_unrepresentable_split_without_losing_the_lock() {
     let mut ram = [0; 4096];
     let mut fs = Vfs::new(&mut ram);
@@ -230,30 +343,31 @@ fn exhaustion_rejects_an_unrepresentable_split_without_losing_the_lock() {
         locks
             .update(
                 node,
-                slot as i32 + 1,
+                RecordOwner::Process(slot as i32 + 1),
                 Some(RecordKind::Write),
                 bytes(4 * slot as i64, 3),
             )
             .unwrap();
     }
-    assert_eq!(locks.update(node, 1, None, bytes(1, 1)), Err(ENOLCK));
+    let (a, b) = (RecordOwner::Process(1), RecordOwner::Process(2));
+    assert_eq!(locks.update(node, a, None, bytes(1, 1)), Err(ENOLCK));
     assert_eq!(
         locks
-            .conflict(node, 2, RecordKind::Read, bytes(1, 1))
+            .conflict(node, b, RecordKind::Read, bytes(1, 1))
             .unwrap()
             .range,
         bytes(0, 3)
     );
-    locks.update(node, 2, None, bytes(4, 3)).unwrap();
-    locks.update(node, 1, None, bytes(1, 1)).unwrap();
+    locks.update(node, b, None, bytes(4, 3)).unwrap();
+    locks.update(node, a, None, bytes(1, 1)).unwrap();
     assert!(
         locks
-            .conflict(node, 2, RecordKind::Read, bytes(1, 1))
+            .conflict(node, b, RecordKind::Read, bytes(1, 1))
             .is_none()
     );
     assert_eq!(
         locks
-            .conflict(node, 2, RecordKind::Read, bytes(2, 1))
+            .conflict(node, b, RecordKind::Read, bytes(2, 1))
             .unwrap()
             .range,
         bytes(2, 1)
