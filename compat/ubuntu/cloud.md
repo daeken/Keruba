@@ -62,6 +62,28 @@ python3 -B compat/ubuntu/systemd_console.py run --cloud --writable target/ubuntu
 Never run two writers on the same disk. Exit the shell and wait for
 `Keruba power down` before opening the image elsewhere.
 
+## Run a Python service
+
+At the `ubuntu#` prompt, ask Ubuntu's systemd to run the installed
+Python interpreter. This temporary service lives under `/run` and
+disappears on reboot.
+
+```sh
+printf '%s\n' '[Unit]' 'Description=Keruba Python example' \
+  '[Service]' 'Type=oneshot' 'SyslogIdentifier=keruba-example' \
+  'ExecStart=/usr/bin/python3 -I -S -c "import os; print(os.uname().sysname, os.uname().release)"' \
+  >/run/systemd/system/keruba-example.service
+systemctl daemon-reload
+systemctl start keruba-example.service
+journalctl --sync
+journalctl --no-pager -b 0 -t keruba-example -o cat
+```
+
+The journal should print `Linux 6.12.121-keruba` once. When you boot
+the same image under the reference kernel, the service prints
+`Linux 6.12.121`. A one-shot service exits after it prints the line.
+Use `exit 0` when you're ready to shut down the VM.
+
 ## What changes for this VM
 
 [The builder](cloud.py) takes the pinned
@@ -127,6 +149,25 @@ and filesystems without booting. The checker still accepts earlier
 version 1 captures in review mode, using their original probes.
 Warnings from other services are kept in `result.json` for inspection.
 
+### Switch kernels between boots
+
+The [handoff test](cloud_handoff.py) takes the four stopped disks
+from the complete `--python` run above. It copies each disk privately
+and boots the other kernel with the same CPU count. Allow room for
+four more 2 GiB disks.
+
+```sh
+python3 -B compat/ubuntu/cloud_handoff.py target/ubuntu-handoff --cloud-run target/ubuntu-server-check
+python3 -B compat/ubuntu/cloud_handoff.py target/ubuntu-handoff --cloud-run target/ubuntu-server-check --review
+```
+
+Each guest must find two different boot IDs. The current ID must match
+`/proc/sys/kernel/random/boot_id`. The guest reads the previous boot's
+test message, runs the [Python service](#run-a-python-service) and
+checks its output in this boot's journal. Systemd must still report
+`running`. The reviewer checks the original and new disk hashes,
+the exact commands, both sets of serial logs and each final filesystem.
+
 ### Read the journal from Linux
 
 Use a complete version 2 run and the [pinned Arm BusyBox](../m4/README.md#reproduce).
@@ -139,6 +180,21 @@ more 2 GiB copies.
 ```sh
 python3 -B compat/ubuntu/journal_check.py target/ubuntu-server-journals --cloud-run target/ubuntu-server-check
 ```
+
+To verify the second boots as well, use the two retained directories
+and a fresh output directory. This creates four more private copies.
+
+```sh
+python3 -B compat/ubuntu/journal_check.py target/ubuntu-handoff-journals \
+  --cloud-run target/ubuntu-server-check --handoff-run target/ubuntu-handoff
+```
+
+The [read-only verifier](journal_check.py) checks the active journal
+and any rotated system journals. It looks up both boot IDs directly,
+since VM clocks can move backward between boots. Both boots must have
+one test message and one orderly journal shutdown. Only the second
+boot should have the Python message, and that message must come from
+`keruba-example.service` and name the expected kernel.
 
 | Input | SHA-256 |
 | --- | --- |

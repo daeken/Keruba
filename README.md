@@ -125,8 +125,10 @@ ubuntu# dpkg-query -W -f='${db:Status-Status}\n' | grep -c '^installed$'
 614
 ```
 
-Use `exit 0` to shut down. [The Server guide](compat/ubuntu/cloud.md)
-explains how to keep changes. In the [one- and four-CPU comparison](compat/results/README.md#ubuntu-server-on-aarch64),
+You can also [start a Python service](compat/ubuntu/cloud.md#run-a-python-service)
+with `systemctl` and read its output in `journalctl`. Use `exit 0` to
+shut down. [The Server guide](compat/ubuntu/cloud.md) explains how to
+keep changes. In the [one- and four-CPU comparison](compat/results/README.md#ubuntu-server-on-aarch64),
 Linux read and verified the journals from all four shutdown disks.
 The 614 packages are what's installed on the image. Only some have
 been tested. The VM boots to a local console with cloud-init and SSH

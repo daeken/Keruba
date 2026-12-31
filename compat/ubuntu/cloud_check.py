@@ -166,6 +166,10 @@ def prepare(args, out):
 def boot_case(case, pristine, command, timeout, requests):
     case.mkdir(mode=0o700)
     before = CLOUD['prepare_disk'](case / 'root.img', pristine)
+    launch_case(case, command, timeout, requests, before)
+
+
+def launch_case(case, command, timeout, requests, before):
     write_json(case / 'launch.json', {'argv': command, 'before': before})
     (case / 'stdin.bin').write_bytes(b''.join(data for _, data in requests))
     try:
@@ -177,7 +181,7 @@ def boot_case(case, pristine, command, timeout, requests):
 
 def inspect_case(case, command, before, system, cpus, python, requests, *, legacy=False):
     require(json.loads((case / 'launch.json').read_text()) == {'argv': command, 'before': before},
-            f'wrong QEMU command or pristine disk in {case}')
+            f'wrong QEMU command or initial disk in {case}')
     require((case / 'stdin.bin').read_bytes() == b''.join(data for _, data in requests),
             f'wrong serial input in {case}')
     require((case / 'status.json').read_bytes() == b'0\n' and not (case / 'qemu-stderr.bin').read_bytes(),

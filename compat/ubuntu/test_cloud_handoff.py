@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: MIT
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+HERE = Path(__file__).resolve().parent
+HANDOFF = runpy.run_path(str(HERE / 'cloud_handoff.py'))
+SAMPLES = runpy.run_path(str(HERE / 'test_journal_check.py'))
+CHECK = HANDOFF['CHECK']
+CLOUD = HANDOFF['CLOUD']
+FIRST = b'1' * 32
+SECOND = b'2' * 32
+
+
+def transcript(system, cpus=1):
+    raw = SAMPLES['CLOUD_SAMPLE'](system, cpus, True)
+    release = b'6.12.121-keruba' if system == 'keruba' else b'6.12.121'
+    observations = [
+        b'HANDOFF boot=-1 ' + FIRST, b'HANDOFF boot=0 ' + SECOND, b'HANDOFF current=' + SECOND,
+        b'HANDOFF previous=Keruba Ubuntu Server journal check', b'HANDOFF unit=installed',
+        b'HANDOFF unit=started', b'HANDOFF python=Linux ' + release, b'HANDOFF system=running',
+    ]
+    return raw.replace(b'CLOUD-CHECK END', b'\r\n'.join([*observations, b'CLOUD-CHECK END']))
+
+
+class CloudHandoff(unittest.TestCase):
+    def test_requires_distinct_current_and_previous_boot_and_matching_python(self):
+        check = HANDOFF['check_handoff']
+        for system in ('linux', 'keruba'):
+            raw = transcript(system)
+            self.assertEqual(check(raw, system)['current_boot'], SECOND.decode())
+            bad = [
+                raw.replace(FIRST, SECOND), raw.replace(b'current=' + SECOND, b'current=' + FIRST),
+                raw.replace(b'boot=-1', b'boot=-2'), raw.replace(b'journal check', b'wrong message'),
+                raw.replace(b'unit=started', b'unit=installed'), raw.replace(b'HANDOFF python=Linux ', b'HANDOFF python='),
+                raw.replace(b'HANDOFF system=running', b'HANDOFF system=degraded'),
+                raw.replace(b'CLOUD-CHECK END', b'HANDOFF system=running\r\nCLOUD-CHECK END'),
+                raw.replace(b'HANDOFF system=running\r\nCLOUD-CHECK END', b'CLOUD-CHECK END\r\nHANDOFF system=running'),
+            ]
+            for edited in bad:
+                with self.assertRaises(ValueError):
+                    check(edited, system)
+            with self.assertRaisesRegex(ValueError, 'wrong handoff'):
+                check(raw, 'linux' if system == 'keruba' else 'keruba')
+
+    def test_copies_all_four_disks_and_reviews_without_booting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / 'cloud'
+            root.mkdir()
+            out = root.parent / 'handoff'
+            launches = []
+
+            def boot(command, timeout, case, drive):
+                source, system = case.name.split('-to-')
+                cpus = int(source.split('cpu-')[0])
+                self.assertEqual(timeout, 90)
+                self.assertEqual(drive, HANDOFF['drive']())
+                self.assertIn(str(root / (system + '.Image')), command)
+                disk = case / 'root.img'
+                self.assertEqual(disk.read_bytes(), source.encode())
+                disk.write_bytes(case.name.encode())
+                raw = transcript(system, cpus)
+                (case / 'serial.bin').write_bytes(raw)
+                (case / 'qemu-stderr.bin').write_bytes(b'')
+                launches.append(case.name)
+                return raw, b'', 0
+
+            with (SAMPLES['cloud_fixture'](root) as baseline,
+                  patch.dict(HANDOFF['JOURNAL'], retained_cloud_inputs=SAMPLES['CHECK']['retained_cloud_inputs']),
+                  patch.dict(HANDOFF['CONSOLE'], qemu_binary=lambda _: str(root / 'qemu')),
+                  patch.dict(CLOUD, check=Mock(return_value='cloudimg-rootfs: 100 files, 1000 blocks\n')),
+                  patch.dict(CHECK['SMOKE'], boot=boot)):
+                HANDOFF['check'](out, root, 'qemu', review=False, timeout=90)
+                path, inputs = HANDOFF['retained_handoff_inputs'](out, root, 'qemu')
+                self.assertEqual(out, path)
+                self.assertEqual(len(launches), 4)
+                self.assertEqual([item[0] for item in inputs], launches)
+                self.assertEqual([item[-1] for item in inputs],
+                                 [b'Linux 6.12.121-keruba'] * 2 + [b'Linux 6.12.121'] * 2)
+                report = json.loads((out / 'result.json').read_text())
+                self.assertEqual(report['cloud_result_sha256'], CLOUD['sha'](root / 'result.json'))
+                for boot, first in zip(report['boots'], baseline['boots'], strict=True):
+                    self.assertEqual((boot['before'], boot['from'], boot['cpus']),
+                                     (first['after'], first['system'], first['cpus']))
+                    self.assertNotEqual(boot['system'], first['system'])
+                    self.assertNotEqual(boot['after'], first['after'])
+                    self.assertEqual((root / first['case'] / 'root.img').read_bytes(), first['case'].encode())
+                (out / launches[0] / 'root.img').write_bytes(b'wrong disk')
+                with self.assertRaisesRegex(ValueError, 'record changed'):
+                    HANDOFF['check'](out, root, 'qemu', review=True)
+                (root / baseline['boots'][0]['case'] / 'root.img').write_bytes(b'wrong source')
+                with self.assertRaisesRegex(ValueError, 'post-shutdown disk digest changed'):
+                    HANDOFF['check'](out, root, 'qemu', review=True)
+                self.assertEqual(len(launches), 4)
+
+    def test_rejects_alias_or_wrong_copy_before_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'disk'
+            source.write_bytes(b'original')
+            launch = Mock()
+            for index, copy in enumerate((lambda src, dst: dst.hardlink_to(src),
+                                          lambda src, dst: dst.write_bytes(b'wrong'))):
+                with (patch.dict(CHECK, launch_case=launch), patch.dict(CLOUD, _copy_file=copy),
+                      self.assertRaisesRegex(ValueError, 'wrong handoff copy')):
+                    HANDOFF['boot_case'](root / str(index), source, CLOUD['sha'](source), [], 10, [])
+            launch.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
