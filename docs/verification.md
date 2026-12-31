@@ -56,7 +56,7 @@ the same Rust bodies as the corresponding images.
 | [User page descriptors](../verification/retirement/README.md#user-page-descriptors) | Exact software encoding, classification, uniqueness and agreement with a supplied current record in the one-, two- and four-bank Arm builds |
 | [Arm immutable text snapshots](../verification/text-leaf/README.md) | Exact physical frame, no writable encoding, bounds and unique recovery for all 4,095 Server text slots |
 | [Arm shared file cache](../verification/shared-cache/README.md) | Exact address, alignment and disjoint pages for 4,096 base and 7,680 optional slots, including the optional bank’s exclusion of boot data |
-| [Shared mapping limits](../verification/shared-budget/README.md) | Exact cache and per-file writeback admission given the page counts, including overlapping aliases and independent file reservations |
+| [Shared mapping limits](../verification/shared-budget/README.md) | Exact pool and writeback limits for fresh anonymous mappings and overlapping file aliases, given the page counts |
 | [x86-64 large roots](../verification/x86-banks/README.md) | Private page words in two or four banks and immutable text below q35 firmware memory |
 | [x86-64 user leaves](../verification/x86-leaf/README.md) | Exact 64-bit word classification, physical and permission fields, round trips and uniqueness in the x86-64 frame bank |
 | [ELF load segments](../verification/elf-load/README.md) | Role and window selection, checked relocation, exact file and virtual ranges, permissions, prefix overlap and segment limit |

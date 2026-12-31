@@ -23,11 +23,14 @@ accepts exactly when the new resident set and every file's resulting
 reservation set fit. Aliases count once. Other files retain their
 reservations. Applying the same reservation twice gives the same set.
 
-Anonymous shared mappings use the same capacity check, with all
-requested pages counted as missing and no writeback reservation.
-Their live slots reduce the space available to file mappings. The
-set argument for file offsets assumes a single file. The lifetime
-of anonymous pages across fork and unmap is tested separately.
+File and anonymous pages occupy separate sets in the proof. Both
+count toward the same pool. For a fresh anonymous mapping, every
+requested page is missing and no file needs a writeback reservation.
+The decision admits precisely the requests that fit alongside all
+old pages, including any about to be replaced. Removing exactly the
+new set restores the old anonymous set. This assumes fresh identities
+and accurate counts. It does not establish how the kernel collects
+counts, tracks aliases across fork or withdraws a hardware mapping.
 
 A separate [host test](../../kernel/linux/src/shared_tests.rs) compares
 the page scan with a bitmap oracle. It tries all 81 arrangements of
@@ -43,4 +46,4 @@ VERUS=/absolute/path/to/verus python3 -B verification/shared-budget/verify.py
 ```
 
 The runner requires nine changes to the decision to fail verification,
-then runs the native Arm Server mapping tests.
+then runs at least 19 host tests under the Arm Server configuration.

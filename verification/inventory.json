@@ -371,9 +371,9 @@
     },
     {
       "id": "M4-SHARED-BUDGET",
-      "scope": "kernel/linux/src/shared_budget.rs, Arm shared mapping admission before any leaf changes",
+      "scope": "kernel/linux/src/shared_budget.rs, shared mapping admission on both architectures before any leaf changes",
       "status": "verified",
-      "claim": "The decision compares both sums exactly for all machine-sized inputs. Given accurate page counts, initially bounded resident reservations and a request for one file, it accepts exactly when the new resident set and each file's reservation set fit their limits. Aliases count once, and reservations on other files are unchanged. Computing the counts, mapping installation, writeback and physical I/O are outside the proof.",
+      "claim": "The decision compares both sums exactly for all machine-sized inputs. Given accurate counts and initially bounded resident reservations, file mapping admission accounts for existing anonymous pages and overlapping file aliases. It accepts exactly when the resulting pool and all file reservations fit. Fresh anonymous pages require their full size in free slots and leave every file reservation unchanged. Computing the counts, mapping installation, writeback and physical I/O are outside the proof.",
       "check": "python3 -B verification/shared-budget/verify.py",
       "depends_on": [
         "TOOL-VERUS"
