@@ -4,6 +4,7 @@ macro_rules! block_range_source {
     ($item:ident) => {
         $item! { pub(super) const SECTOR_SIZE: usize = 512; }
         $item! { pub(super) const MAX_TRANSFER: usize = 4096; }
+        $item! { pub(super) const SERVER_READ_TRANSFER: usize = 64 * 1024; }
         $item! { pub(super) const EINVAL: i32 = 22; }
 
         $item! {
@@ -15,10 +16,18 @@ macro_rules! block_range_source {
         }
 
         $item! {
-            pub(super) fn valid_data_len(len: usize) -> (valid: bool)
-            [ensures valid == legal_data_len(len),]
+            pub(super) fn transfer_limit(server_read: bool) -> (limit: usize)
+            [ensures limit == data_limit(server_read),]
             {
-                len != 0 && len <= MAX_TRANSFER && len % SECTOR_SIZE == 0
+                if server_read { SERVER_READ_TRANSFER } else { MAX_TRANSFER }
+            }
+        }
+
+        $item! {
+            pub(super) fn valid_data_len(len: usize, server_read: bool) -> (valid: bool)
+            [ensures valid == legal_data_len(len, server_read),]
+            {
+                len != 0 && len <= transfer_limit(server_read) && len % SECTOR_SIZE == 0
             }
         }
 
@@ -39,11 +48,11 @@ macro_rules! block_range_source {
         }
 
         $item! {
-            pub(super) fn take_chunk(range: TransferRange, len: usize)
+            pub(super) fn take_chunk(range: TransferRange, len: usize, server_read: bool)
                 -> (result: Result<(u64, TransferRange), i32>)
-            [ensures chunk_result(range, len, result),]
+            [ensures chunk_result(range, len, server_read, result),]
             {
-                if !valid_data_len(len) {
+                if !valid_data_len(len, server_read) {
                     return Err(EINVAL);
                 }
                 match check_range(range.end, range.next, len) {

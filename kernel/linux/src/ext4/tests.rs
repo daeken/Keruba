@@ -7,6 +7,8 @@ pub(crate) struct Disk {
     pub(crate) flushes: usize,
     pub(crate) fail_next_write: bool,
     pub(crate) fail_next_flush: bool,
+    #[cfg(feature = "server-root")]
+    read_runs: Vec<(u32, usize)>,
 }
 
 impl Disk {
@@ -17,6 +19,8 @@ impl Disk {
             flushes: 0,
             fail_next_write: false,
             fail_next_flush: false,
+            #[cfg(feature = "server-root")]
+            read_runs: Vec::new(),
         }
     }
 
@@ -37,6 +41,16 @@ impl Device for Disk {
 
     fn read(&mut self, block: u32, dst: &mut Block) -> Result<(), i32> {
         dst.copy_from_slice(self.block(block));
+        Ok(())
+    }
+
+    #[cfg(feature = "server-root")]
+    fn read_blocks(&mut self, first: u32, dst: &mut [Block]) -> Result<(), i32> {
+        self.read_runs.push((first, dst.len()));
+        let start = first as usize * BLOCK_SIZE;
+        let end = start + dst.len() * BLOCK_SIZE;
+        dst.as_flattened_mut()
+            .copy_from_slice(&self.bytes[start..end]);
         Ok(())
     }
 
@@ -513,6 +527,41 @@ fn block_exhaustion_keeps_old_data_and_can_be_retried() {
         Ok(2)
     );
     assert_eq!(tail, [0xa5, 0xa5, 0, 0]);
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn regular_reads_batch_full_blocks_between_sparse_and_partial_blocks() {
+    let mut dev = image(256);
+    let mut volume = Volume::open(&mut dev).unwrap();
+    volume.begin(&mut dev).unwrap();
+    let mut data = vec![0x5b; 37 * BLOCK_SIZE + 13];
+    data[33 * BLOCK_SIZE..35 * BLOCK_SIZE].fill(0);
+    data[35 * BLOCK_SIZE..].fill(0xd5);
+    let ino = volume
+        .create(&mut dev, meta(S_IFREG, data.len(), 1), &data)
+        .unwrap();
+    let inode = volume.inode(&mut dev, ino).unwrap();
+    let map = volume
+        .map(&mut dev, ino, &inode, inode.metadata().unwrap())
+        .unwrap();
+    let (head, false) = map.physical(0).unwrap() else {
+        panic!()
+    };
+    let (tail, false) = map.physical(35).unwrap() else {
+        panic!()
+    };
+    assert_eq!(dev.read_runs, []);
+
+    let offset = 23;
+    let mut out = vec![0xff; data.len()];
+    assert_eq!(
+        volume.read(&mut dev, ino, offset as u64, &mut out),
+        Ok(data.len() - offset)
+    );
+    assert_eq!(&out[..data.len() - offset], &data[offset..]);
+    assert_eq!(&out[data.len() - offset..], &[0xff; 23]);
+    assert_eq!(dev.read_runs, [(head + 1, 32), (tail, 2)]);
 }
 
 /// Run e2fsck -fn and debugfs against the resulting disposable image.

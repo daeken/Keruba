@@ -10,6 +10,10 @@ struct MediaLog {
     flushes: usize,
     partial: bool,
     failed: bool,
+    #[cfg(feature = "server-root")]
+    read_runs: std::vec::Vec<(u32, usize)>,
+    #[cfg(feature = "server-root")]
+    fail_next_run: bool,
 }
 
 impl Media for MediaLog {
@@ -34,6 +38,21 @@ impl Device for MediaLog {
         self.ready()?;
         self.reads += 1;
         *out = self.data.get(&block).copied().unwrap_or([0; BLOCK_SIZE]);
+        Ok(())
+    }
+
+    #[cfg(feature = "server-root")]
+    fn read_blocks(&mut self, first: u32, dst: &mut [Block]) -> Result<()> {
+        self.ready()?;
+        self.read_runs.push((first, dst.len()));
+        if core::mem::take(&mut self.fail_next_run) {
+            dst[0].fill(0xff);
+            return Err(5);
+        }
+        for (offset, out) in dst.iter_mut().enumerate() {
+            let block = first + offset as u32;
+            *out = self.data.get(&block).copied().unwrap_or([0; BLOCK_SIZE]);
+        }
         Ok(())
     }
 
@@ -121,4 +140,43 @@ fn conflicting_indices_evict_and_rebinding_a_store_forgets_its_contents() {
         .read(0, &mut out)
         .unwrap();
     assert_eq!(out[0], 0);
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn sequential_reads_batch_only_misses_and_keep_cached_writes_coherent() {
+    let mut dev = MediaLog::default();
+    let mut store = storage();
+    let mut out = [[0; BLOCK_SIZE]; 16];
+    let mut disk = Cached::new(&mut dev, &mut store);
+    disk.read(8, &mut out[0]).unwrap();
+    disk.write(8, &[0x42; BLOCK_SIZE]).unwrap();
+    disk.read_blocks(3, &mut out).unwrap();
+    assert_eq!(out[5], [0x42; BLOCK_SIZE]);
+    assert_eq!(out[0], [0; BLOCK_SIZE]);
+    assert_eq!(out[15], [0; BLOCK_SIZE]);
+    disk.overwrite_data(18, &[0x92; BLOCK_SIZE]).unwrap();
+    disk.read_blocks(3, &mut out).unwrap();
+    assert_eq!(out[15], [0x92; BLOCK_SIZE]);
+    assert_eq!(dev.reads, 1);
+    assert_eq!(dev.read_runs, [(3, 5), (9, 10)]);
+}
+
+#[cfg(feature = "server-root")]
+#[test]
+fn failed_sequential_reads_never_publish_partial_data() {
+    let mut dev = MediaLog {
+        fail_next_run: true,
+        ..MediaLog::default()
+    };
+    let mut store = storage();
+    let mut out = [[0; BLOCK_SIZE]; 2];
+    let mut disk = Cached::new(&mut dev, &mut store);
+    assert_eq!(disk.read_blocks(3, &mut out), Err(5));
+    assert_eq!(out[0], [0xff; BLOCK_SIZE]);
+    disk.read_blocks(3, &mut out).unwrap();
+    assert_eq!(out, [[0; BLOCK_SIZE]; 2]);
+    disk.read(3, &mut out[0]).unwrap();
+    assert_eq!(dev.reads, 0);
+    assert_eq!(dev.read_runs, [(3, 2), (3, 2)]);
 }

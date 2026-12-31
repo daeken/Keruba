@@ -15,7 +15,12 @@ MUTATIONS = (
     (SOURCE, "refuse an exact-fit span", "sectors > capacity - sector", "sectors >= capacity - sector"),
     (SOURCE, "check only half the sectors", "(len / SECTOR_SIZE) as u64", "(len / (2 * SECTOR_SIZE)) as u64"),
     (SOURCE, "allow an empty DMA transfer", "len != 0 && ", ""),
-    (SOURCE, "allow a DMA transfer larger than the bounce buffer", " && len <= MAX_TRANSFER", ""),
+    (SOURCE, "allow a DMA transfer larger than the bounce buffer",
+     " && len <= transfer_limit(server_read)", ""),
+    (SOURCE, "use the Server read bound for all transfers",
+     "if server_read { SERVER_READ_TRANSFER } else { MAX_TRANSFER }", "SERVER_READ_TRANSFER"),
+    (SOURCE, "use a Server read bound larger than the bounce buffer",
+     "SERVER_READ_TRANSFER: usize = 64 * 1024", "SERVER_READ_TRANSFER: usize = 128 * 1024"),
     (SOURCE, "fail to advance the chunk cursor", "next: chunk.end", "next: chunk.next"),
     (SOURCE, "forget the whole-transfer end", "end: range.end", "end: chunk.end"),
     (SOURCE, "decode the high capacity word at the wrong offset", "* 0x1_0000_0000", "* 0x1_0000"),
@@ -25,6 +30,6 @@ MUTATIONS = (
 
 if __name__ == "__main__":
     verify(
-        SOURCE, PROOF, MUTATIONS, "virtio::block::tests::", 6,
+        SOURCE, PROOF, MUTATIONS, "virtio::block::tests::", 7,
         profile=("--features", "image,disk", "--bin", "keruba-linux"),
     )

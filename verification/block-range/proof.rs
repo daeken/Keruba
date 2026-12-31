@@ -23,8 +23,12 @@ mod checked {
     block_range_source!(checked_item);
 
     verus! {
-    spec fn legal_data_len(len: usize) -> bool {
-        512 <= len <= 4096 && len as int % 512 == 0
+    spec fn data_limit(server_read: bool) -> int {
+        if server_read { 65536 } else { 4096 }
+    }
+
+    spec fn legal_data_len(len: usize, server_read: bool) -> bool {
+        512 <= len <= data_limit(server_read) && len as int % 512 == 0
     }
 
     spec fn sector_end(sector: u64, len: usize) -> int {
@@ -47,9 +51,9 @@ mod checked {
         }
     }
 
-    spec fn chunk_result(range: TransferRange, len: usize,
+    spec fn chunk_result(range: TransferRange, len: usize, server_read: bool,
                          result: Result<(u64, TransferRange), i32>) -> bool {
-        let fits_chunk = legal_data_len(len) && fits(range.end, range.next, len);
+        let fits_chunk = legal_data_len(len, server_read) && fits(range.end, range.next, len);
         match result {
             Ok((first, rest)) => {
                 &&& fits_chunk
@@ -74,10 +78,10 @@ mod checked {
         }
     }
 
-    // `chunks(4096)` and `chunks_mut(4096)` choose this same maximal prefix.
-    // From a remaining aligned byte count, the next step always fits the
-    // previously checked range and maintains its correspondence to bytes left.
-    fn accepts_next_slice_chunk(range: TransferRange, remaining: usize)
+    // The driver chunks slices at the corresponding transfer limit.
+    // The next chunk always fits the checked range and advances it by exactly
+    // the number of sectors removed from the remaining slice.
+    fn accepts_next_slice_chunk(range: TransferRange, remaining: usize, server_read: bool)
         -> (result: Result<(u64, TransferRange), i32>)
         requires
             0 < remaining,
@@ -86,9 +90,10 @@ mod checked {
         ensures
             match result {
                 Ok((sector, rest)) => {
-                    let len = if remaining <= 4096 { remaining as int } else { 4096 };
+                    let limit = data_limit(server_read);
+                    let len = if remaining <= limit { remaining as int } else { limit };
                     &&& sector == range.next
-                    &&& legal_data_len(len as usize)
+                    &&& legal_data_len(len as usize, server_read)
                     &&& range.next < rest.next <= range.end
                     &&& rest.next as int + (remaining as int - len) / 512 == range.end as int
                     &&& (remaining as int - len) % 512 == 0
@@ -97,8 +102,9 @@ mod checked {
                 Err(_) => false,
             },
     {
-        let len = if remaining <= MAX_TRANSFER { remaining } else { MAX_TRANSFER };
-        take_chunk(range, len)
+        let limit = transfer_limit(server_read);
+        let len = if remaining <= limit { remaining } else { limit };
+        take_chunk(range, len, server_read)
     }
     }
 }

@@ -172,12 +172,43 @@ impl Map {
         self.spans().iter().any(|span| span.unwritten)
     }
 
-    pub(super) fn physical(&self, logical: u32) -> Option<(u32, bool)> {
+    fn locate(&self, logical: u32) -> Option<(usize, u32)> {
         let spans = self.spans();
-        let index = spans.partition_point(|span| span.logical <= logical);
-        let extent = spans.get(index.checked_sub(1)?)?;
+        let index = spans
+            .partition_point(|span| span.logical <= logical)
+            .checked_sub(1)?;
+        let extent = spans[index];
         let delta = logical - extent.logical;
-        (delta < u32::from(extent.len)).then(|| (extent.physical + delta, extent.unwritten))
+        (delta < u32::from(extent.len)).then_some((index, delta))
+    }
+
+    pub(super) fn physical(&self, logical: u32) -> Option<(u32, bool)> {
+        let (index, delta) = self.locate(logical)?;
+        let extent = self.spans[index];
+        Some((extent.physical + delta, extent.unwritten))
+    }
+
+    #[cfg(feature = "server-root")]
+    pub(super) fn initialized_run(&self, logical: u32, limit: usize) -> Option<(u32, usize)> {
+        let spans = self.spans();
+        let (index, delta) = self.locate(logical)?;
+        let extent = spans[index];
+        if limit == 0 || extent.unwritten {
+            return None;
+        }
+        let first = extent.physical + delta;
+        let mut count = (u32::from(extent.len) - delta) as usize;
+        for span in &spans[index + 1..] {
+            if count >= limit
+                || span.unwritten
+                || u64::from(span.logical) != u64::from(logical) + count as u64
+                || u64::from(span.physical) != u64::from(first) + count as u64
+            {
+                break;
+            }
+            count += usize::from(span.len);
+        }
+        Some((first, count.min(limit)))
     }
 
     pub(super) fn unwritten_extent(&self, logical: u32) -> Option<core::ops::Range<u64>> {
@@ -349,5 +380,10 @@ mod tests {
             assert_eq!(imported.physical(page), Some((2 + page, page >= 32768)));
         }
         assert_eq!(imported.physical(65536), None);
+        #[cfg(feature = "server-root")]
+        {
+            assert_eq!(imported.initialized_run(32766, 4), Some((32768, 2)));
+            assert_eq!(imported.initialized_run(32768, 4), None);
+        }
     }
 }

@@ -47,6 +47,14 @@ pub type Block = [u8; BLOCK_SIZE];
 pub trait Device {
     fn blocks(&self) -> u64;
     fn read(&mut self, block: u32, dst: &mut Block) -> Result<(), i32>;
+    /// Read consecutive physical blocks into the corresponding output blocks.
+    #[cfg(feature = "server-root")]
+    fn read_blocks(&mut self, first: u32, dst: &mut [Block]) -> Result<(), i32> {
+        for (block, bytes) in (u64::from(first)..).zip(dst) {
+            self.read(u32::try_from(block).map_err(|_| EINVAL)?, bytes)?;
+        }
+        Ok(())
+    }
     fn write(&mut self, block: u32, src: &Block) -> Result<(), i32>;
     /// A regular file retains the same physical block at the same offset.
     fn overwrite_data(&mut self, block: u32, src: &Block) -> Result<(), i32> {
@@ -603,6 +611,19 @@ impl Volume {
             let file_block = (pos / BLOCK_SIZE as u64) as u32;
             let within = (pos % BLOCK_SIZE as u64) as usize;
             let take = (len - done).min(BLOCK_SIZE - within);
+            #[cfg(feature = "server-root")]
+            if within == 0
+                && take == BLOCK_SIZE
+                && meta.mode & S_IFMT == S_IFREG
+                && let Some((physical, blocks)) =
+                    map.initialized_run(file_block, (len - done) / BLOCK_SIZE)
+            {
+                let end = done + blocks * BLOCK_SIZE;
+                let (dst, _) = out[done..end].as_chunks_mut::<BLOCK_SIZE>();
+                dev.read_blocks(physical, dst)?;
+                done = end;
+                continue;
+            }
             let dst = &mut out[done..done + take];
             match map.physical(file_block) {
                 Some((physical, false)) => {

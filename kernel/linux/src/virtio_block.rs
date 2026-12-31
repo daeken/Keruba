@@ -14,12 +14,19 @@ use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 #[path = "virtio_block_range.rs"]
 mod range;
 use range::{
-    EINVAL, MAX_TRANSFER, SECTOR_SIZE, check_range, checked_capacity, take_chunk, valid_data_len,
+    EINVAL, MAX_TRANSFER, SECTOR_SIZE, SERVER_READ_TRANSFER, check_range, checked_capacity,
+    take_chunk, valid_data_len,
 };
 
 const QUEUE: u32 = 0;
 const HEADER_SIZE: usize = 16;
 const STATUS_UNSET: u8 = 0xff;
+const SERVER_READ: bool = cfg!(feature = "server-root");
+const READ_TRANSFER: usize = if SERVER_READ {
+    SERVER_READ_TRANSFER
+} else {
+    MAX_TRANSFER
+};
 #[cfg(not(test))]
 const EBUSY: i32 = 16;
 #[cfg(not(test))]
@@ -57,7 +64,7 @@ struct Request {
 struct Pinned {
     rings: Rings,
     request: Page<Request>,
-    data: Page<[u8; MAX_TRANSFER]>,
+    data: Page<[u8; READ_TRANSFER]>,
 }
 
 impl Pinned {
@@ -74,7 +81,7 @@ impl Pinned {
             },
         },
         data: Page {
-            value: [0; MAX_TRANSFER],
+            value: [0; READ_TRANSFER],
         },
     };
 }
@@ -83,7 +90,7 @@ const _: () = {
     assert!(core::mem::size_of::<Header>() == HEADER_SIZE);
     assert!(core::mem::offset_of!(Header, sector) == 8);
     assert!(core::mem::offset_of!(Request, status) == HEADER_SIZE);
-    assert!(core::mem::size_of::<Pinned>() == 5 * 4096);
+    assert!(core::mem::size_of::<Pinned>() == 4 * 4096 + READ_TRANSFER);
 };
 
 #[cfg(not(test))]
@@ -129,7 +136,8 @@ impl BlockQueue {
     fn post(&mut self, operation: Operation, sector: u64, len: usize) -> Result<(), i32> {
         match operation {
             Operation::Flush if sector == 0 && len == 0 => (),
-            Operation::Read | Operation::Write if valid_data_len(len) => (),
+            Operation::Read if valid_data_len(len, SERVER_READ) => (),
+            Operation::Write if valid_data_len(len, false) => (),
             _ => return Err(EINVAL),
         }
         let (head, index) = self.ring.reserve(1)?;
@@ -218,8 +226,8 @@ impl Block {
     pub(crate) fn read(&mut self, sector: u64, dst: &mut [u8]) -> Result<(), i32> {
         let mut range = check_range(self.capacity, sector, dst.len())?;
         self.check_ready()?;
-        for chunk in dst.chunks_mut(MAX_TRANSFER) {
-            let (sector, rest) = take_chunk(range, chunk.len())?;
+        for chunk in dst.chunks_mut(READ_TRANSFER) {
+            let (sector, rest) = take_chunk(range, chunk.len(), SERVER_READ)?;
             self.request(sector, Transfer::Read(chunk))?;
             range = rest;
         }
@@ -233,7 +241,7 @@ impl Block {
         let mut range = check_range(self.capacity, sector, src.len())?;
         self.check_ready()?;
         for chunk in src.chunks(MAX_TRANSFER) {
-            let (sector, rest) = take_chunk(range, chunk.len())?;
+            let (sector, rest) = take_chunk(range, chunk.len(), false)?;
             self.request(sector, Transfer::Write(chunk))?;
             range = rest;
         }
@@ -585,20 +593,49 @@ mod tests {
 
     #[test]
     fn validated_chunks_advance_to_the_exact_capacity_without_wrapping() {
-        let capacity = u64::MAX;
-        let first = capacity - 10;
-        let range = check_range(capacity, first, MAX_TRANSFER + 2 * SECTOR_SIZE).unwrap();
-        assert_eq!(take_chunk(range, 0).map(|_| ()), Err(EINVAL));
-        assert_eq!(
-            take_chunk(range, MAX_TRANSFER + SECTOR_SIZE).map(|_| ()),
-            Err(EINVAL)
-        );
-        let (sector, range) = take_chunk(range, MAX_TRANSFER).unwrap();
-        assert_eq!(sector, first);
-        assert_eq!(take_chunk(range, 3 * SECTOR_SIZE).map(|_| ()), Err(EINVAL));
-        let (sector, range) = take_chunk(range, 2 * SECTOR_SIZE).unwrap();
-        assert_eq!(sector, capacity - 2);
-        assert_eq!(take_chunk(range, SECTOR_SIZE).map(|_| ()), Err(EINVAL));
+        for (server_read, limit) in [(false, MAX_TRANSFER), (true, SERVER_READ_TRANSFER)] {
+            let capacity = u64::MAX;
+            let first = capacity - (limit / SECTOR_SIZE) as u64 - 2;
+            let range = check_range(capacity, first, limit + 2 * SECTOR_SIZE).unwrap();
+            let take = |range, len| take_chunk(range, len, server_read);
+            assert_eq!(take(range, 0).map(|_| ()), Err(EINVAL));
+            assert_eq!(take(range, limit + SECTOR_SIZE).map(|_| ()), Err(EINVAL));
+            let (sector, range) = take(range, limit).unwrap();
+            assert_eq!(sector, first);
+            assert_eq!(take(range, 3 * SECTOR_SIZE).map(|_| ()), Err(EINVAL));
+            let (sector, range) = take(range, 2 * SECTOR_SIZE).unwrap();
+            assert_eq!(sector, capacity - 2);
+            assert_eq!(take(range, SECTOR_SIZE).map(|_| ()), Err(EINVAL));
+        }
+    }
+
+    #[test]
+    fn read_descriptor_can_use_the_profile_bound_but_write_is_one_page() {
+        let mut pins = Pinned::ZERO;
+        let ptr = &raw mut pins;
+        // SAFETY: the test owns the inert pins and supplies the completion.
+        unsafe {
+            let mut queue = BlockQueue::new(ptr);
+            assert_eq!(
+                queue.post(Operation::Write, 0, MAX_TRANSFER + SECTOR_SIZE),
+                Err(EINVAL)
+            );
+            assert_eq!(
+                queue.post(Operation::Read, 0, READ_TRANSFER + SECTOR_SIZE),
+                Err(EINVAL)
+            );
+            queue.post(Operation::Read, 0, READ_TRANSFER).unwrap();
+            let descriptors = addr_of_mut!((*ptr).rings.desc.value).cast::<Descriptor>();
+            let data = read_volatile(descriptors.add(1));
+            assert_eq!(u32::from_le(data.len) as usize, READ_TRANSFER);
+            assert_eq!(u16::from_le(data.flags), 3);
+            used(ptr, 0, 0, READ_TRANSFER as u32 + 1, 0);
+            write_volatile(addr_of_mut!((*ptr).rings.used.value.index), 1u16.to_le());
+            assert_eq!(
+                queue.complete(Operation::Read, READ_TRANSFER),
+                Ok(Some(Completion::Success))
+            );
+        }
     }
 
     #[test]

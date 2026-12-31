@@ -15,12 +15,14 @@ Their contracts express the bounds using mathematical integers.
   nonzero counts and 512-byte sectors.
 - `check_range` requires a multiple of 512 bytes and an end sector within
   capacity. A zero-length transfer can start at the exclusive end.
-- `take_chunk` accepts a whole number of sectors from 512 through 4096
-  bytes within the remaining range. It returns the old sector and moves
+- `transfer_limit` selects 64 KiB for Server reads and 4 KiB for
+  all other transfers. `take_chunk` accepts a whole number of sectors
+  from 512 bytes through that limit, within the remaining range.
+  It returns the old sector and moves
   forward by the exact sector count, preserving the exclusive end.
   The proof checks that taking up to one bounce buffer from a consistent
   nonempty remainder preserves the cursor relation to the bytes left.
 
-The runner checks eleven altered versions and exercises six native driver
+The runner checks 13 altered versions and exercises seven native driver
 tests. The proof does not cover the device's advertised values, loop
 control, MMIO, descriptor submission, DMA, completion or durability.

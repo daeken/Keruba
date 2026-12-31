@@ -95,6 +95,42 @@ impl Device for Cached<'_> {
         }
         Ok(())
     }
+
+    #[cfg(feature = "server-root")]
+    fn read_blocks(&mut self, first: u32, dst: &mut [Block]) -> Result<()> {
+        let end = u64::from(first) + dst.len() as u64;
+        if end > self.blocks().min(u64::from(u32::MAX) + 1) {
+            return Err(22);
+        }
+        let mut done = 0;
+        while done < dst.len() {
+            let block = first + done as u32;
+            let set = &self.store[block as usize % SETS];
+            if let Some(slot) = set.find(block) {
+                self.media.ready()?;
+                dst[done].copy_from_slice(&set.data[slot]);
+                done += 1;
+                continue;
+            }
+
+            // Forward just the cold portion and publish it after successful
+            // completion. Existing hot blocks retain their read semantics.
+            let next_hit = (done + 1..dst.len()).find(|&offset| {
+                let block = first + offset as u32;
+                self.store[block as usize % SETS].find(block).is_some()
+            });
+            let end = next_hit.unwrap_or(dst.len());
+            let dst = &mut dst[done..end];
+            self.media.read_blocks(block, dst)?;
+            for (offset, bytes) in dst.iter().enumerate() {
+                let block = block + offset as u32;
+                self.store[block as usize % SETS].remember(block, bytes);
+            }
+            done = end;
+        }
+        Ok(())
+    }
+
     fn write(&mut self, block: u32, src: &Block) -> Result<()> {
         self.forward(block, src, false)
     }

@@ -20,6 +20,11 @@ which appears as `shared:N` in `/proc/self/mountinfo`. Both `mount` and
 `mount_setattr` can change propagation recursively. There are no bind
 replicas or separate mount namespaces to propagate changes between.
 
+On Arm Server, the driver can read up to 64 KiB of contiguous, initialized
+ext4 data in one request. It skips holes, handles partial blocks separately
+and splits a run at any block already in the read cache. Writes and all
+other builds keep the 4 KiB device transfer limit.
+
 ## Choose a boot path
 
 | Goal | Command or guide | What lives in RAM |
