@@ -60,7 +60,7 @@ impl Transport {
 
     #[cfg(feature = "disk")]
     pub(super) fn config_word(&self, offset: usize) -> Result<u32, i32> {
-        if offset > TRANSPORT_STRIDE - CONFIG - 4 || offset % 4 != 0 {
+        if offset > TRANSPORT_STRIDE - CONFIG - 4 || !offset.is_multiple_of(4) {
             return Err(EIO);
         }
         Ok(self.read_word(CONFIG + offset))
