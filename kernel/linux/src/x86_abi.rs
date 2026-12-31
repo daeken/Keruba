@@ -159,7 +159,6 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         290 => 19,            // eventfd2
         291 => 20,            // epoll_create1
         292 => 24,            // dup3
-        293 => 59,            // pipe2
         #[cfg(feature = "disk")]
         294 => 26, // inotify_init1
         295 => 69,            // preadv
@@ -260,6 +259,7 @@ impl Kernel<'_> {
             }
             282 => self.dispatch(74, [a0, a1, a2, 0, 0, 0]), // signalfd
             284 => self.dispatch(19, [a0, 0, 0, 0, 0, 0]),   // eventfd
+            293 => self.dispatch(59, [a0, sysfs::from_x86_open(a1), 0, 0, 0, 0]), // pipe2
             297 => self.signal_call(240, a),                 // rt_tgsigqueueinfo
             _ => self.dispatch(common_number(n).ok_or(38)?, a),
         }

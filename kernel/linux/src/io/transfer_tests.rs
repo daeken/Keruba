@@ -114,3 +114,32 @@ fn v2_can_use_a_pipe_only_without_an_explicit_position() {
     assert_eq!(syscall(&mut k, PREADV2, args), Ok(5));
     assert_eq!(&contents(&k), b"abcde");
 }
+
+#[test]
+fn native_pipe2_packet_flag_round_trips_on_the_writer() {
+    let mut arena = [0; PAGE];
+    let mut k = kernel(&mut arena);
+    let direct = if cfg!(keruba_x86) { 0o40000 } else { 0o200000 };
+    assert_eq!(
+        syscall(&mut k, (59, 293), [USER, direct, 0, 0, 0, 0]),
+        Ok(0)
+    );
+    let mut raw = [0; 8];
+    k.copyin(USER, &mut raw).unwrap();
+    let r = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
+    let w = u32::from_le_bytes(raw[4..].try_into().unwrap()) as usize;
+    let fcntl = (25, 72);
+    assert_eq!(syscall(&mut k, fcntl, [r, 3, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(syscall(&mut k, fcntl, [w, 3, 0, 0, 0, 0]), Ok(direct | 1));
+    k.copyout(A, b"abc").unwrap();
+    for _ in 0..2 {
+        assert_eq!(syscall(&mut k, (64, 1), [w, A, 3, 0, 0, 0]), Ok(3));
+    }
+    assert_eq!(syscall(&mut k, (63, 0), [r, B, 1, 0, 0, 0]), Ok(1));
+    assert_eq!(syscall(&mut k, (63, 0), [r, B, 8, 0, 0, 0]), Ok(3));
+    let mut out = [0; 3];
+    k.copyin(B, &mut out).unwrap();
+    assert_eq!(&out, b"abc");
+    assert_eq!(syscall(&mut k, fcntl, [w, 4, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(syscall(&mut k, fcntl, [w, 3, 0, 0, 0, 0]), Ok(1));
+}

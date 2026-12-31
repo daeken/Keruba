@@ -25,6 +25,7 @@ pub type Result<T> = core::result::Result<T, i32>;
 pub const O_ACCMODE: u32 = 3;
 pub const O_NONBLOCK: u32 = 0x800;
 pub const O_APPEND: u32 = 0x400;
+pub const O_DIRECT: u32 = 0o200000;
 pub const O_NOATIME: u32 = 0x40000;
 pub const O_CLOEXEC: u32 = 0x80000;
 const O_PATH: u32 = 0o10000000;
@@ -59,7 +60,10 @@ const MAX_PIPES: usize = if cfg!(feature = "server-root") {
 } else {
     16
 };
-pub const PIPE_CAPACITY: usize = 4096;
+const PIPE_BUF: usize = 4096;
+pub const PIPE_CAPACITY: usize = PIPE_BUF;
+const PACKET_START: u8 = 1;
+const PACKET_END: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -100,7 +104,11 @@ struct Pipe {
     writer: bool,
     head: usize,
     len: usize,
+    stream_tail: usize,
     data: [u8; PIPE_CAPACITY],
+    // Two bits per byte let the payload ring hold both small packets and
+    // unmarked stream bytes without allocating a page for each packet.
+    packet_tags: [u8; PIPE_CAPACITY / 4],
 }
 impl Pipe {
     const EMPTY: Self = Self {
@@ -109,8 +117,99 @@ impl Pipe {
         writer: false,
         head: 0,
         len: 0,
+        stream_tail: 0,
         data: [0; PIPE_CAPACITY],
+        packet_tags: [0; PIPE_CAPACITY / 4],
     };
+
+    fn tag(&mut self, index: usize, marker: u8) {
+        self.packet_tags[index / 4] |= marker << ((index % 4) * 2);
+    }
+
+    fn take_tag(&mut self, index: usize) -> u8 {
+        let tags = &mut self.packet_tags[index / 4];
+        let shift = (index % 4) * 2;
+        let marker = (*tags >> shift) & (PACKET_START | PACKET_END);
+        *tags &= !((PACKET_START | PACKET_END) << shift);
+        marker
+    }
+
+    fn read(&mut self, out: &mut [u8]) -> usize {
+        let mut copied = 0;
+        let mut in_packet = false;
+        while self.len != 0 && (copied < out.len() || in_packet) {
+            let marker = self.take_tag(self.head);
+            if copied < out.len() {
+                out[copied] = self.data[self.head];
+                copied += 1;
+            }
+            self.head = (self.head + 1) % PIPE_CAPACITY;
+            self.len -= 1;
+            if marker & PACKET_END != 0 {
+                break;
+            }
+            // If the destination fills mid-packet, discard through its end.
+            in_packet |= marker & PACKET_START != 0;
+        }
+        if self.len == 0 {
+            self.stream_tail = 0;
+        }
+        copied
+    }
+
+    fn append(&mut self, data: &[u8]) -> usize {
+        let start = (self.head + self.len) % PIPE_CAPACITY;
+        let first = data.len().min(PIPE_CAPACITY - start);
+        self.data[start..start + first].copy_from_slice(&data[..first]);
+        self.data[..data.len() - first].copy_from_slice(&data[first..]);
+        self.len += data.len();
+        start
+    }
+
+    fn write(&mut self, data: &[u8], packetized: bool) -> Result<usize> {
+        let free = PIPE_CAPACITY - self.len;
+        if free == 0 || (data.len() <= PIPE_BUF && data.len() > free) {
+            return Err(EAGAIN);
+        }
+        // Linux first tries the tail of the last stream page, even when
+        // F_SETFL has just enabled packet mode for this write. Keep the end
+        // offset of that page even if a read consumed part of its prefix.
+        let chars = data.len() % PIPE_BUF;
+        let merge =
+            if self.stream_tail != 0 && chars <= free && self.stream_tail + chars <= PIPE_BUF {
+                chars
+            } else {
+                0
+            };
+
+        if !packetized {
+            let n = free.min(data.len());
+            self.append(&data[..n]);
+            self.stream_tail = if n == merge {
+                self.stream_tail + n
+            } else {
+                (n - merge - 1) % PIPE_BUF + 1
+            };
+            return Ok(n);
+        }
+
+        if merge != 0 {
+            self.append(&data[..merge]);
+            self.stream_tail += merge;
+        }
+        let packet = (data.len() - merge).min(PIPE_BUF);
+        if packet == 0 {
+            return Ok(merge);
+        }
+        if packet > free - merge {
+            return if merge != 0 { Ok(merge) } else { Err(EAGAIN) };
+        }
+        let start = self.append(&data[merge..merge + packet]);
+        self.tag(start, PACKET_START);
+        self.tag((start + packet - 1) % PIPE_CAPACITY, PACKET_END);
+        self.stream_tail = 0;
+        Ok(merge + packet)
+    }
 }
 
 pub struct Fds {
@@ -330,7 +429,10 @@ impl Files {
 
     pub fn setfl(&mut self, fds: &Fds, fd: i32, flags: u32) -> Result<()> {
         let ofd = self.entry_mut(fds, fd)?;
-        let mutable = O_APPEND | O_NONBLOCK | O_NOATIME;
+        let mut mutable = O_APPEND | O_NONBLOCK | O_NOATIME;
+        if matches!(ofd.target, Target::PipeRead(_) | Target::PipeWrite(_)) {
+            mutable |= O_DIRECT;
+        }
         ofd.flags = (ofd.flags & !mutable) | (flags & mutable);
         Ok(())
     }
@@ -589,7 +691,7 @@ impl Files {
         Ok(())
     }
     pub fn pipe2(&mut self, fds: &mut Fds, flags: u32) -> Result<(i32, i32)> {
-        if flags & !(O_NONBLOCK | O_CLOEXEC) != 0 {
+        if flags & !(O_NONBLOCK | O_CLOEXEC | O_DIRECT) != 0 {
             return Err(EINVAL);
         }
         let r = Self::free_fd(fds, 0)?;
@@ -621,7 +723,7 @@ impl Files {
         self.ofds[wo] = Some(Ofd {
             target: Target::PipeWrite(id),
             opened_link: None,
-            flags: (flags & O_NONBLOCK) | 1,
+            flags: (flags & (O_NONBLOCK | O_DIRECT)) | 1,
             offset: 0,
             refs: 1,
             lock: None,
@@ -649,22 +751,19 @@ impl Files {
         if p.len == 0 {
             return if p.writer { Err(EAGAIN) } else { Ok(0) };
         }
-        let n = out.len().min(p.len);
         let was_full = p.len == PIPE_CAPACITY;
-        for b in &mut out[..n] {
-            *b = p.data[p.head];
-            p.head = (p.head + 1) % PIPE_CAPACITY;
-        }
-        p.len -= n;
+        let n = p.read(out);
         if was_full {
             self.notify(Target::PipeWrite(id), POLLOUT);
         }
         Ok(n)
     }
     pub fn pipe_write(&mut self, fds: &Fds, fd: i32, data: &[u8]) -> Result<usize> {
-        let Target::PipeWrite(id) = self.target(fds, fd)? else {
+        let ofd = self.entry(fds, fd)?;
+        let Target::PipeWrite(id) = ofd.target else {
             return Err(EBADF);
         };
+        let packetized = ofd.flags & O_DIRECT != 0;
         if data.is_empty() {
             return Ok(0);
         }
@@ -672,16 +771,7 @@ impl Files {
         if !p.reader {
             return Err(EPIPE);
         }
-        let free = PIPE_CAPACITY - p.len;
-        if free == 0 || (data.len() <= PIPE_CAPACITY && data.len() > free) {
-            return Err(EAGAIN);
-        }
-        let n = free.min(data.len());
-        for &b in &data[..n] {
-            let at = (p.head + p.len) % PIPE_CAPACITY;
-            p.data[at] = b;
-            p.len += 1;
-        }
+        let n = p.write(data, packetized)?;
         self.notify(Target::PipeRead(id), POLLIN);
         Ok(n)
     }
@@ -1150,6 +1240,135 @@ mod tests {
         assert_eq!(files.pipe_write(&fds, w, b""), Ok(0));
         assert_ne!(files.poll(&fds, w).unwrap() & POLLERR, 0);
     }
+
+    #[test]
+    fn pipe_packet_flags_are_per_open_description() {
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        assert_eq!(files.pipe2(&mut fds, O_APPEND), Err(EINVAL));
+        let (r, w) = files
+            .pipe2(&mut fds, O_CLOEXEC | O_NONBLOCK | O_DIRECT)
+            .unwrap();
+        assert_eq!((r, w), (0, 1));
+        assert_eq!(files.getfd(&fds, r), Ok(FD_CLOEXEC));
+        assert_eq!(files.getfd(&fds, w), Ok(FD_CLOEXEC));
+        assert_eq!(files.getfl(&fds, r), Ok(O_NONBLOCK));
+        assert_eq!(files.getfl(&fds, w), Ok(1 | O_NONBLOCK | O_DIRECT));
+
+        let duplicate = files.dup(&mut fds, w).unwrap();
+        files.setfl(&fds, duplicate, O_NONBLOCK).unwrap();
+        files.setfl(&fds, r, O_DIRECT).unwrap();
+        assert_eq!(files.getfl(&fds, w), Ok(1 | O_NONBLOCK));
+        assert_eq!(files.getfl(&fds, r), Ok(O_DIRECT));
+        assert_eq!(files.getfd(&fds, w), Ok(FD_CLOEXEC));
+        assert_eq!(files.getfd(&fds, duplicate), Ok(0));
+
+        // Packet mode on the reader does not affect stream writes.
+        assert_eq!(files.pipe_write(&fds, duplicate, b"ab"), Ok(2));
+        assert_eq!(files.pipe_write(&fds, w, b"cd"), Ok(2));
+        let mut out = [0; 4];
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(4));
+        assert_eq!(&out, b"abcd");
+
+        files.setfl(&fds, duplicate, O_DIRECT).unwrap();
+        assert_eq!(files.getfl(&fds, w), Ok(1 | O_DIRECT));
+    }
+
+    #[test]
+    fn pipe_packet_reads_stop_at_boundaries_and_discard_short_reads() {
+        let mut fs = Vfs::new(&mut []);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let (r, w) = files.pipe2(&mut fds, O_DIRECT).unwrap();
+        assert_eq!(files.pipe_write(&fds, w, b"first"), Ok(5));
+        assert_eq!(files.pipe_write(&fds, w, b""), Ok(0));
+        assert_eq!(files.pipe_write(&fds, w, b"second"), Ok(6));
+        assert_eq!(files.pipe_write(&fds, w, b"!"), Ok(1));
+
+        let mut out = [0; 8];
+        assert_eq!(files.pipe_read(&fds, r, &mut []), Ok(0));
+        assert_eq!(files.pipe_read(&fds, r, &mut out[..2]), Ok(2));
+        assert_eq!(&out[..2], b"fi");
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(6));
+        assert_eq!(&out[..6], b"second");
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(1));
+        assert_eq!(out[0], b'!');
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Err(EAGAIN));
+        files.close(&mut fds, w, &mut fs, |_| {}).unwrap();
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(0));
+    }
+
+    #[test]
+    fn pipe_packet_writes_preserve_atomicity_at_capacity_and_wrap() {
+        let mut fs = Vfs::new(&mut []);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let (r, w) = files.pipe2(&mut fds, O_DIRECT | O_NONBLOCK).unwrap();
+        let big = [b'p'; PIPE_BUF + 2];
+        assert_eq!(
+            files.pipe_write(&fds, w, &big[..PIPE_BUF - 1]),
+            Ok(PIPE_BUF - 1)
+        );
+        assert_eq!(files.pipe_write(&fds, w, b"ab"), Err(EAGAIN));
+        assert_eq!(files.pipe_write(&fds, w, &big), Err(EAGAIN));
+        let mut out = [0; 8];
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(8));
+        assert_eq!(&out, b"pppppppp");
+
+        // The next packet crosses the physical end of the ring.
+        assert_eq!(files.pipe_write(&fds, w, b"wrapped"), Ok(7));
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(7));
+        assert_eq!(&out[..7], b"wrapped");
+
+        assert_eq!(files.pipe_write(&fds, w, &big), Ok(PIPE_BUF));
+        assert_eq!(files.poll(&fds, w), Ok(0));
+        assert_eq!(files.pipe_read(&fds, r, &mut out[..1]), Ok(1));
+        assert_eq!(out[0], b'p');
+        assert_eq!(files.poll(&fds, w), Ok(POLLOUT));
+        assert_eq!(files.pipe_write(&fds, w, &big[PIPE_BUF..]), Ok(2));
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(2));
+        assert_eq!(&out[..2], b"pp");
+
+        files.close(&mut fds, r, &mut fs, |_| {}).unwrap();
+        assert_eq!(files.pipe_write(&fds, w, b""), Ok(0));
+        assert_eq!(files.pipe_write(&fds, w, b"x"), Err(EPIPE));
+    }
+
+    #[test]
+    fn pipe_packet_mode_changes_preserve_the_kind_of_buffered_data() {
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let (r, w) = files.pipe2(&mut fds, O_DIRECT).unwrap();
+        assert_eq!(files.pipe_write(&fds, w, b"packet"), Ok(6));
+        files.setfl(&fds, w, 0).unwrap();
+        assert_eq!(files.pipe_write(&fds, w, b"stream"), Ok(6));
+        files.setfl(&fds, w, O_DIRECT).unwrap();
+        assert_eq!(files.pipe_write(&fds, w, b"-tail"), Ok(5));
+
+        let mut out = [0; PIPE_BUF];
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(6));
+        assert_eq!(&out[..6], b"packet");
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(11));
+        assert_eq!(&out[..11], b"stream-tail");
+
+        files.setfl(&fds, w, 0).unwrap();
+        let stream = [b's'; PIPE_BUF - 2];
+        assert_eq!(files.pipe_write(&fds, w, &stream), Ok(stream.len()));
+        assert_eq!(
+            files.pipe_read(&fds, r, &mut out[..PIPE_BUF - 4]),
+            Ok(PIPE_BUF - 4)
+        );
+        files.setfl(&fds, w, O_DIRECT).unwrap();
+        // The stream page has two bytes of room at the tail, even though
+        // the read has freed almost the entire pipe payload budget.
+        assert_eq!(files.pipe_write(&fds, w, b"packet"), Ok(6));
+        assert_eq!(files.pipe_write(&fds, w, b"next"), Ok(4));
+        assert_eq!(files.pipe_read(&fds, r, &mut out[..3]), Ok(3));
+        assert_eq!(&out[..3], b"ssp");
+        assert_eq!(files.pipe_read(&fds, r, &mut out), Ok(4));
+        assert_eq!(&out[..4], b"next");
+    }
+
     #[test]
     fn descriptors_share_flags_offset_and_final_file_reference() {
         let mut memory = [0; 4096];
