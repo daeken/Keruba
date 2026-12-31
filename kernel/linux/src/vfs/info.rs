@@ -12,6 +12,7 @@ const FIELDS: &[&[u8]] = &[
     b"status",
     b"cmdline",
     b"comm",
+    b"auxv",
     #[cfg(feature = "disk")]
     b"mounts",
 ];
@@ -39,6 +40,7 @@ pub enum Info {
     Status(usize),
     Cmdline(usize),
     Comm(usize),
+    Auxv(usize),
 }
 
 impl Node {
@@ -84,8 +86,9 @@ impl Vfs<'_> {
                     3 => Info::Status(task),
                     4 => Info::Cmdline(task),
                     5 => Info::Comm(task),
+                    6 => Info::Auxv(task),
                     #[cfg(feature = "disk")]
-                    6 => Info::Mounts,
+                    7 => Info::Mounts,
                     _ => unreachable!(),
                 }))
             }
@@ -183,6 +186,8 @@ impl Vfs<'_> {
         for (i, name) in FIELDS.iter().enumerate() {
             let mode = if i == 0 {
                 S_IFDIR | 0o500
+            } else if *name == b"auxv" {
+                S_IFREG | 0o400
             } else {
                 S_IFREG | 0o444
             };
@@ -329,6 +334,10 @@ mod tests {
             assert_eq!(fs.stat(record).unwrap().mode, S_IFREG | 0o444);
             assert_eq!(fs.write(record, 0, b"x", false), Err(30));
         }
+        let auxv = fs.lookup(root, b"self/auxv", true).unwrap();
+        assert_eq!(fs.info(auxv), Ok(Some(Info::Auxv(0))));
+        assert_eq!(fs.stat(auxv).unwrap().mode, S_IFREG | 0o400);
+        assert_eq!(fs.write(auxv, 0, b"x", false), Err(30));
         let node = fs.lookup(root, b"self/status", true).unwrap();
         assert_eq!(fs.write(node, 0, b"x", false), Err(30));
         assert_eq!(fs.truncate(node, 0), Err(30));

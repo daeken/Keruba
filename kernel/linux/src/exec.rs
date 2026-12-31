@@ -14,6 +14,27 @@ pub const STACK_TOP: usize = 0x3ff0_0000;
 pub const STACK_SIZE: usize = 512 * 1024;
 const STRINGS: usize = 32768;
 const NARGS: usize = 256;
+const AUX_PAIRS: usize = 16;
+// The variable part is AT_RANDOM. The last pair is always AT_NULL.
+const AUX_BYTES: usize = (AUX_PAIRS + 2) * 16;
+
+/// The original ELF64 vector for procfs. Store pointers as words, never
+/// dereference them or include the random bytes and strings they point to.
+#[derive(Clone, Copy)]
+pub(crate) struct Auxv {
+    data: [u8; AUX_BYTES],
+    len: usize,
+}
+impl Auxv {
+    pub const EMPTY: Self = Self {
+        data: [0; AUX_BYTES],
+        len: 0,
+    };
+    pub fn bytes(&self) -> &[u8] {
+        &self.data[..self.len]
+    }
+}
+
 const E2BIG: i32 = 7;
 const ENOEXEC: i32 = 8;
 const EFAULT: i32 = 14;
@@ -115,7 +136,7 @@ impl Arguments {
         filename: &[u8],
         buf: &mut [u8],
         seed: Option<[u8; 16]>,
-    ) -> Result<(usize, usize)> {
+    ) -> Result<(usize, usize, Auxv)> {
         let name = buf.len().checked_sub(filename.len() + 1).ok_or(E2BIG)?;
         buf[name..name + filename.len()].copy_from_slice(filename);
         let base = STACK_TOP - buf.len();
@@ -128,7 +149,7 @@ impl Arguments {
         buf[strings..end].copy_from_slice(&self.data[..self.used]);
         // Only the profile with a real entropy source supplies AT_RANDOM.
         // AArch64 FP/ASIMD or x86-64 baseline x87, TSC, CMOV, MMX, FXSR, SSE, SSE2.
-        let auxv = [
+        let auxv: [(usize, usize); AUX_PAIRS] = [
             (3, plan.phdr),
             (4, 56),
             (5, plan.phnum),
@@ -172,7 +193,11 @@ impl Arguments {
         }
         word(0);
         word(0);
-        Ok((base + sp, base + strings))
+        let start = sp + (self.count + 3) * 8;
+        let mut saved = Auxv::EMPTY;
+        saved.len = at - start;
+        saved.data[..saved.len].copy_from_slice(&buf[start..at]);
+        Ok((base + sp, base + strings, saved))
     }
 }
 
@@ -313,7 +338,7 @@ pub fn load_node(
         .as_ref()
         .map_or((plan.entry, 0), |(interp, _)| (interp.entry, interp.base));
     let mut tail = [0u8; STRINGS + 8192];
-    let (sp, arg_start) = args.stack(&plan, interp_base, path, &mut tail, seed)?;
+    let (sp, arg_start, auxv) = args.stack(&plan, interp_base, path, &mut tail, seed)?;
     let mut space = mem.space()?;
     let populate = (|| {
         map_segments(mem, &mut space, &plan, data)?;
@@ -367,6 +392,39 @@ pub fn load_node(
             } else {
                 args.used
             }],
-        ),
+        )
+        .with_auxv(auxv),
     })
+}
+
+#[cfg(all(test, not(keruba_x86)))]
+#[test]
+fn proc_auxv_is_only_the_vector_written_after_envp() {
+    let plan = elf::parse(include_bytes!("../../m3-fixture-probe/fixture/fixture")).unwrap();
+    let mut args = Arguments::new();
+    args.push(b"/bin/demo").unwrap();
+    args.push(b"two").unwrap();
+    args.finish_args();
+    args.push(b"LANG=C").unwrap();
+    for seed in [None, Some([0x89; 16])] {
+        let mut tail = [0; 4096];
+        let (sp, _, auxv) = args.stack(&plan, 0, b"/bin/demo", &mut tail, seed).unwrap();
+        // argc, argv[0..2], NULL, envp[0], NULL
+        let start = sp - (STACK_TOP - tail.len()) + 6 * 8;
+        let data = auxv.bytes();
+        assert_eq!(data.len(), (17 + usize::from(seed.is_some())) * 16);
+        assert_eq!(data, &tail[start..start + data.len()]);
+        assert_eq!(&data[..8], &3u64.to_le_bytes());
+        assert_eq!(&data[data.len() - 16..], &[0; 16]);
+        if let Some(random) = seed {
+            let last = &data[data.len() - 32..];
+            assert_eq!(&last[..8], &25u64.to_le_bytes());
+            let addr = usize::from_le_bytes(last[8..16].try_into().unwrap());
+            let off = addr - (STACK_TOP - tail.len());
+            assert_eq!(&tail[off..off + 16], &random);
+            assert!(!data.windows(16).any(|s| s == random));
+        }
+        tail.fill(0);
+        assert_eq!(&auxv.bytes()[..8], &3u64.to_le_bytes());
+    }
 }

@@ -24,6 +24,7 @@ pub struct Command {
     name: [u8; TASK_COMM_LEN],
     start: usize,
     argv: [u8; MAX_ARGV],
+    auxv: crate::exec::Auxv,
     len: usize,
 }
 impl Command {
@@ -31,6 +32,7 @@ impl Command {
         name: [0; TASK_COMM_LEN],
         start: 0,
         argv: [0; MAX_ARGV],
+        auxv: crate::exec::Auxv::EMPTY,
         len: 0,
     };
     pub fn new(path: &[u8], start: usize, argv: &[u8]) -> Self {
@@ -41,6 +43,10 @@ impl Command {
         command.len = argv.len().min(MAX_ARGV);
         command.argv[..command.len].copy_from_slice(&argv[..command.len]);
         command
+    }
+    pub(crate) fn with_auxv(mut self, auxv: crate::exec::Auxv) -> Self {
+        self.auxv = auxv;
+        self
     }
     pub(crate) fn set_name(&mut self, name: &[u8]) {
         let n = name.len().min(TASK_COMM_LEN - 1);
@@ -301,13 +307,17 @@ impl Kernel<'_> {
                 task.stat(&mut text, tty, fg)
             }
             Info::Status(i) => self.tasks[i].status(&mut text),
-            Info::Cmdline(i) => {
+            Info::Cmdline(i) | Info::Auxv(i) => {
                 let task = &self.tasks[i];
                 if matches!(task.state, State::Zombie(_)) {
                     return Ok(0);
                 }
                 let c = &task.command;
-                return Ok(slice_at(&c.argv[..c.len], offset, out));
+                let bytes = match info {
+                    Info::Auxv(_) => c.auxv.bytes(),
+                    _ => &c.argv[..c.len],
+                };
+                return Ok(slice_at(bytes, offset, out));
             }
             Info::Comm(i) => text
                 .push(self.tasks[i].command.name())
