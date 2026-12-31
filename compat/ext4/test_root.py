@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import selectors
 import shlex
 import shutil
@@ -72,16 +73,25 @@ def digest(path):
     return result.hexdigest()
 
 
-def shell_input(steps):
+SHELL_EXIT = b'exit\n'
+SHELL_STATUS = re.compile(rb'^ROOT-STATUS:[0-9]+\r*\n', re.MULTILINE)
+
+
+def shell_commands(steps):
     script = 'set -e; ' + '; '.join(steps) + '; echo ROOT-TEST-PASS'
-    return ('/bin/sh -c ' + shlex.quote(script) + '\necho ROOT-STATUS:$?\nexit\n').encode()
+    return ('/bin/sh -c ' + shlex.quote(script) + '\necho ROOT-STATUS:$?\n').encode()
+
+
+def shell_input(steps):
+    """All stdin bytes in order, including the final shutdown request."""
+    return shell_commands(steps) + SHELL_EXIT
 
 
 def boot(command, steps, log, err, timeout):
     """Wait for the login shell prompt before feeding commands and require shutdown."""
-    inputs = shell_input(steps)
+    inputs = shell_commands(steps)
     raw = bytearray()
-    sent = False
+    sent = exiting = False
     deadline = time.monotonic() + timeout
     with log.open('wb') as serial, err.open('wb') as stderr, subprocess.Popen(command, stdin=subprocess.PIPE,
                                                      stdout=subprocess.PIPE, stderr=stderr) as proc:
@@ -109,13 +119,20 @@ def boot(command, steps, log, err, timeout):
                             proc.stdin.write(inputs)
                             proc.stdin.flush()
                             sent = True
+                        # BusyBox init runs poweroff -f when ash exits. Wait
+                        # for the status line to reach the host first, so a
+                        # fast shutdown cannot discard pending UART output.
+                        elif sent and not exiting and SHELL_STATUS.search(raw):
+                            proc.stdin.write(SHELL_EXIT)
+                            proc.stdin.flush()
+                            exiting = True
             status = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
     lines = bytes(raw).replace(b'\r', b'').splitlines()
-    if (not sent or status != 0 or lines.count(b'ROOT-TEST-PASS') != 1
+    if (not exiting or status != 0 or lines.count(b'ROOT-TEST-PASS') != 1
             or lines.count(b'ROOT-STATUS:0') != 1
             or not any(b'Power down' in line or b'Keruba power down' in line for line in lines)
             or any(bad in raw for bad in (b'Kernel panic', b'Oops:', b'BUG:', b'Keruba disk shutdown errno'))):
