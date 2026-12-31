@@ -87,7 +87,9 @@ On a separate one-CPU boot at `16a3ae6`, three successive reloads each
 started the Python service. Its three journal messages identified
 `6.12.121-keruba`. Systemd reported zero failed units, and the disk
 passed `e2fsck` after shutdown. No generator failure appeared in that
-run or in the four cross-kernel reboots.
+run or in the four cross-kernel reboots. The Ubuntu test suite,
+including offline image rebuilds and journal review, passed all 58
+tests with the pinned images available.
 
 The separate shared file cache can grow from 16 to 46 MiB when boot
 data leaves the optional bank free. The [proof](../verification/shared-cache/README.md)
@@ -512,11 +514,12 @@ obligations, ten concern the Linux personality and platform. User copies need st
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
-- At `488791b`, all 26 source-linked suites passed. Verus reported
-  726 verified items. The checks rejected 245 altered variants, six
-  leaf changes and eight user-copy changes. These counts describe the
-  proof runs. The claims above describe what they establish.
-- The full run at `fb19299` also checked the standalone byte-range,
+- The full verifier passed at `16a3ae6`, the same kernel revision used
+  for the [Ubuntu Server results](../compat/results/README.md#ubuntu-server-on-aarch64).
+  Verus reported 726 verified items across 26 source-linked suites.
+  The checks rejected 245 altered variants, six leaf changes and eight
+  user-copy changes. The inventory above counts the distinct claims.
+- The same run checked the standalone byte-range,
   authority and memory-planning code. Verus reported 1, 217 and 60
   verified items respectively. All 33 tooling tests, 28 authority
   tests and 24 planner tests passed. These components each have their
