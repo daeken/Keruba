@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Disk-backed Linux ABI probe: shared offsets, truncation and open lifetimes. */
-#include "raw-call.h"
+#include "ext4-abi.h"
 
 enum {
-    DUP = 23, UNLINKAT = 35, RENAMEAT = 38, FSTATFS = 44, FTRUNCATE = 46,
-    OPENAT = 56, CLOSE = 57, LSEEK = 62, READ = 63, WRITE = 64,
-    PREAD = 67, PWRITE = 68, FSTAT = 80, FSYNC = 82,
     AT_FDCWD = -100, ENOENT = 2, EBADF = 9,
     BLOCK = 4096, TOTAL = 3 * BLOCK, SHORT = BLOCK + 5,
 };
@@ -92,10 +89,10 @@ static unsigned long le_value(const unsigned char *bytes, usize n) {
     return value;
 }
 static int metadata(long fd, unsigned long *ino, unsigned long *links, unsigned long *size) {
-    unsigned char stat[128];
+    unsigned char stat[STAT_BYTES];
     if (call(FSTAT, fd, (long)stat, 0, 0, 0, 0) != 0) return 0;
     *ino = le_value(stat + 8, 8);
-    *links = le_value(stat + 20, 4);
+    *links = le_value(stat + STAT_NLINK_OFFSET, STAT_NLINK_BYTES);
     *size = le_value(stat + 48, 8);
     return 1;
 }

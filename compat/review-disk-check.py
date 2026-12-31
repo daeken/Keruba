@@ -158,15 +158,43 @@ def review_fixture_suite(text):
     return len(tests)
 
 
-def check_fsck(text):
+def check_fsck(text, *, copy='/tmp/image'):
     lines = text.splitlines()
     require(len(lines) == 7 and lines[0].startswith('e2fsck ')
             and all(lines[n].startswith(f'Pass {n}: ') for n in range(1, 6))
-            and lines[-1].startswith('/tmp/image: ') and lines[-1].endswith(' blocks'),
+            and lines[-1].startswith(copy + ': ') and lines[-1].endswith(' blocks'),
             'expected a clean five-pass e2fsck report')
 
 
-def review_boot(directory, suite, boot, cpus, origins):
+@dataclass(frozen=True)
+class X86Profile:
+    accel: str
+    native_tools: bool
+
+
+def review_x86(data, boot, cpus):
+    lines = data.replace(b'\r', b'').splitlines()
+    if boot.guest == KERUBA:
+        require(re.fullmatch(rb'Keruba x86_64 / PVH 0x[0-9a-f]+', lines[0]), 'x86-64 PVH header')
+        init = b'/sbin/init' if boot.root else b'/init'
+        require(sum(line.startswith(b'Keruba CPL3 ' + init + b' entry=') for line in lines) == 1,
+                'x86-64 first task')
+        startup = [s for s in lines if s.startswith(b'Keruba SMP online=')]
+        require(startup == ([f'Keruba SMP online={cpus}'.encode()] if cpus > 1 else []),
+                'x86-64 online CPU count')
+        if cpus > 1 and boot.label != 'forced':
+            require(sum(s.startswith(f'Keruba SMP parked={cpus - 1} '.encode()) for s in lines) == 1,
+                    'x86-64 worker shutdown')
+    else:
+        prefix = rb'\[\s*[0-9]+\.[0-9]+\] '
+        require(sum(bool(re.match(prefix + rb'Linux version 6\.12\.121 ', s)) for s in lines) == 1,
+                'Linux x86-64 version')
+        counts = [m[1] for s in lines
+                  if (m := re.match(prefix + rb'smpboot: Total of (\d+) processors activated ', s))]
+        require(counts == [str(cpus).encode()], 'Linux x86-64 CPU count')
+
+
+def review_boot(directory, suite, boot, cpus, origins, x86=None):
     record = directory / boot.label
     command = record.with_suffix('.command.txt').read_text()
     args = command.splitlines() if suite == 'interop' else shlex.split(command)
@@ -180,11 +208,15 @@ def review_boot(directory, suite, boot, cpus, origins):
     initrd = None if boot.root else original / (boot.label + '.cpio')
     expected = DRIVER['fixture_command'](args[0], base / KERNELS[boot.guest], initrd,
                                       original / boot.disk, cpus=cpus,
-                                      readonly=boot.readonly, root=boot.root)
+                                      readonly=boot.readonly, root=boot.root,
+                                      **({'x86': True, 'accel': x86.accel} if x86 else {}))
     require(args == list(map(str, expected)), f'{record}: QEMU command')
     require((directory / boot.disk).is_file() and
             (boot.root or record.with_suffix('.cpio').is_file()), f'{record}: missing input')
-    check_serial(record.with_suffix('.serial.log').read_bytes(), boot, suite)
+    data = record.with_suffix('.serial.log').read_bytes()
+    check_serial(data, boot, suite)
+    if x86:
+        review_x86(data, boot, cpus)
     require(record.with_suffix('.stderr.log').is_file(), f'{record}: missing stderr')
     if boot.label in ('linux-specimen/forced', 'forced'):
         suffix = '.e2fsck.txt' if suite in ('orphan', 'held') else '.check.txt'
@@ -195,7 +227,8 @@ def review_boot(directory, suite, boot, cpus, origins):
             require(b'descriptor block' in dump and b'commit block' in dump, 'missing Linux commit')
         return 'recovery_required'
     suffix = '.txt' if suite in ('indexed', 'recovery', 'orphan', 'held') else '.log'
-    check_fsck(record.with_suffix('.e2fsck' + suffix).read_text())
+    check_fsck(record.with_suffix('.e2fsck' + suffix).read_text(),
+               copy='./image' if x86 and x86.native_tools else '/tmp/image')
     return 'clean'
 
 
@@ -291,7 +324,7 @@ def review_publication(directory, snapshots):
     return {'prior_ino': prior, 'next_ino': temporary, 'reclaimed_inodes': 1, 'reclaimed_blocks': 1}
 
 
-def review_effects(directory, suite, busybox_size, cpus=1):
+def review_effects(directory, suite, busybox_size, cpus=1, x86=None):
     facts = {}
     if suite in ('root', 'groups', 'cache', 'applets', 'xattr', 'fileio', 'range', 'fallocate', 'publish', 'capacity'):
         label = 'boot' if suite in ('root', 'groups', 'cache', 'applets') else 'phase'
@@ -322,9 +355,11 @@ def review_effects(directory, suite, busybox_size, cpus=1):
                     require(digest == base, f'{name}: read-only hash')
         facts['readonly_sha256'] = base
     if suite == 'cache':
+        length = (5 if x86 else 4) * busybox_size
         require((directory / 'root.img').stat().st_size == 64 * 1024**2
-                and 16 * busybox_size > 20 * 1024**2, 'cache workload size')
-        facts['initial_bytes_per_file'] = 4 * busybox_size
+                and 4 * length > 20 * 1024**2 and length + 2 <= 6 * 1024**2,
+                'cache workload size')
+        facts['initial_bytes_per_file'] = length
     if suite == 'capacity':
         observations = []
         for phase in range(2):
@@ -419,7 +454,7 @@ def review_effects(directory, suite, busybox_size, cpus=1):
     return facts
 
 
-def review_suite(directory, cpus, busybox_size, origins=None):
+def review_suite(directory, cpus, busybox_size, origins=None, *, x86=None):
     if origins is None:
         origins = set()
     suite = directory.name.rsplit('-', 1)[1]
@@ -429,12 +464,12 @@ def review_suite(directory, cpus, busybox_size, origins=None):
     counts = Counter()
     for boot in boots:
         counts[boot.guest] += 1
-        counts[review_boot(directory, suite, boot, cpus, origins)] += 1
+        counts[review_boot(directory, suite, boot, cpus, origins, x86)] += 1
     # A boot may reuse a previous boot's disk. Check each final artifact once.
     images = {boot.disk: boot.label.endswith('forced') for boot in boots}
     for disk, dirty in images.items():
         volume = review_volume(directory / disk, directory.name, dirty)
-    facts = review_effects(directory, suite, busybox_size, cpus)
+    facts = review_effects(directory, suite, busybox_size, cpus, x86)
     return counts, {'volume': volume, **facts}
 
 

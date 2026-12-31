@@ -40,7 +40,12 @@ def fixture_command(*args, **kwargs):
     """Start test guests on a common RTC, after the pinned filesystem epoch."""
     # A wall-clock guest can run a second ahead of the separate offline
     # checker and produce a spurious last-mount-in-the-future warning.
-    return [*qemu_command(*args, **kwargs), "-rtc", "base=2025-01-01T00:00:00,clock=vm"]
+    command = qemu_command(*args, **kwargs)
+    if kwargs.get("x86"):
+        # Recovery cases require Linux's full journal replay message.
+        index = command.index("-append") + 1
+        command[index] = command[index].replace(" quiet ", " ")
+    return [*command, "-rtc", "base=2025-01-01T00:00:00,clock=vm"]
 
 
 def block_options(disk, readonly):

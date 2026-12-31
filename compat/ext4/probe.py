@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Compile and package a freestanding AArch64 probe with the disk-test shell."""
+"""Compile and package a freestanding Linux probe with the disk-test shell."""
 from pathlib import Path
 import runpy
 import shlex
@@ -7,12 +7,20 @@ import shutil
 import stat
 import subprocess
 
-import fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def build(out, clang, reference, source):
+def build(out, clang, driver, source):
+    if driver.x86:
+        native = runpy.run_path(str(ROOT / 'compat/x86_64/ext4/build.py'))
+        if driver.probes is None:
+            return native['build'](out, clang, source)
+        path = driver.probes / (source.stem + '.elf')
+        snapshot = out / path.name
+        shutil.copyfile(path, snapshot)
+        return native['static_elf'](snapshot)
+    reference = driver.ref
     rustc = shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc')
     linker = runpy.run_path(str(ROOT / 'scripts/linux_smoke.py'))['linker_for'](rustc)
     startup = ROOT / 'compat/smoke/guest-start.S'
@@ -32,8 +40,8 @@ def build(out, clang, reference, source):
 
 
 def archive(path, driver, probe, name, script, script_name):
-    ref = driver['REF']
-    entries = driver['SHELL']['archive_entries'](fixture.BUSYBOX.read_bytes())
+    ref = driver.ref
+    entries = driver.entries()
     entries.extend([ref.Entry('mnt', stat.S_IFDIR | 0o755),
                     ref.Entry('dev/vda', stat.S_IFBLK | 0o600, major=254, minor=0),
                     ref.Entry(name, stat.S_IFREG | 0o755, probe),

@@ -2,7 +2,6 @@
 """Exercise disk-backed file data under cache pressure across guest boots."""
 import argparse
 from pathlib import Path
-import runpy
 import shlex
 import shutil
 import subprocess
@@ -10,37 +9,34 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fixture
+import guest_profile
 import test_root
 
 LINUX = Path('~/keruba-oracle/6.12.121/out/Image').expanduser()
 
-# Four 4-copy files contain over 20 MiB, larger than the former eager cache.
-# Each file stays below 6 MiB. The checks use the pinned BusyBox itself as an
-# independent byte-for-byte source instead of trusting hashes computed in a guest.
-FOUR = 'four() { cat /bin/busybox /bin/busybox /bin/busybox /bin/busybox; }'
-VERIFY = [
-    FOUR,
-    '(four; printf K) | cmp - /root/cache/a',
-    'four | cmp - /root/cache/renamed',
-    'four | cmp - /root/cache/c',
-    'cmp /root/cache/c /root/cache/c-link',
-    'for f in e f g h; do four | cmp - /root/cache/$f; done',
-    'cat /bin/busybox /bin/busybox | cmp - /root/cache/d',
-    '[ "$(stat -c %a /root/cache/c)" = 640 ]',
-    '[ "$(stat -c %h /root/cache/c)" = 2 ]',
-    '[ "$(stat -c %i /root/cache/c)" = "$(stat -c %i /root/cache/c-link)" ]',
-    '[ ! -e /root/cache/b ]',
-    '[ "$(/root/cache/run)" = cache-script-ok ]',
-]
-# The last phase expects the second guest's append as well.
-VERIFY_FINAL = [s.replace('(four; printf K)', '(four; printf KL)') for s in VERIFY]
-
-
-def stages(n):
+# Both pinned BusyBox sizes give four files totaling over 20 MiB.
+# Use the executable itself as an independent byte-for-byte source.
+def stages(n, copies=4):
+    blob = 'blob() { cat' + ' /bin/busybox' * copies + '; }'
+    verify = [
+        blob,
+        '(blob; printf K) | cmp - /root/cache/a',
+        'blob | cmp - /root/cache/renamed',
+        'blob | cmp - /root/cache/c',
+        'cmp /root/cache/c /root/cache/c-link',
+        'for f in e f g h; do blob | cmp - /root/cache/$f; done',
+        'cat /bin/busybox /bin/busybox | cmp - /root/cache/d',
+        '[ "$(stat -c %a /root/cache/c)" = 640 ]',
+        '[ "$(stat -c %h /root/cache/c)" = 2 ]',
+        '[ "$(stat -c %i /root/cache/c)" = "$(stat -c %i /root/cache/c-link)" ]',
+        '[ ! -e /root/cache/b ]',
+        '[ "$(/root/cache/run)" = cache-script-ok ]',
+    ]
+    # The last phase expects the second guest's append as well.
+    final = [s.replace('(blob; printf K)', '(blob; printf KL)') for s in verify]
     return [
-        ['mkdir /root/cache',
-         'for f in a b c d; do cat /bin/busybox /bin/busybox /bin/busybox /bin/busybox > /root/cache/$f; done',
+        ['mkdir /root/cache', blob,
+         'for f in a b c d; do blob > /root/cache/$f; done',
          "printf '#!/bin/sh\\necho cache-script-ok\\n' > /root/cache/run",
          'chmod 755 /root/cache/run', 'sync'],
         # Touch c's metadata and b's directory entry first, before opening the
@@ -48,19 +44,20 @@ def stages(n):
         ['chmod 640 /root/cache/c', 'ln /root/cache/c /root/cache/c-link',
          'mv /root/cache/b /root/cache/renamed',
          '[ "$(/root/cache/run)" = cache-script-ok ]',
-         FOUR,
-         'for f in a renamed c d d c renamed a; do echo read-$f; four | cmp - /root/cache/$f; done',
+         blob,
+         'for f in a renamed c d d c renamed a; do echo read-$f; blob | cmp - /root/cache/$f; done',
          "printf K >> /root/cache/a", f'truncate -s {2 * n} /root/cache/d',
          # No explicit sync between files. The kernel must make room for
          # new writes by persisting and evicting closed dirty file data.
-         'for f in e f g h; do echo write-$f; four > /root/cache/$f; done',
-         'sync'] + VERIFY[1:],
-        VERIFY + ["printf L >> /root/cache/a", 'sync', VERIFY_FINAL[1]],
-        VERIFY_FINAL,
+         'for f in e f g h; do echo write-$f; blob > /root/cache/$f; done',
+         'sync'] + verify[1:],
+        verify + ["printf L >> /root/cache/a", 'sync', final[1]],
+        final,
     ]
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False)
     qemu = shutil.which(args.qemu)
@@ -68,19 +65,19 @@ def run(args):
         raise ValueError('QEMU executable not found')
     linux = args.linux_image.expanduser().resolve(strict=True)
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
-    n = fixture.BUSYBOX.stat().st_size
-    if not (4 * n + 2 <= 6 * 1024 * 1024 and 16 * n > 20 * 1024 * 1024):
+    n = driver.busybox.stat().st_size
+    copies = 5 if driver.x86 else 4
+    if not (copies * n + 2 <= 6 * 1024 * 1024 and 4 * copies * n > 20 * 1024 * 1024):
         raise ValueError('pinned BusyBox size does not meet cache workload bounds')
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
     disk = out / 'root.img'
     print('creating 64 MiB bootable journaled fixture', flush=True)
-    initial = fixture.create(disk, size_mib=64, inodes=args.inodes, boot=True, journal=True)
+    initial = driver.create(disk, size_mib=64, inodes=args.inodes, boot=True, journal=True)
     (out / 'initial.sha256').write_text(initial + '\n')
-    phase_steps = stages(n)
+    phase_steps = stages(n, copies)
     for index, kernel in enumerate((linux, other, linux, other)):
         readonly = index == 3
         before = test_root.digest(disk)
-        command = driver['fixture_command'](qemu, kernel, None, disk, cpus=args.cpus,
+        command = driver.command(qemu, kernel, None, disk, cpus=args.cpus,
                                          root=True, readonly=readonly)
         if '-initrd' in command:
             raise RuntimeError('direct-root boot unexpectedly includes an initrd')
@@ -101,7 +98,7 @@ def run(args):
         if readonly and after != before:
             raise RuntimeError('read-only guest changed the image')
         try:
-            report = fixture.check(disk)
+            report = driver.check(disk)
         except RuntimeError as error:
             (out / f'boot-{index}.e2fsck.log').write_text(str(error) + '\n')
             raise
@@ -120,7 +117,7 @@ def main():
     p.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     p.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     p.add_argument('--timeout', type=int, default=600, help='seconds per boot')
-    args = p.parse_args()
+    args = guest_profile.parse_args(p)
     if args.linux_only == bool(args.kernel):
         p.error('choose exactly one of --linux-only or --kernel')
     if args.timeout <= 0:

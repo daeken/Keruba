@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Cross-guest ext4 preallocation, punch, zero, and reclamation probe. */
-#include "raw-call.h"
+#include "ext4-abi.h"
 
-enum { FTRUNCATE = 46, FALLOCATE = 47, OPENAT = 56, CLOSE = 57, WRITE = 64,
-       PREAD = 67, PWRITE = 68, FSTAT = 80, FSYNC = 82, AT_FDCWD = -100,
+enum { AT_FDCWD = -100,
        KEEP_SIZE = 1, PUNCH_HOLE = 2, ZERO_RANGE = 16, B = 4096,
        BASE = 6 * B, FINAL = 8 * B + 200 };
 static const char reserve_path[] = "/mnt/fallocate-reserve";
@@ -40,7 +39,7 @@ static unsigned long le(const unsigned char *p, usize n) {
     return v;
 }
 static int meta(long fd, unsigned long *size, unsigned long *sectors) {
-    unsigned char st[128];
+    unsigned char st[STAT_BYTES];
     if (call(FSTAT, fd, (long)st, 0, 0, 0, 0)) return 0;
     *size = le(st + 48, 8);
     *sectors = le(st + 64, 8); /* 512-byte sectors */

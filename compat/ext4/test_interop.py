@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fixture
+import guest_profile
 
 REF = runpy.run_path(str(ROOT / 'compat/run-busybox-reference.py'))
 LINUX = Path('~/keruba-oracle/6.12.121/out/Image').expanduser()
@@ -98,10 +98,10 @@ exit 1
 '''
 
 
-def archive(phase):
+def archive(phase, driver):
     E = REF['Entry']
-    busybox = fixture.BUSYBOX.read_bytes()
-    if hashlib.sha256(busybox).hexdigest() != fixture.BUSYBOX_SHA256:
+    busybox = driver.busybox.read_bytes()
+    if hashlib.sha256(busybox).hexdigest() != driver.busybox_sha:
         raise ValueError('unexpected BusyBox digest')
     entries = [E('bin', stat.S_IFDIR | 0o755), E('dev', stat.S_IFDIR | 0o755),
                E('proc', stat.S_IFDIR | 0o755), E('mnt', stat.S_IFDIR | 0o755),
@@ -123,6 +123,7 @@ def archive(phase):
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False)
     qemu = shutil.which(args.qemu)
@@ -130,17 +131,13 @@ def run(args):
         raise RuntimeError('QEMU executable not found')
     disk = out / 'disk.img'
     print('creating fixture', flush=True)
-    fixture.create(disk, modern=args.modern, journal=args.journal, inodes=args.inodes)
-    driver_path = ROOT / 'scripts/linux_disk.py'
-    if not driver_path.exists():
-        raise RuntimeError('scripts/linux_disk.py is required')
-    driver = runpy.run_path(str(driver_path))
+    driver.create(disk, modern=args.modern, journal=args.journal, inodes=args.inodes)
     kernels = [args.linux_image, args.kernel or args.linux_image, args.linux_image,
                args.kernel or args.linux_image]
     for phase, kernel in enumerate(kernels):
         cpio = out / f'phase-{phase}.cpio'
-        cpio.write_bytes(archive(phase))
-        command = driver['fixture_command'](qemu, kernel.expanduser().resolve(strict=True), cpio, disk, cpus=args.cpus)
+        cpio.write_bytes(archive(phase, driver))
+        command = driver.command(qemu, kernel.expanduser().resolve(strict=True), cpio, disk, cpus=args.cpus)
         (out / f'phase-{phase}.command.txt').write_text('\n'.join(map(str, command)) + '\n')
         print(f'boot {phase}: {kernel}', flush=True)
         try:
@@ -157,7 +154,7 @@ def run(args):
                 or not any(b'Power down' in line or b'Keruba power down' in line for line in lines)
                 or any(bad in completed.stdout for bad in (b'Kernel panic', b'Oops:', b'BUG:'))):
             raise RuntimeError(f'phase {phase} failed (QEMU {completed.returncode}); see logs in {out}')
-        report = fixture.check(disk)
+        report = driver.check(disk)
         (out / f'phase-{phase}.e2fsck.log').write_text(report)
         print(f'phase {phase}: clean', flush=True)
     print(f'interoperability passed: {out}')
@@ -175,7 +172,7 @@ def main():
     parser.add_argument('--cpus', type=int, choices=(1, 2, 3, 4), default=1)
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--timeout', type=int, default=120)
-    args = parser.parse_args()
+    args = guest_profile.parse_args(parser)
     if args.inodes == 4096 and not (args.modern or args.journal):
         parser.error('--inodes 4096 requires --modern or --journal')
     if not args.linux_only and not args.kernel:

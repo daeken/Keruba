@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-/* AArch64 Linux ABI probe for synchronous ext4 capacity accounting. */
-#include "raw-call.h"
+/* Linux ABI probe for synchronous ext4 capacity accounting. */
+#include "ext4-abi.h"
 
 enum {
-    FSTATFS = 44, FTRUNCATE = 46, OPENAT = 56, CLOSE = 57, LSEEK = 62,
-    WRITE = 64, PREAD = 67, PWRITE = 68, FSYNC = 82, AT_FDCWD = -100,
+    AT_FDCWD = -100,
     ENOSPC = 28, O_RDWR = 2, O_CREAT = 0100, O_EXCL = 0200, O_APPEND = 02000,
     SEEK_CUR = 1, SEEK_END = 2, BLOCK = 4096, CHUNK = 4 * BLOCK,
     RECLAIM = 2 * BLOCK, MAX_FREE_BLOCKS = 3 * 1024,

@@ -1,14 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-/* AArch64 Linux ABI probe for small, inline user extended attributes. */
-#include "raw-call.h"
+/* Linux ABI probe for small, inline user extended attributes. */
+#include "ext4-abi.h"
 
 enum {
-    SETXATTR = 5, LSETXATTR = 6, FSETXATTR = 7,
-    GETXATTR = 8, LGETXATTR = 9, FGETXATTR = 10,
-    LISTXATTR = 11, LLISTXATTR = 12, FLISTXATTR = 13,
-    REMOVEXATTR = 14, LREMOVEXATTR = 15, FREMOVEXATTR = 16,
-    MKDIRAT = 34, LINKAT = 37, FCHMOD = 52, OPENAT = 56, CLOSE = 57,
-    WRITE = 64, FSYNC = 82, AT_FDCWD = -100,
+    AT_FDCWD = -100,
     EEXIST = 17, EBADF = 9, ERANGE = 34, EROFS = 30, ENODATA = 61,
     XATTR_CREATE = 1, XATTR_REPLACE = 2,
 };

@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 from pathlib import Path
-import runpy
 import shlex
 import stat
 import shutil
@@ -12,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fixture
+import guest_profile
 import test_root
 
 ORACLE = Path('~/keruba-oracle').expanduser().resolve()
@@ -78,20 +77,18 @@ def digest(path):
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False)
     qemu = shutil.which(args.qemu)
     if not qemu:
         raise ValueError('QEMU executable not found')
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
     linux = args.linux_image.expanduser().resolve(strict=True) if args.guest != 'keruba' else None
     keruba = args.kernel.expanduser().resolve(strict=True) if args.guest != 'linux' else None
-    busybox = fixture.BUSYBOX.read_bytes()
-    shell = driver['SHELL']
-    ref = driver['REF']
+    ref = driver.ref
     def make_archive(path, commands):
         entry = ref.Entry
-        entries = shell['archive_entries'](busybox)
+        entries = driver.entries()
         entries.extend([entry('mnt', stat.S_IFDIR | 0o755),
                         entry('dev/vda', stat.S_IFBLK | 0o600, major=254, minor=0)])
         entries.extend(entry('bin/' + name, stat.S_IFLNK | 0o777, b'busybox')
@@ -101,7 +98,7 @@ def run(args):
         path.write_bytes(ref.pack_newc(entries))
     original = out / 'original.img'
     print('creating fresh fixture', flush=True)
-    initial = fixture.create(original, modern=args.modern, journal=args.journal, inodes=args.inodes)
+    initial = driver.create(original, modern=args.modern, journal=args.journal, inodes=args.inodes)
     (out / 'initial.sha256').write_text(initial + '\n')
     failures = []
     guests = (('linux', linux), ('keruba', keruba))
@@ -123,7 +120,7 @@ def run(args):
                     sublabel = f'{label}-{stage}'
                     initrd = out / f'{sublabel}.cpio'
                     make_archive(initrd, commands)
-                    command = driver['fixture_command'](qemu, kernel, initrd, image, cpus=cpus,
+                    command = driver.command(qemu, kernel, initrd, image, cpus=cpus,
                                                      readonly=readonly, root=False)
                     (out / f'{sublabel}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
                     before = digest(image)
@@ -137,7 +134,7 @@ def run(args):
                     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                         error = str(exc)
                     try:
-                        report = fixture.check(image)
+                        report = driver.check(image)
                         (out / f'{sublabel}.e2fsck.log').write_text(report)
                     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                         error = (error + '; ' if error else '') + f'e2fsck: {exc}'
@@ -164,7 +161,7 @@ def main():
     parser.add_argument('--guest', choices=('all', 'linux', 'keruba'), default='all')
     parser.add_argument('--cpus', type=int, nargs='+', choices=range(1, 5), default=(1, 4))
     parser.add_argument('--timeout', type=int, default=45)
-    args = parser.parse_args()
+    args = guest_profile.parse_args(parser)
     if args.inodes == 4096 and not (args.modern or args.journal):
         parser.error('--inodes 4096 requires --modern or --journal')
     if args.timeout <= 0:

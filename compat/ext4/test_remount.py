@@ -2,13 +2,12 @@
 """Compare ext4 remounts on disposable Linux and Keruba guests."""
 import argparse
 from pathlib import Path
-import runpy
 import shlex
 import shutil
 import subprocess
 import sys
 
-import fixture
+import guest_profile
 import probe as guest_probe
 import test_root
 
@@ -103,18 +102,21 @@ def archive(path, driver, probe, steps):
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
-    source = out / 'remount-call.c'
-    source.write_text(GUEST_SOURCE)
-    probe = guest_probe.build(out, args.clang, driver['REF'], source)
+    if driver.x86:
+        source = ROOT / 'compat/x86_64/ext4/remount-call.c'
+    else:
+        source = out / 'remount-call.c'
+        source.write_text(GUEST_SOURCE)
+    probe = guest_probe.build(out, args.clang, driver, source)
     mounted = out / 'remount-base.img'
     direct = out / 'remount-root.img'
     print('creating disposable ext4 fixtures', flush=True)
     format_options = dict(modern=args.modern, journal=args.journal, inodes=args.inodes)
-    fixture.create(mounted, **format_options)
-    fixture.create(direct, boot=True, **format_options)
+    driver.create(mounted, **format_options)
+    driver.create(direct, boot=True, **format_options)
     for guest, kernel in [('linux', args.linux_image), ('keruba', args.kernel)]:
         kernel = kernel.expanduser().resolve(strict=True)
         for cpus in args.cpus:
@@ -130,7 +132,7 @@ def run(args):
                     initrd = out / f'{label}.cpio'
                     archive(initrd, driver, probe, steps)
                     steps = ['/bin/sh /remount-test']
-                command = driver['fixture_command'](args.qemu, kernel, initrd, image,
+                command = driver.command(args.qemu, kernel, initrd, image,
                                                  cpus=cpus, readonly=readonly, root=root)
                 (out / f'{label}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
                 print(f'{label}: boot', flush=True)
@@ -138,7 +140,7 @@ def run(args):
                                out / f'{label}.stderr.log', args.timeout)
                 if readonly and test_root.digest(image) != before:
                     raise RuntimeError(f'{label} changed a read-only drive')
-                (out / f'{label}.e2fsck.log').write_text(fixture.check(image))
+                (out / f'{label}.e2fsck.log').write_text(driver.check(image))
                 print(f'{label}: passed, e2fsck clean', flush=True)
 
 
@@ -154,7 +156,7 @@ def main():
     parser.add_argument('--modern', action='store_true', help='use modern ext4 feature defaults')
     parser.add_argument('--journal', action='store_true', help='use modern features with an internal journal')
     parser.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
-    args = parser.parse_args()
+    args = guest_profile.parse_args(parser)
     if args.inodes == 4096 and not (args.modern or args.journal):
         parser.error('--inodes 4096 requires --modern or --journal')
     if args.timeout <= 0:

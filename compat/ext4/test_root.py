@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
-import runpy
 import selectors
 import shlex
 import shutil
@@ -15,7 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fixture
+import guest_profile
 import group_checks
 
 LINUX = Path('~/keruba-oracle/6.12.121/out/Image').expanduser()
@@ -149,17 +148,17 @@ def check_space(image, log):
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False)
     qemu = shutil.which(args.qemu)
     if not qemu:
         raise ValueError('QEMU executable not found')
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
     linux = args.linux_image.expanduser().resolve(strict=True)
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
     disk = out / 'root.img'
     print('creating bootable fixture', flush=True)
-    initial = fixture.create(disk, boot=True, modern=args.modern, journal=args.journal,
+    initial = driver.create(disk, boot=True, modern=args.modern, journal=args.journal,
                              size_mib=args.size_mib, inodes=args.inodes,
                              blocks_per_group=args.blocks_per_group)
     (out / 'initial.sha256').write_text(initial + '\n')
@@ -168,7 +167,7 @@ def run(args):
     for index, kernel in enumerate((other, linux, other, other)):
         readonly = index == 3
         before = digest(disk)
-        command = driver['fixture_command'](qemu, kernel, None, disk, cpus=args.cpus,
+        command = driver.command(qemu, kernel, None, disk, cpus=args.cpus,
                                          readonly=readonly, root=True)
         if '-initrd' in command:
             raise RuntimeError('direct-root boot unexpectedly includes an initrd')
@@ -187,13 +186,13 @@ def run(args):
             if before != after:
                 raise RuntimeError('read-only guest changed the image')
             check_space(disk, out / f'boot-{index}.serial.log')
-        report = fixture.check(disk)
+        report = driver.check(disk)
         (out / f'boot-{index}.e2fsck.log').write_text(report)
         (out / f'boot-{index}.sha256').write_text(after + '\n')
         if args.cross_groups:
             counts = group_checks.counts(disk, out / f'groups-{index}.json')
             group_checks.check(original, counts, index, args.linux_only,
-                               fixture.BUSYBOX.stat().st_size, args.blocks_per_group)
+                               driver.busybox.stat().st_size, args.blocks_per_group)
         print(f'boot {index}: passed, e2fsck clean', flush=True)
     print(f'direct-root interoperability passed: {out}')
 
@@ -214,7 +213,7 @@ def main():
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     parser.add_argument('--timeout', type=int, default=120, help='seconds per boot')
-    args = parser.parse_args()
+    args = guest_profile.parse_args(parser)
     if args.cross_groups:
         if not (args.modern or args.journal) or args.size_mib not in (16, 512):
             parser.error('--cross-groups requires a modern or journaled disk of 16 or 512 MiB')

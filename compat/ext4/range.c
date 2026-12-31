@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Sparse ext4 interoperability probe; all transfer sizes are bounded. */
-#include "raw-call.h"
+#include "ext4-abi.h"
 
-enum { DUP = 23, UNLINKAT = 35, LINKAT = 37, FTRUNCATE = 46, OPENAT = 56, CLOSE = 57, LSEEK = 62,
-       WRITE = 64, PREAD = 67, PWRITE = 68, SENDFILE = 71, FSTAT = 80, FSYNC = 82,
-       MUNMAP = 215, MMAP = 222,
-       AT_FDCWD = -100, ENOENT = 2, ENXIO = 6, SEEK_DATA = 3, SEEK_HOLE = 4,
+enum { AT_FDCWD = -100, ENOENT = 2, ENXIO = 6, SEEK_DATA = 3, SEEK_HOLE = 4,
        BLOCK = 4096, D32 = 32 * 1024 * 1024, D64 = 64 * 1024 * 1024,
        GROWN = D64 + 2 * BLOCK + 7, FINAL = GROWN + 3 };
 static const char primary[] = "/mnt/range-main";
@@ -54,9 +51,10 @@ static unsigned long le(const unsigned char *p, usize n) {
     return v;
 }
 static int metadata(long fd, unsigned long *ino, unsigned long *links, unsigned long *size) {
-    unsigned char st[128];
+    unsigned char st[STAT_BYTES];
     if (call(FSTAT, fd, (long)st, 0, 0, 0, 0) != 0) return 0;
-    *ino = le(st + 8, 8); *links = le(st + 20, 4); *size = le(st + 48, 8);
+    *ino = le(st + 8, 8); *links = le(st + STAT_NLINK_OFFSET, STAT_NLINK_BYTES);
+    *size = le(st + 48, 8);
     /* st_blocks counts 512-byte sectors; allow allocation policy variation. */
     unsigned long sectors = le(st + 64, 8);
     return sectors > 0 && sectors <= 128;

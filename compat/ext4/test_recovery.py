@@ -4,7 +4,6 @@ import argparse
 import os
 from pathlib import Path
 import re
-import runpy
 import shlex
 import shutil
 import subprocess
@@ -12,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fixture
+import guest_profile
 import test_orphan
 import test_root
 
@@ -95,6 +94,7 @@ def publication_steps(committed):
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False)
     qemu = shutil.which(args.qemu)
@@ -102,11 +102,11 @@ def run(args):
         raise ValueError('QEMU executable not found')
     linux = args.linux_image.expanduser().resolve(strict=True)
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
     specimen = out / 'linux-specimen'
     cmd = [sys.executable, '-B', str(ROOT / 'compat/ext4/journal_specimen.py'),
            '--out', str(specimen), '--linux-image', str(linux), '--qemu', qemu,
            '--inodes', str(args.inodes), '--cpus', str(args.cpus), '--timeout', str(args.timeout)]
+    cmd.extend(driver.child_args())
     if args.blocks_per_group is not None:
         cmd.extend(['--blocks-per-group', str(args.blocks_per_group)])
     (out / 'specimen.command.txt').write_text(shlex.join(cmd) + '\n')
@@ -122,7 +122,7 @@ def run(args):
         raise RuntimeError('Linux forced specimen does not request recovery')
 
     def boot(label, kernel, image, steps, require_linux_replay=False):
-        command = driver['fixture_command'](qemu, kernel, None, image, cpus=args.cpus, root=True)
+        command = driver.command(qemu, kernel, None, image, cpus=args.cpus, root=True)
         if '-initrd' in command:
             raise RuntimeError('recovery guest unexpectedly has an initrd')
         (out / f'{label}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
@@ -134,7 +134,7 @@ def run(args):
                        out / f'{label}.stderr.log', args.timeout)
         if require_linux_replay and b'recovery complete' not in (out / f'{label}.serial.log').read_bytes():
             raise RuntimeError(f'Linux did not report recovery; see {label}.serial.log')
-        (out / f'{label}.e2fsck.txt').write_text(fixture.check(image))
+        (out / f'{label}.e2fsck.txt').write_text(driver.check(image))
         (out / f'{label}.sha256').write_text(test_root.digest(image) + '\n')
         print(f'{label}: passed, e2fsck clean', flush=True)
 
@@ -222,7 +222,7 @@ def main():
     parser.add_argument('--timeout', type=int, default=120, help='seconds per guest boot')
     parser.add_argument('--host-timeout', type=int, default=300, help='seconds for host fixture generation')
     parser.add_argument('--skip-host', action='store_true', help='run only Linux-origin recovery')
-    args = parser.parse_args()
+    args = guest_profile.parse_args(parser)
     if args.linux_only == bool(args.kernel):
         parser.error('choose exactly one of --linux-only or --kernel')
     if args.timeout <= 0 or args.host_timeout <= 0:

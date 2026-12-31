@@ -2,13 +2,12 @@
 """Run one file operation probe on Linux, Keruba, Linux and read-only Keruba."""
 import argparse
 from pathlib import Path
-import runpy
 import shlex
 import shutil
 import subprocess
 import sys
 
-import fixture
+import guest_profile
 import probe as guest
 import test_root
 
@@ -32,25 +31,25 @@ trap 'umount /mnt || true' EXIT
 
 
 def run(args, name, source, checks):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False)
     qemu, clang = shutil.which(args.qemu), shutil.which(args.clang)
-    if not qemu or not clang:
+    if not qemu or (not clang and args.probes is None):
         raise ValueError('QEMU and Clang executables are required')
     linux = args.linux_image.expanduser().resolve(strict=True)
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
-    probe = guest.build(out, clang, driver['REF'], Path(__file__).with_name(source))
+    probe = guest.build(out, clang, driver, Path(__file__).with_name(source))
     disk = out / f'{name}.img'
     print(f'creating disposable {name} fixture', flush=True)
-    (out / 'initial.sha256').write_text(fixture.create(
+    (out / 'initial.sha256').write_text(driver.create(
         disk, inodes=args.inodes, modern=args.modern, journal=args.journal) + '\n')
     for phase, kernel in enumerate((linux, other, linux, other)):
         readonly = phase == 3
         before = test_root.digest(disk)
         initrd = out / f'phase-{phase}.cpio'
         archive(initrd, driver, probe, phase, name, checks)
-        command = driver['fixture_command'](qemu, kernel, initrd, disk, cpus=args.cpus,
+        command = driver.command(qemu, kernel, initrd, disk, cpus=args.cpus,
                                             readonly=readonly, root=False)
         (out / f'phase-{phase}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
         serial, stderr = out / f'phase-{phase}.serial.log', out / f'phase-{phase}.stderr.log'
@@ -65,7 +64,7 @@ def run(args, name, source, checks):
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             failure = str(error)
         try:
-            report.write_text(fixture.check(disk))
+            report.write_text(driver.check(disk))
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             report.write_text(str(error) + '\n')
             failure = (failure + '; ' if failure else '') + f'offline check failed: {report}'
@@ -96,7 +95,7 @@ def main(description, name, source, *, modern_only=False, checks=None):
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--clang', default='clang')
     parser.add_argument('--timeout', type=int, default=120)
-    args = parser.parse_args()
+    args = guest_profile.parse_args(parser)
     if args.linux_only == bool(args.kernel):
         parser.error('choose exactly one of --linux-only or --kernel')
     if modern_only:

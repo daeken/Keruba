@@ -2,7 +2,6 @@
 """Verify a complete BusyBox applet installation across direct-root guests."""
 import argparse
 from pathlib import Path
-import runpy
 import shlex
 import shutil
 import subprocess
@@ -10,7 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fixture
+import guest_profile
 import test_root
 
 # These checks read names as lines, preserving '[' and '[[' literally. The
@@ -69,6 +68,7 @@ def steps_for(index, linux):
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False)
     qemu = shutil.which(args.qemu)
@@ -76,15 +76,14 @@ def run(args):
         raise ValueError('QEMU executable not found')
     linux = args.linux_image.expanduser().resolve(strict=True)
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
     disk = out / 'applets.img'
     print(f'creating journaled {args.inodes}-inode direct-root fixture', flush=True)
-    initial = fixture.create(disk, boot=True, journal=True, inodes=args.inodes)
+    initial = driver.create(disk, boot=True, journal=True, inodes=args.inodes)
     (out / 'initial.sha256').write_text(initial + '\n')
     for index, kernel in enumerate((other, linux, other, linux)):
         readonly = index == 3
         before = test_root.digest(disk)
-        command = driver['fixture_command'](qemu, kernel, None, disk, cpus=args.cpus,
+        command = driver.command(qemu, kernel, None, disk, cpus=args.cpus,
                                             root=True, readonly=readonly)
         if '-initrd' in command:
             raise RuntimeError('direct-root boot unexpectedly includes an initrd')
@@ -105,7 +104,7 @@ def run(args):
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             failure = str(error)
         try:
-            report.write_text(fixture.check(disk))
+            report.write_text(driver.check(disk))
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             report.write_text(str(error) + '\n')
             failure = (failure + '; ' if failure else '') + f'offline check failed: {report}'
@@ -129,7 +128,7 @@ def main():
     p.add_argument('--qemu', default='qemu-system-aarch64')
     p.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     p.add_argument('--timeout', type=int, default=600, help='seconds per boot')
-    args = p.parse_args()
+    args = guest_profile.parse_args(p)
     if args.linux_only == bool(args.kernel):
         p.error('choose exactly one of --linux-only or --kernel')
     if args.timeout <= 0:

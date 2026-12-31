@@ -19,9 +19,10 @@ I/O](RANGE.md). Executables still require a resident copy.
 
 `test_cache.py` creates a disposable 64 MiB journaled direct-root fixture and
 runs four boots. Linux seeds the disk, Keruba exercises it, Linux verifies and
-appends data, and Keruba verifies the result with a read-only drive. The pinned
-BusyBox must be sized so that four copies per file produce four files totaling
-more than 20 MiB, with each file at most 6 MiB including subsequent appends.
+appends data, and Keruba verifies the result with a read-only drive. Each
+of four files contains four copies of the AArch64 BusyBox or five copies
+of the smaller x86-64 BusyBox. Together they exceed 20 MiB. Each file
+stays within 6 MiB including subsequent appends.
 The workload checks these bounds before making the fixture.
 
 On its first boot, Keruba changes the mode and creates a hardlink to one cold

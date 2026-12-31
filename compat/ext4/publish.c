@@ -1,14 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 /* O_TMPFILE publication and RENAME_EXCHANGE across guest boots. */
-#include "raw-call.h"
+#include "ext4-abi.h"
 
-enum { MKDIRAT = 34, UNLINKAT = 35, LINKAT = 37, FTRUNCATE = 46, FALLOCATE = 47,
-       OPENAT = 56, CLOSE = 57,
-       WRITE = 64, PREAD = 67, PWRITE = 68, FSTAT = 80, FSYNC = 82,
-       RENAMEAT2 = 276, AT_FDCWD = -100, AT_EMPTY_PATH = 0x1000,
+enum { AT_FDCWD = -100, AT_EMPTY_PATH = 0x1000,
        EXCHANGE = 2, NOREPLACE = 1, ENOENT = 2, EINVAL = 22, EROFS = 30,
        AT_SYMLINK_FOLLOW = 0x400,
-       DIRECTORY = 040000, TMPFILE = 020000000 | DIRECTORY,
+       TMPFILE = 020000000 | DIRECTORY,
        EXCL = 0200 };
 static const char target[] = "/mnt/pub-target";
 static const char stage[] = "/mnt/pub-stage";
@@ -60,9 +57,10 @@ static unsigned long le(const unsigned char *p, usize n) {
     return v;
 }
 static int meta(long fd, unsigned long *ino, unsigned long *links, unsigned long *size) {
-    unsigned char st[128];
+    unsigned char st[STAT_BYTES];
     if (call(FSTAT, fd, (long)st, 0, 0, 0, 0) != 0) return 0;
-    *ino = le(st + 8, 8); *links = le(st + 20, 4); *size = le(st + 48, 8);
+    *ino = le(st + 8, 8); *links = le(st + STAT_NLINK_OFFSET, STAT_NLINK_BYTES);
+    *size = le(st + 48, 8);
     return 1;
 }
 static int contents(long fd, const char *expected, usize n) {

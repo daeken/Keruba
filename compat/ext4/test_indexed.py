@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import runpy
 import shlex
 import shutil
 import struct
@@ -13,7 +12,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fixture
+import guest_profile
 import test_root
 
 LINUX = Path('~/keruba-oracle/6.12.121/out/Image').expanduser()
@@ -190,6 +189,7 @@ def copy_new(source, output):
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False, mode=0o700)
     qemu = shutil.which(args.qemu)
@@ -197,10 +197,9 @@ def run(args):
         raise ValueError('QEMU executable not found')
     linux = args.linux_image.expanduser().resolve(strict=True)
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
     source = out / 'linux-indexed-source.img'
     print('creating fixture', flush=True)
-    fixture.create(source, boot=True, inodes=args.inodes, journal=not args.modern, modern=args.modern)
+    driver.create(source, boot=True, inodes=args.inodes, journal=not args.modern, modern=args.modern)
     p = f'p={PAD}'
     create = [p, 'mkdir /root/index', 'i=0',
               'while [ "$i" -lt 64 ]; do echo "entry-$i" > "/root/index/item-$i-$p"; i=$((i+1)); done',
@@ -217,7 +216,7 @@ def run(args):
               'sync /root/index/added-$p', 'sync']
 
     def boot(label, kernel, disk, steps, readonly=False):
-        command = driver['fixture_command'](qemu, kernel, None, disk, cpus=args.cpus,
+        command = driver.command(qemu, kernel, None, disk, cpus=args.cpus,
                                          readonly=readonly, root=True)
         if '-initrd' in command:
             raise RuntimeError('indexed root test unexpectedly has an initrd')
@@ -231,7 +230,7 @@ def run(args):
         (out / f'{label}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
         print(f'{label}: boot', flush=True)
         test_root.boot(command, commands, out / f'{label}.serial.log', out / f'{label}.stderr.log', args.timeout)
-        (out / f'{label}.e2fsck.txt').write_text(fixture.check(disk))
+        (out / f'{label}.e2fsck.txt').write_text(driver.check(disk))
         print(f'{label}: clean', flush=True)
 
     boot('linux-create', linux, source, create)
@@ -289,7 +288,7 @@ def main():
     parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--timeout', type=int, default=120)
-    args = parser.parse_args()
+    args = guest_profile.parse_args(parser)
     if args.linux_only == bool(args.kernel):
         parser.error('choose exactly one of --linux-only or --kernel')
     if args.timeout <= 0:

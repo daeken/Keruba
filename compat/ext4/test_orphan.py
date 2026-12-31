@@ -4,7 +4,6 @@ import argparse
 import json
 from pathlib import Path
 import re
-import runpy
 import shlex
 import shutil
 import struct
@@ -13,7 +12,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fixture
+import guest_profile
 import test_root
 import test_host
 
@@ -85,6 +84,7 @@ def disk_state(image, inodes=()):
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False)
     qemu = shutil.which(args.qemu)
@@ -92,15 +92,14 @@ def run(args):
         raise ValueError('QEMU executable not found')
     linux = args.linux_image.expanduser().resolve(strict=True)
     other = linux if args.linux_only else args.kernel.expanduser().resolve(strict=True)
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
     clean, forced = out / 'clean.img', out / 'forced.img'
-    digest = fixture.create(clean, boot=True, journal=True, inodes=args.inodes,
+    digest = driver.create(clean, boot=True, journal=True, inodes=args.inodes,
                             blocks_per_group=args.blocks_per_group)
     (out / 'clean.sha256').write_text(digest + '\n')
     copy_new(clean, forced)
 
     def boot(label, kernel, image, steps, readonly=False):
-        command = driver['fixture_command'](qemu, kernel, None, image, cpus=args.cpus,
+        command = driver.command(qemu, kernel, None, image, cpus=args.cpus,
                                          root=True, readonly=readonly)
         if '-initrd' in command:
             raise RuntimeError('direct-root boot unexpectedly includes an initrd')
@@ -124,7 +123,7 @@ def run(args):
     forced_hash = test_root.digest(forced)
     (out / 'forced.sha256').write_text(forced_hash + '\n')
     try:
-        fixture.check(forced)
+        driver.check(forced)
     except RuntimeError as error:
         (out / 'forced.e2fsck.txt').write_text(str(error) + '\n')
         (out / 'forced.chk').write_text(str(error) + '\n')
@@ -132,9 +131,8 @@ def run(args):
             raise
     else:
         raise RuntimeError('forced image unexpectedly passed strict check')
-    logdump = "cat > /tmp/image; debugfs -R 'logdump -a' /tmp/image 2>&1"
     with forced.open('rb') as src:
-        result = subprocess.run(fixture._docker(logdump), stdin=src, capture_output=True, check=True)
+        result = driver.logdump(src)
     (out / 'forced.logdump.txt').write_bytes(result.stdout + result.stderr)
     if test_root.digest(forced) != forced_hash:
         raise RuntimeError('offline inspection changed forced image')
@@ -153,7 +151,7 @@ def run(args):
 
     def strict_check(label, image):
         try:
-            report = fixture.check(image)
+            report = driver.check(image)
         except RuntimeError as error:
             (out / f'{label}.e2fsck.txt').write_text(str(error) + '\n')
             raise
@@ -209,7 +207,7 @@ def main():
     p.add_argument('--inodes', type=int, choices=(256, 512, 4096), default=256)
     p.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     p.add_argument('--timeout', type=int, default=120)
-    args = p.parse_args()
+    args = guest_profile.parse_args(p)
     if args.linux_only == bool(args.kernel):
         p.error('choose exactly one of --linux-only or --kernel')
     if args.timeout <= 0:

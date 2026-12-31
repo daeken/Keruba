@@ -2,13 +2,12 @@
 """Fill a disposable ext4 disk in Keruba and verify it from Linux."""
 import argparse
 from pathlib import Path
-import runpy
 import shlex
 import shutil
 import subprocess
 import sys
 
-import fixture
+import guest_profile
 import probe as guest
 import test_root
 
@@ -40,19 +39,19 @@ def observed_counts(serial):
 
 
 def run(args):
+    driver = guest_profile.Profile(args)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=False)
     qemu = shutil.which(args.qemu)
     clang = shutil.which(args.clang)
-    if not qemu or not clang:
+    if not qemu or (not clang and args.probes is None):
         raise ValueError('QEMU and Clang executables are required')
     keruba = args.kernel.expanduser().resolve(strict=True)
     linux = args.linux_image.expanduser().resolve(strict=True)
-    driver = runpy.run_path(str(ROOT / 'scripts/linux_disk.py'))
-    probe = guest.build(out, clang, driver['REF'], SOURCE)
+    probe = guest.build(out, clang, driver, SOURCE)
     disk = out / 'capacity.img'
     print('creating disposable capacity fixture', flush=True)
-    (out / 'initial.sha256').write_text(fixture.create(
+    (out / 'initial.sha256').write_text(driver.create(
         disk, size_mib=16 if args.journal else 8, inodes=args.inodes, empty=True,
         modern=args.modern, journal=args.journal) + '\n')
     expected = None
@@ -61,7 +60,7 @@ def run(args):
         before = test_root.digest(disk)
         initrd = out / f'phase-{phase}.cpio'
         archive(initrd, driver, probe, phase)
-        command = driver['fixture_command'](qemu, kernel, initrd, disk, cpus=args.cpus,
+        command = driver.command(qemu, kernel, initrd, disk, cpus=args.cpus,
                                          readonly=readonly, root=False)
         (out / f'phase-{phase}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
         serial = out / f'phase-{phase}.serial.log'
@@ -78,7 +77,7 @@ def run(args):
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             failures.append(str(error))
         try:
-            report.write_text(fixture.check(disk))
+            report.write_text(driver.check(disk))
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             report.write_text(str(error) + '\n')
             failures.append(f'offline check failed: {report}')
@@ -108,7 +107,7 @@ def main():
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--clang', default='clang')
     parser.add_argument('--timeout', type=int, default=120)
-    args = parser.parse_args()
+    args = guest_profile.parse_args(parser)
     if args.inodes == 4096 and not (args.modern or args.journal):
         parser.error('--inodes 4096 requires --modern or --journal')
     if args.timeout <= 0:
