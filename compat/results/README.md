@@ -113,6 +113,12 @@ suites cover 44 cases in 48 boots across the recorded revisions.
 Replay the procfs runs with
 `python3 -B compat/threads/record.py review --suite procfs`.
 
+The [I/O priority archive](thread-ioprio-20261231/ioprio.json) adds
+[four cases](../thread-ioprio/README.md) at `596c58c`. The seven glibc
+suites cover 48 cases in 56 boots across the recorded revisions.
+Replay the priority runs with
+`python3 -B compat/threads/record.py review --suite ioprio`.
+
 ## Threads on Alpine
 
 The [musl archive](alpine-threads-20261231/manifest.json) keeps all

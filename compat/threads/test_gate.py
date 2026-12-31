@@ -74,6 +74,20 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SMP shutdown mismatch'):
             check()
 
+    def test_server_checks_handoffs_for_each_persistent_workload(self):
+        cases = [('linux', 'linux', 'base'), ('keruba', 'keruba', 'base'),
+                 ('linux-to-keruba', 'keruba', 'linux'), ('keruba-to-linux', 'linux', 'keruba')]
+        boots = [{'case': case, 'system': system, 'cpus': 1, 'before': prior, 'after': case}
+                 for case, system, prior in cases]
+        lengths = {'threads': 2, 'cleanup': 2, 'wal-exit': 4, 'thread-pool': 4, 'service': 4}
+        self.assertEqual({key for _, key in gate.SERVER.values()}, set(lengths))
+        for workload, count in lengths.items():
+            report = dict(self.inputs, disk_sha256='base', workload=workload, cpus=1, boots=boots[:count])
+            with self.subTest(workload=workload):
+                gate.check_server(report, self.inputs, workload, 1, 'base')
+                with self.assertRaisesRegex(ValueError, 'boot sequence'):
+                    gate.check_server(dict(report, boots=boots[:6 - count]), self.inputs, workload, 1, 'base')
+
     def test_server_rejects_mixed_builds_and_swapped_disk_handoffs(self):
         cases = [('linux', 'linux', 'base'), ('keruba', 'keruba', 'base'),
                  ('linux-to-keruba', 'keruba', 'linux'), ('keruba-to-linux', 'linux', 'keruba')]

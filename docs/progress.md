@@ -55,9 +55,10 @@ address spaces can execute in parallel. These runs cover the native C
 probe. The earlier BusyBox archive, distribution comparisons and
 scheduling proofs have their own scopes.
 
-Later [glibc comparisons](../compat/threads/README.md) cover 44 cases
-across six suites, including cancellation, owner death, worker exec,
-thread-directed signals, requeue and two aliases of the same memfd.
+Later [glibc comparisons](../compat/threads/README.md) cover 48 cases
+across seven suites, including cancellation, owner death, worker exec,
+thread-directed signals, requeue, two aliases of the same memfd
+and [per-thread I/O priorities](../compat/thread-ioprio/README.md).
 [Per-thread proc entries](../compat/thread-proc/README.md) expose task
 IDs, names and descriptors. The probe watches detached workers appear
 and disappear and checks that each runs its TLS destructor once.

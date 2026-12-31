@@ -177,5 +177,22 @@ class ProcRecordTests(unittest.TestCase):
                     record.check_boot(raw.replace(old, b'other', 1), b'', 0, 'aarch64', 4, 'keruba', suite=suite)
 
 
+class IoPriorityRecordTests(unittest.TestCase):
+    def test_replay_priority_capture(self):
+        suite = record.IOPRIO
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        self.assertEqual(suite.capture_name('keruba-a4'), 'iopr0-iop0-a4')
+        self.assertEqual(suite.capture_name('linux-x1'), 'iopr0-linux-x1')
+
+    def test_reject_wrong_worker_or_group_behavior_even_after_clean_exit(self):
+        suite = record.IOPRIO
+        raw = (suite.result / 'ioprio/keruba-a4.serial.bin').read_bytes()
+        for old in (b'the worker inherited', b'the nice fallback', b"the calling worker's priority"):
+            with self.subTest(old=old):
+                self.assertIn(old, raw)
+                with self.assertRaisesRegex(ValueError, 'payload changed'):
+                    record.check_boot(raw.replace(old, b'other', 1), b'', 0, 'aarch64', 4, 'keruba', suite=suite)
+
+
 if __name__ == '__main__':
     unittest.main()

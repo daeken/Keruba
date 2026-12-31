@@ -1,0 +1,36 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+
+K-THREADS ready x86_64 01,02,03,04
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN ioprio-self
+KERUBA-PTHREAD 01 STEP 01 raw task priority reported the default and round-tripped idle and best effort
+KERUBA-PTHREAD 01 STEP 02 invalid selectors and classes failed and missing task IDs returned ESRCH
+KERUBA-PTHREAD 01 PASS ioprio-self
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN ioprio-threads
+KERUBA-PTHREAD 02 STEP 01 the worker inherited the leader's explicit priority
+KERUBA-PTHREAD 02 STEP 02 directed updates kept the two live task priorities independent
+KERUBA-PTHREAD 02 PASS ioprio-threads
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN ioprio-group
+KERUBA-PTHREAD 03 STEP 01 both group selectors updated the leader a live worker and a child
+KERUBA-PTHREAD 03 STEP 02 the group reported the nice fallback and then the better explicit worker priority
+KERUBA-PTHREAD 03 PASS ioprio-group
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN ioprio-fork-exec
+KERUBA-PTHREAD 04 STEP 01 the child inherited the calling worker's priority at fork
+KERUBA-PTHREAD 04 STEP 02 the child retained its own priority across exec and both parent priorities stayed independent
+KERUBA-PTHREAD 04 PASS ioprio-fork-exec
+
+K-THREADS end 04 0
+K-THREADS done
+Keruba power down

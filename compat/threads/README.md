@@ -1,15 +1,16 @@
 # Thread compatibility
 
-The six native suites cover 44 cases on glibc. This page describes the
+The seven native suites cover 48 cases on glibc. This page describes the
 first 13. The others check [cancellation and robust mutexes](../thread-exit/README.md),
 [synchronization](../thread-sync/README.md), [process and signal behavior](../thread-process/README.md),
-[direct futex requeue and shared memfd operations](../thread-requeue/README.md)
-and [per-thread procfs views](../thread-proc/README.md).
+[direct futex requeue and shared memfd operations](../thread-requeue/README.md),
+[per-thread procfs views](../thread-proc/README.md)
+and [I/O priorities](../thread-ioprio/README.md).
 Each has a separate [paired boot record](../results/README.md#threads-on-ubuntu).
-Replay all six archives from the repository root with Python 3.11 or newer.
+Replay all seven archives from the repository root with Python 3.11 or newer.
 
 ```sh
-for suite in native exit sync process requeue procfs; do
+for suite in native exit sync process requeue procfs ioprio; do
     python3 -B compat/threads/record.py review --suite "$suite" || exit 1
 done
 ```
@@ -41,14 +42,16 @@ commands below for a new build.
 
 [The runner](gate.py) compares a single Server kernel with Linux
 6.12.121 at **one and four CPUs on the same architecture**. Run it once
-on AArch64 TCG and once on x86-64 KVM. It runs all six glibc suites
-and [Alpine musl](../alpine/threads/README.md), then exercises Python
-threads, a threaded SQLite service and the [service recovery tests](../ubuntu/service.md).
-Each complete run boots 28 native and 20 Server guests. There are
-two fresh copies per Server workload and CPU count. The service checks
-also reboot each resulting disk under the opposite kernel.
+on AArch64 TCG and once on x86-64 KVM. It runs all seven glibc suites
+and [Alpine musl](../alpine/threads/README.md). On Ubuntu Server it
+checks Python threads, a threaded SQLite service, [service recovery](../ubuntu/service.md),
+[SQLite recovery after a worker exits the process](#recover-a-sqlite-log-after-the-writer-exits)
+and two starts of [systemd-tmpfiles-clean](../ubuntu/cleanup_check.py).
+Each complete run boots **32 native and 32 Server guests per architecture**.
+The two services that write application data and the SQLite recovery
+test each reboot their private disks under the opposite kernel.
 
-1. [Build the seven fixtures](fixtures.md) and transfer them to the
+1. [Build the eight fixtures](fixtures.md) and transfer them to the
    QEMU host. Leave the originals read-only.
 2. Retain a [paired Ubuntu Server cloud run](../ubuntu/cloud.md) including
    its pristine disk, exact Linux image and QEMU executable. Use those

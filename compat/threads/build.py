@@ -65,7 +65,7 @@ def bind(source, destination, *, writable=False):
     return ['--mount', result.getvalue()]
 
 
-def build(arch, cache, output):
+def build(arch, cache, output, source=HERE / 'pthread.c'):
     debs = (cache / f'{arch}-debs').resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix=f'build-{arch}-', dir=output) as directory:
         work = Path(directory)
@@ -73,7 +73,7 @@ def build(arch, cache, output):
             'docker', 'run', '--rm', '--pull', 'never', '--network', 'none', '--read-only',
             '--platform', f'linux/{arch}', '--tmpfs', '/build:exec,size=512m',
             *bind(RECIPE / f'{arch}.sha256', '/pin'),
-            *bind(debs, '/debs'), *bind(HERE / 'pthread.c', '/pthread.c'),
+            *bind(debs, '/debs'), *bind(source, '/pthread.c'),
             *bind(work, '/out', writable=True), CONTAINERS[arch], 'sh', '-c',
             COMPILE, 'build-pthread', arch,
         ]
@@ -89,13 +89,19 @@ def main():
     parser.add_argument('--toolchains', type=Path, default=DEFAULT_CACHE,
                         help='directory containing the verified amd64-debs and arm64-debs caches')
     parser.add_argument('--out', type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument('--probe', choices=('native', 'ioprio'), default='native')
     args = parser.parse_args()
     try:
         output = args.out.expanduser().resolve()
-        output.mkdir(parents=True, exist_ok=True)
+        if args.probe == 'native':
+            source = HERE / 'pthread.c'
+            output.mkdir(parents=True, exist_ok=True)
+        else:
+            source = HERE.parent / 'thread-ioprio/pthread.c'
+            output.mkdir(parents=True, mode=0o700)
         arches = CONTAINERS if args.arch == 'all' else (args.arch,)
         for arch in arches:
-            build(arch, args.toolchains.expanduser(), output)
+            build(arch, args.toolchains.expanduser(), output, source)
     except (OSError, subprocess.SubprocessError) as exc:
         parser.exit(1, f'pthread build failed: {exc}\n')
 

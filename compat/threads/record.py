@@ -200,7 +200,32 @@ PROCFS = Suite(
     binary='thread-proc-dev/fixtures/pthread-{deb}', kernel='pview4-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
-SUITES = MappingProxyType({suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS)})
+IOPRIO = Suite(
+    name='ioprio', result=HERE.parent / 'results/thread-ioprio-20261231',
+    revision='596c58ccd0cafc3eb06c82b3afce049dea91d16d',
+    cases=case_map('ioprio-self', 'ioprio-threads', 'ioprio-group', 'ioprio-fork-exec'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'disk_sha256': 'c2bca81e5d0015cbcab98a878478f2834a368f29c4fe56cdcef062937151490d',
+            'pthread_sha256': 'b3ada41961b2cf6fcf7aed9dd439bec05cbd5217ccee4a61baf1e4f87e6973c6',
+            'keruba_sha256': '92d2d861563691cab2d0bb0cd790042125f6102f72f4942b76eb7db84bb596fe',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': 'fcbef9b00379b75f6c223d1df8b6231fa34c7967c6a267eb4b751489880f2e4a',
+            'pthread_sha256': 'cdca6bfb57daf502af56de13c26dc508ab34f08cb0e7ebedb663acf66e1b69f5',
+            'keruba_sha256': '7441f4198da8ee607f73005e3a7aa951d54eacd0934cfae47965ed4766e236b5',
+        },
+    }),
+    payload_sha='8a1062a337530c4338faa47396f123d38c24b3d624804c20d06f1e12eb2bd53c',
+    capture_prefix='iopr0', capture_candidate='iop0', disk='ioprio0/{deb}/root.img',
+    binary='ioprio0/pthread-{deb}', kernel='iop0-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
+SUITES = MappingProxyType({
+    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO)
+})
 
 
 def require(condition, message):

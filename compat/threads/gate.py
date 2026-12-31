@@ -22,6 +22,8 @@ SERVER = {
     'python': (HERE / 'check.py', 'threads'),
     'pool': (HERE / 'pool.py', 'thread-pool'),
     'service': (HERE.parent / 'ubuntu/service_check.py', 'service'),
+    'wal_exit': (HERE / 'wal_exit.py', 'wal-exit'),
+    'cleanup': (HERE.parent / 'ubuntu/cleanup_check.py', 'cleanup'),
 }
 require = REC['require']
 
@@ -109,7 +111,8 @@ def check_server(report, inputs, workload, cpus, pristine):
             'different kernel or QEMU in Server run')
     require(report['disk_sha256'] == pristine, 'different pristine Server root')
     expected = [('linux', 'linux'), ('keruba', 'keruba')]
-    if workload != 'threads':
+    require(workload in {name for _, name in SERVER.values()}, 'unknown Server workload')
+    if workload in ('thread-pool', 'service', 'wal-exit'):
         expected += [('linux-to-keruba', 'keruba'), ('keruba-to-linux', 'linux')]
     boots = report['boots']
     require([(b['case'], b['system']) for b in boots] == expected, 'wrong Server boot sequence')
@@ -170,7 +173,7 @@ def main(argv=None):
         require(qemu := shutil.which(name), f'QEMU not found: {name}')
         args.qemu = Path(qemu).absolute()
         inputs = inputs_for(args)
-        report = {'schema': 'keruba-thread-gate/1', 'inputs': inputs}
+        report = {'schema': 'keruba-thread-gate/2', 'inputs': inputs}
         if args.part != 'server':
             report['native'] = native(args, inputs)
         if args.part != 'native':
