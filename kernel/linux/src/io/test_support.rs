@@ -1,0 +1,56 @@
+//! A live single-task kernel and a writable user page for syscall tests.
+use super::*;
+use crate::{
+    Registers, State, TASKS, Task, Tick, Tty, Uart, io, memory, mount, net, scheduler, system,
+};
+use keruba_linux::{layout::PAGE, vfs::Vfs};
+
+pub(super) const USER: usize = 0x1800_0000;
+
+pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
+    let mut memory = memory::test_bank();
+    let mut space = memory.space().unwrap();
+    memory
+        .map(&mut space, USER, USER + PAGE, memory::Perm::Write, &[])
+        .unwrap();
+    memory.activate(&space);
+    let mut tasks = [const { Task::empty() }; TASKS];
+    tasks[0] = Task {
+        state: State::Live,
+        pid: 1,
+        context: Some(memory.bind(space, Registers::default())),
+        ..Task::empty()
+    };
+    tasks[0].fds.set_record_owner(1);
+    Kernel {
+        memory,
+        cpus: 1,
+        stats: scheduler::Stats::new(memory::nanos()),
+        audit: false,
+        net: net::Offline,
+        uart: Uart,
+        tick: Tick,
+        tty: Tty::serial(),
+        tx: io::SerialTx::new(),
+        fs: Vfs::new(arena),
+        files: fd::Files::new(),
+        mounts: mount::Mounts::default(),
+        tasks,
+        current: 0,
+        next_pid: 2,
+        realtime_offset: 0,
+        load: system::LoadAverage::new(memory::nanos()),
+        hostname: system::INITIAL_HOSTNAME,
+    }
+}
+
+pub(super) fn syscall(
+    kernel: &mut Kernel<'_>,
+    nr: (usize, usize),
+    args: [usize; 6],
+) -> Result<usize> {
+    #[cfg(keruba_x86)]
+    return kernel.dispatch_x86(nr.1, args);
+    #[cfg(not(keruba_x86))]
+    kernel.dispatch(nr.0, args)
+}

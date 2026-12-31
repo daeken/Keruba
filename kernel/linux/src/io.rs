@@ -14,6 +14,10 @@ mod events;
 mod inotify;
 mod record_lock;
 mod select;
+#[cfg(all(test, not(any(feature = "disk", keruba_network))))]
+mod test_support;
+#[cfg(all(test, not(any(feature = "disk", keruba_network))))]
+mod transfer_tests;
 
 const STAGE: usize = 16384;
 const MAX_IOV: usize = 64;
@@ -22,6 +26,33 @@ const EBADF: i32 = 9;
 const EAGAIN: i32 = 11;
 const EINVAL: i32 = 22;
 const ENOTTY: i32 = 25;
+
+const RWF_HIPRI: u32 = 1;
+const RWF_DSYNC: u32 = 2;
+const RWF_SYNC: u32 = 4;
+const RWF_APPEND: u32 = 16;
+const RWF_NOAPPEND: u32 = 32;
+
+/// Apply preadv2/pwritev2 options to one transfer only. HIPRI is a hint.
+/// The synchronous disk path flushes both data and metadata. NOWAIT and
+/// atomic writes require guarantees our backends do not provide.
+fn rw_flags(mut flags: u32, options: u32) -> Result<u32> {
+    if options & !(RWF_HIPRI | RWF_DSYNC | RWF_SYNC | RWF_APPEND | RWF_NOAPPEND) != 0 {
+        return Err(95); // EOPNOTSUPP
+    }
+    if options & RWF_APPEND != 0 {
+        if options & RWF_NOAPPEND != 0 {
+            return Err(EINVAL);
+        }
+        flags |= O_APPEND;
+    } else if options & RWF_NOAPPEND != 0 {
+        flags &= !O_APPEND;
+    }
+    if options & (RWF_SYNC | RWF_DSYNC) != 0 {
+        flags |= crate::sysfs::O_DSYNC;
+    }
+    Ok(flags)
+}
 
 /// One staged console write, including worst-case NL -> CRNL expansion.
 /// A successful write commits to this queue. Service it at the next trap,
@@ -408,20 +439,29 @@ impl Kernel<'_> {
         Ok(done)
     }
     fn transfer(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
-        let fd = a[0] as i32;
-        let target = self.fd_target(fd)?;
-        let writing = matches!(num, 64 | 66 | 68);
-        let flags = self.transfer_flags(fd, writing)?;
-        let pos = if num >= 67 {
-            if (a[3] as isize) < 0 {
+        // Both native LP64 ABIs pass the entire offset in arg 3. Arg 4
+        // is the unused high word and arg 5 holds the v2 flags. A v2
+        // offset of -1 uses ordinary readv/writev position semantics,
+        // including on pipes and event descriptors.
+        let (op, options) = match num {
+            286 => (if a[3] == usize::MAX { 65 } else { 69 }, a[5] as u32),
+            287 => (if a[3] == usize::MAX { 66 } else { 70 }, a[5] as u32),
+            _ => (num, 0),
+        };
+        let pos = if matches!(op, 67..=70) {
+            if a[3] > i64::MAX as usize {
                 return Err(EINVAL);
             }
             Some(a[3] as u64)
         } else {
             None
         };
+        let fd = a[0] as i32;
+        let target = self.fd_target(fd)?;
+        let writing = matches!(op, 64 | 66 | 68 | 70);
+        let flags = rw_flags(self.transfer_flags(fd, writing)?, options)?;
         let mut iov = [(0usize, 0usize); MAX_IOV];
-        let count = if num == 65 || num == 66 {
+        let count = if matches!(op, 65 | 66 | 69 | 70) {
             if a[2] > MAX_IOV {
                 return Err(EINVAL);
             }
@@ -440,7 +480,7 @@ impl Kernel<'_> {
             1
         };
         if let Target::Event(event) = target {
-            return self.transfer_event(event, pos, flags, num, &iov[..count]);
+            return self.transfer_event(event, pos, flags, op, &iov[..count]);
         }
         let mut stage = [0u8; STAGE];
         let mut n = 0;
@@ -870,7 +910,7 @@ impl Kernel<'_> {
                 self.copyout(a[0] + 4, &w.to_le_bytes())?;
                 Ok(0)
             }
-            63..=68 => self.transfer(num, a),
+            63..=70 | 286 | 287 => self.transfer(num, a),
             71 => self.sendfile(fd, a[1] as i32, a[2], a[3]),
             72 | 73 => {
                 use crate::system::RelativeTimeout::Timespec;

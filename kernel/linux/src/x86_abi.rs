@@ -162,6 +162,8 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         293 => 59,            // pipe2
         #[cfg(feature = "disk")]
         294 => 26, // inotify_init1
+        295 => 69,            // preadv
+        296 => 70,            // pwritev
         302 => 261,           // prlimit64
         306 => 267,           // syncfs
         309 => 168,           // getcpu
@@ -169,6 +171,8 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         318 => 278,           // getrandom
         319 => 279,           // memfd_create
         322 => 281,           // execveat
+        327 => 286,           // preadv2
+        328 => 287,           // pwritev2
         332 => 291,           // statx
         424 => n,             // pidfd_send_signal
         429..=432 | 442 => n, // move_mount through fsmount, mount_setattr

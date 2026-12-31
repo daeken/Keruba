@@ -465,7 +465,7 @@ impl Kernel<'_> {
             429..=432 | 442 => self.mount_api(num, a),
             #[cfg(feature = "disk")]
             26..=28 => self.inotify_call(num, a),
-            23..=25 | 29 | 32 | 57 | 59 | 63..=68 | 71..=73 => self.io_call(num, a),
+            23..=25 | 29 | 32 | 57 | 59 | 63..=73 | 286 | 287 => self.io_call(num, a),
             93..=96 | 154..=157 | 172 | 173 | 178 | 220 | 221 | 260 | 281 => {
                 self.process_call(num, a)
             }
