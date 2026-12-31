@@ -153,6 +153,11 @@ Look for the service's message on the serial console.
 KERUBA-UBUNTU-SERVER: Ubuntu 26.04.1 LTS | PID 1: systemd | aarch64 | glibc 2.43
 ```
 
+After shutdown we booted Linux with a read-only copy of each test disk.
+Ubuntu's own [journal checker](compat/ubuntu/server.md#read-the-journal-after-shutdown)
+accepted all four logs from Keruba and Linux with one and four CPUs.
+Each log contained the service's message and the final shutdown entry.
+
 ## How much is verified?
 
 We check Keruba in two different ways.

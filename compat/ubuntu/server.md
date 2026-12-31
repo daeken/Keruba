@@ -63,12 +63,25 @@ python3 -B compat/ubuntu/server_check.py --review target/ubuntu-server
 no console input. It requires the systemd version, journal startup,
 exact probe message, successful service completion and shutdown in order.
 The review checks the original commands, retained logs, kernel and disk
-hashes and reruns `e2fsck -fn`. The check covers a running journal service.
-In a separate one-CPU run, Ubuntu's `journalctl --verify` accepted the
-[ext4-backed journal](../../docs/linux-storage.md#shared-file-mappings)
-after Keruba powered off. It contained the probe's complete message and
-`Journal stopped`. The same log recorded ACL warnings. Keruba doesn't
-implement Linux ACLs.
+hashes and reruns `e2fsck -fn`.
+
+### Read the journal after shutdown
+
+With the [pinned Arm BusyBox](../m4/README.md#reproduce) cached, run the
+[offline journal check](journal_check.py) on those four retained disks.
+Allow another 1.2 GiB of free space.
+
+```sh
+python3 -B compat/ubuntu/journal_check.py target/ubuntu-journals --server-run target/ubuntu-server
+```
+
+A separate Linux VM attaches a private copy of each ext4 disk read-only.
+It uses BusyBox to mount the disk and runs Ubuntu's own `journalctl` from
+that disk. For all four boots, `journalctl --verify` accepted the
+[persistent journal](../../docs/linux-storage.md#shared-file-mappings).
+The log contained the exact service message followed by `Journal stopped`.
+The check compares SHA-256 hashes before and after each run. The Keruba
+logs also contain warnings about unsupported ACL operations.
 
 The formatter and the launcher also run `e2fsck -fn`. The
 [fixture tests](test_server.py) rebuild the disk twice and compare Ubuntu's
