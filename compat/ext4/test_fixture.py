@@ -1,10 +1,12 @@
 """Offline integration tests; run with python3 -m unittest discover -s compat/ext4."""
+import argparse
 import hashlib
 import io
 import runpy
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -14,17 +16,36 @@ import fixture
 
 
 class FixtureTests(unittest.TestCase):
+    x86 = False
+    busybox = fixture.BUSYBOX
+
+    def create(self, path, **options):
+        return fixture.create(path, busybox=self.busybox, x86=self.x86, **options)
+
+    def check(self, path):
+        return fixture.check(path, x86=self.x86)
+
+    def debugfs(self, image, script, *, text=False):
+        command = fixture.tools('cat > image\n' + script, native=fixture.use_native(self.x86))
+        with image.open('rb') as source:
+            return subprocess.run(command, stdin=source, capture_output=True, check=True, text=text).stdout
+
+    def assert_arm_digest(self, actual, expected):
+        # The frozen digests use the pinned AArch64 BusyBox and formatter.
+        if not self.x86:
+            self.assertEqual(actual, expected)
+
     def test_fixture_and_read_only_checker(self):
         scratch = fixture.ROOT / 'target/integration'
         scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='ext4-test-', dir=scratch) as directory:
             directory = Path(directory)
             a, b, empty = (directory / name for name in ('a.img', 'b.img', 'empty.img'))
-            digest = fixture.create(a)
-            self.assertEqual(digest, 'a5bd9044879a9d59808d0b088cdff9e145f6fcd2270bf6a7135c970c2f0b55ca')
-            self.assertEqual(digest, fixture.create(b))
+            digest = self.create(a)
+            self.assert_arm_digest(digest, 'a5bd9044879a9d59808d0b088cdff9e145f6fcd2270bf6a7135c970c2f0b55ca')
+            self.assertEqual(digest, self.create(b))
             self.assertEqual(a.read_bytes(), b.read_bytes())
-            self.assertIn('Pass 5', fixture.check(a))
+            self.assertIn('Pass 5', self.check(a))
             sb = a.read_bytes()[1024:2048]
             self.assertEqual(struct.unpack_from('<II', sb), (256, 4096))
             self.assertEqual(struct.unpack_from('<I', sb, 24)[0], 2)
@@ -32,15 +53,12 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(struct.unpack_from('<I', sb, 40)[0], 256)
             self.assertEqual(struct.unpack_from('<H', sb, 88)[0], 256)
             self.assertEqual(struct.unpack_from('<III', sb, 92), (0, 0x42, 0x63))
-            # Run debugfs on another container-side copy and inspect real entries.
-            script = '''cat > /tmp/image
-for cmd in 'cat /hello' 'stat /hello' 'stat /hello-hardlink' 'stat /hello-link' 'stat /bin/busybox' 'stat /bin/sh' 'stat /sbin/init' 'cat /etc/fixture.conf'; do
+            # Run debugfs on another private copy and inspect real entries.
+            script = '''for cmd in 'cat /hello' 'stat /hello' 'stat /hello-hardlink' 'stat /hello-link' 'stat /bin/busybox' 'stat /bin/sh' 'stat /sbin/init' 'cat /etc/fixture.conf'; do
   echo "CHECK:$cmd"
-  debugfs -R "$cmd" /tmp/image 2>&1
+  debugfs -R "$cmd" image 2>&1
 done'''
-            with a.open('rb') as source:
-                result = subprocess.run(fixture._docker(script), stdin=source, capture_output=True, check=True, text=True)
-            output = result.stdout
+            output = self.debugfs(a, script, text=True)
             self.assertIn(fixture.HELLO.decode(), output)
             self.assertIn('keruba=ext4\n', output)
             self.assertIn('Fast link dest: "hello"', output)
@@ -48,15 +66,15 @@ done'''
             self.assertIn('Fast link dest: "/bin/busybox"', output)
             self.assertNotIn('File not found', output)
             self.assertEqual(output.count('Links: 2'), 2)
-            fixture.create(empty, size_mib=8, inodes=512, empty=True)
-            self.assertIn('Pass 5', fixture.check(empty))
+            self.create(empty, size_mib=8, inodes=512, empty=True)
+            self.assertIn('Pass 5', self.check(empty))
             # A forced poweroff can leave a dirty root that e2fsck -fn
             # accepts with status zero. It is not a clean interoperability result.
             with b.open('r+b') as f:
                 f.seek(1024 + 0x3a)
                 f.write(b'\x00\x00')
             with self.assertRaisesRegex(RuntimeError, 'unclean ext4 image'):
-                fixture.check(b)
+                self.check(b)
             # Destroy the superblock in a disposable image, and verify failed check
             # does not alter even a byte of the source image.
             with empty.open('r+b') as f:
@@ -64,10 +82,10 @@ done'''
                 f.write(b'\0' * 1024)
             before = hashlib.sha256(empty.read_bytes()).digest()
             with self.assertRaises(RuntimeError):
-                fixture.check(empty)
+                self.check(empty)
             self.assertEqual(hashlib.sha256(empty.read_bytes()).digest(), before)
             with self.assertRaises(FileExistsError):
-                fixture.create(a, empty=True)
+                self.create(a, empty=True)
 
     def test_boot_profile(self):
         scratch = fixture.ROOT / 'target/integration'
@@ -76,61 +94,57 @@ done'''
         self.assertEqual(set(fixture.BOOT_APPLETS), set(shell['APPLETS']) | {'mount', 'umount', 'df'})
         with tempfile.TemporaryDirectory(prefix='ext4-boot-test-', dir=scratch) as directory:
             a, b = Path(directory) / 'a.img', Path(directory) / 'b.img'
-            self.assertEqual(fixture.create(a, boot=True), fixture.create(b, boot=True))
+            self.assertEqual(self.create(a, boot=True), self.create(b, boot=True))
             self.assertEqual(a.read_bytes(), b.read_bytes())
-            self.assertIn('Pass 5', fixture.check(a))
+            self.assertIn('Pass 5', self.check(a))
             for name in ('inittab', 'profile'):
-                script = f"cat > /tmp/image; debugfs -R 'cat /etc/{name}' /tmp/image"
-                with a.open('rb') as source:
-                    result = subprocess.run(fixture._docker(script), stdin=source, capture_output=True, check=True)
-                self.assertEqual(result.stdout, (fixture.ROOT / 'compat/shell' / name).read_bytes())
-            commands = '; '.join(f'debugfs -R \"stat /bin/{name}\" /tmp/image 2>/dev/null'
+                output = self.debugfs(a, f"debugfs -R 'cat /etc/{name}' image")
+                expected = (fixture.ROOT / 'compat/shell' / name).read_bytes()
+                if self.x86 and name == 'inittab':
+                    expected = expected.replace(b'ttyAMA0', b'ttyS0')
+                self.assertEqual(output, expected)
+            commands = '; '.join(f'debugfs -R "stat /bin/{name}" image 2>/dev/null'
                                  for name in fixture.BOOT_APPLETS)
-            script = 'cat > /tmp/image; ' + commands
-            with a.open('rb') as source:
-                result = subprocess.run(fixture._docker(script), stdin=source, capture_output=True, check=True)
-            self.assertEqual(result.stdout.count(b'Fast link dest: "busybox"'), len(fixture.BOOT_APPLETS))
-            script = "cat > /tmp/image; debugfs -R 'ls -p /dev' /tmp/image"
-            with a.open('rb') as source:
-                result = subprocess.run(fixture._docker(script), stdin=source, capture_output=True, check=True)
-            names = {line.split('/')[5] for line in result.stdout.decode().splitlines() if line.startswith('/')}
+            self.assertEqual(self.debugfs(a, commands).count(b'Fast link dest: "busybox"'), len(fixture.BOOT_APPLETS))
+            devices = self.debugfs(a, "debugfs -R 'ls -p /dev' image", text=True)
+            names = {line.split('/')[5] for line in devices.splitlines() if line.startswith('/')}
             self.assertEqual(names, {'.', '..', 'pts'})
             with self.assertRaises(ValueError):
-                fixture.create(Path(directory) / 'bad.img', empty=True, boot=True)
+                self.create(Path(directory) / 'bad.img', empty=True, boot=True)
 
     def test_modern_profile(self):
         scratch = fixture.ROOT / 'target/integration'
         scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='ext4-modern-test-', dir=scratch) as directory:
             a, b, large = (Path(directory) / name for name in ('a.img', 'b.img', 'large.img'))
-            expected = 'f27d8c7c7ad9ebb4539e5037b23e9c9372da31f8144736dc9182f3bc93f746a0'
-            self.assertEqual(fixture.create(a, boot=True, modern=True), expected)
-            self.assertEqual(fixture.create(b, boot=True, modern=True), expected)
+            digest = self.create(a, boot=True, modern=True)
+            self.assert_arm_digest(digest, 'f27d8c7c7ad9ebb4539e5037b23e9c9372da31f8144736dc9182f3bc93f746a0')
+            self.assertEqual(self.create(b, boot=True, modern=True), digest)
             self.assertEqual(a.read_bytes(), b.read_bytes())
-            self.assertIn('Pass 5', fixture.check(a))
+            self.assertIn('Pass 5', self.check(a))
             sb = a.read_bytes()[1024:2048]
             self.assertEqual(struct.unpack_from('<II', sb), (256, 4096))
             self.assertEqual(struct.unpack_from('<III', sb, 92), (0x38, 0x2c2, 0x46b))
             self.assertEqual(struct.unpack_from('<H', sb, 254)[0], 64)
             self.assertEqual(struct.unpack_from('<I', sb, 0x248)[0], 21)
-            fixture.create(large, inodes=4096, empty=True, modern=True)
-            self.assertIn('Pass 5', fixture.check(large))
+            self.create(large, inodes=4096, empty=True, modern=True)
+            self.assertIn('Pass 5', self.check(large))
             sb = large.read_bytes()[1024:2048]
             self.assertEqual(struct.unpack_from('<I', sb)[0], 4096)
             self.assertEqual(struct.unpack_from('<I', sb, 0x248)[0], 261)
             with self.assertRaises(ValueError):
-                fixture.create(Path(directory) / 'invalid.img', inodes=4096, empty=True)
+                self.create(Path(directory) / 'invalid.img', inodes=4096, empty=True)
 
     def test_journal_profile_and_recovery_flag(self):
         scratch = fixture.ROOT / 'target/integration'
         scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='ext4-journal-test-', dir=scratch) as directory:
             a, b, large = (Path(directory) / name for name in ('a.img', 'b.img', 'large.img'))
-            expected = '56a10a7e7ba7d3cfd423be87960d3d6dcb9a907cbfe0e5e4496cc91ae7afa598'
-            self.assertEqual(fixture.create(a, boot=True, journal=True), expected)
-            self.assertEqual(fixture.create(b, boot=True, journal=True), expected)
+            digest = self.create(a, boot=True, journal=True)
+            self.assert_arm_digest(digest, '56a10a7e7ba7d3cfd423be87960d3d6dcb9a907cbfe0e5e4496cc91ae7afa598')
+            self.assertEqual(self.create(b, boot=True, journal=True), digest)
             self.assertEqual(a.read_bytes(), b.read_bytes())
-            self.assertIn('Pass 5', fixture.check(a))
+            self.assertIn('Pass 5', self.check(a))
             sb = a.read_bytes()[1024:2048]
             self.assertEqual(struct.unpack_from('<III', sb, 92), (0x3c, 0x2c2, 0x46b))
             self.assertEqual(struct.unpack_from('<I', sb, 0xe0)[0], 8)
@@ -138,9 +152,9 @@ done'''
             journal_superblock = a.read_bytes()[9 * 4096:10 * 4096]
             self.assertEqual(struct.unpack_from('>12I', journal_superblock),
                              (0xc03b3998, 4, 0, 4096, 1024, 1, 1, 0, 0, 0, 0, 0))
-            self.assertEqual(fixture.create(large, boot=True, inodes=4096, journal=True),
-                             '62d48ec55d5de2ddee52297ba5f547bc29847b5db1077e447a4f6c25eabd82c1')
-            self.assertIn('Pass 5', fixture.check(large))
+            self.assert_arm_digest(self.create(large, boot=True, inodes=4096, journal=True),
+                                   '62d48ec55d5de2ddee52297ba5f547bc29847b5db1077e447a4f6c25eabd82c1')
+            self.assertIn('Pass 5', self.check(large))
             sb = large.read_bytes()[1024:2048]
             self.assertEqual(struct.unpack_from('<I', sb)[0], 4096)
             self.assertEqual(struct.unpack_from('<I', sb, 0x248)[0], 1285)
@@ -152,11 +166,12 @@ done'''
                 source.seek(1024 + 0x60)
                 source.write(struct.pack('<I', bits | 4))
             before = hashlib.sha256(b.read_bytes()).digest()
+            copy = './image' if fixture.use_native(self.x86) else '/tmp/image'
             output = ('e2fsck test\n' + ''.join(f'Pass {i}: ok\n' for i in range(1, 6))
-                      + '/tmp/image: ok blocks\n').encode()
+                      + f'{copy}: ok blocks\n').encode()
             with mock.patch.object(fixture.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=output)):
                 with self.assertRaisesRegex(RuntimeError, 'journal recovery required'):
-                    fixture.check(b)
+                    self.check(b)
             self.assertEqual(hashlib.sha256(b.read_bytes()).digest(), before)
 
     def test_group_geometry_validation(self):
@@ -201,10 +216,10 @@ done'''
             for filename, bpg, groups, options in cases:
                 with self.subTest(image=filename):
                     image = directory / filename
-                    digest = fixture.create(image, size_mib=16, blocks_per_group=bpg, **options)
+                    digest = self.create(image, size_mib=16, blocks_per_group=bpg, **options)
                     if groups == 4:
-                        self.assertEqual(digest, '259370cb9c6f52e35582ec936f32312ece02c87c253bb462fa4a00b10cab634d')
-                    self.assertIn('Pass 5', fixture.check(image))
+                        self.assert_arm_digest(digest, '259370cb9c6f52e35582ec936f32312ece02c87c253bb462fa4a00b10cab634d')
+                    self.assertIn('Pass 5', self.check(image))
                     with image.open('rb') as source:
                         source.seek(1024)
                         sb = source.read(1024)
@@ -234,12 +249,26 @@ done'''
                                           for i in range(4)], [73, 137, 201, 265])
 
     def test_validation(self):
-        for size in (7, 129):
+        with tempfile.TemporaryDirectory(prefix='ext4-invalid-test-') as directory:
+            image = Path(directory) / 'invalid.img'
+            for size in (7, 129):
+                with self.assertRaises(ValueError):
+                    self.create(image, size_mib=size, empty=True)
             with self.assertRaises(ValueError):
-                fixture.create('/unused', size_mib=size, empty=True)
-        with self.assertRaises(ValueError):
-            fixture.create('/unused', inodes=300, empty=True)
+                self.create(image, inodes=300, empty=True)
+            self.assertFalse(image.exists())
+
+
+def main():
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--x86_64', action='store_true')
+    parser.add_argument('--busybox', type=Path)
+    args, remaining = parser.parse_known_args()
+    default_busybox = fixture.X86['GUESTBIN'] / 'busybox' if args.x86_64 else fixture.BUSYBOX
+    FixtureTests.x86 = args.x86_64
+    FixtureTests.busybox = (args.busybox or default_busybox).expanduser()
+    unittest.main(argv=[sys.argv[0], *remaining])
 
 
 if __name__ == '__main__':
-    unittest.main()
+    main()

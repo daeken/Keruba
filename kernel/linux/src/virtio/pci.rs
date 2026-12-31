@@ -548,7 +548,7 @@ mod tests {
 
     fn config() -> [u32; 64] {
         let mut words = [0; 64];
-        words[0x04 / 4] = CAPABILITIES_PRESENT;
+        words[1] = CAPABILITIES_PRESENT; // PCI command/status at byte 0x04
         words[0x34 / 4] = 0x40;
         for (offset, header, bar_offset, length) in [
             (0x40, [9, 0x50, 16, 1], 0, 0x38),
