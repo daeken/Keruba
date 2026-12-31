@@ -1,4 +1,4 @@
-//! Linux static ELF startup. Stage arguments before changing any mapping.
+//! Linux ELF startup. Stage arguments before changing any mapping.
 //! A failed exec returns with the old image intact. Building the candidate
 //! never activates it, exposes an RX alias, or edits the caller's descriptors.
 
@@ -6,7 +6,7 @@ use crate::memory::{Memory, Perm, Registers, Space};
 use keruba_linux::{
     elf,
     layout::PAGE,
-    vfs::{DirectoryEntry, Node, Result, Vfs},
+    vfs::{DirectoryEntry, Node, ROOT, Result, Vfs},
 };
 
 pub const TRAMPOLINE: usize = 0x3fff_f000;
@@ -17,6 +17,7 @@ const NARGS: usize = 256;
 const E2BIG: i32 = 7;
 const ENOEXEC: i32 = 8;
 const EFAULT: i32 = 14;
+const ELIBBAD: i32 = 80;
 
 /// All strings (including the executable name) are stored once, terminated,
 /// with offsets independent of the outgoing address space.
@@ -110,6 +111,7 @@ impl Arguments {
     fn stack(
         &self,
         plan: &elf::Plan,
+        interp_base: usize,
         filename: &[u8],
         buf: &mut [u8],
         seed: Option<[u8; 16]>,
@@ -131,7 +133,7 @@ impl Arguments {
             (4, 56),
             (5, plan.phnum),
             (6, PAGE),
-            (7, 0),
+            (7, interp_base),
             (8, 0),
             (9, plan.entry),
             (11, 0),
@@ -184,6 +186,30 @@ pub struct Image {
 fn executable<'a>(fs: &'a Vfs<'_>, node: Node) -> Result<&'a [u8]> {
     fs.access(node, 1)?;
     fs.regular(node).map_err(|_| 13)
+}
+
+fn map_segments(mem: &mut Memory, space: &mut Space, plan: &elf::Plan, data: &[u8]) -> Result<()> {
+    for seg in plan.segments() {
+        let perm = if seg.execute {
+            Perm::Execute
+        } else if seg.write {
+            Perm::Write
+        } else {
+            Perm::Read
+        };
+        let first = seg.va & !(PAGE - 1);
+        let end = (seg.va + seg.memsz).next_multiple_of(PAGE);
+        // Linux maps from the file page boundary. The planner checked
+        // congruence and both ends.
+        let start = seg.offset - (seg.va - first);
+        let init = if seg.filesz == 0 {
+            &[][..]
+        } else {
+            &data[start..seg.offset + seg.filesz]
+        };
+        mem.map(space, first, end, perm, init)?;
+    }
+    Ok(())
 }
 
 pub fn load(
@@ -262,29 +288,37 @@ pub fn load_node(
         args
     };
     let plan = elf::parse(data).map_err(|_| ENOEXEC)?;
+    let interpreter = plan
+        .interpreter(data)
+        .map_err(|_| ENOEXEC)?
+        .map(|name| fs.lookup(ROOT, name, true))
+        .transpose()?;
+    let interpreter = if let Some(node) = interpreter {
+        #[cfg(feature = "disk")]
+        {
+            // Keep the main ELF resident while loading the interpreter.
+            fs.retain(file.node())?;
+            let cached = disk.cache(fs, node);
+            fs.release(file.node())
+                .expect("staged executable reference");
+            cached?;
+        }
+        let data = executable(fs, node)?;
+        Some((elf::parse_interpreter(data).map_err(|_| ELIBBAD)?, data))
+    } else {
+        None
+    };
+    let data = executable(fs, file.node())?;
+    let (entry, interp_base) = interpreter
+        .as_ref()
+        .map_or((plan.entry, 0), |(interp, _)| (interp.entry, interp.base));
     let mut tail = [0u8; STRINGS + 8192];
-    let (sp, arg_start) = args.stack(&plan, path, &mut tail, seed)?;
+    let (sp, arg_start) = args.stack(&plan, interp_base, path, &mut tail, seed)?;
     let mut space = mem.space()?;
     let populate = (|| {
-        for seg in plan.segments() {
-            let perm = if seg.execute {
-                Perm::Execute
-            } else if seg.write {
-                Perm::Write
-            } else {
-                Perm::Read
-            };
-            let first = seg.va & !(PAGE - 1);
-            let end = (seg.va + seg.memsz).next_multiple_of(PAGE);
-            // The first offset may be unaligned. Linux maps from the file
-            // page boundary. The planner checked congruence and both ends.
-            let start = seg.offset - (seg.va - first);
-            let init = if seg.filesz == 0 {
-                &[][..]
-            } else {
-                &data[start..seg.offset + seg.filesz]
-            };
-            mem.map(&mut space, first, end, perm, init)?;
+        map_segments(mem, &mut space, &plan, data)?;
+        if let Some((interp, data)) = &interpreter {
+            map_segments(mem, &mut space, interp, data)?;
         }
         let tail_addr = STACK_TOP - tail.len();
         mem.map(
@@ -313,7 +347,7 @@ pub fn load_node(
         return Err(e);
     }
     let mut regs = Registers::default();
-    regs.pc = plan.entry;
+    regs.pc = entry;
     regs.sp = sp;
     #[cfg(keruba_x86)]
     {

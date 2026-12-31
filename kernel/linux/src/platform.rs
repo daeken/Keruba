@@ -196,6 +196,7 @@ impl Tables {
             // Only the 32 fixed MMIO slots. All remain privileged Device-nGnRnE
             // with PXN and UXN in every address space, including the idle one.
             const BASE: usize = 0x0a00_0000;
+            const _: () = assert!(BASE + BLOCK <= keruba_linux::elf::INTERP_BASE);
             for i in 0..4 {
                 self.transports
                     .set(i, (BASE + i * PAGE) as u64 | DEVICE | 3);
