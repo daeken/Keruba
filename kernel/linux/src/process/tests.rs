@@ -219,6 +219,82 @@ fn failed_exec_preserves_siblings_and_successful_commit_cancels_waits() {
 }
 
 #[test]
+fn proc_exec_keeps_the_leader_and_retires_every_worker_view() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let dir = k.fs.mkdir(vfs::ROOT, b"proc", 0o555, 0).unwrap();
+    k.fs.mount_proc(dir).unwrap();
+    k.fs.publish_task(0, 1);
+    assert_eq!(spawn(&mut k), Ok(2));
+    assert_eq!(spawn(&mut k), Ok(3));
+    k.current = 1;
+    k.fs.set_caller(1);
+    let alias = k.fs.lookup(dir, b"thread-self", false).unwrap();
+    let leader = k.fs.lookup(dir, b"self/task/1", true).unwrap();
+    let survivor = k.fs.lookup(dir, b"thread-self/comm", true).unwrap();
+    let sibling = k.fs.lookup(dir, b"3/status", true).unwrap();
+    assert_eq!(k.fs.readlink(alias).unwrap(), b"1/task/2");
+    k.become_leader();
+    assert_eq!(k.fs.readlink(alias).unwrap(), b"1/task/1");
+    assert_eq!(k.fs.lookup(dir, b"thread-self", true), Ok(leader));
+    assert_eq!(k.fs.lookup(dir, b"1/task/2", true), Err(2));
+    assert_eq!(k.fs.lookup(dir, b"1/task/3", true), Err(2));
+    assert_eq!(spawn(&mut k), Ok(4));
+    assert_eq!(spawn(&mut k), Ok(5));
+    assert_eq!(k.fs.info(survivor), Err(2));
+    assert_eq!(k.fs.info(sibling), Err(2));
+}
+
+#[test]
+fn proc_stat_distinguishes_group_ticks_and_wait_retires_the_last_view() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let dir = k.fs.mkdir(vfs::ROOT, b"proc", 0o555, 0).unwrap();
+    k.fs.mount_proc(dir).unwrap();
+    k.fs.publish_task(0, 1);
+    assert_eq!(k.clone_process([17, 0, 0, 0, 0, 0]), Ok(2));
+    k.current = 1;
+    k.memory.activate(k.spaces[k.task().mm].space());
+    assert_eq!(spawn(&mut k), Ok(3));
+    k.tasks[1].usage.charge_user(0, 25_000_000);
+    k.tasks[2].usage.charge_user(0, 35_000_000);
+    let leader = k.fs.lookup(dir, b"2/stat", true).unwrap();
+    let member = k.fs.lookup(dir, b"2/task/2/stat", true).unwrap();
+    let worker = k.fs.lookup(dir, b"2/task/3/stat", true).unwrap();
+    let ticks = |k: &Kernel<'_>, node| {
+        let mut bytes = [0; 512];
+        let info = k.fs.info(node).unwrap().unwrap();
+        let n = k.read_proc(info, 0, &mut bytes).unwrap();
+        // The user-time field is field 14, counted after PID and (comm).
+        std::str::from_utf8(&bytes[..n])
+            .unwrap()
+            .rsplit_once(')')
+            .unwrap()
+            .1
+            .split_whitespace()
+            .nth(11)
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    assert_eq!(ticks(&k, leader), 6);
+    assert_eq!(ticks(&k, member), 2);
+    assert_eq!(ticks(&k, worker), 3);
+    k.current = 2;
+    k.exit_current(0);
+    k.current = 0;
+    k.memory.activate(k.spaces[k.task().mm].space());
+    assert_eq!(k.fs.info(worker), Err(2));
+    assert_eq!(ticks(&k, leader), 6);
+    assert_eq!(k.process_call(260, [2, 0, 0, 0, 0, 0]), Ok(2));
+    assert_eq!(k.fs.info(leader), Err(2));
+    assert_eq!(k.fs.info(member), Err(2));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
 fn exhausting_then_reusing_the_last_slot_preserves_identity_and_resources() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);

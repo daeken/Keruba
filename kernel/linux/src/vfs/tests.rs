@@ -408,6 +408,7 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
         assert!(attributes <= 97 * MAX_INODES);
         let tables = core::mem::size_of_val(&*fs.inodes)
             + core::mem::size_of_val(&*fs.entries)
+            + core::mem::size_of_val(&*fs.proc_names)
             + core::mem::size_of_val(&*fs.detached)
             + core::mem::size_of_val(&*fs.notifications)
             + attributes;
@@ -434,9 +435,8 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
     {
         // Keep the original 72 KiB RAM namespace budget. Reserve an additional
         // 56 KiB for process entries, independent of file and directory quotas.
-        let views = (core::mem::size_of::<Option<DirectoryEntry>>()
-            + core::mem::size_of::<Inode>())
-            * info::SLOTS;
+        let views =
+            core::mem::size_of_val(&fs.proc_names) + core::mem::size_of::<Inode>() * info::SLOTS;
         assert!(views <= 56 * 1024);
         let maps = core::mem::size_of::<Pages>();
         assert!(maps <= 2 * 1024);

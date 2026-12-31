@@ -4,7 +4,8 @@
 use super::{DirectoryEntry, Inode, MAX_DIRENTS, MAX_INODES, Name, info};
 
 pub(super) type Inodes<'a> = Table<'a, Inode, { MAX_INODES + info::SLOTS }>;
-pub(super) type Entries<'a> = Table<'a, Option<DirectoryEntry>, { MAX_DIRENTS + info::SLOTS }>;
+pub(super) type Entries<'a> = Table<'a, Option<DirectoryEntry>, MAX_DIRENTS>;
+pub(super) type ProcNames<'a> = Table<'a, info::ProcName, { info::SLOTS }>;
 pub(super) type Detached<'a> = Table<'a, Name, MAX_INODES>;
 
 #[cfg(feature = "disk")]
@@ -56,7 +57,8 @@ pub struct DiskTables {
     // Empty inode slots still contain a nonzero parent generation. Deferring
     // their construction keeps the raw image free of repeated empty slots.
     inodes: core::mem::MaybeUninit<[Inode; MAX_INODES + info::SLOTS]>,
-    entries: [Option<DirectoryEntry>; MAX_DIRENTS + info::SLOTS],
+    entries: [Option<DirectoryEntry>; MAX_DIRENTS],
+    proc_names: [info::ProcName; info::SLOTS],
     detached: [Name; MAX_INODES],
     attrs: [Option<crate::ext4::Attributes>; MAX_INODES],
     notifications: [super::inotify::State; 1],
@@ -71,7 +73,8 @@ const _: () = assert!(core::mem::size_of::<DiskTables>() <= DISK_TABLES_BUDGET);
 impl DiskTables {
     pub const EMPTY: Self = Self {
         inodes: core::mem::MaybeUninit::uninit(),
-        entries: [None; MAX_DIRENTS + info::SLOTS],
+        entries: [None; MAX_DIRENTS],
+        proc_names: [info::ProcName::EMPTY; info::SLOTS],
         detached: [Name::EMPTY; MAX_INODES],
         attrs: [None; MAX_INODES],
         notifications: [super::inotify::State::EMPTY],
@@ -84,6 +87,7 @@ impl DiskTables {
     ) -> (
         Inodes<'_>,
         Entries<'_>,
+        ProcNames<'_>,
         Detached<'_>,
         Attributes<'_>,
         DirectorySlots<'_>,
@@ -91,6 +95,7 @@ impl DiskTables {
     ) {
         let inodes = self.inodes.write([Inode::EMPTY; MAX_INODES + info::SLOTS]);
         self.entries.fill(None);
+        self.proc_names.fill(info::ProcName::EMPTY);
         self.detached.fill(Name::EMPTY);
         self.attrs.fill(None);
         self.notifications.fill(super::inotify::State::EMPTY);
@@ -100,6 +105,7 @@ impl DiskTables {
         (
             inodes,
             &mut self.entries,
+            &mut self.proc_names,
             &mut self.detached,
             &mut self.attrs,
             #[cfg(feature = "large-root")]

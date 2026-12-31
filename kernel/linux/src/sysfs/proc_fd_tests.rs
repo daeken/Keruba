@@ -16,7 +16,7 @@ fn mount_proc(k: &mut Kernel<'_>) {
 fn switch_to(k: &mut Kernel<'_>, slot: usize) {
     k.current = slot;
     k.memory.activate(k.spaces[k.tasks[slot].mm].space());
-    k.fs.set_caller(k.task().group.slot);
+    k.fs.set_caller(slot);
 }
 
 fn start_worker(k: &mut Kernel<'_>) {
@@ -94,10 +94,41 @@ fn proc_descriptors_follow_the_leader_after_worker_unshare() {
     assert_eq!(syscall(&mut k, (436, 436), [0, 0, 2, 0, 0, 0]), Ok(0));
     assert_eq!(open(&mut k, b"/worker\0", O_CREAT), Ok(0));
     assert_eq!(open(&mut k, b"/worker\0", 0), Ok(1));
+    assert_link(&mut k, AT_FDCWD, b"/proc/thread-self\0", b"1/task/2");
+    assert_link(&mut k, AT_FDCWD, b"/proc/thread-self/fd/0\0", b"/worker");
+    assert_link(&mut k, AT_FDCWD, b"/proc/self/task/2/fd/1\0", b"/worker");
     assert_link(&mut k, AT_FDCWD, b"/proc/self/fd/0\0", b"/init");
     assert_eq!(readlink(&mut k, AT_FDCWD, b"/proc/1/fd/1\0"), Err(ENOENT));
     let dir = open(&mut k, b"/proc/1/fd\0", O_DIRECTORY).unwrap();
     assert_entries(&mut k, dir, &[b".", b"..", b"0"]);
+}
+
+#[test]
+fn writing_comm_changes_only_a_live_sibling_and_does_not_follow_slot_reuse() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    mount_proc(&mut k);
+    start_worker(&mut k);
+    switch_to(&mut k, 0);
+    let leader = k.task().command.comm();
+    let fd = open(&mut k, b"/proc/self/task/2/comm\0", 1).unwrap();
+    k.copyout(OUT, b"0123456789abcdefg").unwrap();
+    let write = |k: &mut Kernel<'_>| syscall(k, (64, 1), [fd, OUT, 17, 0, 0, 0]);
+    assert_eq!(write(&mut k), Ok(17));
+    assert_eq!(k.task().command.comm(), leader);
+    assert_eq!(&k.tasks[1].command.comm(), b"0123456789abcde\0");
+    switch_to(&mut k, 1);
+    assert_eq!(syscall(&mut k, (93, 60), [0; 6]), Err(crate::RESUME));
+    switch_to(&mut k, 0);
+    assert_eq!(
+        syscall(&mut k, (220, 56), [0x10f00, STACK, 0, 0, 0, 0]),
+        Ok(3)
+    );
+    assert_eq!(write(&mut k), Err(ENOENT));
+    assert_eq!(k.tasks[1].command.comm(), leader);
+    assert_eq!(open(&mut k, b"/proc/2/comm\0", 0), Err(ENOENT));
+    let dir = open(&mut k, b"/proc/self/task\0", O_DIRECTORY).unwrap();
+    assert_entries(&mut k, dir, &[b".", b"..", b"1", b"3"]);
 }
 
 #[test]

@@ -296,7 +296,7 @@ impl Task {
             "\nState:\t{}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}",
             self.state_name(),
             process.pid,
-            process.pid,
+            self.tid,
             process.ppid
         )?;
         text.push(b"Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nGroups:\t")?;
@@ -342,7 +342,7 @@ impl Task {
         usage: Usage,
     ) -> fmt::Result {
         // Field 23 is in bytes, field 24 in resident pages.
-        write!(text, "{} (", process.pid)?;
+        write!(text, "{} (", self.tid)?;
         text.push(self.command.name())?;
         write!(
             text,
@@ -389,7 +389,7 @@ impl Kernel<'_> {
     pub fn read_proc(&self, info: Info, offset: u64, out: &mut [u8]) -> Result<usize> {
         let mut text = Text::new();
         match info {
-            Info::Process(_) | Info::Descriptors(_) => return Err(21),
+            Info::Process(_) | Info::Descriptors(_) | Info::Tasks => return Err(21),
             #[cfg(feature = "disk")]
             Info::Mounts => return mounts::read(&self.fs, &self.mounts, offset, out, false),
             #[cfg(feature = "large-root")]
@@ -455,11 +455,12 @@ impl Kernel<'_> {
                     idle % 100
                 )
             }
-            Info::Stat(i) => {
+            Info::Stat(i) | Info::ThreadStat(i) => {
                 let task = &self.tasks[i];
-                let process=&self.processes[task.group];
+                let process = &self.processes[task.group];
                 let (tty, fg) = self.terminal(process.sid);
-                task.stat(&mut text, process, tty, fg, task.pages(&self.spaces),self.process_usage(task.group))
+                let usage = if matches!(info, Info::ThreadStat(_)) { task.usage } else { self.process_usage(task.group) };
+                task.stat(&mut text, process, tty, fg, task.pages(&self.spaces), usage)
             }
             Info::Status(i) => self.tasks[i].status(&mut text, &self.processes[self.tasks[i].group], self.tasks[i].pages(&self.spaces)),
             Info::OomScoreAdj(i) => writeln!(text, "{}", self.processes[self.tasks[i].group].oom_score_adj.value()),
@@ -621,6 +622,7 @@ mod tests {
     fn stat_uses_100hz_ticks_and_reports_live_stopped_and_zombie() {
         let mut task = Task::empty();
         let mut process = crate::Process::new(45, 21);
+        task.tid = process.pid;
         process.sid = 6;
         process.pgid = 36;
         task.command = Command::new(b"/bin/real", 0x3000, b"custom\0");

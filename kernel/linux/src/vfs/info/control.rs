@@ -68,10 +68,7 @@ impl Vfs<'_> {
             let dir = if parent == 0 {
                 root
             } else {
-                self.entries[MAX_DIRENTS + parent]
-                    .as_ref()
-                    .expect("published sysctl parent")
-                    .node
+                self.proc_node(parent)
             };
             let mode = if kind == Directory {
                 S_IFDIR | 0o555

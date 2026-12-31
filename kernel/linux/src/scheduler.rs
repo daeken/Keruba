@@ -360,7 +360,7 @@ impl Kernel<'_> {
             ));
         }
         self.fs.set_now(self.now());
-        self.fs.set_caller(self.task().group.slot);
+        self.fs.set_caller(self.current);
         #[cfg(feature = "diagnostics")]
         let diagnostic_start = crate::diagnostics::begin(self, call, _fresh);
         let start = memory::nanos();

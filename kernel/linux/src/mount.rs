@@ -204,7 +204,14 @@ impl Kernel<'_> {
                         self.fs.publish_task(slot, task.tid);
                     }
                 }
-                self.fs.set_caller(self.task().group.slot);
+                // Leaders own the task directories. A worker may sit
+                // in a lower slot, so publish it only on a second pass.
+                for (slot, task) in self.tasks.iter().enumerate() {
+                    if task.active() && !task.leader() {
+                        self.fs.publish_thread(slot, task.tid, task.group.slot);
+                    }
+                }
+                self.fs.set_caller(self.current);
             }
             b"devpts" => {
                 if self.mounts.pts.is_some() {
@@ -376,7 +383,7 @@ impl Kernel<'_> {
         }
         self.mounts.pts == Some(node) || self.fs.proc_root() == Some(node)
     }
-    /// Look up the process leader named by this group's proc directory.
+    /// Look up the task named by this group's proc directory.
     /// A departed leader has dropped its table even if siblings remain.
     pub(crate) fn proc_fd_owner(&self, info: Option<Info>) -> Option<&Task> {
         let Some(Info::Descriptors(slot)) = info else {
@@ -410,8 +417,8 @@ impl Kernel<'_> {
                     let entry = self.processes[self.tasks[slot].group].exe.ok_or(2)?;
                     (entry.node(), Some(entry))
                 }
-                b"cwd" if slot == self.task().group.slot => (self.process().cwd, None),
-                b"root" if slot == self.task().group.slot => (ROOT, None),
+                b"cwd" if self.tasks[slot].group == self.task().group => (self.process().cwd, None),
+                b"root" if self.tasks[slot].group == self.task().group => (ROOT, None),
                 _ => return Ok(None),
             };
             return Ok(Some(ProcLink {

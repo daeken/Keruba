@@ -261,9 +261,22 @@ impl Kernel<'_> {
             };
         }
         if let Target::File(n) = target
-            && let Some(task) = self.fs.writable_proc_oom_task(n)?
+            && let Some(file) = self.fs.writable_proc_file(n)?
         {
-            return self.write_oom_score_adj(task, data);
+            return match file {
+                vfs::info::Writable::OomScoreAdj(task) => self.write_oom_score_adj(task, data),
+                vfs::info::Writable::Comm(task) => {
+                    if self.tasks[task].group != self.task().group {
+                        return Err(EINVAL);
+                    }
+                    let end = data
+                        .iter()
+                        .position(|&byte| byte == 0)
+                        .unwrap_or(data.len());
+                    self.tasks[task].command.set_name(&data[..end]);
+                    Ok(data.len())
+                }
+            };
         }
         #[cfg(feature = "large-root")]
         if let Target::File(n) = target

@@ -337,6 +337,16 @@ supported thread forms of `clone` and `clone3` use a caller-supplied stack
 and can install TLS and set or clear TID words for glibc. `clone3` process
 requests return `ENOSYS` so libc can fall back to legacy process creation.
 
+The proc root lists process IDs. A direct lookup of a worker by
+`/proc/TID` also works. The `/proc/self` link selects the process and
+`/proc/thread-self` selects the caller under `/proc/PID/task/TID`.
+These directories expose each task's identity, name and CPU time.
+`/proc/PID/stat` accounts for the whole group. Reading `stat` under
+`task/PID` gives just the leader's CPU time. A sibling can rename a
+thread through its `comm` file. Open files from a retired worker cannot
+follow the slot when it is reused. Synthetic names have their own
+fixed table so they do not consume ordinary directory entries.
+
 Fork creates a new process, eagerly copies private pages and makes a
 separate descriptor table that retains the existing open descriptions.
 Vfork also creates a new process with a separate descriptor table. Its

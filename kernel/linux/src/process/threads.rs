@@ -132,6 +132,7 @@ impl Kernel<'_> {
         };
         self.next_pid = next;
         self.processes[group].threads += 1;
+        self.fs.publish_thread(slot, tid, group.slot);
         Ok(tid as usize)
     }
 
@@ -245,6 +246,9 @@ impl Kernel<'_> {
         self.clear_child_tid(i, self.tasks[i].clear_tid);
         self.release_vfork(i);
         self.release_task(i);
+        if !self.tasks[i].leader() {
+            self.fs.unpublish_task(i);
+        }
     }
 
     /// All siblings use the caller's root. Worker slices of shared roots
@@ -279,6 +283,7 @@ impl Kernel<'_> {
         let group = self.task().group;
         self.release_vfork(self.current);
         if self.current != group.slot {
+            self.fs.unpublish_task(self.current);
             let mut survivor = core::mem::replace(&mut self.tasks[self.current], Task::empty());
             survivor.tid = group.pid;
             self.tasks[group.slot] = survivor;

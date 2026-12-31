@@ -68,7 +68,40 @@ const CONTROL_START: usize = FILESYSTEMS + 1;
 const CONTROL_START: usize = CMDLINE + 1;
 const VERSION: usize = CONTROL_START + control::COUNT;
 const MEMINFO: usize = VERSION + 1;
-pub(super) const SLOTS: usize = MEMINFO + 1;
+// Each slot has a direct /proc/<tid> view and a view in its leader's
+// task directory. They have different parents and stat accounting.
+// Only leaders have their own task directory or appear in root listings.
+const THREAD_SELF: usize = MEMINFO + 1;
+const LISTS: usize = THREAD_SELF + 1;
+const MEMBERS: usize = LISTS + TASKS;
+pub(super) const SLOTS: usize = MEMBERS + WIDTH * TASKS;
+
+// Proc has a fixed, short vocabulary and decimal TIDs. It never needs
+// a mutable DirectoryEntry with a 255-byte name, link serial and two
+// nodes. The inode already records the generation and parent.
+#[derive(Clone, Copy)]
+pub(super) struct ProcName {
+    len: u8,
+    bytes: [u8; 15],
+}
+impl ProcName {
+    pub(super) const EMPTY: Self = Self {
+        len: 0,
+        bytes: [0; 15],
+    };
+
+    fn new(name: &[u8]) -> Self {
+        let mut stored = Self::EMPTY;
+        assert!(!name.is_empty() && name.len() <= stored.bytes.len());
+        stored.bytes[..name.len()].copy_from_slice(name);
+        stored.len = name.len() as u8;
+        stored
+    }
+
+    pub(super) fn get(&self) -> Option<&[u8]> {
+        (self.len != 0).then_some(&self.bytes[..self.len as usize])
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Info {
@@ -84,7 +117,9 @@ pub enum Info {
     KernelVersion,
     Process(usize),
     Descriptors(usize),
+    Tasks,
     Stat(usize),
+    ThreadStat(usize),
     Status(usize),
     Cmdline(usize),
     Comm(usize),
@@ -95,6 +130,12 @@ pub enum Info {
     #[cfg(feature = "large-root")]
     MountInfo,
     Control(Control),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Writable {
+    OomScoreAdj(usize),
+    Comm(usize),
 }
 
 /// Namespace-local identity shared by stat, statx and proc mountinfo.
@@ -164,7 +205,7 @@ impl Vfs<'_> {
             return Ok(Some(Info::Control(entry)));
         }
         match i {
-            SELF => Ok(None),
+            SELF | THREAD_SELF => Ok(None),
             UPTIME => Ok(Some(Info::Uptime)),
             CPUINFO => Ok(Some(Info::CpuInfo)),
             MEMINFO => Ok(Some(Info::MemInfo)),
@@ -175,11 +216,14 @@ impl Vfs<'_> {
             MOUNTS => Ok(Some(Info::Mounts)),
             #[cfg(feature = "disk")]
             FILESYSTEMS => Ok(Some(Info::Filesystems)),
+            LISTS..MEMBERS => Ok(Some(Info::Tasks)),
             _ => {
-                let task = (i - START) / WIDTH;
-                Ok(Some(match (i - START) % WIDTH {
+                let base = if i >= MEMBERS { MEMBERS } else { START };
+                let task = (i - base) / WIDTH;
+                Ok(Some(match (i - base) % WIDTH {
                     0 => Info::Process(task),
                     1 => Info::Descriptors(task),
+                    2 if base == MEMBERS || !self.published_leader(task) => Info::ThreadStat(task),
                     2 => Info::Stat(task),
                     3 => Info::Status(task),
                     4 => Info::Cmdline(task),
@@ -198,16 +242,19 @@ impl Vfs<'_> {
         }
     }
 
-    pub fn writable_proc_oom_task(&self, node: Node) -> Result<Option<usize>> {
-        if node.special()
-            && let Some(Info::OomScoreAdj(task)) = self.info(node)?
-        {
-            if self.proc_readonly() {
-                return Err(30);
-            }
-            return Ok(Some(task));
+    pub fn writable_proc_file(&self, node: Node) -> Result<Option<Writable>> {
+        if !node.special() {
+            return Ok(None);
         }
-        Ok(None)
+        let file = match self.info(node)? {
+            Some(Info::OomScoreAdj(task)) => Writable::OomScoreAdj(task),
+            Some(Info::Comm(task)) => Writable::Comm(task),
+            _ => return Ok(None),
+        };
+        if self.proc_readonly() {
+            return Err(30);
+        }
+        Ok(Some(file))
     }
 
     pub fn proc_root(&self) -> Option<Node> {
@@ -237,6 +284,7 @@ impl Vfs<'_> {
         self.proc_root = Some(root);
         self.proc_flags = flags;
         self.publish(SELF, 1, root, b"self", S_IFLNK | 0o777);
+        self.publish(THREAD_SELF, 1, root, b"thread-self", S_IFLNK | 0o777);
         self.publish(UPTIME, 1, root, b"uptime", S_IFREG | 0o444);
         self.publish(CPUINFO, 1, root, b"cpuinfo", S_IFREG | 0o444);
         self.publish(CPUSTAT, 1, root, b"stat", S_IFREG | 0o444);
@@ -266,57 +314,139 @@ impl Vfs<'_> {
         if self.dir(root)?.refs != 0 {
             return Err(EBUSY);
         }
-        for task in 0..TASKS {
-            if self.entries[MAX_DIRENTS + START + task * WIDTH].is_some() {
-                self.unpublish_task(task);
+        // Children must disappear before the owning task directory,
+        // even when a worker reused a slot below its leader.
+        for leader in [false, true] {
+            for task in 0..TASKS {
+                if self.proc_names[START + task * WIDTH].get().is_some()
+                    && self.published_leader(task) == leader
+                {
+                    self.unpublish_task(task);
+                }
             }
         }
-        self.entries[MAX_DIRENTS..].fill(None);
-        for node in &mut self.inodes[MAX_INODES..] {
-            *node = Inode {
-                generation: node.generation,
-                ..Inode::EMPTY
-            };
+        // Static controls were published parent-first. Retire them
+        // child-first too, balancing /proc/sys's link on the mount point.
+        for slot in (0..SLOTS).rev() {
+            if self.proc_names[slot].get().is_some() {
+                self.withdraw(slot, true);
+            }
         }
-        self.proc_alias = Name::EMPTY;
+        self.proc_alias.fill(0);
+        self.proc_caller = None;
         self.proc_root = None;
         self.proc_flags = 0;
         Ok(())
     }
 
-    /// The dispatcher selects the caller before resolving any of its paths.
+    fn published_leader(&self, task: usize) -> bool {
+        self.proc_names[LISTS + task].get().is_some()
+    }
+
+    fn proc_node(&self, slot: usize) -> Node {
+        let i = MAX_INODES + slot;
+        Node::new(i as u16, self.inodes[i].generation)
+    }
+
+    pub(super) fn proc_entries_from(
+        &self,
+        parent: Node,
+        from: usize,
+    ) -> impl Iterator<Item = (usize, Node, &[u8])> + '_ {
+        let first = from.saturating_sub(MAX_DIRENTS);
+        let end = if parent.special() || self.proc_root == Some(parent) {
+            SLOTS
+        } else {
+            0
+        };
+        (first..end).filter_map(move |slot| {
+            let name = self.proc_names[slot].get()?;
+            (self.inodes[MAX_INODES + slot].parent == parent)
+                .then(|| (MAX_DIRENTS + slot, self.proc_node(slot), name))
+        })
+    }
+
+    // A nonleader TID resolves by name at the proc root, but only a
+    // group's task directory lists the individual threads.
+    pub(super) fn hidden_thread(&self, slot: usize) -> bool {
+        let Some(offset) = slot.checked_sub(MAX_DIRENTS + START) else {
+            return false;
+        };
+        offset < WIDTH * TASKS
+            && offset.is_multiple_of(WIDTH)
+            && !self.published_leader(offset / WIDTH)
+    }
+
+    /// Both aliases change together. A recycled slot has a new node
+    /// generation, even on a proc remount with the same numeric TID.
     pub fn set_caller(&mut self, task: usize) {
-        if self.proc_root.is_some() {
-            let i = MAX_DIRENTS + START + task * WIDTH;
-            self.proc_alias = self.entries[i].as_ref().expect("published caller").name;
-            self.inodes[MAX_INODES + SELF].metadata.size = self.proc_alias.len.into();
+        if self.proc_root.is_none() {
+            return;
         }
+        let slot = MEMBERS + task * WIDTH;
+        let member = self.proc_node(slot);
+        if self.proc_caller == Some(member) {
+            return;
+        }
+        let parent = self.inodes[MAX_INODES + slot].parent;
+        let leader = usize::from(parent.index) - (MAX_INODES + LISTS);
+        let group = self.proc_names[START + leader * WIDTH]
+            .get()
+            .expect("published leader");
+        let tid = self.proc_names[slot].get().expect("published caller");
+        let mut len = 0;
+        for part in [group, b"/task/", tid] {
+            self.proc_alias[len..len + part.len()].copy_from_slice(part);
+            len += part.len();
+        }
+        self.inodes[MAX_INODES + SELF].metadata.size = group.len() as u64;
+        self.inodes[MAX_INODES + THREAD_SELF].metadata.size = len as u64;
+        self.proc_caller = Some(member);
     }
 
     pub fn publish_task(&mut self, task: usize, pid: i32) {
+        self.publish_thread(task, pid, task);
+    }
+
+    pub fn publish_thread(&mut self, task: usize, tid: i32, leader: usize) {
         let Some(root) = self.proc_root else { return };
-        assert!(task < TASKS && pid > 0);
+        assert!(task < TASKS && tid > 0 && leader < TASKS);
         let mut digits = [0; 10];
         let mut at = digits.len();
-        let mut value = pid;
+        let mut value = tid;
         while value > 0 {
             at -= 1;
             digits[at] = b'0' + (value % 10) as u8;
             value /= 10;
         }
-        let start = START + task * WIDTH;
-        let parent = self.publish(start, pid as u32, root, &digits[at..], S_IFDIR | 0o555);
+        let name = &digits[at..];
+        let id = tid as u32;
+        let direct = START + task * WIDTH;
+        let dir = self.publish(direct, id, root, name, S_IFDIR | 0o555);
+        let list = if task == leader {
+            self.publish(LISTS + task, id, dir, b"task", S_IFDIR | 0o555)
+        } else {
+            // The direct entry is lookup-only. It contributes no link
+            // to the count of processes visible at the root.
+            self.touch_dir(root, -1);
+            assert!(self.published_leader(leader));
+            self.proc_node(LISTS + leader)
+        };
+        self.publish_fields(direct, id, dir);
+        let member = MEMBERS + task * WIDTH;
+        let view = self.publish(member, id, list, name, S_IFDIR | 0o555);
+        self.publish_fields(member, id, view);
+    }
+
+    fn publish_fields(&mut self, start: usize, id: u32, parent: Node) {
         for (i, name) in FIELDS.iter().enumerate() {
-            let mode = if i == 0 {
-                S_IFDIR | 0o500
-            } else if *name == b"auxv" {
-                S_IFREG | 0o400
-            } else if *name == b"oom_score_adj" {
-                S_IFREG | 0o644
-            } else {
-                S_IFREG | 0o444
+            let mode = match *name {
+                b"fd" => S_IFDIR | 0o500,
+                b"auxv" => S_IFREG | 0o400,
+                b"oom_score_adj" | b"comm" => S_IFREG | 0o644,
+                _ => S_IFREG | 0o444,
             };
-            self.publish(start + 1 + i, pid as u32, parent, name, mode);
+            self.publish(start + 1 + i, id, parent, name, mode);
         }
     }
 
@@ -324,21 +454,32 @@ impl Vfs<'_> {
         if self.proc_root.is_none() {
             return;
         }
+        let member = MEMBERS + task * WIDTH;
+        for slot in (member..member + WIDTH).rev() {
+            self.withdraw(slot, true);
+        }
+        let leader = self.published_leader(task);
+        if leader {
+            self.withdraw(LISTS + task, true);
+        }
         let start = START + task * WIDTH;
         for slot in (start..start + WIDTH).rev() {
-            let entry = self.entries[MAX_DIRENTS + slot]
-                .take()
-                .expect("published task");
-            let i = MAX_INODES + slot;
-            let inode = self.inodes[i];
-            if inode.kind() == S_IFDIR {
-                self.touch_dir(entry.parent, -1);
-            }
-            self.inodes[i] = Inode {
-                generation: inode.generation,
-                ..Inode::EMPTY
-            };
+            self.withdraw(slot, slot != start || leader);
         }
+    }
+
+    fn withdraw(&mut self, slot: usize, listed: bool) {
+        assert!(self.proc_names[slot].get().is_some());
+        self.proc_names[slot] = ProcName::EMPTY;
+        let i = MAX_INODES + slot;
+        let inode = self.inodes[i];
+        if listed && inode.kind() == S_IFDIR {
+            self.touch_dir(inode.parent, -1);
+        }
+        self.inodes[i] = Inode {
+            generation: inode.generation,
+            ..Inode::EMPTY
+        };
     }
 
     fn publish(
@@ -350,7 +491,7 @@ impl Vfs<'_> {
         mode: u32,
     ) -> Node {
         let i = MAX_INODES + slot;
-        assert!(self.entries[MAX_DIRENTS + slot].is_none());
+        assert!(self.proc_names[slot].get().is_none());
         // A remount can publish the same live pid into a retired slot.
         #[cfg(feature = "disk")]
         let generation = generation.max(
@@ -377,12 +518,7 @@ impl Vfs<'_> {
             parent,
             ..Inode::EMPTY
         };
-        self.entries[MAX_DIRENTS + slot] = Some(DirectoryEntry {
-            serial: 0, // synthetic proc nodes cannot be executed or renamed
-            parent,
-            node,
-            name: Name::new(name).expect("short internal name"),
-        });
+        self.proc_names[slot] = ProcName::new(name);
         if dir {
             self.touch_dir(parent, 1);
         }
@@ -404,6 +540,91 @@ mod tests {
         let cmd = CommandLine::new(&[b'a'; 5000]);
         assert_eq!(cmd.line().len(), 4097);
         assert_eq!(cmd.line().last(), Some(&b'\n'));
+    }
+
+    #[test]
+    fn thread_directories_have_independent_parents_and_invalidate_on_reuse() {
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+        fs.mount_proc(root).unwrap();
+        fs.publish_task(4, 125);
+        let links = fs.stat(root).unwrap().nlink;
+        fs.publish_thread(0, 1004, 4);
+        fs.set_caller(0);
+        let alias = fs.lookup(root, b"thread-self", false).unwrap();
+        assert_eq!(fs.stat(root).unwrap().nlink, links);
+        assert_eq!(fs.stat(alias).unwrap().size, 13);
+        assert_eq!(fs.readlink(alias).unwrap(), b"125/task/1004");
+        let leader = fs.lookup(root, b"self", true).unwrap();
+        let list = fs.lookup(leader, b"task", true).unwrap();
+        assert_eq!(fs.info(list), Ok(Some(Info::Tasks)));
+        assert_eq!(fs.stat(list).unwrap().nlink, 4);
+        assert_eq!(fs.lookup(root, b"thread-self/..", true), Ok(list));
+        assert_eq!(fs.lookup(root, b"1004/..", true), Ok(root));
+        assert_eq!(fs.lookup(list, b"125/task", true), Err(ENOENT));
+        let stat = fs.lookup(leader, b"stat", true).unwrap();
+        assert_eq!(fs.info(stat), Ok(Some(Info::Stat(4))));
+        let stat = fs.lookup(list, b"125/stat", true).unwrap();
+        assert_eq!(fs.info(stat), Ok(Some(Info::ThreadStat(4))));
+        let direct = fs.lookup(root, b"1004/stat", true).unwrap();
+        assert_eq!(fs.info(direct), Ok(Some(Info::ThreadStat(0))));
+        let old = fs
+            .open(root, b"thread-self/comm", OpenOptions::default())
+            .unwrap();
+        assert_eq!(fs.info(old), Ok(Some(Info::Comm(0))));
+        let mut buf = [0; 80];
+        let n = fs.path_of(old, &mut buf).unwrap();
+        assert_eq!(&buf[..n], b"/proc/125/task/1004/comm");
+        let mut cookie = 0;
+        let mut leaders = 0;
+        while let Some(entry) = fs.next_dirent(root, cookie).unwrap() {
+            assert_ne!(entry.name, b"1004");
+            leaders += usize::from(entry.name == b"125");
+            assert!(entry.next > cookie);
+            cookie = entry.next;
+        }
+        assert_eq!(leaders, 1);
+        fs.unpublish_task(0);
+        assert_eq!(fs.stat(list).unwrap().nlink, 3);
+        fs.publish_thread(0, 1005, 4);
+        fs.set_caller(0);
+        assert_eq!(fs.readlink(alias).unwrap(), b"125/task/1005");
+        assert_eq!(fs.info(direct), Err(ENOENT));
+        assert_eq!(fs.writable_proc_file(old), Err(ENOENT));
+        assert_eq!(fs.path_of(old, &mut buf), Err(ENOENT));
+        fs.release(old).unwrap();
+        fs.set_caller(4);
+        assert_eq!(fs.readlink(alias).unwrap(), b"125/task/125");
+        fs.unpublish_task(0);
+        fs.unpublish_task(4);
+    }
+
+    #[cfg(feature = "disk")]
+    #[test]
+    fn remount_with_lower_and_higher_worker_slots_preserves_no_stale_aliases() {
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+        let mut old = None;
+        let links = fs.stat(root).unwrap().nlink;
+        for flags in [0, MS_RDONLY] {
+            fs.mount_proc_flags(root, flags).unwrap();
+            fs.publish_task(2, 99);
+            fs.publish_thread(1, 100, 2);
+            fs.publish_thread(3, 101, 2);
+            fs.set_caller(3);
+            let node = fs.lookup(root, b"thread-self/comm", true).unwrap();
+            if let Some(prior) = old {
+                assert_ne!(node, prior);
+                assert_eq!(fs.info(prior), Err(ENOENT));
+                assert_eq!(fs.writable_proc_file(node), Err(30));
+            } else {
+                assert_eq!(fs.writable_proc_file(node), Ok(Some(Writable::Comm(3))));
+            }
+            assert_eq!(fs.stat(root).unwrap().nlink, links + 2);
+            fs.umount_proc(root).unwrap();
+            assert_eq!(fs.stat(root).unwrap().nlink, links);
+            old = Some(node);
+        }
     }
 
     #[test]
@@ -473,10 +694,13 @@ mod tests {
         fs.unpublish_task(2);
         fs.publish_task(2, 8);
         fs.set_caller(2);
-        assert_eq!(fs.writable_proc_oom_task(old), Err(ENOENT));
+        assert_eq!(fs.writable_proc_file(old), Err(ENOENT));
         let new = fs.lookup(root, b"self/oom_score_adj", true).unwrap();
         assert_ne!(old, new);
-        assert_eq!(fs.writable_proc_oom_task(new), Ok(Some(2)));
+        assert_eq!(
+            fs.writable_proc_file(new),
+            Ok(Some(Writable::OomScoreAdj(2)))
+        );
         fs.release(old).unwrap();
 
         let mut fs = Vfs::new(&mut []);

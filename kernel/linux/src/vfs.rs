@@ -322,7 +322,11 @@ pub struct Vfs<'a> {
     now: Timespec,
     proc_root: Option<Node>,
     proc_flags: usize,
-    proc_alias: Name,
+    proc_names: tables::ProcNames<'a>,
+    // Both proc links share a prefix. Each symlink inode carries its
+    // own length. Two positive i32s and "/task/" fit in 26 bytes.
+    proc_alias: [u8; 26],
+    proc_caller: Option<Node>,
     #[cfg(feature = "disk")]
     tmpfs: [Option<tmpfs::Mount>; tmpfs::SLOTS],
     #[cfg(feature = "disk")]
@@ -343,22 +347,24 @@ impl<'a> Vfs<'a> {
         #[cfg(all(feature = "disk", target_os = "none"))] tables: &'a mut DiskTables,
     ) -> Self {
         #[cfg(all(feature = "disk", target_os = "none"))]
-        let (inodes, entries, detached, disk_attrs, directory_slots, notifications) =
+        let (inodes, entries, proc_names, detached, disk_attrs, directory_slots, notifications) =
             tables.reset();
         #[cfg(all(feature = "disk", not(feature = "large-root"), target_os = "none"))]
         let () = directory_slots;
         #[cfg(all(feature = "disk", not(target_os = "none")))]
-        let (mut inodes, entries, detached, disk_attrs, notifications) = (
+        let (mut inodes, entries, proc_names, detached, disk_attrs, notifications) = (
             tables::filled(Inode::EMPTY),
             tables::filled(None),
+            tables::filled(info::ProcName::EMPTY),
             tables::filled(Name::EMPTY),
             tables::filled(None),
             tables::filled(inotify::State::EMPTY),
         );
         #[cfg(not(feature = "disk"))]
-        let (mut inodes, entries, detached) = (
+        let (mut inodes, entries, proc_names, detached) = (
             [Inode::EMPTY; MAX_INODES + info::SLOTS],
-            [None; MAX_DIRENTS + info::SLOTS],
+            [None; MAX_DIRENTS],
+            [info::ProcName::EMPTY; info::SLOTS],
             [Name::EMPTY; MAX_INODES],
         );
         let capacity = ram.len().min(crate::layout::FILE_ARENA);
@@ -386,7 +392,9 @@ impl<'a> Vfs<'a> {
             now: Timespec::ZERO,
             proc_root: None,
             proc_flags: 0,
-            proc_alias: Name::EMPTY,
+            proc_names,
+            proc_alias: [0; 26],
+            proc_caller: None,
             #[cfg(feature = "disk")]
             tmpfs: [const { None }; tmpfs::SLOTS],
             #[cfg(feature = "disk")]
@@ -480,7 +488,7 @@ impl<'a> Vfs<'a> {
     }
 
     fn entry_index(&self, parent: Node, name: &[u8]) -> Option<usize> {
-        self.entry_slots_from(parent, 0).find(|&slot| {
+        self.regular_entry_slots_from(parent, 0).find(|&slot| {
             self.entries[slot]
                 .as_ref()
                 .is_some_and(|e| e.name.bytes() == name)
@@ -509,23 +517,27 @@ impl<'a> Vfs<'a> {
         slots
     }
 
-    fn entry_slots_from(&self, parent: Node, from: usize) -> impl Iterator<Item = usize> + '_ {
-        let special_end = if parent.special() || self.proc_root == Some(parent) {
-            self.entries.len()
-        } else {
-            MAX_DIRENTS
-        };
-        self.regular_entry_slots_from(parent, from).chain(
-            (from.max(MAX_DIRENTS)..special_end).filter(move |&slot| {
-                self.entries[slot]
+    // Directory cookies span the ordinary table and the synthetic proc
+    // names. Only an ordinary entry has a serial and can be renamed.
+    fn children_from(
+        &self,
+        parent: Node,
+        from: usize,
+    ) -> impl Iterator<Item = (usize, Node, &[u8])> + '_ {
+        self.regular_entry_slots_from(parent, from)
+            .map(|slot| {
+                let entry = self.entries[slot]
                     .as_ref()
-                    .is_some_and(|e| e.parent == parent)
-            }),
-        )
+                    .expect("indexed directory entry");
+                (slot, entry.node, entry.name.bytes())
+            })
+            .chain(self.proc_entries_from(parent, from))
     }
 
     fn child(&self, parent: Node, name: &[u8]) -> Option<Node> {
-        self.entries[self.entry_index(parent, name)?].map(|entry| entry.node)
+        self.children_from(parent, 0)
+            .find(|(_, _, n)| *n == name)
+            .map(|(_, node, _)| node)
     }
 
     pub fn lookup(&self, base: Node, path: &[u8], follow_final: bool) -> Result<Node> {
@@ -601,18 +613,17 @@ impl<'a> Vfs<'a> {
             let node = match component {
                 b"." => Some(current),
                 b".." => Some(resolve.parent(base, current, parent.parent)?),
-                _ => {
-                    dirent = self
-                        .entry_index(current, component)
-                        .and_then(|i| self.entries[i].as_ref());
-                    dirent.map(|e| {
+                _ => self
+                    .children_from(current, 0)
+                    .find(|(_, _, name)| *name == component)
+                    .map(|(slot, node, _)| {
+                        dirent = self.entries.get(slot).and_then(Option::as_ref);
                         #[cfg(feature = "disk")]
-                        if let Some(mount) = self.tmpfs_covering(e.node) {
+                        if let Some(mount) = self.tmpfs_covering(node) {
                             return mount.root;
                         }
-                        e.node
-                    })
-                }
+                        node
+                    }),
             };
             let Some(node) = node else {
                 resolve.check_magic(self, current, component, trailing || follow_final)?;
@@ -929,12 +940,12 @@ impl<'a> Vfs<'a> {
             if options.require_owner && self.inode(node)?.metadata.uid != 0 {
                 return Err(EPERM);
             }
-            let proc_oom =
-                (options.write || options.truncate) && self.writable_proc_oom_task(node)?.is_some();
-            if (options.write || options.truncate) && !proc_oom {
+            let proc_write =
+                (options.write || options.truncate) && self.writable_proc_file(node)?.is_some();
+            if (options.write || options.truncate) && !proc_write {
                 self.writable(node)?;
             }
-            let truncate = options.truncate && !proc_oom;
+            let truncate = options.truncate && !proc_write;
             #[cfg(feature = "large-root")]
             let truncate = if let Some((_, field)) = self.cgroup_file(node) {
                 if (options.read && !field.readable())
@@ -1221,7 +1232,7 @@ impl<'a> Vfs<'a> {
     }
 
     fn has_children(&self, dir: Node) -> bool {
-        self.entry_slots_from(dir, 0).next().is_some()
+        self.children_from(dir, 0).next().is_some()
     }
 
     fn check_directory_removal(&self, dir: Node) -> Result<()> {
@@ -1381,20 +1392,20 @@ impl<'a> Vfs<'a> {
             }
             let parent = self.dir(node)?.parent;
             let name = self
-                .entry_slots_from(parent, 0)
-                .filter_map(|slot| self.entries[slot].as_ref())
-                .find(|entry| entry.node == node)
-                .map(|entry| &entry.name)
+                .children_from(parent, 0)
+                .find(|(_, target, _)| *target == node)
+                .map(|(_, _, name)| name)
                 .or_else(|| {
                     self.detached
                         .get(usize::from(node.index))
                         .filter(|name| include_detached && name.len != 0)
+                        .map(Name::bytes)
                 })
                 .ok_or(ENOENT)?;
             let end = index;
-            index = index.checked_sub(name.bytes().len() + 1).ok_or(ERANGE)?;
+            index = index.checked_sub(name.len() + 1).ok_or(ERANGE)?;
             buf[index] = b'/';
-            buf[index + 1..end].copy_from_slice(name.bytes());
+            buf[index + 1..end].copy_from_slice(name);
             node = parent;
         }
         let len = buf.len() - index;
@@ -1405,8 +1416,15 @@ impl<'a> Vfs<'a> {
     /// One current directory entry for a retained inode. Directories have
     /// unique parents. A multiply-linked file uses its first live name.
     pub fn path_of(&self, node: Node, buf: &mut [u8]) -> Result<usize> {
-        if self.inode(node)?.kind() == S_IFDIR {
+        let inode = self.inode(node)?;
+        if inode.kind() == S_IFDIR {
             return self.getcwd(node, buf).map(|n| n - 1);
+        }
+        if node.special() {
+            let name = self.proc_names[usize::from(node.index) - MAX_INODES]
+                .get()
+                .ok_or(ENOENT)?;
+            return self.entry_path(inode.parent, name, buf, false);
         }
         let entry = self
             .entries
@@ -1414,7 +1432,7 @@ impl<'a> Vfs<'a> {
             .flatten()
             .find(|e| e.node == node)
             .ok_or(ENOENT)?;
-        self.entry_path(entry, buf, false)
+        self.entry_path(entry.parent, entry.name.bytes(), buf, false)
     }
 
     /// A proc fd link names the opened alias for its whole lifetime.
@@ -1424,19 +1442,23 @@ impl<'a> Vfs<'a> {
             .iter()
             .flatten()
             .any(|e| e.same_entry(entry));
-        self.entry_path(entry, buf, deleted)
+        self.entry_path(entry.parent, entry.name.bytes(), buf, deleted)
     }
 
-    fn entry_path(&self, entry: &DirectoryEntry, buf: &mut [u8], deleted: bool) -> Result<usize> {
-        let mut pos = self.directory_path(entry.parent, buf, deleted)? - 1;
+    fn entry_path(
+        &self,
+        parent: Node,
+        name: &[u8],
+        buf: &mut [u8],
+        deleted: bool,
+    ) -> Result<usize> {
+        let mut pos = self.directory_path(parent, buf, deleted)? - 1;
         if pos > 1 {
             *buf.get_mut(pos).ok_or(ERANGE)? = b'/';
             pos += 1
         }
-        let end = pos + entry.name.bytes().len();
-        buf.get_mut(pos..end)
-            .ok_or(ERANGE)?
-            .copy_from_slice(entry.name.bytes());
+        let end = pos + name.len();
+        buf.get_mut(pos..end).ok_or(ERANGE)?.copy_from_slice(name);
         if deleted {
             let suffix = b" (deleted)";
             buf.get_mut(end..end + suffix.len())
@@ -1456,13 +1478,13 @@ impl<'a> Vfs<'a> {
                 let Ok(offset) = usize::try_from(offset - 2) else {
                     return Ok(None);
                 };
-                let Some(index) = self.entry_slots_from(node, offset).next() else {
+                let Some((index, target, name)) = self
+                    .children_from(node, offset)
+                    .find(|(slot, _, _)| !self.hidden_thread(*slot))
+                else {
                     return Ok(None);
                 };
-                let entry = self.entries[index]
-                    .as_ref()
-                    .expect("indexed directory entry");
-                (entry.node, entry.name.bytes(), index as u64 + 3)
+                (target, name, index as u64 + 3)
             }
         };
         let inode = self.inode(node)?;
@@ -1533,7 +1555,7 @@ impl<'a> Vfs<'a> {
         if mask & !7 != 0 {
             return Err(EINVAL);
         }
-        if mask & 2 != 0 && self.writable_proc_oom_task(node)?.is_none() {
+        if mask & 2 != 0 && self.writable_proc_file(node)?.is_none() {
             self.writable(node)?;
         }
         if mask & 1 != 0
@@ -1586,7 +1608,7 @@ impl<'a> Vfs<'a> {
 
     fn data(&self, inode: &Inode) -> &[u8] {
         if inode.kind() == S_IFLNK && inode.metadata.ino & (1 << 62) != 0 {
-            return self.proc_alias.bytes();
+            return &self.proc_alias[..inode.metadata.size as usize];
         }
         let extent = inode.data;
         &self.ram[extent.start..extent.start + extent.len]
