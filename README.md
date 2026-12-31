@@ -14,8 +14,9 @@ The x86-64 Linux personality boots on QEMU's `pc-q35-9.2` board with
 native static x86-64 Linux programs. The serial image runs BusyBox 1.37.0
 as PID 1 and starts an ash shell on `/dev/ttyS0`.
 
-With the pinned x86-64 BusyBox at `~/keruba-oracle/x86_64/guestbin/busybox`,
-run these commands on an x86-64 Linux machine with KVM access.
+[Build the pinned reference inputs](compat/x86_64/README.md#build-the-reference-inputs)
+to put BusyBox at `~/keruba-oracle/x86_64/guestbin/busybox`. On an
+x86-64 Linux machine with KVM access, run
 
 ```sh
 rustup target add x86_64-unknown-none
@@ -41,8 +42,10 @@ shuts down. The SSH command boots from RAM, mounts the image at `/mnt`
 and uses disposable keys with a loopback-only port. Linux hosts use
 local e2fsprogs on private copies and the pinned native `dropbearkey`.
 Keep `dropbear` and `dropbearkey` alongside the x86-64 BusyBox.
-The x86-64 guest has also passed a four-boot SSH disk exchange with Linux
-and the native process, signal, timer and SMP probes on KVM.
+The x86-64 guest has also passed a four-boot SSH disk exchange with Linux,
+the installer and application archive exchange, and the native process,
+signal, timer and SMP probes on KVM. See the
+[comparison commands](compat/x86_64/README.md#run-a-comparison).
 
 ## Run BusyBox on Keruba
 
