@@ -12,6 +12,8 @@ pub(crate) struct Mounts {
     #[cfg(feature = "disk")]
     pub pts_flags: usize,
     pub cmdline: vfs::info::CommandLine,
+    #[cfg(feature = "large-root")]
+    pub boot_id: Option<[u8; 16]>,
 }
 #[cfg(not(test))]
 impl Mounts {
@@ -21,6 +23,8 @@ impl Mounts {
             cmdline,
             #[cfg(feature = "disk")]
             pts_flags: 0,
+            #[cfg(feature = "large-root")]
+            boot_id: None,
         }
     }
 }

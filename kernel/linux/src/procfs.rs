@@ -16,6 +16,25 @@ use keruba_linux::{
 #[path = "proc_mounts.rs"]
 mod mounts;
 
+#[cfg(feature = "large-root")]
+fn boot_uuid(mut bytes: [u8; 16]) -> [u8; 37] {
+    const HEX: &[u8] = b"0123456789abcdef";
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let mut out = [b'-'; 37];
+    let mut at = 0;
+    for (i, b) in bytes.into_iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            at += 1;
+        }
+        out[at] = HEX[(b >> 4) as usize];
+        out[at + 1] = HEX[(b & 15) as usize];
+        at += 2;
+    }
+    out[36] = b'\n';
+    out
+}
+
 const MAX_ARGV: usize = 4096;
 const TICK_NS: u64 = 10_000_000; // AT_CLKTCK = 100
 
@@ -94,7 +113,7 @@ impl Usage {
         let mut result = [0; 144];
         for (time, field) in [self.user, self.kernel]
             .into_iter()
-            .zip(result.chunks_exact_mut(16))
+            .zip(result.as_chunks_mut::<16>().0.iter_mut())
         {
             field[..8].copy_from_slice(&(time / 1_000_000_000).to_le_bytes());
             field[8..].copy_from_slice(&(time % 1_000_000_000 / 1_000).to_le_bytes());
@@ -307,6 +326,23 @@ impl Kernel<'_> {
             }
             #[cfg(feature = "large-root")]
             Info::Cgroup(i) => return self.read_proc_cgroup(i, offset, out),
+            #[cfg(feature = "large-root")]
+            Info::Control(control) => {
+                use keruba_linux::{fd, vfs::info::Control};
+                match control {
+                    Control::Directory=>return Err(21),
+                    Control::BootId=>text.push(&boot_uuid(self.mounts.boot_id.ok_or(61)?)),
+                    Control::Hostname=>{
+                        let end=self.hostname.iter().position(|&b|b==0).unwrap_or(self.hostname.len());
+                        text.push(&self.hostname[..end]).and_then(|()|text.push(b"\n"))
+                    }
+                    Control::OsType=>text.push(b"Keruba\n"),
+                    Control::OsRelease=>text.push(concat!(env!("CARGO_PKG_VERSION"),"\n").as_bytes()),
+                    Control::PidMax=>writeln!(text,"{}",i32::MAX),
+                    Control::OpenFiles=>writeln!(text,"{}",fd::MAX_FDS),
+                    Control::FileMax=>writeln!(text,"{}",fd::MAX_OFD),
+                }
+            }
             Info::BootCommandLine => return Ok(slice_at(self.mounts.cmdline.line(), offset, out)),
             Info::CpuInfo => cpuinfo(&mut text, self.cpus),
             Info::CpuStat => cpu_stat(&mut text, &self.stats, self.cpus, memory::nanos()),
@@ -353,6 +389,19 @@ impl Kernel<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(feature = "large-root")]
+    fn boot_id_preserves_random_bits_and_marks_uuid_variant_and_version() {
+        assert_eq!(
+            &boot_uuid([0; 16]),
+            b"00000000-0000-4000-8000-000000000000\n"
+        );
+        assert_eq!(
+            &boot_uuid([0xff; 16]),
+            b"ffffffff-ffff-4fff-bfff-ffffffffffff\n"
+        );
+    }
 
     #[test]
     fn renaming_a_task_keeps_argv_and_clears_the_old_suffix() {

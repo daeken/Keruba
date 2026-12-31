@@ -54,7 +54,16 @@ const CMDLINE: usize = CPUSTAT + 1;
 const MOUNTS: usize = CMDLINE + 1;
 #[cfg(feature = "disk")]
 const FILESYSTEMS: usize = MOUNTS + 1;
-pub(super) const SLOTS: usize = CMDLINE + 1 + 2 * cfg!(feature = "disk") as usize;
+#[cfg(feature = "large-root")]
+#[path = "info/control.rs"]
+mod control;
+#[cfg(feature = "large-root")]
+pub use control::Control;
+#[cfg(feature = "large-root")]
+const CONTROL_SLOTS: usize = control::COUNT;
+#[cfg(not(feature = "large-root"))]
+const CONTROL_SLOTS: usize = 0;
+pub(super) const SLOTS: usize = CMDLINE + 1 + 2 * cfg!(feature = "disk") as usize + CONTROL_SLOTS;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Info {
@@ -77,6 +86,8 @@ pub enum Info {
     Cgroup(usize),
     #[cfg(feature = "large-root")]
     MountInfo,
+    #[cfg(feature = "large-root")]
+    Control(Control),
 }
 
 /// Namespace-local identity shared by stat, statx and proc mountinfo.
@@ -142,6 +153,10 @@ impl Vfs<'_> {
         let Some(i) = self.inode_index(node)?.checked_sub(MAX_INODES) else {
             return Ok(None);
         };
+        #[cfg(feature = "large-root")]
+        if let Some(entry) = control::at(i) {
+            return Ok(Some(Info::Control(entry)));
+        }
         match i {
             SELF => Ok(None),
             UPTIME => Ok(Some(Info::Uptime)),
@@ -205,6 +220,8 @@ impl Vfs<'_> {
         self.publish(MOUNTS, 1, root, b"mounts", S_IFREG | 0o444);
         #[cfg(feature = "disk")]
         self.publish(FILESYSTEMS, 1, root, b"filesystems", S_IFREG | 0o444);
+        #[cfg(feature = "large-root")]
+        self.publish_controls(root);
         Ok(())
     }
 

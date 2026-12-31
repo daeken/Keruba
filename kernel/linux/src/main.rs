@@ -356,6 +356,12 @@ fn start(boot: memory::Boot) -> ! {
         load: system::LoadAverage::new(memory::nanos()),
         hostname: system::INITIAL_HOSTNAME,
     };
+    #[cfg(feature = "large-root")]
+    {
+        // Independent from AT_RANDOM. The boot ID remains stable when
+        // proc is unmounted and mounted again.
+        kernel.mounts.boot_id = kernel.net.seed().expect("boot ID entropy");
+    }
     kernel.tasks[0] = init;
     kernel.run()
 }
