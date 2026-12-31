@@ -566,6 +566,20 @@ obligations, ten concern the Linux personality and platform. User copies need st
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The full verifier passed at `df7defa`, the kernel used for the
+  [final LTP comparison](../compat/results/ltp-20260930/after/), and
+  again at `a28054c` with the stronger [shared mapping proof](../verification/shared-budget/README.md).
+  Both runs checked the same kernel code. Verus reported 846 and
+  847 verified items respectively across the same 27 linked suites.
+  Both rejected 254 altered variants, six leaf changes and eight
+  user-copy changes. The standalone suites and their host tests
+  passed on both revisions.
+- The strengthened proof extends an existing claim. Given accurate
+  page counts, fresh anonymous pages consume one shared slot each
+  and leave file writeback reservations unchanged. The proof does
+  not establish the accuracy of the counts, the lifetime of aliases
+  after a fork or page-table updates. The [Ubuntu tests](../compat/ubuntu/cloud.md#exercise-syscalls-from-ubuntu-python)
+  exercise shared and private memory across a fork on both platforms.
 - The [q35 bank proof](../verification/x86-banks/README.md) checked
   the two-bank and four-bank builds separately. Each reported 60
   verified items. Nine changed implementations failed verification.
