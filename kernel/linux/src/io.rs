@@ -434,7 +434,13 @@ impl Kernel<'_> {
         {
             return Ok(ready);
         }
-        self.ready_target(self.fd_target(fd)?)
+        let target = self.fd_target(fd)?;
+        let ready = self.ready_target(target)?;
+        #[cfg(feature = "disk")]
+        if ready & POLLIN != 0 && let Target::Event(fd::EventTarget::Poller(poller)) = target {
+            self.files.mount_poll_poller(poller, self.task().pid, self.mounts.epoch);
+        }
+        Ok(ready)
     }
     fn ready_target(&self, target: Target) -> Result<u16> {
         if let Target::Pty { id, master, .. } = target {

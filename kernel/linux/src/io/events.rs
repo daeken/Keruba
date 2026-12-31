@@ -187,7 +187,7 @@ impl Kernel<'_> {
 
     fn epoll_delivered(&mut self, poller: usize, events: &[Delivery]) {
         #[cfg(feature = "disk")]
-        self.files.mount_poll_delivered(events, self.mounts.epoch);
+        self.files.mount_poll_delivered(events, self.task().pid, self.mounts.epoch);
         self.files.epoll_delivered(poller, events);
     }
 
