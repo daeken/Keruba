@@ -3,6 +3,8 @@ use super::vfs::{DirectoryEntry, Node, Vfs};
 use event::{ClockSample, Control, Delivery, Events, Key, MAX_WATCHES, Readiness, TimerSpec};
 
 pub mod event;
+#[cfg(feature = "large-root")]
+pub mod mount_context;
 #[cfg(keruba_network)]
 mod scm;
 #[cfg(keruba_network)]
@@ -128,6 +130,8 @@ pub struct Files {
     ofds: [Option<Ofd>; MAX_OFD],
     pipes: [Pipe; MAX_PIPES],
     events: Events,
+    #[cfg(feature = "large-root")]
+    mount_contexts: [Option<mount_context::Context>; mount_context::CONTEXTS],
 }
 impl Files {
     pub const fn new() -> Self {
@@ -136,6 +140,8 @@ impl Files {
             ptys: crate::pty::Ptys::new(),
             pipes: [Pipe::EMPTY; MAX_PIPES],
             events: Events::new(),
+            #[cfg(feature = "large-root")]
+            mount_contexts: [const { None }; mount_context::CONTEXTS],
         }
     }
     fn index(fds: &Fds, fd: i32) -> Result<usize> {
@@ -480,6 +486,8 @@ impl Files {
             Target::File(node) => fs.release(node)?,
             #[cfg(feature = "disk")]
             Target::Event(EventTarget::Inotify(id)) => fs.inotify_close(id)?,
+            #[cfg(feature = "large-root")]
+            Target::Event(EventTarget::MountContext(id)) => self.close_mount_context(id, fs)?,
             Target::Socket(id) => socket_closed(id),
             Target::Pty { node, id, master } => {
                 self.ptys.close(id, master, fs)?;

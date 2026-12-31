@@ -6,6 +6,9 @@ use keruba_linux::{
     vfs::{self, DirectoryEntry, Node, ROOT, Result, S_IFCHR, info::Info},
 };
 
+#[cfg(feature = "large-root")]
+mod api;
+
 #[derive(Default)]
 pub(crate) struct Mounts {
     pts: Option<Node>,
@@ -75,6 +78,10 @@ impl Kernel<'_> {
             Some(_) => return Err(20),
             None => self.fs.chdir(cwd, &name[..n])?,
         };
+        #[cfg(feature = "large-root")]
+        if self.fs.on_detached_tmpfs(root) {
+            return Err(BUSY);
+        }
         const PROC_FLAGS: usize = vfs::MS_NOSUID | vfs::MS_NODEV | vfs::MS_NOEXEC;
         let allowed = MS_SILENT
             | match &kind[..k] {
@@ -253,7 +260,9 @@ impl Kernel<'_> {
     #[cfg(feature = "disk")]
     pub(crate) fn umount(&mut self, a: [usize; 6]) -> Result<usize> {
         const UMOUNT_NOFOLLOW: usize = 8;
-        if a[1] & !UMOUNT_NOFOLLOW != 0 {
+        const MNT_DETACH: usize = 2;
+        let allowed = UMOUNT_NOFOLLOW | if cfg!(feature = "large-root") { MNT_DETACH } else { 0 };
+        if a[1] & !allowed != 0 {
             return Err(22);
         }
         let mut name = [0; 4096];
@@ -261,6 +270,14 @@ impl Kernel<'_> {
         let root = self
             .fs
             .lookup(self.task().cwd, &name[..n], a[1] & UMOUNT_NOFOLLOW == 0)?;
+        #[cfg(feature = "large-root")]
+        if a[1] & MNT_DETACH != 0 {
+            if self.mounts.pts.is_some_and(|pts| self.fs.directory_within(pts, root)) {
+                return Err(BUSY);
+            }
+            self.fs.detach_tmpfs(root)?;
+            return Ok(0);
+        }
         if self.fs.tmpfs_for(root).is_some_and(|m| m.root == root) {
             if self
                 .mounts

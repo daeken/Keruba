@@ -26,6 +26,8 @@ pub enum EventTarget {
     Signal(usize),
     Timer(usize),
     Pid(usize),
+    #[cfg(feature = "large-root")]
+    MountContext(usize),
     #[cfg(feature = "disk")]
     Inotify(usize),
 }
@@ -38,6 +40,8 @@ impl EventTarget {
             Self::Signal(_) => b"anon_inode:[signalfd]",
             Self::Timer(_) => b"anon_inode:[timerfd]",
             Self::Pid(_) => b"anon_inode:[pidfd]",
+            #[cfg(feature = "large-root")]
+            Self::MountContext(_) => b"anon_inode:fscontext",
             #[cfg(feature = "disk")]
             Self::Inotify(_) => b"anon_inode:inotify",
         }
@@ -306,6 +310,8 @@ impl Events {
                 self.timer_count -= 1;
             }
             Some(EventTarget::Pid(id)) => self.pids[id] = None,
+            #[cfg(feature = "large-root")]
+            Some(EventTarget::MountContext(_)) => {}
             #[cfg(feature = "disk")]
             Some(EventTarget::Inotify(_)) => {}
             None => {}
@@ -347,6 +353,8 @@ impl Events {
             EventTarget::Signal(_) => 0,
             EventTarget::Timer(id) => self.timers[id].map_or(0, Timer::ready),
             EventTarget::Pid(_) => 0,
+            #[cfg(feature = "large-root")]
+            EventTarget::MountContext(_) => 0,
             #[cfg(feature = "disk")]
             EventTarget::Inotify(_) => 0,
         }

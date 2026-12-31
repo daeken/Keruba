@@ -7,16 +7,18 @@ pub const S_IFSOCK: u32 = 0o140000;
 pub const MS_NOATIME: usize = 1 << 10;
 pub const MS_RELATIME: usize = 1 << 21;
 pub const MS_STRICTATIME: usize = 1 << 24;
+pub const MS_NOSYMFOLLOW: usize = 1 << 8;
+pub const MS_RDONLY: usize = 1;
 pub const FLAGS: usize = MS_NOSUID
     | MS_NODEV
     | MS_NOEXEC
     | MS_STRICTATIME
     | if cfg!(feature = "large-root") {
-        MS_NOATIME | MS_RELATIME
+        MS_NOATIME | MS_RELATIME | MS_NOSYMFOLLOW
     } else {
         0
     };
-pub(super) const SLOTS: usize = if cfg!(feature = "large-root") { 8 } else { 1 };
+pub(super) const SLOTS: usize = if cfg!(feature = "large-root") { 16 } else { 1 };
 const _: () = assert!(SLOTS <= u8::MAX as usize);
 pub(super) type Slot = core::num::NonZeroU8;
 // Anonymous minors 1 through 3 belong to the RAM root, proc and devpts.
@@ -24,7 +26,7 @@ pub(super) const FIRST_ID: u32 = 4;
 const MAX_ID: u32 = (1 << 20) - 1;
 const EOPNOTSUPP: i32 = 95;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Options {
     mode: Option<u32>,
     bytes: Option<usize>,
@@ -38,13 +40,22 @@ impl Options {
             return Ok(options);
         }
         for option in data.split(|&b| b == b',') {
-            if let Some(value) = option.strip_prefix(b"mode=") {
+            let split = option.iter().position(|&b| b == b'=').ok_or(EOPNOTSUPP)?;
+            options.set(&option[..split], &option[split + 1..])?;
+        }
+        Ok(options)
+    }
+
+    pub fn set(&mut self, key: &[u8], value: &[u8]) -> Result<()> {
+        match key {
+            b"mode" => {
                 let mode = number(value, 8)?;
                 if mode > PERMS as usize {
                     return Err(EINVAL);
                 }
-                options.mode = Some(mode as u32);
-            } else if let Some(value) = option.strip_prefix(b"size=") {
+                self.mode = Some(mode as u32);
+            }
+            b"size" => {
                 let size = if let Some(percent) = value.strip_suffix(b"%") {
                     let percent = number(percent, 10)?;
                     if percent > 100 {
@@ -54,14 +65,12 @@ impl Options {
                 } else {
                     scaled(value)?
                 };
-                options.bytes = Some(size);
-            } else if let Some(value) = option.strip_prefix(b"nr_inodes=") {
-                options.inodes = Some(scaled(value)?);
-            } else {
-                return Err(EOPNOTSUPP);
+                self.bytes = Some(size);
             }
+            b"nr_inodes" => self.inodes = Some(scaled(value)?),
+            _ => return Err(EOPNOTSUPP),
         }
-        Ok(options)
+        Ok(())
     }
 }
 
@@ -107,7 +116,7 @@ pub struct Mount {
     pub pages: usize,
     pub inodes: usize,
     pub mode: u32,
-    pub(super) covered: Node,
+    pub(super) covered: Option<Node>,
     slot: Slot,
     id: u32,
     readonly: bool,
@@ -126,7 +135,7 @@ impl Mount {
     }
 
     pub fn readonly(&self) -> bool {
-        self.readonly
+        self.readonly || self.flags & MS_RDONLY != 0
     }
 
     pub(super) fn relatime(&self) -> bool {
@@ -153,7 +162,10 @@ impl Vfs<'_> {
     }
 
     pub fn tmpfs_mounts(&self) -> impl Iterator<Item = &Mount> {
-        self.tmpfs.iter().flatten()
+        self.tmpfs
+            .iter()
+            .flatten()
+            .filter(|mount| mount.covered.is_some())
     }
 
     pub fn tmpfs_for(&self, node: Node) -> Option<&Mount> {
@@ -162,11 +174,15 @@ impl Vfs<'_> {
     }
 
     pub(super) fn tmpfs_covering(&self, node: Node) -> Option<&Mount> {
-        self.tmpfs_mounts().find(|m| m.covered == node)
+        self.tmpfs_mounts().find(|m| m.covered == Some(node))
     }
 
     pub fn on_tmpfs(&self, node: Node) -> bool {
         self.tmpfs_for(node).is_some()
+    }
+
+    pub fn on_detached_tmpfs(&self, node: Node) -> bool {
+        self.tmpfs_for(node).is_some_and(|mount| mount.covered.is_none())
     }
 
     pub fn directory_within(&self, mut node: Node, ancestor: Node) -> bool {
@@ -177,6 +193,9 @@ impl Vfs<'_> {
             let Ok(dir) = self.dir(node) else {
                 return false;
             };
+            if dir.parent == node {
+                return false;
+            }
             node = dir.parent;
         }
         true
@@ -189,27 +208,46 @@ impl Vfs<'_> {
         flags: usize,
         options: Options,
     ) -> Result<()> {
+        let parent = self.tmpfs_mount_parent(covered)?;
+        if (!cfg!(feature = "large-root") && !self.on_ext4(covered)) || flags & !FLAGS != 0 {
+            return Err(EOPNOTSUPP);
+        }
+        self.create_tmpfs(Some((covered, parent)), label, flags, options)?;
+        Ok(())
+    }
+
+    fn tmpfs_mount_parent(&self, covered: Node) -> Result<Node> {
         let dir = self.dir(covered)?;
-        let parent = dir.parent;
         if covered == ROOT
             || covered.special()
+            || self.on_detached_tmpfs(covered)
             || self
                 .ext4_root()
                 .is_some_and(|root| self.directory_within(root, covered))
             || dir.metadata.nlink == 0
-            || self
-                .tmpfs_mounts()
-                .any(|mount| mount.root == covered || self.directory_within(mount.covered, covered))
+            || self.tmpfs_mounts().any(|mount| {
+                mount.root == covered
+                    || mount
+                        .covered
+                        .is_some_and(|node| self.directory_within(node, covered))
+            })
             || self
                 .proc_root
                 .is_some_and(|root| self.directory_within(root, covered))
         {
             return Err(EBUSY);
         }
+        Ok(dir.parent)
+    }
+
+    fn create_tmpfs(
+        &mut self,
+        attachment: Option<(Node, Node)>,
+        label: &[u8],
+        flags: usize,
+        options: Options,
+    ) -> Result<Node> {
         let mount_index = self.tmpfs.iter().position(Option::is_none).ok_or(EBUSY)?;
-        if (!cfg!(feature = "large-root") && !self.on_ext4(covered)) || flags & !FLAGS != 0 {
-            return Err(EOPNOTSUPP);
-        }
         if label.contains(&0) {
             return Err(EINVAL);
         }
@@ -243,14 +281,14 @@ impl Vfs<'_> {
                 ctime: self.now,
                 ..Stat::default()
             },
-            parent,
+            parent: attachment.map_or(root, |(_, parent)| parent),
             tmpfs: Some(slot),
             ..Inode::EMPTY
         };
         self.tmpfs[mount_index] = Some(Mount {
             root,
             kind: Kind::Tmpfs,
-            covered,
+            covered: attachment.map(|(covered, _)| covered),
             label,
             flags,
             pages,
@@ -261,7 +299,7 @@ impl Vfs<'_> {
             readonly: false,
         });
         self.next_tmpfs_id = id + 1;
-        Ok(())
+        Ok(root)
     }
 
     /// Mark a populated kernel-owned volatile filesystem read-only before
@@ -269,6 +307,90 @@ impl Vfs<'_> {
     pub fn seal_tmpfs(&mut self, root: Node) -> Result<()> {
         self.tmpfs_at_root_mut(root)?.readonly = true;
         Ok(())
+    }
+
+    #[cfg(feature = "large-root")]
+    pub fn create_detached_tmpfs(&mut self, label: &[u8], options: Options) -> Result<Node> {
+        let root = self.create_tmpfs(None, label, 0, options)?;
+        self.retain(root)?;
+        Ok(root)
+    }
+
+    #[cfg(feature = "large-root")]
+    pub fn attach_tmpfs(&mut self, root: Node, covered: Node) -> Result<()> {
+        let eligible = self.tmpfs_for(root).is_some_and(|mount| {
+            mount.root == root && mount.covered.is_none() && mount.kind == Kind::Tmpfs
+        });
+        if !eligible {
+            return Err(EINVAL);
+        }
+        let parent = self.tmpfs_mount_parent(covered)?;
+        self.tmpfs_at_root_mut(root)?.covered = Some(covered);
+        self.inodes[usize::from(root.index)].parent = parent;
+        Ok(())
+    }
+
+    #[cfg(feature = "large-root")]
+    pub fn detach_tmpfs(&mut self, root: Node) -> Result<()> {
+        if self.tmpfs_has_submounts(root) {
+            return Err(EBUSY);
+        }
+        let mount = self.tmpfs_at_root_mut(root)?;
+        if mount.kind != Kind::Tmpfs || mount.covered.is_none() {
+            return Err(EINVAL);
+        }
+        mount.covered = None;
+        self.inodes[usize::from(root.index)].parent = root;
+        self.reap_detached_tmpfs(root);
+        Ok(())
+    }
+
+    #[cfg(feature = "large-root")]
+    pub fn set_tmpfs_flags(&mut self, root: Node, set: usize, clear: usize) -> Result<()> {
+        let mount = self.tmpfs_at_root_mut(root)?;
+        if mount.kind != Kind::Tmpfs || (set | clear) & !(FLAGS | MS_RDONLY) != 0 {
+            return Err(EINVAL);
+        }
+        mount.flags = (mount.flags & !clear) | set;
+        Ok(())
+    }
+
+    #[cfg(feature = "large-root")]
+    pub fn reconfigure_tmpfs(&mut self, root: Node, readonly: bool) -> Result<()> {
+        let mount = self.tmpfs_at_root_mut(root)?;
+        if mount.kind != Kind::Tmpfs {
+            return Err(EINVAL);
+        }
+        mount.readonly = readonly;
+        Ok(())
+    }
+
+    #[cfg(feature = "large-root")]
+    pub fn tmpfs_has_submounts(&self, root: Node) -> bool {
+        self.tmpfs_mounts().any(|mount| {
+            mount
+                .covered
+                .is_some_and(|covered| self.directory_within(covered, root))
+        }) || self
+            .proc_root
+            .is_some_and(|node| self.directory_within(node, root))
+            || self
+                .ext4_root()
+                .is_some_and(|node| self.directory_within(node, root))
+    }
+
+    #[cfg(feature = "large-root")]
+    pub(super) fn reap_detached_tmpfs(&mut self, root: Node) {
+        let Some(mount) = self.tmpfs_for(root).filter(|m| m.covered.is_none()) else {
+            return;
+        };
+        if !self
+            .inodes
+            .iter()
+            .any(|i| i.tmpfs == Some(mount.slot) && i.refs != 0)
+        {
+            self.drop_tmpfs(mount.slot);
+        }
     }
 
     pub fn set_tmpfs_kind(&mut self, root: Node, kind: Kind) -> Result<()> {
@@ -295,12 +417,18 @@ impl Vfs<'_> {
             .iter()
             .any(|i| i.tmpfs == Some(slot) && i.refs != 0)
             || self.tmpfs_mounts().any(|other| {
-                self.inode(other.covered)
-                    .is_ok_and(|i| i.tmpfs == Some(slot))
+                other
+                    .covered
+                    .is_some_and(|node| self.inode(node).is_ok_and(|i| i.tmpfs == Some(slot)))
             })
         {
             return Err(EBUSY);
         }
+        self.drop_tmpfs(slot);
+        Ok(())
+    }
+
+    fn drop_tmpfs(&mut self, slot: Slot) {
         self.notifications[0]
             .unmount(|node| self.inodes[usize::from(node.index)].tmpfs == Some(slot));
         for index in 0..MAX_DIRENTS {
@@ -322,7 +450,6 @@ impl Vfs<'_> {
             }
         }
         self.tmpfs[usize::from(slot.get()) - 1] = None;
-        Ok(())
     }
 
     fn tmpfs_used(&self, slot: Slot, except: Option<usize>) -> (usize, usize) {
@@ -376,6 +503,50 @@ impl Vfs<'_> {
 #[cfg(all(test, feature = "large-root"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detached_tmpfs_is_private_until_attach_and_reclaimed_after_final_reference() {
+        let mut ram = [0; 16 * PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let covered = fs.mkdir(ROOT, b"covered", 0o755, 0).unwrap();
+        let root = fs
+            .create_detached_tmpfs(b"private", Options::parse(b"mode=0700,size=8k").unwrap())
+            .unwrap();
+        let file = new_file(&mut fs, root, b"before");
+        assert_eq!(fs.lookup(ROOT, b"covered/before", true), Err(ENOENT));
+        assert_eq!(fs.chdir(root, b".."), Ok(root));
+        assert_eq!(fs.tmpfs_mounts().count(), 0);
+        let nested = fs.mkdir(root, b"nested", 0o755, 0).unwrap();
+        assert_eq!(
+            fs.mount_tmpfs(nested, b"nested", 0, Options::default()),
+            Err(EBUSY)
+        );
+        fs.symlink(b"before", root, b"link").unwrap();
+        fs.set_tmpfs_flags(root, MS_NOSYMFOLLOW | MS_NOEXEC, 0)
+            .unwrap();
+        assert_eq!(fs.lookup(root, b"link", true), Err(ELOOP));
+        assert!(fs.lookup(root, b"link", false).is_ok());
+        assert!(fs.noexec(file));
+        fs.write(file, 0, b"data", false).unwrap();
+        fs.reconfigure_tmpfs(root, true).unwrap();
+        fs.set_tmpfs_flags(root, 0, MS_RDONLY).unwrap();
+        assert_eq!(fs.write(file, 0, b"bad", false), Err(30));
+
+        fs.attach_tmpfs(root, covered).unwrap();
+        assert_eq!(fs.lookup(ROOT, b"covered/before", true), Ok(file));
+        assert_eq!(fs.chdir(root, b".."), Ok(ROOT));
+        assert_eq!(fs.tmpfs_mounts().count(), 1);
+        fs.detach_tmpfs(root).unwrap();
+        assert_eq!(fs.lookup(ROOT, b"covered/before", true), Err(ENOENT));
+        assert_eq!(fs.chdir(root, b".."), Ok(root));
+        fs.release(root).unwrap();
+        let mut data = [0; 4];
+        assert_eq!(fs.read(file, 0, &mut data), Ok(4));
+        assert_eq!(&data, b"data");
+        fs.release(file).unwrap();
+        assert_eq!(fs.stat(root), Err(ENOENT));
+        assert_eq!(fs.stat(file), Err(ENOENT));
+    }
 
     fn new_file(fs: &mut Vfs<'_>, root: Node, path: &[u8]) -> Node {
         fs.open(

@@ -451,6 +451,8 @@ impl Kernel<'_> {
             | 439
             | 452 => self.fs_call(num, a),
             19..=22 | 74 | 85..=87 | 424 | 434 | 441 => self.event_call(num, a),
+            #[cfg(feature = "large-root")]
+            429..=432 | 442 => self.mount_api(num, a),
             #[cfg(feature = "disk")]
             26..=28 => self.inotify_call(num, a),
             23..=25 | 29 | 32 | 57 | 59 | 63..=68 | 71..=73 => self.io_call(num, a),

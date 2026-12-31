@@ -555,6 +555,10 @@ impl<'a> Vfs<'a> {
 
             let inode = self.inode(node)?;
             if inode.kind() == S_IFLNK && (trailing || follow_final) {
+                #[cfg(feature = "disk")]
+                if self.tmpfs_for(node).is_some_and(|mount| mount.flags & tmpfs::MS_NOSYMFOLLOW != 0) {
+                    return Err(ELOOP);
+                }
                 followed += 1;
                 if followed > MAX_SYMLINKS {
                     return Err(ELOOP);
@@ -696,6 +700,8 @@ impl<'a> Vfs<'a> {
             return Ok(());
         }
         let index = self.inode_index(node)?;
+        #[cfg(feature = "large-root")]
+        let detached_root = self.tmpfs_for(node).filter(|m| m.covered.is_none()).map(|m| m.root);
         let refs = &mut self.inodes[index].refs;
         *refs = refs.checked_sub(1).ok_or(EINVAL)?;
         #[cfg(feature = "disk")]
@@ -703,6 +709,10 @@ impl<'a> Vfs<'a> {
             self.removed_link(index);
         }
         self.reclaim(index);
+        #[cfg(feature = "large-root")]
+        if let Some(root) = detached_root {
+            self.reap_detached_tmpfs(root);
+        }
         Ok(())
     }
 
@@ -1269,7 +1279,7 @@ impl<'a> Vfs<'a> {
         while node != ROOT {
             #[cfg(feature = "disk")]
             if let Some(mount) = self.tmpfs_for(node).filter(|m| m.root == node) {
-                node = mount.covered;
+                node = mount.covered.ok_or(ENOENT)?;
             }
             let parent = self.dir(node)?.parent;
             let name = self

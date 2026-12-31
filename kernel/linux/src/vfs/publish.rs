@@ -71,7 +71,11 @@ impl Vfs<'_> {
             if parent == node {
                 return Err(EINVAL);
             }
-            parent = self.dir(parent)?.parent;
+            let next = self.dir(parent)?.parent;
+            if next == parent {
+                break;
+            }
+            parent = next;
         }
         Ok(())
     }
