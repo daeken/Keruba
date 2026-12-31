@@ -6,7 +6,7 @@ use crate::{
 use keruba_linux::{
     fd,
     layout::PAGE,
-    vfs::{Result, Vfs},
+    vfs::{self, ROOT, Result, Vfs},
 };
 
 pub(super) const USER: usize = 0x1800_0000;
@@ -18,11 +18,31 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
         .map(&mut space, USER, USER + PAGE, memory::Perm::Write, &[])
         .unwrap();
     memory.activate(&space);
+    let mut fs = Vfs::new(arena);
+    fs.insert_newc(vfs::NewcEntry {
+        path: b"init",
+        data: b"",
+        mode: vfs::S_IFREG | 0o755,
+        uid: 0,
+        gid: 0,
+        major: 0,
+        minor: 0,
+    })
+    .unwrap();
+    let (_, exe) = fs.lookup_named(ROOT, b"/init", true).unwrap();
+    fs.retain_executable(exe.as_ref().unwrap()).unwrap();
+    fs.retain(ROOT).unwrap();
     let mut tasks = [const { Task::empty() }; TASKS];
+    let mut spaces = crate::resources::Pool::new();
+    let (context, space) = memory.bind(space, Registers::default()).split();
     tasks[0] = Task {
         state: State::Live,
         pid: 1,
-        context: Some(memory.bind(space, Registers::default())),
+        sid: 1,
+        pgid: 1,
+        exe,
+        context: Some(context),
+        mm: spaces.put(spaces.vacant().unwrap(), crate::vm::Vm::new(space, 0)),
         ..Task::empty()
     };
     let mut tables = crate::resources::Pool::new();
@@ -30,6 +50,7 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
     tables[tasks[0].fd_table].set_record_owner(1);
     Kernel {
         tables,
+        spaces,
         memory,
         cpus: 1,
         stats: scheduler::Stats::new(memory::nanos()),
@@ -39,7 +60,7 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
         tick: Tick,
         tty: Tty::serial(),
         tx: io::SerialTx::new(),
-        fs: Vfs::new(arena),
+        fs,
         files: fd::Files::new(),
         mounts: mount::Mounts::default(),
         tasks,

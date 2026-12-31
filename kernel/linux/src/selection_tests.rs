@@ -7,15 +7,18 @@ fn with_tasks(test: impl FnOnce(&mut [Task; TASKS])) {
     // Keep the full signal queues and saved contexts out of the small
     // default host test-thread stack, including during teardown.
     let mut tasks: Vec<Task> = (0..TASKS).map(|_| Task::empty()).collect();
+    let mut roots = Vec::new();
     for t in &mut tasks {
         let space = m.space().unwrap();
         t.state = State::Live;
-        t.context = Some(m.bind(space, Registers::default()));
+        let (context, space) = m.bind(space, Registers::default()).split();
+        roots.push(space);
+        t.context = Some(context);
         t.affinity = 1;
     }
     test(tasks.as_mut_slice().try_into().unwrap());
-    for t in tasks {
-        m.destroy(t.context.unwrap().space);
+    for space in roots {
+        m.destroy(space);
     }
     m.assert_drained();
 }

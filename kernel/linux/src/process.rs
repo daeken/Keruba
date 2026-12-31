@@ -1,6 +1,6 @@
-//! One thread per process. Ordinary fork eagerly copies the address space.
-//! vfork transfers its exclusive use to the child and parks the parent's
-//! registers until exec or exit. PIDs increase monotonically across slot reuse.
+//! Fork creates a private root. Vfork borrows the caller's address space
+//! with a separate continuation until exec or exit. PIDs increase
+//! monotonically across slot reuse.
 
 use crate::{Kernel, RESUME, RETRY, State, Task, exec, memory};
 use keruba_linux::{
@@ -11,6 +11,9 @@ use keruba_linux::{
 };
 
 mod wait;
+
+#[cfg(all(test, not(any(feature = "disk", keruba_network))))]
+mod tests;
 
 const SIGCHLD: u8 = 17;
 const VM: usize = 0x100;
@@ -66,6 +69,17 @@ impl Kernel<'_> {
         let next = pid.checked_add(1).ok_or(11)?;
         let p = self.current;
         let parent = &mut self.tasks[p];
+        let (new_mm, shared_context) = if vfork {
+            (
+                None,
+                Some(
+                    self.memory
+                        .thread(self.spaces[parent.mm].space(), parent.ctx().regs)?,
+                ),
+            )
+        } else {
+            (Some(self.spaces.vacant()?), None)
+        };
         let cwd = parent.cwd;
         self.fs.retain(cwd)?;
         let mut fds = match self.files.fork(&self.tables[parent.fd_table]) {
@@ -80,7 +94,7 @@ impl Kernel<'_> {
         let duplicate = if vfork {
             None
         } else {
-            match self.memory.duplicate(&parent.ctx().space) {
+            match self.memory.duplicate(self.spaces[parent.mm].space()) {
                 Ok(space) => Some(space),
                 Err(error) => {
                     self.files
@@ -113,12 +127,13 @@ impl Kernel<'_> {
         };
         // No operation below this point can fail. In particular, a failed
         // pidfd allocation never leaves a vfork parent parked.
-        let mut ctx = if let Some(space) = duplicate {
-            self.memory.bind(space, parent.ctx().regs)
+        let (mm, mut ctx) = if let Some(space) = duplicate {
+            let (ctx, space) = self.memory.bind(space, parent.ctx().regs).split();
+            let vm = self.spaces[parent.mm].fork(space);
+            (self.spaces.put(new_mm.unwrap(), vm), ctx)
         } else {
             parent.state = State::Vfork;
-            parent.saved_regs = Some(parent.ctx().regs);
-            parent.context.take().unwrap()
+            (self.spaces.share(parent.mm), shared_context.unwrap())
         };
         self.fs
             .retain_executable(parent.exe.as_ref().expect("live executable"))
@@ -132,20 +147,15 @@ impl Kernel<'_> {
             ctx.regs.tls = tls
         }
         if flags & (PARENT_SETTID | PIDFD) != 0 {
-            let space = if vfork {
-                &ctx.space
-            } else {
-                &parent.ctx().space
-            };
+            let space = self.spaces[parent.mm].space();
             self.memory
                 .write(space, ptid, &parent_result.to_le_bytes())
                 .unwrap()
         }
         if flags & CHILD_SETTID != 0 {
-            self.memory.activate(&ctx.space);
-            self.memory
-                .write(&ctx.space, ctid, &pid.to_le_bytes())
-                .unwrap()
+            let space = self.spaces[mm].space();
+            self.memory.activate(space);
+            self.memory.write(space, ctid, &pid.to_le_bytes()).unwrap()
         }
         fds.set_record_owner(pid);
         self.tasks[i] = Task {
@@ -155,6 +165,7 @@ impl Kernel<'_> {
             pgid: parent.pgid,
             sid: parent.sid,
             context: Some(ctx),
+            mm,
             affinity: parent.affinity,
             priority: parent.priority.inherited(),
             last_cpu: parent.last_cpu,
@@ -171,9 +182,7 @@ impl Kernel<'_> {
             caps: parent.caps,
             signals: parent.signals.fork(),
             clear_tid: if flags & CHILD_CLEARTID != 0 { ctid } else { 0 },
-            vfork_parent: vfork.then_some(p),
-            brk: parent.brk,
-            floor: parent.floor,
+            vfork_parent: vfork.then_some((p, parent.pid)),
             ..Task::empty()
         };
         self.fs.publish_task(i, pid);
@@ -192,17 +201,13 @@ impl Kernel<'_> {
         ])
     }
 
-    fn release_vfork(&mut self) -> bool {
-        let Some(p) = self.task_mut().vfork_parent.take() else {
-            return false;
-        };
-        let mut ctx = self.task_mut().context.take().unwrap();
-        let parent = &mut self.tasks[p];
-        assert_eq!(parent.state, State::Vfork);
-        ctx.regs = parent.saved_regs.take().unwrap();
-        parent.context = Some(ctx);
-        parent.state = State::Live;
-        true
+    fn release_vfork(&mut self) {
+        if let Some((slot, pid)) = self.task_mut().vfork_parent.take() {
+            let parent = &mut self.tasks[slot];
+            if parent.state == State::Vfork && parent.pid == pid {
+                parent.state = State::Live;
+            }
+        }
     }
     fn execve(
         &mut self,
@@ -289,7 +294,13 @@ impl Kernel<'_> {
             }
             len += start;
         }
-        let args = exec::Arguments::from_user(&self.memory, &self.task().ctx().space, argv, env)?;
+        let args = exec::Arguments::from_user(&self.memory, self.space(), argv, env)?;
+        let mm = self.task().mm;
+        let new_mm = if self.spaces.refs(mm) > 1 {
+            Some(self.spaces.vacant()?)
+        } else {
+            None
+        };
         let image = exec::load_node(
             &mut self.memory,
             &mut self.fs,
@@ -314,19 +325,25 @@ impl Kernel<'_> {
             .expect("live executable");
         self.fs.release_executable(&old).unwrap();
         self.task_mut().command = image.command;
-        if self.release_vfork() {
-            self.tasks[self.current].context = Some(self.memory.bind(image.space, image.regs));
-        } else {
-            self.memory
-                .replace(self.tasks[self.current].ctx_mut(), image.space, image.regs)
-        }
+        self.release_vfork();
         let task = &mut self.tasks[self.current];
+        if let Some(key) = new_mm {
+            let (context, space) = self.memory.bind(image.space, image.regs).split();
+            task.mm = self.spaces.put(key, crate::vm::Vm::new(space, image.brk));
+            task.context = Some(context);
+            assert!(self.spaces.release(mm).is_none());
+        } else {
+            let old_root = self.spaces[mm].space.take().unwrap();
+            let mut context = task.context.take().unwrap().pair(old_root);
+            self.memory.replace(&mut context, image.space, image.regs);
+            let (context, space) = context.split();
+            self.spaces[mm] = crate::vm::Vm::new(space, image.brk);
+            task.context = Some(context);
+        }
         task.signals.exec();
         task.clear_tid = 0;
         task.execed = true;
         task.caps.exec();
-        task.floor = image.brk;
-        task.brk = image.brk;
         self.files
             .close_exec(&mut self.tables[task.fd_table], &mut self.fs, |id| {
                 self.net.close(id)
@@ -346,9 +363,11 @@ impl Kernel<'_> {
         self.fs
             .release_executable(&task.exe.take().expect("live executable"))
             .unwrap();
-        if let Some(ctx) = task.context.take() {
-            self.memory.destroy(ctx.space)
+        assert!(task.context.take().is_some());
+        if let Some(vm) = self.spaces.release(task.mm) {
+            self.memory.destroy(vm.space.expect("retiring remote root"))
         }
+        task.mm = crate::resources::Key::NONE;
         task.pending = None;
         #[cfg(keruba_shared)]
         let _ = self.memory.reap_shared(&mut self.fs, &mut self.disk);

@@ -59,7 +59,9 @@ use keruba_linux::{
     tty::Tty,
     vfs::{self, Node, ROOT, Result, Vfs},
 };
-use memory::{Context, Memory, Registers};
+#[cfg(test)]
+use memory::Registers;
+use memory::{Memory, ThreadContext};
 #[cfg(any(test, keruba_x86))]
 use memory::{Tick, Uart};
 
@@ -88,15 +90,15 @@ struct Task {
     ppid: i32,
     sid: i32,
     pgid: i32,
-    context: Option<Context>,
+    context: Option<ThreadContext>,
+    mm: resources::Key<vm::Vm>,
     affinity: usize,
     priority: priority::Priority,
     last_cpu: usize,
     has_run: bool,
     remote_pages: usize,
     pending: Option<Call>,
-    vfork_parent: Option<usize>,
-    saved_regs: Option<Registers>,
+    vfork_parent: Option<(usize, i32)>,
     fd_table: resources::Key<Fds>,
     cwd: Node,
     #[cfg(feature = "large-root")]
@@ -116,8 +118,6 @@ struct Task {
     alarm: Option<u64>,
     alarm_interval: u64,
     clear_tid: usize,
-    brk: usize,
-    floor: usize,
     execed: bool,
 }
 impl Task {
@@ -136,7 +136,7 @@ impl Task {
             remote_pages: 0,
             pending: None,
             vfork_parent: None,
-            saved_regs: None,
+            mm: resources::Key::NONE,
             fd_table: resources::Key::NONE,
             cwd: ROOT,
             #[cfg(feature = "large-root")]
@@ -156,15 +156,13 @@ impl Task {
             alarm: None,
             alarm_interval: 0,
             clear_tid: 0,
-            brk: 0,
-            floor: 0,
             execed: false,
         }
     }
-    fn ctx(&self) -> &Context {
+    fn ctx(&self) -> &ThreadContext {
         self.context.as_ref().expect("live context")
     }
-    fn ctx_mut(&mut self) -> &mut Context {
+    fn ctx_mut(&mut self) -> &mut ThreadContext {
         self.context.as_mut().expect("live context")
     }
 }
@@ -184,6 +182,7 @@ struct Kernel<'a> {
     fs: Vfs<'a>,
     files: Files,
     tables: resources::Pool<Fds>,
+    spaces: resources::Pool<vm::Vm>,
     mounts: mount::Mounts,
     tasks: [Task; TASKS],
     current: usize,
@@ -318,15 +317,16 @@ fn start(boot: memory::Boot) -> ! {
     let mut files = Files::new();
     #[cfg(feature = "server-root")]
     files.boot_log(memory::nanos());
+    let mut spaces = resources::Pool::new();
+    let (context, space) = mem.bind(img.space, img.regs).split();
     let mut init = Task {
         state: State::Live,
         pid: 1,
         pgid: 1,
         sid: 1,
-        context: Some(mem.bind(img.space, img.regs)),
+        context: Some(context),
+        mm: spaces.put(spaces.vacant().unwrap(), vm::Vm::new(space, img.brk)),
         affinity: (1 << boot.cpus) - 1,
-        floor: img.brk,
-        brk: img.brk,
         exe: Some(img.file),
         command: img.command,
         usage: procfs::Usage::new(),
@@ -369,6 +369,7 @@ fn start(boot: memory::Boot) -> ! {
         fs,
         files,
         tables,
+        spaces,
         mounts: mount::Mounts::new(boot.cmdline),
         tasks: [const { Task::empty() }; TASKS],
         current: 0,
@@ -397,6 +398,9 @@ impl Kernel<'_> {
     fn task_mut(&mut self) -> &mut Task {
         &mut self.tasks[self.current]
     }
+    fn space(&self) -> &memory::Space {
+        self.spaces[self.task().mm].space()
+    }
     fn fds(&self) -> &Fds {
         &self.tables[self.task().fd_table]
     }
@@ -419,21 +423,21 @@ impl Kernel<'_> {
         Ok(node)
     }
     fn copyin(&self, addr: usize, out: &mut [u8]) -> Result<()> {
-        self.memory.read(&self.task().ctx().space, addr, out)
+        self.memory.read(self.space(), addr, out)
     }
     fn copyout(&mut self, addr: usize, data: &[u8]) -> Result<()> {
         self.memory
-            .write(&self.tasks[self.current].ctx().space, addr, data)
+            .write(self.spaces[self.tasks[self.current].mm].space(), addr, data)
     }
     fn check_write(&self, addr: usize, len: usize) -> Result<()> {
-        self.memory.check(&self.task().ctx().space, addr, len, true)
+        self.memory.check(self.space(), addr, len, true)
     }
     fn cstr(&self, addr: usize, out: &mut [u8]) -> Result<usize> {
-        self.memory.string(&self.task().ctx().space, addr, out)
+        self.memory.string(self.space(), addr, out)
     }
     #[cfg(not(keruba_x86))]
     fn executable(&self, addr: usize) -> bool {
-        self.memory.executable(&self.task().ctx().space, addr)
+        self.memory.executable(self.space(), addr)
     }
 
     fn dispatch(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {

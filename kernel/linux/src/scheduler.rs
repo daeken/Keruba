@@ -120,7 +120,9 @@ impl Kernel<'_> {
         let t = &mut self.tasks[i];
         assert_eq!(t.state, State::Live);
         assert_eq!(t.last_cpu, cpu);
-        assert!(t.context.replace(context).is_none());
+        let (thread, space) = context.split();
+        assert!(self.spaces[t.mm].space.replace(space).is_none());
+        assert!(t.context.replace(thread).is_none());
         t.remote_pages = 0;
         self.stats.returned(cpu, t.pid, slice);
         Some((i, slice))
@@ -169,7 +171,7 @@ impl Kernel<'_> {
             for cpu in 1..self.cpus {
                 if let Some((i, slice)) = self.collect(cpu) {
                     self.current = i;
-                    self.memory.activate(&self.tasks[i].ctx().space);
+                    self.memory.activate(self.spaces[self.tasks[i].mm].space());
                     self.trap(slice, &mut blocked);
                 }
             }
@@ -196,7 +198,7 @@ impl Kernel<'_> {
             crate::priority::charge(&mut self.tasks[i], cost);
             self.current = i;
             self.expire_alarm(i, now);
-            self.memory.activate(&self.tasks[i].ctx().space);
+            self.memory.activate(self.spaces[self.tasks[i].mm].space());
             self.deliver();
             if self.task().state != State::Live {
                 blocked.fill(false);
@@ -214,18 +216,24 @@ impl Kernel<'_> {
             let task = &mut self.tasks[i];
             self.stats.enter(task, cpu);
             if cpu != 0 {
-                let ctx = task.context.take().unwrap();
+                let mm = task.mm;
+                let root = self.spaces[mm].space.take().expect("root on worker");
+                let ctx = task.context.take().unwrap().pair(root);
                 task.remote_pages = ctx.space.resident();
-                // File aliases share mutable bytes with other user roots.
-                // Let affinity select a worker, but wait for its return
-                // before touching the file cache or admitting another alias.
+                // Siblings may run on any allowed CPU, one at a time.
+                // A remote slice must return its entire root before CPU 0
+                // can touch it or a mutable file alias through another task.
+                let serial = self.spaces.refs(mm) > 1;
                 #[cfg(keruba_shared)]
-                let shared = ctx.space.has_shared();
+                let serial = serial || ctx.space.has_shared();
                 let sent = self.memory.assign(cpu, i, ctx);
                 assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
-                #[cfg(keruba_shared)]
-                if shared {
+                if serial {
                     self.memory.await_trap(cpu, i);
+                    let (owner, slice) = self.collect(cpu).expect("returned worker");
+                    assert_eq!(owner, i);
+                    self.memory.activate(self.spaces[mm].space());
+                    self.trap(slice, &mut blocked);
                 }
                 continue;
             }
@@ -233,7 +241,8 @@ impl Kernel<'_> {
                 self.tick.arm_quantum()
             }
             let start = memory::nanos();
-            let irq = self.memory.enter(i, task.ctx_mut());
+            let space = self.spaces[task.mm].space();
+            let irq = self.memory.enter(i, task.ctx_mut(), space);
             let end = memory::nanos();
             if irq {
                 self.tick.acknowledge();
@@ -253,7 +262,7 @@ impl Kernel<'_> {
         blocked.fill(false);
         let task = &mut self.tasks[self.current];
         task.usage.charge_user(slice.start, slice.end);
-        task.sample_command(&self.memory);
+        task.sample_command(&self.memory, self.spaces[task.mm].space());
         self.flush_serial();
         if slice.irq {
             return;
@@ -266,7 +275,7 @@ impl Kernel<'_> {
         if !syscall {
             #[cfg(keruba_x86)]
             let info = {
-                let space = &self.task().ctx().space;
+                let space = self.space();
                 let error = r.x[16];
                 if r.esr == 14
                     && error & 1 == 0
@@ -292,7 +301,7 @@ impl Kernel<'_> {
             #[cfg(not(keruba_x86))]
             let info = match r.esr >> 26 {
                 ec @ (0x20 | 0x24) => {
-                    let space = &self.task().ctx().space;
+                    let space = self.space();
                     let write = ec == 0x24 && r.esr & (1 << 6) != 0;
                     let file_fault = if r.esr & 0x3c == 4 {
                         self.memory.file_fault(space, r.far, write, ec == 0x20)
@@ -373,11 +382,7 @@ impl Kernel<'_> {
                 let task = self.task_mut();
                 task.deadline = None;
                 let value = result.unwrap_or_else(|errno| (-(errno as isize)) as usize);
-                if task.state == State::Vfork {
-                    task.saved_regs.as_mut().unwrap().x[0] = value;
-                } else {
-                    task.ctx_mut().regs.x[0] = value
-                }
+                task.ctx_mut().regs.x[0] = value
             }
         }
     }

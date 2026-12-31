@@ -103,7 +103,6 @@ impl<T> Pool<T> {
         item.refs
     }
 
-    #[cfg(test)]
     pub fn share(&mut self, key: Key<T>) -> Key<T> {
         let item = self.entry_mut(key);
         assert!(item.refs < TASKS);

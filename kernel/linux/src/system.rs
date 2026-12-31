@@ -216,9 +216,7 @@ impl Kernel<'_> {
             (4, 1) => Err(EOPNOTSUPP),
             (PR_SET_NAME, _) => {
                 let mut name = [0; keruba_linux::TASK_COMM_LEN - 1];
-                let n = self
-                    .memory
-                    .string_prefix(&self.task().ctx().space, arg, &mut name)?;
+                let n = self.memory.string_prefix(self.space(), arg, &mut name)?;
                 self.task_mut().command.set_name(&name[..n]);
                 Ok(0)
             }

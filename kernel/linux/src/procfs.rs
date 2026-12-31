@@ -253,8 +253,7 @@ fn affinity_list(text: &mut Text, affinity: usize) -> fmt::Result {
 }
 
 impl Task {
-    pub(crate) fn sample_command(&mut self, memory: &memory::Memory) {
-        let space = &self.context.as_ref().expect("returning EL0 task").space;
+    pub(crate) fn sample_command(&mut self, memory: &memory::Memory, space: &memory::Space) {
         self.command
             .sample(|addr, out| memory.read(space, addr, out));
     }
@@ -267,12 +266,13 @@ impl Task {
             State::Free => unreachable!("unpublished task"),
         }
     }
-    pub(crate) fn rss(&self) -> usize {
-        self.context
-            .as_ref()
-            .map_or(self.remote_pages, |ctx| ctx.space.resident())
+    pub(crate) fn rss(&self, spaces: &crate::resources::Pool<crate::vm::Vm>) -> usize {
+        spaces
+            .get(self.mm)
+            .and_then(|vm| vm.space.as_ref())
+            .map_or(self.remote_pages, memory::Space::resident)
     }
-    fn status(&self, text: &mut Text) -> fmt::Result {
+    fn status(&self, text: &mut Text, rss: usize) -> fmt::Result {
         text.push(b"Name:\t")?;
         for b in self.command.name() {
             match b {
@@ -304,7 +304,7 @@ impl Task {
             c.ambient,
             u8::from(c.no_new_privs)
         )?;
-        let kb = self.rss() * (PAGE / 1024);
+        let kb = rss * (PAGE / 1024);
         writeln!(text, "\nVmSize:\t{kb} kB\nVmRSS:\t{kb} kB\nThreads:\t1")?;
         writeln!(
             text,
@@ -316,7 +316,7 @@ impl Task {
         text.push(b"Cpus_allowed_list:\t")?;
         affinity_list(text, self.affinity)
     }
-    fn stat(&self, text: &mut Text, tty: usize, fg: i32) -> fmt::Result {
+    fn stat(&self, text: &mut Text, tty: usize, fg: i32, rss: usize) -> fmt::Result {
         // All mappings are eager, so VSZ and RSS agree.
         write!(text, "{} (", self.pid)?;
         text.push(self.command.name())?;
@@ -328,7 +328,6 @@ impl Task {
             self.pgid,
             self.sid
         )?;
-        let rss = self.rss();
         write!(
             text,
             "{} {} 0 0 {} {} 1 0 {} {} {}",
@@ -432,9 +431,9 @@ impl Kernel<'_> {
             Info::Stat(i) => {
                 let task = &self.tasks[i];
                 let (tty, fg) = self.terminal(task.sid);
-                task.stat(&mut text, tty, fg)
+                task.stat(&mut text, tty, fg, task.rss(&self.spaces))
             }
-            Info::Status(i) => self.tasks[i].status(&mut text),
+            Info::Status(i) => self.tasks[i].status(&mut text, self.tasks[i].rss(&self.spaces)),
             Info::OomScoreAdj(i) => writeln!(text, "{}", self.tasks[i].oom_score_adj.value()),
             Info::Cmdline(i) | Info::Auxv(i) => {
                 let task = &self.tasks[i];
@@ -611,7 +610,7 @@ mod tests {
             task.state = state;
             task.last_cpu = cpu;
             let mut text = Text::new();
-            task.stat(&mut text, 0, -1).unwrap();
+            task.stat(&mut text, 0, -1, 0).unwrap();
             let record = std::str::from_utf8(&text.bytes[..text.len]).unwrap();
             let prefix =
                 format!("45 (real) {flag} 21 36 6 0 -1 0 0 0 0 0 7 11 0 0 20 0 1 0 4 0 0 ");
@@ -629,9 +628,10 @@ mod tests {
         task.usage.charge_user(3 * TICK_NS, 6 * TICK_NS);
         task.usage.charge_user(8 * TICK_NS, 7 * TICK_NS);
         assert_eq!(task.usage.user, 3 * TICK_NS);
-        assert_eq!(task.rss(), 5);
+        assert_eq!(task.rss(&crate::resources::Pool::new()), 5);
         let mut text = Text::new();
-        task.status(&mut text).unwrap();
+        task.status(&mut text, task.rss(&crate::resources::Pool::new()))
+            .unwrap();
         let record = std::str::from_utf8(&text.bytes[..text.len]).unwrap();
         let kb = 5 * (PAGE / 1024);
         assert!(record.contains(&format!("VmSize:\t{kb} kB\nVmRSS:\t{kb} kB\n")));
@@ -651,7 +651,8 @@ mod tests {
         ] {
             task.affinity = affinity;
             let mut text = Text::new();
-            task.status(&mut text).unwrap();
+            task.status(&mut text, task.rss(&crate::resources::Pool::new()))
+                .unwrap();
             assert!(text.bytes[..text.len].ends_with(expected.as_bytes()));
         }
     }

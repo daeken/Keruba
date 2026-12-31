@@ -73,6 +73,29 @@ fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
 }
 
 #[test]
+fn sibling_registers_follow_a_shared_root_between_cpus() {
+    let (mut m, space) = mapped(1);
+    m.start_workers(3);
+    let (mut first, space) = m.bind(space, Registers::default()).split();
+    let mut other = m.thread(&space, Registers::default()).unwrap();
+    assert_ne!(first.principal, other.principal);
+    first.regs.tls = 41;
+    other.regs.tls = 42;
+    m.assign(1, 0, first.pair(space));
+    let (_, context, _) = m.collect(1).unwrap();
+    let (first, space) = context.split();
+    m.assign(2, 1, other.pair(space));
+    let (_, context, _) = m.collect(2).unwrap();
+    let (other, space) = context.split();
+    assert_eq!(first.regs.tls, 41);
+    assert_eq!(other.regs.tls, 42);
+    assert_eq!(first.binding, other.binding);
+    m.park();
+    m.destroy(space);
+    m.assert_drained();
+}
+
+#[test]
 fn string_prefix_stops_at_the_count_or_nul_before_an_unmapped_page() {
     let (mut m, s) = mapped(1);
     let addr = VA + PAGE - 15;

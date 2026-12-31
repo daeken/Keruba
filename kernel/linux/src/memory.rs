@@ -140,6 +140,27 @@ impl Space {
 
 /// Each fresh context gets a separate principal. An exec changes its memory
 /// binding, with no conversion from user-chosen PID values to authority.
+pub struct ThreadContext {
+    principal: u64,
+    binding: SpaceKey,
+    pub regs: Registers,
+}
+
+impl ThreadContext {
+    /// Only the matching address space can accompany these registers onto
+    /// a worker. Neither the registers nor the space can be cloned here.
+    pub fn pair(self, space: Space) -> Context {
+        assert_eq!(self.binding, space.key);
+        Context {
+            principal: self.principal,
+            binding: self.binding,
+            space,
+            regs: self.regs,
+        }
+    }
+}
+
+/// A single outstanding dispatch owns the whole translation root.
 pub struct Context {
     principal: u64,
     binding: SpaceKey,
@@ -148,17 +169,33 @@ pub struct Context {
 }
 
 impl Context {
-    fn request(&self, cpu: usize, task: usize) -> Ticket {
-        assert_ne!(self.principal, 0);
+    pub fn split(self) -> (ThreadContext, Space) {
         assert_eq!(self.binding, self.space.key);
-        Ticket {
-            cpu,
-            task,
-            principal: self.principal,
-            slot: self.binding.slot,
-            generation: self.binding.generation,
-            epoch: 0,
-        }
+        (
+            ThreadContext {
+                principal: self.principal,
+                binding: self.binding,
+                regs: self.regs,
+            },
+            self.space,
+        )
+    }
+
+    fn request(&self, cpu: usize, task: usize) -> Ticket {
+        request(self.principal, self.binding, &self.space, cpu, task)
+    }
+}
+
+fn request(principal: u64, binding: SpaceKey, space: &Space, cpu: usize, task: usize) -> Ticket {
+    assert_ne!(principal, 0);
+    assert_eq!(binding, space.key);
+    Ticket {
+        cpu,
+        task,
+        principal,
+        slot: binding.slot,
+        generation: binding.generation,
+        epoch: 0,
     }
 }
 
@@ -280,6 +317,17 @@ impl Memory {
             regs,
         }
     }
+    /// Each thread using a shared root has its own authority to run.
+    pub fn thread(&mut self, space: &Space, regs: Registers) -> Result<ThreadContext> {
+        self.authorize(space);
+        let principal = self.reserve_ids(1)?.take();
+        Ok(ThreadContext {
+            principal,
+            binding: space.key,
+            regs,
+        })
+    }
+
     pub fn replace(&mut self, ctx: &mut Context, new: Space, regs: Registers) {
         self.authorize(&new);
         assert_eq!(ctx.binding, ctx.space.key);
@@ -288,11 +336,14 @@ impl Memory {
         ctx.regs = regs;
         self.destroy(old);
     }
-    pub fn enter(&mut self, task: usize, ctx: &mut Context) -> bool {
+    pub fn enter(&mut self, task: usize, ctx: &mut ThreadContext, space: &Space) -> bool {
         // No other dispatch is possible until CPU 0 returns from EL0.
         // Compare against all reservations already held by the workers.
-        assert!(self.runs.available(ctx.request(0, task)));
-        self.activate(&ctx.space);
+        assert!(
+            self.runs
+                .available(request(ctx.principal, ctx.binding, space, 0, task))
+        );
+        self.activate(space);
         self.mmu.enter(&mut ctx.regs)
     }
     pub fn activate(&mut self, space: &Space) {

@@ -1,69 +1,9 @@
 use super::*;
-use crate::{Registers, State, TASKS, Task, Tick, Tty, Uart, io, mount, net, scheduler, system};
-use keruba_linux::{
-    fd::Files,
-    layout::PAGE,
-    vfs::{self, ROOT, Vfs},
+use crate::{
+    memory,
+    test_support::{USER, kernel},
 };
-
-const USER: usize = 0x1800_0000;
-
-fn kernel(arena: &mut [u8]) -> Kernel<'_> {
-    let mut memory = memory::test_bank();
-    let mut space = memory.space().unwrap();
-    memory
-        .map(&mut space, USER, USER + PAGE, memory::Perm::Write, &[])
-        .unwrap();
-    memory.activate(&space);
-    let mut fs = Vfs::new(arena);
-    fs.insert_newc(vfs::NewcEntry {
-        path: b"init",
-        data: b"",
-        mode: vfs::S_IFREG | 0o755,
-        uid: 0,
-        gid: 0,
-        major: 0,
-        minor: 0,
-    })
-    .unwrap();
-    let (_, exe) = fs.lookup_named(ROOT, b"/init", true).unwrap();
-    fs.retain_executable(exe.as_ref().unwrap()).unwrap();
-    fs.retain(ROOT).unwrap();
-    let mut tasks = [const { Task::empty() }; TASKS];
-    tasks[0] = Task {
-        state: State::Live,
-        pid: 1,
-        sid: 1,
-        pgid: 1,
-        context: Some(memory.bind(space, Registers::default())),
-        exe,
-        ..Task::empty()
-    };
-    let mut tables = crate::resources::Pool::new();
-    tasks[0].fd_table = tables.put(tables.vacant().unwrap(), crate::Fds::new());
-    tables[tasks[0].fd_table].set_record_owner(1);
-    Kernel {
-        tables,
-        memory,
-        cpus: 1,
-        stats: scheduler::Stats::new(memory::nanos()),
-        audit: false,
-        net: net::Offline,
-        uart: Uart,
-        tick: Tick,
-        tty: Tty::serial(),
-        tx: io::SerialTx::new(),
-        fs,
-        files: Files::new(),
-        mounts: mount::Mounts::default(),
-        tasks,
-        current: 0,
-        next_pid: 2,
-        realtime_offset: 0,
-        load: system::LoadAverage::new(memory::nanos()),
-        hostname: system::INITIAL_HOSTNAME,
-    }
-}
+use keruba_linux::{layout::PAGE, vfs};
 
 #[test]
 fn native_stat_and_open_use_the_x86_layout_and_flags() {
@@ -156,7 +96,9 @@ fn native_clone_places_child_tid_and_tls_in_the_x86_operands() {
     );
     let child = k.tasks[1].ctx();
     let mut tid = [0; 4];
-    k.memory.read(&child.space, ctid, &mut tid).unwrap();
+    k.memory
+        .read(k.spaces[k.tasks[1].mm].space(), ctid, &mut tid)
+        .unwrap();
     assert_eq!(i32::from_le_bytes(tid), 2);
     assert_eq!(child.regs.tls, tls);
     assert_eq!(child.regs.x[15], gs);

@@ -10,6 +10,36 @@ use keruba_linux::{
     vfs::Result,
 };
 
+/// All users of a translation root share its heap bounds. Sending the
+/// root to a worker temporarily removes it from CPU 0's addressable set.
+pub(crate) struct Vm {
+    pub space: Option<crate::memory::Space>,
+    floor: usize,
+    brk: usize,
+}
+impl Vm {
+    pub fn new(space: crate::memory::Space, brk: usize) -> Self {
+        Self {
+            space: Some(space),
+            floor: brk,
+            brk,
+        }
+    }
+    pub fn fork(&self, space: crate::memory::Space) -> Self {
+        Self {
+            space: Some(space),
+            floor: self.floor,
+            brk: self.brk,
+        }
+    }
+    pub fn space(&self) -> &crate::memory::Space {
+        self.space.as_ref().expect("root on worker")
+    }
+    fn space_mut(&mut self) -> &mut crate::memory::Space {
+        self.space.as_mut().expect("root on worker")
+    }
+}
+
 const START: usize = INTERP_END;
 const END: usize = 0x3800_0000;
 const HEAP_END: usize = 0x0800_0000;
@@ -46,14 +76,14 @@ fn bounds(start: usize, len: usize) -> Result<usize> {
 
 impl Kernel<'_> {
     fn brk(&mut self, want: usize) -> usize {
-        let t = &mut self.tasks[self.current];
+        let t = &mut self.spaces[self.tasks[self.current].mm];
         let old = t.brk;
         if want < t.floor || want > HEAP_END {
             return old;
         }
         let before = old.next_multiple_of(PAGE);
         let after = want.next_multiple_of(PAGE);
-        let space = &mut t.ctx_mut().space;
+        let space = t.space_mut();
         let done = if after > before {
             self.memory.map(space, before, after, Perm::Write, &[])
         } else if before > after {
@@ -107,7 +137,7 @@ impl Kernel<'_> {
         let fixed = flags & (FIXED | NOREPLACE) != 0;
         let replace = flags & FIXED != 0 && flags & NOREPLACE == 0;
         let mut start = if fixed { hint } else { hint & !(PAGE - 1) };
-        let s = &self.tasks[self.current].ctx().space;
+        let s = self.spaces[self.tasks[self.current].mm].space();
         let clear = |at: usize| {
             bounds(at, bytes)
                 .is_ok_and(|end| (at..end).step_by(PAGE).all(|v| !self.memory.mapped(s, v)))
@@ -134,7 +164,7 @@ impl Kernel<'_> {
         }
         #[cfg(keruba_shared)]
         if shared && file.is_none() {
-            let space = &mut self.tasks[self.current].ctx_mut().space;
+            let space = self.spaces[self.tasks[self.current].mm].space_mut();
             self.memory
                 .map_shared_anonymous(space, start..start + bytes, perm, replace)?;
             return Ok(start);
@@ -153,7 +183,7 @@ impl Kernel<'_> {
                     writable,
                     replace,
                 };
-                let space = &mut self.tasks[self.current].ctx_mut().space;
+                let space = self.spaces[self.tasks[self.current].mm].space_mut();
                 if self.fs.on_ext4(node) {
                     self.memory
                         .map_shared_disk(space, &mut self.fs, &mut self.disk, map)?;
@@ -172,7 +202,7 @@ impl Kernel<'_> {
             self.map_disk_snapshot(node, start, bytes, offset, perm, replace && !clear(start))?;
             return Ok(start);
         }
-        let s = &mut self.tasks[self.current].ctx_mut().space;
+        let s = self.spaces[self.tasks[self.current].mm].space_mut();
         if let Some(node) = file {
             let data = self.fs.regular(node)?;
             let offset = offset.min(data.len());
@@ -229,7 +259,7 @@ impl Kernel<'_> {
             Ok(count)
         };
         let pages = backed.div_ceil(PAGE);
-        let s = &mut self.tasks[self.current].ctx_mut().space;
+        let s = self.spaces[self.tasks[self.current].mm].space_mut();
         if overlap {
             // Finish fallible I/O while the old mapping is intact.
             let snapshot = self.disk.staging.get_mut(..pages).ok_or(12)?;
@@ -269,8 +299,11 @@ impl Kernel<'_> {
             214 => Ok(self.brk(a[0])),
             215 => {
                 let end = bounds(a[0], a[1])?;
-                self.memory
-                    .unmap(&mut self.tasks[self.current].ctx_mut().space, a[0], end)?;
+                self.memory.unmap(
+                    self.spaces[self.tasks[self.current].mm].space_mut(),
+                    a[0],
+                    end,
+                )?;
                 Ok(0)
             }
             222 => self.mmap(a),
@@ -288,7 +321,7 @@ impl Kernel<'_> {
                 }
                 if len != 0 {
                     let end = bounds(start, len)?;
-                    let s = &self.tasks[self.current].ctx().space;
+                    let s = self.spaces[self.tasks[self.current].mm].space();
                     self.memory.sync_mapping(&mut self.fs, s, start, end)?;
                     // There is no background writeback worker. Commit the
                     // selected ext4 pages synchronously for either mode.
@@ -318,7 +351,7 @@ impl Kernel<'_> {
                     bounds(a[0], a[1])?
                 };
                 self.memory.protect(
-                    &mut self.tasks[self.current].ctx_mut().space,
+                    self.spaces[self.tasks[self.current].mm].space_mut(),
                     a[0],
                     end,
                     protection(a[2])?,
