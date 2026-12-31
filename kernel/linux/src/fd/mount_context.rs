@@ -11,39 +11,6 @@ pub enum Phase {
     Mounted(Node),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn duplicated_and_forked_context_pins_its_superblock_until_last_close() {
-        let mut arena = [0; 4096];
-        let mut fs = Vfs::new(&mut arena);
-        let mut files = Files::new();
-        let mut parent = Fds::new();
-        let fd = files.fsopen_tmpfs(&mut parent, true).unwrap();
-        let alias = files.dup(&mut parent, fd).unwrap();
-        let root = fs
-            .create_detached_tmpfs(b"private", Options::default())
-            .unwrap();
-        files.mount_context_mut(&parent, alias).unwrap().phase = Phase::Created(root);
-        let mut child = files.fork(&parent).unwrap();
-        files.close_all(&mut parent, &mut fs, |_| {}).unwrap();
-        assert!(
-            matches!(files.mount_context(&child, fd).unwrap().phase, Phase::Created(node) if node == root)
-        );
-        files.close_exec(&mut child, &mut fs, |_| {}).unwrap();
-        assert!(fs.stat(root).is_ok());
-        files.close(&mut child, alias, &mut fs, |_| {}).unwrap();
-        assert!(fs.stat(root).is_err());
-        let new = files.fsopen_tmpfs(&mut child, false).unwrap();
-        assert!(matches!(
-            files.mount_context(&child, new).unwrap().phase,
-            Phase::Configure
-        ));
-    }
-}
-
 pub struct Context {
     pub options: Options,
     pub phase: Phase,
@@ -121,5 +88,38 @@ impl Files {
             matches!(ofd.flags & super::O_ACCMODE, 1 | 2)
                 && matches!(ofd.target, Target::File(node) if fs.tmpfs_for(node).is_some_and(|m| m.root == root))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicated_and_forked_context_pins_its_superblock_until_last_close() {
+        let mut arena = [0; 4096];
+        let mut fs = Vfs::new(&mut arena);
+        let mut files = Files::new();
+        let mut parent = Fds::new();
+        let fd = files.fsopen_tmpfs(&mut parent, true).unwrap();
+        let alias = files.dup(&mut parent, fd).unwrap();
+        let root = fs
+            .create_detached_tmpfs(b"private", Options::default())
+            .unwrap();
+        files.mount_context_mut(&parent, alias).unwrap().phase = Phase::Created(root);
+        let mut child = files.fork(&parent).unwrap();
+        files.close_all(&mut parent, &mut fs, |_| {}).unwrap();
+        assert!(
+            matches!(files.mount_context(&child, fd).unwrap().phase, Phase::Created(node) if node == root)
+        );
+        files.close_exec(&mut child, &mut fs, |_| {}).unwrap();
+        assert!(fs.stat(root).is_ok());
+        files.close(&mut child, alias, &mut fs, |_| {}).unwrap();
+        assert!(fs.stat(root).is_err());
+        let new = files.fsopen_tmpfs(&mut child, false).unwrap();
+        assert!(matches!(
+            files.mount_context(&child, new).unwrap().phase,
+            Phase::Configure
+        ));
     }
 }

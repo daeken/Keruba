@@ -332,7 +332,7 @@ impl Kernel<'_> {
         self.copyin(word(&header, 16), &mut raw[..count * 16])?;
         let mut iov = [(0, 0); MAX_IOV];
         let mut length = 0usize;
-        for (view, record) in iov[..count].iter_mut().zip(raw.chunks_exact(16)) {
+        for (view, record) in iov[..count].iter_mut().zip(raw.as_chunks::<16>().0) {
             *view = (word(record, 0), word(record, 8));
             length = length
                 .checked_add(view.1)
@@ -380,8 +380,8 @@ impl Kernel<'_> {
                     if controls.count + bytes.len() / 4 > MAX_RIGHTS {
                         return Err(90);
                     }
-                    for fd in bytes.chunks_exact(4) {
-                        controls.fds[controls.count] = i32::from_le_bytes(fd.try_into().unwrap());
+                    for fd in bytes.as_chunks::<4>().0 {
+                        controls.fds[controls.count] = i32::from_le_bytes(*fd);
                         controls.count += 1;
                     }
                 }

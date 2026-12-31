@@ -85,7 +85,12 @@ mod tests {
 
     fn how(flags: u64, mode: u64, resolve: u64) -> Result<How, i32> {
         let mut bytes = [0; HOW_SIZE];
-        for (out, value) in bytes.chunks_exact_mut(8).zip([flags, mode, resolve]) {
+        for (out, value) in bytes
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip([flags, mode, resolve])
+        {
             out.copy_from_slice(&value.to_le_bytes());
         }
         How::parse(&bytes, None)
