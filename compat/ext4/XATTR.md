@@ -7,8 +7,16 @@ formats support the full set of path, no-follow and descriptor forms of
 with 32 bytes of extra fields has 96 bytes to share among the header,
 entry records, values, padding and terminator. A single `user.x` value can
 occupy 68 bytes. Further growth returns `ENOSPC` without modifying the
-old values. ACLs, external blocks, attribute inodes and other namespaces
-are outside the supported disk profile.
+old values. External attribute blocks and attribute inodes remain
+unsupported.
+
+The AArch64 `--server-root` profile also accepts two kinds of inline
+metadata from the Ubuntu Server archive. It preserves directory access
+and default ACLs and regular-file `security.capability` records. These
+stay outside the guest's `user.*` interface. Keruba refuses edits to
+files bearing capabilities and permission changes that would need an ACL
+rewrite. It does not enforce ACLs, inherit them on creation or grant
+privileges from file capabilities. Keep test disks and programs trusted.
 
 `test_xattr.py` runs a small AArch64 raw-syscall probe on a disposable ext4
 image across four boots. Linux creates attributes, Keruba

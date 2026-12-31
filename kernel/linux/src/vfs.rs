@@ -1428,6 +1428,15 @@ impl<'a> Vfs<'a> {
         if inode.kind() == S_IFLNK {
             return Err(EINVAL);
         }
+        // A chmod of the access bits would require rewriting the stored ACL.
+        #[cfg(feature = "server-root")]
+        if (inode.metadata.mode ^ mode) & 0o777 != 0
+            && self.disk_attrs[index]
+                .as_ref()
+                .is_some_and(crate::ext4::Attributes::has_acl)
+        {
+            return Err(95);
+        }
         if inode
             .memfd_seals
             .is_some_and(|seals| !seals.allows_mode(mode, inode.metadata.mode))

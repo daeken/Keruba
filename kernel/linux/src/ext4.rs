@@ -482,6 +482,13 @@ impl Volume {
             }
             return Ok(None);
         }
+        #[cfg(feature = "server-root")]
+        if let Some(attrs) = &attributes
+            && ((attrs.has_capability() && mode & S_IFMT != S_IFREG)
+                || (attrs.has_acl() && mode & S_IFMT != S_IFDIR))
+        {
+            return Err(EOPNOTSUPP);
+        }
         Ok(attributes)
     }
 

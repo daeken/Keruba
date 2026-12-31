@@ -117,6 +117,17 @@ impl Vfs<'_> {
     }
 
     pub fn readonly_ext4(&self, node: Node) -> bool {
+        // Linux would remove the file capability on content changes.
+        // Until those semantics exist, keep such files immutable on disk.
+        #[cfg(feature = "server-root")]
+        if self
+            .disk_attrs
+            .get(usize::from(node.index))
+            .and_then(Option::as_ref)
+            .is_some_and(ext4::Attributes::has_capability)
+        {
+            return self.on_ext4(node);
+        }
         self.disk.as_ref().is_some_and(|m| m.readonly || m.failed) && self.on_ext4(node)
     }
 

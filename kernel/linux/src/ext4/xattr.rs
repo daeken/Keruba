@@ -1,5 +1,7 @@
 //! Inline `user.*` extended attributes in 256-byte ext4 inodes with a
 //! 32-byte extra inode area. The owning inode covers this tail with its CRC.
+//! Server roots can also retain Linux ACL and capability records verbatim.
+//! Only user.* can be read or changed through the guest xattr interface.
 
 pub(crate) const TAIL_OFFSET: usize = 160;
 pub(crate) const TAIL_SIZE: usize = 96;
@@ -10,6 +12,12 @@ const ENTRY_HEADER: usize = 16;
 const END_MARKER: usize = 4;
 const ALIGN: usize = 4;
 const USER_INDEX: u8 = 1;
+#[cfg(feature = "server-root")]
+const ACCESS_ACL: u8 = 2;
+#[cfg(feature = "server-root")]
+const DEFAULT_ACL: u8 = 3;
+#[cfg(feature = "server-root")]
+const SECURITY: u8 = 6;
 const USER_PREFIX: &[u8] = b"user.";
 const NAME_MAX: usize = 255;
 const VALUE_MAX: usize = 65_536;
@@ -33,6 +41,7 @@ pub(crate) struct Attributes {
 
 #[derive(Clone, Copy)]
 struct Entry<'a> {
+    namespace: u8,
     suffix: &'a [u8],
     value: &'a [u8],
     hash: u32,
@@ -63,7 +72,7 @@ impl Attributes {
             let record = record?;
             *prior.get_mut(index).ok_or(EIO)? = Some(record);
             for earlier in prior[..index].iter().flatten() {
-                if earlier.suffix == record.suffix
+                if (earlier.namespace == record.namespace && earlier.suffix == record.suffix)
                     || overlaps(earlier.value_span, record.value_span)
                 {
                     return Err(EIO);
@@ -92,6 +101,18 @@ impl Attributes {
         read32(&self.bytes, 0) == 0 || read32(&self.bytes, HEADER) == 0
     }
 
+    #[cfg(feature = "server-root")]
+    pub(crate) fn has_capability(&self) -> bool {
+        self.entries()
+            .any(|r| r.is_ok_and(|e| e.namespace == SECURITY))
+    }
+
+    #[cfg(feature = "server-root")]
+    pub(crate) fn has_acl(&self) -> bool {
+        self.entries()
+            .any(|r| r.is_ok_and(|e| matches!(e.namespace, ACCESS_ACL | DEFAULT_ACL)))
+    }
+
     pub(crate) fn get(&self, name: &[u8]) -> Result<&[u8], i32> {
         self.find(user_suffix(name)?)?.ok_or(ENODATA)
     }
@@ -100,7 +121,10 @@ impl Attributes {
     pub(crate) fn list(&self, dest: &mut [u8]) -> Result<usize, i32> {
         let mut len = 0;
         for record in self.entries() {
-            len += USER_PREFIX.len() + record?.suffix.len() + 1;
+            let record = record?;
+            if record.namespace == USER_INDEX {
+                len += USER_PREFIX.len() + record.suffix.len() + 1;
+            }
         }
         if dest.is_empty() {
             return Ok(len);
@@ -111,7 +135,11 @@ impl Attributes {
 
         let mut pos = 0;
         for record in self.entries() {
-            let suffix = record?.suffix;
+            let record = record?;
+            if record.namespace != USER_INDEX {
+                continue;
+            }
+            let suffix = record.suffix;
             let name = pos + USER_PREFIX.len();
             let end = name + suffix.len();
             dest[pos..name].copy_from_slice(USER_PREFIX);
@@ -150,7 +178,7 @@ impl Attributes {
     fn find(&self, suffix: &[u8]) -> Result<Option<&[u8]>, i32> {
         for record in self.entries() {
             let record = record?;
-            if record.suffix == suffix {
+            if record.namespace == USER_INDEX && record.suffix == suffix {
                 return Ok(Some(record.value));
             }
         }
@@ -162,16 +190,16 @@ impl Attributes {
         let mut remaining = replacement;
         for record in self.entries() {
             let record = record?;
-            if record.suffix == suffix {
+            if record.namespace == USER_INDEX && record.suffix == suffix {
                 if let Some(value) = remaining.take() {
-                    builder.push(suffix, value, 0)?;
+                    builder.push(USER_INDEX, suffix, value, 0)?;
                 }
             } else {
-                builder.push(record.suffix, record.value, record.hash)?;
+                builder.push(record.namespace, record.suffix, record.value, record.hash)?;
             }
         }
         if let Some(value) = remaining {
-            builder.push(suffix, value, 0)?;
+            builder.push(USER_INDEX, suffix, value, 0)?;
         }
         *self = builder.attrs;
         Ok(())
@@ -200,12 +228,13 @@ impl Attributes {
         if tail.len() < ENTRY_HEADER {
             return Err(EIO);
         }
-        if tail[1] != USER_INDEX || read32(tail, 4) != 0 {
+        let namespace = tail[1];
+        if read32(tail, 4) != 0 {
             return Err(EOPNOTSUPP);
         }
         let name_len = usize::from(tail[0]);
         let entry_len = ENTRY_HEADER + name_len.next_multiple_of(ALIGN);
-        if name_len == 0 || entry_len + END_MARKER > tail.len() {
+        if entry_len + END_MARKER > tail.len() {
             return Err(EIO);
         }
         let suffix = &tail[ENTRY_HEADER..ENTRY_HEADER + name_len];
@@ -230,7 +259,28 @@ impl Attributes {
             }
             (&self.bytes[start..start + size], Some((start, end)))
         };
+        match namespace {
+            USER_INDEX if suffix.is_empty() => return Err(EIO),
+            USER_INDEX => {}
+            // These namespace indices never alias user.*. Keep the original
+            // on-disk values opaque. Unsupported layouts still fail admission.
+            #[cfg(feature = "server-root")]
+            ACCESS_ACL | DEFAULT_ACL
+                if suffix.is_empty()
+                    && value.len() >= 16
+                    && value.len().is_multiple_of(4)
+                    && read32(value, 0) == 1 => {}
+            #[cfg(feature = "server-root")]
+            SECURITY
+                if suffix == b"capability"
+                    && matches!(
+                        (value.len(), value.get(3)),
+                        (12, Some(1)) | (20, Some(2)) | (24, Some(3))
+                    ) => {}
+            _ => return Err(EOPNOTSUPP),
+        }
         Ok(Some(Entry {
+            namespace,
             suffix,
             value,
             hash: read32(tail, 12),
@@ -255,7 +305,7 @@ impl Builder {
         }
     }
 
-    fn push(&mut self, suffix: &[u8], value: &[u8], hash: u32) -> Result<(), i32> {
+    fn push(&mut self, namespace: u8, suffix: &[u8], value: &[u8], hash: u32) -> Result<(), i32> {
         let next = self.next_entry + ENTRY_HEADER + suffix.len().next_multiple_of(ALIGN);
         let value_at = self
             .next_value
@@ -268,7 +318,7 @@ impl Builder {
         put32(buf, 0, MAGIC);
         let entry = &mut buf[self.next_entry..next];
         entry[0] = suffix.len() as u8;
-        entry[1] = USER_INDEX;
+        entry[1] = namespace;
         if !value.is_empty() {
             put16(entry, 2, (value_at - HEADER) as u16);
         }
@@ -403,6 +453,53 @@ mod tests {
         assert_eq!(attrs.set(b"user.a", b"b", CREATE), Err(EEXIST));
         assert_eq!(attrs.set(b"user.a", b"b", CREATE | REPLACE), Err(EEXIST));
         assert_eq!(attrs.get(b"user.a"), Ok(b"a".as_slice()));
+    }
+
+    #[cfg(feature = "server-root")]
+    #[test]
+    fn server_root_keeps_inline_acls_distinct_and_byte_exact() {
+        let acl = [
+            1, 0, 0, 0, 1, 0, 7, 0, 4, 0, 5, 0, 8, 0, 5, 0, 4, 0, 0, 0, 16, 0, 5, 0, 32, 0, 5, 0,
+        ];
+        let mut builder = Builder::new();
+        builder.push(ACCESS_ACL, b"", &acl, 0).unwrap();
+        builder.push(DEFAULT_ACL, b"", &acl, 0).unwrap();
+        let original = builder.attrs.bytes;
+        let mut attrs = Attributes::decode(&original).unwrap();
+        assert!(attrs.has_acl());
+        assert!(!attrs.has_capability());
+        assert_eq!(attrs.list(&mut []), Ok(0));
+        assert_eq!(attrs.set(b"user.x", b"", 0), Err(ENOSPC));
+        assert_eq!(attrs.get(b"system.posix_acl_access"), Err(EOPNOTSUPP));
+        let mut out = [0; TAIL_SIZE];
+        attrs.encode(&mut out).unwrap();
+        assert_eq!(out, original);
+        out[HEADER + ENTRY_HEADER + 1] = ACCESS_ACL;
+        assert!(matches!(Attributes::decode(&out), Err(EIO)));
+    }
+
+    #[cfg(feature = "server-root")]
+    #[test]
+    fn server_root_never_aliases_other_namespaces_to_user_names() {
+        let mut value = [0; 20];
+        value[3] = 2;
+        let mut builder = Builder::new();
+        builder.push(SECURITY, b"capability", &value, 0).unwrap();
+        let mut attrs = Attributes::decode(&builder.attrs.bytes).unwrap();
+        assert!(attrs.has_capability());
+        assert!(!attrs.has_acl());
+        assert_eq!(attrs.get(b"user.capability"), Err(ENODATA));
+        assert_eq!(attrs.list(&mut []), Ok(0));
+        attrs.set(b"user.capability", b"x", 0).unwrap();
+        assert_eq!(attrs.get(b"user.capability"), Ok(b"x".as_slice()));
+        let mut names = [0; 16];
+        assert_eq!(attrs.list(&mut names), Ok(16));
+        assert_eq!(&names, b"user.capability\0");
+        attrs.remove(b"user.capability").unwrap();
+        assert_eq!(attrs.bytes, builder.attrs.bytes);
+        let mut malformed = builder.attrs.bytes;
+        malformed[TAIL_SIZE - 20 + 3] = 0;
+        assert!(matches!(Attributes::decode(&malformed), Err(EOPNOTSUPP)));
     }
 
     #[test]

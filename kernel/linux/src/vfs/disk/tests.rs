@@ -31,6 +31,40 @@ fn mounted(vfs: &mut Vfs<'_>, disk: &mut Disk) -> Node {
 }
 
 #[cfg(keruba_network)]
+#[cfg(feature = "server-root")]
+#[test]
+fn server_root_preserves_foreign_metadata_during_guest_edits() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 32 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let root = mounted(&mut vfs, &mut disk);
+    let file = create(&mut vfs, root, b"file").unwrap();
+    vfs.write(file, 0, b"original", false).unwrap();
+    let mut raw = [0; 96];
+    raw[..4].copy_from_slice(&0xea02_0000u32.to_le_bytes());
+    raw[4..8].copy_from_slice(&[10, 6, 72, 0]);
+    raw[12] = 20;
+    raw[20..30].copy_from_slice(b"capability");
+    raw[79] = 2;
+    vfs.disk_attrs[usize::from(file.index)] = Some(ext4::Attributes::decode(&raw).unwrap());
+    assert!(vfs.readonly_ext4(file));
+    assert_eq!(vfs.write(file, 0, b"other", false), Err(EROFS));
+    assert_eq!(vfs.truncate(file, 0), Err(EROFS));
+    assert_eq!(vfs.chmod(file, 0o700), Err(EROFS));
+    assert_eq!(vfs.regular(file), Ok(b"original".as_slice()));
+    let dir = vfs.mkdir(root, b"logs", 0o755, 0).unwrap();
+    raw[4..].fill(0);
+    raw[5] = 2;
+    raw[6] = 76;
+    raw[12] = 16;
+    raw[80..].copy_from_slice(&[1, 0, 0, 0, 1, 0, 7, 0, 4, 0, 5, 0, 32, 0, 5, 0]);
+    vfs.disk_attrs[usize::from(dir.index)] = Some(ext4::Attributes::decode(&raw).unwrap());
+    assert!(!vfs.readonly_ext4(dir));
+    assert_eq!(vfs.chmod(dir, 0o700), Err(95));
+    assert_eq!(vfs.chmod(dir, 0o2755), Ok(()));
+    assert!(create(&mut vfs, dir, b"entries").is_ok());
+}
+
 #[test]
 fn network_root_devices_and_pty_slaves_stay_off_disk() {
     let mut disk = image(256);
