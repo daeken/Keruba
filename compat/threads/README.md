@@ -75,7 +75,11 @@ requires the same pair of kernel hashes, the same QEMU and the requested
 CPU count in every launch. It checks native case order, output and
 shutdown, then repeats the Server console and offline disk inspections.
 A fresh report path is required. Failed boots leave their artifacts
-in place for diagnosis. The archived native records above can still be
+in place for diagnosis. After an interruption, `--resume` checks every
+existing capture in the selected parts before launching any missing
+native boots or Server workloads. It refuses incomplete and failed
+directories. Preserve those separately before starting a new attempt.
+The final review checks all results again. The archived native records above can still be
 replayed on a host without the VM fixtures.
 
 ## Native pthread probe

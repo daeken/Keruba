@@ -3,7 +3,9 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from compat.threads import gate
 
@@ -73,6 +75,45 @@ class GateTests(unittest.TestCase):
         serial.write_bytes(serial.read_bytes().replace(b'parked=3', b'parked=1'))
         with self.assertRaisesRegex(ValueError, 'SMP shutdown mismatch'):
             check()
+
+    def test_resume_checks_all_parts_before_starting_a_missing_boot(self):
+        args = SimpleNamespace(part='all', resume=True)
+        with patch.object(gate, 'native') as native, patch.object(gate, 'server') as server:
+            server.side_effect = ValueError('old Server boot is incomplete')
+            with self.assertRaisesRegex(ValueError, 'incomplete'):
+                gate.compare(args, self.inputs)
+            native.assert_called_once_with(args, self.inputs, existing_only=True)
+            server.assert_called_once_with(args, self.inputs, existing_only=True)
+
+    def test_resume_revalidates_present_boot_and_runs_only_the_missing_one(self):
+        fixture = self.folder / 'fixtures'
+        fixture.mkdir()
+        (fixture / 'procfs.img').write_bytes(b'image')
+        existing = self.folder / 'procfs/linux-4'
+        existing.mkdir(parents=True)
+        missing = self.folder / 'procfs/keruba-4'
+        args = SimpleNamespace(part='native', resume=True, review=False, fixtures=fixture, arch='aarch64',
+                               out=self.folder, linux='linux', kernel='new', qemu='qemu')
+        with (patch.object(gate, 'SUITES', {'procfs': self.suite}),
+              patch.object(gate, 'CPUS', (4,)), patch.object(gate, 'run') as run,
+              patch.object(gate, 'glibc_capture', return_value={}) as check,
+              patch.object(gate, 'digest', return_value=self.disk),
+              patch.object(gate, 'musl_capture', return_value={})):
+            # Keep the Alpine pair present for both passes.
+            (fixture / 'musl.img').touch()
+            for system in gate.SYSTEMS:
+                (self.folder / f'musl/{system}-4').mkdir(parents=True)
+            check.side_effect = ValueError('incomplete native boot')
+            with self.assertRaisesRegex(ValueError, 'incomplete'):
+                gate.compare(args, self.inputs)
+            run.assert_not_called()
+            check.side_effect = None
+            check.reset_mock()
+            result = gate.compare(args, self.inputs)
+            self.assertEqual([c.args[0] for c in check.call_args_list], [existing, existing, missing])
+            run.assert_called_once()
+            self.assertIn(missing, run.call_args.args)
+            self.assertEqual(set(result['native']['procfs']['boots']), {'linux-4', 'keruba-4'})
 
     def test_server_checks_handoffs_for_each_persistent_workload(self):
         cases = [('linux', 'linux', 'base'), ('keruba', 'keruba', 'base'),

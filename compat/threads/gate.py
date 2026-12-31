@@ -72,7 +72,7 @@ def musl_capture(folder, inputs, cpus, system, disk):
     return {'serial_sha256': digest(serial), 'workers_parked': parked}
 
 
-def native(args, inputs):
+def native(args, inputs, *, existing_only=False):
     reports = {}
     for name in (*SUITES, 'musl'):
         suite = SUITES.get(name)
@@ -84,8 +84,10 @@ def native(args, inputs):
             for system in SYSTEMS:
                 key = f'{system}-{cpus}'
                 folder = args.out / name / key
+                if existing_only and not folder.exists():
+                    continue
                 print(f'Checking {args.arch} {name} {key}', flush=True)
-                if not args.review:
+                if not args.review and not existing_only and not (args.resume and folder.exists()):
                     kernel = args.linux if system == 'linux' else args.kernel
                     script = HERE / 'base.py' if suite else ALPINE / 'run.py'
                     accel = ['--accel', 'kvm'] if args.arch == 'x86_64' else []
@@ -123,15 +125,17 @@ def check_server(report, inputs, workload, cpus, pristine):
                 'wrong CPU count or broken Server disk handoff')
 
 
-def server(args, inputs):
+def server(args, inputs, *, existing_only=False):
     pristine = digest(args.cloud_run / 'pristine.img')
     reports = {}
     for name, (script, workload) in SERVER.items():
         reports[name] = {}
         for cpus in CPUS:
             folder = args.out / f'{name}-{cpus}'
+            if existing_only and not folder.exists():
+                continue
             options = [folder, '--cloud-run', args.cloud_run, '--kernel', args.kernel, '--cpus', cpus]
-            if not args.review:
+            if not args.review and not existing_only and not (args.resume and folder.exists()):
                 run(script, *options)
             # Each reviewer replays the exact console requests and results,
             # checks private disk ancestry and runs the offline disk checks.
@@ -149,6 +153,20 @@ def inputs_for(args):
             'kernels': {'linux': linux, 'keruba': digest(args.kernel)}, 'qemu_sha256': digest(args.qemu)}
 
 
+def compare(args, inputs):
+    parts = {}
+    if args.part != 'server':
+        parts['native'] = native
+    if args.part != 'native':
+        parts['server'] = server
+    if args.resume:
+        # Refuse a mixed or failed set before spending time on any new
+        # guests. Never delete, replace or finish a partial capture in place.
+        for check in parts.values():
+            check(args, inputs, existing_only=True)
+    return {name: check(args, inputs) for name, check in parts.items()}
+
+
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('arch', choices=('aarch64', 'x86_64'))
@@ -159,7 +177,10 @@ def main(argv=None):
     cli.add_argument('--fixtures', type=Path, help='directory containing one native image per suite')
     cli.add_argument('--cloud-run', type=Path, help='retained Ubuntu Server cloud comparison')
     cli.add_argument('--part', choices=('all', 'native', 'server'), default='all')
-    cli.add_argument('--review', action='store_true', help='verify existing boots without starting any VMs')
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument('--review', action='store_true', help='verify existing boots without starting any VMs')
+    mode.add_argument('--resume', action='store_true',
+                      help='review existing captures first, then run only missing comparisons')
     cli.add_argument('--report', type=Path, help='save a complete reviewed summary at a new path')
     args = cli.parse_args(argv)
     if args.part != 'server' and not args.fixtures:
@@ -174,10 +195,7 @@ def main(argv=None):
         args.qemu = Path(qemu).absolute()
         inputs = inputs_for(args)
         report = {'schema': 'keruba-thread-gate/2', 'inputs': inputs}
-        if args.part != 'server':
-            report['native'] = native(args, inputs)
-        if args.part != 'native':
-            report['server'] = server(args, inputs)
+        report.update(compare(args, inputs))
         require(inputs_for(args) == inputs, 'thread gate inputs changed')
         if args.report:
             with args.report.open('x') as stream:
