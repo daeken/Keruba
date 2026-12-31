@@ -24,6 +24,8 @@ OBSERVE = r'''echo UBUNTU-BEGIN
 printf 'bash=%s\n' "$BASH_VERSION"
 /bin/dash -c 'printf "dash=%s\n" "$((6 * 7))"'
 /usr/bin/dpkg-query -W bash dash libc6
+/usr/bin/grep '^PRETTY_NAME=' /etc/os-release
+/usr/bin/apt --version
 printf 'ubuntu-pipeline\n' | /usr/bin/tr '[:lower:]' '[:upper:]'
 test "$PWD" = /root
 proc= run=
@@ -38,6 +40,25 @@ printf 'mounts=%s:%s\n' "$proc" "$run"
 WORKLOAD = {
     'write': r'''test ! -e /root/keruba-ubuntu-check
 test ! -e /run/keruba-ubuntu-check
+bb=/opt/keruba/busybox
+cg=/run/cg
+$bb mkdir "$cg"
+$bb mount -n -t cgroup2 -o nosuid,nodev,noexec,nsdelegate cgroup2 "$cg"
+$bb mkdir "$cg/demo" "$cg/demo/sub"
+echo $$ > "$cg/demo/sub/cgroup.procs"
+read -r path < /proc/self/cgroup
+echo cg-self="$path"
+read -r pid < "$cg/demo/sub/cgroup.procs"
+test "$pid" -eq "$$"
+$bb grep -q '^populated 1' "$cg/demo/cgroup.events"
+if $bb rmdir "$cg/demo/sub" 2>/dev/null; then exit 81; fi
+/bin/dash -c 'read -r path </proc/self/cgroup; echo cg-child="$path"'
+echo 0 > "$cg/cgroup.procs"
+read -r path < /proc/self/cgroup
+echo cg-back="$path"
+$bb grep -q '^populated 0' "$cg/demo/cgroup.events"
+$bb rmdir "$cg/demo/sub" "$cg/demo"
+$bb umount -n "$cg"
 printf '%s\n' ubuntu-durable > /root/keruba-ubuntu-check
 printf '%s\n' ubuntu-volatile > /run/keruba-ubuntu-check
 /usr/bin/cat /root/keruba-ubuntu-check /run/keruba-ubuntu-check
@@ -107,8 +128,11 @@ def check_serial(raw, system, cpus, phase):
         observed = [line for line in observed if not re.fullmatch(notice, line)]
     wanted = ['Keruba aarch64' if system == 'keruba' else 'Linux aarch64', *RELEASE,
               'bash=5.3.9(1)-release', 'dash=42', 'bash\t5.3-2ubuntu1', 'dash\t0.5.12-12ubuntu3',
-              'libc6:arm64\t2.43-2ubuntu2.3', 'UBUNTU-PIPELINE', 'mounts=proc:tmpfs', 'ubuntu-durable',
-              'ubuntu-volatile' if phase == 'write' else 'ubuntu-volatile-cleared']
+              'libc6:arm64\t2.43-2ubuntu2.3', RELEASE[0], 'apt 3.2.0 (arm64)',
+              'UBUNTU-PIPELINE', 'mounts=proc:tmpfs']
+    if phase == 'write':
+        wanted.extend(['cg-self=0::/demo/sub', 'cg-child=0::/demo/sub', 'cg-back=0::/'])
+    wanted.extend(['ubuntu-durable', 'ubuntu-volatile' if phase == 'write' else 'ubuntu-volatile-cleared'])
     require(observed == wanted, f'Ubuntu observations differ from the baseline: {observed!r}')
 
 

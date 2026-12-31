@@ -83,8 +83,11 @@ python3 -B compat/ubuntu/check.py --review target/ubuntu-base
 
 The default run covers Keruba and Linux at one and four CPUs. Each pair
 starts with a fresh copy of the same disk. The guest checks Bash login
-and job control, Dash arithmetic, `uname`, Ubuntu's release, `dpkg-query`
-and a pipeline through `tr`. It writes markers under `/root` and `/run`.
+and job control, Dash arithmetic, `uname`, Ubuntu's release, `dpkg-query`,
+`grep`, `apt --version` and a pipeline through `tr`. It mounts cgroup v2,
+moves the shell into a nested group, checks that a child inherits it, then
+moves back and removes the empty groups. It writes markers under `/root`
+and `/run`.
 A second boot uses the first boot's disk and checks that only the root
 marker survived. `e2fsck -fn` must accept the disk after every shutdown.
 The review repeats the checks on saved commands, input, serial output,

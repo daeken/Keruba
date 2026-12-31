@@ -14,8 +14,11 @@ def transcript(system='keruba', phase='write'):
         after = ['[    1.123] EXT4-fs (vda): re-mounted abc123 ro.', '[    1.234] reboot: Power down']
     observation = ['Keruba aarch64' if system == 'keruba' else 'Linux aarch64', *CHECK['RELEASE'],
                    'bash=5.3.9(1)-release', 'dash=42', 'bash\t5.3-2ubuntu1', 'dash\t0.5.12-12ubuntu3',
-                   'libc6:arm64\t2.43-2ubuntu2.3', 'UBUNTU-PIPELINE', 'mounts=proc:tmpfs', 'ubuntu-durable',
-                   'ubuntu-volatile' if phase == 'write' else 'ubuntu-volatile-cleared']
+                   'libc6:arm64\t2.43-2ubuntu2.3', CHECK['RELEASE'][0], 'apt 3.2.0 (arm64)',
+                   'UBUNTU-PIPELINE', 'mounts=proc:tmpfs']
+    if phase == 'write':
+        observation += ['cg-self=0::/demo/sub', 'cg-child=0::/demo/sub', 'cg-back=0::/']
+    observation += ['ubuntu-durable', 'ubuntu-volatile' if phase == 'write' else 'ubuntu-volatile-cleared']
     return '\r\n'.join([*before, 'ubuntu# echo UBUNTU-BEGIN', 'UBUNTU-BEGIN', *observation,
                         'UBUNTU-END', 'UBUNTU-STATUS:0', 'ubuntu# exit', *after]).encode()
 
@@ -30,6 +33,8 @@ class UbuntuCheck(unittest.TestCase):
             validate(raw.replace(b'dash=42', b'dash=43'), 'keruba', 4, 'write')
         with self.assertRaisesRegex(ValueError, 'observations differ'):
             validate(raw, 'keruba', 4, 'reboot')
+        with self.assertRaisesRegex(ValueError, 'observations differ'):
+            validate(raw.replace(b'cg-child=0::/demo/sub', b'cg-child=0::/'), 'keruba', 4, 'write')
 
     def test_warning_incomplete_smp_or_ambiguous_status_fails(self):
         validate = CHECK['check_serial']
