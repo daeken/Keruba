@@ -181,6 +181,24 @@ fn write_uts_control(text: &mut Text, control: Control) -> fmt::Result {
     writeln!(text, "{value}")
 }
 
+fn meminfo(text: &mut Text, (total, free): (u64, u64)) -> fmt::Result {
+    // There is no swap or reclaimable cache in the user frame pool.
+    // Like sysinfo, report only the memory available for user allocations.
+    for (name, bytes) in [
+        ("MemTotal:", total),
+        ("MemFree:", free),
+        ("MemAvailable:", free),
+        ("Buffers:", 0),
+        ("Cached:", 0),
+        ("SwapCached:", 0),
+        ("SwapTotal:", 0),
+        ("SwapFree:", 0),
+    ] {
+        writeln!(text, "{name:<16}{:>8} kB", bytes / 1024)?;
+    }
+    Ok(())
+}
+
 fn cpuinfo(text: &mut Text, cpus: usize) -> fmt::Result {
     for cpu in 0..cpus {
         writeln!(text, "processor\t: {cpu}\n")?;
@@ -391,6 +409,7 @@ impl Kernel<'_> {
             }
             Info::BootCommandLine => return Ok(slice_at(self.mounts.cmdline.line(), offset, out)),
             Info::CpuInfo => cpuinfo(&mut text, self.cpus),
+            Info::MemInfo => meminfo(&mut text, self.memory.user_pool_bytes()),
             Info::CpuStat => cpu_stat(&mut text, &self.stats, self.cpus, memory::nanos()),
             Info::Uptime => {
                 let ns = memory::nanos();
@@ -436,6 +455,43 @@ impl Kernel<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meminfo_uses_kib_and_can_be_read_in_chunks() {
+        let mut text = Text::new();
+        meminfo(&mut text, (256 << 20, 3 * PAGE as u64)).unwrap();
+        let data = &text.bytes[..text.len];
+        let mut buf = [0; 11];
+        let mut read = std::vec::Vec::new();
+        loop {
+            let n = slice_at(data, read.len() as u64, &mut buf);
+            if n == 0 {
+                break;
+            }
+            read.extend_from_slice(&buf[..n]);
+        }
+        let lines = core::str::from_utf8(&read).unwrap();
+        assert!(lines.ends_with('\n'));
+        let mut rows = lines.lines();
+        for (key, value) in [
+            ("MemTotal:", "262144"),
+            ("MemFree:", "12"),
+            ("MemAvailable:", "12"),
+            ("Buffers:", "0"),
+            ("Cached:", "0"),
+            ("SwapCached:", "0"),
+            ("SwapTotal:", "0"),
+            ("SwapFree:", "0"),
+        ] {
+            assert!(
+                rows.next()
+                    .unwrap()
+                    .split_ascii_whitespace()
+                    .eq([key, value, "kB"])
+            );
+        }
+        assert_eq!(rows.next(), None);
+    }
 
     #[test]
     fn uts_controls_render_uname_values_with_newlines_and_byte_offsets() {

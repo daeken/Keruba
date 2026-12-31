@@ -1,7 +1,7 @@
 //! Time, credentials and global system queries for the Linux personality.
 
 use crate::{Kernel, RETRY, State, memory};
-use keruba_linux::{fd, layout, signal::SignalInfo, vfs::Timespec};
+use keruba_linux::{fd, signal::SignalInfo, vfs::Timespec};
 
 const EPERM: i32 = 1;
 const ESRCH: i32 = 3;
@@ -469,9 +469,7 @@ impl Kernel<'_> {
     }
 
     fn sysinfo(&mut self, out: usize) -> Result<usize, i32> {
-        let total = layout::user_pool_bytes() as u64;
-        let resident =
-            self.tasks.iter().map(|task| task.rss() as u64).sum::<u64>() * layout::PAGE as u64;
+        let (total, free) = self.memory.user_pool_bytes();
         let procs = self
             .tasks
             .iter()
@@ -481,9 +479,7 @@ impl Kernel<'_> {
             memory::nanos().div_ceil(NS_PER_SEC),
             self.load.linux(),
             total,
-            total
-                .checked_sub(resident)
-                .expect("resident frames exceed the pool"),
+            free,
             procs,
         );
         self.copyout(out, &bytes)?;

@@ -28,7 +28,11 @@ impl Default for CommandLine {
     }
 }
 
-pub const TASKS: usize = if cfg!(feature = "server-root") { 32 } else { 16 };
+pub const TASKS: usize = if cfg!(feature = "server-root") {
+    32
+} else {
+    16
+};
 const SELF: usize = 0;
 const UPTIME: usize = 1;
 const START: usize = 2;
@@ -63,7 +67,8 @@ const CONTROL_START: usize = FILESYSTEMS + 1;
 #[cfg(not(feature = "disk"))]
 const CONTROL_START: usize = CMDLINE + 1;
 const VERSION: usize = CONTROL_START + control::COUNT;
-pub(super) const SLOTS: usize = VERSION + 1;
+const MEMINFO: usize = VERSION + 1;
+pub(super) const SLOTS: usize = MEMINFO + 1;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Info {
@@ -73,6 +78,7 @@ pub enum Info {
     #[cfg(feature = "disk")]
     Filesystems,
     CpuInfo,
+    MemInfo,
     CpuStat,
     BootCommandLine,
     KernelVersion,
@@ -161,6 +167,7 @@ impl Vfs<'_> {
             SELF => Ok(None),
             UPTIME => Ok(Some(Info::Uptime)),
             CPUINFO => Ok(Some(Info::CpuInfo)),
+            MEMINFO => Ok(Some(Info::MemInfo)),
             CPUSTAT => Ok(Some(Info::CpuStat)),
             CMDLINE => Ok(Some(Info::BootCommandLine)),
             VERSION => Ok(Some(Info::KernelVersion)),
@@ -235,6 +242,7 @@ impl Vfs<'_> {
         self.publish(CPUSTAT, 1, root, b"stat", S_IFREG | 0o444);
         self.publish(CMDLINE, 1, root, b"cmdline", S_IFREG | 0o444);
         self.publish(VERSION, 1, root, b"version", S_IFREG | 0o444);
+        self.publish(MEMINFO, 1, root, b"meminfo", S_IFREG | 0o444);
         #[cfg(feature = "disk")]
         self.publish(MOUNTS, 1, root, b"mounts", S_IFREG | 0o444);
         #[cfg(feature = "disk")]
@@ -497,6 +505,7 @@ mod tests {
         for (name, kind) in [
             (b"cpuinfo".as_slice(), Info::CpuInfo),
             (b"stat", Info::CpuStat),
+            (b"meminfo", Info::MemInfo),
             (b"cmdline", Info::BootCommandLine),
             (b"version", Info::KernelVersion),
             (b"uptime", Info::Uptime),

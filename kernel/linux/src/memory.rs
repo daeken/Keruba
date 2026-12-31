@@ -366,6 +366,14 @@ impl Memory {
         self.ledger.available()
     }
 
+    /// Total and immediately allocatable bytes in the private user pool.
+    /// The frame ledger includes leases held by other CPUs. Summing process
+    /// RSS would also charge shared file mappings once per address space,
+    /// even though their backing pages come from separate storage.
+    pub(crate) fn user_pool_bytes(&self) -> (u64, u64) {
+        ((FRAMES * PAGE) as u64, (self.available() * PAGE) as u64)
+    }
+
     fn lookup(&self, s: &Space, addr: usize) -> Option<Effect> {
         self.authorize(s);
         self.effect(s, addr)

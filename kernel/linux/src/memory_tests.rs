@@ -15,6 +15,20 @@ fn mapped(pages: usize) -> (Memory, Space) {
 }
 
 #[test]
+fn user_pool_bytes_track_private_pages_across_fork_and_exit() {
+    let (mut m, a) = mapped(2);
+    let page = PAGE as u64;
+    let total = FRAMES as u64 * page;
+    assert_eq!(m.user_pool_bytes(), (total, total - 2 * page));
+    let b = m.duplicate(&a).unwrap();
+    assert_eq!(m.user_pool_bytes(), (total, total - 4 * page));
+    m.destroy(b);
+    assert_eq!(m.user_pool_bytes(), (total, total - 2 * page));
+    m.destroy(a);
+    assert_eq!(m.user_pool_bytes(), (total, total));
+}
+
+#[test]
 fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
     let (mut m, a) = mapped(1);
     assert_eq!(m.free_cpus(), 1);
