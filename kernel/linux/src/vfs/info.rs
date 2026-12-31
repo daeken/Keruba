@@ -193,8 +193,10 @@ impl Vfs<'_> {
     }
 
     pub fn writable_proc_oom_task(&self, node: Node) -> Result<Option<usize>> {
-        if node.special() && let Some(Info::OomScoreAdj(task)) = self.info(node)? {
-            if self.proc_flags & MS_RDONLY != 0 {
+        if node.special()
+            && let Some(Info::OomScoreAdj(task)) = self.info(node)?
+        {
+            if self.proc_readonly() {
                 return Err(30);
             }
             return Ok(Some(task));
@@ -204,6 +206,10 @@ impl Vfs<'_> {
 
     pub fn proc_root(&self) -> Option<Node> {
         self.proc_root
+    }
+
+    pub fn proc_readonly(&self) -> bool {
+        self.proc_flags & MS_RDONLY != 0
     }
 
     pub fn mount_proc(&mut self, root: Node) -> Result<()> {
@@ -446,7 +452,11 @@ mod tests {
         fs.mount_proc(root).unwrap();
         fs.publish_task(2, 7);
         fs.set_caller(2);
-        let writable = OpenOptions { write: true, truncate: true, ..OpenOptions::default() };
+        let writable = OpenOptions {
+            write: true,
+            truncate: true,
+            ..OpenOptions::default()
+        };
         let old = fs.open(root, b"self/oom_score_adj", writable).unwrap();
         assert_eq!(fs.lookup(root, b"7/oom_score_adj", true), Ok(old));
         assert_eq!(fs.info(old), Ok(Some(Info::OomScoreAdj(2))));
@@ -467,7 +477,9 @@ mod tests {
         fs.mount_proc_flags(root, MS_RDONLY).unwrap();
         fs.publish_task(2, 7);
         fs.set_caller(2);
-        let node = fs.open(root, b"self/oom_score_adj", OpenOptions::default()).unwrap();
+        let node = fs
+            .open(root, b"self/oom_score_adj", OpenOptions::default())
+            .unwrap();
         assert_eq!(fs.info(node), Ok(Some(Info::OomScoreAdj(2))));
         assert_eq!(fs.access(node, 2), Err(30));
         assert_eq!(fs.open(root, b"self/oom_score_adj", writable), Err(30));
@@ -478,6 +490,7 @@ mod tests {
         let mut fs = Vfs::new(&mut []);
         let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
         fs.mount_proc(root).unwrap();
+        let baseline_links = fs.stat(root).unwrap().nlink;
         for slot in 0..TASKS {
             fs.publish_task(slot, slot as i32 + 1);
         }
@@ -524,10 +537,10 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(fs.stat(root).unwrap().nlink, TASKS as u32 + 2);
+        assert_eq!(fs.stat(root).unwrap().nlink, TASKS as u32 + baseline_links);
         for slot in 0..TASKS {
             fs.unpublish_task(slot);
         }
-        assert_eq!(fs.stat(root).unwrap().nlink, 2);
+        assert_eq!(fs.stat(root).unwrap().nlink, baseline_links);
     }
 }

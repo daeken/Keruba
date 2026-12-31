@@ -20,8 +20,8 @@ impl Vfs<'_> {
         if self.in_proc(node) {
             return Ok(FsStats {
                 magic: 0x9fa0,
-                readonly: true,
-                flags: self.proc_flags as u64,
+                readonly: self.proc_readonly(),
+                flags: (self.proc_flags & !MS_RDONLY) as u64,
                 ..FsStats::default()
             });
         }

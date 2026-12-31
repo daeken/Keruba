@@ -174,7 +174,7 @@ pub(super) fn read(
             root,
             source: b"proc",
             kind: b"proc",
-            readonly: true,
+            readonly: fs.proc_readonly(),
             flags: fs.proc_flags(),
             atime: b"",
             quota: None,
@@ -247,7 +247,7 @@ mod tests {
         assert_eq!(fs.mount_identity(file, None).id, m.id);
         assert!(!fs.mount_identity(file, None).root);
         let expected = b"1 0 0:1 / / rw - tmpfs rootfs rw\n\
-3 1 0:2 / /p\\040q ro,noexec - proc proc ro\n\
+3 1 0:2 / /p\\040q rw,noexec - proc proc rw\n\
 20 1 0:4 / /sys ro,nodev,relatime - sysfs sysfs ro\n\
 21 20 0:5 / /sys/fs/cgroup rw,nosuid,relatime - cgroup2 cgroup2 rw\n";
         let mut bytes = [0; 11];
@@ -266,7 +266,7 @@ mod tests {
         let mut fs = Vfs::new(&mut []);
         let node = fs.mkdir(ROOT, b"p \t#\\\n\xff", 0o755, 0).unwrap();
         fs.mount_proc(node).unwrap();
-        let expected = b"rootfs / tmpfs rw 0 0\nproc /p\\040\\011\\043\\134\\012\xff proc ro 0 0\n";
+        let expected = b"rootfs / tmpfs rw 0 0\nproc /p\\040\\011\\043\\134\\012\xff proc rw 0 0\n";
         let mut bytes = [0; 7];
         for i in 0..=expected.len() {
             let n = read(&fs, &Mounts::default(), i as u64, &mut bytes, false).unwrap();
@@ -280,12 +280,25 @@ mod tests {
 
     #[test]
     fn proc_mount_reports_selected_flags() {
+        use keruba_linux::vfs::MS_RDONLY;
+
         let mut fs = Vfs::new(&mut []);
         let root = fs.mkdir(ROOT, b"proc", 0o755, 0).unwrap();
-        fs.mount_proc_flags(root, MS_NOSUID | MS_NODEV | MS_NOEXEC)
-            .unwrap();
+        let flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+        fs.mount_proc_flags(root, flags).unwrap();
         let mut bytes = [0; 128];
         let n = read(&fs, &Mounts::default(), 0, &mut bytes, false).unwrap();
+        assert!(!fs.statfs(root).unwrap().readonly);
+        assert_eq!(fs.statfs(root).unwrap().flags, flags as u64);
+        assert_eq!(
+            &bytes[..n],
+            b"rootfs / tmpfs rw 0 0\nproc /proc proc rw,nosuid,nodev,noexec 0 0\n"
+        );
+        fs.umount_proc(root).unwrap();
+        fs.mount_proc_flags(root, flags | MS_RDONLY).unwrap();
+        let n = read(&fs, &Mounts::default(), 0, &mut bytes, false).unwrap();
+        assert!(fs.statfs(root).unwrap().readonly);
+        assert_eq!(fs.statfs(root).unwrap().flags, flags as u64);
         assert_eq!(
             &bytes[..n],
             b"rootfs / tmpfs rw 0 0\nproc /proc proc ro,nosuid,nodev,noexec 0 0\n"
