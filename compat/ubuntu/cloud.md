@@ -36,7 +36,9 @@ systemctl is-system-running --wait
 systemctl is-active systemd-journald
 nproc
 getconf GNU_LIBC_VERSION
+dpkg --print-architecture
 dpkg-query -W systemd python3.14
+python3 -I -c 'import sysconfig as s; print(s.get_platform(), s.get_config_var("MULTIARCH"), s.get_config_var("EXT_SUFFIX"))'
 python3 -c 'import platform; print(platform.python_version(), platform.system())'
 dpkg-query -W -f='${db:Status-Status}\n' | grep -cx installed
 systemctl --failed --no-pager
@@ -47,6 +49,12 @@ In the captured session, systemd reported `running` and Python printed
 `3.14.4 Linux`. Programs that test the system name see `Linux`. The
 release `6.12.121-keruba` identifies the kernel. The `python3`
 metapackage has its own version.
+
+On both kernels `dpkg` reports `arm64`. Python selects the platform
+`linux-aarch64`, the library directory name `aarch64-linux-gnu` and the
+extension suffix `.cpython-314-aarch64-linux-gnu.so`. These checks
+exercise the names that package tools use to choose binary builds.
+
 `openssh-server` is installed on that image but its service is disabled.
 
 With `--disk` each session uses a private copy of the pinned starting
@@ -165,10 +173,14 @@ python3 -B compat/ubuntu/cloud_handoff.py target/ubuntu-handoff --cloud-run targ
 
 Each guest must find two different boot IDs. The current ID must match
 `/proc/sys/kernel/random/boot_id`. The guest reads the previous boot's
-test message, runs the [Python service](#run-a-python-service) and
-checks its output in this boot's journal. Systemd must still report
-`running`. The reviewer checks the original and new disk hashes,
-the exact commands, both sets of serial logs and each final filesystem.
+test message, checks the package architecture and Python platform values
+above, runs the [Python service](#run-a-python-service) and checks its
+output in this boot's journal. Systemd must still report `running`.
+A successful reload can hide a generator failure, so a failure reported
+on the console also fails the check. The reviewer checks the original
+and new disk hashes, the exact commands, both sets of serial logs and
+each final filesystem. Version 1 handoff records remain reviewable with
+their original checks.
 
 ### Read the journal from Linux
 

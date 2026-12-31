@@ -135,6 +135,8 @@ keep changes.
 Keruba booted Ubuntu disks last used by Linux, and Linux booted disks
 last used by Keruba. Both could read the previous boot's journal.
 A Python service logged the release of the kernel it was running on.
+On both kernels, `dpkg` identifies the architecture as `arm64` and
+Python selects the `linux-aarch64` platform for binary packages.
 
 The 614 packages are what's installed on the image. Only some have
 been tested. The VM boots to a local console with cloud-init and SSH

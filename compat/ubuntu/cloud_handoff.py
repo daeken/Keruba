@@ -12,13 +12,21 @@ HERE = Path(__file__).resolve().parent
 JOURNAL = runpy.run_path(str(HERE / 'journal_check.py'))
 CHECK = JOURNAL['CLOUD']
 CLOUD, CONSOLE, require, write_json = (CHECK[k] for k in ('CLOUD', 'CONSOLE', 'require', 'write_json'))
-SCHEMA = 'keruba-ubuntu-cloud-handoff/1'
-COMMANDS = (
+SCHEMA = 'keruba-ubuntu-cloud-handoff/2'
+BASELINE_SCHEMA = 'keruba-ubuntu-cloud-handoff/1'
+BOOT_HISTORY = (
     b"journalctl --no-pager --list-boots | while read -r idx id rest; do "
     b"[[ $idx = IDX ]] || printf 'HANDOFF boot=%s %s\\n' \"$idx\" \"$id\"; done",
     b"current=$(</proc/sys/kernel/random/boot_id) && printf 'HANDOFF current=%s\\n' \"${current//-/}\"",
     b"previous=$(journalctl --no-pager -b -1 -o cat -t keruba-check)"
     b" && [[ $previous != *$'\\n'* ]] && printf 'HANDOFF previous=%s\\n' \"$previous\"",
+)
+PLATFORM = (
+    b"arch=$(dpkg --print-architecture) && printf 'HANDOFF package-arch=%s\\n' \"$arch\"",
+    b"python3 -I -c 'import sysconfig; print(\"HANDOFF platform=\" + sysconfig.get_platform(), "
+    b"sysconfig.get_config_var(\"MULTIARCH\"), sysconfig.get_config_var(\"EXT_SUFFIX\"))'",
+)
+SERVICE = (
     b"test ! -e /run/systemd/system/keruba-example.service && printf '%s\\n' "
     b"'[Unit]' 'Description=Keruba Python example' '[Service]' 'Type=oneshot' "
     b"'SyslogIdentifier=keruba-example' "
@@ -31,17 +39,25 @@ COMMANDS = (
 )
 
 
-def drive():
+def drive(*, legacy=False):
     requests = CHECK['drive'](True)
-    requests[-2:-2] = [(CONSOLE['PROMPT'], line + b'\n') for line in COMMANDS]
+    commands = BOOT_HISTORY + (() if legacy else PLATFORM) + SERVICE
+    requests[-2:-2] = [(CONSOLE['PROMPT'], line + b'\n') for line in commands]
     return requests
 
 
-def check_handoff(raw, system):
+def check_handoff(raw, system, *, legacy=False):
     """Match the two boot IDs with procfs and collect only active console observations."""
     lines = CHECK['serial_lines'](raw)
     observed = [line.removeprefix('HANDOFF ') for line in lines if line.startswith('HANDOFF ')]
-    require(len(observed) == 8, f'missing or duplicated handoff observations: {observed!r}')
+    platform = []
+    if not legacy:
+        # A reload may return success despite a generator failing to load.
+        for line in lines:
+            require(not re.search(r'/system-generators/\S+ (?:failed|was killed)\b', line),
+                    f'systemd generator error: {line}')
+        platform = ['package-arch=arm64', 'platform=linux-aarch64 aarch64-linux-gnu .cpython-314-aarch64-linux-gnu.so']
+    require(len(observed) == 8 + len(platform), f'missing or duplicated handoff observations: {observed!r}')
     start = CHECK['one_line'](lines, r'CLOUD-CHECK shared=.+', 'missing or repeated Python mapping check')
     end = CHECK['one_line'](lines, r'CLOUD-CHECK END', 'missing or repeated console end')
     require(start < lines.index('HANDOFF ' + observed[0]) < lines.index('HANDOFF ' + observed[-1]) < end,
@@ -51,7 +67,7 @@ def check_handoff(raw, system):
     require(previous and current and previous[1] != current[1] and observed[2] == 'current=' + current[1],
             'expected the previous boot and a distinct current boot matching /proc')
     uname = CONSOLE['identity'](system).removesuffix(' aarch64')
-    expected = ['previous=' + CHECK['JOURNAL_MESSAGE'].decode(), 'unit=installed', 'unit=started',
+    expected = ['previous=' + CHECK['JOURNAL_MESSAGE'].decode(), *platform, 'unit=installed', 'unit=started',
                 f'python={uname}', 'system=running']
     require(observed[3:] == expected, f'wrong handoff observations: {observed!r}')
     return {'previous_boot': previous[1], 'current_boot': current[1], 'handoff': observed[3:]}
@@ -76,7 +92,12 @@ def check(directory, cloud_run, qemu, *, review, timeout=1800):
     out = directory.expanduser().resolve()
     if not review:
         out.mkdir(mode=0o700, parents=True)
-    requests = drive()
+    result = out / 'result.json'
+    recorded = json.loads(result.read_text()) if review else None
+    schema = recorded['schema'] if review else SCHEMA
+    legacy = review and schema == BASELINE_SCHEMA
+    require(legacy or schema == SCHEMA, 'unexpected handoff evidence schema')
+    requests = drive(legacy=legacy)
     boots = []
     for name, source, before in inputs:
         count, previous = name.split('cpu-')
@@ -92,15 +113,14 @@ def check(directory, cloud_run, qemu, *, review, timeout=1800):
         require(boot['after'] != before and not disk.samefile(source), f'no separate updated disk in {case}')
         serial = case / 'serial.bin'
         try:
-            handoff = check_handoff(serial.read_bytes(), system)
+            handoff = check_handoff(serial.read_bytes(), system, legacy=legacy)
         except ValueError as error:
             raise ValueError(f'{serial}: {error}') from error
         boots.append({**boot, 'from': previous, **handoff})
-    results = {'schema': SCHEMA, 'cloud_result_sha256': CLOUD['sha'](baseline), 'kernels': report['kernels'],
+    results = {'schema': schema, 'cloud_result_sha256': CLOUD['sha'](baseline), 'kernels': report['kernels'],
                'qemu_sha256': report['qemu_sha256'], 'boots': boots}
-    result = out / 'result.json'
     if review:
-        require(results == json.loads(result.read_text()), 'handoff record changed on independent review')
+        require(results == recorded, 'handoff record changed on independent review')
     else:
         write_json(result, results)
     print(f'PASS {len(boots)} Ubuntu Server handoffs, systemd services and filesystem checks ({result})')

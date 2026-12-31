@@ -15,7 +15,7 @@ FIRST = b'1' * 32
 SECOND = b'2' * 32
 
 
-def transcript(system, cpus=1):
+def transcript(system, cpus=1, *, legacy=False):
     raw = SAMPLES['CLOUD_SAMPLE'](system, cpus, True)
     release = b'6.12.121-keruba' if system == 'keruba' else b'6.12.121'
     observations = [
@@ -23,10 +23,30 @@ def transcript(system, cpus=1):
         b'HANDOFF previous=Keruba Ubuntu Server journal check', b'HANDOFF unit=installed',
         b'HANDOFF unit=started', b'HANDOFF python=Linux ' + release, b'HANDOFF system=running',
     ]
+    if not legacy:
+        observations[4:4] = [
+            b'HANDOFF package-arch=arm64',
+            b'HANDOFF platform=linux-aarch64 aarch64-linux-gnu .cpython-314-aarch64-linux-gnu.so',
+        ]
     return raw.replace(b'CLOUD-CHECK END', b'\r\n'.join([*observations, b'CLOUD-CHECK END']))
 
 
 class CloudHandoff(unittest.TestCase):
+    def test_current_checks_reject_generator_failures_and_preserve_legacy_review(self):
+        check = HANDOFF['check_handoff']
+        failure = (b'/usr/lib/systemd/system-generators/systemd-veritysetup-generator '
+                   b'failed with exit status 127.\r\r\n')
+        raw = transcript('keruba')
+        with self.assertRaisesRegex(ValueError, 'generator'):
+            check(raw.replace(b'HANDOFF unit=started', failure + b'HANDOFF unit=started'), 'keruba')
+        old = transcript('keruba', legacy=True)
+        self.assertEqual(check(failure + old, 'keruba', legacy=True)['previous_boot'], FIRST.decode())
+        with self.assertRaises(ValueError):
+            check(old, 'keruba')
+        with self.assertRaises(ValueError):
+            check(raw, 'keruba', legacy=True)
+        self.assertEqual(len(HANDOFF['drive']()), len(HANDOFF['drive'](legacy=True)) + 2)
+
     def test_requires_distinct_current_and_previous_boot_and_matching_python(self):
         check = HANDOFF['check_handoff']
         for system in ('linux', 'keruba'):
@@ -35,6 +55,9 @@ class CloudHandoff(unittest.TestCase):
             bad = [
                 raw.replace(FIRST, SECOND), raw.replace(b'current=' + SECOND, b'current=' + FIRST),
                 raw.replace(b'boot=-1', b'boot=-2'), raw.replace(b'journal check', b'wrong message'),
+                raw.replace(b'package-arch=arm64', b'package-arch=amd64'),
+                raw.replace(b'linux-aarch64', b'keruba-aarch64'),
+                raw.replace(b'.cpython-314-aarch64-linux-gnu.so', b'.so'),
                 raw.replace(b'unit=started', b'unit=installed'), raw.replace(b'HANDOFF python=Linux ', b'HANDOFF python='),
                 raw.replace(b'HANDOFF system=running', b'HANDOFF system=degraded'),
                 raw.replace(b'CLOUD-CHECK END', b'HANDOFF system=running\r\nCLOUD-CHECK END'),
