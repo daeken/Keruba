@@ -1,4 +1,4 @@
-//! Boot a static Linux userspace from newc or ext4. All traps return to one
+//! Boot Linux userspace from newc or ext4. All traps return to one
 //! serialized dispatcher. A blocked syscall retains scalars, never a reference
 //! into a user address space or a borrowed descriptor.
 #![cfg_attr(not(test), no_std, no_main)]
@@ -168,6 +168,7 @@ struct Kernel<'a> {
     next_pid: i32,
     realtime_offset: u64,
     load: system::LoadAverage,
+    hostname: [u8; 64],
 }
 #[cfg(not(test))]
 fn start(boot: memory::Boot) -> ! {
@@ -343,6 +344,7 @@ fn start(boot: memory::Boot) -> ! {
         realtime_offset: (memory::realtime_seconds() * 1_000_000_000)
             .saturating_sub(memory::nanos()),
         load: system::LoadAverage::new(memory::nanos()),
+        hostname: system::INITIAL_HOSTNAME,
     };
     kernel.tasks[0] = init;
     kernel.run()
@@ -418,7 +420,7 @@ impl Kernel<'_> {
             | 291
             | 439
             | 452 => self.fs_call(num, a),
-            23..=25 | 29 | 57 | 59 | 63..=68 | 71..=73 => self.io_call(num, a),
+            23..=25 | 29 | 32 | 57 | 59 | 63..=68 | 71..=73 => self.io_call(num, a),
             93 | 94 | 96 | 154..=157 | 172 | 173 | 178 | 220 | 221 | 260 | 281 => {
                 self.process_call(num, a)
             }

@@ -703,6 +703,17 @@ impl Kernel<'_> {
                 }
             }
             29 => self.ioctl(fd, a[1] as u32, a[2]),
+            32 => {
+                let fds = &self.tasks[i].fds;
+                if self.files.getfl(fds, fd)? & O_PATH != 0 {
+                    return Err(EBADF);
+                }
+                let operation = a[1] as u32;
+                match self.files.flock(fds, fd, operation) {
+                    Err(EAGAIN) if operation & fd::LOCK_NB == 0 => Err(RETRY),
+                    result => result.map(|()| 0),
+                }
+            }
             57 => self
                 .files
                 .close(&mut self.tasks[i].fds, fd, &mut self.fs, |id| {

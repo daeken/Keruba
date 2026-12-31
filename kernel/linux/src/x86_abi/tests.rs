@@ -57,6 +57,7 @@ fn kernel(arena: &mut [u8]) -> Kernel<'_> {
         next_pid: 2,
         realtime_offset: 0,
         load: system::LoadAverage::new(memory::nanos()),
+        hostname: system::INITIAL_HOSTNAME,
     }
 }
 

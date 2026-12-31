@@ -7,6 +7,7 @@ pub const O_NONBLOCK: u32 = 0x800;
 pub const O_APPEND: u32 = 0x400;
 pub const O_CLOEXEC: u32 = 0x80000;
 pub const FD_CLOEXEC: u32 = 1;
+pub const LOCK_NB: u32 = 4;
 pub const POLLIN: u16 = 1;
 pub const POLLOUT: u16 = 4;
 pub const POLLERR: u16 = 8;
@@ -36,8 +37,15 @@ struct Descriptor {
     ofd: usize,
     cloexec: bool,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WholeLock {
+    Shared,
+    Exclusive,
+}
+
 #[derive(Clone, Copy)]
 struct Ofd {
+    lock: Option<WholeLock>,
     target: Target,
     opened_link: Option<DirectoryEntry>,
     flags: u32,
@@ -195,6 +203,7 @@ impl Files {
             flags: flags & !O_CLOEXEC,
             offset: 0,
             refs: 1,
+            lock: None,
         });
         fds.entries[fd] = Some(Descriptor { ofd, cloexec });
         Ok(fd as i32)
@@ -240,6 +249,41 @@ impl Files {
         ofd.flags = (ofd.flags & !(O_APPEND | O_NONBLOCK)) | (flags & (O_APPEND | O_NONBLOCK));
         Ok(())
     }
+    /// A BSD advisory lock belongs to one open description. Duplicating
+    /// a descriptor or forking keeps the same owner, and final close drops
+    /// the lock with the description. Independent opens compare the full
+    /// VFS node identity, including across hard links or a rename.
+    pub fn flock(&mut self, fds: &Fds, fd: i32, operation: u32) -> Result<()> {
+        let owner = Self::descriptor(fds, fd)?.ofd;
+        let requested = match operation & !LOCK_NB {
+            1 => Some(WholeLock::Shared),
+            2 => Some(WholeLock::Exclusive),
+            8 => None,
+            _ => return Err(EINVAL),
+        };
+        let ofd = self.ofds[owner].as_mut().ok_or(EBADF)?;
+        let Target::File(node) = ofd.target else {
+            return Err(95);
+        };
+        if ofd.lock == requested {
+            return Ok(());
+        }
+        // A conversion drops the old lock even if the requested lock
+        // cannot be acquired. A blocking caller retries after scheduling.
+        ofd.lock = None;
+        let Some(want) = requested else { return Ok(()) };
+        if self.ofds.iter().flatten().any(|other| {
+            other.target == Target::File(node)
+                && other.lock.is_some_and(|held| {
+                    want == WholeLock::Exclusive || held == WholeLock::Exclusive
+                })
+        }) {
+            return Err(EAGAIN);
+        }
+        self.ofds[owner].as_mut().ok_or(EBADF)?.lock = Some(want);
+        Ok(())
+    }
+
     pub fn getfd(&self, fds: &Fds, fd: i32) -> Result<u32> {
         Ok(if Self::descriptor(fds, fd)?.cloexec {
             FD_CLOEXEC
@@ -423,6 +467,7 @@ impl Files {
             flags: flags & O_NONBLOCK,
             offset: 0,
             refs: 1,
+            lock: None,
         });
         self.ofds[wo] = Some(Ofd {
             target: Target::PipeWrite(id),
@@ -430,6 +475,7 @@ impl Files {
             flags: (flags & O_NONBLOCK) | 1,
             offset: 0,
             refs: 1,
+            lock: None,
         });
         fds.entries[r] = Some(Descriptor {
             ofd: ro,
@@ -740,6 +786,43 @@ mod tests {
         files.close(&mut fds, fd, &mut fs, |_| {}).unwrap();
         assert!(fs.stat(node).is_err());
     }
+    #[test]
+    fn flock_uses_the_description_across_fork_dup_conversion_and_close() {
+        let mut fs = Vfs::new(&mut []);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let mut open = || {
+            fs.retain(ROOT).unwrap();
+            files
+                .install(&mut fds, Target::File(ROOT), 0, false)
+                .unwrap()
+        };
+        let a = open();
+        let b = open();
+        let dup = files.dup_min(&mut fds, a, 0, true).unwrap();
+        assert_eq!(files.flock(&fds, a, 3), Err(EINVAL));
+        assert_eq!(files.flock(&fds, 72, 1), Err(EBADF));
+        files.flock(&fds, a, 1).unwrap();
+        files.flock(&fds, b, 1).unwrap();
+        // Failed shared-to-exclusive conversion releases a's shared lock.
+        assert_eq!(files.flock(&fds, dup, 2 | LOCK_NB), Err(EAGAIN));
+        files.flock(&fds, b, 2).unwrap();
+        assert_eq!(files.flock(&fds, a, 1), Err(EAGAIN));
+        files.flock(&fds, b, 8).unwrap();
+        files.flock(&fds, dup, 2).unwrap();
+        let mut child = files.fork(&fds).unwrap();
+        files.flock(&child, a, 2).unwrap();
+        files.close(&mut fds, dup, &mut fs, |_| {}).unwrap();
+        files.close(&mut fds, a, &mut fs, |_| {}).unwrap();
+        files.close(&mut child, a, &mut fs, |_| {}).unwrap();
+        assert_eq!(files.flock(&fds, b, 2), Err(EAGAIN));
+        files.close(&mut child, dup, &mut fs, |_| {}).unwrap();
+        files.flock(&fds, b, 2).unwrap();
+        files.flock(&child, b, 8).unwrap();
+        files.close(&mut child, b, &mut fs, |_| {}).unwrap();
+        files.close(&mut fds, b, &mut fs, |_| {}).unwrap();
+    }
+
     #[test]
     fn allocation_failures_are_atomic_and_dup_replace() {
         let mut memory = [0; 256];

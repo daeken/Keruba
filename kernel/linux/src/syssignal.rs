@@ -424,7 +424,7 @@ impl Kernel<'_> {
         let pending = self.task_mut().pending.take();
         if let Some(call) = pending {
             let restart =
-                action.flags & signal::SA_RESTART != 0 && matches!(call.num, 63 | 64 | 260);
+                action.flags & signal::SA_RESTART != 0 && matches!(call.num, 32 | 63 | 64 | 260);
             let errno = self
                 .sleep_remainder(call.num, call.args)
                 .err()

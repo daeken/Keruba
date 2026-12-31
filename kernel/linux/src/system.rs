@@ -9,6 +9,15 @@ const EINVAL: i32 = 22;
 const ENOSYS: i32 = 38;
 const EOPNOTSUPP: i32 = 95;
 
+pub(crate) const INITIAL_HOSTNAME: [u8; 64] = {
+    let mut bytes = [0; 64];
+    bytes
+        .first_chunk_mut::<6>()
+        .unwrap()
+        .copy_from_slice(b"keruba");
+    bytes
+};
+
 const NS_PER_SEC: u64 = 1_000_000_000;
 const NS_PER_USEC: u64 = 1_000;
 const CLOCK_REALTIME: i32 = 0;
@@ -54,6 +63,7 @@ impl Kernel<'_> {
             158 => self.getgroups(a[0] as i32, a[1]),
             159 => self.setgroups(a[0] as i32, a[1]),
             160 => self.uname(a[0]),
+            161 => self.set_hostname(a[0], a[1] as i32),
             163 => self.prlimit(0, a[0] as u32, 0, a[1]),
             164 => self.prlimit(0, a[0] as u32, a[1], 0),
             167 => self.prctl(a[0] as i32, a[1]),
@@ -337,10 +347,17 @@ impl Kernel<'_> {
         Ok(0)
     }
 
+    fn set_hostname(&mut self, name: usize, len: i32) -> Result<usize, i32> {
+        // The current personality has a single UTS namespace and runs as
+        // root. Publish the new name only after copying the full input.
+        self.hostname = hostname_bytes(len, |dst| self.copyin(name, dst))?;
+        Ok(0)
+    }
+
     fn uname(&mut self, out: usize) -> Result<usize, i32> {
         let bytes = uname_bytes([
             b"Keruba",
-            b"keruba",
+            &self.hostname,
             env!("CARGO_PKG_VERSION").as_bytes(),
             b"Keruba Linux personality",
             if cfg!(keruba_x86) {
@@ -522,6 +539,18 @@ fn keep_ids(ids: &[usize], allow_unchanged: bool) -> Result<usize, i32> {
     Ok(0)
 }
 
+fn hostname_bytes(
+    len: i32,
+    copy: impl FnOnce(&mut [u8]) -> Result<(), i32>,
+) -> Result<[u8; 64], i32> {
+    let mut name = [0; 64];
+    let prefix = name.get_mut(..len as usize).ok_or(EINVAL)?;
+    if !prefix.is_empty() {
+        copy(prefix)?;
+    }
+    Ok(name)
+}
+
 fn uname_bytes(fields: [&[u8]; 6]) -> [u8; 390] {
     let mut bytes = [0; 390];
     for (slot, field) in bytes.as_chunks_mut::<65>().0.iter_mut().zip(fields) {
@@ -672,6 +701,34 @@ mod tests {
         assert_eq!(&bytes[80..82], &2u16.to_le_bytes());
         assert_eq!(&bytes[84..104], &[0; 20]);
         assert_eq!(&bytes[104..108], &1u32.to_le_bytes());
+    }
+
+    #[test]
+    fn hostname_copy_clears_the_tail_and_observes_linux_limits() {
+        assert_eq!(hostname_bytes(-1, |_| unreachable!()), Err(EINVAL));
+        assert_eq!(hostname_bytes(65, |_| unreachable!()), Err(EINVAL));
+        assert_eq!(hostname_bytes(0, |_| unreachable!()), Ok([0; 64]));
+        assert_eq!(
+            hostname_bytes(6, |out| {
+                out.copy_from_slice(b"keruba");
+                Ok(())
+            }),
+            Ok(INITIAL_HOSTNAME)
+        );
+        assert_eq!(
+            hostname_bytes(64, |out| {
+                out.fill(0xff);
+                Ok(())
+            }),
+            Ok([0xff; 64])
+        );
+        assert_eq!(
+            hostname_bytes(4, |out| {
+                out[0] = b'a';
+                Err(14)
+            }),
+            Err(14)
+        );
     }
 
     #[test]
