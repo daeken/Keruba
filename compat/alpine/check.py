@@ -134,8 +134,8 @@ def check_serial(serial, cpus, system, action, history, *, baseline=False):
     if system == 'keruba':
         require(shutdown.endswith('Keruba power down'), 'incomplete Keruba shutdown')
         if cpus > 1:
-            require(f'Keruba SMP online={cpus}' in lines and 'Keruba SMP outstanding_at_stop=0' in lines
-                    and f'Keruba SMP parked={cpus-1} ' in shutdown, 'incomplete SMP cycle')
+            require(lines[:start].count(f'Keruba SMP online={cpus}') == 1
+                    and SMOKE['guest_workers_parked'](lines[status+1:], cpus), 'incomplete SMP cycle')
     else:
         require('EXT4-fs (vda): re-mounted ' in shutdown and ' ro.' in shutdown
                 and shutdown.endswith('reboot: Power down'), 'incomplete Linux shutdown')

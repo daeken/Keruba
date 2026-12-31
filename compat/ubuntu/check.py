@@ -123,13 +123,9 @@ def serial_observation(raw, system, cpus):
         require('Keruba EL0 /sbin/init entry=' in boot and shutdown.rstrip().endswith('Keruba power down'),
                 'incomplete Keruba boot or shutdown')
         if cpus == 4:
-            # drain_workers counts busy CPUs before collecting their contexts.
-            # A shell may still have a child running when PID 1 exits.
-            smp = [line for line in shutdown.splitlines()
-                   if line.startswith(('Keruba SMP outstanding_at_stop=', 'Keruba SMP parked='))]
-            require(boot.splitlines().count('Keruba SMP online=4') == 1 and len(smp) == 2
-                    and re.fullmatch(r'Keruba SMP outstanding_at_stop=[0-3]', smp[0])
-                    and smp[1].startswith('Keruba SMP parked=3 '), 'incomplete Keruba SMP shutdown')
+            require(boot.splitlines().count('Keruba SMP online=4') == 1
+                    and SMOKE['guest_workers_parked'](shutdown.splitlines(), cpus),
+                    'incomplete Keruba SMP shutdown')
     else:
         require('Run /sbin/init as init process' in boot and shutdown.rstrip().endswith('reboot: Power down')
                 and re.search(r'EXT4-fs \(vda\): re-mounted .* ro\.', shutdown),

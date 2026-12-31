@@ -117,6 +117,17 @@ class FullUbuntuServerCheck(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Keruba SMP shutdown'):
             check(transcript('keruba', 4).replace(b'parked=3', b'parked=2'), 'keruba', 4)
 
+    def test_pre_drain_workers_are_counted_before_the_final_park_record(self):
+        raw = transcript('keruba', 4)
+        check = CHECK['check_serial']
+        stop = b'Keruba SMP outstanding_at_stop=0'
+        for count in b'0123':
+            check(raw.replace(stop, stop[:-1] + bytes([count])), 'keruba', 4)
+        for bad in (b'', stop[:-1] + b'4', stop + b'\r\n' + stop,
+                    b'Keruba SMP parked=3 migrations=1\r\n' + stop):
+            with self.assertRaisesRegex(ValueError, 'incomplete Keruba SMP shutdown'):
+                check(raw.replace(stop, bad), 'keruba', 4)
+
     def test_case_rechecks_input_and_invokes_direct_cloud_fsck(self):
         globals_ = CHECK['boot_case'].__globals__
         cloud = globals_['CLOUD']

@@ -82,9 +82,7 @@ def check_serial(raw, system, cpus):
         require(online == ([f'Keruba SMP online={cpus}'] if cpus > 1 else []),
                 'Keruba CPU count differs from the requested count')
         if cpus > 1:
-            require('Keruba SMP outstanding_at_stop=0' in shutdown
-                    and any(line.startswith(f'Keruba SMP parked={cpus - 1} ') for line in shutdown),
-                    'incomplete Keruba SMP shutdown')
+            require(SMOKE['guest_workers_parked'](shutdown, cpus), 'incomplete Keruba SMP shutdown')
 
 
 def prepare(args, out):

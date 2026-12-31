@@ -202,6 +202,17 @@ def build_probes(out: Path, clang: str, linker: str, extended=False):
     return binaries
 
 
+def guest_workers_parked(shutdown: list[str], cpus: int) -> bool:
+    """PID 1 can exit while a child is running on another CPU."""
+    # drain_workers counts busy CPUs before collecting their contexts.
+    # The later park record must account for every secondary CPU.
+    events = [line for line in shutdown
+              if line.startswith(('Keruba SMP outstanding_at_stop=', 'Keruba SMP parked='))]
+    return (len(events) == 2
+            and events[0] in {f'Keruba SMP outstanding_at_stop={n}' for n in range(cpus)}
+            and events[1].startswith(f'Keruba SMP parked={cpus - 1} '))
+
+
 def boot(command: list[str], timeout: float, out: Path, drive=()):
     raw = {"stdout": bytearray(), "stderr": bytearray()}
     started = time.monotonic()
