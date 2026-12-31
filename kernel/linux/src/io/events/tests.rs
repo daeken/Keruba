@@ -289,7 +289,8 @@ fn signal_readiness_uses_registration_task_across_fork_and_pid_switch() {
         .unwrap();
     kernel.tasks[1].fd_table = kernel.tables.put(kernel.tables.vacant().unwrap(), child);
     kernel.tasks[1].state = State::Live;
-    kernel.tasks[1].pid = 2;
+    kernel.tasks[1].tid = 2;
+    kernel.tasks[1].group = kernel.processes.insert(1, crate::Process::new(2, 1));
     kernel.tasks[1].signals = kernel.tasks[0].signals.fork();
     kernel.tasks[1]
         .signals
@@ -398,8 +399,8 @@ fn timerfd_native_interval_and_cancellation_are_readable_through_epoll() {
 fn pidfd_keeps_process_identity_after_reap_and_task_slot_reuse() {
     let mut memory = [0; PAGE];
     let mut kernel = kernel(&mut memory);
-    kernel.tasks[1].pid = 2;
-    kernel.tasks[1].ppid = 1;
+    kernel.tasks[1].tid = 2;
+    kernel.tasks[1].group = kernel.processes.insert(1, crate::Process::new(2, 1));
     kernel.tasks[1].state = State::Live;
     assert_eq!(syscall(&mut kernel, (434, 434), [0; 6]), Err(EINVAL));
     assert_eq!(syscall(&mut kernel, (434, 434), [3, 0, 0, 0, 0, 0]), Err(3));
@@ -474,7 +475,9 @@ fn pidfd_keeps_process_identity_after_reap_and_task_slot_reuse() {
     assert_eq!(&raw[DATA_OFFSET..], &100u64.to_le_bytes());
 
     kernel.tasks[1].state = State::Free;
-    kernel.tasks[1].pid = 3;
+    kernel.processes.remove(kernel.tasks[1].group);
+    kernel.tasks[1].tid = 3;
+    kernel.tasks[1].group = kernel.processes.insert(1, crate::Process::new(3, 1));
     kernel.tasks[1].state = State::Live;
     assert_eq!(syscall(&mut kernel, (22, 281), wait), Ok(1));
     kernel.copyin(out, &mut raw).unwrap();
@@ -496,7 +499,8 @@ fn pidfd_keeps_process_identity_after_reap_and_task_slot_reuse() {
 fn pidfd_send_signal_validates_user_siginfo_without_privileged_spoofing() {
     let mut memory = [0; PAGE];
     let mut kernel = kernel(&mut memory);
-    kernel.tasks[1].pid = 2;
+    kernel.tasks[1].tid = 2;
+    kernel.tasks[1].group = kernel.processes.insert(1, crate::Process::new(2, 1));
     kernel.tasks[1].state = State::Live;
     let target = syscall(&mut kernel, (434, 434), [2, 0, 0, 0, 0, 0]).unwrap();
     let mut raw = [0; 48];

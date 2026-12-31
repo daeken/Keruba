@@ -72,10 +72,9 @@ impl Wait {
         }
     }
 
-    fn eligible(&self, parent: i32, child: &Task) -> bool {
+    fn eligible(&self, parent: i32, child: &Process) -> bool {
         // All supported clone forms specify SIGCHLD.
-        child.state != State::Free
-            && child.ppid == parent
+        child.ppid == parent
             && self.flags & (ALL | CLONE) != CLONE
             && match self.which {
                 Which::All => true,
@@ -85,8 +84,8 @@ impl Wait {
             }
     }
 
-    fn report(&self, child: &Task) -> Option<(u32, SignalInfo)> {
-        let (status, code, value) = match child.state {
+    fn report(&self, child: &Process, state: State) -> Option<(u32, SignalInfo)> {
+        let (status, code, value) = match state {
             State::Zombie(s) if self.flags & EXITED != 0 => {
                 if s & 127 == 0 {
                     (s, 1, (s >> 8) & 255)
@@ -106,7 +105,7 @@ impl Wait {
 
 impl Kernel<'_> {
     pub(super) fn wait(&mut self, id: bool, a: [usize; 6]) -> Result<usize> {
-        let mut request = Wait::from_args(id, a, self.task().pgid)?;
+        let mut request = Wait::from_args(id, a, self.process().pgid)?;
         let nonblocking = if let Which::PidFd(fd) = request.which {
             let (pid, nonblocking) = self.pidfd_target(fd)?;
             request.which = Which::Pid(pid);
@@ -117,14 +116,18 @@ impl Kernel<'_> {
         let mut eligible = false;
         for i in 0..self.tasks.len() {
             let child = &self.tasks[i];
-            if !request.eligible(self.task().pid, child) {
+            if child.state == State::Free || !child.leader() {
+                continue;
+            }
+            let process = &self.processes[child.group];
+            if !request.eligible(self.process().pid, process) {
                 continue;
             }
             eligible = true;
-            let Some((status, info)) = request.report(child) else {
+            let Some((status, info)) = request.report(process, child.state) else {
                 continue;
             };
-            let pid = child.pid;
+            let pid = process.pid;
             let usage = child.usage;
             // Validate both outputs before consuming any event, including
             // a stop or continue notification that cannot be regenerated.
@@ -145,9 +148,10 @@ impl Kernel<'_> {
             if request.flags & NOWAIT == 0 {
                 if matches!(self.tasks[i].state, State::Zombie(_)) && request.flags & EXITED != 0 {
                     self.fs.unpublish_task(i);
+                    self.processes.remove(self.tasks[i].group);
                     self.tasks[i] = Task::empty();
                 } else {
-                    self.tasks[i].stop_event = None;
+                    self.processes[self.tasks[i].group].stop_event = None;
                 }
             }
             return Ok(if id { 0 } else { pid as usize });
@@ -173,21 +177,21 @@ mod tests {
     fn waitid_uses_distinct_selector_and_event_masks() {
         let req = Wait::from_args(true, [3, 7, 0, 4, 0, 0], 11).unwrap();
         assert_eq!(req.which, Which::PidFd(7));
-        let mut child = Task::empty();
+        let mut child = Process::new(0, 0);
         child.pid = 15;
         child.ppid = 4;
         child.pgid = 11;
-        child.state = State::Live;
+        let state = State::Live;
         let req = Wait::from_args(true, [2, 0, 0, 2 | 8, 0, 0], 11).unwrap();
         assert!(req.eligible(4, &child));
         assert!(!req.eligible(11, &child));
         child.stop_event = Some((19 << 8) | 127);
-        let (s, i) = req.report(&child).unwrap();
+        let (s, i) = req.report(&child, state).unwrap();
         assert_eq!(s, 0x137f);
         assert_eq!(i.code, 5);
         assert_eq!(i.payload[8], 19);
         child.stop_event = Some(0xffff);
-        let (s, i) = req.report(&child).unwrap();
+        let (s, i) = req.report(&child, state).unwrap();
         assert_eq!((s, i.code, i.payload[8]), (0xffff, 6, 18));
         assert!(Wait::from_args(true, [0, 0, 0, 1, 0, 0], 11).is_err());
         assert!(Wait::from_args(true, [1, 0, 0, 4, 0, 0], 11).is_err());
@@ -196,19 +200,19 @@ mod tests {
 
     #[test]
     fn waitid_returns_child_info_while_wait4_reports_encoded_status() {
-        let mut child = Task::empty();
+        let mut child = Process::new(0, 0);
         child.pid = 9;
         child.ppid = 3;
-        child.state = State::Zombie(37 << 8);
+        let state = State::Zombie(37 << 8);
         let req = Wait::from_args(true, [1, 9, 0, (NOWAIT | EXITED) as usize, 0, 0], 5).unwrap();
-        let (s, i) = req.report(&child).unwrap();
+        let (s, i) = req.report(&child, state).unwrap();
         assert_eq!(s, 37 << 8);
         assert_eq!(
             (i.code, i.signal, i.payload[0], i.payload[8]),
             (1, 17, 9, 37)
         );
-        child.state = State::Zombie(15);
-        let (s, i) = req.report(&child).unwrap();
+        let state = State::Zombie(15);
+        let (s, i) = req.report(&child, state).unwrap();
         assert_eq!((s, i.code, i.payload[8]), (15, 2, 15));
         assert!(
             Wait::from_args(false, [usize::MAX, 0, 0, 0, 0, 0], 5)

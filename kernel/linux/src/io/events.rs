@@ -59,7 +59,7 @@ impl Kernel<'_> {
             let mask = self.files.signalfd_mask(id)?;
             let reader = if let Some(pid) = registration {
                 self.tasks.iter().find(|task| {
-                    task.pid == pid
+                    task.tid == pid
                         && matches!(task.state, State::Live | State::Stopped | State::Vfork)
                 })
             } else {
@@ -72,7 +72,7 @@ impl Kernel<'_> {
             });
         }
         self.files
-            .poll_target_for(Target::Event(event), Some(self.task().pid))
+            .poll_target_for(Target::Event(event), Some(self.task().tid))
             .map(Readiness::from)
     }
 
@@ -155,7 +155,7 @@ impl Kernel<'_> {
             _ => self.ready_target(target)?.into(),
         };
         let signal_pid =
-            matches!(target, Target::Event(EventTarget::Signal(_))).then_some(self.task().pid);
+            matches!(target, Target::Event(EventTarget::Signal(_))).then_some(self.task().tid);
         self.files.epoll_ctl(
             &self.tables[self.tasks[self.current].fd_table],
             epfd,
@@ -186,7 +186,7 @@ impl Kernel<'_> {
         let mut events = [Delivery::default(); MAX_WATCHES];
         let count = self.files.epoll_ready(
             poller,
-            Some(self.task().pid),
+            Some(self.task().tid),
             &mut events[..max.min(MAX_WATCHES)],
         );
         if count == 0 {
@@ -211,7 +211,7 @@ impl Kernel<'_> {
     fn epoll_delivered(&mut self, poller: usize, events: &[Delivery]) {
         #[cfg(feature = "disk")]
         self.files
-            .proc_poll_delivered(events, self.task().pid, self.proc_poll_epochs());
+            .proc_poll_delivered(events, self.process().pid, self.proc_poll_epochs());
         self.files.epoll_delivered(poller, events);
     }
 
@@ -262,7 +262,7 @@ impl Kernel<'_> {
                 a[0] as i32,
                 u64::from_le_bytes(mask),
                 a[3] as u32,
-                task.pid,
+                task.tid,
             )
             .map(|fd| fd as usize)
     }

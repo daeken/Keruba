@@ -82,7 +82,7 @@ impl Kernel<'_> {
         let n = self.cstr(a[1], &mut name)?;
         // Mount tools may pin a directory with O_PATH and name that
         // descriptor through /proc/self/fd rather than look it up twice.
-        let cwd = self.task().cwd;
+        let cwd = self.process().cwd;
         let root = match self.proc_link(cwd, &name[..n])? {
             Some(ProcLink {
                 target: Target::File(node),
@@ -145,7 +145,7 @@ impl Kernel<'_> {
                 }
                 let mut source = [0; 4096];
                 let len = self.cstr(a[0], &mut source)?;
-                let dev = self.fs.lookup(self.task().cwd, &source[..len], true)?;
+                let dev = self.fs.lookup(self.process().cwd, &source[..len], true)?;
                 let stat = self.fs.stat(dev)?;
                 if stat.mode & vfs::S_IFMT != vfs::S_IFBLK {
                     return Err(15);
@@ -201,11 +201,11 @@ impl Kernel<'_> {
                 self.fs
                     .mount_proc_flags(root, flags & (MS_RDONLY | PROC_FLAGS))?;
                 for (slot, task) in self.tasks.iter().enumerate() {
-                    if task.state != State::Free {
-                        self.fs.publish_task(slot, task.pid);
+                    if task.state != State::Free && task.leader() {
+                        self.fs.publish_task(slot, task.tid);
                     }
                 }
-                self.fs.set_caller(self.current);
+                self.fs.set_caller(self.task().group.slot);
             }
             b"devpts" => {
                 if self.mounts.pts.is_some() {
@@ -282,7 +282,7 @@ impl Kernel<'_> {
             return Err(UNSUPPORTED);
         }
         let len = self.cstr(a[1], &mut path)?;
-        let root = self.fs.lookup(self.task().cwd, &path[..len], true)?;
+        let root = self.fs.lookup(self.process().cwd, &path[..len], true)?;
         let readonly = flags & MS_RDONLY != 0;
         let writers = readonly && self.files.has_ext4_writers(&self.fs);
         self.disk.remount(&mut self.fs, root, readonly, writers)?;
@@ -307,7 +307,7 @@ impl Kernel<'_> {
         let n = self.cstr(a[0], &mut name)?;
         let root = self
             .fs
-            .lookup(self.task().cwd, &name[..n], a[1] & UMOUNT_NOFOLLOW == 0)?;
+            .lookup(self.process().cwd, &name[..n], a[1] & UMOUNT_NOFOLLOW == 0)?;
         #[cfg(feature = "large-root")]
         let id = self.fs.mount_identity(root, self.mounts.pts).id;
         #[cfg(feature = "large-root")]
@@ -336,7 +336,7 @@ impl Kernel<'_> {
             if self.fs.cgroup_root() == Some(root)
                 && self.tasks.iter().any(|t| {
                     matches!(t.state, State::Live | State::Stopped | State::Vfork)
-                        && t.cgroup.is_some()
+                        && self.processes[t.group].cgroup.is_some()
                 })
             {
                 return Err(BUSY);
@@ -347,7 +347,7 @@ impl Kernel<'_> {
                 let Some(fds) = self.tables.get(task.fd_table) else {
                     continue;
                 };
-                if self.fs.in_proc(task.cwd) || (0..keruba_linux::fd::MAX_FDS).any(|fd| {
+                if self.fs.in_proc(self.processes[task.group].cwd) || (0..keruba_linux::fd::MAX_FDS).any(|fd| {
                     matches!(self.files.target(fds,fd as i32),Ok(Target::File(node)) if self.fs.in_proc(node))
                 }) {return Err(BUSY)}
             }
@@ -398,11 +398,11 @@ impl Kernel<'_> {
                     // info() checked the directory's generation. All tasks in
                     // this profile share the trusted root identity. Exit drops
                     // the entry even while the zombie still has a directory.
-                    let entry = self.tasks[slot].exe.ok_or(2)?;
+                    let entry = self.processes[self.tasks[slot].group].exe.ok_or(2)?;
                     (entry.node(), Some(entry))
                 }
-                b"cwd" if slot == self.current => (self.task().cwd, None),
-                b"root" if slot == self.current => (ROOT, None),
+                b"cwd" if slot == self.task().group.slot => (self.process().cwd, None),
+                b"root" if slot == self.task().group.slot => (ROOT, None),
                 _ => return Ok(None),
             };
             return Ok(Some(ProcLink {

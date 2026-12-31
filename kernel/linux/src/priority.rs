@@ -1,4 +1,4 @@
-//! One scheduling weight per process. Every dispatch is one opportunity:
+//! One scheduling weight per thread. Every dispatch is one opportunity:
 //! CPU-bound work gets a timer quantum and a syscall may yield early.
 use crate::{Kernel, State, TASKS, Task, system::caps};
 
@@ -34,21 +34,21 @@ enum Which {
     User(u32),
 }
 impl Which {
-    fn parse(kind: i32, id: i32, caller: &Task) -> Result<Self, i32> {
+    fn parse(kind: i32, id: i32, caller: &Task, pgid: i32) -> Result<Self, i32> {
         match kind {
-            0 => Ok(Self::Process(if id == 0 { caller.pid } else { id })),
-            1 => Ok(Self::Group(if id == 0 { caller.pgid } else { id })),
+            0 => Ok(Self::Process(if id == 0 { caller.tid } else { id })),
+            1 => Ok(Self::Group(if id == 0 { pgid } else { id })),
             2 => Ok(Self::User(id as u32)),
             _ => Err(EINVAL),
         }
     }
-    fn matches(self, t: &Task) -> bool {
+    fn matches(self, t: &Task, processes: &crate::Processes) -> bool {
         if t.state == State::Free {
             return false;
         }
         match self {
-            Self::Process(pid) => t.pid == pid,
-            Self::Group(group) => t.pgid == group,
+            Self::Process(pid) => t.tid == pid,
+            Self::Group(group) => processes[t.group].pgid == group,
             Self::User(uid) => uid == 0,
         }
     }
@@ -56,21 +56,22 @@ impl Which {
 
 impl Kernel<'_> {
     pub(crate) fn priority_call(&mut self, set: bool, a: [usize; 6]) -> Result<usize, i32> {
-        let who = Which::parse(a[0] as i32, a[1] as i32, self.task())?;
+        let who = Which::parse(a[0] as i32, a[1] as i32, self.task(), self.process().pgid)?;
         let requested = set.then_some((a[2] as i32).clamp(-20, 19) as i8);
         let privileged = self.task().caps.has(caps::SYS_NICE);
-        priority(&mut self.tasks, who, requested, privileged)
+        priority(&mut self.tasks, &self.processes, who, requested, privileged)
     }
 }
 
 fn priority(
     tasks: &mut [Task],
+    processes: &crate::Processes,
     who: Which,
     requested: Option<i8>,
     privileged: bool,
 ) -> Result<usize, i32> {
     let mut best = None;
-    for t in tasks.iter().filter(|t| who.matches(t)) {
+    for t in tasks.iter().filter(|t| who.matches(t, processes)) {
         if let Some(nice) = requested
             && nice < t.priority.nice
             && !privileged
@@ -84,7 +85,7 @@ fn priority(
         // Raw Linux getpriority avoids returning a value in the errno range.
         return Ok(best as usize);
     };
-    for t in tasks.iter_mut().filter(|t| who.matches(t)) {
+    for t in tasks.iter_mut().filter(|t| who.matches(t, processes)) {
         t.priority.nice = nice;
     }
     Ok(0)
@@ -142,28 +143,36 @@ mod tests {
     #[test]
     fn priorities_are_inherited_and_group_queries_return_the_best() {
         let mut tasks = [const { Task::empty() }; 3];
+        let mut processes = crate::Processes::new();
         for (i, t) in tasks.iter_mut().enumerate() {
             t.state = State::Live;
-            t.pid = i as i32 + 1;
-            t.pgid = if i == 2 { 2 } else { 1 };
+            t.tid = i as i32 + 1;
+            t.group = processes.insert(i, crate::Process::new(t.tid, 0));
+            processes[t.group].pgid = if i == 2 { 2 } else { 1 };
         }
-        let group = Which::parse(1, 0, &tasks[0]).unwrap();
-        assert_eq!(priority(&mut tasks, group, Some(7), false), Ok(0));
-        assert_eq!(priority(&mut tasks, group, None, false), Ok(13));
-        assert_eq!(priority(&mut tasks, Which::User(0), None, false), Ok(20));
+        let group = Which::parse(1, 0, &tasks[0], 1).unwrap();
         assert_eq!(
-            priority(&mut tasks, Which::User(9), None, false),
+            priority(&mut tasks, &processes, group, Some(7), false),
+            Ok(0)
+        );
+        assert_eq!(priority(&mut tasks, &processes, group, None, false), Ok(13));
+        assert_eq!(
+            priority(&mut tasks, &processes, Which::User(0), None, false),
+            Ok(20)
+        );
+        assert_eq!(
+            priority(&mut tasks, &processes, Which::User(9), None, false),
             Err(ESRCH)
         );
         assert_eq!(
-            priority(&mut tasks, Which::Process(2), Some(-1), false),
+            priority(&mut tasks, &processes, Which::Process(2), Some(-1), false),
             Err(13)
         );
         assert_eq!(
-            priority(&mut tasks, Which::Process(2), Some(-1), true),
+            priority(&mut tasks, &processes, Which::Process(2), Some(-1), true),
             Ok(0)
         );
-        assert_eq!(priority(&mut tasks, group, None, false), Ok(21));
+        assert_eq!(priority(&mut tasks, &processes, group, None, false), Ok(21));
         assert_eq!(tasks[1].priority.inherited().nice(), -1);
     }
 

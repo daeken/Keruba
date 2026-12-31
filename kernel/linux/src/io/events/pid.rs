@@ -17,7 +17,7 @@ impl Kernel<'_> {
     fn pidfd_state(&self, pid: i32) -> Option<State> {
         self.tasks
             .iter()
-            .find(|task| task.state != State::Free && task.pid == pid)
+            .find(|task| task.state != State::Free && task.leader() && task.tid == pid)
             .map(|task| task.state)
     }
 
@@ -49,10 +49,10 @@ impl Kernel<'_> {
         let task = self
             .tasks
             .iter()
-            .find(|task| task.state != State::Free && task.pid == pid)
+            .find(|task| task.state != State::Free && task.leader() && task.tid == pid)
             .ok_or(ESRCH)?;
         #[cfg(feature = "large-root")]
-        let group = task
+        let group = self.processes[task.group]
             .cgroup
             .or_else(|| self.fs.cgroup_root())
             .and_then(|node| self.fs.stat(node).ok())
@@ -60,8 +60,8 @@ impl Kernel<'_> {
         #[cfg(not(feature = "large-root"))]
         let group = None;
         let data = pid_info(
-            task.pid,
-            task.ppid,
+            task.group.pid,
+            self.processes[task.group].ppid,
             group,
             task.state,
             u64::from_le_bytes(mask),
@@ -102,7 +102,7 @@ impl Kernel<'_> {
             return Err(EINVAL);
         }
         let (pid, _) = self.pidfd_target(a[0] as i32)?;
-        let caller = self.task().pid;
+        let caller = self.process().pid;
         let signal = number as u8;
         let info = if a[2] == 0 {
             SignalInfo::user(signal, 0, caller, 0)

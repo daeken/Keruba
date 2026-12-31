@@ -48,7 +48,7 @@ impl Kernel<'_> {
                 let len = self.cstr(a[1], &mut path)?;
                 let mask = a[2] as u32;
                 let node = self.fs.lookup(
-                    self.task().cwd,
+                    self.process().cwd,
                     &path[..len],
                     mask & inotify::DONT_FOLLOW == 0,
                 )?;

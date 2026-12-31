@@ -8,7 +8,7 @@ use keruba_linux::{
 };
 
 fn participating(task: &Task) -> bool {
-    matches!(task.state, State::Live | State::Vfork | State::Stopped)
+    task.leader() && matches!(task.state, State::Live | State::Vfork | State::Stopped)
 }
 
 fn member_id(data: &[u8], caller: i32) -> Result<i32> {
@@ -25,14 +25,20 @@ fn member_id(data: &[u8], caller: i32) -> Result<i32> {
     Ok(if pid == 0 { caller } else { pid })
 }
 
-fn members(tasks: &[Task], group: Option<Node>, offset: u64, out: &mut [u8]) -> usize {
+fn members(
+    tasks: &[Task],
+    processes: &crate::Processes,
+    group: Option<Node>,
+    offset: u64,
+    out: &mut [u8],
+) -> usize {
     let mut bytes = [0; 11 * TASKS];
     let mut len = 0;
     for task in tasks
         .iter()
-        .filter(|t| participating(t) && t.cgroup == group)
+        .filter(|t| participating(t) && processes[t.group].cgroup == group)
     {
-        let mut pid = task.pid;
+        let mut pid = task.tid;
         let start = len;
         loop {
             bytes[len] = b'0' + (pid % 10) as u8;
@@ -52,7 +58,7 @@ fn members(tasks: &[Task], group: Option<Node>, offset: u64, out: &mut [u8]) -> 
 impl Kernel<'_> {
     fn participates_below(&self, task: &Task, group: Node) -> bool {
         participating(task)
-            && match task.cgroup {
+            && match self.processes[task.group].cgroup {
                 None => self.fs.cgroup_root() == Some(group),
                 Some(child) => self.fs.directory_within(child, group),
             }
@@ -88,7 +94,7 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn cgroup_task_exited(&mut self, task: usize) {
-        self.notify_cgroup_edge(self.tasks[task].cgroup, None, None);
+        self.notify_cgroup_edge(self.processes[self.tasks[task].group].cgroup, None, None);
     }
 
     pub(crate) fn read_proc_cgroup(
@@ -97,7 +103,7 @@ impl Kernel<'_> {
         offset: u64,
         out: &mut [u8],
     ) -> Result<usize> {
-        let Some(group) = self.tasks[slot].cgroup else {
+        let Some(group) = self.processes[self.tasks[slot].group].cgroup else {
             return Ok(slice_at(b"0::/\n", offset, out));
         };
         let root = self.fs.cgroup_root().ok_or(19)?;
@@ -123,7 +129,7 @@ impl Kernel<'_> {
         let value: &[u8] = match field {
             Field::Procs | Field::Threads => {
                 let id = (Some(group) != self.fs.cgroup_root()).then_some(group);
-                return Ok(members(&self.tasks, id, offset, out));
+                return Ok(members(&self.tasks, &self.processes, id, offset, out));
             }
             Field::Controllers | Field::SubtreeControl => b"",
             Field::Type => b"domain\n",
@@ -138,7 +144,7 @@ impl Kernel<'_> {
         if !self.fs.cgroup_group(group) {
             return Err(19);
         }
-        let caller = self.task().pid;
+        let caller = self.process().pid;
         match field {
             Field::Procs | Field::Threads => {
                 let pid = member_id(data, caller)?;
@@ -146,17 +152,17 @@ impl Kernel<'_> {
                 let index = self
                     .tasks
                     .iter()
-                    .position(|t| t.pid == pid && participating(t))
+                    .position(|t| t.tid == pid && participating(t))
                     .ok_or(3)?;
                 // No threaded subtrees. cgroup.threads may only move within
                 // the same resource domain.
                 let destination = (root != Some(group)).then_some(group);
-                let source = self.tasks[index].cgroup;
+                let source = self.processes[self.tasks[index].group].cgroup;
                 if field == Field::Threads && source != destination {
                     return Err(95);
                 }
                 if source != destination {
-                    self.tasks[index].cgroup = destination;
+                    self.processes[self.tasks[index].group].cgroup = destination;
                     self.notify_cgroup_edge(source, destination, None);
                     self.notify_cgroup_edge(destination, source, Some(index));
                 }
@@ -172,7 +178,7 @@ impl Kernel<'_> {
                 }
                 for i in 0..TASKS {
                     if self.participates_below(&self.tasks[i], group) {
-                        self.send(self.tasks[i].pid, SignalInfo::user(9, 0, caller, 0))?;
+                        self.send(self.tasks[i].group.pid, SignalInfo::user(9, 0, caller, 0))?;
                     }
                 }
                 Ok(())
@@ -192,19 +198,21 @@ mod tests {
     #[test]
     fn process_lists_exclude_exited_tasks_and_support_partial_reads() {
         let mut tasks = [const { Task::empty() }; 4];
+        let mut processes = crate::Processes::new();
         for (i, t) in tasks.iter_mut().enumerate() {
-            t.pid = i as i32 + 11;
+            t.tid = i as i32 + 11;
+            t.group = processes.insert(i, crate::Process::new(t.tid, 0));
             t.state = State::Live;
         }
         tasks[0].state = State::Zombie(0);
-        tasks[2].cgroup = Some(keruba_linux::vfs::ROOT);
+        processes[tasks[2].group].cgroup = Some(keruba_linux::vfs::ROOT);
         tasks[3].state = State::Stopped;
         let mut out = [0; 6];
-        assert_eq!(members(&tasks, None, 0, &mut out), 6);
+        assert_eq!(members(&tasks, &processes, None, 0, &mut out), 6);
         assert_eq!(&out, b"12\n14\n");
-        assert_eq!(members(&tasks, None, 2, &mut out[..3]), 3);
+        assert_eq!(members(&tasks, &processes, None, 2, &mut out[..3]), 3);
         assert_eq!(&out[..3], b"\n14");
-        assert_eq!(members(&tasks, None, 6, &mut out), 0);
+        assert_eq!(members(&tasks, &processes, None, 6, &mut out), 0);
     }
 
     #[test]

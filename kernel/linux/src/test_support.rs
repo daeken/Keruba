@@ -35,12 +35,17 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
     let mut tasks = [const { Task::empty() }; TASKS];
     let mut spaces = crate::resources::Pool::new();
     let (context, space) = memory.bind(space, Registers::default()).split();
+    let mut processes = crate::Processes::new();
     tasks[0] = Task {
         state: State::Live,
-        pid: 1,
-        sid: 1,
-        pgid: 1,
-        exe,
+        tid: 1,
+        group: processes.insert(
+            0,
+            crate::Process {
+                exe,
+                ..crate::Process::new(1, 0)
+            },
+        ),
         context: Some(context),
         mm: spaces.put(spaces.vacant().unwrap(), crate::vm::Vm::new(space, 0)),
         ..Task::empty()
@@ -64,6 +69,7 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
         files: fd::Files::new(),
         mounts: mount::Mounts::default(),
         tasks,
+        processes,
         current: 0,
         next_pid: 2,
         realtime_offset: 0,

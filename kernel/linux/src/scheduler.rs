@@ -124,7 +124,7 @@ impl Kernel<'_> {
         assert!(self.spaces[t.mm].space.replace(space).is_none());
         assert!(t.context.replace(thread).is_none());
         t.remote_pages = 0;
-        self.stats.returned(cpu, t.pid, slice);
+        self.stats.returned(cpu, t.tid, slice);
         Some((i, slice))
     }
 
@@ -253,7 +253,7 @@ impl Kernel<'_> {
                 released: end,
                 irq,
             };
-            self.stats.returned(cpu, task.pid, slice);
+            self.stats.returned(cpu, task.tid, slice);
             self.trap(slice, &mut blocked);
         }
     }
@@ -322,7 +322,7 @@ impl Kernel<'_> {
             #[cfg(feature = "trace")]
             self.uart.write_args(format_args!(
                 "Keruba fault pid={} esr={:#x} pc={:#x} far={:#x}\n",
-                self.task().pid,
+                self.task().tid,
                 r.esr,
                 r.pc,
                 r.far
@@ -354,12 +354,12 @@ impl Kernel<'_> {
         if _fresh {
             self.uart.write_args(format_args!(
                 "\n[{}] syscall {} ",
-                self.task().pid,
+                self.task().tid,
                 call.num
             ));
         }
         self.fs.set_now(self.now());
-        self.fs.set_caller(i);
+        self.fs.set_caller(self.task().group.slot);
         let start = memory::nanos();
         #[cfg(keruba_x86)]
         let result = self.dispatch_x86(call.num, call.args);

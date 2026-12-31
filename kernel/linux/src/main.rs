@@ -18,6 +18,7 @@ mod mount;
 mod net;
 mod priority;
 mod process;
+use process::{GroupId, Process, Processes};
 mod procfs;
 mod resources;
 mod scheduler;
@@ -86,10 +87,8 @@ struct Call {
 
 struct Task {
     state: State,
-    pid: i32,
-    ppid: i32,
-    sid: i32,
-    pgid: i32,
+    tid: i32,
+    group: GroupId,
     context: Option<ThreadContext>,
     mm: resources::Key<vm::Vm>,
     affinity: usize,
@@ -100,34 +99,22 @@ struct Task {
     pending: Option<Call>,
     vfork_parent: Option<(usize, i32)>,
     fd_table: resources::Key<Fds>,
-    cwd: Node,
-    #[cfg(feature = "large-root")]
-    cgroup: Option<Node>,
-    exe: Option<vfs::DirectoryEntry>,
     command: procfs::Command,
     usage: procfs::Usage,
-    oom_score_adj: procfs::OomScoreAdj,
-    umask: u32,
     groups: system::Groups,
     caps: system::caps::Caps,
     signals: Signals,
-    stop_event: Option<u32>,
     parent_death_signal: u8,
     deadline: Option<u64>,
     saved_mask: Option<u64>,
-    alarm: Option<u64>,
-    alarm_interval: u64,
     clear_tid: usize,
-    execed: bool,
 }
 impl Task {
     const fn empty() -> Self {
         Self {
             state: State::Free,
-            pid: 0,
-            ppid: 0,
-            sid: 0,
-            pgid: 0,
+            tid: 0,
+            group: GroupId::NONE,
             context: None,
             affinity: 1,
             priority: priority::Priority::NORMAL,
@@ -138,25 +125,15 @@ impl Task {
             vfork_parent: None,
             mm: resources::Key::NONE,
             fd_table: resources::Key::NONE,
-            cwd: ROOT,
-            #[cfg(feature = "large-root")]
-            cgroup: None,
-            exe: None,
             command: procfs::Command::EMPTY,
             usage: procfs::Usage::EMPTY,
-            oom_score_adj: procfs::OomScoreAdj::ZERO,
-            umask: 0o022,
             groups: system::Groups::EMPTY,
             caps: system::caps::Caps::INIT,
             signals: Signals::new(),
-            stop_event: None,
             parent_death_signal: 0,
             deadline: None,
             saved_mask: None,
-            alarm: None,
-            alarm_interval: 0,
             clear_tid: 0,
-            execed: false,
         }
     }
     fn ctx(&self) -> &ThreadContext {
@@ -185,6 +162,7 @@ struct Kernel<'a> {
     spaces: resources::Pool<vm::Vm>,
     mounts: mount::Mounts,
     tasks: [Task; TASKS],
+    processes: Processes,
     current: usize,
     next_pid: i32,
     realtime_offset: u64,
@@ -319,15 +297,20 @@ fn start(boot: memory::Boot) -> ! {
     files.boot_log(memory::nanos());
     let mut spaces = resources::Pool::new();
     let (context, space) = mem.bind(img.space, img.regs).split();
+    let mut processes = Processes::new();
     let mut init = Task {
         state: State::Live,
-        pid: 1,
-        pgid: 1,
-        sid: 1,
+        tid: 1,
+        group: processes.insert(
+            0,
+            Process {
+                exe: Some(img.file),
+                ..Process::new(1, 0)
+            },
+        ),
         context: Some(context),
         mm: spaces.put(spaces.vacant().unwrap(), vm::Vm::new(space, img.brk)),
         affinity: (1 << boot.cpus) - 1,
-        exe: Some(img.file),
         command: img.command,
         usage: procfs::Usage::new(),
         ..Task::empty()
@@ -336,7 +319,7 @@ fn start(boot: memory::Boot) -> ! {
     fs.retain_executable(&img.file).unwrap();
     let mut tables = resources::Pool::new();
     init.fd_table = tables.put(tables.vacant().unwrap(), Fds::new());
-    tables[init.fd_table].set_record_owner(init.pid);
+    tables[init.fd_table].set_record_owner(init.group.pid);
     for fd in 0..3 {
         assert_eq!(
             files.install(&mut tables[init.fd_table], Target::Console, 2, false),
@@ -371,6 +354,7 @@ fn start(boot: memory::Boot) -> ! {
         tables,
         spaces,
         mounts: mount::Mounts::new(boot.cmdline),
+        processes,
         tasks: [const { Task::empty() }; TASKS],
         current: 0,
         next_pid: 2,
@@ -412,7 +396,7 @@ impl Kernel<'_> {
             return Ok(ROOT);
         }
         if fd == -100 {
-            return Ok(self.task().cwd);
+            return Ok(self.process().cwd);
         }
         let Target::File(node) = self.fd_target(fd)? else {
             return Err(20);

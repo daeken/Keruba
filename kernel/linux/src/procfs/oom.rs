@@ -79,7 +79,9 @@ impl Kernel<'_> {
         if target.state == State::Free {
             return Err(ESRCH);
         }
-        target.oom_score_adj.write(input, privileged)
+        self.processes[target.group]
+            .oom_score_adj
+            .write(input, privileged)
     }
 }
 

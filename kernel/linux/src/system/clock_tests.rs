@@ -56,7 +56,8 @@ fn clock_cpu_queries_include_only_the_callers_user_and_kernel_time() {
     kernel.task_mut().usage.charge_user(100, 356);
     kernel.task_mut().usage.charge_kernel(memory::nanos() - 513);
     kernel.tasks[1].state = State::Live;
-    kernel.tasks[1].pid = 2;
+    kernel.tasks[1].tid = 2;
+    kernel.tasks[1].group = kernel.processes.insert(1, crate::Process::new(2, 1));
     kernel.tasks[1].usage.charge_user(0, 10_000);
 
     for clock in [CLOCK_PROCESS_CPUTIME_ID, CLOCK_THREAD_CPUTIME_ID] {

@@ -174,7 +174,7 @@ impl Kernel<'_> {
         } else {
             self.tasks
                 .iter()
-                .position(|t| t.state != State::Free && t.pid == pid)
+                .position(|t| t.state != State::Free && t.tid == pid)
                 .ok_or(ESRCH)?
         };
         if !set {
@@ -427,8 +427,8 @@ impl Kernel<'_> {
     fn getitimer(&mut self, which: i32, out: usize) -> Result<usize, i32> {
         timer_kind(which)?;
         let now = memory::nanos();
-        let alarm = self.task().alarm;
-        let interval = self.task().alarm_interval;
+        let alarm = self.process().alarm;
+        let interval = self.process().alarm_interval;
         self.copyout(out, &timer_bytes(alarm, interval, now))?;
         Ok(0)
     }
@@ -445,7 +445,7 @@ impl Kernel<'_> {
             (duration, interval)
         };
         let now = memory::nanos();
-        let task = self.task_mut();
+        let task = self.process_mut();
         let previous = timer_bytes(task.alarm, task.alarm_interval, now);
         task.alarm = (duration != 0).then(|| now.saturating_add(duration));
         task.alarm_interval = if duration == 0 { 0 } else { interval };
@@ -456,12 +456,14 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn expire_alarm(&mut self, index: usize, now: u64) {
-        let task = &mut self.tasks[index];
+        let task = &mut self.processes[self.tasks[index].group];
         if let Some(deadline) = task.alarm
             && deadline <= now
         {
             task.alarm = next_alarm(deadline, task.alarm_interval, now);
-            let _ = task.signals.queue(SignalInfo::new(SIGALRM, 128));
+            let _ = self.tasks[index]
+                .signals
+                .queue(SignalInfo::new(SIGALRM, 128));
         }
     }
 
@@ -506,7 +508,7 @@ impl Kernel<'_> {
     #[cfg(keruba_x86)]
     pub(crate) fn alarm_x86(&mut self, sec: u32) -> usize {
         let now = memory::nanos();
-        let task = self.task_mut();
+        let task = self.process_mut();
         let old = task.alarm.unwrap_or(now).saturating_sub(now);
         task.alarm = (sec != 0).then(|| now.saturating_add(u64::from(sec) * NS_PER_SEC));
         task.alarm_interval = 0;

@@ -66,7 +66,7 @@ impl Kernel<'_> {
         if flags & UNSHARE != 0 && self.tables.refs(old) > 1 {
             let key = self.tables.vacant()?;
             let mut copy = self.files.fork(&self.tables[old])?;
-            copy.set_record_owner(self.task().pid);
+            copy.set_record_owner(self.process().pid);
             self.tasks[self.current].fd_table = self.tables.put(key, copy);
             assert!(self.tables.release(old).is_none());
         }

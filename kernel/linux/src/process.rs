@@ -10,6 +10,8 @@ use keruba_linux::{
     vfs::Result,
 };
 
+mod group;
+pub(crate) use group::{GroupId, Process, Processes};
 mod wait;
 
 #[cfg(all(test, not(any(feature = "disk", keruba_network))))]
@@ -80,7 +82,8 @@ impl Kernel<'_> {
         } else {
             (Some(self.spaces.vacant()?), None)
         };
-        let cwd = parent.cwd;
+        let process = &self.processes[parent.group];
+        let cwd = process.cwd;
         self.fs.retain(cwd)?;
         let mut fds = match self.files.fork(&self.tables[parent.fd_table]) {
             Ok(f) => f,
@@ -136,7 +139,7 @@ impl Kernel<'_> {
             (self.spaces.share(parent.mm), shared_context.unwrap())
         };
         self.fs
-            .retain_executable(parent.exe.as_ref().expect("live executable"))
+            .retain_executable(process.exe.as_ref().expect("live executable"))
             .unwrap();
         self.next_pid = next;
         ctx.regs.x[0] = 0;
@@ -158,31 +161,34 @@ impl Kernel<'_> {
             self.memory.write(space, ctid, &pid.to_le_bytes()).unwrap()
         }
         fds.set_record_owner(pid);
+        let child = Process {
+            pgid: process.pgid,
+            sid: process.sid,
+            cwd,
+            #[cfg(feature = "large-root")]
+            cgroup: process.cgroup,
+            exe: process.exe,
+            oom_score_adj: process.oom_score_adj,
+            umask: process.umask,
+            ..Process::new(pid, process.pid)
+        };
         self.tasks[i] = Task {
             state: State::Live,
-            pid,
-            ppid: parent.pid,
-            pgid: parent.pgid,
-            sid: parent.sid,
+            tid: pid,
+            group: self.processes.insert(i, child),
             context: Some(ctx),
             mm,
             affinity: parent.affinity,
             priority: parent.priority.inherited(),
             last_cpu: parent.last_cpu,
             fd_table: self.tables.put(new_table, fds),
-            cwd,
-            #[cfg(feature = "large-root")]
-            cgroup: parent.cgroup,
-            exe: parent.exe,
             command: parent.command,
             usage: crate::procfs::Usage::new(),
-            oom_score_adj: parent.oom_score_adj,
-            umask: parent.umask,
             groups: parent.groups,
             caps: parent.caps,
             signals: parent.signals.fork(),
             clear_tid: if flags & CHILD_CLEARTID != 0 { ctid } else { 0 },
-            vfork_parent: vfork.then_some((p, parent.pid)),
+            vfork_parent: vfork.then_some((p, parent.tid)),
             ..Task::empty()
         };
         self.fs.publish_task(i, pid);
@@ -204,7 +210,7 @@ impl Kernel<'_> {
     fn release_vfork(&mut self) {
         if let Some((slot, pid)) = self.task_mut().vfork_parent.take() {
             let parent = &mut self.tasks[slot];
-            if parent.state == State::Vfork && parent.pid == pid {
+            if parent.state == State::Vfork && parent.tid == pid {
                 parent.state = State::Live;
             }
         }
@@ -225,7 +231,7 @@ impl Kernel<'_> {
         }
         let mut path = [0u8; 4096];
         let mut len = self.cstr(name, &mut path)?;
-        let cwd = self.task().cwd;
+        let cwd = self.process().cwd;
         let empty_path = len == 0;
         let (file, entry) = if empty_path {
             if flags & EMPTY_PATH == 0 {
@@ -319,7 +325,7 @@ impl Kernel<'_> {
             .retain_executable(&image.file)
             .expect("loaded executable");
         let old = self
-            .task_mut()
+            .process_mut()
             .exe
             .replace(image.file)
             .expect("live executable");
@@ -342,7 +348,7 @@ impl Kernel<'_> {
         }
         task.signals.exec();
         task.clear_tid = 0;
-        task.execed = true;
+        self.processes[task.group].execed = true;
         task.caps.exec();
         self.files
             .close_exec(&mut self.tables[task.fd_table], &mut self.fs, |id| {
@@ -359,9 +365,10 @@ impl Kernel<'_> {
                 .unwrap();
         }
         task.fd_table = crate::resources::Key::NONE;
-        self.fs.release(task.cwd).unwrap();
+        let process = &mut self.processes[task.group];
+        self.fs.release(process.cwd).unwrap();
         self.fs
-            .release_executable(&task.exe.take().expect("live executable"))
+            .release_executable(&process.exe.take().expect("live executable"))
             .unwrap();
         assert!(task.context.take().is_some());
         if let Some(vm) = self.spaces.release(task.mm) {
@@ -418,7 +425,11 @@ impl Kernel<'_> {
         memory::poweroff()
     }
     pub(crate) fn exit_current(&mut self, status: u32) {
-        let (pid, ppid, tid) = (self.task().pid, self.task().ppid, self.task().clear_tid);
+        let (pid, ppid, tid) = (
+            self.process().pid,
+            self.process().ppid,
+            self.task().clear_tid,
+        );
         if tid != 0 {
             let _ = self.copyout(tid, &0u32.to_le_bytes());
         }
@@ -442,14 +453,15 @@ impl Kernel<'_> {
         let mut reap = false;
         let mut orphaned = [(0, 0); crate::TASKS];
         for (t, notice) in self.tasks.iter_mut().zip(&mut orphaned) {
-            if t.state == State::Free {
+            if t.state == State::Free || !t.leader() {
                 continue;
             }
-            if t.ppid == pid {
-                t.ppid = 1;
-                *notice = (t.pid, t.parent_death_signal);
+            let child = &mut self.processes[t.group];
+            if child.ppid == pid {
+                child.ppid = 1;
+                *notice = (child.pid, t.parent_death_signal);
             }
-            if t.pid == ppid {
+            if child.pid == ppid {
                 let disposition = t.signals.action(SIGCHLD).unwrap();
                 reap = disposition.handler == SIG_IGN || disposition.flags & SA_NOCLDWAIT != 0;
                 let (code, value) = if status & 127 == 0 {
@@ -477,16 +489,19 @@ impl Kernel<'_> {
         };
         #[cfg(feature = "large-root")]
         self.cgroup_task_exited(self.current);
+        if reap {
+            self.processes.remove(self.task().group);
+        }
     }
     fn setpgid(&mut self, pid: i32, group: i32) -> Result<usize> {
         if group < 0 {
             return Err(22);
         }
-        let (me, sid) = (self.task().pid, self.task().sid);
+        let (me, sid) = (self.process().pid, self.process().sid);
         let pid = if pid == 0 { me } else { pid };
         let group = if group == 0 { pid } else { group };
         let i = self.find_pid(pid).ok_or(3)?;
-        let t = &self.tasks[i];
+        let t = &self.processes[self.tasks[i].group];
         if pid != me && t.ppid != me {
             return Err(3);
         }
@@ -497,20 +512,21 @@ impl Kernel<'_> {
             return Err(1);
         }
         if group != pid
-            && !self
-                .tasks
-                .iter()
-                .any(|t| t.state != State::Free && t.sid == sid && t.pgid == group)
+            && !self.tasks.iter().any(|t| {
+                t.state != State::Free
+                    && self.processes[t.group].sid == sid
+                    && self.processes[t.group].pgid == group
+            })
         {
             return Err(1);
         }
-        self.tasks[i].pgid = group;
+        self.processes[self.tasks[i].group].pgid = group;
         Ok(0)
     }
     fn find_pid(&self, pid: i32) -> Option<usize> {
         self.tasks
             .iter()
-            .position(|t| t.pid == pid && t.state != State::Free)
+            .position(|t| t.leader() && t.tid == pid && t.state != State::Free)
     }
     pub(crate) fn process_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
         match num {
@@ -520,7 +536,7 @@ impl Kernel<'_> {
             }
             96 => {
                 self.task_mut().clear_tid = a[0];
-                Ok(self.task().pid as usize)
+                Ok(self.task().tid as usize)
             }
             154 => self.setpgid(a[0] as i32, a[1] as i32),
             155 | 156 => {
@@ -530,26 +546,27 @@ impl Kernel<'_> {
                     self.find_pid(a[0] as i32).ok_or(3)?
                 };
                 Ok(if num == 155 {
-                    self.tasks[i].pgid
+                    self.processes[self.tasks[i].group].pgid
                 } else {
-                    self.tasks[i].sid
+                    self.processes[self.tasks[i].group].sid
                 } as usize)
             }
             157 => {
-                let pid = self.task().pid;
+                let pid = self.process().pid;
                 if self
                     .tasks
                     .iter()
-                    .any(|t| t.state != State::Free && t.pgid == pid)
+                    .any(|t| t.state != State::Free && self.processes[t.group].pgid == pid)
                 {
                     return Err(1);
                 }
-                self.task_mut().pgid = pid;
-                self.task_mut().sid = pid;
+                self.process_mut().pgid = pid;
+                self.process_mut().sid = pid;
                 Ok(pid as usize)
             }
-            172 | 178 => Ok(self.task().pid as usize),
-            173 => Ok(self.task().ppid as usize),
+            172 => Ok(self.process().pid as usize),
+            178 => Ok(self.task().tid as usize),
+            173 => Ok(self.process().ppid as usize),
             220 => self.clone_process(a),
             221 => self.execve(-100, a[0], a[1], a[2], 0),
             281 => self.execve(a[0] as i32, a[1], a[2], a[3], a[4] as u32),

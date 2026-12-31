@@ -62,7 +62,7 @@ impl Kernel<'_> {
         match n {
             129 => {
                 let s = sig(a[1], true)?;
-                let info = SignalInfo::user(s, 0, self.task().pid, 0);
+                let info = SignalInfo::user(s, 0, self.process().pid, 0);
                 self.send(signed(a[0]), info)?;
                 Ok(0)
             }
@@ -72,7 +72,7 @@ impl Kernel<'_> {
                     return Err(EINVAL);
                 }
                 let s = sig(a[1], true)?;
-                let info = SignalInfo::user(s, -6, self.task().pid, 0);
+                let info = SignalInfo::user(s, -6, self.process().pid, 0);
                 self.send(tid, info)?;
                 Ok(0)
             }
@@ -86,7 +86,7 @@ impl Kernel<'_> {
                     return Err(ESRCH);
                 }
                 let s = sig(a[2], true)?;
-                let info = SignalInfo::user(s, -6, self.task().pid, 0);
+                let info = SignalInfo::user(s, -6, self.process().pid, 0);
                 self.send(tid, info)?;
                 Ok(0)
             }
@@ -303,24 +303,25 @@ impl Kernel<'_> {
     /// running worker, delivery waits until it returns the task's context.
     pub(crate) fn send(&mut self, pid: i32, info: SignalInfo) -> Result<(), i32> {
         sig(info.signal as usize, true)?;
-        let caller = self.task().pid;
-        let pgid = self.task().pgid;
+        let caller = self.process().pid;
+        let pgid = self.process().pgid;
         let mut found = false;
         let mut accepted = false;
         let mut failure = None;
         for i in 0..self.tasks.len() {
             let t = &self.tasks[i];
-            if matches!(t.state, State::Free) {
+            if matches!(t.state, State::Free) || !t.leader() {
                 continue;
             }
             let selected = if pid > 0 {
-                t.pid == pid
+                t.tid == pid
             } else if pid == 0 {
-                t.pgid == pgid
+                self.processes[t.group].pgid == pgid
             } else if pid == -1 {
-                t.pid != 1 && t.pid != caller
+                t.tid != 1 && t.tid != caller
             } else {
-                pid.checked_neg().is_some_and(|p| t.pgid == p)
+                pid.checked_neg()
+                    .is_some_and(|p| self.processes[t.group].pgid == p)
             };
             if !selected {
                 continue;
@@ -344,9 +345,9 @@ impl Kernel<'_> {
                 self.tasks[i].state = State::Live;
             }
             if stopped && info.signal == 18 {
-                self.tasks[i].stop_event = Some(0xffff);
-                let parent = self.tasks[i].ppid;
-                let child = self.tasks[i].pid;
+                self.processes[self.tasks[i].group].stop_event = Some(0xffff);
+                let parent = self.processes[self.tasks[i].group].ppid;
+                let child = self.tasks[i].group.pid;
                 self.child_event(parent, child, 6, 18);
             }
             match self.tasks[i].signals.queue(info) {
@@ -366,7 +367,7 @@ impl Kernel<'_> {
         if let Some(i) = self
             .tasks
             .iter()
-            .position(|t| t.pid == parent && !matches!(t.state, State::Free | State::Zombie(_)))
+            .position(|t| t.tid == parent && !matches!(t.state, State::Free | State::Zombie(_)))
         {
             let action = self.tasks[i].signals.action(17).unwrap_or_default();
             if action.flags & signal::SA_NOCLDSTOP == 0 {
@@ -394,10 +395,10 @@ impl Kernel<'_> {
             }
             if action.handler == signal::SIG_DFL {
                 if default_stopped(info.signal) {
-                    let parent = self.task().ppid;
-                    let child = self.task().pid;
+                    let parent = self.process().ppid;
+                    let child = self.process().pid;
                     self.task_mut().state = State::Stopped;
-                    self.task_mut().stop_event = Some(((info.signal as u32) << 8) | 0x7f);
+                    self.process_mut().stop_event = Some(((info.signal as u32) << 8) | 0x7f);
                     self.child_event(parent, child, 5, info.signal as i32);
                     return;
                 }

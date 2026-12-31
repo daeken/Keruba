@@ -178,7 +178,7 @@ impl Kernel<'_> {
         self.copyin(header, &mut hdr)?;
         let pid = i32::from_le_bytes(hdr[4..].try_into().unwrap());
         if num == 91 {
-            if pid != 0 && pid != self.task().pid {
+            if pid != 0 && pid != self.task().tid {
                 return Err(EPERM);
             }
             let mut bytes = [0; 24];
@@ -193,7 +193,7 @@ impl Kernel<'_> {
             } else {
                 self.tasks
                     .iter()
-                    .find(|t| t.pid == pid && t.state != super::State::Free)
+                    .find(|t| t.tid == pid && t.state != super::State::Free)
                     .ok_or(ESRCH)?
             };
             let bytes = task.caps.encode();

@@ -80,7 +80,7 @@ impl Kernel<'_> {
         }
         let s = sig(number, true)?;
         let code = i32::from_le_bytes(bytes[8..12].try_into().unwrap());
-        if (code >= 0 || code == SI_TKILL) && self.task().pid != pid {
+        if (code >= 0 || code == SI_TKILL) && self.process().pid != pid {
             return Err(EPERM);
         }
         if pid <= 0 || group.is_some_and(|group| group != pid) {

@@ -272,7 +272,7 @@ impl Task {
             .and_then(|vm| vm.space.as_ref())
             .map_or(self.remote_pages, memory::Space::resident)
     }
-    fn status(&self, text: &mut Text, rss: usize) -> fmt::Result {
+    fn status(&self, text: &mut Text, process: &crate::Process, rss: usize) -> fmt::Result {
         text.push(b"Name:\t")?;
         for b in self.command.name() {
             match b {
@@ -285,9 +285,9 @@ impl Task {
             text,
             "\nState:\t{}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}",
             self.state_name(),
-            self.pid,
-            self.pid,
-            self.ppid
+            process.pid,
+            process.pid,
+            process.ppid
         )?;
         text.push(b"Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nGroups:\t")?;
         for id in self.groups.ids() {
@@ -316,17 +316,24 @@ impl Task {
         text.push(b"Cpus_allowed_list:\t")?;
         affinity_list(text, self.affinity)
     }
-    fn stat(&self, text: &mut Text, tty: usize, fg: i32, rss: usize) -> fmt::Result {
+    fn stat(
+        &self,
+        text: &mut Text,
+        process: &crate::Process,
+        tty: usize,
+        fg: i32,
+        rss: usize,
+    ) -> fmt::Result {
         // All mappings are eager, so VSZ and RSS agree.
-        write!(text, "{} (", self.pid)?;
+        write!(text, "{} (", process.pid)?;
         text.push(self.command.name())?;
         write!(
             text,
             ") {} {} {} {} {tty} {fg} 0 0 0 0 0 ",
             &self.state_name()[..1],
-            self.ppid,
-            self.pgid,
-            self.sid
+            process.ppid,
+            process.pgid,
+            process.sid
         )?;
         write!(
             text,
@@ -430,11 +437,12 @@ impl Kernel<'_> {
             }
             Info::Stat(i) => {
                 let task = &self.tasks[i];
-                let (tty, fg) = self.terminal(task.sid);
-                task.stat(&mut text, tty, fg, task.rss(&self.spaces))
+                let process=&self.processes[task.group];
+                let (tty, fg) = self.terminal(process.sid);
+                task.stat(&mut text, process, tty, fg, task.rss(&self.spaces))
             }
-            Info::Status(i) => self.tasks[i].status(&mut text, self.tasks[i].rss(&self.spaces)),
-            Info::OomScoreAdj(i) => writeln!(text, "{}", self.tasks[i].oom_score_adj.value()),
+            Info::Status(i) => self.tasks[i].status(&mut text, &self.processes[self.tasks[i].group], self.tasks[i].rss(&self.spaces)),
+            Info::OomScoreAdj(i) => writeln!(text, "{}", self.processes[self.tasks[i].group].oom_score_adj.value()),
             Info::Cmdline(i) | Info::Auxv(i) => {
                 let task = &self.tasks[i];
                 if matches!(task.state, State::Zombie(_)) {
@@ -592,10 +600,9 @@ mod tests {
     #[test]
     fn stat_uses_100hz_ticks_and_reports_live_stopped_and_zombie() {
         let mut task = Task::empty();
-        task.pid = 45;
-        task.ppid = 21;
-        task.sid = 6;
-        task.pgid = 36;
+        let mut process = crate::Process::new(45, 21);
+        process.sid = 6;
+        process.pgid = 36;
         task.command = Command::new(b"/bin/real", 0x3000, b"custom\0");
         task.usage = Usage {
             start: 4 * TICK_NS,
@@ -610,7 +617,7 @@ mod tests {
             task.state = state;
             task.last_cpu = cpu;
             let mut text = Text::new();
-            task.stat(&mut text, 0, -1, 0).unwrap();
+            task.stat(&mut text, &process, 0, -1, 0).unwrap();
             let record = std::str::from_utf8(&text.bytes[..text.len]).unwrap();
             let prefix =
                 format!("45 (real) {flag} 21 36 6 0 -1 0 0 0 0 0 7 11 0 0 20 0 1 0 4 0 0 ");
@@ -630,8 +637,12 @@ mod tests {
         assert_eq!(task.usage.user, 3 * TICK_NS);
         assert_eq!(task.rss(&crate::resources::Pool::new()), 5);
         let mut text = Text::new();
-        task.status(&mut text, task.rss(&crate::resources::Pool::new()))
-            .unwrap();
+        task.status(
+            &mut text,
+            &crate::Process::new(1, 0),
+            task.rss(&crate::resources::Pool::new()),
+        )
+        .unwrap();
         let record = std::str::from_utf8(&text.bytes[..text.len]).unwrap();
         let kb = 5 * (PAGE / 1024);
         assert!(record.contains(&format!("VmSize:\t{kb} kB\nVmRSS:\t{kb} kB\n")));
@@ -651,8 +662,12 @@ mod tests {
         ] {
             task.affinity = affinity;
             let mut text = Text::new();
-            task.status(&mut text, task.rss(&crate::resources::Pool::new()))
-                .unwrap();
+            task.status(
+                &mut text,
+                &crate::Process::new(1, 0),
+                task.rss(&crate::resources::Pool::new()),
+            )
+            .unwrap();
             assert!(text.bytes[..text.len].ends_with(expected.as_bytes()));
         }
     }

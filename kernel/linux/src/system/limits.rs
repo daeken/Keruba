@@ -37,7 +37,7 @@ impl Kernel<'_> {
         } else {
             self.tasks
                 .iter()
-                .position(|task| task.state != State::Free && task.pid == pid)
+                .position(|task| task.state != State::Free && task.tid == pid)
                 .ok_or(ESRCH)?
         };
         let previous = if resource == RLIMIT_NOFILE {

@@ -89,7 +89,7 @@ struct SendControls {
 
 impl Kernel<'_> {
     fn unix_credentials(&self) -> Credentials {
-        Credentials::root(self.task().pid)
+        Credentials::root(self.process().pid)
     }
 
     fn unix_kind(a: [usize; 6]) -> Result<(Kind, u32)> {
@@ -174,7 +174,7 @@ impl Kernel<'_> {
             return Err(INVALID);
         }
         if let Some(path) = addr.path() {
-            let node = self.fs.lookup(self.task().cwd, path, true)?;
+            let node = self.fs.lookup(self.process().cwd, path, true)?;
             #[cfg(feature = "disk")]
             if self.fs.stat(node)?.mode & keruba_linux::vfs::S_IFMT
                 == keruba_linux::vfs::tmpfs::S_IFSOCK
@@ -205,7 +205,7 @@ impl Kernel<'_> {
             {
                 let node = self
                     .fs
-                    .bind_tmpfs_socket(self.task().cwd, path, self.task().umask)
+                    .bind_tmpfs_socket(self.process().cwd, path, self.process().umask)
                     .map_err(|e| if e == 17 { 98 } else { e })?;
                 BoundName::Path(node)
             }

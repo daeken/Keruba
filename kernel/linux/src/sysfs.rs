@@ -115,7 +115,7 @@ impl Kernel<'_> {
             49 => {
                 let mut path = [0; PATH_MAX];
                 let len = self.cstr(a[0], &mut path)?;
-                self.fs_cwd(self.fs.chdir(self.task().cwd, &path[..len])?)
+                self.fs_cwd(self.fs.chdir(self.process().cwd, &path[..len])?)
             }
             50 => self.fs_cwd(self.fs_fd_node(a[0] as i32, ENOTDIR)?),
             52 => {
@@ -174,7 +174,7 @@ impl Kernel<'_> {
             }
             88 => self.fs_utimensat(a[0] as i32, a[1], a[2], a[3] as u32),
             166 => {
-                let umask = &mut self.tasks[self.current].umask;
+                let umask = &mut self.process_mut().umask;
                 let old = *umask;
                 *umask = a[0] as u32 & 0o777;
                 Ok(old as usize)
@@ -199,7 +199,7 @@ impl Kernel<'_> {
         let mut path = [0; PATH_MAX];
         let len = self
             .fs
-            .getcwd(self.task().cwd, &mut path)
+            .getcwd(self.process().cwd, &mut path)
             .map_err(|err| if err == ERANGE { ENAMETOOLONG } else { err })?;
         if len > size {
             return Err(ERANGE);
@@ -212,14 +212,14 @@ impl Kernel<'_> {
         if self.fs.stat(node)?.mode & vfs::S_IFMT != vfs::S_IFDIR {
             return Err(ENOTDIR);
         }
-        let old = self.task().cwd;
+        let old = self.process().cwd;
         if old != node {
             self.fs.retain(node)?;
             if let Err(err) = self.fs.release(old) {
                 self.fs.release(node)?;
                 return Err(err);
             }
-            self.tasks[self.current].cwd = node;
+            self.process_mut().cwd = node;
         }
         Ok(0)
     }
@@ -242,7 +242,7 @@ impl Kernel<'_> {
         mode: u32,
         resolve: Resolve,
     ) -> Result<usize, i32> {
-        let (mut options, saved_flags) = open_flags(flags, mode, self.task().umask)?;
+        let (mut options, saved_flags) = open_flags(flags, mode, self.process().umask)?;
         options.require_owner =
             saved_flags & O_NOATIME != 0 && !self.task().caps.has(crate::system::caps::FOWNER);
         let mut input = [0; PATH_MAX];
@@ -339,7 +339,7 @@ impl Kernel<'_> {
             && stat.mode & vfs::S_IFMT == vfs::S_IFCHR
             && (stat.major, stat.minor) == keruba_linux::tty::SERIAL;
         if !path_only && stat.mode & vfs::S_IFMT == vfs::S_IFCHR {
-            let sid = self.task().sid;
+            let sid = self.process().sid;
             match (stat.major, stat.minor) {
                 #[cfg(keruba_network)]
                 (1, 8 | 9) => {}
@@ -422,10 +422,10 @@ impl Kernel<'_> {
         }
         // A session leader acquires an unowned serial port or PTY slave on
         // open. Neither /dev/console nor a lookup via /dev/tty can assign it.
-        let sid = self.task().sid;
-        let pgid = self.task().pgid;
+        let sid = self.process().sid;
+        let pgid = self.process().pgid;
         if flags & O_NOCTTY == 0
-            && self.task().pid == sid
+            && self.process().pid == sid
             && sid > 0
             && sid != self.tty.session
             && self.files.ptys.controlling(sid).is_none()
@@ -465,7 +465,7 @@ impl Kernel<'_> {
         let mut input = [0; PATH_MAX];
         let (base, path) = self.fs_path_at(dirfd, address, &mut input)?;
         self.fs.set_now(self.now());
-        self.fs.mkdir(base, path, mode, self.task().umask)?;
+        self.fs.mkdir(base, path, mode, self.process().umask)?;
         Ok(0)
     }
 
@@ -588,7 +588,7 @@ impl Kernel<'_> {
 
     fn follow_file_rename(&mut self, name: vfs::DirectoryEntry) {
         self.files.renamed(&mut self.fs, name);
-        for entry in self.tasks.iter_mut().filter_map(|task| task.exe.as_mut()) {
+        for entry in self.processes.iter_mut().filter_map(|p| p.exe.as_mut()) {
             self.fs.follow_rename(entry, &name);
         }
     }
@@ -616,7 +616,7 @@ impl Kernel<'_> {
 
     fn fs_empty_node(&self, fd: i32, other: i32) -> Result<vfs::Node, i32> {
         if fd == AT_FDCWD {
-            Ok(self.task().cwd)
+            Ok(self.process().cwd)
         } else {
             self.fs_fd_node(fd, other)
         }
@@ -658,7 +658,7 @@ impl Kernel<'_> {
                 return Err(ENOENT);
             }
             if fd == AT_FDCWD {
-                self.fs.access(self.task().cwd, mode)?;
+                self.fs.access(self.process().cwd, mode)?;
             } else {
                 let stat = self.fs_fd_stat(fd)?.metadata;
                 if mode & 1 != 0
@@ -867,7 +867,7 @@ impl Kernel<'_> {
                     break;
                 };
                 let next = n + 3;
-                (descriptor_dirent(layout, self.task().pid, n), next)
+                (descriptor_dirent(layout, self.process().pid, n), next)
             } else {
                 let Some(entry) = self.fs.next_dirent(node, cookie)? else {
                     break;
@@ -924,7 +924,7 @@ impl Kernel<'_> {
             if fd != AT_FDCWD {
                 return self.fs_fd_stat(fd);
             }
-            self.task().cwd
+            self.process().cwd
         } else {
             let path = &path[..len];
             if let Some(link) = self.proc_link(self.at(fd, path)?, path)? {
@@ -961,7 +961,7 @@ impl Kernel<'_> {
         } else {
             let mut path = [0; PATH_MAX];
             let len = self.cstr(a[0], &mut path)?;
-            self.fs.lookup(self.task().cwd, &path[..len], true)?
+            self.fs.lookup(self.process().cwd, &path[..len], true)?
         };
         let stats = if self.fs.in_devpts(node, self.mounts.pts()) {
             vfs::disk::FsStats {

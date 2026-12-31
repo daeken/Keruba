@@ -98,7 +98,8 @@ impl Kernel<'_> {
                 // process happened to be scheduled when the byte arrived.
                 let fg = self.tty.fg;
                 for t in &mut self.tasks {
-                    if t.pgid == fg
+                    if t.leader()
+                        && self.processes[t.group].pgid == fg
                         && matches!(t.state, State::Live | State::Stopped | State::Vfork)
                     {
                         let _ = t.signals.queue(SignalInfo::new(sig, 128));
@@ -136,13 +137,13 @@ impl Kernel<'_> {
     }
     fn foreground_read(&mut self, target: Target) -> Result<()> {
         let tty = self.tty_for(target)?;
-        if self.task().sid == tty.session && tty.fg > 0 && self.task().pgid != tty.fg {
+        if self.process().sid == tty.session && tty.fg > 0 && self.process().pgid != tty.fg {
             if self.task().signals.mask() & (1 << 20) != 0
                 || self.task().signals.action(21)?.handler == 1
             {
                 return Err(5);
             }
-            self.send(-self.task().pgid, SignalInfo::new(21, 128))?;
+            self.send(-self.process().pgid, SignalInfo::new(21, 128))?;
             return Err(RETRY);
         }
         Ok(())
@@ -345,7 +346,7 @@ impl Kernel<'_> {
             #[cfg(keruba_network)]
             Target::Socket(id) => {
                 self.net
-                    .write(id, data, self.tasks[self.current].pid, self.now())
+                    .write(id, data, self.tasks[self.current].group.pid, self.now())
             }
             Target::PipeWrite(_) => self.files.pipe_write(fds, fd, data),
             _ => Err(EBADF),
@@ -543,7 +544,8 @@ impl Kernel<'_> {
         if ready & POLLIN != 0
             && let Target::Event(fd::EventTarget::Poller(poller)) = target
         {
-            self.files.proc_poll_poller(poller, self.task().pid, epochs);
+            self.files
+                .proc_poll_poller(poller, self.process().pid, epochs);
         }
         Ok(ready)
     }
@@ -737,7 +739,7 @@ impl Kernel<'_> {
                 _ => {}
             }
         }
-        let sid = self.task().sid;
+        let sid = self.process().sid;
         let tty = self.tty_for(target)?;
         match request {
             0x5401 => self.copyout(arg, &tty.termios())?,
@@ -761,7 +763,7 @@ impl Kernel<'_> {
                     .set_termios(data, request == 0x5404);
             }
             0x540e => {
-                if self.task().pid != sid
+                if self.process().pid != sid
                     || (tty.session != 0 && tty.session != sid)
                     || (tty.session != sid
                         && (self.tty.session == sid || self.files.ptys.controlling(sid).is_some()))
@@ -769,7 +771,7 @@ impl Kernel<'_> {
                 {
                     return Err(1);
                 }
-                let fg = self.task().pgid;
+                let fg = self.process().pgid;
                 let tty = self.tty_for_mut(target)?;
                 tty.session = sid;
                 tty.fg = fg;
@@ -795,11 +797,11 @@ impl Kernel<'_> {
                 if pg <= 0 {
                     return Err(EINVAL);
                 }
-                if !self
-                    .tasks
-                    .iter()
-                    .any(|t| t.pgid == pg && t.sid == sid && t.state != State::Free)
-                {
+                if !self.tasks.iter().any(|t| {
+                    t.state != State::Free
+                        && self.processes[t.group].pgid == pg
+                        && self.processes[t.group].sid == sid
+                }) {
                     return Err(1);
                 }
                 self.tty_for_mut(target)?.fg = pg

@@ -1,0 +1,111 @@
+//! A process remains addressable at its original leader slot until wait
+//! consumes its status. A non-recycled TGID disambiguates later slot reuse.
+use crate::{Kernel, TASKS, Task, procfs};
+use core::ops::{Index, IndexMut};
+use keruba_linux::vfs::{DirectoryEntry, Node, ROOT};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GroupId {
+    pub slot: usize,
+    pub pid: i32,
+}
+
+impl GroupId {
+    pub const NONE: Self = Self {
+        slot: TASKS,
+        pid: 0,
+    };
+}
+
+pub(crate) struct Process {
+    pub pid: i32,
+    pub ppid: i32,
+    pub pgid: i32,
+    pub sid: i32,
+    pub cwd: Node,
+    #[cfg(feature = "large-root")]
+    pub cgroup: Option<Node>,
+    pub exe: Option<DirectoryEntry>,
+    pub execed: bool,
+    pub oom_score_adj: procfs::OomScoreAdj,
+    pub umask: u32,
+    pub stop_event: Option<u32>,
+    pub alarm: Option<u64>,
+    pub alarm_interval: u64,
+}
+
+impl Process {
+    pub const fn new(pid: i32, ppid: i32) -> Self {
+        Self {
+            pid,
+            ppid,
+            pgid: pid,
+            sid: pid,
+            cwd: ROOT,
+            #[cfg(feature = "large-root")]
+            cgroup: None,
+            exe: None,
+            execed: false,
+            oom_score_adj: procfs::OomScoreAdj::ZERO,
+            umask: 0o022,
+            stop_event: None,
+            alarm: None,
+            alarm_interval: 0,
+        }
+    }
+}
+
+pub(crate) struct Processes([Process; TASKS]);
+
+impl Processes {
+    pub const fn new() -> Self {
+        Self([const { Process::new(0, 0) }; TASKS])
+    }
+
+    pub fn insert(&mut self, slot: usize, process: Process) -> GroupId {
+        let pid = process.pid;
+        assert!(pid > 0 && self.0[slot].pid == 0);
+        self.0[slot] = process;
+        GroupId { slot, pid }
+    }
+
+    pub fn remove(&mut self, id: GroupId) {
+        assert!(self[id].exe.is_none());
+        self[id] = Process::new(0, 0);
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Process> {
+        self.0.iter_mut().filter(|p| p.pid != 0)
+    }
+}
+
+impl Index<GroupId> for Processes {
+    type Output = Process;
+    fn index(&self, id: GroupId) -> &Process {
+        let p = &self.0[id.slot];
+        assert_eq!(p.pid, id.pid, "stale process reference");
+        p
+    }
+}
+impl IndexMut<GroupId> for Processes {
+    fn index_mut(&mut self, id: GroupId) -> &mut Process {
+        let p = &mut self.0[id.slot];
+        assert_eq!(p.pid, id.pid, "stale process reference");
+        p
+    }
+}
+
+impl Task {
+    pub fn leader(&self) -> bool {
+        self.tid == self.group.pid && self.tid > 0
+    }
+}
+
+impl Kernel<'_> {
+    pub(crate) fn process(&self) -> &Process {
+        &self.processes[self.task().group]
+    }
+    pub(crate) fn process_mut(&mut self) -> &mut Process {
+        &mut self.processes[self.tasks[self.current].group]
+    }
+}
