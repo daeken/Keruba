@@ -77,9 +77,10 @@ volume formatted by a different tool can carry unsupported features.
 - Both modern profiles read [indexed directories](../compat/ext4/INDEXED.md)
   with one root pointing to leaves. Editing names rewrites that directory
   in linear form. Small [`user.*` attributes](../compat/ext4/XATTR.md)
-  fit in the inode. Server builds can preserve inline directory ACLs
-  and file capability records without enforcing their semantics. External
-  attribute blocks, deeper indexes and orphan files remain unsupported.
+  fit in the inode. Server builds preserve inline access ACLs on files
+  and directories, default ACLs on directories and file capabilities.
+  They do not enforce ACLs or grant privileges. External attribute blocks,
+  deeper indexes and orphan files remain unsupported.
 - Directory entries on disk represent regular files, directories and
   symlinks. The root needs a `/dev` directory. Keruba adds
   [volatile endpoints](../kernel/linux/src/vfs/disk/devices.rs) such as

@@ -57,7 +57,20 @@ fn server_root_preserves_foreign_metadata_during_guest_edits() {
     raw[6] = 76;
     raw[12] = 16;
     raw[80..].copy_from_slice(&[1, 0, 0, 0, 1, 0, 7, 0, 4, 0, 5, 0, 32, 0, 5, 0]);
-    vfs.disk_attrs[usize::from(dir.index)] = Some(ext4::Attributes::decode(&raw).unwrap());
+    let acl = ext4::Attributes::decode(&raw).unwrap();
+    vfs.disk_attrs[usize::from(file.index)] = Some(acl);
+    assert_eq!(vfs.chmod(file, 0o600), Err(95));
+    vfs.chmod(file, 0o644).unwrap();
+    vfs.write(file, 0, b"replaced", false).unwrap();
+    assert_eq!(vfs.regular(file), Ok(b"replaced".as_slice()));
+    let mut kept = [0; 96];
+    vfs.disk_attrs[usize::from(file.index)]
+        .as_ref()
+        .unwrap()
+        .encode(&mut kept)
+        .unwrap();
+    assert_eq!(kept, raw);
+    vfs.disk_attrs[usize::from(dir.index)] = Some(acl);
     assert!(!vfs.readonly_ext4(dir));
     assert_eq!(vfs.chmod(dir, 0o700), Err(95));
     assert_eq!(vfs.chmod(dir, 0o2755), Ok(()));

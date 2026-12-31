@@ -78,7 +78,8 @@ It stages 54,740 entries from 54,747 archive paths with these changes.
   The cloud image's discard and timed commit options are omitted.
 
 The formatter restores and checks four file capability records and two
-journal directory ACLs. Keruba preserves these on disk. The kernel
+journal directory ACLs. Keruba preserves these on disk, including
+the access ACL on a journal file created later by Linux. The kernel
 does not enforce Linux capabilities or ACLs. Use trusted programs in a
 private VM. All guest programs run with the same root identity.
 

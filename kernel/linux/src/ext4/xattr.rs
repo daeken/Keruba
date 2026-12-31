@@ -101,6 +101,23 @@ impl Attributes {
         read32(&self.bytes, 0) == 0 || read32(&self.bytes, HEADER) == 0
     }
 
+    // A Linux-created journal inherits an access ACL from its directory.
+    // Only a directory can carry the default ACL for future children.
+    #[cfg(feature = "server-root")]
+    pub(super) fn check_inode_kind(&self, mode: u16) -> Result<(), i32> {
+        use super::{S_IFDIR, S_IFMT, S_IFREG};
+        let kind = mode & S_IFMT;
+        for record in self.entries() {
+            match (record?.namespace, kind) {
+                (ACCESS_ACL | USER_INDEX, S_IFREG | S_IFDIR)
+                | (DEFAULT_ACL, S_IFDIR)
+                | (SECURITY, S_IFREG) => {}
+                _ => return Err(EOPNOTSUPP),
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(feature = "server-root")]
     pub(crate) fn has_capability(&self) -> bool {
         self.entries()
@@ -457,6 +474,38 @@ mod tests {
 
     #[cfg(feature = "server-root")]
     #[test]
+    fn server_root_round_trips_linux_journal_access_acl_and_creation_time() {
+        // Inline tail from a Linux-created system.journal. Descriptor order
+        // and packed values matter even when only a user attribute changes.
+        let acl = [
+            1, 0, 0, 0, 1, 0, 6, 0, 4, 0, 5, 0, 8, 0, 4, 0, 4, 0, 0, 0, 16, 0, 4, 0, 32, 0, 0, 0,
+        ];
+        let mut builder = Builder::new();
+        builder.push(ACCESS_ACL, b"", &acl, 0).unwrap();
+        builder
+            .push(USER_INDEX, b"crtime_usec", &1234u64.to_le_bytes(), 0)
+            .unwrap();
+        let original = builder.attrs.bytes;
+        let mut attrs = Attributes::decode(&original).unwrap();
+        assert_eq!(attrs.check_inode_kind(0o100640), Ok(()));
+        assert_eq!(attrs.check_inode_kind(0o120777), Err(EOPNOTSUPP));
+        assert!(attrs.has_acl());
+        assert_eq!(attrs.list(&mut []), Ok(b"user.crtime_usec\0".len()));
+        let mut bytes = [0; TAIL_SIZE];
+        attrs.encode(&mut bytes).unwrap();
+        assert_eq!(bytes, original);
+        attrs
+            .set(b"user.crtime_usec", &4567u64.to_le_bytes(), REPLACE)
+            .unwrap();
+        assert_eq!(attrs.entries().next().unwrap().unwrap().value, acl);
+        attrs
+            .set(b"user.crtime_usec", &1234u64.to_le_bytes(), REPLACE)
+            .unwrap();
+        assert_eq!(attrs.bytes, original);
+    }
+
+    #[cfg(feature = "server-root")]
+    #[test]
     fn server_root_keeps_inline_acls_distinct_and_byte_exact() {
         let acl = [
             1, 0, 0, 0, 1, 0, 7, 0, 4, 0, 5, 0, 8, 0, 5, 0, 4, 0, 0, 0, 16, 0, 5, 0, 32, 0, 5, 0,
@@ -468,6 +517,8 @@ mod tests {
         let mut attrs = Attributes::decode(&original).unwrap();
         assert!(attrs.has_acl());
         assert!(!attrs.has_capability());
+        assert_eq!(attrs.check_inode_kind(0o040755), Ok(()));
+        assert_eq!(attrs.check_inode_kind(0o100640), Err(EOPNOTSUPP));
         assert_eq!(attrs.list(&mut []), Ok(0));
         assert_eq!(attrs.set(b"user.x", b"", 0), Err(ENOSPC));
         assert_eq!(attrs.get(b"system.posix_acl_access"), Err(EOPNOTSUPP));
@@ -488,6 +539,8 @@ mod tests {
         let mut attrs = Attributes::decode(&builder.attrs.bytes).unwrap();
         assert!(attrs.has_capability());
         assert!(!attrs.has_acl());
+        assert_eq!(attrs.check_inode_kind(0o100755), Ok(()));
+        assert_eq!(attrs.check_inode_kind(0o040755), Err(EOPNOTSUPP));
         assert_eq!(attrs.get(b"user.capability"), Err(ENODATA));
         assert_eq!(attrs.list(&mut []), Ok(0));
         attrs.set(b"user.capability", b"x", 0).unwrap();

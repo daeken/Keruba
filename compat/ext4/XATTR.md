@@ -10,10 +10,12 @@ occupy 68 bytes. Further growth returns `ENOSPC` without modifying the
 old values. External attribute blocks and attribute inodes remain
 unsupported.
 
-The AArch64 `--server-root` profile also accepts two kinds of inline
-metadata from the Ubuntu Server archive. It preserves directory access
-and default ACLs and regular-file `security.capability` records. These
-stay outside the guest's `user.*` interface. Keruba refuses edits to
+The AArch64 `--server-root` profile preserves directory access and
+default ACLs, regular-file access ACLs and regular-file
+`security.capability` records. Linux journald creates `system.journal`
+with an inherited access ACL and a `user.crtime_usec` attribute.
+Keruba retains the ACL when changing user attributes. Only `user.*`
+is exposed to guest programs. Keruba refuses edits to
 files bearing capabilities and permission changes that would need an ACL
 rewrite. It does not enforce ACLs, inherit them on creation or grant
 privileges from file capabilities. Keep test disks and programs trusted.
