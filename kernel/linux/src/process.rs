@@ -247,6 +247,8 @@ impl Kernel<'_> {
         }
         #[cfg(feature = "disk")]
         self.disk.cache(&mut self.fs, file)?;
+        #[cfg(keruba_shared)]
+        self.memory.flush_shared(&mut self.fs, file, 0..usize::MAX);
         if dirfd != AT_FDCWD && !path[..len].starts_with(b"/") {
             // Linux exposes a dirfd-relative executable as /dev/fd/N[/name].
             // A script interpreter cannot re-open an already closed dirfd.
@@ -284,8 +286,6 @@ impl Kernel<'_> {
             len += start;
         }
         let args = exec::Arguments::from_user(&self.memory, &self.task().ctx().space, argv, env)?;
-        #[cfg(keruba_shared)]
-        self.memory.flush_shared(&mut self.fs, file, 0..usize::MAX);
         let image = exec::load_node(
             &mut self.memory,
             &mut self.fs,
@@ -342,7 +342,7 @@ impl Kernel<'_> {
         }
         task.pending = None;
         #[cfg(keruba_shared)]
-        self.memory.reap_shared(&mut self.fs);
+        let _ = self.memory.reap_shared(&mut self.fs, &mut self.disk);
         #[cfg(keruba_network)]
         self.reap_unix_rights();
     }
@@ -357,6 +357,18 @@ impl Kernel<'_> {
                 self.release_task(i);
                 self.tasks[i].state = State::Free;
             }
+        }
+        #[cfg(keruba_shared)]
+        if let Err(e) = self.memory.reap_shared(&mut self.fs, &mut self.disk) {
+            // No further guest can run. Leave the volume unclean and
+            // report the failure instead of publishing a clean shutdown.
+            self.disk.media.stop();
+            #[cfg(keruba_network)]
+            self.net.stop();
+            self.uart.write_args(format_args!(
+                "Keruba disk shutdown errno {e}, shared writeback failed, offline check required\n"
+            ));
+            memory::poweroff()
         }
         self.fs.assert_drained();
         #[cfg(feature = "disk")]

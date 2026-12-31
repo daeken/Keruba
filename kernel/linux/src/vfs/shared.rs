@@ -1,4 +1,4 @@
-//! Retain a tmpfs inode while file-cache pages can still be reached by a
+//! Retain an inode while file-cache pages can still be reached by a
 //! mapping, even if the last name and open description have vanished.
 use super::*;
 use crate::layout::PAGE;
@@ -18,7 +18,9 @@ impl Vfs<'_> {
     }
 
     pub fn pin_shared(&mut self, node: Node, pages: usize) -> Result<()> {
-        self.shared_file(node, false)?;
+        if !self.ext4_unloaded(node) {
+            self.shared_file(node, false)?;
+        }
         let i = self.inode_index(node)?;
         let add = u16::try_from(pages).map_err(|_| EOVERFLOW)?;
         let count = self.pinned[i].checked_add(add).ok_or(EOVERFLOW)?;
@@ -38,9 +40,15 @@ impl Vfs<'_> {
     }
 
     pub fn has_shared_pages(&self, node: Node) -> bool {
+        self.inode_index(node)
+            .is_ok_and(|i| self.pinned.get(i).is_some_and(|&n| n > 0))
+    }
+
+    pub(super) fn has_pinned_ext4(&self) -> bool {
         self.pinned
-            .get(usize::from(node.index))
-            .is_some_and(|n| *n > 0)
+            .iter()
+            .zip(self.inodes.iter())
+            .any(|(&n, inode)| n > 0 && inode.backing.is_some())
     }
 
     pub(super) fn has_mapped_files(&self, root: Node) -> bool {

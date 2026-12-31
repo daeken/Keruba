@@ -43,8 +43,9 @@ volume formatted by a different tool can carry unsupported features.
 
 - Each block group can contain up to 32,768 inode slots. The disk build
   shares 1,024 active inodes and 1,536 directory entries between RAM and
-  the imported tree. Synthetic proc entries have their own slots. A
-  larger disk does not raise the namespace limits.
+  the imported tree. The Ubuntu `--large-root` profile provides 8,192
+  slots in each table. Synthetic proc entries have their own slots.
+  Disk capacity and namespace limits are independent.
 - The 16 MiB [file cache](../compat/ext4/CACHE.md) includes RAM files.
   Keruba loads regular data on demand. Sparse [range I/O](../compat/ext4/RANGE.md)
   supports edits through a logical file size of 512 MiB. Executables
@@ -129,3 +130,37 @@ open. The [publication proof](../verification/journal-order/README.md)
 covers an abstract recovery decision for any journaled home block during
 a single transaction. Connecting the disk parser and device to those
 assumptions remains open.
+
+## Shared file mappings
+
+The AArch64 `--large-root` build lets processes use `MAP_SHARED` on
+regular files on ext4 and tmpfs. Ubuntu's journal daemon maps a file
+header and keeps using it while `fallocate` extends the file. The
+[shared page pool](linux-initramfs.md) has 16 MiB separate from the
+16 MiB file data arena. A mapped file may be larger than either pool.
+
+While a file is mapped, ext4 uses [range I/O](../kernel/linux/src/vfs/disk/range/shared.rs).
+Reads, `sendfile` and private snapshots see the current mapped bytes.
+A successful file write updates just the bytes written and any newly
+exposed gap. A mapping through a writable descriptor can make holes
+or unwritten blocks in the mapped range occupy initialized blocks at
+map time. This reserves space before a process can store through the
+mapping. It can affect `st_blocks` and `SEEK_DATA` even before a store.
+
+Dirty bytes below EOF are [written back](../kernel/linux/src/ext4/range/shared.rs)
+on `msync`, file and filesystem syncs and the final unmap. Both modes
+of `msync` are synchronous. The kernel keeps unlinked files alive while
+mappings remain. Shrink, hole punching, zero-range and a read-only
+remount return `EBUSY` while the relevant files are mapped. Executing
+a mapped ext4 file through the whole-file loader returns `ETXTBSY`.
+These restrictions and the absence of anonymous shared mappings limit
+compatibility.
+
+[The handoff test](../compat/ubuntu/shared_disk.py) writes an ext4 file,
+unmounts, powers off and boots the other kernel to check all 12,325
+bytes. Both kernel orders passed at one and four CPUs on 31 December
+2026 UTC. Each of the eight disks also passed `e2fsck -fn`.
+
+```sh
+python3 -B compat/ubuntu/shared_disk.py target/ubuntu-shared-disk
+```

@@ -1,0 +1,94 @@
+use super::*;
+use core::ops::Range;
+
+#[cfg(test)]
+mod tests;
+
+impl Vfs<'_> {
+    /// Admit the file-backed portion of a shared mapping. Once pinned, the
+    /// inode uses range I/O and the mapping owns the only RAM image of its pages.
+    pub fn prepare_shared_ext4(
+        &mut self,
+        node: Node,
+        range: Range<usize>,
+        writable: bool,
+        dev: &mut dyn Device,
+        staging: &mut [Block],
+    ) -> Result<()> {
+        let index = self.inode_index(node)?;
+        let inode = &self.inodes[index];
+        check_regular(inode)?;
+        if inode.backing.is_none() || !inode.needs_disk_entry() {
+            return Err(95);
+        }
+        if range.is_empty()
+            || !range.start.is_multiple_of(BLOCK_SIZE)
+            || !range.end.is_multiple_of(BLOCK_SIZE)
+        {
+            return Err(EINVAL);
+        }
+        if range.end as u64 > inode.metadata.size.next_multiple_of(BLOCK_SIZE as u64) {
+            return Err(95);
+        }
+        let mount = self.disk.as_ref().ok_or(EIO)?;
+        if mount.failed {
+            return Err(EIO);
+        }
+        if writable && mount.readonly {
+            return Err(30);
+        }
+        if !mount.readonly {
+            self.prepare_range(node, dev, staging)?;
+        }
+
+        if writable {
+            let pages = (range.start / BLOCK_SIZE) as u32..(range.end / BLOCK_SIZE) as u32;
+            self.publish_range_edit(index, dev, staging, |volume, batch, ino, _| {
+                volume.materialize_shared(batch, ino, pages)
+            })?;
+        }
+        let inode = &mut self.inodes[index];
+        if !inode
+            .backing
+            .is_some_and(|b| b.on_disk && !b.dirty && !b.contents)
+        {
+            return Err(EIO);
+        }
+        if inode.data.capacity != 0 {
+            self.pages.resize(index, 0);
+            inode.data = Extent::EMPTY;
+        }
+        Ok(())
+    }
+
+    /// Commit changed bytes from one mapped inode as a single staged edit.
+    /// Page slots remain owned by the caller throughout the transaction.
+    pub fn writeback_shared_ext4(
+        &mut self,
+        node: Node,
+        pages: impl Iterator<Item = (usize, usize)>,
+        load: impl FnMut(usize, &mut Block),
+        dev: &mut dyn Device,
+        staging: &mut [Block],
+    ) -> Result<()> {
+        if !self.has_shared_pages(node) {
+            return Err(EINVAL);
+        }
+        self.range_source(node)?;
+        if self.disk.as_ref().ok_or(EIO)?.readonly {
+            // A read-only mount cannot have writable ext4 aliases.
+            return Ok(());
+        }
+        let mut pages = pages.peekable();
+        if pages.peek().is_none() {
+            return Ok(());
+        }
+        let index = self.prepare_range(node, dev, staging)?;
+        let now = self.now;
+        self.publish_range_edit(index, dev, staging, |volume, batch, ino, stat| {
+            stat.mtime = now;
+            stat.ctime = now;
+            volume.write_shared_pages(batch, ino, stat.ext4_metadata()?, pages, load)
+        })
+    }
+}

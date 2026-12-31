@@ -172,6 +172,9 @@ impl Kernel<'_> {
                     #[cfg(feature = "disk")]
                     None if self.fs.ext4_unloaded(n) => {
                         let size = self.fs.read_ext4_range(n, self.disk.media, off, out)?;
+                        #[cfg(keruba_shared)]
+                        self.memory
+                            .overlay_disk_pages(&self.fs, n, off as usize, &mut out[..size]);
                         if size != 0 {
                             self.fs.record_read(n, noatime)?;
                         }
@@ -259,12 +262,19 @@ impl Kernel<'_> {
                 let (size, next) = self.fs.write(n, off, data, append)?;
                 #[cfg(keruba_shared)]
                 if size != 0 && previous > 0 {
-                    let end = next as usize;
-                    self.memory
-                        .update_shared(&self.fs, n, (end - size).min(previous)..end);
+                    self.memory.update_after_write(
+                        &self.fs,
+                        n,
+                        previous,
+                        next as usize,
+                        &data[..size],
+                    );
                 }
                 #[cfg(feature = "disk")]
                 if flags & crate::sysfs::O_DSYNC != 0 && self.fs.on_ext4(n) {
+                    #[cfg(keruba_shared)]
+                    self.memory
+                        .sync_disk_pages(&mut self.fs, &mut self.disk, Some(n))?;
                     self.disk.sync(&mut self.fs)?;
                 }
                 if pos.is_none() {
@@ -365,6 +375,9 @@ impl Kernel<'_> {
         if size == 0 {
             return Ok(0);
         }
+        #[cfg(keruba_shared)]
+        self.memory
+            .overlay_disk_pages(&self.fs, file, start as usize, &mut stage[..size]);
         let result = self.write_backend(dst, output, &stage[..size], None, flags);
         let done = self.transfer_result(result, flags)?;
         if done != 0 {
@@ -457,9 +470,9 @@ impl Kernel<'_> {
         #[cfg(feature = "disk")]
         let epochs = self.proc_poll_epochs();
         #[cfg(feature = "disk")]
-        if let Some(ready) =
-            self.files
-                .proc_poll(&self.tasks[self.current].fds, fd, epochs)?
+        if let Some(ready) = self
+            .files
+            .proc_poll(&self.tasks[self.current].fds, fd, epochs)?
         {
             return Ok(ready);
         }
@@ -469,8 +482,7 @@ impl Kernel<'_> {
         if ready & POLLIN != 0
             && let Target::Event(fd::EventTarget::Poller(poller)) = target
         {
-            self.files
-                .proc_poll_poller(poller, self.task().pid, epochs);
+            self.files.proc_poll_poller(poller, self.task().pid, epochs);
         }
         Ok(ready)
     }

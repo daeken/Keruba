@@ -61,12 +61,12 @@ fn shared_tail_and_aliases_keep_one_pinned_page_until_the_last_exit() {
     let child = mem.duplicate(&space).unwrap();
     assert_eq!(child.resident(), 2);
     mem.destroy(space);
-    mem.reap_shared(&mut fs);
+    mem.release_idle(&mut fs);
     assert!(fs.has_shared_pages(node));
     mem.activate(&child);
     mem.write(&child, VA + PAGE, b"two").unwrap();
     mem.destroy(child);
-    mem.reap_shared(&mut fs);
+    mem.release_idle(&mut fs);
     assert!(!fs.has_shared_pages(node));
     assert_eq!(&fs.regular(node).unwrap()[..3], b"two");
     assert_eq!(fs.regular(node).unwrap().len(), 24);
@@ -114,7 +114,7 @@ fn read_only_file_authority_applies_to_every_mixed_page_before_a_copy_or_protect
     assert_eq!(mem.check(&s, usize::MAX, 2, false), Err(BAD_ADDRESS));
     assert_eq!(mem.check(&s, usize::MAX, 0, false), Ok(()));
     mem.destroy(s);
-    mem.reap_shared(&mut fs);
+    mem.release_idle(&mut fs);
     fs.release(node).unwrap();
     fs.assert_drained();
     mem.assert_drained();
@@ -146,14 +146,14 @@ fn fixed_replacements_clean_up_only_superseded_pages() {
         },
     )
     .unwrap();
-    mem.reap_shared(&mut fs);
+    mem.release_idle(&mut fs);
     assert_eq!(mem.shared.used, 1);
     let mut bytes = [0; 5];
     mem.read(&s, VA, &mut bytes).unwrap();
     assert_eq!(&bytes, b"store");
     mem.map_private(&mut s, VA..VA + PAGE, Perm::Write, PAGE, true, |_| b"local")
         .unwrap();
-    mem.reap_shared(&mut fs);
+    mem.release_idle(&mut fs);
     assert_eq!(mem.shared.used, 0);
     assert_eq!(&fs.regular(node).unwrap()[..5], b"store");
     mem.read(&s, VA, &mut bytes).unwrap();

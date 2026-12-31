@@ -64,7 +64,11 @@ no console input. It requires the systemd version, journal startup,
 exact probe message, successful service completion and shutdown in order.
 The review checks the original commands, retained logs, kernel and disk
 hashes and reruns `e2fsck -fn`. The check covers a running journal service.
-It doesn't establish that a journal entry survived a reboot.
+In a separate one-CPU run, Ubuntu's `journalctl --verify` accepted the
+[ext4-backed journal](../../docs/linux-storage.md#shared-file-mappings)
+after Keruba powered off. It contained the probe's complete message and
+`Journal stopped`. The same log recorded ACL warnings. Keruba doesn't
+implement Linux ACLs.
 
 The formatter and the launcher also run `e2fsck -fn`. The
 [fixture tests](test_server.py) rebuild the disk twice and compare Ubuntu's

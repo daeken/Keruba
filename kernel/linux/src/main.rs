@@ -475,7 +475,9 @@ impl Kernel<'_> {
             _ => self.system_call(num, a),
         };
         #[cfg(keruba_shared)]
-        self.memory.reap_shared(&mut self.fs);
+        // A failed deferred write keeps the pages pinned for subsequent
+        // sync calls. Never undo a completed syscall (including exec).
+        let _ = self.memory.reap_shared(&mut self.fs, &mut self.disk);
         #[cfg(keruba_network)]
         self.reap_unix_rights();
         self.refresh_events();

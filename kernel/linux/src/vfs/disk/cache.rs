@@ -34,6 +34,10 @@ impl Vfs<'_> {
         if !inode.unloaded() {
             return Ok(());
         }
+        #[cfg(keruba_shared)]
+        if self.has_shared_pages(node) {
+            return Err(26); // ETXTBSY
+        }
         let mount = self.disk.as_ref().ok_or(EIO)?;
         let b = inode.backing.ok_or(EIO)?;
         if mount.failed || !b.on_disk || b.contents {
@@ -89,6 +93,10 @@ impl Vfs<'_> {
         let inode = &self.inodes[target];
         if inode.backing.is_none() || inode.kind() != S_IFREG || !inode.needs_disk_entry() {
             return true;
+        }
+        #[cfg(keruba_shared)]
+        if self.has_shared_pages(node) {
+            return false;
         }
         // Unwritten extents can be allocated past EOF. Their reservation
         // belongs to the extent map and cannot be represented by RAM bytes.

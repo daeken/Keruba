@@ -6,6 +6,8 @@ use super::{
     MAX_FILE_BYTES as MAX_SIZE, Map, Metadata, S_IFMT, S_IFREG, State, Volume, block_count,
 };
 
+#[cfg(keruba_shared)]
+mod shared;
 mod window;
 
 const BLOCK_BYTES: u64 = BLOCK_SIZE as u64;

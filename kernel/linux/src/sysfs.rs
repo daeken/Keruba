@@ -93,6 +93,8 @@ impl Kernel<'_> {
                         .update_shared(&self.fs, node, previous..usize::MAX);
                     return Ok(0);
                 }
+                #[cfg(keruba_shared)]
+                let previous = self.fs.stat(node)?.size as usize;
                 self.fs.fallocate_ext4(
                     node,
                     a[1] as u32,
@@ -101,6 +103,12 @@ impl Kernel<'_> {
                     self.disk.media,
                     self.disk.staging,
                 )?;
+                #[cfg(keruba_shared)]
+                self.memory.update_shared(
+                    &self.fs,
+                    node,
+                    previous..self.fs.stat(node)?.size as usize,
+                );
                 Ok(0)
             }
             48 => self.fs_accessat(a[0] as i32, a[1], a[2] as u32, 0),
@@ -157,6 +165,9 @@ impl Kernel<'_> {
                             .is_ok_and(|n| self.fs.on_ext4(n)))
                     || node.is_some_and(|n| self.fs.on_ext4(n))
                 {
+                    #[cfg(keruba_shared)]
+                    self.memory
+                        .sync_disk_pages(&mut self.fs, &mut self.disk, node)?;
                     self.disk.sync(&mut self.fs)?;
                 }
                 Ok(0)

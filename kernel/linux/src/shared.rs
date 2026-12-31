@@ -1,4 +1,4 @@
-//! Resident tmpfs file pages in a disjoint, non-executable pool. Each
+//! Resident file pages in a disjoint, non-executable pool. Each
 //! (inode generation, page offset) has one copy visible to every alias.
 //! The last withdrawal is followed by writeback, scrub and release.
 //! Kernel access takes place with file-mapping users stopped.
@@ -6,6 +6,9 @@ use super::{
     BAD_ADDRESS, Memory, NO_MEMORY, PAGE, Perm, REGION, REGIONS, Result, SPACES, Space, range,
 };
 use core::ops::Range;
+
+#[path = "shared_disk.rs"]
+mod disk;
 use keruba_linux::{
     layout::SHARED,
     vfs::{Node, Vfs},
@@ -181,14 +184,9 @@ impl Memory {
         self.mmu.add_alias(s.key.slot, r, va, next);
     }
 
-    /// Admit an eager mapping only if the entire page span is backed.
-    /// Count missing pages and table slots before replacing any old leaf.
-    pub(crate) fn map_shared(
-        &mut self,
-        s: &mut Space,
-        fs: &mut Vfs<'_>,
-        map: Mapping,
-    ) -> Result<()> {
+    // All resource checks and fallible I/O precede any MAP_FIXED removal.
+    // A replacement may use a page it is simultaneously withdrawing.
+    fn check_aliases(&self, s: &Space, map: &Mapping, size: usize) -> Result<usize> {
         let Mapping {
             range: Range { start, end },
             node,
@@ -196,7 +194,7 @@ impl Memory {
             perm,
             writable,
             replace,
-        } = map;
+        } = *map;
         self.authorize(s);
         if !Self::valid(start, end) || !offset.is_multiple_of(PAGE) {
             return Err(22);
@@ -205,9 +203,11 @@ impl Memory {
             return Err(13);
         }
         let stop = offset.checked_add(end - start).ok_or(75)?;
-        let size = fs.shared_file(node, writable)?.len();
-        if stop > size.next_multiple_of(PAGE) {
+        if stop > size.checked_next_multiple_of(PAGE).ok_or(75)? {
             return Err(95);
+        }
+        if (end - start) / PAGE > SLOTS {
+            return Err(NO_MEMORY);
         }
         if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
@@ -226,8 +226,42 @@ impl Memory {
         if missing > SLOTS - self.shared.used {
             return Err(NO_MEMORY);
         }
+        Ok(missing)
+    }
+
+    pub(crate) fn map_shared(
+        &mut self,
+        s: &mut Space,
+        fs: &mut Vfs<'_>,
+        map: Mapping,
+    ) -> Result<()> {
+        let node = map.node;
+        let size = fs.shared_file(node, map.writable)?.len();
+        let missing = self.check_aliases(s, &map, size)?;
         fs.pin_shared(node, missing)?;
         let file = fs.regular(node).expect("pinned tmpfs file");
+        self.install_aliases(s, map, |off, dst| {
+            let n = PAGE.min(size - off);
+            dst[..n].copy_from_slice(&file[off..off + n]);
+        });
+        Ok(())
+    }
+
+    fn install_aliases(
+        &mut self,
+        s: &mut Space,
+        map: Mapping,
+        mut fill: impl FnMut(usize, &mut [u8; PAGE]),
+    ) {
+        let Mapping {
+            range: Range { start, end },
+            node,
+            offset,
+            perm,
+            writable,
+            replace,
+        } = map;
+        let stop = offset + (end - start);
         if replace {
             self.unmap(s, start, end).expect("checked shared range");
         }
@@ -240,8 +274,7 @@ impl Memory {
                         next += 1;
                     }
                     let mut data = [0; PAGE];
-                    let n = PAGE.min(size - off);
-                    data[..n].copy_from_slice(&file[off..off + n]);
+                    fill(off, &mut data);
                     self.mmu.store_cache(next, 0, &data);
                     self.shared.pages[next] = Page {
                         node: Some(node),
@@ -254,11 +287,10 @@ impl Memory {
             };
             self.attach_alias(s, start + off - offset, Entry::new(index, perm, writable));
         }
-        Ok(())
     }
 
     pub(crate) fn flush_shared(&self, fs: &mut Vfs<'_>, node: Node, range: Range<usize>) {
-        if !fs.has_shared_pages(node) {
+        if !fs.has_shared_pages(node) || fs.on_ext4(node) {
             return;
         }
         for (i, page) in self.shared.pages.iter().enumerate() {
@@ -279,6 +311,12 @@ impl Memory {
         if !fs.has_shared_pages(node) || range.is_empty() {
             return;
         }
+        if fs.on_ext4(node) {
+            // ftruncate/fallocate exposing a zero-filled gap, possibly
+            // including the old last page's previously invisible tail.
+            self.patch_disk_pages(node, range, None);
+            return;
+        }
         let data = fs.regular(node).expect("mapped regular inode");
         for (i, page) in self.shared.pages.iter().enumerate() {
             if page.node != Some(node) {
@@ -293,17 +331,30 @@ impl Memory {
         }
     }
 
-    pub(crate) fn reap_shared(&mut self, fs: &mut Vfs<'_>) {
-        if !self.shared.pending {
-            return;
+    pub(crate) fn reap_shared(
+        &mut self,
+        fs: &mut Vfs<'_>,
+        disk: &mut crate::disk::Disk<'_>,
+    ) -> Result<()> {
+        if self.shared.pending {
+            // A failed writeback must leave pages and inode pins intact.
+            // A later sync or retirement can retry without user aliases.
+            self.drain_unmapped(fs, disk)?;
+            self.release_idle(fs);
         }
+        Ok(())
+    }
+
+    fn release_idle(&mut self, fs: &mut Vfs<'_>) {
         for (i, page) in self.shared.pages.iter_mut().enumerate() {
             if let Some(node) = page.node
                 && page.users == 0
             {
-                let mut data = [0; PAGE];
-                self.mmu.load_cache(i, &mut data);
-                fs.writeback_shared(node, page.offset, &data);
+                if !fs.on_ext4(node) {
+                    let mut data = [0; PAGE];
+                    self.mmu.load_cache(i, &mut data);
+                    fs.writeback_shared(node, page.offset, &data);
+                }
                 self.mmu.scrub_cache(i);
                 *page = Page::EMPTY;
                 self.shared.used -= 1;
@@ -324,6 +375,9 @@ impl Memory {
         for addr in (start..end).step_by(PAGE) {
             if let Some(entry) = self.alias(s, addr) {
                 let page = self.shared.pages[entry.index()];
+                if fs.on_ext4(page.node.unwrap()) {
+                    continue;
+                }
                 let mut data = [0; PAGE];
                 self.mmu.load_cache(entry.index(), &mut data);
                 fs.writeback_shared(page.node.unwrap(), page.offset, &data);

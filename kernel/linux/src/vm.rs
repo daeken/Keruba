@@ -1,6 +1,6 @@
 //! Linux mappings, image protections, and the upward-growing brk.
 //! Private pages are eager snapshots with reservations past EOF. Arm
-//! large-root can also map resident tmpfs pages from the shared cache.
+//! large-root also supports shared regular files on tmpfs and ext4.
 
 use crate::{Kernel, memory::Perm, sysfs::O_PATH};
 use keruba_linux::{
@@ -138,18 +138,21 @@ impl Kernel<'_> {
             if shared {
                 let access = self.files.getfl(&self.task().fds, fd as i32)?;
                 let writable = access & 3 == 2;
-                self.memory.map_shared(
-                    &mut self.tasks[self.current].ctx_mut().space,
-                    &mut self.fs,
-                    crate::memory::Mapping {
-                        range,
-                        node,
-                        offset,
-                        perm,
-                        writable,
-                        replace,
-                    },
-                )?;
+                let map = crate::memory::Mapping {
+                    range,
+                    node,
+                    offset,
+                    perm,
+                    writable,
+                    replace,
+                };
+                let space = &mut self.tasks[self.current].ctx_mut().space;
+                if self.fs.on_ext4(node) {
+                    self.memory
+                        .map_shared_disk(space, &mut self.fs, &mut self.disk, map)?;
+                } else {
+                    self.memory.map_shared(space, &mut self.fs, map)?;
+                }
                 return Ok(start);
             }
             self.memory
@@ -190,7 +193,10 @@ impl Kernel<'_> {
     ) -> Result<()> {
         let size = self.fs.stat(node)?.size;
         let backed = size.saturating_sub(offset as u64).min(bytes as u64) as usize;
-        let read_page = |off, out: &mut [u8; PAGE], media: &mut dyn crate::disk::Media| {
+        let read_page = |off: usize,
+                         out: &mut [u8; PAGE],
+                         media: &mut dyn crate::disk::Media,
+                         _mem: &crate::memory::Memory| {
             let count = PAGE.min(backed - off);
             let read =
                 self.fs
@@ -198,6 +204,8 @@ impl Kernel<'_> {
             if read != count {
                 return Err(5);
             }
+            #[cfg(keruba_shared)]
+            _mem.overlay_disk_pages(&self.fs, node, offset + off, &mut out[..count]);
             Ok(count)
         };
         let pages = backed.div_ceil(PAGE);
@@ -206,7 +214,7 @@ impl Kernel<'_> {
             // Finish fallible I/O while the old mapping is intact.
             let snapshot = self.disk.staging.get_mut(..pages).ok_or(12)?;
             for (i, page) in snapshot.iter_mut().enumerate() {
-                read_page(i * PAGE, page, self.disk.media)?;
+                read_page(i * PAGE, page, self.disk.media, &self.memory)?;
             }
             return self
                 .memory
@@ -220,7 +228,7 @@ impl Kernel<'_> {
         let mut installed = start;
         let populate = (|| {
             for off in (0..backed).step_by(PAGE) {
-                let count = read_page(off, &mut page, self.disk.media)?;
+                let count = read_page(off, &mut page, self.disk.media, &self.memory)?;
                 self.memory
                     .map(s, installed, installed + PAGE, perm, &page[..count])?;
                 installed += PAGE;
@@ -260,12 +268,12 @@ impl Kernel<'_> {
                 }
                 if len != 0 {
                     let end = bounds(start, len)?;
-                    self.memory.sync_mapping(
-                        &mut self.fs,
-                        &self.tasks[self.current].ctx().space,
-                        start,
-                        end,
-                    )?;
+                    let s = &self.tasks[self.current].ctx().space;
+                    self.memory.sync_mapping(&mut self.fs, s, start, end)?;
+                    // There is no background writeback worker. Commit the
+                    // selected ext4 pages synchronously for either mode.
+                    self.memory
+                        .sync_disk_range(&mut self.fs, &mut self.disk, s, start..end)?;
                 }
                 Ok(0)
             }

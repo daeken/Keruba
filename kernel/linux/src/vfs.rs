@@ -1697,7 +1697,7 @@ impl<'a> Vfs<'a> {
         let old_len = self.inodes[index].data.len;
         // This eager file cache cannot invalidate live aliases on shrink.
         #[cfg(keruba_shared)]
-        if len < old_len && self.has_shared_pages(node) {
+        if (len as u64) < self.inodes[index].metadata.size && self.has_shared_pages(node) {
             return Err(16);
         }
         #[cfg(feature = "disk")]

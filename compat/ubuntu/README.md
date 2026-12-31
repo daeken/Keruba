@@ -70,7 +70,7 @@ profile has 8,192 inode slots and 8,192 directory entry slots. The 16 MiB
 file data arena is shared between cached ext4 files and RAM filesystems.
 It loads file contents on demand. Of the VM's 512 MiB of RAM, this
 Arm build reserves 128 MiB for private user pages in [two banks](../../docs/linux-initramfs.md)
-and another 16 MiB for shared tmpfs mappings.
+and another 16 MiB for [shared tmpfs and ext4 mappings](../../docs/linux-storage.md#shared-file-mappings).
 Multiple systemd helpers can be loading their libraries at once.
 The process limit is 16 and each process has at most 64 descriptors.
 

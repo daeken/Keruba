@@ -264,7 +264,7 @@ main image, interpreter and library ranges. Copy-on-write, futexes and
 shared-memory threads remain unsupported.
 
 On Arm with `--large-root`, `MAP_SHARED` works for regular files on
-mounted tmpfs filesystems. [The file cache](../kernel/linux/src/shared.rs)
+mounted tmpfs and [ext4](linux-storage.md#shared-file-mappings). [The file cache](../kernel/linux/src/shared.rs)
 keeps one frame per file page. Mappings of the same page see each
 other's writes, including after fork. File I/O and `msync` synchronize
 with those frames. Each mapped page must begin before the end of the
@@ -272,7 +272,8 @@ file. The tail of the last page starts at zero. Mappings cannot execute
 code. Shrinking a mapped file or remounting the filesystem read-only
 while pages are pinned returns `EBUSY`. The last unmap writes the page
 back, scrubs it and drops its reference to the file, even after close
-and unlink. Anonymous and ext4 shared mappings are unsupported.
+and unlink. A failed disk writeback leaves frames pinned for retry.
+Anonymous shared mappings are unsupported.
 
 One thread runs per process, with 16 task slots. Fork eagerly copies private pages.
 Vfork parks the parent and transfers the exclusive context until exec or

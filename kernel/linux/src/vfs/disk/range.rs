@@ -3,6 +3,8 @@
 use super::*;
 use batch::Batch;
 
+#[cfg(keruba_shared)]
+mod shared;
 #[cfg(test)]
 mod tests;
 
@@ -140,6 +142,10 @@ impl Vfs<'_> {
         if len > MAX_SIZE {
             return Err(EFBIG);
         }
+        #[cfg(keruba_shared)]
+        if self.has_shared_pages(node) && len < self.inode(node)?.metadata.size {
+            return Err(EBUSY);
+        }
         let index = self.prepare_range(node, dev, staging)?;
         self.publish_range(index, Change::Truncate(len), dev, staging)
     }
@@ -198,6 +204,10 @@ impl Vfs<'_> {
         if inode.backing.is_none() || !inode.needs_disk_entry() {
             return Err(95);
         }
+        #[cfg(keruba_shared)]
+        if mode > 1 && self.has_shared_pages(node) {
+            return Err(EBUSY);
+        }
         let index = self.prepare_range(node, dev, staging)?;
         self.publish_range(index, Change::Reserve(request), dev, staging)
     }
@@ -209,6 +219,38 @@ impl Vfs<'_> {
         dev: &mut dyn Device,
         staging: &mut [Block],
     ) -> Result<()> {
+        let now = self.now;
+        self.publish_range_edit(index, dev, staging, |volume, batch, ino, stat| {
+            stat.mtime = now;
+            stat.ctime = now;
+            match change {
+                Change::Write { offset, data } => {
+                    stat.size = stat.size.max(offset + data.len() as u64);
+                    volume.edit_range(batch, ino, stat.ext4_metadata()?, offset, data)?;
+                }
+                Change::Truncate(len) => {
+                    stat.size = len;
+                    volume.edit_range(batch, ino, stat.ext4_metadata()?, len, &[])?;
+                }
+                Change::Reserve(request) => {
+                    stat.size = request.size(stat.size);
+                    volume.reserve_range(batch, ino, stat.ext4_metadata()?, request)?;
+                }
+            }
+            Ok(true)
+        })?;
+        let node = Node::new(index as u16, self.inodes[index].generation);
+        self.notify_file(node, inotify::MODIFY, None);
+        Ok(())
+    }
+
+    fn publish_range_edit(
+        &mut self,
+        index: usize,
+        dev: &mut dyn Device,
+        staging: &mut [Block],
+        edit: impl FnOnce(&mut Volume, &mut Batch<'_>, u32, &mut Stat) -> Result<bool>,
+    ) -> Result<()> {
         let inode = &self.inodes[index];
         let mount = self.disk.as_ref().ok_or(EIO)?;
         let b = inode.backing.ok_or(EIO)?;
@@ -217,24 +259,11 @@ impl Vfs<'_> {
         }
         let mut stat = inode.metadata;
         let ino = stat.ino as u32;
-        stat.mtime = self.now;
-        stat.ctime = self.now;
         let (mut volume, ordered) = mount.volume.stage();
         let mut batch = Batch::new(dev, staging, ordered);
         volume.unpack_held(&mut batch)?;
-        match change {
-            Change::Write { offset, data } => {
-                stat.size = stat.size.max(offset + data.len() as u64);
-                volume.edit_range(&mut batch, ino, stat.ext4_metadata()?, offset, data)?;
-            }
-            Change::Truncate(len) => {
-                stat.size = len;
-                volume.edit_range(&mut batch, ino, stat.ext4_metadata()?, len, &[])?;
-            }
-            Change::Reserve(request) => {
-                stat.size = request.size(stat.size);
-                volume.reserve_range(&mut batch, ino, stat.ext4_metadata()?, request)?;
-            }
+        if !edit(&mut volume, &mut batch, ino, &mut stat)? {
+            return Ok(());
         }
         let sectors = volume.allocated_sectors(&mut batch, ino)?;
         let mut placements = Placements::EMPTY;
@@ -259,8 +288,6 @@ impl Vfs<'_> {
         inode.metadata = stat;
         inode.data = Extent::EMPTY;
         inode.backing = Some(Backing::persisted(sectors, layout, unwritten));
-        let node = Node::new(index as u16, inode.generation);
-        self.notify_file(node, inotify::MODIFY, None);
         Ok(())
     }
 }
