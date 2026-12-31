@@ -138,6 +138,8 @@ pub struct OpenOptions {
     pub directory: bool,
     pub nofollow: bool,
     pub path_only: bool,
+    /// O_NOATIME without CAP_FOWNER needs ownership before any truncation.
+    pub require_owner: bool,
     pub mode: u32,
     pub umask: u32,
 }
@@ -818,6 +820,9 @@ impl<'a> Vfs<'a> {
             }
             if kind == S_IFDIR && (options.write || options.create || options.truncate) {
                 return Err(EISDIR);
+            }
+            if options.require_owner && self.inode(node)?.metadata.uid != 0 {
+                return Err(EPERM);
             }
             let proc_oom = (options.write || options.truncate)
                 && self.writable_proc_oom_task(node)?.is_some();
@@ -1501,13 +1506,21 @@ impl<'a> Vfs<'a> {
     }
 
     pub fn accessed(&mut self, node: Node) -> Result<()> {
+        self.record_read(node, false)
+    }
+
+    pub fn record_read(&mut self, node: Node, noatime: bool) -> Result<()> {
         check_regular(self.inode(node)?)?;
         if node.special() {
             return Err(ENXIO);
         }
         #[cfg(feature = "disk")]
+        self.notify_file(node, inotify::ACCESS, None);
+        if noatime {
+            return Ok(());
+        }
+        #[cfg(feature = "disk")]
         {
-            self.notify_file(node, inotify::ACCESS, None);
             let mount = self.tmpfs_for(node);
             if self.readonly_ext4(node)
                 || mount.is_some_and(|m| m.readonly() || m.flags & tmpfs::MS_NOATIME != 0)
@@ -1542,6 +1555,16 @@ impl<'a> Vfs<'a> {
     }
 
     pub fn read(&mut self, node: Node, offset: u64, buf: &mut [u8]) -> Result<usize> {
+        self.read_with_options(node, offset, buf, false)
+    }
+
+    pub fn read_with_options(
+        &mut self,
+        node: Node,
+        offset: u64,
+        buf: &mut [u8],
+        noatime: bool,
+    ) -> Result<usize> {
         let data = self.regular(node)?;
         let Some(offset) = usize::try_from(offset)
             .ok()
@@ -1552,7 +1575,7 @@ impl<'a> Vfs<'a> {
         let count = (data.len() - offset).min(buf.len());
         buf[..count].copy_from_slice(&data[offset..offset + count]);
         if count != 0 {
-            self.accessed(node)?;
+            self.record_read(node, noatime)?;
         }
         Ok(count)
     }

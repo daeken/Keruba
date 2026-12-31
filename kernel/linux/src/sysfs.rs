@@ -41,7 +41,7 @@ const O_DIRECTORY: u32 = 0o40000;
 const O_NOFOLLOW: u32 = 0o100000;
 const O_DIRECT: u32 = 0o200000;
 const O_LARGEFILE: u32 = 0o400000;
-const O_NOATIME: u32 = 0o1000000;
+const O_NOATIME: u32 = fd::O_NOATIME;
 const O_SYNC_BIT: u32 = 0o4000000;
 pub(crate) const O_PATH: u32 = 0o10000000;
 const O_TMPFILE_BIT: u32 = 0o20000000;
@@ -205,7 +205,9 @@ impl Kernel<'_> {
         flags: u32,
         mode: u32,
     ) -> Result<usize, i32> {
-        let (options, saved_flags) = open_flags(flags, mode, self.task().umask)?;
+        let (mut options, saved_flags) = open_flags(flags, mode, self.task().umask)?;
+        options.require_owner =
+            saved_flags & O_NOATIME != 0 && !self.task().caps.has(crate::system::caps::FOWNER);
         let mut input = [0; PATH_MAX];
         let (base, path) = self.fs_path_at(dirfd, address, &mut input)?;
         self.files.check_install(&self.task().fds)?;
@@ -1038,9 +1040,6 @@ fn open_flags(mut flags: u32, mode: u32, umask: u32) -> Result<(vfs::OpenOptions
     if flags & O_DIRECT != 0 {
         return Err(EINVAL);
     }
-    if flags & O_NOATIME != 0 {
-        return Err(EOPNOTSUPP);
-    }
     // Legacy openat ignores unknown bits. Its persistent flags describe the
     // open file description, while the caller retains O_CLOEXEC per descriptor.
     let persistent = fd::O_ACCMODE
@@ -1051,6 +1050,7 @@ fn open_flags(mut flags: u32, mode: u32, umask: u32) -> Result<(vfs::OpenOptions
         | O_DIRECTORY
         | O_NOFOLLOW
         | O_LARGEFILE
+        | O_NOATIME
         | O_SYNC_BIT;
     flags &= persistent | OPEN_ONLY;
     if flags & O_SYNC_BIT != 0 {
@@ -1067,6 +1067,7 @@ fn open_flags(mut flags: u32, mode: u32, umask: u32) -> Result<(vfs::OpenOptions
             directory: flags & O_DIRECTORY != 0,
             nofollow: flags & O_NOFOLLOW != 0,
             path_only: false,
+            require_owner: false,
             mode,
             umask,
         },
@@ -1486,7 +1487,7 @@ mod tests {
         assert_eq!((options.mode, options.umask), (0o666, 0o022));
         assert_eq!(flags, 2 | fd::O_APPEND | O_SYNC_BIT | O_DSYNC | O_LARGEFILE);
         let (options, flags) = open_flags(
-            O_PATH | O_NOFOLLOW | O_CREAT | fd::O_CLOEXEC | O_DIRECT,
+            O_PATH | O_NOFOLLOW | O_CREAT | fd::O_CLOEXEC | O_DIRECT | O_NOATIME,
             0,
             0,
         )
@@ -1494,6 +1495,8 @@ mod tests {
         assert!(options.nofollow && options.path_only);
         assert!(!options.read && !options.write && !options.create);
         assert_eq!(flags, O_PATH | O_NOFOLLOW);
+        let (_, flags) = open_flags(O_NOATIME | O_DIRECTORY | fd::O_CLOEXEC, 0, 0).unwrap();
+        assert_eq!(flags, O_DIRECTORY | O_LARGEFILE | O_NOATIME);
     }
 
     #[test]

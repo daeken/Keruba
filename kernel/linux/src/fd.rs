@@ -15,6 +15,7 @@ pub type Result<T> = core::result::Result<T, i32>;
 pub const O_ACCMODE: u32 = 3;
 pub const O_NONBLOCK: u32 = 0x800;
 pub const O_APPEND: u32 = 0x400;
+pub const O_NOATIME: u32 = 0x40000;
 pub const O_CLOEXEC: u32 = 0x80000;
 pub const FD_CLOEXEC: u32 = 1;
 pub const LOCK_NB: u32 = 4;
@@ -283,7 +284,8 @@ impl Files {
 
     pub fn setfl(&mut self, fds: &Fds, fd: i32, flags: u32) -> Result<()> {
         let ofd = self.entry_mut(fds, fd)?;
-        ofd.flags = (ofd.flags & !(O_APPEND | O_NONBLOCK)) | (flags & (O_APPEND | O_NONBLOCK));
+        let mutable = O_APPEND | O_NONBLOCK | O_NOATIME;
+        ofd.flags = (ofd.flags & !mutable) | (flags & mutable);
         Ok(())
     }
     /// A BSD advisory lock belongs to one open description. Duplicating

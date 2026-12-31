@@ -387,6 +387,17 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
     assert_eq!(fs.stat(file).unwrap().mtime, t2);
     assert_eq!(fs.stat(file).unwrap().atime, t1);
     fs.write(file, 0, b"x", false).unwrap();
+    let opts = OpenOptions {
+        write: true,
+        truncate: true,
+        require_owner: true,
+        ..OpenOptions::default()
+    };
+    assert_eq!(fs.open(ROOT, b"file", opts), Err(EPERM));
+    let mut buf = [0u8; 1];
+    assert_eq!(fs.read_with_options(file, 0, &mut buf, true), Ok(1));
+    assert_eq!(&buf, b"x");
+    assert_eq!(fs.stat(file).unwrap().atime, t1);
     fs.read(file, 0, &mut [0u8; 1]).unwrap();
     assert_eq!(fs.stat(file).unwrap().atime, t2);
     // Disk builds keep the namespace tables separate from the mount,

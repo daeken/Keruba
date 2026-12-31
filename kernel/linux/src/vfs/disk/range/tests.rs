@@ -13,6 +13,7 @@ const CREATE: OpenOptions = OpenOptions {
     directory: false,
     nofollow: false,
     path_only: false,
+    require_owner: false,
     mode: 0o644,
     umask: 0,
 };

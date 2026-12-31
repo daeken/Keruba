@@ -129,7 +129,9 @@ impl Kernel<'_> {
         target: Target,
         out: &mut [u8],
         pos: Option<u64>,
+        flags: u32,
     ) -> Result<usize> {
+        let noatime = flags & fd::O_NOATIME != 0;
         if let Some(device) = self.device(target)? {
             return match device {
                 (1, 3) => Ok(0),
@@ -164,11 +166,11 @@ impl Kernel<'_> {
                     None if self.fs.ext4_unloaded(n) => {
                         let size = self.fs.read_ext4_range(n, self.disk.media, off, out)?;
                         if size != 0 {
-                            self.fs.accessed(n)?;
+                            self.fs.record_read(n, noatime)?;
                         }
                         size
                     }
-                    None => self.fs.read(n, off, out)?,
+                    None => self.fs.read_with_options(n, off, out, noatime)?,
                 };
                 if pos.is_none() {
                     self.files.set_offset(fds, fd, off + size as u64)?
@@ -298,7 +300,7 @@ impl Kernel<'_> {
             self.copyin(offset, &mut word)?;
             self.check_write(offset, word.len())?;
         }
-        self.transfer_flags(src, false)?;
+        let input = self.transfer_flags(src, false)?;
         let Target::File(file) = self.fd_target(src)? else {
             return Err(if offset == 0 { EINVAL } else { 29 });
         };
@@ -338,7 +340,7 @@ impl Kernel<'_> {
         let result = self.write_backend(dst, output, &stage[..size], None, flags);
         let done = self.transfer_result(result, flags)?;
         if done != 0 {
-            self.fs.accessed(file)?;
+            self.fs.record_read(file, input & fd::O_NOATIME != 0)?;
             let next = start + done as u64;
             if offset == 0 {
                 self.files
@@ -407,7 +409,7 @@ impl Kernel<'_> {
         let result = if writing {
             self.write_backend(fd, target, &stage[..n], pos, flags)
         } else {
-            self.read_backend(fd, target, &mut stage[..n], pos)
+            self.read_backend(fd, target, &mut stage[..n], pos, flags)
         };
         let done = self.transfer_result(result, flags)?;
         if !writing {
@@ -756,7 +758,17 @@ impl Kernel<'_> {
                     1 => Ok(self.files.getfd(fds, fd)? as usize),
                     2 => self.files.setfd(fds, fd, a[2] as u32).map(|_| 0),
                     3 => Ok(self.files.getfl(fds, fd)? as usize),
-                    4 => self.files.setfl(fds, fd, a[2] as u32).map(|_| 0),
+                    4 => {
+                        let flags = a[2] as u32;
+                        if flags & fd::O_NOATIME != 0
+                            && self.files.getfl(fds, fd)? & fd::O_NOATIME == 0
+                            && let Target::File(node) = self.files.target(fds, fd)?
+                            && self.fs.stat(node)?.uid != 0
+                        {
+                            self.tasks[i].caps.require(crate::system::caps::FOWNER)?;
+                        }
+                        self.files.setfl(fds, fd, flags).map(|_| 0)
+                    }
                     1032 if matches!(
                         self.files.target(fds, fd)?,
                         Target::PipeRead(_) | Target::PipeWrite(_)
