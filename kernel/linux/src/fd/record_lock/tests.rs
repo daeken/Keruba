@@ -164,6 +164,9 @@ fn close_fork_replacement_and_cloexec_follow_process_inode_ownership() {
         .set_record_lock(&parent, lock, Some(RecordKind::Write), bytes(0, 0))
         .unwrap();
 
+    let path_only = file(&mut files, &mut fs, &mut parent, b"lock", crate::fd::O_PATH);
+    files.close(&mut parent, path_only, &mut fs, |_| {}).unwrap();
+
     let mut child = files.fork(&parent).unwrap();
     child.set_record_owner(2);
     files.close(&mut child, lock, &mut fs, |_| {}).unwrap();

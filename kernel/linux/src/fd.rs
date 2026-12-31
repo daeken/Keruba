@@ -23,6 +23,7 @@ pub const O_NONBLOCK: u32 = 0x800;
 pub const O_APPEND: u32 = 0x400;
 pub const O_NOATIME: u32 = 0x40000;
 pub const O_CLOEXEC: u32 = 0x80000;
+const O_PATH: u32 = 0o10000000;
 pub const FD_CLOEXEC: u32 = 1;
 pub const LOCK_NB: u32 = 4;
 pub const POLLIN: u16 = 1;
@@ -465,7 +466,9 @@ impl Files {
         let i = usize::try_from(fd).map_err(|_| EBADF)?;
         let d = fds.entries.get_mut(i).and_then(Option::take).ok_or(EBADF)?;
         if fds.record_owner > 0
-            && let Some(Target::File(node)) = self.ofds[d.ofd].as_ref().map(|ofd| ofd.target)
+            && let Some(ofd) = self.ofds[d.ofd].as_ref()
+            && ofd.flags & O_PATH == 0
+            && let Target::File(node) = ofd.target
         {
             self.records.close_file(node, fds.record_owner);
         }
@@ -486,7 +489,7 @@ impl Files {
         let target = ofd.target;
         #[cfg(feature = "disk")]
         if let Target::File(node) = target
-            && ofd.flags & inotify::O_PATH == 0
+            && ofd.flags & O_PATH == 0
         {
             fs.inotify_file_closed(
                 node,

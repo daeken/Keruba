@@ -1,8 +1,6 @@
 //! An inotify instance belongs to an open description, shared by dup and fork.
 use super::*;
 
-pub(super) const O_PATH: u32 = 0o10000000;
-
 impl Files {
     pub fn inotify_init(&mut self, fds: &mut Fds, fs: &mut Vfs<'_>, flags: u32) -> Result<i32> {
         if flags & !(O_NONBLOCK | O_CLOEXEC) != 0 {
