@@ -30,7 +30,6 @@ fn mounted(vfs: &mut Vfs<'_>, disk: &mut Disk) -> Node {
     root
 }
 
-#[cfg(keruba_network)]
 #[cfg(feature = "server-root")]
 #[test]
 fn server_root_preserves_foreign_metadata_during_guest_edits() {
@@ -65,6 +64,7 @@ fn server_root_preserves_foreign_metadata_during_guest_edits() {
     assert!(create(&mut vfs, dir, b"entries").is_ok());
 }
 
+#[cfg(keruba_network)]
 #[test]
 fn network_root_devices_and_pty_slaves_stay_off_disk() {
     let mut disk = image(256);
