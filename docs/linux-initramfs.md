@@ -362,6 +362,19 @@ Vfork also creates a new process with a separate descriptor table. Its
 child uses a separate continuation in the caller's address space. The
 calling thread stays parked until the child commits exec or exits.
 
+A process has one membership bit per task slot, with space for all 32
+slots on Server. A successful thread clone adds its new slot. Retiring
+the same slot twice or adding an existing slot is an internal error.
+The last departure releases the current directory and executable.
+Stopped and vfork-blocked threads remain members. An exited leader can
+keep its PID and proc directory without owning a live slot. A nonleader
+exec moves the one surviving membership to the reserved leader slot.
+
+At shutdown the kernel reconstructs membership from live tasks using
+the full process identity. It checks the exact slot set, so swapping
+one worker for an unrelated slot is visible even with an unchanged
+thread count. Diagnostics also sample this check at stable boundaries.
+
 The raw `exit` syscall retires its calling thread. When the leader exits
 first, its slot preserves the process ID until the remaining threads exit.
 `exit_group` retires all remaining threads. A waiting parent gets one

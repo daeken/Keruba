@@ -1,8 +1,11 @@
 //! A process remains addressable at its original leader slot until wait
 //! consumes its status. A non-recycled TGID disambiguates later slot reuse.
+use super::members::Members;
 use crate::{Kernel, TASKS, Task, procfs};
 use core::ops::{Index, IndexMut};
 use keruba_linux::vfs::{DirectoryEntry, Node, ROOT};
+
+const _: () = assert!(TASKS <= u32::BITS as usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct GroupId {
@@ -23,7 +26,7 @@ pub(crate) struct Process {
     // The parent process is visible to getppid. The creating (or adopting)
     // thread owns __WNOTHREAD waits and parent-death notification.
     pub parent_tid: i32,
-    pub threads: usize,
+    pub members: Members,
     pub departed: procfs::Usage,
     pub children: procfs::Usage,
     pub pgid: i32,
@@ -48,7 +51,7 @@ impl Process {
             pid,
             ppid,
             parent_tid: ppid,
-            threads: 1,
+            members: Members::EMPTY,
             departed: procfs::Usage::EMPTY,
             children: procfs::Usage::EMPTY,
             pgid: pid,
@@ -76,9 +79,11 @@ impl Processes {
         Self([const { Process::new(0, 0) }; TASKS])
     }
 
-    pub fn insert(&mut self, slot: usize, process: Process) -> GroupId {
+    pub fn insert(&mut self, slot: usize, mut process: Process) -> GroupId {
         let pid = process.pid;
         assert!(pid > 0 && self.0[slot].pid == 0);
+        assert!(process.members.is_empty());
+        process.members = process.members.join(slot).expect("process leader");
         self.0[slot] = process;
         GroupId { slot, pid }
     }
@@ -103,17 +108,18 @@ impl Processes {
             };
             let leader = &tasks[slot];
             assert!(leader.state != crate::State::Free && leader.leader() && leader.group == group);
-            let live = tasks
-                .iter()
-                .filter(|t| t.active() && t.group == group)
-                .count();
-            assert_eq!(process.threads, live, "wrong live thread count");
-            assert_eq!(live == 0, matches!(leader.state, crate::State::Zombie(_)));
+            let active: [bool; TASKS] =
+                core::array::from_fn(|i| tasks[i].active() && tasks[i].group == group);
+            assert!(process.members.matches(&active), "wrong live thread slots");
+            assert_eq!(
+                process.members.is_empty(),
+                matches!(leader.state, crate::State::Zombie(_))
+            );
         }
     }
 
     pub fn remove(&mut self, id: GroupId) {
-        assert_eq!(self[id].threads, 0);
+        assert!(self[id].members.is_empty());
         assert!(self[id].exe.is_none());
         self[id] = Process::new(0, 0);
     }

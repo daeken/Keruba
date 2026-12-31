@@ -96,7 +96,7 @@ fn clone3_publishes_one_thread_only_after_all_checks() {
     store(&mut k, &args);
     assert_eq!(call(&mut k), Err(14));
     assert_eq!(word(&k, PTID), 0);
-    assert_eq!(k.process().threads, 1);
+    assert_eq!(k.process().members.count(), 1);
     assert_eq!(k.spaces.refs(k.task().mm), 1);
     assert_eq!(k.tables.refs(k.task().fd_table), 1);
     assert_eq!(k.next_pid, 2);
@@ -109,7 +109,7 @@ fn clone3_publishes_one_thread_only_after_all_checks() {
     assert_eq!(call(&mut k), Ok(2));
     assert_eq!(word(&k, PTID), 2);
     assert_eq!(word(&k, CTID), 2);
-    assert_eq!(k.process().threads, 2);
+    assert_eq!(k.process().members.count(), 2);
     k.current = 1;
     assert_eq!(k.task().ctx().regs.sp, TOP);
     assert_eq!(k.task().ctx().regs.tls, USER + 256);
@@ -143,7 +143,7 @@ fn recycled_tids_cannot_receive_a_signal_or_leak_process_references() {
         assert_eq!(k.process_call(93, [0; 6]), Err(RESUME));
         k.current = 0;
         k.assert_task_ownership();
-        assert_eq!(k.process().threads, 1);
+        assert_eq!(k.process().members.count(), 1);
         assert_eq!(k.spaces.refs(k.task().mm), 1);
         assert_eq!(k.tables.refs(k.task().fd_table), 1);
         assert!(k.tasks[1].pending.futex.is_none());
@@ -228,12 +228,14 @@ fn shutdown_rejects_an_extra_table_reference() {
 }
 
 #[test]
-#[should_panic(expected = "wrong live thread count")]
-fn shutdown_rejects_wrong_live_thread_count() {
+#[should_panic(expected = "wrong live thread slots")]
+fn shutdown_rejects_wrong_live_thread_slots_even_at_the_right_count() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);
     assert_eq!(spawn(&mut k), Ok(2));
-    k.process_mut().threads = 1;
+    let wrong = k.process().members.retire(1).unwrap().join(2).unwrap();
+    assert_eq!(wrong.count(), k.process().members.count());
+    k.process_mut().members = wrong;
     k.drain_tasks();
 }
 
@@ -258,6 +260,9 @@ fn leader_exit_defers_parent_notification_and_usage_until_final_wait() {
     k.tasks[2].usage.charge_user(0, 2_500_000);
     k.exit_thread(37 << 8);
     assert_eq!(k.tasks[1].state, State::LeaderExited(37 << 8));
+    let child = k.tasks[1].group;
+    assert!(k.processes[child].members.sole(2));
+    k.assert_task_ownership();
     k.current = 0;
     k.memory.activate(k.spaces[k.task().mm].space());
     assert_eq!(k.process_call(260, [2, 0, 1, 0, 0, 0]), Ok(0));
@@ -269,6 +274,8 @@ fn leader_exit_defers_parent_notification_and_usage_until_final_wait() {
     assert_eq!(k.process_call(165, [0, USER, 0, 0, 0, 0]), Ok(0));
     assert_eq!(word(&k, USER + 8), 3750);
     k.exit_thread(0);
+    assert!(k.processes[child].members.is_empty());
+    k.assert_task_ownership();
     k.current = 0;
     k.memory.activate(k.spaces[k.task().mm].space());
     assert_eq!(k.process_call(95, [1, 2, USER, 0x1000004, 0, 0]), Ok(0)); // WNOWAIT|WEXITED
@@ -276,6 +283,7 @@ fn leader_exit_defers_parent_notification_and_usage_until_final_wait() {
     assert_eq!(k.process_call(260, [2, USER, 0, TOP - 1, 0, 0]), Err(14));
     assert_eq!(k.process().children.cpu_time_ns(), 0);
     assert_eq!(k.process_call(260, [2, USER, 0, USER + 32, 0, 0]), Ok(2));
+    assert!(!k.processes.contains(child));
     assert_eq!(word(&k, USER), 37 << 8);
     assert_eq!(word(&k, USER + 40), 3750);
     assert_eq!(k.process_call(165, [usize::MAX, USER, 0, 0, 0, 0]), Ok(0));
@@ -296,12 +304,12 @@ fn failed_exec_preserves_siblings_and_successful_commit_cancels_waits() {
     k.current = 1;
     k.copyout(USER, b"/missing\0").unwrap();
     assert_eq!(k.process_call(221, [USER, 0, 0, 0, 0, 0]), Err(2));
-    assert_eq!(k.process().threads, 2);
+    assert_eq!(k.process().members.count(), 2);
     assert!(k.tasks[0].pending.futex.is_some());
     k.become_leader();
     assert_eq!(k.current, 0);
     assert_eq!(k.task().tid, 1);
-    assert_eq!(k.process().threads, 1);
+    assert_eq!(k.process().members.count(), 1);
     assert_eq!(k.tasks[1].state, State::Free);
     assert_eq!(k.spaces.refs(k.task().mm), 1);
     assert_eq!(k.tables.refs(k.task().fd_table), 1);
@@ -354,31 +362,34 @@ fn proc_stat_distinguishes_group_ticks_and_wait_retires_the_last_view() {
     let leader = k.fs.lookup(dir, b"2/stat", true).unwrap();
     let member = k.fs.lookup(dir, b"2/task/2/stat", true).unwrap();
     let worker = k.fs.lookup(dir, b"2/task/3/stat", true).unwrap();
-    let ticks = |k: &Kernel<'_>, node| {
+    let field = |k: &Kernel<'_>, node, number: usize| {
         let mut bytes = [0; 512];
         let info = k.fs.info(node).unwrap().unwrap();
         let n = k.read_proc(info, 0, &mut bytes).unwrap();
-        // The user-time field is field 14, counted after PID and (comm).
+        // Field 3 follows PID and (comm). User ticks are 14 and thread count is 20.
         std::str::from_utf8(&bytes[..n])
             .unwrap()
             .rsplit_once(')')
             .unwrap()
             .1
             .split_whitespace()
-            .nth(11)
+            .nth(number - 3)
             .unwrap()
             .parse::<u64>()
             .unwrap()
     };
-    assert_eq!(ticks(&k, leader), 6);
-    assert_eq!(ticks(&k, member), 2);
-    assert_eq!(ticks(&k, worker), 3);
+    assert_eq!(field(&k, leader, 14), 6);
+    assert_eq!(field(&k, member, 14), 2);
+    assert_eq!(field(&k, worker, 14), 3);
+    assert_eq!(field(&k, leader, 20), 2);
     k.current = 2;
     k.exit_current(0);
     k.current = 0;
     k.memory.activate(k.spaces[k.task().mm].space());
     assert_eq!(k.fs.info(worker), Err(2));
-    assert_eq!(ticks(&k, leader), 6);
+    assert!(k.processes[k.tasks[1].group].members.is_empty());
+    assert_eq!(field(&k, leader, 20), 1);
+    assert_eq!(field(&k, leader, 14), 6);
     assert_eq!(k.process_call(260, [2, 0, 0, 0, 0, 0]), Ok(2));
     assert_eq!(k.fs.info(leader), Err(2));
     assert_eq!(k.fs.info(member), Err(2));
@@ -400,7 +411,8 @@ fn exhausting_then_reusing_the_last_slot_preserves_identity_and_resources() {
     k.copyout(PTID, &(-1_i32).to_le_bytes()).unwrap();
     assert_eq!(spawn(&mut k), Err(11));
     assert_eq!(word(&k, PTID), -1);
-    assert_eq!(k.process().threads, slots);
+    assert!(k.process().members.matches(&[true; crate::TASKS]));
+    assert_eq!(k.process().members.count(), slots);
     assert_eq!(k.spaces.refs(vm), slots);
     assert_eq!(k.tables.refs(fd), slots);
     k.current = slots - 1;
@@ -409,7 +421,7 @@ fn exhausting_then_reusing_the_last_slot_preserves_identity_and_resources() {
     assert_eq!(spawn(&mut k), Ok(slots + 1));
     assert_eq!(word(&k, PTID), (slots + 1) as i32);
     k.retire_siblings();
-    assert_eq!(k.process().threads, 1);
+    assert_eq!(k.process().members.count(), 1);
     assert_eq!(k.spaces.refs(vm), 1);
     assert_eq!(k.tables.refs(fd), 1);
     assert!(k.tasks[1..].iter().all(|t| t.state == State::Free));
@@ -604,10 +616,7 @@ fn exec_migrates_the_surviving_parents_children_without_reporting_its_death() {
     k.fs.assert_drained();
 }
 
-#[test]
-fn worker_exec_keeps_children_and_old_vfork_cannot_release_the_new_image() {
-    let mut arena = [0; 4096];
-    let mut k = kernel(&mut arena);
+fn install_next_image(k: &mut Kernel<'_>) {
     // The hosted test loads the image without running the fixture's code.
     let mut image = *include_bytes!("../../../m3-fixture-probe/fixture/fixture");
     let machine: u16 = if cfg!(keruba_x86) { 62 } else { 183 };
@@ -622,6 +631,61 @@ fn worker_exec_keeps_children_and_old_vfork_cannot_release_the_new_image() {
         minor: 0,
     })
     .unwrap();
+}
+
+#[test]
+fn exec_after_leader_exit_moves_only_the_survivor_and_frees_its_old_slot() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    install_next_image(&mut k);
+    assert_eq!(fork(&mut k), Ok(2));
+    assert_eq!(fork(&mut k), Ok(3));
+    let group = k.tasks[1].group;
+    let other = k.tasks[2].group;
+    switch_to(&mut k, 1);
+    assert_eq!(spawn(&mut k), Ok(4));
+    assert!(
+        k.processes[group]
+            .members
+            .matches(&[false, true, false, true])
+    );
+    assert!(k.processes[other].members.sole(2));
+    k.exit_thread(13 << 8);
+    assert!(k.processes[group].members.sole(3));
+    k.assert_task_ownership();
+
+    switch_to(&mut k, 3);
+    k.copyout(USER, b"/next\0").unwrap();
+    assert_eq!(
+        syscall(&mut k, (221, 59), [USER, 0, 0, 0, 0, 0]),
+        Err(RESUME)
+    );
+    assert_eq!((k.current, k.task().tid), (1, 2));
+    assert_eq!(k.task().group, group);
+    assert!(k.processes[group].members.sole(1));
+    assert!(k.processes[other].members.sole(2));
+    assert_eq!(k.tasks[3].state, State::Free);
+    k.assert_task_ownership();
+
+    switch_to(&mut k, 0);
+    assert_eq!(fork(&mut k), Ok(5));
+    assert_eq!(k.tasks[3].tid, 5);
+    assert!(k.processes[k.tasks[3].group].members.sole(3));
+    switch_to(&mut k, 1);
+    k.exit_current(42 << 8);
+    switch_to(&mut k, 0);
+    assert_eq!(wait4(&mut k, 2, USER, 0), Ok(2));
+    assert_eq!(word(&k, USER), 42 << 8);
+    assert!(!k.processes.contains(group));
+    assert!(k.processes[other].members.sole(2));
+    k.drain_tasks();
+}
+
+#[test]
+fn worker_exec_keeps_children_and_old_vfork_cannot_release_the_new_image() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    install_next_image(&mut k);
     let vfork = |k: &mut Kernel<'_>| syscall(k, (220, 58), [VM | VFORK | 17, 0, 0, 0, 0, 0]);
     let old_mm = k.task().mm;
     let parent_fds = k.task().fd_table;
@@ -657,7 +721,7 @@ fn worker_exec_keeps_children_and_old_vfork_cannot_release_the_new_image() {
     assert_eq!(k.current, 0);
     assert_eq!(syscall(&mut k, (178, 186), [0; 6]), Ok(1));
     assert_eq!(k.task().ctx().regs.pc, 0x400078);
-    assert_eq!(k.process().threads, 1);
+    assert_eq!(k.process().members.count(), 1);
     assert_eq!(k.process().exe.unwrap().bytes(), b"next");
     assert_eq!(k.tasks[1].state, State::Free);
     assert!(k.task().mm != old_mm);
@@ -942,7 +1006,7 @@ fn robust_exit_respects_walk_bound_and_unreadable_or_incomplete_records() {
         k.exit_thread(0);
         k.current = 0;
         k.assert_task_ownership();
-        assert_eq!(k.process().threads, 1);
+        assert_eq!(k.process().members.count(), 1);
         assert_eq!(k.spaces.refs(k.task().mm), 1);
     }
     assert_eq!(word(&k, LOCK) as u32, DIED);
@@ -959,7 +1023,7 @@ fn tids_never_overlap_the_mutex_state_bits() {
     assert_eq!(spawn(&mut k), Ok(0x3fff_ffff));
     assert_eq!(spawn(&mut k), Err(11));
     assert_eq!(k.clone_process([17, 0, 0, 0, 0, 0]), Err(11));
-    assert_eq!(k.process().threads, 2);
+    assert_eq!(k.process().members.count(), 2);
     k.current = 1;
     k.exit_thread(0);
     k.current = 0;

@@ -323,7 +323,7 @@ impl Task {
         writeln!(
             text,
             "\nVmSize:\t{virtual_kb} kB\nVmRSS:\t{resident_kb} kB\nThreads:\t{}",
-            process.threads.max(1)
+            process.members.count().max(1)
         )?;
         writeln!(
             text,
@@ -365,7 +365,7 @@ impl Task {
             process.children.kernel / TICK_NS,
             i32::from(self.priority.nice()) + 20,
             self.priority.nice(),
-            process.threads.max(1),
+            process.members.count().max(1),
             self.usage.start / TICK_NS,
             pages.mapped * PAGE,
             pages.resident

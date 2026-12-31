@@ -131,7 +131,8 @@ impl Kernel<'_> {
             ..Task::empty()
         };
         self.next_pid = next;
-        self.processes[group].threads += 1;
+        let process = &mut self.processes[group];
+        process.members = process.members.join(slot).expect("vacant thread slot");
         self.fs.publish_thread(slot, tid, group.slot);
         Ok(tid as usize)
     }
@@ -221,7 +222,7 @@ impl Kernel<'_> {
     /// Keep a departed leader's slot reserved for its PID and proc records.
     pub(super) fn exit_thread(&mut self, status: u32) {
         let leader = self.task().group.slot;
-        if self.process().threads == 1 {
+        if self.process().members.sole(self.current) {
             let final_status = match self.tasks[leader].state {
                 State::LeaderExited(s) => s,
                 _ => status,
@@ -270,7 +271,7 @@ impl Kernel<'_> {
                 }
             }
         }
-        assert_eq!(self.processes[group].threads, 1);
+        assert!(self.processes[group].members.sole(self.current));
     }
 
     /// Commit only after loading and pinning the new image. A worker that
@@ -283,6 +284,11 @@ impl Kernel<'_> {
         let group = self.task().group;
         self.release_vfork(self.current);
         if self.current != group.slot {
+            let process = &mut self.processes[group];
+            process.members = process
+                .members
+                .become_leader(self.current, group.slot)
+                .expect("exec survivor");
             self.fs.unpublish_task(self.current);
             let mut survivor = core::mem::replace(&mut self.tasks[self.current], Task::empty());
             survivor.tid = group.pid;

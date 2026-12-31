@@ -372,7 +372,12 @@ shows that only the departing owner can mark its word abandoned and
 that this preserves the waiter bit. Following the list in user memory
 and applying the store before waking a thread remain open.
 
-Before shutting down, the kernel counts which threads still hold
+A process tracks the exact slots occupied by its threads. When a worker
+replaces the program with `exec`, it takes the leader's slot and releases
+its old one. Shutdown checks that every process has the right set of
+threads, even if two different sets have the same count.
+
+The kernel also counts which threads still hold
 each address space and file table. The [reference-count proof](verification/resource-lifetime/README.md)
 checks that scan and what happens when a thread joins or leaves the
 owner list. It assumes the kernel supplied the right list. The kernel

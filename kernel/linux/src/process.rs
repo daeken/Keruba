@@ -11,6 +11,7 @@ use keruba_linux::{
 };
 
 mod group;
+mod members;
 mod threads;
 pub(crate) use group::{GroupId, Process, Processes};
 mod wait;
@@ -394,8 +395,8 @@ impl Kernel<'_> {
         task.fd_table = crate::resources::Key::NONE;
         let process = &mut self.processes[task.group];
         process.departed.add(task.usage);
-        process.threads = process.threads.checked_sub(1).expect("live thread");
-        if process.threads == 0 {
+        process.members = process.members.retire(i).expect("slot owns a live thread");
+        if process.members.is_empty() {
             self.fs.release(process.cwd).unwrap();
             self.fs
                 .release_executable(&process.exe.take().expect("live executable"))
