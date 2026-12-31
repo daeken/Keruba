@@ -194,5 +194,32 @@ class IoPriorityRecordTests(unittest.TestCase):
                     record.check_boot(raw.replace(old, b'other', 1), b'', 0, 'aarch64', 4, 'keruba', suite=suite)
 
 
+class CpuClockRecordTests(unittest.TestCase):
+    def test_both_abis_before_and_after_clock_lookup(self):
+        suite = record.CPU
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        manifest = json.loads((suite.result / 'initial.json').read_bytes())
+        self.assertEqual(manifest['schema'], 'keruba-pthread-cpu-initial/1')
+        self.assertEqual(manifest['revision'], '665d0d2ede517f5b257c3d61c4ff2fd144da4075')
+        before = manifest['boots']
+        expected = [(case, 0, True) if case == '02' else (case, 1, False) for case in suite.cases]
+        self.assertEqual(set(before), {key for key, _, _, system in record.profiles() if system == 'keruba'})
+        for key, arch, cpus, system in record.profiles():
+            if system != 'keruba':
+                continue
+            row = before[key]
+            raw = (suite.result / f'before/{key}.serial.bin').read_bytes()
+            self.assertEqual(record.sha(raw), row['serial_sha256'])
+            self.assertEqual((row['qemu_status'], row['stderr_bytes']), (0, 0))
+            self.assertNotEqual(row['kernel_sha256'], suite.inputs[arch]['keruba_sha256'])
+            self.assertEqual(record.BASE['observe'](raw, system, arch, suite.cases), expected)
+            self.assertEqual(row['cases'], [dict(id=i, status=s, passed=p) for i, s, p in expected])
+            lines = raw.splitlines()
+            self.assertEqual(lines[-1], b'Keruba power down')
+            record.BASE['ARM']['REF'].check_keruba_shutdown(lines[lines.index(b'K-THREADS done') + 1:-1], cpus)
+            with self.assertRaisesRegex(ValueError, 'pthread case failed'):
+                record.check_boot(raw, b'', 0, arch, cpus, system, suite=suite)
+
+
 if __name__ == '__main__':
     unittest.main()

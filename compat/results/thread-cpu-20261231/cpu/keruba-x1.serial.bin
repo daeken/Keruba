@@ -1,0 +1,43 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+
+K-THREADS ready x86_64 01,02,03,04,05
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN clock-self
+KERUBA-PTHREAD 01 STEP 01 glibc resolves the calling process and pthread
+KERUBA-PTHREAD 01 STEP 02 scheduler resolution and a missing process
+KERUBA-PTHREAD 01 PASS clock-self
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN clock-preemption
+KERUBA-PTHREAD 02 STEP 01 a CPU-bound sibling made progress between three timed sleeps
+KERUBA-PTHREAD 02 STEP 02 the joined worker still contributes to process CPU time
+KERUBA-PTHREAD 02 PASS clock-preemption
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN clock-sibling
+KERUBA-PTHREAD 03 STEP 01 live siblings read each other's CPU clocks by TID
+KERUBA-PTHREAD 03 STEP 02 the saved thread clock no longer resolves after join
+KERUBA-PTHREAD 03 PASS clock-sibling
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN clock-child
+KERUBA-PTHREAD 04 STEP 01 a child exposes a process clock outside its thread group
+KERUBA-PTHREAD 04 STEP 02 the zombie clock remains visible only until reap
+KERUBA-PTHREAD 04 PASS clock-child
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN clock-modes
+KERUBA-PTHREAD 05 STEP 01 user, profiling and scheduler clocks resolve in both scopes
+KERUBA-PTHREAD 05 STEP 02 the fourth selector is not a CPU clock
+KERUBA-PTHREAD 05 PASS clock-modes
+
+K-THREADS end 05 0
+K-THREADS done
+Keruba power down

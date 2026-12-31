@@ -1,16 +1,17 @@
 # Thread compatibility
 
-The seven native suites cover 48 cases on glibc. This page describes the
+The eight native suites cover 53 cases on glibc. This page describes the
 first 13. The others check [cancellation and robust mutexes](../thread-exit/README.md),
 [synchronization](../thread-sync/README.md), [process and signal behavior](../thread-process/README.md),
 [direct futex requeue and shared memfd operations](../thread-requeue/README.md),
-[per-thread procfs views](../thread-proc/README.md)
-and [I/O priorities](../thread-ioprio/README.md).
+[per-thread procfs views](../thread-proc/README.md),
+[I/O priorities](../thread-ioprio/README.md) and
+[CPU clocks and preemption](../thread-cpu/README.md).
 Each has a separate [paired boot record](../results/README.md#threads-on-ubuntu).
-Replay all seven archives from the repository root with Python 3.11 or newer.
+Replay all eight archives from the repository root with Python 3.11 or newer.
 
 ```sh
-for suite in native exit sync process requeue procfs ioprio; do
+for suite in native exit sync process requeue procfs ioprio cpu; do
     python3 -B compat/threads/record.py review --suite "$suite" || exit 1
 done
 ```
@@ -42,16 +43,16 @@ commands below for a new build.
 
 [The runner](gate.py) compares a single Server kernel with Linux
 6.12.121 at **one and four CPUs on the same architecture**. Run it once
-on AArch64 TCG and once on x86-64 KVM. It runs all seven glibc suites
+on AArch64 TCG and once on x86-64 KVM. It runs all eight glibc suites
 and [Alpine musl](../alpine/threads/README.md). On Ubuntu Server it
 checks Python threads, a threaded SQLite service, [service recovery](../ubuntu/service.md),
 [SQLite recovery after a worker exits the process](#recover-a-sqlite-log-after-the-writer-exits)
 and two starts of [systemd-tmpfiles-clean](../ubuntu/cleanup_check.py).
-Each complete run boots **32 native and 32 Server guests per architecture**.
+Each complete run boots **36 native and 32 Server guests per architecture**.
 The two services that write application data and the SQLite recovery
 test each reboot their private disks under the opposite kernel.
 
-1. [Build the eight fixtures](fixtures.md) and transfer them to the
+1. [Build the nine fixtures](fixtures.md) and transfer them to the
    QEMU host. Leave the originals read-only.
 2. Retain a [paired Ubuntu Server cloud run](../ubuntu/cloud.md) including
    its pristine disk, exact Linux image and QEMU executable. Use those
@@ -91,7 +92,7 @@ outstanding entries **before** collecting them. Each CPU that returns
 one during shutdown reports its `drained_tid`. The final park record comes
 after collection.
 
-Version 3 of the gate records the CPU counters for each four-CPU Keruba
+Since version 3 the gate records the CPU counters for each four-CPU Keruba
 native boot. It accepts a nonzero count only for a single identified
 return of TID 1. Missing identities, duplicate returns, other TIDs,
 wrong CPU counts and incomplete parking fail review. Historical

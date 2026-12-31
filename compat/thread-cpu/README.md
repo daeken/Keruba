@@ -4,7 +4,15 @@ The [native probe](pthread.c) uses Ubuntu Base glibc. On AArch64 TCG and
 x86-64 KVM, with one and four CPUs each, Linux 6.12.121 passed all five
 cases. Keruba at `665d0d2` passed case 02 on all four configurations.
 Cases 01, 03, 04 and 05 needed clock IDs that name a process or thread.
-After implementing those queries, all five passed on every configuration.
+At `f0e96a6`, all five passed on every configuration.
+
+The [first four Keruba boots](../results/thread-cpu-20261231/initial.json)
+and [eight Linux and Keruba comparisons](../results/thread-cpu-20261231/cpu.json)
+use the same fixture for each architecture. Replay them from the repository root.
+
+```sh
+python3 -B -m unittest compat.threads.test_record.CpuClockRecordTests
+```
 
 | Case | What the guest checks |
 | --- | --- |

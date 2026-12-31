@@ -1,0 +1,43 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02,03,04,05
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN clock-self
+KERUBA-PTHREAD 01 FAIL line=120 value=3 clock_getcpuclockid(0, &self)
+
+K-THREADS end 01 1
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN clock-preemption
+KERUBA-PTHREAD 02 STEP 01 a CPU-bound sibling made progress between three timed sleeps
+KERUBA-PTHREAD 02 STEP 02 the joined worker still contributes to process CPU time
+KERUBA-PTHREAD 02 PASS clock-preemption
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN clock-sibling
+KERUBA-PTHREAD 03 FAIL line=98 value=22 clock_gettime(id, &t)
+
+K-THREADS end 03 1
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN clock-child
+KERUBA-PTHREAD 04 FAIL line=251 value=3 clock_getcpuclockid(child, &process)
+KERUBA-PTHREAD 04 FAIL line=246 value=0 read(release[0], &c, 1)
+
+K-THREADS end 04 1
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN clock-modes
+KERUBA-PTHREAD 05 FAIL line=105 value=22 clock_getres(id, &t)
+
+K-THREADS end 05 1
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1368 timer=27
+Keruba SMP cpu=1 runs=62 timer=4
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=44 overlap_ns=286000
+Keruba power down

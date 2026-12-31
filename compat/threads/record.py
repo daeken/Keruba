@@ -223,8 +223,31 @@ IOPRIO = Suite(
     binary='ioprio0/pthread-{deb}', kernel='iop0-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+CPU = Suite(
+    name='cpu', result=HERE.parent / 'results/thread-cpu-20261231',
+    revision='f0e96a6ec82fbdf5bc59aeddfe8fdc3ade7006f4',
+    cases=case_map('clock-self', 'clock-preemption', 'clock-sibling', 'clock-child', 'clock-modes'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'disk_sha256': 'c7f2f00e1dc02b03a7a872985b9ae4cf23a9932340b64b31169ae0025aef92a5',
+            'pthread_sha256': '91070d0daf7713c0341c5a684bcae75706abf9a16da4942b2785196dfbf96cbc',
+            'keruba_sha256': '5dc7a4ac5b81a35007bf132cbd6659716f2b81f90a42f6a286715f128a6ed6ee',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': '205692407bbc0a02e8a1b4b23a44a426eea1e3f4a56e7286deba371d504c9d72',
+            'pthread_sha256': 'b3c309faf795149fa829253871220fc1793bc46e559e3ff7e0ad55e43cb522d1',
+            'keruba_sha256': '54ea4fab8114c762ef82b6bf8ec3515c8f1e610835233f6cd0136b25bd7bfb1e',
+        },
+    }),
+    payload_sha='19102c0669c109e0eead74ad5d4a96810d4ee1468838dcb65b18fed96843b5a9',
+    capture_prefix='cpu0', capture_candidate='current', disk='cpu0/{deb}/root.img',
+    binary='cpu0/pthread-{deb}', kernel='cpu1-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 SUITES = MappingProxyType({
-    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO)
+    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU)
 })
 
 

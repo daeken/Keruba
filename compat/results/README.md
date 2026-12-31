@@ -119,6 +119,15 @@ suites cover 48 cases in 56 boots across the recorded revisions.
 Replay the priority runs with
 `python3 -B compat/threads/record.py review --suite ioprio`.
 
+The [CPU clock archive](thread-cpu-20261231/cpu.json) adds
+[five cases](../thread-cpu/README.md) at `f0e96a6`. The
+[earlier kernel](thread-cpu-20261231/initial.json) passed the CPU-bound
+preemption test and failed the other four cases on the same images.
+Replay both with
+`python3 -B -m unittest compat.threads.test_record.CpuClockRecordTests`.
+The eight glibc suites now cover 53 cases in 64 paired boots across
+those revisions, plus the four earlier clock boots.
+
 The [SQLite recovery record](ubuntu-wal-exit-20261231.json) covers
 16 boots at `db45c7e`. In both handoff directions the
 [Ubuntu Server workload](../threads/README.md#recover-a-sqlite-log-after-the-writer-exits)

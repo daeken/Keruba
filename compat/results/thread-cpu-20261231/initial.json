@@ -1,0 +1,138 @@
+{
+  "boots": {
+    "keruba-a1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "04",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "05",
+          "passed": false,
+          "status": 1
+        }
+      ],
+      "kernel_sha256": "4c566f13d4dc2e845adce893a1e34320af30b3ae4699c6e601736a84d45fda1b",
+      "qemu_status": 0,
+      "serial_sha256": "465fd0b15da9cd03c08aa2de1049166676031cb4155693babc8c68a1ca3344e0",
+      "stderr_bytes": 0
+    },
+    "keruba-a4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "04",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "05",
+          "passed": false,
+          "status": 1
+        }
+      ],
+      "kernel_sha256": "4c566f13d4dc2e845adce893a1e34320af30b3ae4699c6e601736a84d45fda1b",
+      "qemu_status": 0,
+      "serial_sha256": "cb31196f5c9f0d9d35e604de23e2924cc4d2d4b29ea7098c6105a59009d88844",
+      "stderr_bytes": 0
+    },
+    "keruba-x1": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "04",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "05",
+          "passed": false,
+          "status": 1
+        }
+      ],
+      "kernel_sha256": "2de99327e278f48b3bd7adc6805b6c879c94d487c2c19faa1cd4778b3fefcb06",
+      "qemu_status": 0,
+      "serial_sha256": "d7739c7f736a629f97cdba714c2699c970ef951d2fd9b6fa3c98d3214e8a6862",
+      "stderr_bytes": 0
+    },
+    "keruba-x4": {
+      "cases": [
+        {
+          "id": "01",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "02",
+          "passed": true,
+          "status": 0
+        },
+        {
+          "id": "03",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "04",
+          "passed": false,
+          "status": 1
+        },
+        {
+          "id": "05",
+          "passed": false,
+          "status": 1
+        }
+      ],
+      "kernel_sha256": "2de99327e278f48b3bd7adc6805b6c879c94d487c2c19faa1cd4778b3fefcb06",
+      "qemu_status": 0,
+      "serial_sha256": "78746afc0175c4c0313a11e80df628c31eb7a886c6434abd313f5aa95753e248",
+      "stderr_bytes": 0
+    }
+  },
+  "revision": "665d0d2ede517f5b257c3d61c4ff2fd144da4075",
+  "schema": "keruba-pthread-cpu-initial/1"
+}

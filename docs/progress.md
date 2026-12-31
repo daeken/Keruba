@@ -73,13 +73,17 @@ address spaces can execute in parallel. These runs cover the native C
 probe. The earlier BusyBox archive, distribution comparisons and
 scheduling proofs have their own scopes.
 
-Later [glibc comparisons](../compat/threads/README.md) cover 48 cases
-across seven suites, including cancellation, owner death, worker exec,
+Later [glibc comparisons](../compat/threads/README.md) cover 53 cases
+across eight suites, including cancellation, owner death, worker exec,
 thread-directed signals, requeue, two aliases of the same memfd
 and [per-thread I/O priorities](../compat/thread-ioprio/README.md).
 [Per-thread proc entries](../compat/thread-proc/README.md) expose task
 IDs, names and descriptors. The probe watches detached workers appear
 and disappear and checks that each runs its TLS destructor once.
+[CPU clocks](../compat/thread-cpu/README.md) worked for the caller
+before this comparison. At `665d0d2` a CPU-bound sibling was preempted,
+but all four cases using clock IDs that encode the target failed.
+At `f0e96a6` all five passed on each ABI at one and four CPUs.
 [Alpine's six musl cases](../compat/alpine/threads/README.md) include
 a condition broadcast that first timed out at `09fd064`. All six passed
 after adding `FUTEX_REQUEUE` at `b23135c`. These are separate kernel
