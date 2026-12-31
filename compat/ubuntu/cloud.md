@@ -93,10 +93,13 @@ settings apply to both kernels in the comparison. The guest has no
 provisioned interface. Without that last network setting, Linux waits
 for a connection until the service times out. `running` describes this
 local console target. It does not exercise an installer, cloud provisioning, a
-multi-user login or remote administration.
+multi-user login or remote administration. A separate `systemd-run`
+trial needed the system bus. The stock D-Bus service could not change
+its group ID during startup on Keruba, so that trial failed.
 
 ## Compare Keruba with Linux
 
+See the [recorded console and journal results](../results/README.md#ubuntu-server-on-aarch64).
 Cache the [pinned Linux 6.12.121 Arm image](../m4/README.md#reproduce).
 Use a new results directory for each run. The default comparison keeps
 one pristine disk and four private boot disks.

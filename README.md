@@ -126,11 +126,13 @@ ubuntu# dpkg-query -W -f='${db:Status-Status}\n' | grep -c '^installed$'
 ```
 
 Use `exit 0` to shut down. [The Server guide](compat/ubuntu/cloud.md)
-explains how to keep changes and compare the same disk with Linux.
+explains how to keep changes. In the [one- and four-CPU comparison](compat/results/README.md#ubuntu-server-on-aarch64),
+Linux read and verified the journals from all four shutdown disks.
 The 614 packages are what's installed on the image. Only some have
 been tested. The VM boots to a local console with cloud-init and SSH
 disabled. It skips the installer and multi-user login. Expect warnings
-about unsupported features such as netlink and core dumps.
+about unsupported features such as netlink and core dumps. D-Bus services
+that need a separate user or group ID cannot start yet.
 
 ## Boot Ubuntu with systemd on AArch64
 

@@ -52,7 +52,9 @@ Three images exercise different parts of the kernel.
   commands on the pinned Linux reference and Keruba at each CPU count.
   Python selected descriptor 255, mapped the 33,163,072-byte ICU data
   library and compared its last page with `pread`. Each guest shut down
-  through systemd and passed all five filesystem checks.
+  through systemd and passed all five filesystem checks. Linux then
+  [verified each saved journal](../compat/results/README.md#ubuntu-server-on-aarch64)
+  on a read-only copy of the corresponding shutdown disk.
 
 The Arm Server profile has 32 process slots. A read-only text cache
 lets processes share identical executable pages. The shared file cache

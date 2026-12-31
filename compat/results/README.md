@@ -1,5 +1,43 @@
 # Reading the Linux observations
 
+## Ubuntu Server on AArch64
+
+The [Server observations](arm64-ubuntu-server-2026-12-31.json) cover the
+`ubuntu-server-console` row in the [matrix](../linux-matrix.json).
+[Keruba at `addaed8`](https://github.com/daeken/Keruba/commit/addaed80dd8047739e136ab7f2c4ce3d2a83043f)
+and Linux 6.12.121 each booted the same 2 GiB Ubuntu Server 26.04.1 LTS
+image twice, once per CPU count. Each boot used a fresh writable copy.
+The [local console](../ubuntu/cloud.md#what-changes-for-this-vm) starts
+Bash after Ubuntu's basic services. Cloud-init and SSH are disabled.
+This test does not cover an installer, remote login or the x86-64 port.
+
+| In the guest | Keruba | Linux |
+| --- | --- | --- |
+| `uname -srm` | `Linux 6.12.121-keruba aarch64` | `Linux 6.12.121 aarch64` |
+| CPUs | 1 and 4 | 1 and 4 |
+| `systemctl is-system-running --wait` | `running` | `running` |
+| PID 1, logging | systemd, journald active | systemd, journald active |
+| Installed packages | 614 | 614 |
+| Python runtime | 3.14.4 | 3.14.4 |
+
+[The shell check](../ubuntu/cloud.md#compare-keruba-with-linux) also
+compares the identity in `/proc`, brings a job to the foreground,
+looks up libraries in the dynamic linker cache and exercises Python's
+`select` on descriptor 255. Each guest maps the same 33,163,072-byte
+ICU data library. It checks the ELF magic and compares the last page
+to a separate file read. It writes one journal message and shuts down
+through systemd. All four filesystems passed `e2fsck -fn` on the first
+check and again during review. The `console` object retains the
+observations, warnings and image hashes.
+
+[Four further Linux boots](../ubuntu/cloud.md#read-the-journal-from-linux)
+opened those disks read-only. Ubuntu's `journalctl --verify` reported
+`PASS` for each journal. Each contained the expected message once,
+before `Journal stopped`. For each case in `journal.boots`, the input
+and both final hashes match the corresponding disk after shutdown.
+`python3 -B -m unittest compat/test_linux_matrix.py` checks these links
+without requiring the local VM artifacts.
+
 ## Alpine on AArch64
 
 The [OpenRC observations](arm64-alpine-2026-12-31.json) and
