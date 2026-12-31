@@ -63,11 +63,26 @@ Three images and a reboot test exercise different parts of the kernel.
   journals by boot ID. The service's recorded release always matched the
   kernel running the second boot.
 
-The Arm Server profile has 32 process slots. A read-only text cache
-lets processes share identical executable pages. The shared file cache
-can grow from 16 to 46 MiB when boot data leaves the optional bank
-free. The [proof](../verification/shared-cache/README.md) covers the
-geometry. Running Python and journald still relies on tests.
+The Arm Server profile has 32 process slots. A read-only cache lets
+processes share identical executable pages. Ubuntu exposed a problem
+when systemd reloaded unit files. The dynamic loader maps a whole
+library, then replaces the writable part. If a later process found
+room for only part of the library in the cache, Keruba made a private
+copy of the entire mapping. With 29 tasks live, a 6,378,672-byte `mmap`
+returned `ENOMEM` in two generators. Both exited with status 127, yet
+`systemctl daemon-reload` reported success.
+
+At `0839481` the loader [keeps shared pages](linux-initramfs.md#process-and-abi-boundary)
+at the start of that mapping. In a one-CPU diagnostic run, the SysV and
+verity generators needed 98 and 96 private frames for it during reload.
+Both exited successfully. The VM still has 512 MiB of RAM. The tests
+cover replacing a reservation, preserving the old data on allocation
+failure, and the final cleanup after fork.
+
+The separate shared file cache can grow from 16 to 46 MiB when boot
+data leaves the optional bank free. The [proof](../verification/shared-cache/README.md)
+covers the geometry. Running Python and journald still relies on tests.
+
 A reboot from a Linux-written disk exercised features absent on the
 pristine image. Linux creates a journal with an inherited file access
 ACL. [Keruba preserves it](../compat/ext4/XATTR.md) when writing file
@@ -84,7 +99,10 @@ and 407 hosted tests respectively. Each count includes 15 extra
 filesystem tests with real ext4 images. These exercised Linux-created
 journal and orphan records, interrupted writeback, checksums and file
 updates. The input hashes were unchanged. All four output images from
-the volume and VFS write tests passed `e2fsck`.
+the volume and VFS write tests passed `e2fsck`. The Server build with
+the loader change passed 435 hosted tests, including the 15 filesystem
+tests. Both new disk outputs passed `e2fsck`. The 14 input hashes
+matched after the tests.
 
 ## Alpine on AArch64
 
@@ -484,6 +502,10 @@ obligations, ten concern the Linux personality and platform. User copies need st
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- At `488791b`, all 26 source-linked suites passed. Verus reported
+  726 verified items. The checks rejected 245 altered variants, six
+  leaf changes and eight user-copy changes. These counts describe the
+  proof runs. The claims above describe what they establish.
 - The full run at `fb19299` also checked the standalone byte-range,
   authority and memory-planning code. Verus reported 1, 217 and 60
   verified items respectively. All 33 tooling tests, 28 authority
