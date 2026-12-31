@@ -44,6 +44,10 @@ collected an outstanding context from each secondary before shutdown.
 The [review instructions](../compat/results/README.md#standalone-smp-probes)
 cover these checks separately from the full interactive comparison.
 
+The separate [native pthread probe](../compat/threads/README.md) covers
+glibc threads that share process state. All 13 cases passed on Keruba
+with Ubuntu Base on AArch64 and x86-64, each at one and four vCPUs.
+
 The [standalone paired check](../scripts/linux_smp.py) requires QEMU 11.1.4, the
 pinned Linux and BusyBox binaries, Clang and Rust's linker. Use an empty
 output path. On the development Mac, run
@@ -119,6 +123,10 @@ the measured intervals without estimating the split while a worker runs.
 Untracked categories such as nice and iowait read as zero. Only the CPU
 rows of `/proc/stat` are implemented.
 
+The per-thread CPU clock reports the caller's completed user and kernel
+time. The process CPU clock includes completed time from both live and
+departed threads in that process.
+
 ## Ownership and ordering
 
 CPU 0 serializes the checks and commits of every syscall, signal delivery,
@@ -128,14 +136,23 @@ only shared software channels are one single-producer/single-consumer
 exchange per secondary and terminal error reporting. No service lock or
 reference to guest bytes passes between CPUs.
 
-Each live process has one execution context. Fork eagerly copies pages,
-and vfork transfers the context while its parent is suspended. CPU 0
-may run a context directly, or move it out of its task and reserve a
-secondary. The reservation identifies the CPU, task, principal, exact
-space generation and dispatch sequence. The same record owns the suspended
-context and its dispatch time. No other CPU can receive that
-task or space until return. Each mailbox has two channels. Boot and park
-use release and acquire operations on the control word. A separate
+Each runnable thread has a private continuation and a reference to its
+address space. Fork eagerly copies private pages. Vfork gives the child
+a separate continuation in the caller's address space and parks the
+calling thread until the child commits exec or exits. CPU 0 may run a
+context directly or pair the thread's continuation with its address
+space and reserve a secondary. The reservation identifies the CPU, task,
+principal, exact space generation and dispatch sequence. The same record
+owns the dispatched context and its dispatch time. No other CPU can
+receive that task or space until return.
+
+An address space referenced by multiple threads runs one thread at a
+time. For a shared address space or one with mutable shared mappings,
+CPU 0 waits for a secondary's slice to return before further dispatch
+or access to shared state. Independent address spaces can still overlap.
+
+Each mailbox has two channels. Boot and park use release and acquire
+operations on the control word. A separate
 sequentially consistent exchange carries the packet. A successful claim
 takes exclusive ownership of the cell until publication. The worker
 moves the request out, holds the cell through one EL0 entry and moves
@@ -158,10 +175,10 @@ context back and every secondary parked before releasing live tasks.
 Protocol or timer failure is terminal, never an acknowledgement.
 
 These rules rely on coherent QEMU RAM, the pinned PSCI and GICv3 model,
-local translation maintenance and the assembly boundary. They exclude
-shared mutable user mappings, multiple threads in one address space,
-and concurrent execution of kernel services. Extending any of those
-requires revisiting the [ownership and retirement contracts](contracts.md).
+local translation maintenance and the assembly boundary. Any future
+concurrent access to a shared address space, concurrent use of mutable
+aliases, or parallel kernel services would require changes to the
+[ownership and retirement contracts](contracts.md).
 
 ## Verification boundary
 
@@ -189,3 +206,7 @@ It leaves the work done between the two transfers unproved. Connecting
 the software decisions to the assembly and memory ordering remains open.
 See `PO-M4-SMP` in the
 [inventory](../verification/inventory.json).
+
+The pthread runs provide functional coverage of serialized threads sharing
+a root. The proofs above cover scheduling, reservation and exchange, with
+thread-group lifetime and futex behavior outside their scope.

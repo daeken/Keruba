@@ -9,6 +9,23 @@ with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
 processes can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+## Native glibc threads
+
+**31 December 2026 UTC.** At `cdfbd2d`, all 13 cases of the
+[native pthread probe](../compat/threads/README.md) passed on Keruba
+with Ubuntu Base on AArch64 and x86-64, each at one and four vCPUs.
+The cases cover thread identity and isolated TLS, shared descriptors,
+mutex and condition waits, a condition timeout, directed signal
+delivery, joins, repeated thread lifetimes, and fork, exec and group
+exit from a worker. They also check that a worker can join an exited
+leader and retain the process PID until the last thread exits.
+
+CPU 0 still owns kernel services. Threads sharing an address space
+take turns and can use any CPU allowed by their affinity. Independent
+address spaces can execute in parallel. These runs cover the native C
+probe. The earlier BusyBox archive, distribution comparisons and
+scheduling proofs have their own scopes.
+
 ## Linux Test Project
 
 **31 December 2026 UTC.** We ran [82 commands](../compat/ltp/README.md)
@@ -34,9 +51,9 @@ The first and rebuilt tables are byte-identical. This adds 164
 Keruba boots to the 984 attempts in the four measurements. All
 1,148 distinct attempts remain available for offline review.
 
-The tests exercise a subset of the Linux ABI. In particular, an
-anonymous page shared across fork does not give the kernel the
-ability to run threads sharing an entire address space.
+These LTP tests exercise a subset of the Linux ABI, including anonymous
+pages shared across fork. The later native pthread runs above exercise
+threads sharing an entire address space.
 
 We then ran the [same Python program](../compat/ubuntu/abi_guest.py)
 inside Ubuntu Server on both kernels, both architectures and both CPU
@@ -107,7 +124,7 @@ Three images and a reboot test exercise different parts of the kernel.
   the second boots. All eight shutdown disks passed `e2fsck` and
   independent review.
 
-The Arm Server profile has 32 process slots. A read-only cache lets
+The Arm Server profile has 32 task slots. A read-only cache lets
 processes share identical executable pages. Ubuntu exposed a problem
 when systemd reloaded unit files. The dynamic loader maps a whole
 library, then replaces the writable part. If a later process found
@@ -143,8 +160,8 @@ while other writable mappings remain open. Keruba now limits
 [writeback reservations](linux-storage.md#shared-file-mappings)
 to 16 MiB per file, matching the unit of writeback. Keruba preserves
 ACLs on disk without enforcing them. All processes run as root in a
-private VM. Threads that share an address space, netlink and several
-cgroup features remain open.
+private VM. These Server results preceded shared-address-space threading.
+Netlink and several cgroup features remain open.
 
 At `488791b` the Server and smaller Ubuntu configurations passed 432
 and 407 hosted tests respectively. Each count includes 15 extra
@@ -194,8 +211,8 @@ one and four CPUs. Each [local SSH console](../compat/alpine/README.md#local-ssh
 returned exit 37 from one connection, then read back the same file
 through `/dev/pts/0` on a second connection. The [four-CPU session](images/alpine-aarch64-ssh.png)
 shows a separate interactive install. These checks use a trusted root
-account, signed local packages and a restricted loopback forward. The
-profile has no remote package mirror or shared-address-space threads.
+account, signed local packages and a restricted loopback forward. They
+ran before shared-address-space threading and used only local packages.
 The x86-64 results below still apply to static programs.
 
 ### AArch64 regression checks after Alpine
@@ -230,8 +247,8 @@ both boot IDs in the active file. The x86-64 runs did not exercise journal
 rotation. A Python service also ran after a systemd daemon reload.
 
 These runs use QEMU 9.2.1 with KVM on a Ryzen 7 3700X. Ubuntu uses the
-local console with cloud-init and SSH disabled. Shared-address-space
-threads and native hardware boot remain open.
+local console with cloud-init and SSH disabled. These captures preceded
+shared-address-space threading. Native hardware boot remains open.
 
 ### Earlier x86-64 checks
 

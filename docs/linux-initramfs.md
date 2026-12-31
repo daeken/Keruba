@@ -3,8 +3,9 @@
 This is the contract for [keruba-linux](../kernel/linux/src/main.rs) and its
 opt-in [network build](../kernel/linux-net/Cargo.toml). Both run one trusted
 root workload at a time on one to four QEMU CPUs. Independent processes
-can run in parallel under [one dispatcher](smp.md). The original M1, M2b and M3 probes retain their
-own profiles and acceptance criteria.
+can run in parallel under [one dispatcher](smp.md). Threads sharing an
+address space run one at a time. The original M1, M2b and M3 probes
+retain their own profiles and acceptance criteria.
 
 The [disk build](linux-storage.md) adds a VirtIO block device and
 persistent ext4 storage. It can also boot [Alpine with OpenRC](../compat/alpine/README.md)
@@ -247,7 +248,7 @@ full basename, parent and entry's distinct serial number. Renaming
 that link updates every matching open description. Unlinking it preserves
 the last name. Opening a different hard link or reusing the vacated slot
 cannot redirect the update. An ordinary pathname exec uses its basename.
-The task name keeps at most 15 bytes. The task separately holds the
+The task name keeps at most 15 bytes. The process separately holds the
 resolved executable's full directory entry. Fork retains that entry.
 Exec replaces it only after loading the new image. A later rename
 changes the path reported by `/proc/self/exe` and leaves the task name
@@ -258,11 +259,11 @@ All processes in this profile share a single trusted root identity.
 The [proc resolver](../kernel/linux/src/mount.rs) also accepts a live
 process's numbered `/proc/PID/exe` as a final component for readlink,
 stat, open and exec. The process directory's generation must still
-match its published task. Exit releases the executable entry before
-the parent reaps the zombie. Reusing that slot leaves old directories
-invalid. Descriptor, working-directory and root links remain restricted
-to the caller. The profile has no general Linux credential or ptrace
-access policy.
+match its published process. The last thread's exit releases the executable
+entry before the parent reaps the zombie. Reusing the leader slot leaves old
+directories invalid. Descriptor, working-directory and root links remain
+restricted to the caller. The profile has no general Linux credential or
+ptrace access policy.
 
 The initial 16-byte-aligned stack has argc, argv, environment, auxiliary
 vector and the executable name. Argument and environment storage together
@@ -301,9 +302,8 @@ The [descriptor proof](../verification/text-leaf/README.md)
 covers the allowed words, including rejection of writes. Reference
 counts, byte comparison and the hardware mapping sequence remain outside
 that proof.
-`mprotect` can make relocated data read-only in the
-main image, interpreter and library ranges. Copy-on-write, futexes and
-shared-memory threads remain unsupported.
+`mprotect` can make relocated data read-only in the main image,
+interpreter and library ranges.
 
 With `--large-root` or `--server-root`, `MAP_SHARED` works for files on
 mounted tmpfs and [ext4](linux-storage.md#shared-file-mappings). [The file cache](../kernel/linux/src/shared.rs)
@@ -319,30 +319,67 @@ and unlink. A failed disk writeback leaves frames pinned for retry.
 use fresh zeroed slots in the same pool and stay shared across fork.
 They have no writeback step.
 
-One thread runs per process. There are 16 task slots by default and 32 in
-the Server build. Fork eagerly copies private pages.
-Vfork parks the parent and transfers the exclusive context until exec or
-exit. Each CPU saves general registers, TLS, FP and SIMD on a trap.
-The dispatcher rotates eligible tasks and respects their affinity masks.
-It waits for a worker running a process with shared mappings to return
-before running another such process or accessing the shared frames.
-Other independent processes may still run in parallel.
+### Threads and scheduling
+
+There are 16 task slots by default and 32 in the Server build. Each
+thread has its own TID, register context, user stack, TLS, affinity and
+signal mask. `gettid` returns the caller's TID and `getpid` returns the
+common process PID. Threads share the address space, descriptor table,
+working directory, umask, signal dispositions and interval timer. The
+supported thread forms of `clone` and `clone3` use a caller-supplied stack
+and can install TLS and set or clear TID words for glibc. `clone3` process
+requests return `ENOSYS` so libc can fall back to legacy process creation.
+
+Fork creates a new process, eagerly copies private pages and makes a
+separate descriptor table that retains the existing open descriptions.
+Vfork also creates a new process with a separate descriptor table. Its
+child uses a separate continuation in the caller's address space. The
+calling thread stays parked until the child commits exec or exits.
+
+The raw `exit` syscall retires its calling thread. When the leader exits
+first, its slot preserves the process ID until the remaining threads exit.
+`exit_group` retires all remaining threads. A waiting parent gets one
+process exit status. The kernel releases each address space and closes
+each descriptor table when its last reference goes away. A successful
+exec retires the other threads and makes the caller the leader with the
+original process PID.
+
+A process-directed signal is consumed by one eligible thread. Thread-directed
+signals from `tkill` and `tgkill` are queued for the specified TID. The
+[futex subset](../kernel/linux/src/futex.rs) supports wait and wake
+operations, including bitsets and wait deadlines. Private futexes use
+the address-space generation and virtual address. Non-private futexes
+use a shared backing word when the mapping has one and otherwise use
+the address-space generation and virtual address with a separate key.
+On thread exit, clearing a registered TID word wakes a waiting joiner
+using the non-private key.
+
+Each CPU saves general registers, TLS, FP and SIMD on a trap. The dispatcher
+rotates eligible tasks and respects their affinity masks. Siblings can run
+on any allowed CPU, one at a time. When a secondary runs a thread in a
+shared address space or with mutable shared mappings, CPU 0 waits for that
+slice to return before continuing dispatch or touching the shared state.
+Independent address spaces can still overlap.
+
 The physical timer uses about 20 ms on a single CPU. With multiple CPUs
 each user entry starts a fresh quantum of about 2 ms.
-Every blocked call retains only its number and scalar arguments plus any
-timeout or mask state. The next attempt resolves the descriptors and
-checks its user buffers again. After a full pass with all live calls
-blocked, the scheduler waits for a short timer tick, polling serial and
-optional devices again about 2 ms later. The services are serialized.
+Deferred calls retain their number and scalar arguments, with kernel
+state for timeouts, signal masks or futex enrollment as needed. Retries
+that use descriptors or buffers resolve and check them again. After a
+full pass with all live calls blocked, the scheduler waits for a short
+timer tick, polling serial and optional devices again about 2 ms later.
+The services are serialized.
+
 The [selection rule](../verification/selection/README.md) gives a continuously
 eligible slot a turn within one table length of decisions with connected
 cursors (16 by default, 32 on Server). This gives no wall-clock bound.
 
-The raw AArch64 affinity calls use a one-word mask. Fork inherits it and
-exec preserves it. Changing a peer's mask waits for an excluded processor
-to give up that peer before returning success. `getcpu` reports the CPU
-that took the caller's trap and node zero. `sched_yield` ends the current
-turn through the regular syscall path.
+The raw AArch64 affinity calls use a one-word mask. New processes and
+threads inherit the caller's mask, and exec preserves it. Changing a
+peer's mask waits for an excluded processor to give up that peer before
+returning success. `getcpu` reports the CPU that took the caller's trap
+and node zero. `sched_yield` ends the current turn through the regular
+syscall path.
 
 The personality supports child wait and reaping, process groups and
 sessions, a bounded Linux signal subset, clock and interval timers,
@@ -363,10 +400,11 @@ pool, `MemAvailable` equals `MemFree`. The proc file uses KiB.
 
 `clock_gettime` and `clock_getres` support process and thread CPU time,
 coarse realtime and monotonic time, and realtime and boottime alarm
-clocks. Each process has one thread, so both CPU clocks include the
-same task's completed user and kernel time. Coarse timestamps round
-down to the 2 ms scheduler tick. Reading an alarm clock does not
-provide a way to wake a suspended machine.
+clocks. The thread CPU clock counts the calling thread's completed user
+and kernel time. The process CPU clock sums completed time from live and
+departed threads in that process. Coarse timestamps round down to the 2 ms
+scheduler tick. Reading an alarm clock does not provide a way to wake a
+suspended machine.
 
 ## RAM files and terminals
 
@@ -385,8 +423,8 @@ descriptor drops that process's traditional locks on the file. An open
 description lock survives `dup` and `fork` until the last reference closes.
 A query reports PID −1 for a blocking open description lock.
 
-The default limits are 64 descriptors per task, 256 open descriptions
-and 16 pipes. The Server build raises these to 256, 1,024 and 64
+The default limits are 64 descriptors per table, 256 open descriptions and
+16 pipes. The Server build raises these to 256, 1,024 and 64
 respectively. Each pipe holds 4 KiB. A reader observes EOF only after
 all write descriptions close and buffered data drains. With `pipe2`
 and `O_DIRECT`, writes use packet mode. A short read discards the
@@ -451,25 +489,26 @@ a host reacts to the last byte. PTYs support the master and slave operations
 needed by Dropbear. Unsupported line-discipline modes and general device
 discovery remain outside this contract.
 
-Each single-threaded task has a 16-byte name, including the terminator.
+Each thread has a 16-byte name, including the terminator.
 `PR_SET_NAME` copies up to 15 bytes, stopping at NUL. `PR_GET_NAME`
 copies the entire zero-padded field. Changing the name leaves argv alone.
-Fork copies the name and exec replaces it on success.
+Fork and thread creation copy the caller's name. Exec replaces it on success.
 
 A proc mount publishes read-only entries in 100 dedicated metadata
 slots. The PID is also the generation. Reaping drops those entries, so an
 old descriptor cannot read a new task in the same slot. The view includes
 `self`, `uptime`, [CPU times in the global stat file](smp.md#cpu-time),
-processor numbers in `cpuinfo`, `comm`, affinity in
+processor numbers in `cpuinfo`, `comm`, affinity and the thread count in
 `status`, the first 24 fields of per-process `stat` and the processor in field 39
 (zeros in fields 25–38). It shows up to 4096 bytes of the original argv
 region in `cmdline`. The loader saves
 its bounds. On each return from EL0 the dispatcher samples the bytes
 through that task's checked mappings. This observes in-place rewrites by
 `init` without following guest-supplied pointers or extending the read
-into the environment. A proc read sees the latest sample. CPU times count
-EL0 execution and syscall service, with untracked fault and child counters
-left at zero. Reads can observe changes between calls. Final-component
+into the environment. A proc read sees the latest sample. Process CPU times
+sum completed EL0 execution and syscall service across the process's
+threads, with untracked fault and child counters left at zero. Reads can
+observe changes between calls. Final-component
 `fd/N`, `cwd` and `root` links resolve for the caller. The `exe` link
 also resolves in other live tasks' numbered process directories.
 There is no arbitrary access to another process's memory or descriptors.
@@ -522,6 +561,10 @@ uncatchable termination remain outside cleanup guarantees.
 - [Multicore workloads](smp.md) compare affinity, integer and SIMD state,
   private page lifetime, job control, CPU time and shutdown with live
   workers on both device profiles.
+- The separate [native pthread probe](../compat/threads/README.md) ran all
+  13 cases on Keruba with Ubuntu Base on AArch64 and x86-64 at one and four
+  vCPUs. It covers thread identity and TLS, shared descriptors, mutex and
+  condition waits, directed signals, joins, fork and process teardown.
 - [SSH comparison](../compat/dropbear/README.md) covers an unrecognized
   key, authenticated commands, binary transfer, PTY and shutdown.
 - [Verification](verification.md) scopes the software proofs. The
