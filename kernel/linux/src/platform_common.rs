@@ -24,7 +24,7 @@ static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_B
 #[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
 static mut DISK_TABLES: keruba_linux::vfs::DiskTables = keruba_linux::vfs::DiskTables::EMPTY;
 #[cfg(keruba_shared)]
-static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::EMPTY;
+static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::empty();
 #[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
 static mut FILES: [u8; layout::FILE_ARENA] = [0; layout::FILE_ARENA];
 

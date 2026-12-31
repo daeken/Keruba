@@ -38,7 +38,9 @@ impl Set {
 
 pub(crate) type Store = [Set; SETS];
 #[cfg(not(test))]
-pub(crate) const EMPTY: Store = [Set::EMPTY; SETS];
+pub(crate) const fn empty() -> Store {
+    [Set::EMPTY; SETS]
+}
 
 fn invalidate(store: &mut Store) {
     for set in store {

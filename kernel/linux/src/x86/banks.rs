@@ -88,6 +88,8 @@ macro_rules! native_data {
 macro_rules! native_step {
     ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
         [$($contracts:tt)*] $body:block) => {
+        // Keep the same integer inequalities in the Verus and native bodies.
+        #[allow(clippy::manual_range_contains)]
         $vis fn $name($($args)*) -> $ret $body
     };
 }
