@@ -113,6 +113,11 @@ measures timers, fork/exec and shared writes on both architectures.
 An optional [diagnostic build](compat/diagnostics/README.md) records the
 last calls, waits and disk errors without putting them on the console.
 
+Four [Ubuntu Server boots](compat/results/thread-mount-rejected-20270101/README.md)
+timed out while mounting ext4. All four used the test host's local RAID
+volume. The array was busy during those runs. We have not established
+what caused the timeouts.
+
 [![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 
 [See the SSH session and package install](docs/images/alpine-aarch64-ssh.png)

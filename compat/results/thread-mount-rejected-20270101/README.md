@@ -14,10 +14,24 @@ All three were interrupted. In the Linux control, QEMU reported
 excluded those incomplete runs. They are separate from the four guest
 mount timeouts here.
 
-The RAID device had I/O in progress for at least 97% of each ten-minute
-host reporting interval around the four timeouts. That observation
-describes all traffic on a shared device. It cannot identify the time
-spent on an individual VM request or establish the cause of a timeout.
+The [host activity samples](host-samples.json) cover the same four
+launch and console files. Times below are UTC on 1 January 2027.
+The two file modification times bracket each recorded run to the
+second as recorded by the host. The activity figure comes from the backing device's
+roughly ten-minute `sar -d -p` interval ending at or just after the
+console file was written.
+
+| Guest | Launch file | Console file | Host sample | Busy |
+| --- | --- | --- | --- | ---: |
+| Arm `5858c7a` | 04:59:09 | 05:00:01 | 04:50:01–05:00:01 | 99.51% |
+| Arm `9facf89` | 05:06:33 | 05:07:21 | 05:00:01–05:10:00 | 99.59% |
+| x86-64 `5bdd9ab` | 05:27:07 | 05:27:49 | 05:20:00–05:30:03 | 97.71% |
+| x86-64 `203fcd0` | 07:43:55 | 07:44:54 | 07:40:01–07:50:01 | 100.00% |
+
+“Busy” is the fraction of the interval with I/O in progress. The JSON
+also records the mean queue length and mean I/O time in milliseconds.
+All three measures describe the whole array. They cannot tell us how
+long any one request waited or establish why a guest timed out.
 
 ## Three four-CPU timeouts
 

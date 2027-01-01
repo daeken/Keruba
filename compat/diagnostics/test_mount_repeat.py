@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Replay the plans without access to a VM, RAID device or local roots."""
+from datetime import datetime
 import gzip
 import json
 from pathlib import Path
@@ -53,6 +54,27 @@ class MountRepeat(unittest.TestCase):
                 candidate = {k: boot[k] for k in ('observations', 'warnings', 'system', 'cpus')}
                 M['observe'](task, row, raw, reference, candidate)
                 self.assertEqual(candidate, {k: boot[k] for k in candidate})
+
+    def test_original_disk_samples_cover_each_retained_console(self):
+        path = ROOT / 'host-samples.json'
+        self.assertEqual(M['sha'](path), 'c277890d729f53dcf57de34a3d3dc20fc8329de18fb066bb9e8951b6536ac9b6')
+        history = M['read'](path)
+        self.assertEqual(history['schema'], 'keruba-mount-host-samples/1')
+        self.assertEqual((history['filesystem'], history['storage']), ('ext4', 'raid10'))
+        table = M['cases']()
+        self.assertEqual(set(history['runs']), set(table))
+        for name, row in table.items():
+            with self.subTest(name=name):
+                sample = history['runs'][name]
+                for key in ['launch_sha256', 'serial_sha256']:
+                    self.assertEqual(sample[key], row[key])
+                start, launch, console, end = (datetime.fromisoformat(sample[field]) for field in (
+                    'sample_start_utc', 'launch_mtime_utc', 'serial_mtime_utc', 'sample_end_utc'))
+                self.assertLessEqual(start, launch)
+                self.assertLess(launch, console)
+                self.assertLessEqual(console, end)
+                self.assertTrue(595 <= (end - start).total_seconds() <= 605)
+                self.assertTrue(97 <= sample['util_pct'] <= 100)
 
     def test_changed_launch_disk_or_console_is_rejected(self):
         row = M['cases']()['aarch64-5858c7a']

@@ -1,0 +1,52 @@
+{
+  "filesystem": "ext4",
+  "metric_source": "sar -d -p",
+  "runs": {
+    "aarch64-5858c7a": {
+      "avg_queue": 103.42,
+      "await_ms": 53.79,
+      "launch_mtime_utc": "2027-01-01T04:59:09Z",
+      "launch_sha256": "087b621b4026383cbfa32f27782876c546969aba187b448aaefc7cce7cf485bf",
+      "sample_end_utc": "2027-01-01T05:00:01Z",
+      "sample_start_utc": "2027-01-01T04:50:01Z",
+      "serial_mtime_utc": "2027-01-01T05:00:01Z",
+      "serial_sha256": "a6f4888d9ae0f750d12fc94b009a04ebfefc8dff897ffa4f63b7a3702cbe0804",
+      "util_pct": 99.51
+    },
+    "aarch64-9facf89": {
+      "avg_queue": 111.56,
+      "await_ms": 56.61,
+      "launch_mtime_utc": "2027-01-01T05:06:33Z",
+      "launch_sha256": "83ccd3634888abbf2ae0bbdc8fac9e76b4832390f1f2c0793d378794cf75e435",
+      "sample_end_utc": "2027-01-01T05:10:00Z",
+      "sample_start_utc": "2027-01-01T05:00:01Z",
+      "serial_mtime_utc": "2027-01-01T05:07:21Z",
+      "serial_sha256": "a6f4888d9ae0f750d12fc94b009a04ebfefc8dff897ffa4f63b7a3702cbe0804",
+      "util_pct": 99.59
+    },
+    "x86_64-203fcd0": {
+      "avg_queue": 126.01,
+      "await_ms": 48.08,
+      "launch_mtime_utc": "2027-01-01T07:43:55Z",
+      "launch_sha256": "c32cbe14611f6917997864fa796ccf2e604c16d10af579082069e7f65e187993",
+      "sample_end_utc": "2027-01-01T07:50:01Z",
+      "sample_start_utc": "2027-01-01T07:40:01Z",
+      "serial_mtime_utc": "2027-01-01T07:44:54Z",
+      "serial_sha256": "39bdeee7fa42ef4978d1951974203c8f7064c5ed46fca83bf0d37bbb532117b9",
+      "util_pct": 100.0
+    },
+    "x86_64-5bdd9ab": {
+      "avg_queue": 86.91,
+      "await_ms": 45.23,
+      "launch_mtime_utc": "2027-01-01T05:27:07Z",
+      "launch_sha256": "80b2a12b2598e333fd9e5361bb2e8c159aad5a1e965f273ba3a548fac2ef45da",
+      "sample_end_utc": "2027-01-01T05:30:03Z",
+      "sample_start_utc": "2027-01-01T05:20:00Z",
+      "serial_mtime_utc": "2027-01-01T05:27:49Z",
+      "serial_sha256": "494355e01eab30d5fc53f8474887cb8c24533859900ca863160ffc17eeb452a7",
+      "util_pct": 97.71
+    }
+  },
+  "schema": "keruba-mount-host-samples/1",
+  "storage": "raid10"
+}

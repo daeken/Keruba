@@ -9,6 +9,16 @@ with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
 processes can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+## Host storage on 1 January
+
+The [four Ubuntu mount timeouts](../compat/results/thread-mount-rejected-20270101/README.md#where-the-disk-images-lived)
+came from one Linux host with a local ext4 volume on RAID10. They are
+separate from three interrupted Arm boots on an external volume.
+The host samples, launch hashes and console hashes let us identify
+the original runs. They leave the latency of individual guest requests
+unknown. We kept the stopped disks. The [repeat runner](../compat/diagnostics/mount_repeat.py)
+uses new private copies and checks each starting hash.
+
 ## Rerunning the review checks
 
 At `e740d5b` the combined Arm network and SMP run passed 43
