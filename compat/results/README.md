@@ -368,7 +368,9 @@ same Ubuntu roots, QEMU binaries and Server kernels as the shorter
 pool tests at `b216ca6`. Every writer created and joined 256 workers.
 Each reader recovered the other kernel's 256 committed rows and 66
 journal messages after clean shutdown. All 32 disk-backed boots and
-the four RAM-backed pilot boots passed. The saved consoles and
+the four RAM-backed pilot boots passed. In [16 additional boots](thread-steady-20270101/interval.md)
+we also measured the virtual disk during the service. All eight new
+writers and their eight readers passed. The saved consoles and
 timings have a [standalone review](thread-steady-20270101/README.md#how-to-check-the-results).
 
 We kept a [separate timeout record](thread-steady-20270101/monitor/README.md)

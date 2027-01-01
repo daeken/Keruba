@@ -196,13 +196,14 @@ def sync_copy(disk):
         os.fsync(stream.fileno())
 
 
-def launch_case(case, command, timeout, requests, before, *, sync=True):
+def launch_case(case, command, timeout, requests, before, *, sync=True, before_send=None):
     if sync:
         sync_copy(case / 'root.img')
     write_json(case / 'launch.json', {'argv': command, 'before': before})
     (case / 'stdin.bin').write_bytes(b''.join(data for _, data in requests))
     try:
-        _, _, status = SMOKE['boot'](command, timeout, case, drive=requests)
+        hooks = {} if before_send is None else {'before_send': before_send}
+        _, _, status = SMOKE['boot'](command, timeout, case, drive=requests, **hooks)
     except SMOKE['SmokeError'] as error:
         raise ValueError(f'{case / "serial.bin"}: {error}') from error
     write_json(case / 'status.json', status)

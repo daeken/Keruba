@@ -137,6 +137,7 @@ class Server:
         require(sha(kernel) == self.report['kernels'][kernel_key], 'boot kernel changed')
         require(sha(original) == digest, 'source disk changed')
         self.report['boots'].append(record)
+        self.requests = requests
         self.serial = (case / 'serial.bin').read_bytes()
         lines = CHECK['serial_lines'](self.serial)
         if self.mask_fwupd_timer:

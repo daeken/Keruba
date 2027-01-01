@@ -93,7 +93,15 @@ in eight extra boots. Both kernels returned `EINTR` each time.
   each writer started and joined 256 Python workers, four at a time.
   After every batch, one thread and the original three descriptors
   remained. After a clean shutdown, the other kernel read all 256
-  committed rows and 66 journal entries in all 16 disk handoffs.
+  committed rows and 66 journal entries in the first 16 disk handoffs.
+
+During [eight more service runs](compat/results/thread-steady-20270101/interval.md),
+the guest disk completed **20,055 flushes on Keruba and 3,538 on
+Linux**. These counts include all programs running while systemd waited
+for the service. We still need to measure which filesystem operations
+account for the difference. Each writer's data and journal passed the
+same checks on the next boot, bringing the total to **24 successful
+disk handoffs in 48 boots**.
 
 How do we know two threads actually ran together? In the
 [image filter](compat/thread-phase/README.md), the recorded CPU intervals

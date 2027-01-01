@@ -6,6 +6,10 @@ SQLite connections. One comparison comprises four boots. Linux and Keruba
 write to separate copies of the same pristine Ubuntu Server root. Each
 then reads its peer's database and journal on a fresh copy of the result.
 
+For a [separate comparison](interval.md) we sampled the disk just before
+and after the service ran. The full-boot counts below come from the
+original measurements.
+
 ## First run
 
 [Four x86-64 KVM boots](ram-plain-x4.json.gz) used four vCPUs, a
@@ -124,6 +128,7 @@ are identical across these runner revisions.
 | First x86-64 run | [`67d4af4`](https://github.com/daeken/Keruba/blob/67d4af4e43fc462055dce296cc540a9ac8074ad8/compat/threads/steady.py) | 4 | RAM disk |
 | Standard and original timed boots | [`3b2f250`](https://github.com/daeken/Keruba/blob/3b2f25071c314426f26f846bf5c0e22077bfd192/compat/threads/steady.py) | 28 | RAID10 |
 | Final timed Arm runs, four CPUs | [`e2c3f4c`](https://github.com/daeken/Keruba/blob/e2c3f4c66b522cacb4bc70c2256b45f3c7982bb6/compat/diagnostics/block_latency.py) | 4 | RAID10 |
+| [Service interval](interval.md) | [`d7fe7bd`](https://github.com/daeken/Keruba/blob/d7fe7bd07c1df8a6a90d9978fe2dd691862ce482/compat/threads/steady.py) | 16 | RAID10 |
 
 ## How to check the results
 
@@ -139,5 +144,5 @@ requires the full images.
 
 ```sh
 python3 -B compat/threads/steady_record.py
-python3 -B -m unittest compat.threads.test_steady compat.threads.test_steady_record
+python3 -B -m unittest compat.threads.test_steady compat.threads.test_steady_record compat.threads.test_service_interval
 ```

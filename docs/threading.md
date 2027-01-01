@@ -332,6 +332,12 @@ included 16 clean handoffs. In each, the next kernel read all 256 rows
 and the writer's 66 journal messages. This test sampled resident memory
 after every batch. Small leaks can still escape a run of this length.
 
+A [further 16 boots](../compat/results/thread-steady-20270101/interval.md)
+narrowed down when the disk was busy. QEMU counted completed disk
+requests between two shell prompts, just before starting the service
+and just after it returned. The guest ran other processes at the same
+time. The next boot on the other kernel checked the data again.
+
 In a [separate recovery test](../compat/threads/README.md#recover-a-sqlite-log-after-the-writer-exits),
 a worker ended the process while a second thread had a read transaction
 open. The other kernel recovered the four committed rows and none of

@@ -17,7 +17,7 @@ class RepeatedServiceTests(unittest.TestCase):
     def test_all_comparisons(self):
         results = S['review']()
         expected = {f'raid-{mode}-{machine}{cpus}' for machine in ('a', 'x')
-                    for cpus in (1, 4) for mode in ('plain', 'timed')}
+                    for cpus in (1, 4) for mode in ('plain', 'timed', 'window')}
         self.assertEqual(set(results), expected | {'ram-plain-x4'})
         for name, run in results.items():
             with self.subTest(name=name):
@@ -33,6 +33,8 @@ class RepeatedServiceTests(unittest.TestCase):
                     stats = run['writers'][writer]
                     self.assertEqual(stats['rows'], 256)
                     self.assertEqual(stats['fds'], 3)
+                    self.assertEqual('interval' in stats, '-window-' in name)
+                    self.assertEqual('bytes' in stats, '-window-' in name)
                     self.assertGreater(stats['elapsed_ns'], 0)
                     self.assertLessEqual(stats['peak_growth_kib'], 4096)
 
@@ -70,3 +72,10 @@ class RepeatedServiceTests(unittest.TestCase):
                     field = field[key]
                 field[fields[-1]] = replacement
                 S['replay'](changed, 'x86_64', 4, False, ref['x86_64'])
+
+    def test_missing_timing_data_is_not_a_plain_boot(self):
+        ref = json.loads((ROOT.parent / 'thread-compression-20270101/references.json').read_bytes())
+        data = json.loads(gzip.decompress((ROOT / 'raid-timed-x4.json.gz').read_bytes()))
+        del data['logs']['linux-to-keruba']['latency']
+        with self.assertRaisesRegex(ValueError, 'missing or unexpected timing record'):
+            S['replay'](data, 'x86_64', 4, True, ref['x86_64'])

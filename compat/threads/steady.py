@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 POOL = runpy.run_path(str(HERE / 'pool.py'))
 SERVICE, WORK = POOL['SERVICE'], POOL['WORK']
 LATENCY = runpy.run_path(str(HERE.parent / 'diagnostics/block_latency.py'))
+INTERVAL = runpy.run_path(str(HERE / 'service_interval.py'))
 require = WORK['require']
 GUEST, TARGET = HERE / 'steady_guest.py', '/run/steady_guest.py'
 DATABASE = '/var/tmp/keruba-steady.db'
@@ -79,20 +80,36 @@ def observations(lines, previous=None):
 
 
 class Timings:
+    def __init__(self, interval=False):
+        self.interval = interval
+
+    def sample(self, case):
+        return self.interval and case.name in ('keruba', 'linux')
+
     def launch(self, case, command, timeout, requests, before):
         # Start the monitor's connection timer only after host I/O finishes.
         check = WORK['CHECK']
         check['sync_copy'](case / 'root.img')
+        sample = INTERVAL['Recorder'](case) if self.sample(case) else None
+        hooks = {'before_send': sample.before_send} if sample else {}
         with LATENCY['recording'](case, timeout) as options:
-            check['launch_case'](case, command + options, timeout, requests, before, sync=False)
+            argv = command + options + (INTERVAL['OPTIONS'] if sample else [])
+            check['launch_case'](case, argv, timeout, requests, before, sync=False, **hooks)
+        if sample:
+            check['write_json'](case / 'interval.json', dict(launch_sha256=WORK['sha'](case / 'launch.json'),
+                                                            readings=sample.readings))
 
     def replay(self, case, command):
-        return command + LATENCY['OPTIONS']
+        return command + LATENCY['OPTIONS'] + (INTERVAL['OPTIONS'] if self.sample(case) else [])
 
 
-def run(vm, measure):
+def run(vm, measure, interval=False):
+    require(not interval or measure, 'service sampling requires disk timing')
     vm.report.update(worker_sha256=WORK['sha'](POOL['GUEST']), block_latency=measure)
-    for record, lines, prior in WORK['handoffs'](vm, drive, recorder=Timings() if measure else None):
+    if interval:
+        vm.report['service_interval'] = True
+    timing = Timings(interval) if measure else None
+    for record, lines, prior in WORK['handoffs'](vm, drive, recorder=timing):
         record['steady'] = observations(lines, prior['steady'] if prior else None)
         record['warning_changes'] = SERVICE['warnings'](record, vm.reference, vm.cpus,
                                                        guest=GUEST, target=TARGET, raw=vm.serial)
@@ -100,6 +117,11 @@ def run(vm, measure):
             case = vm.out / record['case']
             data = json.loads((case / 'latency.json').read_bytes())
             record['latency'] = LATENCY['review'](data, WORK['sha'](case / 'launch.json'))
+            path = case / 'interval.json'
+            require(path.exists() == timing.sample(case), 'missing or unexpected service samples')
+            if timing.sample(case):
+                record['interval'] = INTERVAL['review'](json.loads(path.read_bytes()), data,
+                                                        record['latency'], vm.requests, vm.serial)
     vm.finish('thread-steady', GUEST)
 
 
@@ -113,13 +135,15 @@ def main():
     parser.add_argument('--review', action='store_true')
     parser.add_argument('--block-latency', action='store_true',
                         help='include a QEMU device histogram for each guest')
+    parser.add_argument('--service-interval', action='store_true',
+                        help='also sample the writer disk around systemctl start (implies --block-latency)')
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error('choose a positive timeout per boot')
     try:
         vm = WORK['Server'](args.cloud_run.resolve(strict=True), args.out.resolve(), args.kernel.resolve(),
                             args.cpus, args.review, args.timeout, mask_fwupd_timer=True)
-        run(vm, args.block_latency)
+        run(vm, args.block_latency or args.service_interval, args.service_interval)
     except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f'Steady service did not pass. {exc}\n')
 

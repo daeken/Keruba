@@ -54,5 +54,29 @@ flush histograms at shutdown. These cover the entire boot. They do
 not identify which process issued a request. A boot with missing
 samples or QEMU diagnostics cannot pass.
 
-Both modes use the [offline firmware timer setting](../ubuntu/service.md#offline-thread-comparisons).
+All modes use the [offline firmware timer setting](../ubuntu/service.md#offline-thread-comparisons).
 The original three-batch program, fixtures and recorded results are unchanged.
+
+## Count requests while the service runs
+
+Use `--service-interval` on a fresh comparison and its review. This
+includes the whole-boot measurement. A [second QEMU monitor](service_interval.py)
+in each writer's private directory reads the root disk counters twice.
+It reads them at the prompt before the host sends
+`systemctl start keruba-steady.service`, and again when that command
+returns successfully, before the host asks journald to sync. The
+service uses `Type=oneshot` so systemd waits for the Python program.
+Neither reading pauses the guest. The guest commands, disks, service,
+timers and deadlines are the same as in the other comparisons.
+
+The reviewer matches both prompts to the saved console, command
+sequence, launch and virtual disk. For every operation, each latency
+bin must grow or stay constant through both samples and shutdown.
+The elapsed times must fit the observed bins. The reported counts
+cover requests **completed** between the two readings. A request
+can start before the first reading. Work queued by the service could
+also finish after the second one. Systemd and other processes can
+use the disk during the same interval. The monitors measure all 64
+batches together. This extra pair of samples runs only on the two
+writer boots. It cannot isolate SQLite, count journal transactions or
+measure CPU speed.

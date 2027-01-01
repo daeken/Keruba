@@ -29,7 +29,7 @@ def check_digest(value):
     require(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value), 'missing digest')
 
 
-def plan(arch, cpus, handoff, timed):
+def plan(arch, cpus, handoff, timed, sample):
     args = ['$QEMU', Path('kernel'), Path('disk'), cpus]
     if arch == 'aarch64':
         command = CHECK['SYSTEMD_CONSOLE']['command'](*args, cloud=True)
@@ -41,15 +41,19 @@ def plan(arch, cpus, handoff, timed):
     requests = usual[:-2] + W['timer_request'](command) + C['drive'](handoff) + usual[-2:]
     if timed:
         command += timing['OPTIONS']
-    return REC['portable_argv'](list(map(str, command))), digest(b''.join(data for _, data in requests))
+    if sample:
+        command += C['INTERVAL']['OPTIONS']
+    return REC['portable_argv'](list(map(str, command))), requests
 
 
-def replay(data, arch, cpus, timed, reference):
+def replay(data, arch, cpus, timed, reference, *, interval=False):
     report, logs, build = data['report'], data['logs'], data['build']
     require(report['arch'] == arch and arch in ('aarch64', 'x86_64')
             and report['cpus'] == cpus and cpus in (1, 4) and type(cpus) is int
             and report['workload'] == 'thread-steady' and report['block_latency'] is timed,
             'incorrect run configuration')
+    require(('service_interval' in report) == interval and
+            (not interval or (timed and report['service_interval'] is True)), 'wrong service timing mode')
     require(report['guest_sha256'] == W['sha'](C['GUEST'])
             and report['worker_sha256'] == W['sha'](C['POOL']['GUEST']), 'changed guest source')
     platform = CHECK['ARM'] if arch == 'aarch64' else W['AMD']['NATIVE']
@@ -65,7 +69,9 @@ def replay(data, arch, cpus, timed, reference):
         case = logs[label]
         prior = report['boots'][i - 2] if i >= 2 else None
         before = prior['after'] if prior else report['disk_sha256']
-        command, sent = plan(arch, cpus, bool(prior), timed)
+        sample = interval and prior is None
+        command, requests = plan(arch, cpus, bool(prior), timed, sample)
+        sent = digest(b''.join(data for _, data in requests))
         require(case['launch'] == dict(argv=command, before=before) and case['input_sha256'] == sent,
                 'different launch or guest commands')
         check_digest(case['launch_sha256'])
@@ -84,10 +90,13 @@ def replay(data, arch, cpus, timed, reference):
                         steady=C['observations'](lines, prior['steady'] if prior else None))
         observed['warning_changes'] = C['SERVICE']['warnings'](
             observed, reference, cpus, guest=C['GUEST'], target=C['TARGET'], raw=raw)
+        require(('latency' in case) == timed, 'missing or unexpected timing record')
         if timed:
             observed['latency'] = timing['review'](case['latency'], case['launch_sha256'])
-        else:
-            require('latency' not in case, 'unexpected timing record')
+        require(('interval' in case) == sample, 'missing or unexpected service interval')
+        if sample:
+            observed['interval'] = C['INTERVAL']['review'](case['interval'], case['latency'],
+                                                          observed['latency'], requests, raw)
         check_digest(boot['after'])
         require(boot['after'] != before and re.fullmatch(
             r'cloudimg-rootfs: \d+/65536 files \(\d+\.\d% non-contiguous\), \d+/524288 blocks', boot['e2fsck']),
@@ -100,6 +109,11 @@ def replay(data, arch, cpus, timed, reference):
         samples = service['rss_kib'][C['WARMUP'] - 1:]
         writers[boot['system']] = dict(peak_growth_kib=max(samples) - samples[0], fds=service['fds'],
                                        rows=service['committed'], elapsed_ns=service['elapsed_ns'])
+        if interval:
+            writer = writers[boot['system']]
+            writer['interval'] = boot['interval']
+            case = logs[boot['case']]
+            writer['bytes'] = C['INTERVAL']['transferred'](case['interval'], case['latency'])
     return dict(inputs=dict(disk=report['disk_sha256'], qemu=report['qemu_sha256'], **report['kernels']),
                 writers=writers)
 
@@ -122,6 +136,8 @@ def collect(directory, build):
                     serial=REC['shareable_serial'](raw, system).decode())
         if (folder / 'latency.json').exists():
             case['latency'] = json.loads((folder / 'latency.json').read_bytes())
+        if (folder / 'interval.json').exists():
+            case['interval'] = json.loads((folder / 'interval.json').read_bytes())
         logs[label] = case
     return dict(report=report, logs=logs, build=build)
 
@@ -129,6 +145,10 @@ def collect(directory, build):
 # The first comparison used a temporary RAM-backed root. Later runs on
 # the storage host have separate records and device measurements.
 RUNS = {
+    'raid-window-a1': '1a5729aa84e67c1bf2625248fa18a07fe474afc28d769c253b128348cec05252',
+    'raid-window-a4': '0e66f297391ec54da7de263279f71cd0a56d7dde55708c1dd69871f5125a2746',
+    'raid-window-x1': '729fa9fe599a97e702fc8bbb9f48a87e4b8515347a669b634e32d89d36fcbec6',
+    'raid-window-x4': '4a725020a9a8d2c55d97daff7d713c1f3c4072383296c3fb246cf53e4d41ebe2',
     'ram-plain-x4': 'b21de3331263dd157cff62678af9a4fc1a080916487a372e5e0508459a68c3ba',
     'raid-plain-x4': '18e7bbbb60b86921d4b8f00dd92fc620695e90290b85222d30880a60b69e8bc4',
     'raid-timed-x4': '6d1138ce11f646639f34ba5d7605434f18292a2582cea3de10d695b2826af0ce',
@@ -151,7 +171,9 @@ def review():
         arch = {'x': 'x86_64', 'a': 'aarch64'}[cpu[0]]
         packed = (ROOT / (name + '.json.gz')).read_bytes()
         require(digest(packed) == expected, 'changed service archive')
-        row = replay(json.loads(gzip.decompress(packed)), arch, int(cpu[1:]), mode == 'timed', ref[arch])
+        require(mode in ('plain', 'timed', 'window'), 'unknown disk timing mode')
+        row = replay(json.loads(gzip.decompress(packed)), arch, int(cpu[1:]), mode != 'plain',
+                     ref[arch], interval=mode == 'window')
         require(versions.setdefault(arch, row['inputs']) == row['inputs'], 'different inputs between runs')
         results[name] = row
     return results

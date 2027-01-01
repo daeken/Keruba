@@ -41,6 +41,16 @@ down but QEMU did not exit before the host deadline, so the run is
 excluded. We now keep the private monitor socket open until QEMU
 confirms its quit command. The repeat finished with the same deadline.
 
+In [16 more boots](../compat/results/thread-steady-20270101/interval.md)
+we sampled the writer disk before the host requested the service and
+after the service returned, before asking journald to sync. Across
+the four runs per kernel, the virtual disk recorded 905.8 MiB of
+writes on Keruba and 49.6 MiB on Linux during those intervals.
+All eight boots that read the results on the other kernel passed.
+These byte counts include filesystem metadata and other processes.
+They measure requests from the guest. The physical drives can see
+a different amount of traffic.
+
 ## Host storage on 1 January
 
 The [four Ubuntu mount timeouts](../compat/results/thread-mount-rejected-20270101/README.md#where-the-disk-images-lived)

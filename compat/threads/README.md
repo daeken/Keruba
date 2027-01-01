@@ -403,8 +403,9 @@ checks descriptor numbers, live threads and resident memory in each
 batch. Linux and Keruba each have to read the other's data and
 journal on the next boot. The [saved results](../results/thread-steady-20270101/README.md)
 include the first four RAM-backed boots and 32 disk-backed boots
-with and without QEMU disk timing. These tests run separately from
-the 320-boot comparison.
+with and without QEMU disk timing. [In 16 further boots](../results/thread-steady-20270101/interval.md)
+we counted reads, writes and flushes while systemd waited for the
+service. These tests run separately from the 320-boot comparison.
 
 ## Recover a SQLite log after the writer exits
 

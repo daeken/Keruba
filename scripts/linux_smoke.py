@@ -218,7 +218,7 @@ def guest_workers_parked(shutdown: list[str], cpus: int) -> bool:
             and events[1].startswith(f'Keruba SMP parked={cpus - 1} '))
 
 
-def boot(command: list[str], timeout: float, out: Path, drive=()):
+def boot(command: list[str], timeout: float, out: Path, drive=(), *, before_send=None):
     raw = {"stdout": bytearray(), "stderr": bytearray()}
     started = time.monotonic()
     phase = 0
@@ -246,7 +246,10 @@ def boot(command: list[str], timeout: float, out: Path, drive=()):
                                 marker, send = drive[phase]
                                 found = raw["stdout"].find(marker, cursor)
                                 if found >= 0:
-                                    cursor = found + len(marker)
+                                    end = found + len(marker)
+                                    if before_send is not None:
+                                        before_send(phase, send, bytes(raw["stdout"][cursor:end]))
+                                    cursor = end
                                     process.stdin.write(send)
                                     process.stdin.flush()
                                     phase += 1
