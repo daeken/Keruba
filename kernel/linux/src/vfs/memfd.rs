@@ -91,7 +91,7 @@ impl Vfs<'_> {
                 generation,
                 refs: 1,
                 metadata: Stat {
-                    ino: self.ram_inode_number(node)?,
+                    ino: Self::ram_inode_number(node),
                     mode: S_IFREG | 0o666,
                     atime: self.now,
                     ctime: self.now,

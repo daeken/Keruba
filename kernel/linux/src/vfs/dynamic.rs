@@ -1,5 +1,5 @@
-//! RAM metadata grows on demand. Recycled slots keep their last generation
-//! and proc uses a disjoint range with preallocated synthetic inode storage.
+//! RAM metadata grows in independently reclaimable slabs.
+//! Proc uses a disjoint range with preallocated synthetic inode storage.
 extern crate alloc;
 
 pub(super) use self::alloc::borrow::Cow;
@@ -16,6 +16,8 @@ mod file;
 pub(super) use file::HeapFile;
 mod page_map;
 pub(super) use page_map::Pages;
+mod slabs;
+use slabs::Slabs;
 mod tree;
 use tree::{Arena, Link, Links, Tree, link, slot};
 
@@ -42,7 +44,6 @@ pub(super) fn zeroed(len: usize) -> Result<Vec<u8>> {
 
 struct InodeSlot {
     inode: Inode,
-    next_free: Link,
     extent_links: Links,
     contents: HeapFile,
 }
@@ -50,8 +51,7 @@ struct InodeSlot {
 pub(super) struct Inodes {
     root: Inode,
     proc: [Inode; info::SLOTS],
-    regular: Vec<InodeSlot>,
-    free: Link,
+    regular: Slabs<InodeSlot>,
     extents: Tree,
     bytes_held: usize,
 }
@@ -60,50 +60,39 @@ impl Inodes {
     pub(super) const EMPTY: Self = Self {
         root: Inode::EMPTY,
         proc: [Inode::EMPTY; info::SLOTS],
-        regular: Vec::new(),
-        free: None,
+        regular: Slabs::EMPTY,
         extents: Tree::EMPTY,
         bytes_held: 0,
     };
 
-    pub(super) fn reserve_slot(&mut self) -> Result<(usize, Node)> {
-        let (index, generation) = if let Some(index) = slot(self.free) {
-            (index, self[index].generation + 1)
-        } else {
-            reserve(&mut self.regular, 1)?;
-            (self.regular.len() + 1, 1)
-        };
+    pub(super) fn reserve_slot(&mut self, generation: InodeGeneration) -> Result<(usize, Node)> {
+        let index = self.regular.reserve_slot()? + 1;
+        if index >= PROC_INODE_BASE {
+            return Err(ENOSPC);
+        }
         Ok((index, Node::new(index, generation)))
     }
 
     pub(super) fn create(&mut self, index: usize, inode: Inode) {
-        if index == self.regular.len() + 1 {
-            self.regular.push(InodeSlot {
+        self.regular.insert(
+            index - 1,
+            InodeSlot {
                 inode: Inode::EMPTY,
-                next_free: None,
                 extent_links: Links::default(),
                 contents: HeapFile::EMPTY,
-            });
-        } else {
-            debug_assert_eq!(slot(self.free), Some(index));
-            self.free = self.regular[index - 1].next_free.take();
-        }
+            },
+        );
         self.set(index, inode);
     }
 
-    pub(super) fn reclaim(&mut self, index: usize, generation: u32) {
-        self.set(
-            index,
-            Inode {
-                generation,
-                ..Inode::EMPTY
-            },
-        );
-        self.regular[index - 1].contents = HeapFile::EMPTY;
-        if generation < u32::MAX {
-            self.regular[index - 1].next_free = self.free;
-            self.free = link(index);
-        }
+    pub(super) fn reclaim(&mut self, index: usize) {
+        self.set(index, Inode::EMPTY);
+        self.regular.remove(index - 1);
+    }
+
+    #[cfg(test)]
+    pub(super) fn allocated_slots(&self) -> usize {
+        self.regular.allocated_slots()
     }
 
     pub(super) fn set(&mut self, index: usize, inode: Inode) {

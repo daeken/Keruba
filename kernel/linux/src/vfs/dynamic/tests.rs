@@ -110,7 +110,7 @@ fn namespace_grows_past_sixty_five_thousand_and_reuses_nodes_and_cookies() {
 #[test]
 fn reservations_fail_before_publishing_names_and_file_growth() {
     let data = std::vec![0x55; 65 * PAGE];
-    for successful_reservations in 0..4 {
+    for successful_reservations in 0..6 {
         let mut ram = std::vec![0; data.len() + PAGE];
         let mut fs = Vfs::new(&mut ram);
         let empty = fs.statfs(ROOT).unwrap();
@@ -271,7 +271,7 @@ fn heap_sparse_files_read_holes_without_materializing_them() {
 
 #[test]
 fn heap_reservation_failures_preserve_inode_and_report_partial_writes() {
-    for successful_reservations in 0..3 {
+    for successful_reservations in 0..5 {
         let mut fs = Vfs::new_heap(memory_bytes);
         fail_after(successful_reservations);
         assert_eq!(import(&mut fs, b"file", b"data"), Err(ENOSPC));
@@ -298,4 +298,71 @@ fn heap_reservation_failures_preserve_inode_and_report_partial_writes() {
     assert_eq!(fs.write(file, offset + 1, b"b", false), Ok((1, offset + 2)));
     assert_eq!(fs.read_at(file, offset, &mut bytes), Ok(2));
     assert_eq!(&bytes, b"ab");
+}
+
+#[test]
+fn removing_large_trees_frees_empty_slabs_without_revalidating_old_nodes() {
+    const CHUNK: usize = slabs::SLOTS;
+    const FILES: usize = 140 * CHUNK;
+    let mut fs = Vfs::new_heap(memory_bytes);
+    let tree = fs.mkdir(ROOT, b"tree", 0o755, 0).unwrap();
+    let cookie = fs.next_dirent(ROOT, 2).unwrap().unwrap().next;
+    let mut old_nodes = Vec::new();
+    for i in 0..FILES {
+        let name = std::format!("tree/file{i:05}");
+        import(&mut fs, name.as_bytes(), b"").unwrap();
+        old_nodes.push(fs.lookup(ROOT, name.as_bytes(), false).unwrap());
+    }
+    let kept = old_nodes[FILES / 2];
+    fs.retain(kept).unwrap();
+    import(&mut fs, b"survivor", b"keep").unwrap();
+    let survivor = fs.lookup(ROOT, b"survivor", false).unwrap();
+    let peak_inodes = fs.inodes.allocated_slots();
+    let peak_links = fs.entries.allocated_slots();
+    assert!(peak_inodes > FILES && peak_links > FILES);
+    for i in 0..FILES {
+        let name = std::format!("file{i:05}");
+        fs.unlink(tree, name.as_bytes(), false).unwrap();
+    }
+    fs.unlink(ROOT, b"tree", true).unwrap();
+    assert_eq!(fs.stat(tree), Err(ENOENT));
+    assert_eq!(fs.stat(kept).unwrap().nlink, 0);
+    assert_eq!(fs.regular(survivor), Ok(&b"keep"[..]));
+    let next = fs.next_dirent(ROOT, cookie).unwrap().unwrap();
+    assert_eq!(next.node, survivor);
+    let held_inodes = fs.inodes.allocated_slots();
+    assert!(held_inodes <= 3 * CHUNK);
+    assert!(fs.entries.allocated_slots() <= 2 * CHUNK);
+    fs.release(kept).unwrap();
+    assert_eq!(fs.stat(kept), Err(ENOENT));
+    assert!(fs.inodes.allocated_slots() + CHUNK <= held_inodes);
+
+    // The reopened slab must obtain fresh backing before a name can land.
+    fail_after(0);
+    assert_eq!(import(&mut fs, b"new", b""), Err(ENOSPC));
+    assert_eq!(fs.lookup(ROOT, b"new", false), Err(ENOENT));
+    import(&mut fs, b"new", b"").unwrap();
+    let new = fs.lookup(ROOT, b"new", false).unwrap();
+    let old = old_nodes[new.index - 2];
+    assert_eq!(new.index, old.index);
+    assert!(new.generation > old.generation);
+    assert_eq!(fs.stat(old), Err(ENOENT));
+    assert_eq!(fs.stat(new).unwrap().ino, new.generation.get());
+    assert_eq!(fs.regular(survivor), Ok(&b"keep"[..]));
+    fs.assert_drained();
+}
+
+#[test]
+fn recycled_slots_support_inode_generations_beyond_thirty_two_bits() {
+    let mut fs = Vfs::new(&mut []);
+    import(&mut fs, b"first", b"").unwrap();
+    let first = fs.lookup(ROOT, b"first", false).unwrap();
+    fs.unlink(ROOT, b"first", false).unwrap();
+    fs.last_inode_number = u64::from(u32::MAX);
+    import(&mut fs, b"later", b"").unwrap();
+    let later = fs.lookup(ROOT, b"later", false).unwrap();
+    assert_eq!(later.index, first.index);
+    assert_eq!(later.generation.get(), u64::from(u32::MAX) + 1);
+    assert_eq!(fs.stat(first), Err(ENOENT));
+    assert_eq!(fs.stat(later).unwrap().ino, u64::from(u32::MAX) + 1);
 }

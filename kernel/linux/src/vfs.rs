@@ -33,7 +33,10 @@ pub use space::FsStats;
 mod tables;
 #[cfg(feature = "disk")]
 pub mod tmpfs;
-use core::num::NonZeroU32;
+#[cfg(not(keruba_dynamic_ram))]
+use core::num::NonZeroU32 as NodeGeneration;
+#[cfg(keruba_dynamic_ram)]
+use core::num::NonZeroU64 as NodeGeneration;
 #[cfg(keruba_dynamic_ram)]
 use dynamic::{Cow, Entries, HeapFile, Inodes, Pages};
 #[cfg(not(keruba_dynamic_ram))]
@@ -118,6 +121,10 @@ type InodeIndex = u16;
 #[cfg(keruba_dynamic_ram)]
 type InodeIndex = usize;
 #[cfg(not(keruba_dynamic_ram))]
+type InodeGeneration = u32;
+#[cfg(keruba_dynamic_ram)]
+type InodeGeneration = u64;
+#[cfg(not(keruba_dynamic_ram))]
 type InodeRefs = u16;
 #[cfg(keruba_dynamic_ram)]
 type InodeRefs = usize;
@@ -130,14 +137,14 @@ pub struct Node {
     index: InodeIndex,
     // A published node always has a generation. Retaining that invariant in
     // its type lets the directory table store empty slots without a tag.
-    generation: NonZeroU32,
+    generation: NodeGeneration,
 }
 
 impl Node {
-    const fn new(index: InodeIndex, generation: u32) -> Self {
+    const fn new(index: InodeIndex, generation: InodeGeneration) -> Self {
         Self {
             index,
-            generation: NonZeroU32::new(generation).expect("published inode generation"),
+            generation: NodeGeneration::new(generation).expect("published inode generation"),
         }
     }
 }
@@ -309,7 +316,7 @@ impl Extent {
 
 #[derive(Clone, Copy)]
 struct Inode {
-    generation: u32,
+    generation: InodeGeneration,
     // A bounded set of descriptions, tasks and detached directories own
     // these references. Retains still check overflow before assignment.
     refs: InodeRefs,
@@ -1009,13 +1016,14 @@ impl<'a> Vfs<'a> {
             if inode.kind() == S_IFREG {
                 self.pages.resize(index, 0);
             }
+            #[cfg(not(keruba_dynamic_ram))]
             let generation = inode.generation;
             #[cfg(feature = "disk")]
             self.notifications[0].remove_inode(Node::new(index as u16, generation));
             #[cfg(keruba_dynamic_ram)]
             {
                 let entry = inode.directory_slot;
-                self.inodes.reclaim(index, generation);
+                self.inodes.reclaim(index);
                 let Some(entry) = entry else { break };
                 self.entries.release_detached(entry.get() - 1);
             }
@@ -1264,7 +1272,7 @@ impl<'a> Vfs<'a> {
         let disk_ino =
             self.reserve_inode(parent, entry.as_ref(), metadata.mode & S_IFMT, data.len())?;
         let serial = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
-        metadata.ino = self.ram_inode_number(node)?;
+        metadata.ino = Self::ram_inode_number(node);
         self.last_entry = serial;
         if capacity != 0 {
             self.ram[start..start + data.len()].copy_from_slice(data);
@@ -1327,20 +1335,28 @@ impl<'a> Vfs<'a> {
         Ok(node)
     }
 
-    fn ram_inode_number(&self, _node: Node) -> Result<u64> {
-        #[cfg(keruba_dynamic_ram)]
-        return self
-            .last_inode_number
-            .checked_add(1)
-            .filter(|&ino| ino < 1 << 62)
-            .ok_or(EOVERFLOW);
-        #[cfg(not(keruba_dynamic_ram))]
-        Ok(u64::from(_node.generation.get() - 1) * MAX_INODES as u64 + u64::from(_node.index) + 1)
+    #[cfg(keruba_dynamic_ram)]
+    fn ram_inode_number(node: Node) -> u64 {
+        node.generation.get()
+    }
+
+    #[cfg(not(keruba_dynamic_ram))]
+    fn ram_inode_number(node: Node) -> u64 {
+        u64::from(node.generation.get() - 1) * MAX_INODES as u64 + u64::from(node.index) + 1
     }
 
     fn vacant_inode(&mut self) -> Result<(usize, Node)> {
         #[cfg(keruba_dynamic_ram)]
-        return self.inodes.reserve_slot();
+        {
+            // A globally unique inode generation lets reclaimed slabs
+            // discard every old slot, including its generation field.
+            let generation = self
+                .last_inode_number
+                .checked_add(1)
+                .filter(|&ino| ino < 1 << 62)
+                .ok_or(EOVERFLOW)?;
+            return self.inodes.reserve_slot(generation);
+        }
         #[cfg(not(keruba_dynamic_ram))]
         {
             let index = self.inodes[..MAX_INODES]

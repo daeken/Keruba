@@ -508,6 +508,7 @@ impl Vfs<'_> {
                 .checked_add(1)
                 .expect("proc generation"),
         );
+        let generation = InodeGeneration::from(generation);
         assert!(generation > self.inodes[i].generation);
         let node = Node::new(i as InodeIndex, generation);
         let dir = mode & S_IFMT == S_IFDIR;

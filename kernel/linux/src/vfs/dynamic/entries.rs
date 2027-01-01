@@ -2,7 +2,6 @@
 use super::*;
 
 enum Value {
-    Free(Link),
     Live(DirectoryEntry),
     Detached(DirectoryEntry),
 }
@@ -19,26 +18,25 @@ pub(super) enum Key {
 }
 
 pub(in crate::vfs) struct Entries {
-    slots: Vec<EntrySlot>,
-    free: Link,
+    slots: Slabs<EntrySlot>,
     names: Tree,
     cookies: Tree,
 }
 
 impl Entries {
     pub(in crate::vfs) const EMPTY: Self = Self {
-        slots: Vec::new(),
-        free: None,
+        slots: Slabs::EMPTY,
         names: Tree::EMPTY,
         cookies: Tree::EMPTY,
     };
 
     pub(in crate::vfs) fn reserve_slot(&mut self) -> Result<usize> {
-        if let Some(index) = slot(self.free) {
-            return Ok(index);
-        }
-        reserve(&mut self.slots, 1)?;
-        Ok(self.slots.len())
+        self.slots.reserve_slot()
+    }
+
+    #[cfg(test)]
+    pub(in crate::vfs) fn allocated_slots(&self) -> usize {
+        self.slots.allocated_slots()
     }
 
     pub(in crate::vfs) fn get(&self, index: usize) -> Option<&DirectoryEntry> {
@@ -90,21 +88,18 @@ impl Entries {
     }
 
     pub(in crate::vfs) fn set(&mut self, index: usize, entry: DirectoryEntry) {
-        if index == self.slots.len() {
-            self.slots.push(EntrySlot {
-                value: Value::Live(entry),
-                links: [Links::default(); 2],
-            });
-        } else {
-            match self.slots[index].value {
-                Value::Live(_) => self.unindex(index),
-                Value::Free(next) => {
-                    debug_assert_eq!(slot(self.free), Some(index));
-                    self.free = next;
-                }
-                Value::Detached(_) => unreachable!("detached links are not available"),
-            }
+        if let Some(slot) = self.slots.get(index) {
+            debug_assert!(matches!(slot.value, Value::Live(_)));
+            self.unindex(index);
             self.slots[index].value = Value::Live(entry);
+        } else {
+            self.slots.insert(
+                index,
+                EntrySlot {
+                    value: Value::Live(entry),
+                    links: [Links::default(); 2],
+                },
+            );
         }
         let mut names = self.names;
         let mut cookies = self.cookies;
@@ -120,24 +115,19 @@ impl Entries {
         if detach {
             self.slots[index].value = Value::Detached(entry);
         } else {
-            self.free(index);
+            self.slots.remove(index);
         }
     }
 
     pub(in crate::vfs) fn release_detached(&mut self, index: usize) {
         debug_assert!(matches!(self.slots[index].value, Value::Detached(_)));
-        self.free(index);
+        self.slots.remove(index);
     }
 
     pub(in crate::vfs) fn has_detached(&self) -> bool {
         self.slots
             .iter()
             .any(|slot| matches!(slot.value, Value::Detached(_)))
-    }
-
-    fn free(&mut self, index: usize) {
-        self.slots[index].value = Value::Free(self.free);
-        self.free = link(index);
     }
 
     fn unindex(&mut self, index: usize) {
@@ -153,17 +143,17 @@ impl Entries {
         self.get(index).expect("indexed entry")
     }
 
-    fn name_key(&self, index: usize) -> ((InodeIndex, u32), &[u8]) {
+    fn name_key(&self, index: usize) -> ((InodeIndex, InodeGeneration), &[u8]) {
         let entry = self.live(index);
         (node_key(entry.parent), entry.bytes())
     }
 
-    fn cookie_key(&self, index: usize) -> ((InodeIndex, u32), usize) {
+    fn cookie_key(&self, index: usize) -> ((InodeIndex, InodeGeneration), usize) {
         (node_key(self.live(index).parent), index)
     }
 }
 
-fn node_key(node: Node) -> (InodeIndex, u32) {
+fn node_key(node: Node) -> (InodeIndex, InodeGeneration) {
     (node.index, node.generation.get())
 }
 
