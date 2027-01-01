@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import ROOT, check_mutations, pinned
+from linked_checks import ROOT, check_mutations, pinned, verus_timeout
 
 SUITE = Path('verification/frame-ids')
 SOURCE = Path('kernel/linux/src/frame_ids.rs')
@@ -24,7 +24,7 @@ def main():
     command = [verus, '--no-cheating', '--crate-type=lib', '--triggers-mode', 'silent', str(INPUTS[-1])]
     bootstrap = [*command, *BOOTSTRAP]
     for invocation in (command, bootstrap):
-        subprocess.run(invocation, cwd=ROOT, env=env, check=True, timeout=60)
+        subprocess.run(invocation, cwd=ROOT, env=env, check=True, timeout=verus_timeout(env))
 
     inputs = {file: (ROOT / file).read_text() for file in INPUTS}
     with TemporaryDirectory(prefix='keruba-frame-ids-') as directory:

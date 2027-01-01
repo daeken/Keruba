@@ -17,6 +17,7 @@ import native
 import prove
 import review
 import run
+from verification import linked_checks
 
 SAVED = HERE.parent / 'results/bootstrap-20270101'
 ARM = SAVED / 'arm-first'
@@ -242,6 +243,20 @@ class LinkedTests(unittest.TestCase):
             control[key]['arm-bootstrap'][0] = 'different case'
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'different cases'):
                 linked.check(self.folder, self.source, linked.FOCUS, control)
+
+    def test_slow_guest_timeout_is_explicit_and_bounded(self):
+        self.assertEqual(linked_checks.verus_timeout({}), 60)
+        self.assertEqual(linked_checks.verus_timeout({'KERUBA_VERUS_TIMEOUT': '300'}), 300)
+        suite = 'futex-wake'
+        steps = linked.commands(suite, 'x86_64')
+        slow = linked.commands(suite, 'x86_64', 300)
+        self.assertEqual(slow[:-2], steps[:-2])
+        self.assertEqual(slow[-2], 'KERUBA_VERUS_TIMEOUT=300 ' + steps[-2])
+        for bad in ('0', '-3', 'abc', ''):
+            with self.assertRaises(ValueError):
+                linked_checks.verus_timeout({'KERUBA_VERUS_TIMEOUT': bad})
+            with self.assertRaises(ValueError):
+                linked.commands(suite, 'x86_64', bad)
 
     def test_requires_a_clean_checkout(self):
         text = (self.folder / 'range.serial.txt').read_text()

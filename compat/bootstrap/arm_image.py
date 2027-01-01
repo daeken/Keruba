@@ -159,7 +159,7 @@ def configure(root, github):
             raise ValueError(f'unexpected merged-/usr link {path}')
     (root / 'tmp').chmod(0o1777)
     for name in ('sh', 'sync', 'ls', 'pwd', 'cat', 'mkdir', 'rm', 'mv', 'cp', 'date',
-                 'sleep', 'echo', 'true', 'false', 'ln', 'touch', 'chmod', 'grep', 'sed',
+                 'sleep', 'echo', 'true', 'false', 'ln', 'touch', 'chmod', 'grep', 'sed', 'tee',
                  'mount', 'umount', 'uname', 'ps', 'kill', 'dmesg', 'df', 'du', 'env',
                  'basename', 'dirname', 'awk', 'head', 'tail', 'sort', 'tr', 'sha256sum',
                  'readlink', 'find', 'mktemp', 'wc', 'cut', 'stat', 'xargs', 'which'):

@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import ROOT, check_mutations, pinned
+from linked_checks import ROOT, check_mutations, pinned, verus_timeout
 
 X86 = Path('kernel/linux/src/x86')
 BANKS = X86 / 'banks.rs'
@@ -52,7 +52,7 @@ def main():
     server = [*command, '--cfg', 'feature="server-root"']
     bootstrap = [*server, '--cfg', 'feature="bootstrap"']
     for invocation in (command, server, bootstrap):
-        subprocess.run(invocation, cwd=ROOT, env=env, check=True, timeout=60)
+        subprocess.run(invocation, cwd=ROOT, env=env, check=True, timeout=verus_timeout(env))
     inputs = {file: (ROOT / file).read_text() for file in INPUTS}
     with TemporaryDirectory(prefix='keruba-x86-banks-') as directory:
         check_mutations(server, env, Path(directory), inputs, MUTATIONS)

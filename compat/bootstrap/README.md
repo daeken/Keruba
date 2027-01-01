@@ -181,5 +181,9 @@ Supply `--summary` with a [host summary](../../docs/verification.md)
 for the same revision to require matching counts for each run. Use
 `--suite` to select a different linked suite on both commands. Repeat
 it for several suites. For large suites raise the per-VM time budget
-with `--timeout`. [Recorded results](../results/bootstrap-20270101/x86_64/memory/README.md)
+with `--timeout`. Use `--verus-timeout 300` to give each timed Verus
+invocation up to five minutes in revisions that support
+`KERUBA_VERUS_TIMEOUT`. This leaves solver resource limits unchanged.
+The frame-window suite needs the matching Rust `rustdoc` executable,
+now included on the x86-64 disk. [Recorded results](../results/bootstrap-20270101/x86_64/memory/README.md)
 include the transcripts, command lines and filesystem reports.

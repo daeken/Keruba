@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import ROOT, check_mutations, pinned
+from linked_checks import ROOT, check_mutations, pinned, verus_timeout
 
 SOURCE = Path("kernel/linux/src/shared_cache_geometry.rs")
 ANONYMOUS = Path("kernel/linux/src/anonymous_geometry.rs")
@@ -37,7 +37,7 @@ MUTATIONS = (
 def main():
     verus, _, env = pinned()
     command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(PROOF)]
-    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=60)
+    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=verus_timeout(env))
     inputs = {path: (ROOT / path).read_text() for path in (SOURCE, ANONYMOUS, PROOF)}
     target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target/verification/shared-cache")).resolve()
     target.mkdir(parents=True, exist_ok=True)

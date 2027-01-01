@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import ROOT, check_mutations, pinned
+from linked_checks import ROOT, check_mutations, pinned, verus_timeout
 
 SOURCE = Path("kernel/linux/src/elf_load.rs")
 PROOF = Path("verification/elf-load/proof.rs")
@@ -38,7 +38,7 @@ MUTATIONS = tuple((SOURCE, *edit) for edit in (
 def main():
     verus, host, env = pinned()
     command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(PROOF)]
-    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=60)
+    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=verus_timeout(env))
     inputs = {file: (ROOT / file).read_text() for file in (SOURCE, PROOF)}
     with TemporaryDirectory(prefix="keruba-elf-load-") as directory:
         scratch = Path(directory)

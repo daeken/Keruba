@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import ROOT, check_mutations, pinned
+from linked_checks import ROOT, check_mutations, pinned, verus_timeout
 
 SOURCE = Path("kernel/linux/src/x86/user_leaf.rs")
 PERMISSION = Path("kernel/linux/src/retirement.rs")
@@ -29,7 +29,7 @@ MUTATIONS = (
 def main():
     verus, _, env = pinned()
     command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(PROOF)]
-    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=60)
+    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=verus_timeout(env))
     inputs = {file: (ROOT / file).read_text() for file in (PERMISSION, SOURCE, PROOF)}
     with TemporaryDirectory(prefix="keruba-x86-leaf-") as directory:
         scratch = Path(directory)

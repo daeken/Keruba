@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import ROOT, check_mutations, pinned
+from linked_checks import ROOT, check_mutations, pinned, verus_timeout
 
 SOURCE = Path("kernel/linux/src/geometry.rs")
 PROOF = Path("verification/geometry/proof.rs")
@@ -35,7 +35,7 @@ MUTATIONS = tuple((SOURCE, *edit) for edit in (
 def main():
     verus, _, env = pinned()
     command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(PROOF)]
-    subprocess.run(command, cwd=ROOT, env=env, timeout=60, check=True)
+    subprocess.run(command, cwd=ROOT, env=env, timeout=verus_timeout(env), check=True)
     inputs = {path: (ROOT / path).read_text() for path in (SOURCE, PROOF)}
     with TemporaryDirectory(prefix="keruba-geometry-") as directory:
         scratch = Path(directory)

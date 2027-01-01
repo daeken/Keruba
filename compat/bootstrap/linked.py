@@ -14,8 +14,12 @@ from run import boot, check_exit, clean_fs, dialogue, machine, outputs, transcri
 from verification.summary import REJECTIONS, counts
 
 
-def commands(name, arch):
+def commands(name, arch, verus_timeout=None):
     require(name in LINKED, 'unknown linked proof suite')
+    prefix = ''
+    if verus_timeout is not None:
+        require(type(verus_timeout) is int and verus_timeout > 0, 'invalid Verus timeout')
+        prefix = f'KERUBA_VERUS_TIMEOUT={verus_timeout} '
     # The fixture uses the pinned compiler directly, without a rustup proxy.
     # Limit the larger stack to the test program, not the compiler or linker.
     return [
@@ -28,14 +32,14 @@ def commands(name, arch):
         "printf '%s\\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 \"$@\"' >>\"$VERUS\"",
         "printf '%s\\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec \"$@\"' >/opt/tester",
         'chmod 755 "$VERUS" /opt/tester && "$VERUS" --version',
-        f'python3 -B verification/{name}/verify.py',
+        prefix + f'python3 -B verification/{name}/verify.py',
         'git status --porcelain',
     ]
 
 
-def results(serial, name, source):
+def results(serial, name, source, verus_timeout=None):
     arch = source.get('arch', 'x86_64')
-    steps = commands(name, arch)
+    steps = commands(name, arch, verus_timeout)
     check_exit(serial, steps, False, arch)
     blocks = outputs(serial, steps)
     require(blocks[0] == GUEST_RELEASE.format(arch), 'wrong machine')
@@ -53,16 +57,18 @@ def results(serial, name, source):
     return data
 
 
-def launch(name, arch, accel):
+def launch(name, arch, accel, verus_timeout):
     return dict(argv=machine(f'qemu-system-{arch}', '/boot/kernel', Path('/root.img'),
-                             False, arch, accel), lines=dialogue(commands(name, arch)))
+                             False, arch, accel), lines=dialogue(commands(name, arch, verus_timeout)))
 
 
-def capture(folder, runs, source, accel):
+def capture(folder, runs, source, accel, verus_timeout=None):
     arch = source.get('arch', 'x86_64')
     folder.mkdir()
     record = dict(schema=1, commit=source['commit'], tree=source['tree'], arch=arch, accel=accel,
                   kernel=source['kernel'], disk=source['runs']['second']['disk_after'], runs={})
+    if verus_timeout is not None:
+        record['verus_timeout'] = verus_timeout
     for name, run in runs.items():
         actual = json.loads((run / 'launch.json').read_text())
         argv = actual['argv']
@@ -72,7 +78,7 @@ def capture(folder, runs, source, accel):
             destination = folder / f'{name}.{kind}.txt'
             destination.write_text(transcript(run / (kind + '.log')))
             row[kind] = digest(destination)
-        row['counts'] = results((folder / f'{name}.serial.txt').read_text(), name, source)
+        row['counts'] = results((folder / f'{name}.serial.txt').read_text(), name, source, verus_timeout)
     (folder / 'record.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
     return check(folder, source, list(runs))
 
@@ -86,15 +92,16 @@ def check(folder, source, names, summary=None):
     require(set(record['runs']) == set(names) and len(names) == len(set(names)), 'wrong suite list')
     if summary is not None:
         require(summary['source_revision'] == source['commit'], 'wrong Linux source revision')
+    verus_timeout = record.get('verus_timeout')
     totals = {}
     for name in names:
         row = record['runs'][name]
-        require(row['launch'] == launch(name, arch, record['accel']), 'changed launch record')
+        require(row['launch'] == launch(name, arch, record['accel'], verus_timeout), 'changed launch record')
         for kind in ('serial', 'e2fsck'):
             require(digest(folder / f'{name}.{kind}.txt') == row[kind], f'{name} {kind} changed')
         require(clean_fs((folder / f'{name}.e2fsck.txt').read_text()), f'{name} ext4 errors')
         serial = (folder / f'{name}.serial.txt').read_text()
-        measured = results(serial, name, source)
+        measured = results(serial, name, source, verus_timeout)
         require(measured == row['counts'], f'{name} counts changed')
         if summary is not None:
             require(measured == summary['linked'][name], f'{name} differs from Linux')
@@ -124,11 +131,12 @@ def main(args):
                 digest(image) == source['runs']['second']['disk_after'], 'wrong source media')
         for name in names:
             run = folder / name
-            boot(args.qemu or f'qemu-system-{arch}', kernel, image, run, commands(name, arch),
+            steps = commands(name, arch, args.verus_timeout)
+            boot(args.qemu or f'qemu-system-{arch}', kernel, image, run, steps,
                  network=False, linux=False, timeout=args.timeout, arch=arch, accel=accel)
             runs[name] = run
         folder = folder / 'evidence'
-        capture(folder, runs, source, accel)
+        capture(folder, runs, source, accel, args.verus_timeout)
     summary = json.loads(args.summary.read_text()) if args.summary else None
     for name, row in check(folder, source, names, summary).items():
         print(name, sum(row['verified_per_run']), 'verified,', row['mutations_rejected'],
@@ -147,6 +155,7 @@ if __name__ == '__main__':
     cli.add_argument('--review', action='store_true', help='use the two compact evidence directories')
     cli.add_argument('--accel', choices=('kvm', 'hvf', 'tcg'))
     cli.add_argument('--qemu')
+    cli.add_argument('--verus-timeout', type=int, help='seconds per timed verifier process')
     cli.add_argument('--timeout', type=int, default=3600, help='maximum seconds per VM')
     os.umask(0o077)
     main(cli.parse_args())

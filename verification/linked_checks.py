@@ -15,6 +15,14 @@ CONTRACT_FAILURE = re.compile(
 )
 
 
+def verus_timeout(env):
+    """Bound elapsed time per verifier process independently of the solver budget."""
+    seconds = int(env.get("KERUBA_VERUS_TIMEOUT", "60"))
+    if seconds <= 0:
+        raise ValueError("KERUBA_VERUS_TIMEOUT must be a positive number of seconds")
+    return seconds
+
+
 def check_mutations(command, env, scratch, inputs, mutations):
     for path in inputs:
         (scratch / path.parent).mkdir(parents=True, exist_ok=True)
@@ -24,7 +32,7 @@ def check_mutations(command, env, scratch, inputs, mutations):
     for path, name, original, change in mutations:
         for file, body in inputs.items():
             (scratch / file).write_text(body.replace(original, change) if file == path else body)
-        result = subprocess.run(command, cwd=scratch, env=env, text=True, timeout=60,
+        result = subprocess.run(command, cwd=scratch, env=env, text=True, timeout=verus_timeout(env),
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if (result.returncode != 1 or path.name not in result.stdout
                 or not CONTRACT_FAILURE.search(result.stdout)
@@ -62,7 +70,7 @@ def verify(source, proof, mutations, test_filter, minimum, *,
         command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(proof)]
         if cfg is not None:
             command[1:1] = ["--cfg", cfg]
-        subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=60)
+        subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=verus_timeout(env))
         with tempfile.TemporaryDirectory(prefix=f"keruba-{source.stem}-") as directory:
             check_mutations(command, env, Path(directory), inputs, mutations)
             env["CARGO_TARGET_DIR"] = directory
@@ -87,7 +95,7 @@ def verify_both_abis(source, proof, mutations, required):
     try:
         verus, host, env = pinned()
         command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(proof)]
-        subprocess.run(command, cwd=ROOT, env=env, timeout=60, check=True)
+        subprocess.run(command, cwd=ROOT, env=env, timeout=verus_timeout(env), check=True)
         inputs = {path: (ROOT / path).read_text() for path in (source, proof)}
         with tempfile.TemporaryDirectory(prefix=f"keruba-{source.stem}-") as folder:
             scratch = Path(folder)

@@ -17,7 +17,7 @@ LEAF = Path("kernel/linux/src/user_leaf.rs")
 SERVER_LEAF = Path("kernel/linux/src/server_leaf.rs")
 RECORD = Path("kernel/linux/src/retirement.rs")
 sys.path.insert(0, str(ROOT / "verification"))
-from linked_checks import check_mutations as require_rejections
+from linked_checks import check_mutations as require_rejections, verus_timeout
 
 RECORD_MUTATIONS = (
     (RECORD, "writeable text", "Perm::Write => !text,", "Perm::Write => true,"),
@@ -83,7 +83,7 @@ def check_mutations(command, env):
             if source.count(old) != 1:
                 raise ValueError(f"expected one mutation site for {title}")
             (scratch / LEAF).write_text(source.replace(old, new))
-            result = subprocess.run(command, cwd=scratch, env=env, text=True, timeout=60,
+            result = subprocess.run(command, cwd=scratch, env=env, text=True, timeout=verus_timeout(env),
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if (result.returncode != 1 or "user_leaf.rs" not in result.stdout
                     or "error: postcondition not satisfied" not in result.stdout

@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import ROOT, check_mutations, pinned
+from linked_checks import ROOT, check_mutations, pinned, verus_timeout
 
 SUITE = Path('verification/arm-bootstrap')
 SOURCE = Path('kernel/linux/src/arm_bootstrap_leaf.rs')
@@ -27,7 +27,7 @@ MUTATIONS = (
 def main():
     verus, host, env = pinned()
     command = [verus, '--no-cheating', '--crate-type=lib', '--triggers-mode', 'silent', str(INPUTS[-1])]
-    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=60)
+    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=verus_timeout(env))
     inputs = {file: (ROOT / file).read_text() for file in INPUTS}
     with TemporaryDirectory(prefix='keruba-arm-bootstrap-') as directory:
         check_mutations(command, env, Path(directory), inputs, MUTATIONS)

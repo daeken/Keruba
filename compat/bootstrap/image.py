@@ -73,7 +73,7 @@ def installed(staging, args):
     put(args.busybox, 'bin/busybox')
     symlink('sbin/init', '/bin/busybox')
     link_programs('bin', ('sh', 'sync', 'ls', 'pwd', 'cat', 'mkdir', 'rm', 'mv', 'cp', 'date',
-                          'sleep', 'echo', 'true', 'false', 'ln', 'touch', 'chmod', 'grep', 'sed',
+                          'sleep', 'echo', 'true', 'false', 'ln', 'touch', 'chmod', 'grep', 'sed', 'tee',
                           'mount', 'umount', 'uname', 'ps', 'kill', 'dmesg', 'df', 'du'), 'busybox')
     link_programs('usr/bin', ('env', 'basename', 'dirname', 'awk', 'head', 'tail', 'sort', 'tr',
                               'sha256sum', 'readlink', 'find', 'mktemp', 'wc', 'cut', 'stat', 'xargs'),
@@ -117,7 +117,7 @@ def installed(staging, args):
         put(lib / name, str(lib / name))
     for name in ('libc.so.6', 'libm.so.6', 'libmvec.so.1', 'libgcc_s.so.1', 'ld-linux-x86-64.so.2'):
         put(lib / name, 'lib/x86_64-linux-gnu/' + name)
-    for name in ('rustc', 'cargo'):
+    for name in ('rustc', 'cargo', 'rustdoc'):
         program(args.rust / 'bin' / name, 'opt/rust/bin/' + name)
     for src in sorted((args.rust / 'lib').glob('*.so*')):
         put(src, 'opt/rust/lib/' + src.name)
