@@ -147,7 +147,6 @@ pub struct MountIdentity {
     pub major: u32,
     pub minor: u32,
 }
-#[cfg(feature = "disk")]
 impl Vfs<'_> {
     pub fn in_devpts(&self, node: Node, pts: Option<Node>) -> bool {
         // devpts is flat. The slave nodes and ptmx are character devices,
@@ -155,6 +154,7 @@ impl Vfs<'_> {
         pts.is_some_and(|p| node == p || self.inode(node).is_ok_and(|i| i.parent == p))
     }
 
+    #[cfg(feature = "disk")]
     pub fn mount_identity(&self, node: Node, pts: Option<Node>) -> MountIdentity {
         let (id, root, major, minor) = if self.in_proc(node) {
             (3, self.proc_root() == Some(node), 0, 2)
@@ -299,7 +299,6 @@ impl Vfs<'_> {
         Ok(())
     }
 
-    #[cfg(feature = "disk")]
     pub fn in_proc(&self, node: Node) -> bool {
         node.special() || self.proc_root == Some(node)
     }

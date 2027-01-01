@@ -455,7 +455,6 @@ impl Kernel<'_> {
                 self.task().caps.require(system::caps::SYS_ADMIN)?;
                 self.mount(a)
             }
-            #[cfg(feature = "disk")]
             43 | 44 => self.fs_statfs(num, a),
             #[cfg(feature = "disk")]
             47 => self.fs_call(num, a),

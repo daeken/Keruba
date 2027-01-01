@@ -13,7 +13,6 @@ mod propagation;
 #[derive(Default)]
 pub(crate) struct Mounts {
     pts: Option<Node>,
-    #[cfg(feature = "disk")]
     pub pts_flags: usize,
     #[cfg(feature = "disk")]
     pub(crate) epoch: u64,
@@ -30,7 +29,6 @@ impl Mounts {
         Self {
             pts: None,
             cmdline,
-            #[cfg(feature = "disk")]
             pts_flags: 0,
             #[cfg(feature = "disk")]
             epoch: 0,
@@ -254,10 +252,7 @@ impl Kernel<'_> {
                 self.fs.insert_newc(entry)?;
                 self.files.ptys.set_slave_mode(mode);
                 self.mounts.pts = Some(root);
-                #[cfg(feature = "disk")]
-                {
-                    self.mounts.pts_flags = flags & PROC_FLAGS;
-                }
+                self.mounts.pts_flags = flags & PROC_FLAGS;
             }
             _ => return Err(19),
         }

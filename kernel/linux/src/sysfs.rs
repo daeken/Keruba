@@ -965,7 +965,6 @@ impl Kernel<'_> {
         Ok(stat)
     }
 
-    #[cfg(feature = "disk")]
     pub(crate) fn fs_statfs(&mut self, num: usize, a: [usize; 6]) -> Result<usize, i32> {
         let node = if num == 44 {
             self.fs_fd_node(a[0] as i32, EINVAL)?
@@ -975,7 +974,7 @@ impl Kernel<'_> {
             self.fs.lookup(self.process().cwd, &path[..len], true)?
         };
         let stats = if self.fs.in_devpts(node, self.mounts.pts()) {
-            vfs::disk::FsStats {
+            vfs::FsStats {
                 magic: 0x1cd1,
                 flags: self.mounts.pts_flags as u64,
                 ..Default::default()
@@ -1236,8 +1235,7 @@ fn encoded_device(major: u32, minor: u32) -> u64 {
 
 // Both LP64 ABIs use 64-bit words and a pair of 32-bit integers for f_fsid.
 // Include ST_VALID alongside the effective flags of this mount.
-#[cfg(feature = "disk")]
-fn statfs_bytes(s: vfs::disk::FsStats) -> [u8; 120] {
+fn statfs_bytes(s: vfs::FsStats) -> [u8; 120] {
     let mut out = [0; 120];
     let words = [
         u64::from(s.magic),
@@ -1402,10 +1400,9 @@ fn decode_time(bytes: &[u8], now: vfs::Timespec) -> Result<Option<vfs::Timespec>
 mod tests {
     use super::*;
 
-    #[cfg(feature = "disk")]
     #[test]
     fn statfs_has_lp64_word_order_and_zeroed_padding() {
-        let stats = vfs::disk::FsStats {
+        let stats = vfs::FsStats {
             magic: 0xef53,
             id: 0x1122334455667788,
             blocks: 4076,

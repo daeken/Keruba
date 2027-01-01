@@ -148,6 +148,30 @@ fn initrd_quotas_distinguish_entries_from_inodes_and_recover_space() {
 }
 
 #[test]
+fn ram_statfs_counts_retained_extents_and_releases_them_after_close() {
+    let mut arena = [0; 8192];
+    let mut fs = Vfs::new(&mut arena);
+    let empty = fs.statfs(ROOT).unwrap();
+    assert_eq!(
+        (empty.magic, empty.blocks, empty.free, empty.available),
+        (0x0102_1994, 2, 2, 2)
+    );
+    assert_eq!(empty.files, MAX_INODES as u32);
+    assert_eq!(empty.free_files, empty.files - 1);
+    let f = create(&mut fs, ROOT, b"held", 0o600);
+    fs.write(f, 0, &[0x55; 4096], false).unwrap();
+    let occupied = fs.statfs(f).unwrap();
+    assert_eq!(occupied.free_files, empty.free_files - 1);
+    assert_eq!(occupied.free, 1);
+    assert_eq!(occupied.free, occupied.available);
+    fs.unlink(ROOT, b"held", false).unwrap();
+    assert_eq!(fs.statfs(ROOT).unwrap(), occupied);
+    fs.release(f).unwrap();
+    assert_eq!(fs.statfs(ROOT).unwrap(), empty);
+    assert_eq!(fs.statfs(f), Err(ENOENT));
+}
+
+#[test]
 fn archive_entries_keep_bytes_types_and_ownership_without_requiring_parent_order() {
     let mut ram = [0xcc; 8192];
     let mut fs = Vfs::new(&mut ram);

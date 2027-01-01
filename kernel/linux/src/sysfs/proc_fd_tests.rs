@@ -66,6 +66,45 @@ fn assert_entries(k: &mut Kernel<'_>, dir: usize, expected: &[&[u8]]) {
 }
 
 #[test]
+fn initrd_statfs_and_fstatfs_agree_on_ram_and_proc() {
+    let mut arena = [0; 3 * keruba_linux::layout::PAGE];
+    let mut k = kernel(&mut arena);
+    mount_proc(&mut k);
+    for (path, magic) in [
+        (b"/\0".as_slice(), 0x0102_1994u64),
+        (b"/init\0", 0x0102_1994),
+        (b"/proc\0", 0x9fa0),
+        (b"/proc/uptime\0", 0x9fa0),
+    ] {
+        let fd = open(&mut k, path, O_PATH).unwrap();
+        let mut by_name = [0u8; 120];
+        assert_eq!(syscall(&mut k, (43, 137), [USER, OUT, 0, 0, 0, 0]), Ok(0));
+        k.copyin(OUT, &mut by_name).unwrap();
+        assert_eq!(&by_name[..8], &magic.to_le_bytes());
+        k.copyout(OUT, &[0xa5; 120]).unwrap();
+        assert_eq!(syscall(&mut k, (44, 138), [fd, OUT, 0, 0, 0, 0]), Ok(0));
+        let mut by_fd = [0u8; 120];
+        k.copyin(OUT, &mut by_fd).unwrap();
+        assert_eq!(by_name, by_fd);
+        assert_eq!(syscall(&mut k, (57, 3), [fd, 0, 0, 0, 0, 0]), Ok(0));
+        assert_eq!(
+            syscall(&mut k, (44, 138), [fd, OUT, 0, 0, 0, 0]),
+            Err(EBADF)
+        );
+    }
+    k.copyout(USER, b"/missing\0").unwrap();
+    assert_eq!(
+        syscall(&mut k, (43, 137), [USER, OUT, 0, 0, 0, 0]),
+        Err(ENOENT)
+    );
+    k.copyout(USER, b"/\0").unwrap();
+    assert_eq!(
+        syscall(&mut k, (43, 137), [USER, 0, 0, 0, 0, 0]),
+        Err(EFAULT)
+    );
+}
+
+#[test]
 fn worker_can_list_and_reopen_shared_proc_descriptors() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);

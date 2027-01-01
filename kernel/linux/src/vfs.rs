@@ -24,6 +24,8 @@ mod resident;
 pub mod resolve;
 #[cfg(keruba_shared)]
 mod shared;
+mod space;
+pub use space::FsStats;
 mod tables;
 #[cfg(feature = "disk")]
 pub mod tmpfs;

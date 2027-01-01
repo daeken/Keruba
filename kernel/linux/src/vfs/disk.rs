@@ -14,7 +14,7 @@ mod range;
 mod record;
 mod remount;
 mod space;
-pub use space::FsStats;
+pub use super::FsStats;
 #[cfg(test)]
 mod tests;
 mod writeback;

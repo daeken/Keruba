@@ -580,6 +580,13 @@ name or inode beyond either quota fails with `ENOSPC`. Unlinking
 the last name of an unreferenced inode frees both slots. A rejected
 archive stops the boot before init. No block device is required.
 
+The archive profile supports `statfs` and `fstatfs` for the RAM root,
+proc and devpts on both ABIs. The root reports tmpfs. Free space counts
+whole 4 KiB blocks outside the extents held by live files. Unlinking a
+file still held by a descriptor releases its space on final close.
+Alpine's `apk` uses the filesystem type to warn when a local package
+would be lost at shutdown.
+
 The `fcntl` byte-range table supports both traditional process locks and
 Linux open-file-description locks (`F_OFD_GETLK`, `F_OFD_SETLK` and
 `F_OFD_SETLKW`). The two kinds conflict with each other. Classic locks belong to
