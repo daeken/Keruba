@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Check the 1 January 2027 bootstrap results using only the saved records."""
+import argparse
 import json
 from pathlib import Path
 import sys
@@ -12,6 +13,7 @@ import ext4_cases
 from fixture import digest
 import linked
 import native
+import provenance
 from review import proof_results, require, review
 
 COMMIT = '4f701da821f7d87465d166659cbff473e9bace20'
@@ -19,13 +21,15 @@ TREE = 'c5709236c2a141b0e87711b3042dc5df50fd7cee'
 CONTROL = 'c5b9d1de31a4c299f0ede9ebe74a1c613b4b7c638168839f504ea2953996d326'
 MEMORY = 'bf1092925733e6f1c5266ab77b7634e64074c46129d61f4c14c6494030478d0e'
 STANDALONE = 'db5a6f4d3c7c7220919cf482eba14be7eead41d073662d8fda0786038ff447e0'
+# The first two builds used scripts published just after the source revision.
+FIRST_BUILDER = '86a2db5222f38dbb92139017c26bcfd42e4afe58'
 MACHINES = {
     'aarch64': ('2b036c3e598c2d2ad5acadb5abd5de7ec6ef3a64d100beff24cf8015ea8056b2', 560),
     'x86_64': ('e94813cc8ddc491a13f65176fd3fa3804b08f83d42021dcd7e6d3ebb25a22b53', 568),
 }
 
 
-def compare(directory, commit, tree, control, machines, *, cold, totals=None, edits=None):
+def compare(directory, commit, tree, control, machines, *, cold, git=False, totals=None, edits=None):
     """Check a complete chain at a single public revision against native Linux."""
     proof = directory / 'linux-verus.txt'
     require(digest(proof) == control, 'changed Linux proof control')
@@ -41,12 +45,16 @@ def compare(directory, commit, tree, control, machines, *, cold, totals=None, ed
         source = review(machine / 'cycle', commit, tree, kernel, expected_arch=arch,
                         expected_cold=cold, expected_proofs='all')
         require(source['runs']['boot']['verified'] == expected, 'guest counts differ from Linux')
+        if git:
+            provenance.check_source(source, json.loads((machine / 'cycle/tools.json').read_text()))
         fetched = len(source['runs']['second'].get('crates', ()))
         print(arch, source['bytes'], 'bytes, two matching rebuilds,', fetched,
               'crates fetched per build, all proof configurations match Linux')
         if edits and arch in edits:
             require(digest(machine / 'edit/record.json') == edits[arch], 'rebuild record changed')
             result = edit.check(machine / 'edit', source)
+            if git:
+                provenance.check_edit(result, (machine / 'edit/edit.serial.txt').read_text())
             print(arch, edit.label(result['token']), 'booted, restored and booted the original bytes')
         if totals and arch in totals:
             count, native_hash, ext4_hash = totals[arch]
@@ -66,7 +74,9 @@ def compare(directory, commit, tree, control, machines, *, cold, totals=None, ed
                   len(images), 'matching images, both binaries match')
 
 
-def check(here=HERE):
+def check(here=HERE, *, git=False):
+    if git:
+        provenance.fsck()
     control = here / 'linux-verus.txt'
     require(digest(control) == CONTROL, 'Linux proof control changed')
     expected = proof_results(control.read_text(), 'all', COMMIT)
@@ -77,6 +87,9 @@ def check(here=HERE):
         source = review(machine / 'cycle', COMMIT, TREE, kernel, expected_arch=arch,
                         expected_proofs='all')
         source.setdefault('arch', 'x86_64')
+        if git:
+            provenance.check_source(source, json.loads((machine / 'cycle/tools.json').read_text()),
+                                    builder=FIRST_BUILDER)
         require(source['runs']['boot']['verified'] == expected, f'{arch} differs from Linux')
         tests = native.check_record(machine / 'native', source)
         require(sum(row['passed'] for row in tests.values()) == passed and
@@ -118,7 +131,7 @@ def check(here=HERE):
                     'e94813cc8ddc491a13f65176fd3fa3804b08f83d42021dcd7e6d3ebb25a22b53',
                     'f0984423a442a546db1be2b677af49de771ab6ee6f61180119bf731b26086d85',
                 ),
-            }, cold=False,
+            }, cold=False, git=git,
             edits={'x86_64': '282b01256dfe553faa4abac201be1230493987d848c708023fa25644be08ab8c'})
 
     compare(here / 'cold-first',
@@ -129,7 +142,7 @@ def check(here=HERE):
                     '4132eeb581440f8b0c8316228156bd6d811826ca05fb2198a6908fbf63215ad0',
                     '78848563b921b9651d04492c547da37be63fe15e256e4deaa3f94b11b12390d5',
                 ),
-            }, cold=True)
+            }, cold=True, git=git)
 
     compare(here / 'cold',
             'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3',
@@ -139,7 +152,7 @@ def check(here=HERE):
                     'f4e618af31a88fadd6353eed47d9048b380a1f3d77560c3790f961e3b142ef5b',
                     '0e599e3105884cbbce05013840ccafb232f85e0ba3cfe7613a1ed30e4241aa67',
                 ),
-            }, cold=True,
+            }, cold=True, git=git,
             totals={
                 'aarch64': (
                     584,
@@ -151,6 +164,12 @@ def check(here=HERE):
                 'aarch64': '8bc8fddc0b4ac42496be29e314e0dc5947e0f66d3a3303a93dd5912ca55d6f4e',
             })
 
+    if git:
+        print('Git objects, source trees, locked inputs and version edits match the recorded builds')
+
 
 if __name__ == '__main__':
-    check()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--git', action='store_true',
+                        help='also check the source trees and version edits against a full local clone')
+    check(git=parser.parse_args().git)

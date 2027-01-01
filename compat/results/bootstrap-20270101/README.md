@@ -70,6 +70,15 @@ From the repository root, with Python 3.11 or newer, run
 python3 -B compat/results/bootstrap-20270101/check.py
 ```
 
+With a full Git clone, add `--git` to run `git fsck`, check each
+commit's root tree and read the pinned lockfiles and build scripts
+from the local object database. This also reconstructs the source
+edits and checks their SHA-256 values, the line numbers and both
+Git object IDs shown by the guest diffs. The first build disks used
+scripts later published in [`86a2db5`](https://github.com/daeken/Keruba/commit/86a2db5222f38dbb92139017c26bcfd42e4afe58).
+The later disks used scripts from their recorded source revisions.
+Neither mode fetches objects or starts a VM.
+
 The checker requires the pinned source, release digests, startup
 arguments, guest commands, per-command exit status, proof results and
 clean read-only ext4 reports. It connects the separate native test

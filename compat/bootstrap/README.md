@@ -286,7 +286,7 @@ ignored tests and boots the resulting journal snapshots.
 Run the offline regression checks with the following command.
 
 ```sh
-python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases compat.bootstrap.test_edit compat.bootstrap.test_gate compat.bootstrap.test_shell
+python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases compat.bootstrap.test_edit compat.bootstrap.test_gate compat.bootstrap.test_shell compat.bootstrap.test_provenance
 ```
 
 The tests check both kernel identities. They reject a
