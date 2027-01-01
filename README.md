@@ -8,6 +8,12 @@ and gives you a local Bash prompt with Python 3.14.4. Alpine starts
 OpenRC, lets you log in over SSH and installs packages with `apk`.
 Both distributions boot from writable ext4 disks.
 
+**Keruba has run on a physical [Jetson AGX Xavier](compat/results/xavier-20270101/README.md).**
+Our first [8 KiB hardware probe](kernel/xavier/README.md) started
+directly on the CPU, printed its registers over serial and reset the
+board. [Read the first boot](compat/results/xavier-20270101/first-attempt.txt).
+The distribution boots and self-builds described here use QEMU.
+
 **[Keruba can build itself](#building-inside-keruba)** on both architectures.
 It fetches its source from GitHub, builds the kernel with Rust, and boots
 the result. The rebuilt kernel can run the project's tests and proofs.

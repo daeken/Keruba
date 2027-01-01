@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "source": "077d4d937015c13e27d1ac4d0ced118f47742c21",
+  "selected_utc": "2027-01-01T20:02:04Z",
+  "board": "Jetson AGX Xavier (Tegra194)",
+  "image": {
+    "bytes": 8192,
+    "sha256": "f0ac243f6bc87bab62b504d0b3fc0459d7cc024fb368fe9a557004e93a8d4160"
+  },
+  "raw": {
+    "bytes": 81964,
+    "sha256": "a402e76ebce6ee56c68ea73b4e2a570dc1750e2f41e7f28cee34ccfa585b284b"
+  },
+  "output": {
+    "bytes": 236,
+    "sha256": "2e750fb0535b78a49efbdba0380f4c62015bb3621a5b0b36eb4be073f2e6b48e",
+    "start": 43951,
+    "end": 44187
+  },
+  "excerpt": {
+    "bytes": 1102,
+    "sha256": "12d34f9cf79b9d55d682dc9057c42c22c447076d61ef4f64ca46c58f70869ee0",
+    "ranges": [
+      [
+        7565,
+        7597
+      ],
+      [
+        7624,
+        7668
+      ],
+      [
+        37746,
+        38067
+      ],
+      [
+        38923,
+        38964
+      ],
+      [
+        43848,
+        44187
+      ],
+      [
+        44191,
+        44241
+      ],
+      [
+        51709,
+        51753
+      ],
+      [
+        81831,
+        81964
+      ]
+    ]
+  }
+}

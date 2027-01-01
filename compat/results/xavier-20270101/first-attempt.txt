@@ -1,0 +1,35 @@
+[0001.136] I> Welcome to Cboot
+[… omitted …]
+[0001.136] I> Cboot Version: t194-cfa2bc91
+[… omitted …]
+[0015.266] I> L4T boot options
+[0015.268] I> [1]: "primary kernel"
+[0015.272] I> [2]: "Keruba serial"
+[0015.275] I> Enter choice:
+[0019.896] I> Selected option: 2
+[0019.896] I> Loading kernel ...
+[0019.897] I> Loading kernel binary from rootfs ...
+[0019.897] I> rootfs path: /sdmmc_user/boot/Keruba-serial.Image
+[… omitted …]
+[0026.190] I> restore load_size to 8192
+[… omitted …]
+[0026.752] I> tegrabl_load_kernel_and_dtb: Done
+[0026.774] I> Kernel EP: 0x80080000, DTB: 0x91000000
+
+Keruba / AArch64
+Jetson AGX Xavier / Tegra194 / TCU
+EL2  MIDR 0x000000004e0f0040  MPIDR 0x0000000080000000
+Image 0x0000000080080000  FDT bytes 0x00000000000475f1
+Counter Hz 0x0000000001dcd650
+Keruba serial OK
+PSCI SYSTEM_RESET
+[… omitted …]
+Shutdown state requested 1
+Rebooting system ...
+[… omitted …]
+[0001.137] I> Cboot Version: t194-cfa2bc91
+[… omitted …]
+[0015.334] I> L4T boot options
+[0015.337] I> [1]: "primary kernel"
+[0015.340] I> [2]: "Keruba serial"
+[0015.343] I> Enter choice:

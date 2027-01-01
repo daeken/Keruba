@@ -32,6 +32,14 @@ restartable signal handler, the newer timed wait checks the value
 again where the older interface returns `EINTR`. The Linux controls
 caught an incorrect test expectation before we changed Keruba.
 
+## Physical hardware
+
+On the [first attempt](../compat/results/xavier-20270101/README.md),
+CBoot started an 8 KiB standalone Keruba image on a Jetson AGX
+Xavier at EL2. The boot CPU used the Tegra194 serial mailbox and
+called PSCI to restart the board. The Linux-compatible kernel runs
+in the separate QEMU tests below.
+
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)
