@@ -119,6 +119,11 @@ cache and optionally Verus and Z3. The host supplies QEMU, copies
 the disk and extracts each kernel after shutdown. The guest fetches
 the source and runs the build. The Rust compiler is a trusted input.
 
+Once you have the build disk, you can [open a shell on the rebuilt
+kernel](compat/bootstrap/README.md#work-in-the-rebuilt-kernel). It
+boots a private copy with the checkout and compiler ready. Type
+`exit` to save it and add `--resume` to continue after a reboot.
+
 Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`
 for q35 or `bash scripts/linux_build.sh --bootstrap` for AArch64 virt.
 Both use 3 GiB of RAM, a larger mmap area and an expanded file cache.

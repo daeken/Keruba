@@ -166,6 +166,55 @@ The proofs cover [recorded contracts](../../verification/profiles.md).
 The [host gate](../../docs/verification.md) also runs native tests and
 checks that intentionally incorrect variants fail verification.
 
+## Work in the rebuilt kernel
+
+The [interactive shell](shell.py) boots the actual second kernel on
+a private, writable copy of its build disk. Use a completed cycle
+directory on a trusted host. You need the original `second/kernel`,
+`second/root.img`, and `evidence/`. The public text records alone are
+insufficient. The host needs QEMU and `e2fsck`.
+
+```sh
+python3 -B compat/bootstrap/shell.py run-arm work-arm "$commit" "$tree"
+```
+
+At the `builder#` prompt, try these commands on a disk with Verus.
+
+```sh
+uname -a
+cd /work/Keruba
+git remote get-url origin
+git rev-parse HEAD
+git status --short
+sha256sum /work/kernel
+rustc -V
+python3 -B compat/bootstrap/prove.py --only range
+printf '%s\n' 'fn main() { println!("Hello from Keruba!"); }' >/work/hello.rs
+rustc /work/hello.rs -o /work/hello
+/work/hello
+exit
+```
+
+`exit` shuts down the VM. The host checks the filesystem without
+repairing it and saves the disk hash in the workspace. Start the same
+kernel with your edits and run `/work/hello` again.
+
+```sh
+python3 -B compat/bootstrap/shell.py run-arm work-arm "$commit" "$tree" --resume
+```
+
+Use the corresponding x86-64 directories for a KVM run. To change
+hosts, supply `--accel` and optionally `--qemu`. Supply `--sha256` with
+the expected kernel digest for another identity check. The workspace
+survives shutdown, including edits outside Git. The original build disk
+remains unchanged. If a session ends abnormally, the runner leaves the
+disk in place and refuses to resume an unverified copy. Preserve it for
+inspection and use a new workspace for a fresh copy.
+
+The session runs as root. Outbound access is disabled unless you
+request `--outbound` on **that boot**. The host does not forward any
+ports. Keep credentials off this experimental system.
+
 ## Change the kernel and boot the change
 
 The [edit test](edit.py) starts from a private copy of the second
@@ -237,7 +286,7 @@ ignored tests and boots the resulting journal snapshots.
 Run the offline regression checks with the following command.
 
 ```sh
-python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases compat.bootstrap.test_edit compat.bootstrap.test_gate
+python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases compat.bootstrap.test_edit compat.bootstrap.test_gate compat.bootstrap.test_shell
 ```
 
 The tests check both kernel identities. They reject a
