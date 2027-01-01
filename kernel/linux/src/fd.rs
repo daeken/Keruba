@@ -212,12 +212,13 @@ impl Pipe {
     }
 }
 
-/// The process retains this value after its last descriptor table closes.
-/// Keep the packed representation and validation the same in either state.
-#[derive(Clone, Copy)]
+/// One process limit, mirrored in its live tables for allocation checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileLimit([u16; 2]);
 
 impl FileLimit {
+    pub const INITIAL: Self = Self([MAX_FDS as u16; 2]);
+
     pub fn pair(self) -> (u64, u64) {
         let [soft, hard] = self.0;
         (u64::from(soft), u64::from(hard))
@@ -244,7 +245,7 @@ impl Fds {
     pub const fn new() -> Self {
         Self {
             entries: [None; MAX_FDS],
-            limit: FileLimit([MAX_FDS as u16; 2]),
+            limit: FileLimit::INITIAL,
             record_owner: 0,
         }
     }

@@ -20,9 +20,17 @@ used the same test images. At `5e3a5b3` x86-64 failed all six. Changing
 the stack and data limits in `0740458` fixed 01–04 on both architectures.
 Cases 05 and 06 still returned `ESRCH` from file limit operations. The
 descriptor table had already been released by the thread being queried.
-Keruba now follows the surviving sibling's table and saves the final
-limit pair until wait reaps the process. No table or descriptors have
-to stay open for this.
+The initial fix followed a surviving sibling's table and saved the limit
+on final close. A thread can also request its own descriptor table with
+`close_range(CLOSE_RANGE_UNSHARE)`. Closing one such table can happen
+while other threads are still running.
+
+Keruba now keeps `RLIMIT_NOFILE` on the process until wait reaps it.
+All live tables in that process use the same limit for allocation.
+[Hosted tests](../../kernel/linux/src/process/tests/limits.rs) split the
+table, change the limit through different thread IDs and exercise fork,
+exec and both exit orders. The six archived guest cases above predate
+these additional checks.
 
 Keruba still caps the initial stack at 512 KiB. A soft limit takes effect
 at the next exec. Existing mappings stay in place. The new stack must

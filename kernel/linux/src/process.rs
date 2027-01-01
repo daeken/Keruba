@@ -182,6 +182,7 @@ impl Kernel<'_> {
             oom_score_adj: process.oom_score_adj,
             umask: process.umask,
             stack_limit: process.stack_limit,
+            nofile: process.nofile,
             dispositions: process.dispositions.fork(),
             ..Process::new(pid, process.pid)
         };
@@ -392,7 +393,7 @@ impl Kernel<'_> {
         let task = &mut self.tasks[i];
         let process = &mut self.processes[task.group];
         if let Some(mut fds) = self.tables.release(task.fd_table) {
-            assert!(process.exited_nofile.replace(fds.limit).is_none());
+            assert_eq!(fds.limit, process.nofile);
             self.files
                 .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
                 .unwrap();
@@ -421,6 +422,12 @@ impl Kernel<'_> {
         self.spaces.assert_owners(&self.tasks, |task| task.mm);
         self.tables.assert_owners(&self.tasks, |task| task.fd_table);
         self.processes.assert_owners(&self.tasks);
+        for task in self.tasks.iter().filter(|t| t.active()) {
+            assert_eq!(
+                self.tables[task.fd_table].limit,
+                self.processes[task.group].nofile
+            );
+        }
     }
 
     /// Called only after every worker has returned its root. No thread will

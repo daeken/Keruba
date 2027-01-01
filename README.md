@@ -72,7 +72,9 @@ the main thread exit while a worker stays alive.
 happens when a worker changes the stack limit, starts another program
 or outlives the main thread. Ubuntu's glibc picked up the requested
 192 KiB default in the new program and used it for a real worker.
-Keruba still caps the initial stack at 512 KiB. [A Verus proof](verification/exec-stack/README.md)
+Threads can also separate their file descriptors with `close_range`.
+They still share one limit on open files, even when the thread that
+created the process has exited. Keruba still caps the initial stack at 512 KiB. [A Verus proof](verification/exec-stack/README.md)
 checks that the initial data fits the byte limit before the kernel
 rounds the mapping to whole pages.
 

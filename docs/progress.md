@@ -242,6 +242,17 @@ passed, including requeue and a process-shared condition wait. The
 cover removing a waiter at exit, refilling the whole bank and using a
 recycled task slot with a fresh backing identity.
 
+## File limits after a descriptor-table split
+
+Two new [hosted tests](../kernel/linux/src/process/tests/limits.rs)
+failed at `4ff867b`. A worker changed its soft limit from 64 to zero and
+the leader still saw 64. Releasing the first independent table also
+recorded an exit-only limit while live process members remained.
+The limit now stays on the process through reaping. CPU 0 updates the
+allocation limit in every live table in the same group. Fork copies
+the value and a later change in the parent leaves the child alone.
+The ownership check compares every active table with its process.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution

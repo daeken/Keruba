@@ -39,8 +39,9 @@ pub(crate) struct Process {
     pub oom_score_adj: procfs::OomScoreAdj,
     pub umask: u32,
     pub stack_limit: crate::system::StackLimit,
-    // Present from final table release until the process is reaped.
-    pub exited_nofile: Option<keruba_linux::fd::FileLimit>,
+    // close_range(UNSHARE) splits descriptor tables within a process.
+    // The limit belongs to the process until its status is reaped.
+    pub nofile: keruba_linux::fd::FileLimit,
     pub dispositions: keruba_linux::signal::Dispositions,
     pub stop_event: Option<u32>,
     pub killed: bool,
@@ -67,7 +68,7 @@ impl Process {
             oom_score_adj: procfs::OomScoreAdj::ZERO,
             umask: 0o022,
             stack_limit: crate::system::StackLimit::INITIAL,
-            exited_nofile: None,
+            nofile: keruba_linux::fd::FileLimit::INITIAL,
             dispositions: keruba_linux::signal::Dispositions::new(),
             stop_event: None,
             killed: false,
@@ -116,7 +117,6 @@ impl Processes {
             let active: [bool; TASKS] =
                 core::array::from_fn(|i| tasks[i].active() && tasks[i].group == group);
             assert!(process.members.matches(&active), "wrong live thread slots");
-            assert_eq!(process.exited_nofile.is_some(), process.members.is_empty());
             assert_eq!(
                 process.members.is_empty(),
                 matches!(leader.state, crate::State::Zombie(_))

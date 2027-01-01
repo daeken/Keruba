@@ -61,26 +61,17 @@ impl Kernel<'_> {
         self.prlimit(0, resource, set, 0)
     }
 
-    // The original leader slot is reserved until wait. If that thread
-    // exited first, its siblings still share the one live descriptor table.
-    // On final exit the process keeps only the values, never a table key.
-    fn descriptor_limit(&mut self, target: usize) -> &mut keruba_linux::fd::FileLimit {
-        let task = &self.tasks[target];
-        let active = match task.state {
-            State::LeaderExited(_) => self
-                .tasks
-                .iter()
-                .find(|peer| peer.group == task.group && peer.active())
-                .expect("departed leader has a live peer"),
-            State::Zombie(_) => {
-                return self.processes[task.group]
-                    .exited_nofile
-                    .as_mut()
-                    .expect("zombie has released its last descriptor table");
+    /// CPU 0 owns both tables. A split file table still uses the same
+    /// process limit. A zombie retains the limit without owning any table.
+    fn set_nofile(&mut self, group: crate::GroupId, soft: u64, hard: u64) -> Result<(), i32> {
+        let process = &mut self.processes[group];
+        process.nofile.set(soft, hard)?;
+        for task in &self.tasks {
+            if task.group == group && task.active() {
+                self.tables[task.fd_table].limit = process.nofile;
             }
-            _ => task,
-        };
-        &mut self.tables[active.fd_table].limit
+        }
+        Ok(())
     }
 
     pub(super) fn prlimit(
@@ -102,7 +93,7 @@ impl Kernel<'_> {
         let previous = if resource == RLIMIT_STACK {
             self.processes[group].stack_limit.pair()
         } else if resource == RLIMIT_NOFILE {
-            self.descriptor_limit(task).pair()
+            self.processes[group].nofile.pair()
         } else {
             let fixed = fixed_limit(resource)?;
             (fixed, fixed)
@@ -124,7 +115,7 @@ impl Kernel<'_> {
                 if requested.1 > previous.1 {
                     self.task().caps.require(super::caps::SYS_RESOURCE)?;
                 }
-                self.descriptor_limit(task).set(requested.0, requested.1)?;
+                self.set_nofile(group, requested.0, requested.1)?;
             } else if requested != previous {
                 return Err(EPERM);
             }
