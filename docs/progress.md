@@ -32,6 +32,18 @@ The earlier count of 302 at `71023b0` omitted 14 copy mutations and
 six leaf mutations. Both suites used different log wording. These
 totals include both. The second run includes the requeue proof.
 
+One later run at `a1fd183` completed all 30 linked suites and the
+authority proof and host tests. The shell stopped during the external
+construction checks. Rust gave the expected `E0451` on
+`construct_instance.rs`, but `grep -q` closed a pipeline early and the
+writer reported a broken pipe. The summary rejected this incomplete
+run. Its log has SHA-256
+`b100ac85ffaf05d454a905d03847db261a9946c4180693fb816d549c959427c7`.
+The [runner](../scripts/authority-verify.sh) now reads the complete
+diagnostic from a file and checks the error at the start of a line.
+The saved diagnostic and a longer version passed the new check. The
+wrong error and a successful compile both failed it.
+
 ## Arm console reproducibility
 
 Two fresh multithreaded TCG series at `308d00b` found Linux control

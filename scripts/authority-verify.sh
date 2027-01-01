@@ -87,22 +87,28 @@ chmod +x "$out/tests/lib"
 
 printf '== external construction\n'
 "$verus" --no-cheating --compile --crate-type=lib --out-dir "$out/rlib" "$src"
-rlib="$(ls "$out"/rlib/*.rlib | head -n 1)"
-cp "$rlib" "$out/rlib/libauthority.rlib"
+libraries=("$out"/rlib/*.rlib)
+if [[ ${#libraries[@]} != 1 || ! -f "${libraries[0]}" ]]; then
+    echo "expected one compiled authority library" >&2
+    exit 1
+fi
+cp "${libraries[0]}" "$out/rlib/libauthority.rlib"
 
 rustc_probe=(rustc --edition 2021 --emit=metadata
     -L "dependency=$verus_dir"
     --extern "authority=$out/rlib/libauthority.rlib")
 
 expect_rejected() {
-    local probe="$1" code="$2" output
-    if output="$("${rustc_probe[@]}" -o "$out/$(basename "$probe" .rs).rmeta" "$probe" 2>&1)"; then
+    local probe="$1" code="$2" output="$out/diagnostic"
+    if "${rustc_probe[@]}" -o "$out/$(basename "$probe" .rs).rmeta" "$probe" >"$output" 2>&1; then
         echo "$probe compiled; external construction must be rejected" >&2
         exit 1
     fi
-    if ! printf '%s' "$output" | grep -q "error\[$code\]"; then
+    # With pipefail, an early grep match can otherwise turn a successful
+    # check into a broken pipe in the writer of a long diagnostic.
+    if ! grep -q "^error\[$code\]:" "$output"; then
         echo "$probe was rejected for an unexpected reason:" >&2
-        printf '%s\n' "$output" >&2
+        cat "$output" >&2
         exit 1
     fi
     printf 'rejected %s (%s)\n' "$(basename "$probe")" "$code"
