@@ -103,6 +103,25 @@ def check_downloads(lines):
             'wrong crate checksums')
 
 
+def check_compilation(output, arch, kernel):
+    """Check the complete package list between the build and its finished release."""
+    expected = [f'Compiling {name} v{version}' for name, version, _ in registry_sources(LOCK)]
+    package = '/work/Keruba/kernel/linux-net'
+    expected.append(f'Compiling keruba-network v0.1.0 ({package})')
+    if arch == 'aarch64':
+        expected.append(f'Compiling arch-aarch64 v0.1.0 ({package}/arch-aarch64)')
+    begin = output.index('== building Keruba ==')
+    end = output.index(kernel + '  /work/kernel')
+    build = output[begin + 1:end]
+    observed = [line.strip() for line in output if line.lstrip().startswith(('Compiling ', 'Finished '))]
+    require(observed and re.fullmatch(r'Finished `release` profile \[optimized\] target\(s\) in .+', observed[-1]),
+            'no finished release build')
+    require(sorted(observed[:-1]) == sorted(expected), 'different packages compiled')
+    require([line.strip() for line in build
+             if line.lstrip().startswith(('Compiling ', 'Finished '))] == observed,
+            'compiler output outside the build')
+
+
 def check_serial(text, stage, commit, tree, kernel, proofs, arch, *, cold=False):
     linux = stage == 'linux'
     steps = commands(stage, commit, proofs, cold=cold)
@@ -121,6 +140,11 @@ def check_serial(text, stage, commit, tree, kernel, proofs, arch, *, cold=False)
     require(any(line.startswith('rustc 1.100.1 ') for line in lines), 'wrong compiler')
     if stage == 'boot':
         require(blocks[0] == GUEST_RELEASE.format(arch), 'unexpected uname')
+        require(blocks[1] == 'Linux version 6.12.121-keruba Keruba Linux personality',
+                'unexpected /proc/version')
+        require(re.fullmatch(r'git version [^\n]+', blocks[2]) and
+                re.fullmatch(r'rustc 1\.100\.1 [^\n]+', blocks[3]), 'unexpected Git or Rust version')
+        require(not blocks[4], 'unexpected sample source output')
         require(blocks[5] == f'Hello from Rust on {arch}!', 'compiled program did not run')
         require(blocks[6].splitlines() == [commit, tree], 'unexpected Git output')
         require(not blocks[-1], 'unexpected output from clean-tree check')
@@ -145,8 +169,7 @@ def check_serial(text, stage, commit, tree, kernel, proofs, arch, *, cold=False)
         require(not set((EMPTY, FETCH, OFFLINE)).intersection(lines), 'unexpected cold build')
     require([line for line in blocks[0].splitlines() if line in marks] == marks,
             'missing or reordered build evidence')
-    require(any('Finished ' in s and 'release' in s and '[optimized]' in s for s in blocks[0].splitlines()),
-            'no release build')
+    check_compilation(blocks[0].splitlines(), arch, kernel)
     return {}
 
 
@@ -209,6 +232,7 @@ def review(directory, commit, tree, expected_hash=None, *, expected_arch=None, e
         root = tools['image'] if stage != 'boot' else record['runs']['second']['disk_after']
         require(row['disk_before'] == root and HASH.fullmatch(row['disk_after']),
                 f'wrong initial media for {stage}')
+        require(row['disk_after'] != root, f'unchanged disk after {stage}')
         if stage != 'boot':
             if cold:
                 require(row.get('crates') == archives(), f'{stage} persisted different crates')

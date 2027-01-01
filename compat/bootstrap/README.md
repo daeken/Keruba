@@ -153,6 +153,12 @@ python3 -B compat/bootstrap/review.py run-arm/evidence \
 ```
 
 The reviewer checks internal consistency and the supplied identities.
+It requires a fresh compile of every locked crate, Keruba itself and
+the Arm platform crate where applicable. It accepts different Cargo
+scheduling orders. Missing or duplicate builds, changes in package
+versions and a missing release result all fail review. Every VM must
+have written its own disk. The last boot checks both `uname -a` and
+`/proc/version` and must run the program it just compiled.
 A transcript alone cannot authenticate the machine that produced it.
 Full reproduction requires rerunning the guests. The compiler, initial
 Linux kernel, verifier binaries, solver, VM and host are trusted inputs.

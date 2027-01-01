@@ -59,6 +59,30 @@ class TranscriptTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check_arm('first', text.replace(before, after, 1))
 
+    def test_every_package_must_compile_once_between_checkout_and_copy(self):
+        text = (ARM / 'first.serial.txt').read_text()
+        crate = '   Compiling smoltcp v0.14.0\n'
+        platform = '   Compiling arch-aarch64 v0.1.0 (/work/Keruba/kernel/linux-net/arch-aarch64)\n'
+        variants = (text.replace(crate, ''), text.replace(crate, crate * 2),
+                    text.replace(crate, crate.replace('0.14.0', '0.14.1')),
+                    text.replace(platform, ''),
+                    text.replace(crate, '').replace('== fresh checkout ==', crate + '== fresh checkout =='))
+        for i, bad in enumerate(variants):
+            with self.subTest(variant=i), self.assertRaises(ValueError):
+                check_arm('first', bad)
+        alternative = text.replace(crate, '').replace(platform, platform + crate)
+        check_arm('first', alternative)
+
+    def test_versions_must_come_from_the_corresponding_commands(self):
+        text = (ARM / 'boot.serial.txt').read_text()
+        git = 'git version 2.53.0\n'
+        rust = 'rustc 1.100.1 (20ddd0171 2026-11-25)\n'
+        for bad in (text.replace('Linux version 6.12.121-keruba', 'Linux version 6.12.121'),
+                    text.replace(git, '').replace(rust, git + rust),
+                    text.replace(rust, '').replace(git, git + rust)):
+            with self.assertRaises(ValueError):
+                check_arm('boot', bad)
+
     def test_the_echoed_source_line_does_not_count_as_running_rust(self):
         text = (ARM / 'boot.serial.txt').read_text()
         with self.assertRaisesRegex(ValueError, 'compiled program'):
@@ -281,6 +305,14 @@ class CycleTests(unittest.TestCase):
             record = deepcopy(self.original)
             record['runs'][stage][key] = '0' * 64
             with self.subTest(stage=stage, key=key), self.assertRaises(ValueError):
+                self.check(record)
+
+    def test_each_build_and_sample_program_write_the_guest_disk(self):
+        for stage in review.STAGES:
+            record = deepcopy(self.original)
+            data = record['runs'][stage]
+            data['disk_after'] = data['disk_before']
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, 'unchanged disk'):
                 self.check(record)
 
     def test_rejects_an_online_final_boot_or_missing_proof(self):
