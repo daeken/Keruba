@@ -1,0 +1,486 @@
+{
+  "exchange": {
+    "runs": [
+      {
+        "run": "wired58-one",
+        "udp_start_utc": "2027-01-01T23:37:45.662296Z",
+        "tcp_syn_utc": "2027-01-01T23:37:45.669740Z",
+        "tcp_end_utc": "2027-01-01T23:38:45.677071Z",
+        "tcp_span_us": 60007331,
+        "tcp_frames": 1259,
+        "upload_first_payload_utc": "2027-01-01T23:37:45.672385Z",
+        "upload_last_payload_utc": "2027-01-01T23:38:45.676813Z",
+        "upload_acknowledged_bytes": 1250708,
+        "download_acknowledged_bytes": 0,
+        "zero_window": [
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:37:45.700151Z",
+            "first_zero_unacked_bytes": 7704,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:37:45.700151Z",
+            "reopen_utc": "2027-01-01T23:37:45.717714Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:37:46.757537Z",
+            "first_zero_unacked_bytes": 568,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:37:46.757537Z",
+            "reopen_utc": "2027-01-01T23:37:46.769431Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:37:46.793410Z",
+            "first_zero_unacked_bytes": 2676,
+            "zero_acks": 3,
+            "last_zero_utc": "2027-01-01T23:37:46.793720Z",
+            "reopen_utc": "2027-01-01T23:37:46.799719Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:37:48.867594Z",
+            "first_zero_unacked_bytes": 5508,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:37:48.867594Z",
+            "reopen_utc": "2027-01-01T23:37:48.878737Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:37:49.915101Z",
+            "first_zero_unacked_bytes": 8112,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:37:49.915200Z",
+            "reopen_utc": "2027-01-01T23:37:49.927536Z"
+          }
+        ]
+      },
+      {
+        "run": "wired58-fast",
+        "udp_start_utc": "2027-01-01T23:40:40.875183Z",
+        "tcp_syn_utc": "2027-01-01T23:40:40.882613Z",
+        "tcp_end_utc": "2027-01-01T23:40:41.595459Z",
+        "tcp_span_us": 712846,
+        "tcp_frames": 2677,
+        "upload_first_payload_utc": "2027-01-01T23:40:40.885252Z",
+        "upload_last_payload_utc": "2027-01-01T23:40:41.191989Z",
+        "upload_acknowledged_bytes": 2097152,
+        "download_acknowledged_bytes": 2097152,
+        "zero_window": []
+      },
+      {
+        "run": "wired58-two",
+        "udp_start_utc": "2027-01-01T23:43:12.039816Z",
+        "tcp_syn_utc": "2027-01-01T23:43:12.047296Z",
+        "tcp_end_utc": "2027-01-01T23:43:21.911560Z",
+        "tcp_span_us": 9864264,
+        "tcp_frames": 2815,
+        "upload_first_payload_utc": "2027-01-01T23:43:12.049854Z",
+        "upload_last_payload_utc": "2027-01-01T23:43:21.467174Z",
+        "upload_acknowledged_bytes": 2097152,
+        "download_acknowledged_bytes": 2097152,
+        "zero_window": [
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:43:12.076911Z",
+            "first_zero_unacked_bytes": 11356,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:43:12.076992Z",
+            "reopen_utc": "2027-01-01T23:43:12.089343Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:43:13.124926Z",
+            "first_zero_unacked_bytes": 0,
+            "zero_acks": 3,
+            "last_zero_utc": "2027-01-01T23:43:13.125222Z",
+            "reopen_utc": "2027-01-01T23:43:13.143053Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:43:14.178986Z",
+            "first_zero_unacked_bytes": 2676,
+            "zero_acks": 3,
+            "last_zero_utc": "2027-01-01T23:43:14.179270Z",
+            "reopen_utc": "2027-01-01T23:43:14.188390Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:43:15.220427Z",
+            "first_zero_unacked_bytes": 2272,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:43:15.220660Z",
+            "reopen_utc": "2027-01-01T23:43:15.232776Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:43:16.265881Z",
+            "first_zero_unacked_bytes": 14276,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:43:16.265881Z",
+            "reopen_utc": "2027-01-01T23:43:16.277534Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:43:18.346763Z",
+            "first_zero_unacked_bytes": 6408,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:43:18.346763Z",
+            "reopen_utc": "2027-01-01T23:43:18.368678Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:43:19.405663Z",
+            "first_zero_unacked_bytes": 12816,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:43:19.405663Z",
+            "reopen_utc": "2027-01-01T23:43:19.414565Z"
+          }
+        ]
+      }
+    ],
+    "ping_groups": [
+      {
+        "start_utc": "2027-01-01T23:37:41.069253Z",
+        "end_utc": "2027-01-01T23:37:42.308654Z",
+        "payload_bytes": 56,
+        "sent": 5,
+        "replies": 4
+      },
+      {
+        "start_utc": "2027-01-01T23:37:43.639686Z",
+        "end_utc": "2027-01-01T23:37:44.866641Z",
+        "payload_bytes": 1472,
+        "sent": 5,
+        "replies": 5
+      },
+      {
+        "start_utc": "2027-01-01T23:38:04.837090Z",
+        "end_utc": "2027-01-01T23:38:05.198502Z",
+        "payload_bytes": 272,
+        "sent": 2,
+        "replies": 2
+      },
+      {
+        "start_utc": "2027-01-01T23:42:21.514336Z",
+        "end_utc": "2027-01-01T23:42:22.748165Z",
+        "payload_bytes": 56,
+        "sent": 5,
+        "replies": 5
+      },
+      {
+        "start_utc": "2027-01-01T23:42:22.762162Z",
+        "end_utc": "2027-01-01T23:42:23.990095Z",
+        "payload_bytes": 1472,
+        "sent": 5,
+        "replies": 5
+      }
+    ],
+    "arp": [
+      {
+        "utc": "2027-01-01T23:37:41.071017Z",
+        "source": "Xavier",
+        "event": "request"
+      },
+      {
+        "utc": "2027-01-01T23:37:41.071096Z",
+        "source": "Studio",
+        "event": "reply"
+      },
+      {
+        "utc": "2027-01-01T23:40:40.872827Z",
+        "source": "Xavier",
+        "event": "request"
+      },
+      {
+        "utc": "2027-01-01T23:40:40.873051Z",
+        "source": "Studio",
+        "event": "reply"
+      }
+    ]
+  },
+  "flow": {
+    "runs": [
+      {
+        "run": "wired59-slow",
+        "udp_start_utc": "2027-01-01T23:46:24.322385Z",
+        "tcp_syn_utc": "2027-01-01T23:46:24.329748Z",
+        "tcp_end_utc": "2027-01-01T23:46:33.132973Z",
+        "tcp_span_us": 8803225,
+        "tcp_frames": 2830,
+        "upload_first_payload_utc": "2027-01-01T23:46:24.332437Z",
+        "upload_last_payload_utc": "2027-01-01T23:46:32.678658Z",
+        "upload_acknowledged_bytes": 2097152,
+        "download_acknowledged_bytes": 2097152,
+        "zero_window": [
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:24.361199Z",
+            "first_zero_unacked_bytes": 8272,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:46:24.361347Z",
+            "reopen_utc": "2027-01-01T23:46:24.371464Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:25.400353Z",
+            "first_zero_unacked_bytes": 2676,
+            "zero_acks": 3,
+            "last_zero_utc": "2027-01-01T23:46:25.400624Z",
+            "reopen_utc": "2027-01-01T23:46:25.415051Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:26.439250Z",
+            "first_zero_unacked_bytes": 3000,
+            "zero_acks": 3,
+            "last_zero_utc": "2027-01-01T23:46:26.439530Z",
+            "reopen_utc": "2027-01-01T23:46:26.453989Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:27.478132Z",
+            "first_zero_unacked_bytes": 892,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:46:27.478132Z",
+            "reopen_utc": "2027-01-01T23:46:27.491529Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:27.515699Z",
+            "first_zero_unacked_bytes": 2676,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:46:27.515699Z",
+            "reopen_utc": "2027-01-01T23:46:27.515857Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:28.553860Z",
+            "first_zero_unacked_bytes": 2676,
+            "zero_acks": 4,
+            "last_zero_utc": "2027-01-01T23:46:28.554272Z",
+            "reopen_utc": "2027-01-01T23:46:28.556198Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:29.589693Z",
+            "first_zero_unacked_bytes": 8436,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:46:29.589693Z",
+            "reopen_utc": "2027-01-01T23:46:29.610756Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:30.622447Z",
+            "first_zero_unacked_bytes": 2596,
+            "zero_acks": 4,
+            "last_zero_utc": "2027-01-01T23:46:30.622866Z",
+            "reopen_utc": "2027-01-01T23:46:30.624638Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:31.657536Z",
+            "first_zero_unacked_bytes": 8436,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:46:31.657692Z",
+            "reopen_utc": "2027-01-01T23:46:31.669625Z"
+          }
+        ]
+      },
+      {
+        "run": "wired59-pause1",
+        "udp_start_utc": "2027-01-01T23:46:41.900537Z",
+        "tcp_syn_utc": "2027-01-01T23:46:41.907939Z",
+        "tcp_end_utc": "2027-01-01T23:46:50.785415Z",
+        "tcp_span_us": 8877476,
+        "tcp_frames": 2999,
+        "upload_first_payload_utc": "2027-01-01T23:46:41.910580Z",
+        "upload_last_payload_utc": "2027-01-01T23:46:50.386970Z",
+        "upload_acknowledged_bytes": 2097152,
+        "download_acknowledged_bytes": 2097152,
+        "zero_window": [
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:43.040214Z",
+            "first_zero_unacked_bytes": 4704,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:46:43.040357Z",
+            "reopen_utc": "2027-01-01T23:46:43.104854Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:44.083019Z",
+            "first_zero_unacked_bytes": 6488,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:46:44.083156Z",
+            "reopen_utc": "2027-01-01T23:46:44.153277Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:45.124957Z",
+            "first_zero_unacked_bytes": 10220,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:46:45.125087Z",
+            "reopen_utc": "2027-01-01T23:46:45.188886Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:46.166491Z",
+            "first_zero_unacked_bytes": 4704,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:46:46.166662Z",
+            "reopen_utc": "2027-01-01T23:46:46.238253Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:47.210302Z",
+            "first_zero_unacked_bytes": 7624,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:46:47.210302Z",
+            "reopen_utc": "2027-01-01T23:46:47.281394Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:48.252157Z",
+            "first_zero_unacked_bytes": 5840,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:46:48.252347Z",
+            "reopen_utc": "2027-01-01T23:46:48.319780Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:46:49.293325Z",
+            "first_zero_unacked_bytes": 2448,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:46:49.293325Z",
+            "reopen_utc": "2027-01-01T23:46:49.358050Z"
+          }
+        ]
+      },
+      {
+        "run": "wired59-fast1",
+        "udp_start_utc": "2027-01-01T23:46:58.017282Z",
+        "tcp_syn_utc": "2027-01-01T23:46:58.024654Z",
+        "tcp_end_utc": "2027-01-01T23:46:58.725141Z",
+        "tcp_span_us": 700487,
+        "tcp_frames": 2679,
+        "upload_first_payload_utc": "2027-01-01T23:46:58.027204Z",
+        "upload_last_payload_utc": "2027-01-01T23:46:58.324371Z",
+        "upload_acknowledged_bytes": 2097152,
+        "download_acknowledged_bytes": 2097152,
+        "zero_window": []
+      },
+      {
+        "run": "wired59-pause2",
+        "udp_start_utc": "2027-01-01T23:47:03.776653Z",
+        "tcp_syn_utc": "2027-01-01T23:47:03.784056Z",
+        "tcp_end_utc": "2027-01-01T23:47:11.653386Z",
+        "tcp_span_us": 7869330,
+        "tcp_frames": 2935,
+        "upload_first_payload_utc": "2027-01-01T23:47:03.786565Z",
+        "upload_last_payload_utc": "2027-01-01T23:47:11.255893Z",
+        "upload_acknowledged_bytes": 2097152,
+        "download_acknowledged_bytes": 2097152,
+        "zero_window": [
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:47:03.799234Z",
+            "first_zero_unacked_bytes": 12976,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:47:03.799234Z",
+            "reopen_utc": "2027-01-01T23:47:03.873888Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:47:04.842124Z",
+            "first_zero_unacked_bytes": 0,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:47:04.842261Z",
+            "reopen_utc": "2027-01-01T23:47:04.913728Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:47:04.954110Z",
+            "first_zero_unacked_bytes": 4704,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:47:04.954249Z",
+            "reopen_utc": "2027-01-01T23:47:05.018554Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:47:05.995030Z",
+            "first_zero_unacked_bytes": 11356,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:47:05.995030Z",
+            "reopen_utc": "2027-01-01T23:47:06.066703Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:47:07.035050Z",
+            "first_zero_unacked_bytes": 12816,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:47:07.035050Z",
+            "reopen_utc": "2027-01-01T23:47:07.104733Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:47:08.075205Z",
+            "first_zero_unacked_bytes": 8436,
+            "zero_acks": 2,
+            "last_zero_utc": "2027-01-01T23:47:08.075338Z",
+            "reopen_utc": "2027-01-01T23:47:08.149433Z"
+          },
+          {
+            "receiver": "Studio",
+            "first_zero_utc": "2027-01-01T23:47:09.114892Z",
+            "first_zero_unacked_bytes": 8760,
+            "zero_acks": 1,
+            "last_zero_utc": "2027-01-01T23:47:09.114892Z",
+            "reopen_utc": "2027-01-01T23:47:09.189118Z"
+          }
+        ]
+      },
+      {
+        "run": "wired59-both",
+        "udp_start_utc": "2027-01-01T23:47:36.821879Z",
+        "tcp_syn_utc": "2027-01-01T23:47:36.829869Z",
+        "tcp_end_utc": "2027-01-01T23:47:37.489399Z",
+        "tcp_span_us": 659530,
+        "tcp_frames": 2765,
+        "upload_first_payload_utc": "2027-01-01T23:47:36.832218Z",
+        "upload_last_payload_utc": "2027-01-01T23:47:37.094077Z",
+        "upload_acknowledged_bytes": 2097152,
+        "download_acknowledged_bytes": 2097152,
+        "zero_window": []
+      }
+    ],
+    "ping_groups": [
+      {
+        "start_utc": "2027-01-01T23:47:27.901751Z",
+        "end_utc": "2027-01-01T23:47:29.132294Z",
+        "payload_bytes": 56,
+        "sent": 5,
+        "replies": 5
+      },
+      {
+        "start_utc": "2027-01-01T23:47:29.145636Z",
+        "end_utc": "2027-01-01T23:47:30.386035Z",
+        "payload_bytes": 1472,
+        "sent": 5,
+        "replies": 5
+      }
+    ],
+    "arp": [
+      {
+        "utc": "2027-01-01T23:46:24.320246Z",
+        "source": "Xavier",
+        "event": "request"
+      },
+      {
+        "utc": "2027-01-01T23:46:24.320325Z",
+        "source": "Studio",
+        "event": "reply"
+      }
+    ]
+  }
+}

@@ -1,0 +1,122 @@
+{
+  "client": {
+    "bytes": 40336,
+    "sha256": "2e0be796c83e0c840adf930deebe68444d77ba8dd4992b78661f1440e0c140d9"
+  },
+  "original_peer": {
+    "bytes": 5212,
+    "sha256": "fd0ca45faa01a5a3073d1f0d636f12414d989458133ffde59ed442d54b91a815"
+  },
+  "public": {
+    "README.md": {
+      "bytes": 3448,
+      "sha256": "1939f7b58ad64cdfa6e0d64c3e1b8aff42140967ec48589003db26daac752160"
+    },
+    "transcript.txt": {
+      "bytes": 4647,
+      "sha256": "c18d626ff8a63e8fb64adc59bf2d71a860b8ab78b25b3b5b0875c1c1595dcea1"
+    },
+    "wire.json": {
+      "bytes": 17280,
+      "sha256": "437d2c3a3fb336fb4212fc7406b4b3d9914c0a7a099352f9bb25c3f045d45e0c"
+    }
+  },
+  "private": {
+    "exchange": {
+      "ethernet": {
+        "bytes": 40336,
+        "sha256": "2e0be796c83e0c840adf930deebe68444d77ba8dd4992b78661f1440e0c140d9"
+      },
+      "ethernet-peer58.py": {
+        "bytes": 5212,
+        "sha256": "fd0ca45faa01a5a3073d1f0d636f12414d989458133ffde59ed442d54b91a815"
+      },
+      "ethernet-peer58b.py": {
+        "bytes": 5400,
+        "sha256": "eb04a7fa2610572a134e2e250f346a4a822c0c4f0d7c3efc8233c186e093cbeb"
+      },
+      "ethernet.pcap": {
+        "bytes": 10387057,
+        "sha256": "aee79fcbec7255470e6bd137a8a5ccdef917e8438a4b48302f5795a0ab8e8f77"
+      },
+      "first-attempt.txt": {
+        "bytes": 5956,
+        "sha256": "d76ebd16b35f915513284ac92ae092c6150f4175c2d90700cb0b592fb012b73b"
+      },
+      "ping58-first.txt": {
+        "bytes": 419,
+        "sha256": "d7cfd0eae8bec4533f4622eb312dd467d10fb911ef0033210d854c10c74dd35d"
+      },
+      "ping58-repeat.txt": {
+        "bytes": 418,
+        "sha256": "8d93823d8d7b76023edf4a05737a469cec6b523cfff100f1752088ac41faef5b"
+      },
+      "record.json": {
+        "bytes": 1320,
+        "sha256": "53c9d6b94e472af62a68b3add33f12f8bbf3415cb61ddf619641f7b2ecff2b41"
+      },
+      "wired58-fast.txt": {
+        "bytes": 192,
+        "sha256": "e248cae7add22f0d6886dd9819c2caa7498ea0b7fefb6349618cc04080755902"
+      },
+      "wired58-one.txt": {
+        "bytes": 114,
+        "sha256": "97dd30a91e00a792f831187998f2a9e4d8ac21ac4f6ddf75b125a50c411f3c79"
+      },
+      "wired58-two.txt": {
+        "bytes": 193,
+        "sha256": "543946e0148d3320e8b48edb153d8a1556136e6a2c8a508b99f03258f66dffe2"
+      }
+    },
+    "flow": {
+      "ethernet": {
+        "bytes": 40336,
+        "sha256": "2e0be796c83e0c840adf930deebe68444d77ba8dd4992b78661f1440e0c140d9"
+      },
+      "ethernet-peer58.py": {
+        "bytes": 5212,
+        "sha256": "fd0ca45faa01a5a3073d1f0d636f12414d989458133ffde59ed442d54b91a815"
+      },
+      "ethernet-peer59.py": {
+        "bytes": 5886,
+        "sha256": "bea0b8f1f3af3711a8688f4689d9dc50153ada193b004991dbd86c8bfb732d72"
+      },
+      "ethernet.pcap": {
+        "bytes": 22389143,
+        "sha256": "838f545cfe8b8b53210b37eb8504b475e88db99689c2872b5aba9e90dfbf679c"
+      },
+      "first-attempt.txt": {
+        "bytes": 7040,
+        "sha256": "1c7621a196aaf5293d2745ac6527ee1a4a910f766987a8bcc4d922d40c471d2f"
+      },
+      "ping59-first.txt": {
+        "bytes": 418,
+        "sha256": "a01d85a3f487c33d6d05d8cb375099fdc1124c73b3a3927ddf3bca20d801ca73"
+      },
+      "record.json": {
+        "bytes": 1320,
+        "sha256": "5d01465d5042cbf44e071c60094e290bddaa4c026df698f3cd8f0f9dccabb79a"
+      },
+      "wired59-both.txt": {
+        "bytes": 192,
+        "sha256": "fa47547171983ed65b6c80272652d3f7405deebd01fef33cf44b0e0390874605"
+      },
+      "wired59-fast1.txt": {
+        "bytes": 192,
+        "sha256": "ac8f18f672abdc927af2f58cca07f80d4e2114f1431bbfffd0be6cf0967014de"
+      },
+      "wired59-pause1.txt": {
+        "bytes": 243,
+        "sha256": "836d22741eeaa1c52a53c03d84d52586098bdec91b8ed449ce0d886caebdad4c"
+      },
+      "wired59-pause2.txt": {
+        "bytes": 243,
+        "sha256": "43a5d5b31af179a1403a92d681830761ade024bd3e460dca87c3646ca479785a"
+      },
+      "wired59-slow.txt": {
+        "bytes": 193,
+        "sha256": "e6ae583a2d7b5ecb76f964b57cd1c781c80400336aa7f16655c5d181aa81a516"
+      }
+    }
+  }
+}

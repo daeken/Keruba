@@ -1,0 +1,135 @@
+a9515a4
+[Xavier] Ethernet 1000 Mb/s full duplex
+[Xavier] ethernet client SHA-256 2e0be796c83e0c840adf930deebe68444d77ba8dd4992b78661f1440e0c140d9
+
+wired58-one (original peer, timeout)
+[Xavier] udp bytes=1 elapsed_ms=2 ok
+[Xavier] udp bytes=61 elapsed_ms=2 ok
+[Xavier] udp bytes=1472 elapsed_ms=2 ok
+[Xavier] ethernet: TCP upload deadline
+[Studio] ethernet-peer ready
+[Studio] udp bytes=1 ok
+[Studio] udp bytes=61 ok
+[Studio] udp bytes=1472 ok
+[Studio] ethernet-peer: timed out
+
+wired58-fast (precomputed peer)
+[Xavier] udp bytes=1 elapsed_ms=4 ok
+[Xavier] udp bytes=61 elapsed_ms=2 ok
+[Xavier] udp bytes=1472 elapsed_ms=2 ok
+[Xavier] tcp sent_bytes=2097152 elapsed_ms=307 ok
+[Xavier] tcp received_bytes=2097152 elapsed_ms=404 ok
+[Xavier] ethernet ok
+[Studio] ethernet-peer ready
+[Studio] udp bytes=1 ok
+[Studio] udp bytes=61 ok
+[Studio] udp bytes=1472 ok
+[Studio] tcp received_bytes=2097152 elapsed_ms=306 ok
+[Studio] tcp sent_bytes=2097152 elapsed_ms=378 ok
+[Studio] ethernet-peer ok
+
+wired58-two (original peer, retry)
+[Xavier] udp bytes=1 elapsed_ms=3 ok
+[Xavier] udp bytes=61 elapsed_ms=2 ok
+[Xavier] udp bytes=1472 elapsed_ms=2 ok
+[Xavier] tcp sent_bytes=2097152 elapsed_ms=9417 ok
+[Xavier] tcp received_bytes=2097152 elapsed_ms=445 ok
+[Xavier] ethernet ok
+[Studio] ethernet-peer ready
+[Studio] udp bytes=1 ok
+[Studio] udp bytes=61 ok
+[Studio] udp bytes=1472 ok
+[Studio] tcp received_bytes=2097152 elapsed_ms=9456 ok
+[Studio] tcp sent_bytes=2097152 elapsed_ms=379 ok
+[Studio] ethernet-peer ok
+
+[Xavier] Keruba EQOS rx=4293 tx=4826 dropped=0 tx_errors=0 stop=Ok(())
+[Xavier] Keruba power down
+
+=== TCP timer fix applied ===
+
+de77202
+[Xavier] Ethernet 1000 Mb/s full duplex
+[Xavier] ethernet client SHA-256 2e0be796c83e0c840adf930deebe68444d77ba8dd4992b78661f1440e0c140d9
+
+wired59-slow (original peer)
+[Xavier] udp bytes=1 elapsed_ms=4 ok
+[Xavier] udp bytes=61 elapsed_ms=3 ok
+[Xavier] udp bytes=1472 elapsed_ms=2 ok
+[Xavier] tcp sent_bytes=2097152 elapsed_ms=8346 ok
+[Xavier] tcp received_bytes=2097152 elapsed_ms=444 ok
+[Xavier] ethernet ok
+[Studio] ethernet-peer ready
+[Studio] udp bytes=1 ok
+[Studio] udp bytes=61 ok
+[Studio] udp bytes=1472 ok
+[Studio] tcp received_bytes=2097152 elapsed_ms=8383 ok
+[Studio] tcp sent_bytes=2097152 elapsed_ms=381 ok
+[Studio] ethernet-peer ok
+
+wired59-pause1 (precomputed peer, paused reads)
+[Xavier] udp bytes=1 elapsed_ms=2 ok
+[Xavier] udp bytes=61 elapsed_ms=2 ok
+[Xavier] udp bytes=1472 elapsed_ms=2 ok
+[Xavier] tcp sent_bytes=2097152 elapsed_ms=8476 ok
+[Xavier] tcp received_bytes=2097152 elapsed_ms=399 ok
+[Xavier] ethernet ok
+[Studio] ethernet-peer pausing reads for 80 ms per 256 KiB
+[Studio] ethernet-peer ready
+[Studio] udp bytes=1 ok
+[Studio] udp bytes=61 ok
+[Studio] udp bytes=1472 ok
+[Studio] tcp received_bytes=2097152 elapsed_ms=8475 ok
+[Studio] tcp sent_bytes=2097152 elapsed_ms=374 ok
+[Studio] ethernet-peer ok
+
+wired59-fast1 (precomputed peer)
+[Xavier] udp bytes=1 elapsed_ms=2 ok
+[Xavier] udp bytes=61 elapsed_ms=2 ok
+[Xavier] udp bytes=1472 elapsed_ms=2 ok
+[Xavier] tcp sent_bytes=2097152 elapsed_ms=297 ok
+[Xavier] tcp received_bytes=2097152 elapsed_ms=401 ok
+[Xavier] ethernet ok
+[Studio] ethernet-peer ready
+[Studio] udp bytes=1 ok
+[Studio] udp bytes=61 ok
+[Studio] udp bytes=1472 ok
+[Studio] tcp received_bytes=2097152 elapsed_ms=297 ok
+[Studio] tcp sent_bytes=2097152 elapsed_ms=376 ok
+[Studio] ethernet-peer ok
+
+wired59-pause2 (precomputed peer, paused reads)
+[Xavier] udp bytes=1 elapsed_ms=2 ok
+[Xavier] udp bytes=61 elapsed_ms=2 ok
+[Xavier] udp bytes=1472 elapsed_ms=2 ok
+[Xavier] tcp sent_bytes=2097152 elapsed_ms=7469 ok
+[Xavier] tcp received_bytes=2097152 elapsed_ms=398 ok
+[Xavier] ethernet ok
+[Studio] ethernet-peer pausing reads for 80 ms per 256 KiB
+[Studio] ethernet-peer ready
+[Studio] udp bytes=1 ok
+[Studio] udp bytes=61 ok
+[Studio] udp bytes=1472 ok
+[Studio] tcp received_bytes=2097152 elapsed_ms=7469 ok
+[Studio] tcp sent_bytes=2097152 elapsed_ms=373 ok
+[Studio] ethernet-peer ok
+
+wired59-both (precomputed peer, concurrent storage reads)
+[Xavier] udp bytes=1 elapsed_ms=5 ok
+[Xavier] udp bytes=61 elapsed_ms=2 ok
+[Xavier] udp bytes=1472 elapsed_ms=2 ok
+[Xavier] storage probe ok
+[Xavier] storage probe ok
+[Xavier] tcp sent_bytes=2097152 elapsed_ms=263 ok
+[Xavier] tcp received_bytes=2097152 elapsed_ms=395 ok
+[Xavier] ethernet ok
+[Studio] ethernet-peer ready
+[Studio] udp bytes=1 ok
+[Studio] udp bytes=61 ok
+[Studio] udp bytes=1472 ok
+[Studio] tcp received_bytes=2097152 elapsed_ms=263 ok
+[Studio] tcp sent_bytes=2097152 elapsed_ms=371 ok
+[Studio] ethernet-peer ok
+
+[Xavier] Keruba EQOS rx=10011 tx=9679 dropped=0 tx_errors=0 stop=Ok(())
+[Xavier] Keruba power down

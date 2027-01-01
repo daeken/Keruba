@@ -33,8 +33,9 @@ TCP. The same boot read both drives and shut down cleanly.
 A second boot answered pings and [exchanged three sizes of UDP
 messages and 2 MiB in each direction over TCP](kernel/xavier/README.md#onboard-ethernet).
 The first upload stalled when the receiver ran out of buffer space.
-We reproduced that in a test and pinned the upstream TCP timer fix
-for the board.
+After a TCP timer fix, [five consecutive transfers passed](compat/results/xavier-20270101/ethernet/exchange/README.md),
+including two with a deliberately slow reader and one while Alpine
+checked both drives.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),
