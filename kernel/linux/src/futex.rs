@@ -21,8 +21,8 @@ mod transfer;
 mod selection;
 mod typed;
 
-pub(crate) use enrollment::Wait;
 use enrollment::{Clock, Request, enroll, expire};
+pub(crate) use enrollment::{Wait, cancel};
 pub(crate) use owner::reserve_tid;
 use selection::{transfer, wake};
 
@@ -118,12 +118,6 @@ impl Kernel<'_> {
         };
         expire(wait, Clock::sample(self.realtime_offset));
         wait.result.is_some()
-    }
-
-    /// Remove the enrollment and report whether it was untimed. The
-    /// restart policy distinguishes futex(2) from the newer futex_wait.
-    pub(crate) fn cancel_futex(&mut self) -> bool {
-        enrollment::cancel(&mut self.task_mut().pending.futex)
     }
 
     pub(crate) fn clear_child_tid(&mut self, i: usize) {
@@ -367,7 +361,7 @@ mod tests {
         assert_eq!(k.futex(args), Err(TIMEOUT));
         assert!(k.task().pending.futex.is_none());
         assert_eq!(k.futex([USER, WAIT as usize, 0, 0, 0, 0]), Err(RETRY));
-        assert!(k.cancel_futex());
+        assert!(cancel(&mut k.task_mut().pending.futex));
         k.current = 1;
         assert_eq!(k.futex(wake), Ok(0));
     }

@@ -25,6 +25,10 @@ mod owner;
 mod registration;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/blocking/restart.rs"]
+mod signals;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/transfer.rs"]
 mod movement;
 
@@ -94,6 +98,7 @@ include!("operation.rs");
 owner_source!(checked_items, checked_step, facts);
 list_source!(checked_items, checked_step, checked_scan, facts);
 wait_source!(checked_data, checked_step);
+restart_source!(checked_step);
 wake_source!(checked_step, checked_scan, facts);
 transfer_source!(checked_step, checked_scan, facts);
 
@@ -110,6 +115,19 @@ type Identity = u64;
 const AGAIN: i32 = 11;
 const RETRY: i32 = -1;
 const TIMEOUT: i32 = 110;
+const SA_RESTART: u64 = 0x1000_0000;
+
+// File/record locks, read/write/sendfile, waitid/wait4, accept/connect
+// and the send/receive family use the common decoded syscall numbers.
+// A non-Linux operation (e.g. x86 poll) supplies None.
+spec fn restart_spec(number: Option<usize>, flags: u64, untimed: bool) -> bool {
+    let n = number.unwrap();
+    number.is_some() && flags & 0x1000_0000u64 != 0 && (
+        (n == 98 && untimed) || n == 455 ||
+        n == 25 || n == 32 || 63 <= n <= 71 || n == 95 || n == 260 ||
+        202 <= n <= 203 || 206 <= n <= 207 || 211 <= n <= 212 || n == 242
+    )
+}
 
 // A fixed input snapshot for this CPU 0 turn. Projection of user pages,
 // timespec decoding and key construction are supplied by the VM adapter.

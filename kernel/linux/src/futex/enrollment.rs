@@ -108,7 +108,7 @@ macro_rules! wait_source {
         }
 
         $step! {
-            pub(super) fn cancel(slot: &mut Option<Wait>) -> (out: bool)
+            pub(crate) fn cancel(slot: &mut Option<Wait>) -> (out: bool)
             [
                 ensures final(slot).is_none(),
                     out == (old(slot).is_some() && old(slot).unwrap().deadline.is_none()),

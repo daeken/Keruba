@@ -1,5 +1,11 @@
 use super::*;
 
+impl Operation {
+    fn restart(self, action: Action, untimed: bool) -> bool {
+        restart::allowed(self.linux_number(), action.flags, untimed)
+    }
+}
+
 fn native(arm: usize, x86: usize, offset: usize) -> Call {
     Call {
         num: if cfg!(keruba_x86) { x86 } else { arm },
@@ -93,6 +99,23 @@ fn offset_sentinel_decodes_to_ordinary_vectors_but_leaves_the_native_call_intact
 }
 
 #[cfg(not(any(feature = "disk", keruba_network)))]
+fn check_native_restart(task: &Task, call: Call) {
+    let regs = &task.ctx().regs;
+    #[cfg(keruba_x86)]
+    {
+        assert_eq!(regs.pc, 0x4000 - 2);
+        assert_eq!(regs.x[0], call.num);
+        assert_eq!(regs.x[1..7], call.args);
+    }
+    #[cfg(not(keruba_x86))]
+    {
+        assert_eq!(regs.pc, 0x4000 - 4);
+        assert_eq!(regs.x[8], call.num);
+        assert_eq!(regs.x[..6], call.args);
+    }
+}
+
+#[cfg(not(any(feature = "disk", keruba_network)))]
 #[test]
 fn repeated_interruptions_rewind_only_the_native_instruction_and_arguments() {
     let mut arena = [0; 4096];
@@ -109,21 +132,62 @@ fn repeated_interruptions_rewind_only_the_native_instruction_and_arguments() {
             assert!(k.task().pending.is_none());
             let regs = &k.task().ctx().regs;
             if restart {
-                #[cfg(keruba_x86)]
-                {
-                    assert_eq!(regs.pc, 0x4000 - 2);
-                    assert_eq!(regs.x[0], call.num);
-                    assert_eq!(regs.x[1..7], call.args);
-                }
-                #[cfg(not(keruba_x86))]
-                {
-                    assert_eq!(regs.pc, 0x4000 - 4);
-                    assert_eq!(regs.x[8], call.num);
-                    assert_eq!(regs.x[..6], call.args);
-                }
+                check_native_restart(k.task(), call);
             } else {
                 assert_eq!(regs.pc, 0x4000);
                 assert_eq!(regs.x[0], (-4isize) as usize);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(feature = "disk", keruba_network)))]
+#[test]
+fn signal_consumes_each_real_wait_before_return_or_native_restart() {
+    use crate::test_support::{USER, kernel};
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let limit = USER + 16;
+    k.copyout(limit, &60u64.to_le_bytes()).unwrap();
+    for typed in [false, true] {
+        for timeout in [0, limit] {
+            for restart in [false, true] {
+                let mut call = if typed {
+                    native(455, 455, 0)
+                } else {
+                    native(98, 202, 0)
+                };
+                call.args = if typed {
+                    [USER, 0, 1, 2, timeout, 1]
+                } else {
+                    // Legacy FUTEX_WAIT_BITSET with an absolute monotonic deadline.
+                    [USER, 9, 0, timeout, 0, 1]
+                };
+                let result = if typed {
+                    k.typed_futex(455, call.args)
+                } else {
+                    k.futex(call.args)
+                };
+                assert_eq!(result, Err(crate::RETRY));
+                assert!(k.task().pending.futex.is_some());
+                k.task_mut().pending.park(call);
+                k.task_mut().ctx_mut().regs.pc = 0x4000;
+                let flags = signal::SA_SIGINFO | if restart { signal::SA_RESTART } else { 0 };
+                k.interrupt_pending(Action {
+                    flags,
+                    ..Action::default()
+                })
+                .unwrap();
+                assert!(k.task().pending.is_none());
+                assert!(k.task().pending.futex.is_none());
+                let regs = &k.task().ctx().regs;
+                if restart && (typed || timeout == 0) {
+                    check_native_restart(k.task(), call);
+                } else {
+                    assert_eq!(regs.pc, 0x4000);
+                    assert_eq!(regs.x[0], (-4isize) as usize);
+                }
+                assert_eq!(k.futex([USER, 1, 1, 0, 0, 0]), Ok(0));
             }
         }
     }

@@ -94,12 +94,20 @@ wait had no deadline. This result follows from the saved deadline,
 so there is no separate flag that could fall out of sync when the
 kernel moves a waiter.
 
-The [signal path](../../kernel/linux/src/blocking.rs) decides whether
-to restart a syscall. Under `SA_RESTART` the legacy futex operation
-resumes only an untimed wait. The [single-word `futex_wait` syscall](../../compat/thread-futex2/README.md)
-can also restart with an absolute deadline. The cancellation proof
-establishes the returned flag and the cleared slot. It leaves signal
-delivery and ABI-specific restart policy to the caller.
+The [signal path](../../kernel/linux/src/blocking.rs) calls the
+[same decision](../../kernel/linux/src/blocking/restart.rs) that Verus
+checks. It removes any wait and decides whether the call can restart.
+Without `SA_RESTART` the answer is always no. With the flag, a legacy
+futex resumes only an untimed wait. The [single-word `futex_wait`
+syscall](../../compat/thread-futex2/README.md) can also restart with
+an absolute deadline. Verus checks the full list of eligible operations
+against common syscall numbers and the saved slot. The caller supplies
+the decoded number and signal flags. Actual delivery, register rewind
+and the subsequent retry remain outside this proof.
+
+The hosted tests also park actual typed and legacy waits with both
+deadline choices. With each restart setting they inspect the return
+registers and check that a later wake finds no remaining waiter.
 
 ## Selecting a waiter
 

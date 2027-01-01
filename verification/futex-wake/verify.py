@@ -12,6 +12,7 @@ ENTRY = Path('kernel/linux/src/futex/entry.rs')
 ARGS = Path('kernel/linux/src/futex/arguments.rs')
 SOURCE = Path('kernel/linux/src/futex/selection.rs')
 ENROLL = Path('kernel/linux/src/futex/enrollment.rs')
+RESTART = Path('kernel/linux/src/blocking/restart.rs')
 TRANSFER = Path('kernel/linux/src/futex/transfer.rs')
 OWNER = Path('kernel/linux/src/futex/owner.rs')
 LIST = Path('kernel/linux/src/futex/list.rs')
@@ -34,6 +35,21 @@ READ = 'let request = prepare($reader!(k), a, limit);'
 SAMPLE = 'let now = k.futex_clock();'
 FRESH = READ + '\n                ' + SAMPLE
 MUTATIONS = (
+    (RESTART, 'ignore the restart action flag', 'flags & SA_RESTART == 0', 'flags & SA_RESTART != 0'),
+    (RESTART, 'treat any flag as restart', 'flags & SA_RESTART == 0', 'flags == 0'),
+    (RESTART, 'restart an unrelated x86 operation', 'None => return false,', 'None => return true,'),
+    (RESTART, 'retry a timed legacy futex', 'return untimed;', 'return true;'),
+    (RESTART, 'apply the legacy deadline rule to typed waits', 'num == 455 ||', '(num == 455 && untimed) ||'),
+    (RESTART, 'use the raw x86 futex number', 'if num == 98 {', 'if num == 202 {'),
+    (RESTART, 'drop a supported transfer', '63..=71', '63..=70'),
+    (RESTART, 'retry an unsupported transfer', '63..=71', '63..=72'),
+    (RESTART, 'lose the wait4 restart', '242 | 260)', '242)'),
+    (RESTART, 'keep the waiter during signal delivery', 'let untimed = cancel(slot);',
+     'let mut copy = *slot; let untimed = cancel(&mut copy);'),
+    (RESTART, 'discard the actual timeout classification', 'allowed(number, flags, untimed)',
+     'allowed(number, flags, true)'),
+    (RESTART, 'restart without checking the action', 'allowed(number, flags, untimed)',
+     'allowed(number, SA_RESTART, untimed)'),
     (UPDATE, 'zero extend the low twelve bits', '((raw << 20) as i32) >> 20', '(raw & 4095) as i32'),
     (UPDATE, 'shift the operand by one less bit', 'signed_argument(encoded >> 12)', 'signed_argument(encoded >> 11)'),
     (UPDATE, 'use the encoded shift as a literal', 'if encoded & 0x8000_0000 != 0', 'if false'),
@@ -263,7 +279,9 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 44, extra_sources=(ENTRY, ARGS, UPDATE, SPEC, ENROLL, TRANSFER, OWNER, LIST),
-           extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_'))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 25, cfg='server_root', extra_sources=(ENTRY, ARGS, UPDATE, SPEC, ENROLL, TRANSFER, OWNER, LIST),
+    sources = (ENTRY, ARGS, UPDATE, SPEC, ENROLL, RESTART, TRANSFER, OWNER, LIST)
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 51, extra_sources=sources,
+           extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_', 'blocking::tests::'))
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 28, cfg='server_root', extra_sources=sources,
+           extra_filters=('blocking::tests::',),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))
