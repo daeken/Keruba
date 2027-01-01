@@ -131,6 +131,14 @@ class InitialComparisonTests(unittest.TestCase):
             '02': (0, 'line=204 value=-1 sched_get_priority_min(normal[i])'),
         })
 
+    def test_before_cpu_timers(self):
+        first = 'line=110 result=-1 setitimer(run->which, &single, &old)'
+        self.check_failures(record.ITIMER, record.POLICY, {
+            '01': (0, first),
+            '02': (0, first),
+            '03': (0, 'line=190 result=-1 setitimer(ITIMER_VIRTUAL, &repeating, NULL)'),
+        })
+
     def check_failures(self, current, old, failures):
         # The same probe disks ran against the earlier suite's Keruba images.
         inputs = {arch: dict(pins, keruba_sha256=old.inputs[arch]['keruba_sha256'])
@@ -193,6 +201,7 @@ class InitialComparisonTests(unittest.TestCase):
             (record.CLONE3, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.ATFORK, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.CAPACITY, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
+            (record.ITIMER, '3f5626e2749dce42b5b809f371406fa620746836'),
             (record.POLICY, '10aebf8692d440c9e692b5b1f1e2a59b0b092ac9'),
             (record.NICE, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
         ]:

@@ -523,8 +523,19 @@ The virtual clock counts user time. Profiling and scheduler clocks both
 use the sum of user and kernel time in this implementation. The scheduler
 clock reports a nominal 1 ns resolution. Profiling and virtual clocks
 report 4 ms to match the 250 Hz Linux builds. Neither value describes
-the accuracy of a particular sample. Dynamic clocks cannot be used to
-create CPU timers.
+the accuracy of a particular sample.
+
+With [getitimer and setitimer](../compat/thread-itimer/README.md), the
+process owns three independent timers. `ITIMER_REAL` uses elapsed time.
+`ITIMER_VIRTUAL` counts the group's user time and sends `SIGVTALRM`.
+`ITIMER_PROF` adds system time and sends `SIGPROF`. Both CPU timers
+include joined threads, exclude child processes and survive `exec`.
+They start disabled in a fork child. The first CPU expiry includes one
+extra 4 ms tick, matching the two Linux builds. Each subsequent expiry
+advances one period from its previous deadline. Standard signals can
+coalesce. Keruba samples after completed user slices and syscall work,
+so a delivery can be late. This interface does not add POSIX
+`timer_create` with a CPU clock ID.
 
 ## RAM files and terminals
 

@@ -38,6 +38,7 @@ GLIBC = {
     'capacity': 'threads',
     'nice': 'threads',
     'policy': 'threads',
+    'itimer': 'threads',
 }
 
 

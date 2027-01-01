@@ -1,7 +1,7 @@
 //! Linux CPU clock IDs describe a numeric task, a scope and a counter.
 //! Resolve them under CPU 0 on every call. A saved clock ID holds no task
 //! reference and cannot keep a joined thread or reaped process alive.
-use super::{CLOCK_PROCESS_CPUTIME_ID, CLOCK_THREAD_CPUTIME_ID, EINVAL, NS_PER_SEC};
+use super::{CLOCK_PROCESS_CPUTIME_ID, CLOCK_THREAD_CPUTIME_ID, EINVAL, itimer::CPU_TICK};
 use crate::Kernel;
 
 #[derive(Clone, Copy)]
@@ -72,7 +72,7 @@ impl CpuClock {
         // PROF/VIRT. Both reference kernels use CONFIG_HZ=250.
         match self.counter {
             Counter::Scheduler => 1,
-            Counter::Profile | Counter::User => NS_PER_SEC / 250,
+            Counter::Profile | Counter::User => CPU_TICK,
         }
     }
 

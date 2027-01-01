@@ -1,0 +1,34 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+
+K-THREADS ready aarch64 01,02,03
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN itimer-virtual
+KERUBA-PTHREAD 01 STEP 01 the one-shot timer stayed armed while the threads slept
+KERUBA-PTHREAD 01 STEP 02 sibling CPU work delivered the one-shot signal and cleared the timer
+KERUBA-PTHREAD 01 STEP 03 the periodic timer delivered twice without rearming
+KERUBA-PTHREAD 01 STEP 04 the armer disarmed the periodic timer and both threads observed zero
+KERUBA-PTHREAD 01 PASS itimer-virtual
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN itimer-prof
+KERUBA-PTHREAD 02 STEP 01 the one-shot timer stayed armed while the threads slept
+KERUBA-PTHREAD 02 STEP 02 sibling CPU work delivered the one-shot signal and cleared the timer
+KERUBA-PTHREAD 02 STEP 03 the periodic timer delivered twice without rearming
+KERUBA-PTHREAD 02 STEP 04 the armer disarmed the periodic timer and both threads observed zero
+KERUBA-PTHREAD 02 PASS itimer-prof
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN itimer-fork
+KERUBA-PTHREAD 03 STEP 01 the leader queried both timers armed by its sibling
+KERUBA-PTHREAD 03 STEP 02 the fork child inherited neither timer and the parent kept both
+KERUBA-PTHREAD 03 STEP 03 both threads observed each timer disarm independently
+KERUBA-PTHREAD 03 PASS itimer-fork
+
+K-THREADS end 03 0
+K-THREADS done
+Keruba power down
