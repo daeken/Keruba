@@ -1,0 +1,34 @@
+{
+  "commit": "353d19cdb79fd95b24dc6df34b52cbe797ee02d6",
+  "tree": "7225e9c9b6c70aad642cbbad7a8491b458d8e1ff",
+  "selected_utc": "2027-01-01T23:00:28Z",
+  "board": "Jetson AGX Xavier (Tegra194)",
+  "image": {
+    "bytes": 45056,
+    "sha256": "e7a4ad0ddeb3d61fee80cbb05036c26927441a5486f6db94acb458359f3b28aa"
+  },
+  "elf": {
+    "bytes": 69960,
+    "sha256": "71501b79238818cb2bc827455c93d8bd433f42ba97048782aee7a9d7a7b6b62a"
+  },
+  "raw": {
+    "bytes": 84554,
+    "sha256": "e7c53125f29fcd044aa993ab61d5fccae350132e5924db23a927cd71438039cc"
+  },
+  "output": {
+    "start": 44083,
+    "end": 46586,
+    "bytes": 2503,
+    "sha256": "7175503033790c892023a64dbbd40719fba9a6bcad814d983b032760cd80dfbe"
+  },
+  "excerpt": {
+    "ranges": [
+      [
+        44083,
+        46586
+      ]
+    ],
+    "bytes": 2452,
+    "sha256": "ff75f4f0ce7553c12eaf955e144e60b83be0f526699970ba4990cf88c50db7fc"
+  }
+}

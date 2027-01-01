@@ -16,13 +16,11 @@ On that boot, [one directory held a million live files](compat/results/xavier-20
 We replaced half of them and checked all million again. Parent and
 child also shared a 2 GiB mapping in both directions.
 The board uses a [RAM root](compat/alpine/ram/README.md). Its firmware
-loads the files from eMMC. In a [standalone disk test](compat/results/xavier-20270101/first-disk-read/README.md),
-Keruba brought up PCIe Gen 3 ×4, read the 512 GB NVMe SSD and
-validated its partition table. All five sector checksums matched
-Linux. A [second boot](compat/results/xavier-20270101/emmc-handoff/README.md)
-also read eMMC at the firmware timing and matched Linux on four
-sectors. The eMMC partition table needs a compatibility fix. Alpine
-still uses the RAM root and serial console.
+loads the files from eMMC. Keruba has also [read both drives on the Xavier](compat/results/xavier-20270101/partition-tables/README.md).
+It brought up PCIe Gen 3 ×4, read the 512 GB NVMe SSD and took
+over the 29.1 GiB eMMC user area. A standalone Image validated
+both GPTs and read the two ext4 superblocks. All ten sampled
+sector checksums matched Linux. Alpine still uses the RAM root.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),
