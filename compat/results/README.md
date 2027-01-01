@@ -327,7 +327,7 @@ passed. These experiments are separate from the standard comparison below.
 
 [Python compression on Ubuntu Server](thread-compression-20270101/README.md)
 shows the first failure to overlap under weighted scheduling and the
-two successful pilots. Full comparisons at `203fcd0` and `e7c85ad` measured about
+two successful pilots. Full comparisons at `203fcd0`, `e7c85ad` and `4860947` measured about
 2 ms of overlap on four CPUs and none on one CPU on both architectures.
 The replay retains the two failures. The x86-64 one-CPU measurement is
 a repeat after the mount timeout described below.
@@ -362,6 +362,14 @@ disk byte for byte. We verified journal recovery on a separate copy.
 [Repeating those three boots](thread-mount-rejected-20270101/README.md#separate-repeats-on-ram-backed-disks)
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
+
+With weighted selection at `203fcd0`, both the
+[Arm](thread-gate-203fcd0/aarch64.json) and
+[x86-64](thread-gate-203fcd0/x86_64.json) runs passed version 18.
+Each ran 100 native boots and 32 offline Server boots. Replay produced
+identical reports on both architectures. The [separate compression
+test](thread-compression-20270101/README.md#full-comparisons)
+observed both workers running together during their calls.
 
 The first Server candidate with paired user execution enabled by
 default at `f57ec50` passed the version 18 comparison on
