@@ -378,6 +378,15 @@ disk byte for byte. We verified journal recovery on a separate copy.
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
 
+At `4860947` we tested the Server build with paired thread entry
+enabled by default. The version 22 comparison passed 116 native
+and 32 Server boots on [Arm](thread-gate-4860947/aarch64.json)
+and again on [x86-64](thread-gate-4860947/x86_64.json). Across the
+28 glibc suites there were 153 cases, plus six Alpine musl cases.
+Both summaries matched a second review of all 296 boots byte for
+byte. Only the [separate timing builds](../thread-phase/README.md)
+recorded the overlap of the two user threads.
+
 At `48ce6e6` the scheduler considered both CPU assignments for the
 selected siblings. The version 19 comparison added per-thread nice
 values. Both [Arm](thread-gate-48ce6e6/aarch64.json) and
