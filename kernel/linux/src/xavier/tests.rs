@@ -43,6 +43,9 @@ impl Fixture {
         self.prop("#size-cells", &2u32.to_be_bytes());
     }
     fn build(&mut self) -> Vec<u8> {
+        self.machine(&[], b"rdinit=/init\0\0\0\0")
+    }
+    fn machine(&mut self, processors: &[u64], args: &[u8]) -> Vec<u8> {
         self.node("");
         self.widths();
         self.prop("compatible", b"nvidia,jetson-xavier\0nvidia,tegra194\0");
@@ -58,6 +61,21 @@ impl Fixture {
         ]);
         self.fields.insert("ram".into(), self.fields["reg"]);
         self.token(2);
+        if !processors.is_empty() {
+            self.node("cpus");
+            self.prop("#address-cells", &2u32.to_be_bytes());
+            self.prop("#size-cells", &0u32.to_be_bytes());
+            for &id in processors {
+                self.node(&format!("cpu@{id:x}"));
+                self.prop("device_type", b"cpu\0");
+                self.prop("reg", &id.to_be_bytes());
+                self.prop("compatible", b"nvidia,carmel\0arm,armv8\0");
+                self.prop("enable-method", b"psci\0");
+                self.prop("status", b"okay\0");
+                self.token(2);
+            }
+            self.token(2);
+        }
         self.node("psci");
         self.prop("compatible", b"arm,psci-1.0\0");
         self.prop("method", b"smc\0");
@@ -92,7 +110,7 @@ impl Fixture {
         self.node("chosen");
         self.prop("linux,initrd-start", &0x93000000u64.to_be_bytes());
         self.prop("linux,initrd-end", &0x93143400u64.to_be_bytes());
-        self.prop("bootargs", b"rdinit=/init\0\0\0\0");
+        self.prop("bootargs", args);
         self.token(2);
         self.token(2);
         self.token(9);
@@ -123,7 +141,8 @@ impl Fixture {
 #[test]
 fn cboot_small_bank_and_loader_inputs() {
     let bytes = Fixture::default().build();
-    let (board, boot) = parse(&bytes).unwrap();
+    let (board, boot, count) = parse(&bytes).unwrap();
+    assert_eq!(count, 1);
     assert_eq!(board, Board::Xavier);
     assert!(board.accepts(0x4e0f0040));
     assert!(!board.accepts(0x410fd083));
@@ -175,5 +194,35 @@ fn keep_both_kinds_of_firmware_reservation_outside_the_bank() {
             changed[start..start + 8].copy_from_slice(&base.to_be_bytes());
             assert!(parse(&changed).is_none());
         }
+    }
+}
+
+#[test]
+fn clustered_cpu_prefix_is_opt_in_and_complete() {
+    const ARGS: &[u8] = b"rdinit=/init keruba.cpus=4\0\0\0";
+    let all = [0, 1, 0x100, 0x101, 0x200, 0x201, 0x300, 0x301];
+    for (args, count) in [
+        (b"rdinit=/init\0".as_slice(), 1),
+        (b"keruba.cpus=2\0", 2),
+        (ARGS, 4),
+    ] {
+        let data = Fixture::default().machine(&all, args);
+        assert_eq!(parse(&data).unwrap().2, count);
+    }
+    for wrong in [
+        &[][..],
+        &all[..3],
+        &[0, 1, 2, 3],
+        &[0, 1, 0x100, 0x101, 0x100],
+    ] {
+        assert!(parse(&Fixture::default().machine(wrong, ARGS)).is_none());
+    }
+    let mut f = Fixture::default();
+    let exact = f.machine(&[0x101, 1, 0, 0x100], ARGS);
+    assert_eq!(parse(&exact).unwrap().2, 4);
+    for field in ["enable-method", "status"] {
+        let mut changed = exact.clone();
+        changed[f.fields[field]] = b'x';
+        assert!(parse(&changed).is_none());
     }
 }

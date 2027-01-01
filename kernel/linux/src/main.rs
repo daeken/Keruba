@@ -346,6 +346,8 @@ fn start(boot: memory::Boot) -> ! {
         img.regs.sp
     ));
     mem.start_workers(boot.cpus);
+    #[cfg(all(keruba_xavier, not(test)))]
+    boot.uart.report_online(boot.cpus);
     if boot.cpus > 1 {
         boot.uart
             .write_args(format_args!("Keruba SMP online={}\n", boot.cpus));

@@ -12,9 +12,9 @@ use super::switch_user;
 use super::{Registers, Table, ZERO, enable_mmu, nanos, run_user};
 #[cfg(not(feature = "bootstrap"))]
 use super::{clear, publish};
+use arch_aarch64::cpu;
 #[cfg(not(keruba_xavier))]
-use arch_aarch64::runtime;
-use arch_aarch64::{cpu, psci};
+use arch_aarch64::{psci, runtime};
 use core::{
     arch::asm,
     ptr::addr_of_mut,
@@ -43,7 +43,7 @@ static FAILED: AtomicUsize = AtomicUsize::new(0);
 static mut ROOTS: [Table; CPUS] = [ZERO; CPUS];
 
 pub(super) fn fail() -> ! {
-    FAILED.store(cpu::mpidr_aff0() as usize, Release);
+    FAILED.store(super::cpu_index().max(1), Release);
     cpu::park()
 }
 
@@ -59,8 +59,18 @@ pub(super) unsafe fn start(count: usize, idle: u64, ram: u64) {
         // SAFETY: this CPU is still off. Other workers own disjoint roots.
         let root = unsafe { &mut *addr_of_mut!(ROOTS[i]) };
         root.set(0, idle);
-        root.set(1, ram);
+        root.set(super::layout::RAM.start >> 30, ram);
         mail.control.store(START, Release);
+        #[cfg(keruba_xavier)]
+        {
+            runtime::publish_boot(root);
+            runtime::publish_boot(mail);
+            // SAFETY: the FDT admitted this affinity and the primary has
+            // published this worker's private root and stack for first use.
+            unsafe { runtime::cpu_on(i, linux_secondary_start as *const () as usize) }
+                .unwrap_or_else(|error| panic!("PSCI CPU_ON cpu={i} status={error}"));
+        }
+        #[cfg(not(keruba_xavier))]
         // SAFETY: PSCI publishes the root and enters the stack-setting
         // assembly stub with this CPU's validated affinity as context.
         unsafe { psci::cpu_on(i, linux_secondary_start as *const () as usize, i) }

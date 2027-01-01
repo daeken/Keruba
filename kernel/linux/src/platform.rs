@@ -72,11 +72,18 @@ unsafe extern "C" {
     fn enter_user(regs: &mut Registers) -> u64;
 }
 
+fn cpu_index() -> usize {
+    #[cfg(keruba_xavier)]
+    return runtime::logical_id();
+    #[cfg(not(keruba_xavier))]
+    return cpu::mpidr_aff0() as usize;
+}
+
 #[panic_handler]
 fn panic(info: &PanicInfo<'_>) -> ! {
     #[cfg(feature = "diagnostics")]
     crate::diagnostics::panic();
-    if cpu::mpidr_aff0() != 0 {
+    if cpu_index() != 0 {
         workers::fail()
     }
     #[cfg(keruba_xavier)]
@@ -167,6 +174,8 @@ struct Tables {
     idle: Table,
     ram: Table,
     worker_ram: Table,
+    #[cfg(keruba_xavier)]
+    worker_gic: Table,
     #[cfg(feature = "bootstrap")]
     staging_ram: Table,
     image: [Table; 32],
@@ -181,6 +190,8 @@ static mut TABLES: Tables = Tables {
     idle: ZERO,
     ram: ZERO,
     worker_ram: ZERO,
+    #[cfg(keruba_xavier)]
+    worker_gic: ZERO,
     #[cfg(feature = "bootstrap")]
     staging_ram: ZERO,
     image: [ZERO; 32],
@@ -352,8 +363,15 @@ impl Tables {
             // Slot zero stays exclusively available for a temporary frame
             // alias. Four privileged device pages live above all user VAs.
             for (index, pa) in board.devices().into_iter().enumerate() {
-                self.scratch.set(index + 1, pa as u64 | DEVICE | 3);
+                let page = pa as u64 | DEVICE | 3;
+                self.scratch.set(index + 1, page);
+                if index >= 2 {
+                    self.worker_gic.set(index + 1, page);
+                }
             }
+            // No temporary alias, serial console or loader inputs on a worker.
+            self.worker_ram
+                .set((SCRATCH / BLOCK) % 512, self.worker_gic.descriptor());
         }
         #[cfg(not(keruba_xavier))]
         {
@@ -456,7 +474,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     #[cfg(keruba_xavier)]
     // SAFETY: the sole entry has a firmware-supplied physical FDT. Check
     // the device and RAM windows before activating any device mappings.
-    let (board, info, size) = unsafe { runtime::preflight(dtb) };
+    let (board, info, size, cpus) = unsafe { runtime::preflight(dtb) };
     #[cfg(not(feature = "bootstrap"))]
     // SAFETY: single boot entry after BSS initialization, no earlier reference.
     let tables = unsafe { &mut *addr_of_mut!(TABLES) };
@@ -481,8 +499,6 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     uart.write_args(format_args!("Keruba arm64 / FDT {dtb:#x}\n"));
     let image_end = (&raw const __image_end) as usize;
     let result = (|| {
-        #[cfg(keruba_xavier)]
-        let cpus = 1;
         #[cfg(not(keruba_xavier))]
         let (info, cpus, size) = {
             #[cfg(feature = "bootstrap")]
@@ -642,7 +658,14 @@ fn switch_user(root: &mut Table, table: u64, idle: u64) {
 impl Mmu {
     pub(super) fn start_workers(&self, count: usize) {
         #[cfg(keruba_xavier)]
-        assert_eq!(count, 1, "no secondary CPU support on Xavier");
+        if count > 1 {
+            // Before the first secondary enables its MMU, send all the
+            // immutable tables reachable by its initial root to the PoC.
+            runtime::publish_boot(&self.tables.image);
+            runtime::publish_boot(&self.tables.worker_ram);
+            runtime::publish_boot(&self.tables.worker_gic);
+            runtime::publish_boot(&self.tables.idle);
+        }
         // SAFETY: boot CPU only, after one-time GIC setup and layout
         // validation. Both idle and worker_ram are immutable from here.
         unsafe {

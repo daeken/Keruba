@@ -89,10 +89,52 @@ EL1-only pages cover the console and GIC interfaces after MMU
 activation. Serial input is polled. The physical timer uses INTID 30.
 The existing tty name `ttyAMA0` is a userspace compatibility name.
 
-This first profile has one CPU, a memory filesystem and a monotonic
+The original profile has one CPU, a memory filesystem and a monotonic
 clock. It has no RTC driver, persistent disk, network, GPU or video
 capture support. Wall time starts at the Unix epoch. Exiting the
 shell asks PSCI for a reset, returning control to firmware. The
 shared geometry checks still run in their original address range.
 The translation to board addresses, hardware setup and device
 drivers are outside the current formal proofs.
+
+## Multicore test
+
+The bootloader must supply an explicit `keruba.cpus=2` or
+`keruba.cpus=4` to request secondary CPUs. The default remains one.
+Build the paired scheduler and rehearse the chosen count with
+
+```sh
+python3 -B scripts/xavier_linux.py --cpus 4 --smoke --busybox /path/to/busybox
+```
+
+This also needs Clang and the Rust linker. `target/xavier/smp/`
+contains the Image, its ELF, the regular interactive `initrd.cpio`
+and an additional `smp.cpio` with the six [SMP probes](../../scripts/linux_smp.py).
+The rehearsal boots each archive separately. The probes include a
+register migration test and a shutdown with work still running.
+The test archive requests a reset when it finishes.
+
+An example separate CBoot test entry uses the SMP Image and
+`smp.cpio` under these names.
+
+```text
+LABEL kerubasmp
+      MENU LABEL Keruba SMP test
+      LINUX /boot/KerubaSMP.Image
+      INITRD /boot/KerubaSMP.cpio
+      APPEND ${cbootargs} rdinit=/init keruba.audit=memory keruba.cpus=4
+```
+
+The [CPU map](../linux/src/xavier/cpus.rs) recognizes the first two
+Carmel clusters. It checks the requested CPUs' device tree entries
+before asking PSCI to start any worker. Logical CPUs 0, 1, 2, 3 have
+affinities `0`, `1`, `0x100`, `0x101` on the Xavier. Under QEMU
+these are `0`, `1`, `2`, `3`. Each worker verifies its own affinity,
+counter frequency and physical timer interrupt before accepting work.
+CPU 0 alone drives the console. The processor limit remains four.
+
+The initial table publication cleans the relevant data cache lines
+to the point of coherency. The workers then rely on coherent shared
+memory across the selected CPUs. The rehearsal cannot establish that
+hardware property. The [PSCI handoff](https://docs.kernel.org/arch/arm64/booting.html)
+and cache operations are outside the verified scheduler model.

@@ -18,9 +18,8 @@ fn main() {
     if xavier {
         assert!(
             !x86 && (!guest || std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64"))
-                && std::env::var_os("CARGO_FEATURE_DISK").is_none()
-                && std::env::var_os("CARGO_FEATURE_PAIRED").is_none(),
-            "Xavier requires the single-CPU AArch64 initrd profile"
+                && std::env::var_os("CARGO_FEATURE_DISK").is_none(),
+            "Xavier requires the AArch64 initrd profile"
         );
         println!("cargo:rustc-cfg=keruba_xavier");
     }

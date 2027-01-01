@@ -1,22 +1,9 @@
 // Arm64 Image entry. x0 is the physical FDT pointer. No ELF loader,
 // firmware or embedded initramfs. The size covers the zero-fill and stack.
 .section .linux.head, "ax"
-.global linux_start
-linux_start:
-    b   1f
-    nop
-    .quad 0x80000
-    .quad __image_size
-    .quad 2                 // little endian, 4 KiB pages, near RAM base
-    .quad 0, 0, 0
-    .word 0x644d5241
-    .word 0
-1:
-    msr daifset, #15
-    mrs x1, CurrentEL
-    .if {xavier}
-    // CBoot and the corresponding virt rehearsal both enter with the MMU
-    // off at EL2. No hypervisor remains. Preserve the firmware's x0.
+.if {xavier}
+// Preserve x0 on both the CBoot entry and PSCI secondary paths.
+.macro xavier_enter_el1
     cmp x1, #8
     b.ne 9f
     mrs x1, sctlr_el2
@@ -43,12 +30,31 @@ linux_start:
     msr sctlr_el1, x1
     mov x1, #0x3c5               // EL1h, DAIF masked
     msr spsr_el2, x1
-    adr x1, .Lprimary_el1
+    adr x1, .Lxavier_el1\@
     msr elr_el2, x1
     isb
     eret
-.Lprimary_el1:
+.Lxavier_el1\@:
     mrs x1, CurrentEL
+.endm
+.endif
+
+.global linux_start
+linux_start:
+    b   1f
+    nop
+    .quad 0x80000
+    .quad __image_size
+    .quad 2                 // little endian, 4 KiB pages, near RAM base
+    .quad 0, 0, 0
+    .word 0x644d5241
+    .word 0
+1:
+    msr daifset, #15
+    mrs x1, CurrentEL
+    .if {xavier}
+    xavier_enter_el1
+    msr tpidr_el1, xzr
     .endif
     cmp x1, #4
     b.ne 9f
@@ -111,24 +117,39 @@ linux_vectors:
     .balign 128
 
 .section .text
-// PSCI CPU_ON passes the requested affinity in x0. Reject a different
-// physical CPU before touching a stack, the BSS, or any mailbox.
+// PSCI CPU_ON supplies a context in x0. Reject a different physical
+// CPU before touching a stack, the BSS, or any mailbox.
 .balign 16
 .global linux_secondary_start
 linux_secondary_start:
     msr daifset, #15
     mrs x1, CurrentEL
+    .if {xavier}
+    cmp x1, #4
+    b.eq .Lsecondary_el1
+    xavier_enter_el1
+.Lsecondary_el1:
+    .endif
     cmp x1, #4
     b.ne 9f
     mrs x1, mpidr_el1
     ubfx x2, x1, #32, #8
     cbnz x2, 9f
     and x1, x1, #0xffffff
+    .if {xavier}
+    // CPU 0 packed the full expected affinity above the logical index.
+    cmp x1, x0, lsr #8
+    and x0, x0, #0xff
+    .else
     cmp x1, x0
+    .endif
     b.ne 9f
     cbz x0, 9f
     cmp x0, #3
     b.hi 9f
+    .if {xavier}
+    msr tpidr_el1, x0
+    .endif
     msr spsel, #1
     ldr x1, =__secondary_stacks
     mov x2, #0x21
@@ -149,7 +170,11 @@ fatal_exception:
     mrs x3, far_el1
     // A current-EL stack fault may have used up the kernel stack. Execution
     // is terminal, so restart on the reserved emergency top before reporting.
+    .if {xavier}
+    mrs x4, tpidr_el1
+    .else
     mrs x4, mpidr_el1
+    .endif
     and x4, x4, #3
     add x4, x4, #1
     ldr x5, =__emergency_stacks

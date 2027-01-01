@@ -1,4 +1,4 @@
-//! Single-CPU EL1 runtime. Access physical devices only after checking the
+//! Tegra194 EL1 runtime. Access physical devices only after checking the
 //! board, then use the four EL1-only device pages above the user aperture.
 use super::{PAGE, SCRATCH, counter_hz};
 use arch_aarch64::cpu;
@@ -6,6 +6,10 @@ use core::{
     arch::asm,
     panic::PanicInfo,
     ptr::{read_volatile, write_volatile},
+    sync::atomic::{
+        AtomicU64, AtomicUsize,
+        Ordering::{Acquire, Release},
+    },
 };
 use keruba_linux::{
     fdt::Boot,
@@ -42,7 +46,7 @@ fn part() -> u64 {
 
 fn read(addr: usize) -> u32 {
     // SAFETY: private callers pass only aligned registers of a validated,
-    // boot-CPU-owned device, via the appropriate mapping for this phase.
+    // device, via the appropriate mapping for this CPU and phase.
     unsafe { read_volatile(addr as *const u32) }
 }
 
@@ -55,7 +59,7 @@ fn write(addr: usize, value: u32) {
 
 /// Called exactly once, before enabling address translation. Firmware must
 /// supply a readable immutable FDT. No allocation is possible at this point.
-pub(super) unsafe fn preflight(dtb: usize) -> (Board, Boot<'static>, usize) {
+pub(super) unsafe fn preflight(dtb: usize) -> (Board, Boot<'static>, usize, usize) {
     if layout::dtb_range(dtb, 40).is_err() {
         cpu::park()
     }
@@ -84,27 +88,122 @@ pub(super) unsafe fn preflight(dtb: usize) -> (Board, Boot<'static>, usize) {
         part(),
         counter_hz()
     ));
-    let Some((_, boot)) = xavier::parse(tree) else {
+    let Some((_, boot, cpus)) = xavier::parse(tree) else {
         uart.write_line("Keruba boot refused device tree or missing initrd");
         uart.sync();
         reset()
     };
     uart.sync();
-    (board, boot, size)
+    (board, boot, size, cpus)
 }
 
 /// Only CPU 0 calls this, with the four device pages installed and DAIF masked.
 pub(super) unsafe fn claim(board: Board) -> (Uart, Tick) {
     let uart = Uart::mapped(board);
-    uart.write_line("Keruba MMU on / 512 MiB / 1 CPU");
-    let tick = Tick::claim();
+    uart.write_line("Keruba MMU on / 512 MiB / boot CPU");
+    FREQUENCY.store(counter_hz(), Release);
+    let tick = Tick::claim(true);
+    record(0);
     uart.write_line("Keruba GICv2 / physical timer PPI 30 acknowledged");
     (uart, tick)
 }
 
-/// The scheduler and the platform both restrict the profile to CPU 0.
-pub(super) unsafe fn claim_secondary(_: usize) -> Result<Tick, ()> {
-    Err(())
+static FREQUENCY: AtomicU64 = AtomicU64::new(0);
+// The recorded affinity plus one distinguishes CPU 0 from an empty slot.
+static ONLINE: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+
+pub(super) fn logical_id() -> usize {
+    let id;
+    // SAFETY: both entry paths set this kernel-only register before VBAR.
+    unsafe { asm!("mrs {}, tpidr_el1", out(reg) id, options(nomem, nostack)) };
+    id
+}
+
+fn board() -> Board {
+    if Board::Xavier.accepts(part()) {
+        Board::Xavier
+    } else {
+        assert!(Board::Virt.accepts(part()));
+        Board::Virt
+    }
+}
+
+fn observed(cpu: usize) -> usize {
+    assert_eq!(cpu, logical_id());
+    let affinity = (cpu::mpidr() as usize) & 0x00ff_00ff_ffff;
+    assert_eq!(board().affinity(cpu), Some(affinity));
+    affinity
+}
+
+fn record(cpu: usize) {
+    ONLINE[cpu].store(observed(cpu) + 1, Release);
+}
+
+/// The initiator owns the object or has not yet given a worker access.
+/// Clean the initial translation tables and boot mailbox to the PoC.
+/// Ordinary post-startup exchanges use coherent Normal shareable memory.
+pub(super) fn publish_boot<T>(object: &T) {
+    let ctr: usize;
+    // SAFETY: each operand names a live part of this object's kernel mapping.
+    unsafe {
+        asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack));
+        let line = 4 << ((ctr >> 16) & 15);
+        let start = core::ptr::from_ref(object).addr();
+        let end = start + core::mem::size_of::<T>();
+        let mut addr = start;
+        while addr < end {
+            asm!("dc cvac, {}", in(reg) addr, options(nostack));
+            addr = (addr & !(line - 1)) + line;
+        }
+        asm!("dsb sy", options(nostack));
+    }
+}
+
+/// Called by CPU 0 once per FDT-admitted core, after publishing its root.
+/// This requests a physical CPU. The caller must still wait for ONLINE.
+pub(super) unsafe fn cpu_on(logical: usize, entry: usize) -> Result<(), i32> {
+    assert!((1..4).contains(&logical));
+    let affinity = board().affinity(logical).unwrap();
+    let context = (affinity << 8) | logical;
+    let status: u64;
+    // SAFETY: the validated PSCI 1.0 SMC interface accepts CPU_ON64.
+    // The identity mapped secondary entry checks the context before use.
+    unsafe {
+        asm!("dsb sy", "smc #0",
+             inout("x0") 0xc400_0003u64 => status,
+             in("x1") affinity, in("x2") entry, in("x3") context,
+             clobber_abi("C"), options(nostack));
+    }
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(status as i32)
+    }
+}
+
+/// Only after entry validation and installation of the worker's MMU.
+pub(super) unsafe fn claim_secondary(cpu: usize) -> Result<Tick, ()> {
+    if !(1..4).contains(&cpu) || counter_hz() != FREQUENCY.load(Acquire) {
+        return Err(());
+    }
+    let tick = Tick::claim(false);
+    record(cpu);
+    Ok(tick)
+}
+
+impl Uart {
+    pub fn report_online(&self, count: usize) {
+        if count == 1 {
+            return;
+        }
+        for (cpu, slot) in ONLINE.iter().enumerate().take(count) {
+            let affinity = slot.load(Acquire).checked_sub(1).expect("missing CPU");
+            assert_eq!(board().affinity(cpu), Some(affinity));
+            self.write_args(format_args!(
+                "Keruba CPU {cpu} affinity={affinity:#x} timer=30\n"
+            ));
+        }
+    }
 }
 
 pub(super) fn fatal(info: &PanicInfo<'_>) -> ! {

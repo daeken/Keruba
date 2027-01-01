@@ -1,4 +1,4 @@
-//! CPU 0 owns the non-secure physical timer and the GICv2 CPU interface.
+//! Each CPU owns its physical timer and banked GICv2 CPU interface.
 //! IRQs stay masked throughout EL1, including the bounded startup test.
 use super::{GICC, GICD, asm, counter, counter_hz, cpu, read, write, write_volatile};
 
@@ -13,7 +13,7 @@ pub struct Tick {
 }
 
 impl Tick {
-    pub(super) fn claim() -> Self {
+    pub(super) fn claim(primary: bool) -> Self {
         let mut tick = Self {
             quantum: counter_hz() / 500,
             preemptions: 0,
@@ -26,7 +26,9 @@ impl Tick {
         // SAFETY: GICD_IPRIORITYR supports byte access. Touch one PPI.
         unsafe { write_volatile((GICD + 0x400 + TIMER as usize) as *mut u8, 0x20) };
         write(GICD + 0x100, 1 << TIMER);
-        write(GICD, 1);
+        if primary {
+            write(GICD, 1);
+        }
         write(GICC + 4, 0x80); // PMR
         write(GICC, 1); // Enable, EOI also deactivates.
         tick.arm_quantum();
@@ -40,7 +42,9 @@ impl Tick {
         }
         // On a single CPU the dispatcher expects a periodic source. Leave
         // it armed across syscalls, and rearm on every timer return or idle.
-        tick.arm_quantum();
+        if primary {
+            tick.arm_quantum();
+        }
         tick
     }
 
@@ -87,7 +91,9 @@ impl Tick {
     }
 
     pub fn wait_for_worker(&mut self) {
-        unreachable!("one CPU")
+        // The worker sends SEV, but a masked physical interrupt need not
+        // wake WFE. Bound the poll interval with the tested timer and WFI.
+        self.idle();
     }
 
     pub fn stop(&mut self) {

@@ -14,13 +14,10 @@ import sys
 import tempfile
 
 import linux_shell
+import linux_smp
 from xavier import ROOT, TARGET, OUT, check
 from rust_tools import llvm_tool
 
-DEST = OUT / 'linux'
-ELF = DEST / 'keruba-linux.elf'
-IMAGE = DEST / 'Image'
-INITRD = DEST / 'initrd.cpio'
 ARGS = 'rdinit=/init keruba.audit=memory'
 MACHINE = ('virt-10.0,virtualization=on,gic-version=2,secure=off,msi=off,'
            'acpi=off,dtb-randomness=off,virtio-mmio-transports=0')
@@ -51,54 +48,112 @@ def header(image):
     check(words[4:] == (2, 0, 0, 0, 0x644d5241, 0), 'arm64 Image flags or magic')
 
 
-def build(busybox):
-    archive = initrd(busybox.read_bytes())
+def check_smp(raw, cpus, *, physical):
+    """Validate board identity and the SMP contract without changing the recording."""
+    check(cpus in (2, 4), 'expected 2 or 4 CPUs')
+    if physical:
+        name = b'Keruba / Jetson AGX Xavier / Tegra194'
+        part = rb'0x4e[0-9a-f]{2}004[0-9a-f]  counter 31250000 Hz'
+        affinities = [0, 1, 0x100, 0x101]
+    else:
+        name = b'Keruba / QEMU virt / Xavier layout'
+        part = rb'0x410fd08[0-9a-f]  counter 62500000 Hz'
+        affinities = [0, 1, 2, 3]
+    lines = raw.split(b'\r\n')
+    check(len(lines) > 12 + cpus and lines[0] == lines[-1] == b'', 'truncated serial output')
+    check(lines[1] == name and re.fullmatch(rb'Keruba EL2 -> EL1  MIDR ' + part, lines[2]),
+          'wrong CPU or counter')
+    check(lines[3:6] == [b'Keruba MMU on / 512 MiB / boot CPU',
+                         b'Keruba GICv2 / physical timer PPI 30 acknowledged',
+                         b'Keruba arm64 / FDT 0x91000000'], 'early device or memory checks')
+    expected = [f'Keruba CPU {i} affinity={affinities[i]:#x} timer=30'.encode()
+                for i in range(cpus)]
+    check(lines[9:9 + cpus] == expected, 'CPU affinity or timer acknowledgement')
+    # The reference checker expects LF from the kernel and CRLF from
+    # userspace. The board console supplies CRLF for both. Retain all
+    # userspace lines, including any unexpected or failing test output.
+    common = b''.join(line + (b'\n' if line.startswith(b'Keruba ') else b'\r\n')
+                      for line in lines[5:9] + lines[9 + cpus:-1])
+    try:
+        return linux_smp.check_result(common, b'', 0, cpus, False)
+    except linux_smp.smoke.SmokeError as error:
+        raise ValueError(str(error)) from error
+
+
+def smp_archive(busybox, folder):
+    """Use the same init, six ELF probes and shutdown test as linux_smp.py."""
+    with tempfile.TemporaryDirectory(dir=folder) as path:
+        temp = Path(path)
+        (temp / 'busybox').write_bytes(busybox)
+        tools = linux_smp.smoke
+        linux_smp.build_probes(temp, tools.executable('clang'),
+                               tools.linker_for(tools.executable('rustc')))
+        return linux_smp.archive(temp)
+
+
+def build(busybox, cpus):
+    folder = OUT / ('linux' if cpus == 1 else 'smp')
+    folder.mkdir(parents=True, exist_ok=True)
+    binary = busybox.read_bytes()
+    archive = initrd(binary)
+    probes = smp_archive(binary, folder) if cpus > 1 else None
+    features = 'xavier,paired' if cpus > 1 else 'xavier'
     check(0 < len(archive) <= 16 << 20, 'initrd extent')
     objcopy, error = llvm_tool('llvm-objcopy')
     check(objcopy, error)
-    DEST.mkdir(parents=True, exist_ok=True)
     subprocess.run(['cargo', 'build', '--offline', '--locked', '--target', TARGET, '--release',
-                    '--target-dir', DEST, '-p', 'keruba-linux', '--features', 'xavier',
+                    '--target-dir', folder, '-p', 'keruba-linux', '--features', features,
                     '--bin', 'keruba-linux'], check=True, cwd=ROOT)
-    with tempfile.TemporaryDirectory(dir=DEST) as work:
+    with tempfile.TemporaryDirectory(dir=folder) as work:
         temp = Path(work)
-        shutil.copyfile(DEST / TARGET / 'release/keruba-linux', temp / ELF.name)
-        subprocess.run([objcopy, '-O', 'binary', temp / ELF.name, temp / IMAGE.name], check=True)
-        header((temp / IMAGE.name).read_bytes())
-        (temp / INITRD.name).write_bytes(archive)
-        for path in (ELF, IMAGE, INITRD):
-            os.replace(temp / path.name, path)
+        names = ['keruba-linux.elf', 'Image', 'initrd.cpio']
+        shutil.copyfile(folder / TARGET / 'release/keruba-linux', temp / names[0])
+        subprocess.run([objcopy, '-O', 'binary', temp / names[0], temp / 'Image'], check=True)
+        header((temp / 'Image').read_bytes())
+        (temp / 'initrd.cpio').write_bytes(archive)
+        if probes:
+            check(len(probes) <= 16 << 20, 'SMP archive extent')
+            (temp / 'smp.cpio').write_bytes(probes)
+            names.append('smp.cpio')
+        for name in names:
+            path = folder / name
+            os.replace(temp / name, path)
             print(path.relative_to(ROOT), path.stat().st_size, sha256(path.read_bytes()).hexdigest())
+    return folder
 
 
 def load(path, addr):
     return ['-device', f'loader,file={str(path).replace(",", ",,")},addr={addr:#x},force-raw=on']
 
 
-def smoke(qemu):
+def smoke(qemu, folder, cpus, *, probes=False):
     """Enter the same Image at the same PA, on a GICv2 virt with PL011."""
-    base = [qemu, '-accel', 'tcg', '-cpu', 'cortex-a72', '-m', '2048M', '-smp', '1',
+    archive = folder / ('smp.cpio' if probes else 'initrd.cpio')
+    stem = 'virt' if cpus == 1 else f'virt-{cpus}-' + ('probes' if probes else 'shell')
+    args = ARGS if cpus == 1 else f'{ARGS} keruba.cpus={cpus}'
+    base = [qemu, '-accel', 'tcg', '-cpu', 'cortex-a72', '-m', '2048M', '-smp', str(cpus),
             '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none',
             '-no-reboot', '-serial', 'stdio']
-    tree = DEST / 'virt.dtb'
+    tree = folder / (stem + '.dtb')
     subprocess.run(base + ['-machine', f'{MACHINE},dumpdtb={tree}'], check=True, timeout=15)
     for name, address in [('linux,initrd-start', ARCHIVE),
-                          ('linux,initrd-end', ARCHIVE + INITRD.stat().st_size)]:
+                          ('linux,initrd-end', ARCHIVE + archive.stat().st_size)]:
         subprocess.run(['fdtput', '-t', 'x', tree, '/chosen', name, '0', hex(address)], check=True)
-    subprocess.run(['fdtput', '-t', 's', tree, '/chosen', 'bootargs', ARGS], check=True)
+    subprocess.run(['fdtput', '-t', 's', tree, '/chosen', 'bootargs', args], check=True)
     # QEMU starts its -kernel at the bottom of virt RAM. Leave EL2 and
     # all system registers intact. MOVZ x0, FDT / MOVZ x1, LOAD / BR x1.
-    jump = DEST / 'virt-entry.bin'
+    jump = folder / (stem + '-entry.bin')
     jump.write_bytes(struct.pack('<III', 0xd2a00000 | ((FDT >> 16) << 5),
                                  0xd2a00001 | ((LOAD >> 16) << 5), 0xd61f0020))
-    cmd = (base + ['-machine', MACHINE, '-kernel', jump] + load(IMAGE, LOAD) +
-           load(tree, FDT) + load(INITRD, ARCHIVE))
+    cmd = (base + ['-machine', MACHINE, '-kernel', jump] + load(folder / 'Image', LOAD) +
+           load(tree, FDT) + load(archive, ARCHIVE))
     script = (b"echo xavier-serial-$((17+25))\n"
               b"i=0; while [ $i -lt 512 ]; do i=$((i+1)); done; echo loop-$i\n"
               b"exit\n")
-    serial = DEST / 'virt.serial.log'
+    serial = folder / (stem + '.serial.log')
     try:
-        result = subprocess.run(cmd, input=script, stdout=subprocess.PIPE, timeout=25)
+        result = subprocess.run(cmd, input=b'' if probes else script,
+                                stdout=subprocess.PIPE, timeout=90 if probes else 25)
     except subprocess.TimeoutExpired as error:
         serial.write_bytes(error.stdout or b'')
         raise ValueError(f'timeout, see {serial}') from error
@@ -106,17 +161,24 @@ def smoke(qemu):
     data = result.stdout.replace(b'\r', b'')
     print(data.decode('ascii', errors='backslashreplace'), end='')
     check(result.returncode == 0, 'QEMU failure')
+    if probes:
+        check_smp(result.stdout, cpus, physical=False)
+        return
     pos = 0
     for marker in [b'Keruba / QEMU virt / Xavier layout\n', b'Keruba EL2 -> EL1 ',
                    b'PPI 30 acknowledged\n', b'Keruba arm64 / FDT 0x91000000\n',
                    b'Keruba initrd 0x93000000..', b'Keruba EL0 /init entry=',
                    b'Keruba / BusyBox on AArch64\n', b'Linux ', b'-keruba', b'uid=0',
                    b'keruba$ ', b'\nxavier-serial-42\n', b'\nloop-512\n', b'Keruba MMU drained=',
-                   b' zero=4096\n', b'Keruba timer preemptions=', b'Keruba power down\n']:
+                   b' zero=4096\n', b'Keruba power down\n']:
         index = data.find(marker, pos)
         check(index >= 0, f'missing or out of order {marker!r}')
         pos = index + len(marker)
-    check(re.search(rb'Keruba timer preemptions=[1-9][0-9]*\n', data), 'no EL0 interrupt')
+    if cpus == 1:
+        check(re.search(rb'Keruba timer preemptions=[1-9][0-9]*\n', data), 'no EL0 interrupt')
+    else:
+        check(f'Keruba SMP online={cpus}\n'.encode() in data
+              and f'Keruba SMP parked={cpus - 1} '.encode() in data, 'SMP startup or park')
 
 
 def main():
@@ -124,14 +186,19 @@ def main():
     parser.add_argument('--busybox', type=Path, default=linux_shell.DEFAULT_BUSYBOX)
     parser.add_argument('--smoke', action='store_true', help='rehearse at EL2 with QEMU and fdtput')
     parser.add_argument('--qemu', default='qemu-system-aarch64')
+    parser.add_argument('--cpus', type=int, choices=(1, 2, 4), default=1,
+                        help='also build the paired kernel and SMP workload for 2 or 4 CPUs')
     args = parser.parse_args()
-    build(args.busybox)
+    folder = build(args.busybox, args.cpus)
     if args.smoke:
-        smoke(args.qemu)
+        smoke(args.qemu, folder, args.cpus)
+        if args.cpus > 1:
+            smoke(args.qemu, folder, args.cpus, probes=True)
 
 
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, subprocess.SubprocessError, linux_shell.LauncherError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError, linux_shell.LauncherError,
+            linux_smp.smoke.SmokeError) as error:
         sys.exit(f'Xavier kernel failed: {error}')

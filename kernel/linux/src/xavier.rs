@@ -2,6 +2,8 @@
 //! These two machines share the kernel image and the same physical layout.
 #[path = "../../xavier/board.rs"]
 mod board;
+#[path = "xavier/cpus.rs"]
+mod cpus;
 #[path = "xavier/layout.rs"]
 pub mod layout;
 
@@ -66,6 +68,7 @@ struct Node<'a> {
     status: Option<&'a [u8]>,
     compatible: Option<&'a [u8]>,
     kind: Option<&'a [u8]>,
+    enable_method: Option<&'a [u8]>,
     interrupts: Option<&'a [u8]>,
     args: Option<&'a [u8]>,
     start: Option<&'a [u8]>,
@@ -82,6 +85,7 @@ impl<'a> Node<'a> {
             b"status" => &mut self.status,
             b"compatible" => &mut self.compatible,
             b"device_type" => &mut self.kind,
+            b"enable-method" => &mut self.enable_method,
             b"interrupts" => &mut self.interrupts,
             b"bootargs" => &mut self.args,
             b"linux,initrd-start" => &mut self.start,
@@ -129,6 +133,7 @@ impl<'a> Node<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Key {
     Chosen,
+    Cpus,
     Ram,
     Uart,
     Gic,
@@ -146,12 +151,16 @@ struct Tree<'a> {
     timer: Option<Node<'a>>,
     reserved: Option<Node<'a>>,
     region: Node<'a>,
+    cpus: Option<Node<'a>>,
+    processors: [Option<Node<'a>>; 8],
+    processor: Option<Node<'a>>,
 }
 
 impl<'a> Tree<'a> {
     fn current(&mut self) -> Option<&mut Option<Node<'a>>> {
         Some(match self.key? {
             Key::Chosen => &mut self.chosen,
+            Key::Cpus => &mut self.cpus,
             Key::Ram => &mut self.ram,
             Key::Uart => &mut self.uart,
             Key::Gic => &mut self.gic,
@@ -166,6 +175,7 @@ impl<'a> Visitor<'a> for Tree<'a> {
         if depth == 2 {
             self.key = match name {
                 b"chosen" => Some(Key::Chosen),
+                b"cpus" => Some(Key::Cpus),
                 b"memory" | b"memory@40000000" | b"memory@80000000" => Some(Key::Ram),
                 b"combined-uart" | b"pl011@9000000" => Some(Key::Uart),
                 b"interrupt-controller@3881000" | b"intc@8000000" => Some(Key::Gic),
@@ -178,6 +188,8 @@ impl<'a> Visitor<'a> for Tree<'a> {
             }
         } else if depth == 3 && self.key == Some(Key::Reserved) {
             self.region = Node::default();
+        } else if depth == 3 && self.key == Some(Key::Cpus) && name.starts_with(b"cpu@") {
+            self.processor = Some(Node::default());
         }
         Some(())
     }
@@ -189,11 +201,20 @@ impl<'a> Visitor<'a> for Tree<'a> {
             }
         } else if depth == 3 && self.key == Some(Key::Reserved) {
             self.region.set(name, value)?;
+        } else if depth == 3
+            && let Some(cpu) = &mut self.processor
+        {
+            cpu.set(name, value)?;
         }
         Some(())
     }
 
     fn end(&mut self, depth: usize) -> Option<()> {
+        if depth == 3
+            && let Some(cpu) = self.processor.take()
+        {
+            *self.processors.iter_mut().find(|node| node.is_none())? = Some(cpu);
+        }
         if depth == 3 && self.key == Some(Key::Reserved) {
             // A size-only request is for a Linux driver to allocate later.
             // We start none of those drivers. Keep all fixed carveouts out.
@@ -215,11 +236,13 @@ fn command_line(data: &[u8]) -> Option<&[u8]> {
 }
 
 /// Return exactly the 512 MiB window admitted by this kernel. Extra banks
-/// are never handed to the frame allocator. No secondary CPU is started.
-pub fn parse(tree: &[u8]) -> Option<(Board, Boot<'_>)> {
+/// are never handed to the frame allocator. SMP requires an explicit CPU count.
+pub fn parse(tree: &[u8]) -> Option<(Board, Boot<'_>, usize)> {
     let mut nodes = Tree::default();
     let id = board::inspect(tree, &mut nodes)?;
     reservations(tree)?;
+    let bootargs = command_line(nodes.chosen.as_ref()?.args?)?;
+    let count = nodes.cpu_count(id, bootargs)?;
     nodes.ram?.memory()?;
     if let Some(parent) = nodes.reserved
         && (parent.addresses? != 2u32.to_be_bytes()
@@ -258,7 +281,6 @@ pub fn parse(tree: &[u8]) -> Option<(Board, Boot<'_>)> {
     }
 
     let chosen = nodes.chosen?;
-    let bootargs = command_line(chosen.args?)?;
     Some((
         id,
         Boot {
@@ -268,6 +290,7 @@ pub fn parse(tree: &[u8]) -> Option<(Board, Boot<'_>)> {
             ram_size: RAM.len(),
             bootargs,
         },
+        count,
     ))
 }
 
