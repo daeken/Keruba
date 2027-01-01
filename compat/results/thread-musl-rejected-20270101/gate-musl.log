@@ -1,0 +1,25 @@
+Checking aarch64 musl linux-1
+01 PASS exit=0 create-join-tls
+02 PASS exit=0 condition-handoff
+03 PASS exit=0 condition-broadcast
+04 PASS exit=0 condition-timeout
+05 PASS exit=0 worker-fork
+06 PASS exit=0 repeat-join
+Raw serial and QEMU stderr in $RUN_ROOT/musl/linux-1
+Checking aarch64 musl keruba-1
+01 PASS exit=0 create-join-tls
+02 PASS exit=0 condition-handoff
+03 PASS exit=0 condition-broadcast
+04 PASS exit=0 condition-timeout
+05 PASS exit=0 worker-fork
+06 PASS exit=0 repeat-join
+Raw serial and QEMU stderr in $RUN_ROOT/musl/keruba-1
+Checking aarch64 musl linux-4
+01 PASS exit=0 create-join-tls
+02 PASS exit=0 condition-handoff
+03 PASS exit=0 condition-broadcast
+04 PASS exit=0 condition-timeout
+05 PASS exit=0 worker-fork
+06 PASS exit=0 repeat-join
+Raw serial and QEMU stderr in $RUN_ROOT/musl/linux-4
+Thread gate: unexpected pthread case output or status

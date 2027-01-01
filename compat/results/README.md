@@ -91,6 +91,14 @@ passed all 34 checks, including 500 immediate interrupts per kernel.
 independent review. The 16 deliberately interrupted transactions needed
 recovery. All other volumes were clean.
 
+The [first rejected four-CPU AArch64 musl control](thread-musl-rejected-20270101/README.md)
+records the `48db0b5` thread gate. Both one-CPU captures passed strict
+review. Four-CPU Linux reported six passing pthread cases and a clean
+shutdown, then failed strict review because an `hrtimer` notice appeared
+between the two steps of case 06. The gate stopped before the four-CPU
+Keruba boot, leaving that pair skipped. Replay the rejection with
+`python3 -B -m unittest compat.threads.test_musl_negative`.
+
 Three [Arm Linux controls](arm-controls-b5a1833.json) at `b5a1833`
 also failed the BusyBox console check. All six boots ran 21 batch
 cases and the shell exited with status 7 as expected. The second

@@ -1,0 +1,251 @@
+{
+  "boots": {
+    "keruba-1": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=single",
+          "-smp",
+          "1",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 ro init=/sbin/init panic=1 keruba.musl_threads=01,02,03,04,05,06",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":true},\"node-name\":\"rootfs\",\"read-only\":true}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03",
+          "04",
+          "05",
+          "06"
+        ],
+        "cpus": 1,
+        "sha256": {
+          "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+          "kernel": "1130976397c4b87dc62e99564401c3908a7f26fc6ab01fd8cbcb3d53af892207",
+          "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+        },
+        "system": "keruba"
+      },
+      "parked_workers": 0,
+      "qemu_status": 0,
+      "result": "accepted",
+      "serial_original_sha256": "2fe8c04e5a94b8d89bdf0e3b6a07df8ee0024adf7de4c3f8b029b6ae961a76a8",
+      "serial_retained_sha256": "2fe8c04e5a94b8d89bdf0e3b6a07df8ee0024adf7de4c3f8b029b6ae961a76a8",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "keruba-4": {
+      "blocked_by": "linux-4",
+      "result": "skipped"
+    },
+    "linux-1": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=single",
+          "-smp",
+          "1",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 ro init=/sbin/init panic=1 keruba.musl_threads=01,02,03,04,05,06",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":true},\"node-name\":\"rootfs\",\"read-only\":true}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03",
+          "04",
+          "05",
+          "06"
+        ],
+        "cpus": 1,
+        "sha256": {
+          "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+          "kernel": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+          "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+        },
+        "system": "linux"
+      },
+      "parked_workers": null,
+      "qemu_status": 0,
+      "result": "accepted",
+      "serial_original_sha256": "8623703e1aa263eec785bff8647e64056cce91db93c4548c52efc3b6d4c47211",
+      "serial_retained_sha256": "1682996f272ad8f92af8c353689ef116f4d1bb42614eca5f1be63b73034bc4f0",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-4": {
+      "case": "06",
+      "detail": "unexpected pthread case output or status",
+      "extra_line": "[    8.046920] hrtimer: interrupt took 32068992 ns\r\n",
+      "extra_line_number": 293,
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "4",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 ro init=/sbin/init panic=1 keruba.musl_threads=01,02,03,04,05,06",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":true},\"node-name\":\"rootfs\",\"read-only\":true}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03",
+          "04",
+          "05",
+          "06"
+        ],
+        "cpus": 4,
+        "sha256": {
+          "disk": "17fca00a1c5f00eac09d93dae3f5226ed23a3ff62417ea9587d7fe9bf124efa6",
+          "kernel": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+          "qemu": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+        },
+        "system": "linux"
+      },
+      "qemu_status": 0,
+      "result": "rejected",
+      "serial_original_sha256": "4c08a8fa728301bad6dee8a1c40f9df37b62cfdc4283abc7216ce4c4af8d5c18",
+      "serial_retained_sha256": "2282003b129395fa25908c91af3fd9ad76203b4e7d442aa83ad2bd6723894a02",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "gate_log": {
+    "original_sha256": "70fe521aac95f10e46bdd866714be6518e39e7fdb2bc971db1b6153ea056cf6f",
+    "path_redaction": "Three host output prefixes preceding /musl/<boot> replaced with $RUN_ROOT",
+    "retained_sha256": "4f6a27b2569f981c3f47d70c6def98e3b90e1930cb4f1a6495a0d068ec0126dc",
+    "tail_offset_bytes": 11484
+  },
+  "keruba_revision": "48db0b510492c1ba071c47fc8567d68b8fe54dd5",
+  "launch_redaction": "QEMU executable, kernel and disk paths replaced with $QEMU, $KERNEL and $ROOT",
+  "pairs": {
+    "1": {
+      "boots": [
+        "linux-1",
+        "keruba-1"
+      ],
+      "result": "accepted"
+    },
+    "4": {
+      "blocked_by": "linux-4",
+      "boots": [
+        "linux-4",
+        "keruba-4"
+      ],
+      "result": "skipped"
+    }
+  },
+  "schema": "keruba-thread-musl-rejection/1",
+  "serial_redaction": "Linux build banner user@host field only"
+}
