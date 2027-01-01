@@ -80,8 +80,9 @@ boot_gdtr:
     .word 31
     .long boot_gdt
 
-/* Map the first 512 MiB at both zero and 1 GiB until each CPU installs
- * its own final tables. No user entry occurs using this root. */
+/* Initially map the first 512 MiB at both zero and 1 GiB. The larger
+ * disk-root profile extends the directory only after PVH RAM admission.
+ * Each CPU installs its own final tables before any user entry. */
 .balign 4096
 boot_root:
     .quad boot_pdp + 3
@@ -89,6 +90,7 @@ boot_root:
 boot_pdp:
     .quad boot_pd + 3, boot_pd + 3
     .zero 510*8
+.global boot_pd
 boot_pd:
     .set addr,0
     .rept 256

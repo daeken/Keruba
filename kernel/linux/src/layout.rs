@@ -120,7 +120,30 @@ pub const TEXT: Range<usize> = if cfg!(feature = "server-root") {
 #[cfg(keruba_shared)]
 const _: () = assert!(TEXT.start <= TEXT.end && TEXT.end <= RAM.end);
 
-pub const FILE_ARENA: usize = if cfg!(feature = "server-root") {
+/// Virtual extent reserved for linked bootstrap page tables and accounting.
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+pub const BOOTSTRAP_STATE: Range<usize> = 0x6400_0000..0x8000_0000;
+/// Supervisor work area borrowed by the CPU 0 VM service during remap.
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+pub const REMAP_SCRATCH: Range<usize> = 0x8000_0000..0x9000_0000;
+/// Supervisor alias for the high prefetchable BARs assigned by SeaBIOS.
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+pub const BOOTSTRAP_PCI: Range<usize> = 0x2_0000_0000..0x2_0020_0000;
+/// Physical banks. q35 splits 3 GiB into 2 GiB low RAM and 1 GiB above 4 GiB.
+/// Keep 64 MiB at the end of low RAM outside the required firmware span.
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+pub const BOOTSTRAP_POOLS: [Range<usize>; 2] =
+    [0x5000_0000..0x7c00_0000, 0x1_0000_0000..0x1_4000_0000];
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+pub const BOOTSTRAP_POOL_BYTES: usize = BOOTSTRAP_POOLS[0].end - BOOTSTRAP_POOLS[0].start
+    + BOOTSTRAP_POOLS[1].end
+    - BOOTSTRAP_POOLS[1].start;
+
+// Keep the Cargo executable, linker and active build products resident
+// together. Shared libraries too large for the arena stream from ext4.
+pub const FILE_ARENA: usize = if cfg!(all(keruba_x86, feature = "bootstrap")) {
+    128 * 1024 * 1024
+} else if cfg!(feature = "server-root") {
     44 * 1024 * 1024
 } else {
     MAX_ARCHIVE
@@ -134,6 +157,8 @@ pub const fn user_pool_bytes() -> usize {
     let extra = POOL_EXTRA.end - POOL_EXTRA.start + (SERVER_POOL.end - SERVER_POOL.start);
     #[cfg(not(feature = "large-root"))]
     let extra = 0;
+    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    let extra = extra + BOOTSTRAP_POOL_BYTES;
     POOL.end - POOL.start + extra
 }
 
@@ -305,10 +330,10 @@ mod tests {
         let plan = admit(&boot, IMAGE.end, INPUTS.start, 40).unwrap();
         assert_eq!(plan.pool, POOL);
         assert_eq!(plan.extra_pool, POOL_EXTRA);
-        assert_eq!(
-            user_pool_bytes(),
-            POOL.len() + POOL_EXTRA.len() + SERVER_POOL.len()
-        );
+        let extra = POOL_EXTRA.len() + SERVER_POOL.len();
+        #[cfg(all(keruba_x86, feature = "bootstrap"))]
+        let extra = extra + BOOTSTRAP_POOL_BYTES;
+        assert_eq!(user_pool_bytes(), POOL.len() + extra);
         assert_eq!(dtb_range(POOL_EXTRA.start - 32, 40), Err(Error::Dtb));
         assert_eq!(dtb_range(POOL_EXTRA.end - 8, 40), Err(Error::Dtb));
         assert_eq!(dtb_range(SHARED.start, 40), Err(Error::Dtb));

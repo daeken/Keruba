@@ -1,7 +1,12 @@
 // Shared boot resources and leaf life cycle. Each platform supplies its
 // own root switch, leaf encoding, withdrawal barrier and entry assembly.
-#[cfg(all(keruba_x86, feature = "large-root"))]
+#[cfg(all(keruba_x86, feature = "large-root", not(feature = "bootstrap")))]
 use super::banks::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+use super::banks::{
+    bootstrap_address as frame_address, bootstrap_decode as decode_leaf,
+    bootstrap_encode as encode_leaf,
+};
 #[cfg(all(not(keruba_x86), feature = "server-root"))]
 use super::server_leaf::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
 #[cfg(not(feature = "large-root"))]
@@ -11,11 +16,23 @@ use user_leaf::{
     profile_address as frame_address, profile_decode as decode_leaf, profile_encode as encode_leaf,
 };
 
+#[cfg_attr(
+    all(keruba_x86, feature = "bootstrap"),
+    unsafe(link_section = ".bss.keruba_bootstrap")
+)]
 static mut LEDGER: Ledger = Ledger::EMPTY;
+#[cfg_attr(
+    all(keruba_x86, feature = "bootstrap"),
+    unsafe(link_section = ".bss.keruba_bootstrap")
+)]
 static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
+#[cfg_attr(
+    all(keruba_x86, feature = "bootstrap"),
+    unsafe(link_section = ".bss.keruba_bootstrap")
+)]
 static mut RESERVATIONS: super::ReservationTable = [super::Reservations::EMPTY; SPACES];
-// The linker includes the entire writeback arena in the kernel-only BSS.
-#[cfg(feature = "disk")]
+// Except in bootstrap, the linker includes the writeback arena in kernel BSS.
+#[cfg(all(feature = "disk", not(all(keruba_x86, feature = "bootstrap"))))]
 #[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_staging"))]
 static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_BLOCKS] =
     [[0; keruba_linux::ext4::BLOCK_SIZE]; keruba_linux::vfs::disk::STAGE_BLOCKS];
@@ -24,7 +41,14 @@ static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_B
 static mut DISK_TABLES: keruba_linux::vfs::DiskTables = keruba_linux::vfs::DiskTables::EMPTY;
 #[cfg(keruba_shared)]
 static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::empty();
-#[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
+#[cfg_attr(
+    all(feature = "server-root", not(all(keruba_x86, feature = "bootstrap"))),
+    unsafe(link_section = ".bss.keruba_server")
+)]
+#[cfg_attr(
+    all(keruba_x86, feature = "bootstrap"),
+    unsafe(link_section = ".bss.keruba_bootstrap")
+)]
 static mut FILES: [u8; layout::FILE_ARENA] = [0; layout::FILE_ARENA];
 
 pub(super) struct Mmu {
@@ -102,6 +126,7 @@ unsafe fn start_personality(
     #[cfg(feature = "server-root")]
     unsafe {
         core::ptr::write_bytes(addr_of_mut!(FILES), 0, 1);
+        #[cfg(not(all(keruba_x86, feature = "bootstrap")))]
         core::ptr::write_bytes(addr_of_mut!(STAGING), 0, 1);
         core::ptr::write_bytes(addr_of_mut!(DISK_TABLES), 0, 1);
     }
@@ -145,6 +170,21 @@ unsafe fn start_personality(
     // SAFETY: distinct bootstrap claims for the NIC and entropy device.
     #[cfg(keruba_network)]
     let devices = unsafe { crate::virtio::claim() };
+    #[cfg(all(feature = "disk", not(all(keruba_x86, feature = "bootstrap"))))]
+    // SAFETY: the unique mutable borrow lasts for this boot.
+    let staging = unsafe { &mut *addr_of_mut!(STAGING) };
+    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    let staging = {
+        let area = layout::REMAP_SCRATCH;
+        let base = area.start as *mut keruba_linux::ext4::Block;
+        let blocks = area.len() / keruba_linux::ext4::BLOCK_SIZE;
+        // SAFETY: PVH admitted these pages and all management roots map
+        // them supervisor RW/NX. Only CPU 0 borrows this disjoint arena.
+        unsafe {
+            core::ptr::write_bytes(base, 0, blocks);
+            core::slice::from_raw_parts_mut(base, blocks)
+        }
+    };
     crate::start(Boot {
         cmdline,
         cpus,
@@ -160,9 +200,8 @@ unsafe fn start_personality(
         disk_root: root,
         #[cfg(feature = "disk")]
         block,
-        // SAFETY: the unique mutable borrow lasts for this boot.
         #[cfg(feature = "disk")]
-        staging: unsafe { &mut *addr_of_mut!(STAGING) },
+        staging,
         // SAFETY: exclusive boot borrow of disjoint, CPU-only kernel BSS.
         #[cfg(keruba_shared)]
         read_cache: unsafe { &mut *addr_of_mut!(READ_CACHE) },
@@ -185,23 +224,56 @@ fn descriptor(e: Effect) -> u64 {
     encode_leaf(e.frame, e.perm).expect("managed frame")
 }
 
+impl UserTables {
+    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    fn high_directory(va: usize) -> Option<usize> {
+        let directory = va / OFFSET;
+        if directory == 0 {
+            return None;
+        }
+        assert!(HIGH_USER_PDP.contains(&directory));
+        Some(directory - HIGH_USER_PDP.start)
+    }
+
+    fn user_directory(&self, va: usize) -> (&Table, usize) {
+        #[cfg(all(keruba_x86, feature = "bootstrap"))]
+        if let Some(directory) = Self::high_directory(va) {
+            return (&self.high_l2[directory], va % OFFSET / BLOCK);
+        }
+        (&self.l2, va / BLOCK)
+    }
+
+    fn user_directory_mut(&mut self, va: usize) -> (&mut Table, usize) {
+        #[cfg(all(keruba_x86, feature = "bootstrap"))]
+        if let Some(directory) = Self::high_directory(va) {
+            return (&mut self.high_l2[directory], va % OFFSET / BLOCK);
+        }
+        (&mut self.l2, va / BLOCK)
+    }
+}
+
 impl Mmu {
     pub(super) fn attach(&mut self, slot: usize, region: usize, va: usize) {
         let u = &mut self.tables.users[slot];
-        assert_eq!(u.l2.get(va / BLOCK), 0);
         assert!(u.leaves[region].0.iter().all(|p| *p == 0));
-        u.l2.set(va / BLOCK, u.leaves[region].descriptor());
+        let descriptor = u.leaves[region].descriptor();
+        let (directory, index) = u.user_directory_mut(va);
+        assert_eq!(directory.get(index), 0);
+        directory.set(index, descriptor);
         publish();
     }
     pub(super) fn detach(&mut self, slot: usize, region: usize, va: usize) {
         let u = &mut self.tables.users[slot];
-        assert_eq!(u.l2.get(va / BLOCK), u.leaves[region].descriptor());
         assert!(u.leaves[region].0.iter().all(|p| *p == 0));
-        clear(&mut u.l2, va / BLOCK);
+        let descriptor = u.leaves[region].descriptor();
+        let (directory, index) = u.user_directory_mut(va);
+        assert_eq!(directory.get(index), descriptor);
+        clear(directory, index);
     }
     pub(super) fn frame(&self, slot: usize, region: usize, va: usize) -> Option<usize> {
         let u = &self.tables.users[slot];
-        assert_eq!(u.l2.get(va / BLOCK), u.leaves[region].descriptor());
+        let (directory, index) = u.user_directory(va);
+        assert_eq!(directory.get(index), u.leaves[region].descriptor());
         let word = u.leaves[region].get(va / PAGE % 512);
         decode_leaf(word)
             .expect("unexpected user leaf")
@@ -209,7 +281,8 @@ impl Mmu {
     }
     pub(super) fn verify(&self, e: Effect, region: usize) {
         let u = &self.tables.users[e.space.slot];
-        assert_eq!(u.l2.get(e.va / BLOCK), u.leaves[region].descriptor());
+        let (directory, index) = u.user_directory(e.va);
+        assert_eq!(directory.get(index), u.leaves[region].descriptor());
         assert_eq!(u.leaves[region].get(e.va / PAGE % 512), descriptor(e));
     }
     pub(super) fn install(&mut self, e: Effect, r: usize) {

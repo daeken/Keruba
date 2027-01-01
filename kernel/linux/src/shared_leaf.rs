@@ -70,7 +70,8 @@ impl Mmu {
         entry: Entry,
     ) {
         let u = &self.tables.users[slot];
-        assert_eq!(u.l2.get(va / super::BLOCK), u.leaves[region].descriptor());
+        let (directory, index) = u.user_directory(va);
+        assert_eq!(directory.get(index), u.leaves[region].descriptor());
         assert_eq!(
             u.leaves[region].get(va / PAGE % 512),
             self.shared_descriptor(entry)

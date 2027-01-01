@@ -58,7 +58,7 @@ and the work that followed the December review.
 | [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | systemd runs a test service and powers off |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
-runs as root. The test machines have 512 MiB of RAM. Keruba has room for
+runs as root. The standard machines have 512 MiB of RAM. Keruba has room for
 16 task slots by default and 32 in the Server build. Processes and
 threads draw from this same pool. CPU 0 handles system calls and devices.
 Processes with separate address spaces can run in parallel.
@@ -69,6 +69,19 @@ Smaller builds let siblings take turns unless built with `--paired`.
 That option also prints timings at shutdown. In the [first 24 boots](compat/thread-pair/README.md#first-observations),
 both architectures showed overlapping user intervals for the two
 pthreads at two, three and four CPUs. The one-CPU controls showed none.
+
+## Building inside Keruba
+
+The new x86-64 developer kernel runs stock Git, Cargo, rustc and the LLVM
+linker. It [checked out this repository](docs/progress.md#building-inside-keruba)
+over HTTPS, verified the Git objects and started a locked, offline release
+build. Testing a complete rebuild and boot is in progress.
+
+Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`.
+It uses a 3 GiB q35 machine, a larger mmap area and an expanded file cache.
+Only this profile enables outbound TCP over the QEMU user network. The VM
+still needs explicit permission to reach GitHub. The standard test launchers
+keep their network restrictions.
 
 ## What works with threads
 

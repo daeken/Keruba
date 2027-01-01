@@ -3,12 +3,20 @@
 
 use super::retirement::{self, Effect, Perm, Record, SpaceKey};
 
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+pub(super) type FrameIndex = u32;
+#[cfg(not(all(keruba_x86, feature = "bootstrap")))]
+pub(super) type FrameIndex = u16;
+
 macro_rules! frame_ids_source {
     ($data:ident, $step:ident, $proof:ident) => {
+        frame_ids_source!($data, $step, $proof; u16);
+    };
+    ($data:ident, $step:ident, $proof:ident; $index:ty) => {
         $data! {
             pub(super) struct FrameIds<const N: usize> {
                 records: [Record; N],
-                stack: [u16; N],
+                stack: [$index; N],
                 next: usize,
                 count: usize,
             }
@@ -96,7 +104,7 @@ macro_rules! frame_ids_source {
                 $proof! {
                     if recycled {
                         assert(self.queued()[self.count as int - 1] == frame);
-                        assert(self.queued().contains(frame as u16));
+                        assert(self.queued().contains(frame as $index));
                         assert(frame < self.next);
                     }
                     assert(frame < N);
@@ -135,7 +143,7 @@ macro_rules! frame_ids_source {
                         &&& final(self).records@[receipt.frame as int] == Record(State::Free(receipt))
                         &&& final(self).leased() + 1 == old(self).leased()
                         &&& final(self).available_count() == old(self).available_count() + 1
-                        &&& final(self).queued() =~= old(self).queued().push(receipt.frame as u16)
+                        &&& final(self).queued() =~= old(self).queued().push(receipt.frame as $index)
                         &&& forall |i: int| 0 <= i < N && i != receipt.frame
                             ==> #[trigger] final(self).records@[i] == old(self).records@[i]
                     },
@@ -153,7 +161,7 @@ macro_rules! frame_ids_source {
                     self.room_for(frame);
                 }
                 self.records[frame] = record;
-                self.stack[self.count] = frame as u16;
+                self.stack[self.count] = frame as $index;
                 self.count += 1;
                 $proof! {
                     Self::retire_preserves(before@, *self, receipt);
@@ -226,7 +234,7 @@ macro_rules! frame_ids_proof {
     ($($ghost:tt)*) => {};
 }
 
-frame_ids_source!(frame_ids_data, frame_ids_step, frame_ids_proof);
+frame_ids_source!(frame_ids_data, frame_ids_step, frame_ids_proof; FrameIndex);
 
 impl<const N: usize> FrameIds<N> {
     pub(super) fn records(&self) -> &[Record] {

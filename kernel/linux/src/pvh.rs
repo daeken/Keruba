@@ -4,9 +4,12 @@
 use crate::layout::{MAX_ARCHIVE, PAGE};
 use core::ops::Range;
 
+// Firmware inputs must remain inside the temporary boot map, including in
+// the larger disk-root profile. RAM descriptors can name physical pages above it.
 pub const RAM_END: usize = 512 << 20;
 // End of uninterrupted RAM required above the 1 MiB bootstrap. The
 // Server profile leaves the last 2 MiB to q35 firmware and ACPI tables.
+#[cfg(not(all(keruba_x86, feature = "bootstrap")))]
 const BANK_END: usize = if cfg!(feature = "server-root") {
     510 << 20
 } else if cfg!(feature = "large-root") {
@@ -14,6 +17,13 @@ const BANK_END: usize = if cfg!(feature = "server-root") {
 } else {
     128 << 20
 };
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+const EXTRA_RAM: Range<usize> = {
+    let [_, high] = crate::layout::BOOTSTRAP_POOLS;
+    high
+};
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+const BANK_END: usize = crate::layout::BOOTSTRAP_POOLS[0].end;
 const MAX_CMDLINE: usize = 4096;
 const MAGIC: u32 = 0x336e_c578;
 
@@ -28,6 +38,15 @@ type Result<T> = core::result::Result<T, &'static str>;
 
 /// The caller supplies the physical-byte reader for the temporary RAM map.
 pub fn admit(base: usize, byte: impl Fn(usize) -> u8) -> Result<Plan> {
+    admit_with_mmio(base, byte, None)
+}
+
+#[cfg_attr(not(all(keruba_x86, feature = "bootstrap")), allow(dead_code))]
+pub fn admit_with_mmio(
+    base: usize,
+    byte: impl Fn(usize) -> u8,
+    high_mmio: Option<Range<usize>>,
+) -> Result<Plan> {
     let field = |p: usize, n: usize| -> Result<usize> {
         if p == 0 || p > RAM_END - n {
             return Err("PVH pointer");
@@ -98,12 +117,28 @@ pub fn admit(base: usize, byte: impl Fn(usize) -> u8) -> Result<Plan> {
     }
     let mut low = false;
     let mut high = false;
+    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    let mut extra = false;
     let end = archive.end.max(BANK_END);
     for i in 0..count {
         let p = mmap + i * 24;
         let first = field(p, 8)?;
         let last = first.checked_add(field(p + 8, 8)?).ok_or("RAM extent")?;
-        if field(p + 16, 4)? == 1 {
+        let available = field(p + 16, 4)? == 1;
+        if available
+            && high_mmio
+                .as_ref()
+                .is_some_and(|map| first < map.end && last > map.start)
+        {
+            return Err("PCI MMIO overlaps RAM");
+        }
+        #[cfg(all(keruba_x86, feature = "bootstrap"))]
+        if available {
+            extra |= first <= EXTRA_RAM.start && last >= EXTRA_RAM.end;
+        } else if first < EXTRA_RAM.end && last > EXTRA_RAM.start {
+            return Err("reserved bootstrap RAM");
+        }
+        if available {
             low |= first <= 0x8000 && last >= 0x9000;
             high |= first <= 0x10_0000 && last >= end;
         } else if (first < 0x9000 && last > 0x8000) || (first < end && last > 0x10_0000) {
@@ -112,6 +147,10 @@ pub fn admit(base: usize, byte: impl Fn(usize) -> u8) -> Result<Plan> {
     }
     if !low || !high {
         return Err("missing boot RAM");
+    }
+    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    if !extra {
+        return Err("missing bootstrap RAM");
     }
     Ok(Plan {
         cmdline: crate::vfs::info::CommandLine::new(bootargs),
@@ -143,6 +182,14 @@ mod tests {
             (296, 1),
         ] {
             b[p..p + 8].copy_from_slice(&n.to_le_bytes());
+        }
+        #[cfg(all(keruba_x86, feature = "bootstrap"))]
+        {
+            b[56] = 3;
+            b[288..296].copy_from_slice(&(BANK_END - 0x10_0000).to_le_bytes());
+            b[304..312].copy_from_slice(&EXTRA_RAM.start.to_le_bytes());
+            b[312..320].copy_from_slice(&EXTRA_RAM.len().to_le_bytes());
+            b[320] = 1;
         }
         b[128..128 + args.len()].copy_from_slice(args);
         b
@@ -198,6 +245,26 @@ mod tests {
             b[288..296].copy_from_slice(&(end - 0x10_0000).to_le_bytes());
             assert_eq!(admit(8, |i| b[i]).is_ok(), accepted);
         }
+    }
+    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    #[test]
+    fn bootstrap_requires_ram_above_four_gibibytes() {
+        let mut b = boot(b"root=/dev/vda rootfstype=ext4 init=/sbin/init rw");
+        b[20] = 0;
+        for (len, accepted) in [(EXTRA_RAM.len() - PAGE, false), (EXTRA_RAM.len(), true)] {
+            b[312..320].copy_from_slice(&len.to_le_bytes());
+            assert_eq!(admit(8, |i| b[i]).is_ok(), accepted);
+        }
+        assert_eq!(
+            admit_with_mmio(8, |i| b[i], Some(EXTRA_RAM.end - PAGE..EXTRA_RAM.end)),
+            Err("PCI MMIO overlaps RAM")
+        );
+        assert!(admit_with_mmio(8, |i| b[i], Some(EXTRA_RAM.end..EXTRA_RAM.end + PAGE)).is_ok());
+        b[56] = 4;
+        b[328..336].copy_from_slice(&(EXTRA_RAM.end - PAGE).to_le_bytes());
+        b[336..344].copy_from_slice(&PAGE.to_le_bytes());
+        b[344] = 2;
+        assert_eq!(admit(8, |i| b[i]), Err("reserved bootstrap RAM"));
     }
     #[cfg(feature = "disk")]
     #[test]

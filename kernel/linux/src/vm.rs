@@ -46,7 +46,15 @@ impl Vm {
     }
 }
 
+// The developer guest leaves the low ELF/interpreter and stack addresses
+// alone. Skip the entire supervisor window when allocating mmap regions.
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+pub(crate) const START: usize = 0x1_0000_0000;
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+pub(crate) const END: usize = 0x2_0000_0000;
+#[cfg(not(all(keruba_x86, feature = "bootstrap")))]
 pub(crate) const START: usize = INTERP_END;
+#[cfg(not(all(keruba_x86, feature = "bootstrap")))]
 pub(crate) const END: usize = 0x3800_0000;
 mod heap;
 use heap::{HEAP_END, rounded_end};
@@ -55,7 +63,7 @@ const FIXED: usize = 0x10;
 const ANON: usize = 0x20;
 const NOREPLACE: usize = 0x100000;
 // The native x86 adapter can honor MAP_32BIT with this mapping arena.
-#[cfg(keruba_x86)]
+#[cfg(all(keruba_x86, not(feature = "bootstrap")))]
 const _: () = assert!(END <= 1 << 31);
 
 fn protection(prot: usize) -> Result<Perm> {
@@ -279,17 +287,31 @@ impl Kernel<'_> {
         };
         let pages = backed.div_ceil(PAGE);
         let s = self.spaces[self.tasks[self.current].mm].space_mut();
-        if overlap {
-            // Finish fallible I/O while the old mapping is intact.
+        // Finish fallible I/O before changing a fixed mapping. Load a
+        // complete fitting snapshot in one ext4 operation as well: this
+        // resolves its extent tree once and batches contiguous DMA reads.
+        if overlap || (cfg!(feature = "bootstrap") && pages <= self.disk.staging.len()) {
             let snapshot = self.disk.staging.get_mut(..pages).ok_or(12)?;
-            for (i, page) in snapshot.iter_mut().enumerate() {
-                read_page(i * PAGE, page, self.disk.media, &self.memory)?;
+            if backed != 0 {
+                let out = &mut snapshot.as_flattened_mut()[..backed];
+                if self
+                    .fs
+                    .read_ext4_range(node, self.disk.media, offset as u64, out)?
+                    != backed
+                {
+                    return Err(5);
+                }
+                #[cfg(keruba_shared)]
+                self.memory.overlay_disk_pages(&self.fs, node, offset, out);
             }
-            return self
-                .memory
-                .map_private(s, start..start + bytes, perm, backed, true, |off| {
-                    &snapshot[off / PAGE][..PAGE.min(backed - off)]
-                });
+            return self.memory.map_private(
+                s,
+                start..start + bytes,
+                perm,
+                backed,
+                overlap,
+                |off| &snapshot[off / PAGE][..PAGE.min(backed - off)],
+            );
         }
         // Nonoverlapping snapshots can stream beyond the staging capacity.
         // On failure, remove each page this syscall successfully installed.

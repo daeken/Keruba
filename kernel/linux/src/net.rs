@@ -1,7 +1,11 @@
-//! Bounded network provider for the isolated QEMU profile. The personality
+//! Bounded network provider for the QEMU profiles. The personality
 //! gets endpoint indices through open descriptions, never device addresses,
 //! DMA references or stack socket handles. One ready connection per listener.
 
+#[cfg(feature = "bootstrap")]
+mod client;
+#[cfg(feature = "bootstrap")]
+pub(crate) use client::ConnectWait;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +34,13 @@ const DATAGRAMS: usize = 4;
 const COUNT: usize = STREAMS + DATAGRAMS;
 pub(crate) const UNIX_BASE: usize = COUNT;
 const BUFFER: usize = 16384;
+// A larger receive window lets a routed TCP connection keep more than one
+// 16 KiB userspace transfer in flight.
+const TCP_RECEIVE_BUFFER: usize = if cfg!(feature = "bootstrap") {
+    128 * 1024
+} else {
+    BUFFER
+};
 pub const MAC: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
 const AGAIN: i32 = 11;
 const INVALID: i32 = 22;
@@ -74,7 +85,9 @@ impl Device for Nic {
 
 pub struct Storage<'a> {
     sockets: [SocketStorage<'a>; COUNT],
-    bytes: [[[u8; BUFFER]; 2]; COUNT],
+    tcp_receive: [[u8; TCP_RECEIVE_BUFFER]; STREAMS],
+    tcp_transmit: [[u8; BUFFER]; STREAMS],
+    datagrams: [[[u8; BUFFER]; 2]; DATAGRAMS],
     packets: [[[udp::PacketMetadata; 8]; 2]; DATAGRAMS],
     unix: unix::Buffers,
 }
@@ -82,7 +95,9 @@ impl Storage<'_> {
     pub const fn empty() -> Self {
         Self {
             sockets: [const { SocketStorage::EMPTY }; COUNT],
-            bytes: [[[0; BUFFER]; 2]; COUNT],
+            tcp_receive: [[0; TCP_RECEIVE_BUFFER]; STREAMS],
+            tcp_transmit: [[0; BUFFER]; STREAMS],
+            datagrams: [[[0; BUFFER]; 2]; DATAGRAMS],
             packets: [[[udp::PacketMetadata::EMPTY; 8]; 2]; DATAGRAMS],
             unix: [[0; unix::BUFFER]; unix::SOCKETS],
         }
@@ -122,6 +137,8 @@ enum Role {
     Datagram,
     Listening,
     Accepted,
+    #[cfg(feature = "bootstrap")]
+    Client,
     Closing,
 }
 #[derive(Clone, Copy, Default)]
@@ -132,8 +149,12 @@ struct Entry {
     reuse: bool,
     nodelay: bool,
     keepalive: bool,
+    #[cfg(feature = "bootstrap")]
+    keepidle: Option<u32>,
     read_closed: bool,
     write_closed: bool,
+    #[cfg(feature = "bootstrap")]
+    client: Option<client::Connection>,
 }
 
 pub struct Network<'a> {
@@ -147,6 +168,8 @@ pub struct Network<'a> {
     prefix: u8,
     up: bool,
     next_port: u16,
+    #[cfg(feature = "bootstrap")]
+    next_connect: u64,
     pub(crate) unix: unix::Unix<'a>,
 }
 
@@ -169,15 +192,19 @@ impl<'a> Network<'a> {
         let iface = Interface::new(config, &mut nic, now(memory::nanos()));
         let mut sockets = SocketSet::new(&mut storage.sockets[..]);
         let mut packets = storage.packets.iter_mut();
-        let mut buffers = storage.bytes.iter_mut();
-        let handles = core::array::from_fn(|i| {
-            let [rx, tx] = buffers.next().unwrap();
-            if i < STREAMS {
+        let mut streams = storage
+            .tcp_receive
+            .iter_mut()
+            .zip(storage.tcp_transmit.iter_mut());
+        let mut datagrams = storage.datagrams.iter_mut();
+        let handles = core::array::from_fn(|_| {
+            if let Some((rx, tx)) = streams.next() {
                 sockets.add(tcp::Socket::new(
                     tcp::SocketBuffer::new(&mut rx[..]),
                     tcp::SocketBuffer::new(&mut tx[..]),
                 ))
             } else {
+                let [rx, tx] = datagrams.next().unwrap();
                 let [rxp, txp] = packets.next().unwrap();
                 sockets.add(udp::Socket::new(
                     udp::PacketBuffer::new(&mut rxp[..], &mut rx[..]),
@@ -196,6 +223,8 @@ impl<'a> Network<'a> {
             prefix: 24,
             up: false,
             next_port: 49152 + (u16::from_le_bytes([seed[0], seed[1]]) & 0x3fff),
+            #[cfg(feature = "bootstrap")]
+            next_connect: 1,
             unix: unix::Unix::new(&mut storage.unix),
         }
     }
@@ -244,7 +273,13 @@ impl<'a> Network<'a> {
         self.addr = addr;
         self.prefix = prefix as u8;
         self.up = up;
+        #[cfg(feature = "bootstrap")]
+        self.configure_route();
         Ok(())
+    }
+    fn on_link(&self, ip: [u8; 4]) -> bool {
+        (u32::from_be_bytes(self.addr) ^ u32::from_be_bytes(ip)) & u32::from_be_bytes(self.mask())
+            == 0
     }
     fn tcp(&self, i: usize) -> &tcp::Socket<'a> {
         self.sockets.get(self.handles[i])
@@ -273,7 +308,11 @@ impl<'a> Network<'a> {
             ) {
                 break;
             }
+            #[cfg(feature = "bootstrap")]
+            self.update_clients(ns);
         }
+        #[cfg(feature = "bootstrap")]
+        self.update_clients(ns);
         for _ in 0..8 {
             if matches!(
                 self.iface.poll_egress(t, &mut self.nic, &mut self.sockets),
@@ -326,6 +365,11 @@ impl<'a> Network<'a> {
             Role::Free | Role::Closing => unreachable!("duplicate final socket close"),
             Role::Datagram => self.udp_mut(i).close(),
             Role::Stream => {}
+            #[cfg(feature = "bootstrap")]
+            Role::Client => {
+                self.close_client(i, memory::nanos());
+                return;
+            }
             Role::Listening | Role::Accepted => {
                 self.tcp_mut(i).close();
                 self.entries[i].role = Role::Closing;
@@ -427,6 +471,10 @@ impl<'a> Network<'a> {
     }
     pub fn address(&self, i: usize, peer: bool) -> Result<Address> {
         if peer {
+            #[cfg(feature = "bootstrap")]
+            if self.entries[i].role == Role::Client && self.tcp(i).state() == tcp::State::Closed {
+                return Err(NOT_CONNECTED);
+            }
             self.entries[i].peer.ok_or(NOT_CONNECTED)
         } else {
             Ok(self.entries[i].local)
@@ -445,20 +493,9 @@ impl<'a> Network<'a> {
                     0
                 }
             }
-            Role::Accepted => {
-                let tcp = self.tcp(i);
-                let mut result = 0;
-                if entry.read_closed || tcp.can_recv() || !tcp.may_recv() {
-                    result |= POLLIN
-                }
-                if entry.write_closed || tcp.can_send() || !tcp.may_send() {
-                    result |= POLLOUT
-                }
-                if !tcp.may_recv() && !tcp.may_send() {
-                    result |= POLLHUP
-                }
-                result
-            }
+            Role::Accepted => self.stream_ready(i),
+            #[cfg(feature = "bootstrap")]
+            Role::Client => self.client_ready(i),
             Role::Datagram => {
                 let udp = self.udp(i);
                 (if udp.can_send() { POLLOUT } else { 0 })
@@ -467,6 +504,21 @@ impl<'a> Network<'a> {
             Role::Stream => POLLHUP | POLLOUT,
             _ => POLLERR,
         }
+    }
+    fn stream_ready(&self, i: usize) -> u16 {
+        let entry = self.entries[i];
+        let tcp = self.tcp(i);
+        let mut result = 0;
+        if entry.read_closed || tcp.can_recv() || !tcp.may_recv() {
+            result |= POLLIN
+        }
+        if entry.write_closed || tcp.can_send() || !tcp.may_send() {
+            result |= POLLOUT
+        }
+        if !tcp.may_recv() && !tcp.may_send() {
+            result |= POLLHUP
+        }
+        result
     }
     pub fn queued(&mut self, i: usize) -> Result<usize> {
         if let Some(slot) = unix_slot(i) {
@@ -477,6 +529,8 @@ impl<'a> Network<'a> {
             // distinguishes an empty queue from a zero-length datagram.
             Role::Datagram => Ok(self.udp_mut(i).peek().map_or(0, |(packet, _)| packet.len())),
             Role::Accepted => Ok(self.tcp(i).recv_queue()),
+            #[cfg(feature = "bootstrap")]
+            Role::Client => Ok(self.tcp(i).recv_queue()),
             _ => Err(INVALID),
         }
     }
@@ -494,6 +548,10 @@ impl<'a> Network<'a> {
             let n = out.len().min(data.len());
             out[..n].copy_from_slice(&data[..n]);
             return Ok((n, source.into()));
+        }
+        #[cfg(feature = "bootstrap")]
+        if entry.role == Role::Client {
+            self.check_client_transfer(i, false)?;
         }
         let peer = entry.peer.ok_or(NOT_CONNECTED)?;
         let tcp = self.tcp_mut(i);
@@ -531,11 +589,7 @@ impl<'a> Network<'a> {
                 return Err(101);
             }
             let dest = IpEndpoint::new(remote.ip(), remote.port);
-            if self.iface.get_source_address(&dest.addr).is_none()
-                || (u32::from_be_bytes(self.addr) ^ u32::from_be_bytes(remote.ip))
-                    & u32::from_be_bytes(self.mask())
-                    != 0
-            {
+            if self.iface.get_source_address(&dest.addr).is_none() || !self.on_link(remote.ip) {
                 return Err(101);
             }
             self.autobind(i)?;
@@ -547,7 +601,13 @@ impl<'a> Network<'a> {
                 })?;
             return Ok(bytes.len());
         }
-        if entry.role != Role::Accepted || entry.write_closed {
+        match entry.role {
+            Role::Accepted => {}
+            #[cfg(feature = "bootstrap")]
+            Role::Client => self.check_client_transfer(i, true)?,
+            _ => return Err(32),
+        }
+        if entry.write_closed {
             return Err(32);
         }
         let tcp = self.tcp_mut(i);
@@ -586,7 +646,7 @@ impl<'a> Network<'a> {
         if !(0..=2).contains(&how) {
             return Err(INVALID);
         }
-        if self.entries[i].role != Role::Accepted {
+        if self.entries[i].peer.is_none() {
             return Err(NOT_CONNECTED);
         }
         if how != 1 {
@@ -600,9 +660,16 @@ impl<'a> Network<'a> {
     }
     fn apply_options(&mut self, i: usize) {
         let e = self.entries[i];
+        #[cfg(feature = "bootstrap")]
+        let keepidle = e.keepidle.unwrap_or(7200);
+        #[cfg(not(feature = "bootstrap"))]
+        let keepidle = 7200u32;
         let tcp = self.tcp_mut(i);
         tcp.set_nagle_enabled(!e.nodelay);
-        tcp.set_keep_alive(e.keepalive.then(|| Duration::from_secs(7200)));
+        tcp.set_keep_alive(
+            e.keepalive
+                .then(|| Duration::from_secs(u64::from(keepidle))),
+        );
         tcp.set_ack_delay(Some(Duration::from_millis(10)));
     }
     pub fn set_opt(&mut self, i: usize, level: i32, opt: i32, value: i32) -> Result<()> {
@@ -612,6 +679,13 @@ impl<'a> Network<'a> {
             (1, 2) => e.reuse = value != 0,
             (1, 9) if tcp => e.keepalive = value != 0,
             (6, 1) if tcp => e.nodelay = value != 0,
+            #[cfg(feature = "bootstrap")]
+            (6, 4) if tcp => {
+                if !(1..=32767).contains(&value) {
+                    return Err(INVALID);
+                }
+                e.keepidle = Some(value as u32);
+            }
             _ => return Err(92),
         }
         if tcp {
@@ -624,13 +698,19 @@ impl<'a> Network<'a> {
         match (level, opt) {
             (1, 2) => Ok(e.reuse as i32),
             (1, 3) => Ok(if self.datagram(i) { 2 } else { 1 }),
-            (1, 4) => Ok(0), // No asynchronous connect operation in this profile.
+            #[cfg(feature = "bootstrap")]
+            (1, 4) => Ok(self.socket_error(i)),
+            #[cfg(not(feature = "bootstrap"))]
+            (1, 4) => Ok(0),
+            (1, 8) if !self.datagram(i) => Ok(TCP_RECEIVE_BUFFER as i32),
             (1, 7 | 8) => Ok(BUFFER as i32),
             (1, 9) if !self.datagram(i) => Ok(e.keepalive as i32),
             (1, 30) => Ok((e.role == Role::Listening) as i32),
             (1, 38) => Ok(if self.datagram(i) { 17 } else { 6 }),
             (1, 39) => Ok(2),
             (6, 1) if !self.datagram(i) => Ok(e.nodelay as i32),
+            #[cfg(feature = "bootstrap")]
+            (6, 4) if !self.datagram(i) => Ok(e.keepidle.unwrap_or(7200) as i32),
             _ => Err(92),
         }
     }

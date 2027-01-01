@@ -2,7 +2,7 @@ use super::*;
 use crate::memory::{BAD_ADDRESS, test_bank};
 use keruba_linux::vfs::{OpenOptions, ROOT, tmpfs::Options};
 
-const VA: usize = 0x1800_0000;
+const VA: usize = crate::vm::START + 0x0800_0000;
 
 fn file(ram: &mut [u8]) -> (Vfs<'_>, Node) {
     let mut fs = Vfs::new(ram);

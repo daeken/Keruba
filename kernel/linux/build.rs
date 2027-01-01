@@ -26,6 +26,10 @@ fn main() {
     let linker = root.join(if x86 { "linker-x86_64.ld" } else { "linker.ld" });
     println!("cargo:rerun-if-changed={}", linker.display());
     if guest {
+        if std::env::var_os("CARGO_FEATURE_BOOTSTRAP").is_some() {
+            assert!(x86, "bootstrap requires the x86_64 PVH guest target");
+            println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__bootstrap_profile=1");
+        }
         if !file_cache {
             println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__anonymous_start=0x43e00000");
         }

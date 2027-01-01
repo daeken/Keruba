@@ -3,7 +3,7 @@
 use super::{test_bank as bank, *};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-const VA: usize = 0x1800_0000;
+const VA: usize = crate::vm::START + 0x0800_0000;
 
 fn owner(cpu: usize, task: usize) -> Recipient {
     Recipient {
@@ -1138,4 +1138,44 @@ fn sparse_partial_replacement_preserves_holes_and_fork_snapshots() {
     m.destroy(child);
     m.destroy(s);
     m.assert_drained();
+}
+
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[test]
+fn developer_mappings_keep_the_supervisor_gap_and_recycle_directory_slots() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    m.activate(&s);
+    let low = 0x4000_0000 - PAGE;
+    let high = crate::vm::START;
+    let last = crate::vm::END - PAGE;
+    for addr in [low, high, last] {
+        m.map(&mut s, addr, addr + PAGE, Perm::Write, &[1]).unwrap();
+    }
+    for addr in [
+        low + PAGE,
+        0x6400_0000,
+        0x8000_0000,
+        high - PAGE,
+        last + PAGE,
+    ] {
+        assert_eq!(m.map(&mut s, addr, addr + PAGE, Perm::Read, &[]), Err(22));
+        assert!(!m.mapped(&s, addr));
+        assert_eq!(m.read(&s, addr, &mut [0]), Err(BAD_ADDRESS));
+    }
+    assert!(!Memory::valid(low, high + PAGE));
+    assert_eq!(m.read(&s, low + PAGE - 1, &mut [0; 2]), Err(BAD_ADDRESS));
+    let saved = s.region(high).unwrap();
+    let other = m.duplicate(&s).unwrap();
+    m.unmap(&mut s, high, high + PAGE).unwrap();
+    assert_eq!(s.region(high), None);
+    assert!(m.mapped(&other, high));
+    let next = high + REGION;
+    m.map(&mut s, next, next + PAGE, Perm::Read, &[2]).unwrap();
+    assert_eq!(s.region(next), Some(saved));
+    assert!(!m.mapped(&s, high));
+    assert_eq!(m.read(&s, high, &mut [0]), Err(BAD_ADDRESS));
+    m.destroy(other);
+    m.destroy(s);
+    assert_eq!(m.available(), FRAMES);
 }

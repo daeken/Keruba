@@ -92,7 +92,7 @@ use retirement::{Effect, SpaceKey};
 const REGION: usize = file_tail::REGION_BYTES;
 pub(crate) const MAX_CPUS: usize = handoff::CPUS;
 const _: () = assert!(PAGE == range::PAGE_SIZE && PAGE == file_tail::PAGE_BYTES);
-const _: () = assert!(FRAMES <= u16::MAX as usize + 1);
+const _: () = assert!(FRAMES <= frame_ids::FrameIndex::MAX as usize + 1);
 const EMPTY: usize = usize::MAX;
 const NO_MEMORY: i32 = 12;
 const BAD_ADDRESS: i32 = 14;
@@ -140,6 +140,10 @@ pub struct Space {
     key: SpaceKey,
     reserved_principal: u64,
     regions: [Region; REGIONS],
+    // mmaps in the developer guest span hundreds of regions. Do not
+    // rescan every slot on every page probe. Zero means no hardware table.
+    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    directory: [u16; LIMIT / REGION],
     resident: usize,
     sparse: usize,
     shared: usize,
@@ -147,6 +151,14 @@ pub struct Space {
     snapshots: usize,
 }
 impl Space {
+    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    fn region(&self, addr: usize) -> Option<usize> {
+        const _: () = assert!(REGIONS <= u16::MAX as usize && LIMIT == crate::vm::END);
+        let index = self.directory.get(addr / REGION)?.checked_sub(1)? as usize;
+        debug_assert_eq!(self.regions[index].base, addr & !(REGION - 1));
+        Some(index)
+    }
+    #[cfg(not(all(keruba_x86, feature = "bootstrap")))]
     fn region(&self, addr: usize) -> Option<usize> {
         let base = addr & !(REGION - 1);
         self.regions.iter().position(|r| r.base == base)
@@ -364,6 +376,8 @@ impl Memory {
             key,
             reserved_principal,
             regions: [UNUSED; REGIONS],
+            #[cfg(all(keruba_x86, feature = "bootstrap"))]
+            directory: [0; LIMIT / REGION],
             resident: 0,
             sparse: 0,
             shared: 0,
@@ -659,6 +673,7 @@ impl Memory {
         start >= 0x10000
             && start < end
             && end <= LIMIT
+            && (end <= 0x4000_0000 || start >= 0x1_0000_0000)
             && start.is_multiple_of(PAGE)
             && end.is_multiple_of(PAGE)
             && (end <= 0x0800_0000 || start >= INTERP_BASE)
@@ -670,6 +685,10 @@ impl Memory {
                 let i = s.regions.iter().position(|r| r.base == EMPTY).unwrap();
                 assert!(self.reservations[s.key.slot].files[i].empty());
                 s.regions[i].base = va & !(REGION - 1);
+                #[cfg(all(keruba_x86, feature = "bootstrap"))]
+                {
+                    s.directory[va / REGION] = (i + 1) as u16;
+                }
                 self.mmu.attach(s.key.slot, i, va);
                 i
             }
@@ -841,6 +860,10 @@ impl Memory {
         if r.count == 0 {
             assert!(self.reservations[s.key.slot].files[region].empty());
             self.mmu.detach(s.key.slot, region, r.base);
+            #[cfg(all(keruba_x86, feature = "bootstrap"))]
+            {
+                s.directory[r.base / REGION] = 0;
+            }
             *r = UNUSED;
         }
     }

@@ -233,7 +233,16 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
     {
         return Err(Error::Conflict);
     }
-    for (off, va, filesz, memsz) in [tls, dynamic].into_iter().flatten() {
+    // PT_TLS describes a template copied to per-thread storage. Only
+    // its initialized bytes need a mapping. In particular a pure .tbss
+    // TLS image may start outside every PT_LOAD and needs no source at all.
+    let template = if let Some((off, va, filesz, memsz)) = tls {
+        va.checked_add(memsz).ok_or(Error::Overflow)?;
+        (filesz != 0).then_some((off, va, filesz, filesz))
+    } else {
+        None
+    };
+    for (off, va, filesz, memsz) in [template, dynamic].into_iter().flatten() {
         let end = va.checked_add(memsz).ok_or(Error::Overflow)?;
         let file_end = off.checked_add(filesz).ok_or(Error::Overflow)?;
         let contained = plan.segments().iter().any(|s| {
@@ -340,6 +349,30 @@ mod tests {
         assert_eq!(p.segments().len(), 1);
         assert!(!p.segments()[0].write && p.segments()[0].execute);
     }
+    #[test]
+    fn tls_maps_only_the_initialized_part_of_the_thread_template() {
+        let mut bytes = image();
+        w16(&mut bytes, 56, 2);
+        let tls = 64 + 56;
+        w32(&mut bytes, tls, 7);
+        w64(&mut bytes, tls + 8, 0xff8);
+        w64(&mut bytes, tls + 16, 0x401ff8);
+        w64(&mut bytes, tls + 40, 0x3c0);
+        w64(&mut bytes, tls + 48, 8);
+        // Pure zero-fill has no source. Adding an initialized prefix
+        // requires both the file bytes and their exact load address.
+        assert_eq!(parse(&bytes).unwrap().segments().len(), 1);
+        w64(&mut bytes, tls + 32, 8);
+        assert!(matches!(parse(&bytes), Err(Error::Conflict)));
+        w64(&mut bytes, tls + 16, 0x400ff8);
+        assert!(parse(&bytes).is_ok());
+        w64(&mut bytes, tls + 32, 9);
+        assert!(matches!(parse(&bytes), Err(Error::Truncated)));
+        w64(&mut bytes, tls + 32, 0);
+        w64(&mut bytes, tls + 16, u64::MAX - 4);
+        assert!(matches!(parse(&bytes), Err(Error::Overflow)));
+    }
+
     #[test]
     fn instruction_alignment_and_machine_follow_the_target() {
         let mut bytes = image();

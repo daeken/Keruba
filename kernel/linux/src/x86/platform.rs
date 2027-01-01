@@ -1,5 +1,5 @@
-//! CPU boundary for q35. Every space has a private user interval below
-//! 1 GiB and common supervisor mappings. No direct map of user RAM.
+//! CPU boundary for q35. Spaces have private user intervals and common
+//! supervisor mappings. No supervisor direct map of private user RAM.
 #![allow(unsafe_code)]
 use super::{Effect, Ledger, Memory, Perm, Registers, user_leaf};
 use core::{
@@ -33,6 +33,8 @@ include!("../platform_common.rs");
 
 const OFFSET: usize = 1 << 30;
 const BLOCK: usize = 1 << 21;
+#[cfg(feature = "bootstrap")]
+const HIGH_USER_PDP: core::ops::Range<usize> = 4..8;
 const SCRATCH: usize = 0x6000_0000;
 const NX: u64 = 1 << 63;
 const PRESENT: u64 = 1 | 0x20;
@@ -45,7 +47,11 @@ pub const SPACES: usize = if cfg!(feature = "server-root") {
 } else {
     24
 };
-pub const REGIONS: usize = 32;
+pub const REGIONS: usize = if cfg!(feature = "bootstrap") {
+    1024
+} else {
+    32
+};
 pub const FRAMES: usize = layout::user_pool_bytes() / PAGE;
 const _: () = {
     assert!((POOL.start - OFFSET) as u64 == user_leaf::BASE);
@@ -57,11 +63,29 @@ const _: () = {
     } else {
         1
     };
+    #[cfg(feature = "bootstrap")]
+    let banks = banks + layout::BOOTSTRAP_POOL_BYTES / (user_leaf::FRAME_COUNT * PAGE);
     assert!(FRAMES == user_leaf::FRAME_COUNT * banks);
     #[cfg(feature = "server-root")]
     assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
     assert!(layout::INPUTS.start == POOL.end);
     assert!(layout::INPUTS.end == OFFSET + pvh::RAM_END);
+};
+
+#[cfg(feature = "bootstrap")]
+const _: () = {
+    assert!(layout::BOOTSTRAP_STATE.start >= SCRATCH + BLOCK);
+    assert!(layout::BOOTSTRAP_STATE.end <= 2 * OFFSET);
+    assert!(layout::REMAP_SCRATCH.start == 2 * OFFSET);
+    assert!(layout::REMAP_SCRATCH.end <= 3 * OFFSET);
+    assert!(layout::REMAP_SCRATCH.end - OFFSET == layout::BOOTSTRAP_POOLS[0].start);
+    assert!(layout::REMAP_SCRATCH.end.is_multiple_of(BLOCK));
+    assert!(layout::REMAP_SCRATCH.start.is_multiple_of(BLOCK));
+    assert!(
+        layout::REMAP_SCRATCH
+            .start
+            .is_multiple_of(keruba_linux::ext4::BLOCK_SIZE)
+    );
 };
 
 #[derive(Clone, Copy)]
@@ -71,7 +95,10 @@ const ZERO: Table = Table([0; 512]);
 impl Table {
     fn physical(&self) -> u64 {
         let p = self as *const Self as usize;
-        assert!((OFFSET..POOL.start).contains(&p));
+        let admitted = (OFFSET..POOL.start).contains(&p);
+        #[cfg(feature = "bootstrap")]
+        let admitted = admitted || bootstrap_state().contains(&p);
+        assert!(admitted);
         (p - OFFSET) as u64
     }
     fn descriptor(&self) -> u64 {
@@ -100,12 +127,18 @@ struct Root {
 struct UserTables {
     root: Root,
     l2: Table,
+    #[cfg(feature = "bootstrap")]
+    high_l2: [Table; HIGH_USER_PDP.end - HIGH_USER_PDP.start],
     leaves: [Table; REGIONS],
 }
 struct Tables {
     idle: Root,
     ram: Table,
+    #[cfg(feature = "bootstrap")]
+    remap: Table,
     pci: Table,
+    #[cfg(feature = "bootstrap")]
+    pci_high: Table,
     image: [Table; 32],
     scratch: Table,
     users: [UserTables; SPACES],
@@ -114,15 +147,22 @@ const EMPTY_ROOT: Root = Root {
     pml4: ZERO,
     pdp: ZERO,
 };
+#[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
 static mut TABLES: Tables = Tables {
     idle: EMPTY_ROOT,
     ram: ZERO,
+    #[cfg(feature = "bootstrap")]
+    remap: ZERO,
     pci: ZERO,
+    #[cfg(feature = "bootstrap")]
+    pci_high: ZERO,
     image: [ZERO; 32],
     scratch: ZERO,
     users: [UserTables {
         root: EMPTY_ROOT,
         l2: ZERO,
+        #[cfg(feature = "bootstrap")]
+        high_l2: [ZERO; HIGH_USER_PDP.end - HIGH_USER_PDP.start],
         leaves: [ZERO; REGIONS],
     }; SPACES],
 };
@@ -136,6 +176,51 @@ unsafe extern "C" {
     static __image_end: u8;
     static ap_start: u8;
     static ap_end: u8;
+    #[cfg(feature = "bootstrap")]
+    static __bootstrap_state_start: u8;
+    #[cfg(feature = "bootstrap")]
+    static __bootstrap_state_end: u8;
+    #[cfg(feature = "bootstrap")]
+    static mut boot_pd: Table;
+}
+
+#[cfg(feature = "bootstrap")]
+fn bootstrap_state() -> core::ops::Range<usize> {
+    (&raw const __bootstrap_state_start) as usize..(&raw const __bootstrap_state_end) as usize
+}
+
+#[cfg(feature = "bootstrap")]
+fn initialize_bootstrap_state(high_mmio: Option<&core::ops::Range<usize>>) {
+    use core::arch::x86_64::__cpuid;
+
+    let end = high_mmio.map_or(layout::BOOTSTRAP_POOLS[1].end, |range| range.end);
+    let bits = usize::BITS - (end - 1).leading_zeros();
+    let width = if __cpuid(0x8000_0000).eax >= 0x8000_0008 {
+        __cpuid(0x8000_0008).eax & 0xff
+    } else {
+        0
+    };
+    assert!(
+        width >= bits,
+        "physical width {width}, bootstrap requires {bits}"
+    );
+    let state = bootstrap_state();
+    assert!(state.start == layout::BOOTSTRAP_STATE.start && state.start < state.end);
+    assert!(state.end <= layout::BOOTSTRAP_STATE.end);
+    assert!(state.start.is_multiple_of(BLOCK) && state.end.is_multiple_of(BLOCK));
+    // SAFETY: this is the BSP, after PVH admitted the whole arena. The boot
+    // directory is identity mapped at its physical address, APs are still
+    // stopped, and Rust has not borrowed any of the high statics yet.
+    let boot = unsafe { &mut *addr_of_mut!(boot_pd) };
+    for va in state.clone().step_by(BLOCK) {
+        let pa = va - OFFSET;
+        assert_eq!(boot.get(pa / BLOCK), 0);
+        boot.set(pa / BLOCK, pa as u64 | KERNEL | HUGE);
+    }
+    switch_root(current_root());
+    // SAFETY: the activated supervisor arena is writable and contains the
+    // zero-initialized NOBITS objects. No references to them exist yet.
+    unsafe { core::ptr::write_bytes(state.start as *mut u8, 0, state.len()) };
 }
 
 impl Root {
@@ -146,7 +231,7 @@ impl Root {
     }
 }
 impl Tables {
-    unsafe fn activate(&mut self) {
+    unsafe fn activate(&mut self, #[cfg(feature = "bootstrap")] high_mmio: Option<usize>) {
         let start = (&raw const __image_start) as usize;
         let ro = (&raw const __ro_start) as usize;
         let rw = (&raw const __rw_start) as usize;
@@ -211,18 +296,60 @@ impl Tables {
         }
         self.ram
             .set((SCRATCH - OFFSET) / BLOCK, self.scratch.supervisor());
-        // q35, 512 MiB. The 32-bit PCI window also covers the xAPIC.
+        #[cfg(feature = "bootstrap")]
+        for va in bootstrap_state().step_by(BLOCK) {
+            let pa = va - OFFSET;
+            self.ram.set(pa / BLOCK, pa as u64 | KERNEL | HUGE);
+        }
+        #[cfg(feature = "bootstrap")]
+        for va in layout::REMAP_SCRATCH.step_by(BLOCK) {
+            let pa = va - OFFSET;
+            self.remap
+                .set((va - 2 * OFFSET) / BLOCK, pa as u64 | KERNEL | HUGE);
+        }
+        // The 32-bit PCI window also covers the xAPIC.
         // PAT index 3 (PCD and PWT) selects uncached device access.
         for i in 0..512 {
             self.pci
                 .set(i, (0xc000_0000 + i * BLOCK) as u64 | KERNEL | HUGE | 0x18);
         }
+        #[cfg(feature = "bootstrap")]
+        if let Some(pa) = high_mmio {
+            self.pci_high.set(0, pa as u64 | KERNEL | HUGE | 0x18);
+        }
         self.idle.build(&self.ram, &self.pci);
+        #[cfg(feature = "bootstrap")]
+        {
+            self.idle.pdp.set(2, self.remap.supervisor());
+            if high_mmio.is_some() {
+                self.idle.pdp.set(
+                    layout::BOOTSTRAP_PCI.start / OFFSET,
+                    self.pci_high.supervisor(),
+                );
+            }
+        }
         for u in &mut self.users {
             u.root.build(&self.ram, &self.pci);
             u.root.pdp.set(0, u.l2.descriptor());
+            #[cfg(feature = "bootstrap")]
+            {
+                u.root.pdp.set(2, self.remap.supervisor());
+                if high_mmio.is_some() {
+                    u.root.pdp.set(
+                        layout::BOOTSTRAP_PCI.start / OFFSET,
+                        self.pci_high.supervisor(),
+                    );
+                }
+                for (i, directory) in HIGH_USER_PDP.zip(&u.high_l2) {
+                    u.root.pdp.set(i, directory.descriptor());
+                }
+            }
         }
         switch_root(self.idle.pml4.physical());
+        #[cfg(feature = "bootstrap")]
+        if let Some(pa) = high_mmio {
+            crate::virtio::bind_bootstrap_aperture(pa);
+        }
     }
 }
 
@@ -310,10 +437,21 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
     }
     let uart = cpu::console();
     uart.write_args(format_args!("Keruba x86_64 / PVH {info:#x}\n"));
-    let plan = match pvh::admit(info, |pa| {
-        // SAFETY: admit limits each byte to the temporary 512 MiB map.
+    let byte = |pa| {
+        // SAFETY: admission limits each byte to the temporary 512 MiB map.
         unsafe { read_volatile((pa + OFFSET) as *const u8) }
-    }) {
+    };
+    #[cfg(feature = "bootstrap")]
+    let high_mmio = crate::virtio::bootstrap_aperture().unwrap_or_else(|errno| {
+        cpu::emergency(format_args!(
+            "Keruba boot refused bootstrap PCI BARs errno {errno}\n"
+        ))
+    });
+    #[cfg(feature = "bootstrap")]
+    let admission = pvh::admit_with_mmio(info, byte, high_mmio.clone());
+    #[cfg(not(feature = "bootstrap"))]
+    let admission = pvh::admit(info, byte);
+    let plan = match admission {
         Ok(plan) => plan,
         Err(e) => cpu::emergency(format_args!("Keruba boot refused {e}\n")),
     };
@@ -330,10 +468,17 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
     unsafe {
         core::ptr::copy_nonoverlapping(begin as *const u8, (OFFSET + 0x8000) as *mut u8, size)
     };
-    // SAFETY: single owner after assembly zeroed BSS. The kernel stack,
+    #[cfg(feature = "bootstrap")]
+    initialize_bootstrap_state(high_mmio.as_ref());
+    // SAFETY: single owner after zeroing all linked kernel memory. The kernel stack,
     // code and UART remain reachable with the new root.
     let tables = unsafe { &mut *addr_of_mut!(TABLES) };
-    unsafe { tables.activate() };
+    unsafe {
+        tables.activate(
+            #[cfg(feature = "bootstrap")]
+            high_mmio.map(|range| range.start),
+        );
+    }
     let tick = unsafe { cpu::init(0) };
     let inputs = Inputs {
         #[cfg(feature = "server-root")]

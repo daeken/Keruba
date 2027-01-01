@@ -210,8 +210,12 @@ impl Kernel<'_> {
             }
             7 => self.poll_x86(a0, a1 as u32 as usize, a2 as i32),
             9 => {
-                // The mapping arena is wholly below 2 GiB, satisfying MAP_32BIT.
+                // MAP_FIXED ignores MAP_32BIT. The developer profile has
+                // no low mmap arena, so a genuine low request must fail.
                 const MAP_32BIT: usize = 0x40;
+                if cfg!(feature = "bootstrap") && a3 & (MAP_32BIT | 0x10) == MAP_32BIT {
+                    return Err(12);
+                }
                 self.dispatch(222, [a0, a1, a2, a3 & !MAP_32BIT, a4, a5])
             }
             16 if a1 as u32 == TIOCGPTPEER => {
@@ -302,7 +306,7 @@ impl Kernel<'_> {
 }
 
 pub(crate) fn validate_tls_base(base: usize) -> Result<()> {
-    if base >= memory::USER_LIMIT {
+    if base >= memory::USER_LIMIT || (0x4000_0000..0x1_0000_0000).contains(&base) {
         return Err(1); // EPERM, matching the architecture's task-size check.
     }
     Ok(())

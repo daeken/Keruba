@@ -1,7 +1,7 @@
 //! Retry state belongs to one thread. We keep native registers for
 //! re-entry and use the decoded operation for signal and timeout semantics.
-//! RETRY is only legal before any externally visible progress. In
-//! particular a short transfer is a completed call, never a saved prefix.
+//! A retry joins the same enrolled operation. A short transfer is a
+//! completed call, never a saved prefix.
 use crate::{Call, Kernel, Task, futex};
 use futex::{Wait, cancel};
 use keruba_linux::signal::{self, Action, SA_RESTART};
@@ -92,6 +92,8 @@ pub(crate) struct Pending {
     pub deadline: Option<u64>,
     pub saved_mask: Option<u64>,
     pub futex: Option<futex::Wait>,
+    #[cfg(all(keruba_network, feature = "bootstrap"))]
+    pub connect: Option<crate::net::ConnectWait>,
 }
 
 impl Pending {
@@ -100,6 +102,8 @@ impl Pending {
         deadline: None,
         saved_mask: None,
         futex: None,
+        #[cfg(all(keruba_network, feature = "bootstrap"))]
+        connect: None,
     };
 
     pub fn is_some(&self) -> bool {
@@ -177,6 +181,12 @@ impl Kernel<'_> {
         crate::diagnostics::signal(self.current, errno);
         let task = self.task_mut();
         task.pending.deadline = None;
+        #[cfg(all(keruba_network, feature = "bootstrap"))]
+        {
+            // The socket owns the attempt across the handler. A restarted
+            // connect reenters through the common socket state.
+            task.pending.connect = None;
+        }
         if operation == Operation::Linux(137) {
             // Timed signal waits restore immediately. For suspend and poll,
             // the old mask must instead be restored by the signal frame.

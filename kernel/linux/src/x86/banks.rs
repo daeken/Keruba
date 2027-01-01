@@ -99,16 +99,89 @@ macro_rules! native_facts {
 
 x86_banks_source!(native_data, native_step, native_facts);
 
+#[cfg(feature = "bootstrap")]
+use keruba_linux::layout::BOOTSTRAP_POOLS;
+
+#[cfg(feature = "bootstrap")]
+const LEGACY_FRAMES: usize = 4 * FRAME_COUNT;
+
+#[cfg(feature = "bootstrap")]
+const _: () = {
+    let bank = SIZE as usize;
+    assert!(BOOTSTRAP_POOLS[0].start.is_multiple_of(bank));
+    assert!(BOOTSTRAP_POOLS[0].end.is_multiple_of(bank));
+    assert!(BOOTSTRAP_POOLS[1].start.is_multiple_of(bank));
+    assert!(BOOTSTRAP_POOLS[1].end.is_multiple_of(bank));
+    assert!(BOOTSTRAP_POOLS[0].start < BOOTSTRAP_POOLS[0].end);
+    assert!(BOOTSTRAP_POOLS[0].end < BOOTSTRAP_POOLS[1].start);
+    assert!(BOOTSTRAP_POOLS[1].start < BOOTSTRAP_POOLS[1].end);
+    assert!(BOOTSTRAP_POOLS[1].end <= 1 << 52); // Physical address bits in a PTE.
+};
+
+#[cfg(feature = "bootstrap")]
+pub(super) fn bootstrap_address(frame: usize) -> Option<u64> {
+    if frame < LEGACY_FRAMES {
+        address(frame)
+    } else {
+        bootstrap_encode(frame, Perm::None)
+    }
+}
+
+#[cfg(feature = "bootstrap")]
+pub(super) fn bootstrap_encode(frame: usize, perm: Perm) -> Option<u64> {
+    let Some(mut bank) = (frame / FRAME_COUNT).checked_sub(LEGACY_FRAMES / FRAME_COUNT) else {
+        return encode(frame, perm);
+    };
+    for pool in BOOTSTRAP_POOLS {
+        let banks = pool.len() / SIZE as usize;
+        if bank < banks {
+            let start = pool.start as u64 + bank as u64 * SIZE;
+            return Some(start - BASE + user_leaf::encode(frame % FRAME_COUNT, perm)?);
+        }
+        bank -= banks;
+    }
+    None
+}
+
+#[cfg(feature = "bootstrap")]
+pub(super) fn bootstrap_decode(word: u64) -> Result<Option<(usize, Perm)>, ()> {
+    let pa = (word & 0x000f_ffff_ffff_f000) as usize;
+    let mut first_frame = LEGACY_FRAMES;
+    for pool in BOOTSTRAP_POOLS {
+        if pool.contains(&pa) {
+            let bank = (pa - pool.start) / SIZE as usize;
+            let start = pool.start as u64 + bank as u64 * SIZE;
+            let (frame, perm) = user_leaf::decode(word - (start - BASE))?.ok_or(())?;
+            return Ok(Some((first_frame + bank * FRAME_COUNT + frame, perm)));
+        }
+        first_frame += pool.len() / PAGE_BYTES as usize;
+    }
+    decode(word)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "bootstrap")]
+    use super::{
+        bootstrap_address as address, bootstrap_decode as decode, bootstrap_encode as encode,
+    };
     use keruba_linux::layout::{PAGE, POOL, POOL_EXTRA, SERVER_POOL, user_pool_bytes};
 
     #[test]
     fn all_private_pages_and_tags_match_the_layout() {
-        let pages = POOL.chain(POOL_EXTRA).chain(SERVER_POOL).step_by(PAGE);
-        for (i, va) in pages.enumerate() {
-            let pa = (va - 0x4000_0000) as u64;
+        let pages = [POOL, POOL_EXTRA, SERVER_POOL]
+            .into_iter()
+            .flat_map(|pool| pool.step_by(PAGE))
+            .map(|va| va - 0x4000_0000);
+        #[cfg(feature = "bootstrap")]
+        let pages = pages.chain(
+            BOOTSTRAP_POOLS
+                .into_iter()
+                .flat_map(|pool| pool.step_by(PAGE)),
+        );
+        for (i, pa) in pages.enumerate() {
+            let pa = pa as u64;
             assert_eq!(address(i), Some(pa));
             for p in [Perm::None, Perm::Read, Perm::Write, Perm::Execute] {
                 let word = encode(i, p).unwrap();

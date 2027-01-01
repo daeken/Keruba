@@ -1,7 +1,7 @@
 use super::*;
 use crate::memory::{BAD_ADDRESS, test_bank};
 
-const VA: usize = 0x1800_0000;
+const VA: usize = crate::vm::START + 0x0800_0000;
 
 #[test]
 fn futex_identity_survives_aliasing_but_not_recycling_an_anonymous_page() {

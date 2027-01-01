@@ -17,6 +17,14 @@ use core::{
     ptr::{read_volatile, write_volatile},
 };
 
+#[cfg(feature = "bootstrap")]
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+#[cfg(feature = "bootstrap")]
+use keruba_linux::layout::BOOTSTRAP_PCI;
+
+#[cfg(feature = "bootstrap")]
+static BOOTSTRAP_APERTURE: AtomicU64 = AtomicU64::new(0);
+
 const BAR_COUNT: usize = 6;
 const MMIO_START: u64 = 0xc000_0000;
 const MMIO_END: u64 = 0x1_0000_0000;
@@ -32,15 +40,30 @@ impl Window {
     fn from_bar(base: u64, mask: u64, wide: bool) -> Result<Self, i32> {
         let width_mask = if wide { u64::MAX } else { u64::from(u32::MAX) };
         let len = ((!mask) & width_mask).checked_add(1).ok_or(EIO)?;
-        if !len.is_power_of_two()
-            || !base.is_multiple_of(len)
-            || base < MMIO_START
-            || base.checked_add(len).ok_or(EIO)? > MMIO_END
-        {
+        if !len.is_power_of_two() || !base.is_multiple_of(len) {
             return Err(EIO);
         }
+        let end = base.checked_add(len).ok_or(EIO)?;
+        let address = if MMIO_START <= base && end <= MMIO_END {
+            base as usize
+        } else {
+            #[cfg(feature = "bootstrap")]
+            {
+                let aperture = BOOTSTRAP_APERTURE.load(Relaxed);
+                if !wide
+                    || aperture == 0
+                    || base < aperture
+                    || end > aperture + BOOTSTRAP_PCI.len() as u64
+                {
+                    return Err(EIO);
+                }
+                BOOTSTRAP_PCI.start + (base - aperture) as usize
+            }
+            #[cfg(not(feature = "bootstrap"))]
+            return Err(EIO);
+        };
         Ok(Self {
-            base: base as usize,
+            base: address,
             len: len as usize,
         })
     }
@@ -399,6 +422,65 @@ pub(super) fn discover() -> Result<Devices, i32> {
         }
     }
     Ok(found)
+}
+
+/// Observe the SeaBIOS assignments before enabling any kernel-owned queue.
+/// The fixed q35 topology places the modern configuration BARs together.
+#[cfg(all(feature = "bootstrap", not(test)))]
+pub(crate) fn bootstrap_aperture() -> Result<Option<core::ops::Range<usize>>, i32> {
+    let found = discover()?;
+    let mut aperture = None;
+    for endpoint in [
+        found.block,
+        #[cfg(keruba_network)]
+        found.net,
+        #[cfg(keruba_network)]
+        found.rng,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let function = endpoint.function;
+        let caps = Capabilities::parse(|offset| function.read(offset))?;
+        let mut index = 0;
+        while index < BAR_COUNT {
+            let offset = 0x10 + index as u16 * 4;
+            let low = function.read(offset);
+            let wide = low & 7 == 4;
+            if wide {
+                if index + 1 >= BAR_COUNT {
+                    return Err(EIO);
+                }
+                let high = function.read(offset + 4);
+                if caps.uses_bar(index) && high != 0 {
+                    let base = (high as usize) << 32 | (low & !0xf) as usize;
+                    let start = base & !(BOOTSTRAP_PCI.len() - 1);
+                    let end = start.checked_add(BOOTSTRAP_PCI.len()).ok_or(EIO)?;
+                    if start < keruba_linux::layout::BOOTSTRAP_POOLS[1].end
+                        || end > 1 << 52
+                        || aperture
+                            .as_ref()
+                            .is_some_and(|existing| *existing != (start..end))
+                    {
+                        return Err(EIO);
+                    }
+                    aperture = Some(start..end);
+                }
+            }
+            index += 1 + usize::from(wide);
+        }
+    }
+    Ok(aperture)
+}
+
+/// Publish the translation after installing the admitted MMIO mapping.
+#[cfg(all(feature = "bootstrap", not(test)))]
+pub(crate) fn bind_bootstrap_aperture(physical: usize) {
+    assert!(
+        BOOTSTRAP_APERTURE
+            .compare_exchange(0, physical as u64, Relaxed, Relaxed)
+            .is_ok()
+    );
 }
 
 #[cfg(not(test))]

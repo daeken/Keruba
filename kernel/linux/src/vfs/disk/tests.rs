@@ -30,6 +30,64 @@ fn mounted(vfs: &mut Vfs<'_>, disk: &mut Disk) -> Node {
     root
 }
 
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[test]
+fn bootstrap_stages_a_large_cached_output_and_recovers_it() {
+    // Enlarge the single-group fixture to 64 MiB. Its bitmap initially
+    // marks everything past the original 8 MiB image as unavailable.
+    let mut disk = image(256);
+    let blocks = 64 * 1024 * 1024 / BLOCK_SIZE;
+    let extra = blocks - disk.bytes.len() / BLOCK_SIZE;
+    disk.bytes.resize(blocks * BLOCK_SIZE, 0);
+    let superblock = 1024;
+    disk.bytes[superblock + 4..superblock + 8].copy_from_slice(&(blocks as u32).to_le_bytes());
+    let free = u32::from_le_bytes(
+        disk.bytes[superblock + 12..superblock + 16]
+            .try_into()
+            .unwrap(),
+    );
+    disk.bytes[superblock + 12..superblock + 16]
+        .copy_from_slice(&(free + extra as u32).to_le_bytes());
+    let group_free = u16::from_le_bytes(
+        disk.bytes[BLOCK_SIZE + 12..BLOCK_SIZE + 14]
+            .try_into()
+            .unwrap(),
+    );
+    disk.bytes[BLOCK_SIZE + 12..BLOCK_SIZE + 14]
+        .copy_from_slice(&(group_free + extra as u16).to_le_bytes());
+    for block in blocks - extra..blocks {
+        disk.bytes[2 * BLOCK_SIZE + block / 8] &= !(1 << (block % 8));
+    }
+
+    let mut ram = vec![0; 44 * 1024 * 1024];
+    let mut staging = vec![[0; BLOCK_SIZE]; STAGE_BLOCKS];
+    let mut vfs = Vfs::new(&mut ram);
+    let root = vfs.mkdir(ROOT, b"mnt", 0o700, 0).unwrap();
+    vfs.mount_ext4_cached(root, &mut disk, false).unwrap();
+    let node = create(&mut vfs, root, b"artifact").unwrap();
+    let data = vec![0x6d; 1024 * 1024];
+    for i in 0..25 {
+        assert_eq!(
+            vfs.write(node, i * data.len() as u64, &data, false)
+                .unwrap()
+                .0,
+            data.len()
+        );
+    }
+    vfs.release(node).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    vfs.mount_ext4_cached(root, &mut disk, true).unwrap();
+    let node = vfs.lookup(root, b"artifact", true).unwrap();
+    let mut sample = [0; BLOCK_SIZE];
+    for offset in [0, 12 * 1024 * 1024, 25 * 1024 * 1024 - BLOCK_SIZE] {
+        assert_eq!(
+            vfs.read_ext4_range(node, &mut disk, offset as u64, &mut sample),
+            Ok(BLOCK_SIZE)
+        );
+        assert!(sample.iter().all(|&byte| byte == 0x6d));
+    }
+}
+
 #[cfg(feature = "server-root")]
 #[test]
 fn server_root_preserves_foreign_metadata_during_guest_edits() {

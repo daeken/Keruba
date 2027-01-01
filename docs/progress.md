@@ -32,6 +32,24 @@ restartable signal handler, the newer timed wait checks the value
 again where the older interface returns `EINTR`. The Linux controls
 caught an incorrect test expectation before we changed Keruba.
 
+## Building inside Keruba
+
+On 1 January the x86-64 developer guest fetched `7efa0f6` from GitHub
+over HTTPS with Git 2.48.1, passed `git fsck --full` and had a clean
+checkout. The base ext4 image contained an empty work directory, Debian
+tools, public certificates, the stock Rust 1.100.1 compiler, and the
+Cargo registry index and archives for the offline build. Linux built
+that checkout inside the same QEMU machine and matched a native Linux
+build byte for byte.
+
+The first Keruba link needed more room for open executables. It also
+exposed a valid ELF layout where the only thread-local data is zero
+initialized. The loader now checks the mapped source of the initialized
+prefix separately. The developer VM reads whole ext4 extents during
+library loading. A version query that timed out after 50 seconds took
+about two seconds with batched reads on the same smaller test guest.
+The standard profiles keep their RAM and networking limits.
+
 ## A longer threaded service on 1 January
 
 The [SQLite comparison](../compat/results/thread-steady-20270101/README.md)

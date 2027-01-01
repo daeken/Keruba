@@ -180,6 +180,18 @@ impl Kernel<'_> {
         self.copyout(a[0], &data[..n])?;
         Ok(n)
     }
+    #[cfg(feature = "bootstrap")]
+    fn connect_ipv4(&mut self, id: usize, a: [usize; 6], nonblock: bool) -> Result<usize> {
+        let addr = self.socket_address(a[1], a[2])?;
+        match self.net.connect(id, addr, nonblock, crate::memory::nanos()) {
+            Err(AGAIN) => {
+                self.task_mut().pending.connect = Some(self.net.connect_wait(id));
+                Err(RETRY)
+            }
+            result => result.map(|_| 0),
+        }
+    }
+
     pub(crate) fn socket_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
         match num {
             198 => return self.create_socket(a),
@@ -191,6 +203,15 @@ impl Kernel<'_> {
         let Target::Socket(id) = self.fd_target(fd)? else {
             return Err(88);
         };
+        #[cfg(feature = "bootstrap")]
+        if num == 203
+            && let Some(wait) = self.task().pending.connect
+        {
+            return match self.net.resume_connect(id, wait) {
+                Err(AGAIN) => Err(RETRY),
+                result => result.map(|_| 0),
+            };
+        }
         let nonblock = self.files.getfl(self.fds(), fd)? & O_NONBLOCK != 0
             || matches!(num, 206 | 207) && a[3] as u32 & DONTWAIT != 0
             || matches!(num, 211 | 212) && a[2] as u32 & DONTWAIT != 0;
@@ -206,7 +227,10 @@ impl Kernel<'_> {
                 202 | 242 => {
                     self.accept_socket(id, a[1], a[2], if num == 242 { a[3] as u32 } else { 0 })
                 }
-                203 => Err(NOT_SUPPORTED), // No outbound connect in the restricted profile.
+                #[cfg(feature = "bootstrap")]
+                203 => self.connect_ipv4(id, a, nonblock),
+                #[cfg(not(feature = "bootstrap"))]
+                203 => Err(NOT_SUPPORTED),
                 204 | 205 => {
                     let addr = self.net.address(id, num == 205)?;
                     let n = self.output_length(a[1], a[2], 16)?;
@@ -229,6 +253,10 @@ impl Kernel<'_> {
                     let n = self.output_length(a[3], a[4], 4)?;
                     self.copyout(a[3], &value.to_le_bytes()[..n])?;
                     self.copyout(a[4], &(n as i32).to_le_bytes())?;
+                    #[cfg(feature = "bootstrap")]
+                    if (a[1] as i32, a[2] as i32) == (1, 4) {
+                        self.net.clear_socket_error(id);
+                    }
                     Ok(0)
                 }
                 210 => self.net.shutdown(id, a[1] as i32).map(|_| 0),

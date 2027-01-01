@@ -8,13 +8,14 @@ target=aarch64-unknown-none-softfloat
 disk=
 large=
 server=
+bootstrap=
 trace=
 diagnostics=
 paired=
 provenance=
 objcopy=
 usage() {
-    echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root] [--trace] [--diagnostics] [--paired] [--provenance FILE]" >&2
+    echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root | --bootstrap] [--trace] [--diagnostics] [--paired] [--provenance FILE]" >&2
     exit 2
 }
 while [[ $# -gt 0 ]]; do
@@ -24,6 +25,7 @@ while [[ $# -gt 0 ]]; do
         --disk) disk=,disk ;;
         --large-root) disk=,disk; large=,large-root ;;
         --server-root) disk=,disk; large=,large-root; server=,server-root ;;
+        --bootstrap) profile=network; disk=,disk; large=,large-root; server=,server-root; bootstrap=,bootstrap ;;
         --trace) trace=,trace ;;
         --diagnostics) diagnostics=,diagnostics ;;
         --paired) paired=,pair-stats ;;
@@ -35,7 +37,11 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
-if [[ -n $provenance && ( $profile != network || -z $server || -n $trace || -n $diagnostics || -n $paired ) ]]; then
+if [[ -n $bootstrap && $target != x86_64-unknown-none ]]; then
+    echo '--bootstrap requires --x86_64 and the 3 GiB developer guest' >&2
+    exit 2
+fi
+if [[ -n $provenance && ( $profile != network || -z $server || -n $bootstrap || -n $trace || -n $diagnostics || -n $paired ) ]]; then
     echo '--provenance requires the standard --network --server-root build' >&2
     exit 2
 fi
@@ -49,7 +55,7 @@ print(tool)
 PY
 )"
 fi
-dest="$PWD/target/linux/$profile$disk$large$server$trace$diagnostics$paired"
+dest="$PWD/target/linux/$profile$disk$large$server$bootstrap$trace$diagnostics$paired"
 if [[ $target == x86_64-unknown-none ]]; then dest="$dest/x86_64"; fi
 if [[ -n $provenance ]]; then
     metadata=(python3 -B scripts/linux_build_provenance.py "${target%%-*}" "$provenance")
@@ -84,6 +90,7 @@ PY
     if [[ -n $disk ]]; then build+=(--features disk); fi
     if [[ -n $large ]]; then build+=(--features large-root); fi
     if [[ -n $server ]]; then build+=(--features server-root); fi
+    if [[ -n $bootstrap ]]; then build+=(--features bootstrap); fi
 else
     build=(-p keruba-linux --features "image$disk$large$server$trace$diagnostics$paired")
 fi

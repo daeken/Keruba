@@ -5,10 +5,20 @@
 use super::{Block, Device, EINVAL, ENOSPC, Result, Volume};
 use crate::ext4::{AllocationMap, MAX_BLOCKS};
 
-// At most 16 MiB of file contents, plus partial blocks, directories,
-// extent nodes and filesystem metadata. The driver never DMA-maps this.
-pub const STAGE_BLOCKS: usize = 5120;
-const LOCATION_SLOTS: usize = STAGE_BLOCKS.next_power_of_two();
+// The bootstrap cache can hold 44 MiB of file contents. Give its ordinary
+// writeback enough room for that working set and filesystem metadata.
+// Other profiles retain their original 20 MiB staging bound.
+pub const STAGE_BLOCKS: usize = if cfg!(all(keruba_x86, feature = "bootstrap")) {
+    15360
+} else {
+    5120
+};
+// Keep the bootstrap table below half full, including at the stage limit.
+const LOCATION_SLOTS: usize = if cfg!(all(keruba_x86, feature = "bootstrap")) {
+    (STAGE_BLOCKS * 2).next_power_of_two()
+} else {
+    STAGE_BLOCKS.next_power_of_two()
+};
 const _: () = assert!(LOCATION_SLOTS > STAGE_BLOCKS && STAGE_BLOCKS <= u16::MAX as usize);
 
 pub(super) struct Batch<'a> {

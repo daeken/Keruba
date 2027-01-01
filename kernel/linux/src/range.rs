@@ -4,7 +4,10 @@ macro_rules! range_source {
     ($data:ident, $step:ident) => {
         $data! {
             pub(super) const PAGE_SIZE: usize = 4096;
+            #[cfg(not(all(keruba_x86, feature = "bootstrap")))]
             pub(super) const LIMIT: usize = 0x4000_0000;
+            #[cfg(all(keruba_x86, feature = "bootstrap"))]
+            pub(super) const LIMIT: usize = 0x2_0000_0000;
 
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
             pub(super) enum Plan {

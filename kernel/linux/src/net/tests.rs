@@ -116,8 +116,13 @@ impl<'a> Peer<'a> {
     fn exchange(&mut self, provider: &mut Network<'_>) {
         for _ in 0..8 {
             self.ticks += TICK_NS;
-            self.iface
-                .poll(now(self.ticks), &mut self.nic, &mut self.sockets);
+            let t = now(self.ticks);
+            self.iface.poll_maintenance(t);
+            for _ in 0..8 {
+                self.iface
+                    .poll_ingress_single(t, &mut self.nic, &mut self.sockets);
+                self.iface.poll_egress(t, &mut self.nic, &mut self.sockets);
+            }
             provider.poll(self.ticks);
         }
     }
@@ -394,3 +399,7 @@ fn datagrams_preserve_packet_boundaries_peer_addresses_and_readiness() {
     assert_eq!(provider.address(socket, false), Ok(Address::default()));
     assert_eq!(provider.ready(socket), POLLOUT);
 }
+
+#[cfg(feature = "bootstrap")]
+#[path = "tests/client.rs"]
+mod client;
