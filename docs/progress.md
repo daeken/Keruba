@@ -56,6 +56,15 @@ and one flush. The recorded duration of the first flush fell from
 2.94–4.18 seconds to 31.5–46.8 milliseconds. No later flush took as
 long as one second. The earlier failures remain unexplained.
 
+A [controlled comparison](../compat/results/thread-mount-rejected-20270101/delay/README.md)
+on x86-64 used a fresh disk per boot. The test device completed a
+write and waited three seconds before replying. In another boot it
+completed the first flush and delayed its reply by 32 seconds.
+Keruba identified a write timeout after two seconds and a flush
+timeout after 30 seconds. Both disks matched the original stopped
+image byte for byte. The other two boots passed the compression
+workload and filesystem checks.
+
 We also [checked copies of the interrupted disks](../compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).
 The retained base matched the published hash. Journal recovery was
 sufficient for both Keruba copies. The Linux copy still had incorrect

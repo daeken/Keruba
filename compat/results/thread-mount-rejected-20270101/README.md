@@ -475,6 +475,17 @@ For each [command below](#repeating-a-previous-mount-timeout), add
 check the ordering of the samples, replay the timing counters and
 match each result against the console and starting inputs.
 
+### Which request timed out?
+
+On the [one-CPU x86-64 guest](delay/README.md), we completed the first
+write on the host and delayed its reply beyond the two-second deadline.
+In a different boot we delayed the first flush reply beyond its
+30-second deadline. Both stopped disks match the original in all
+2,147,483,648 bytes. Only the console identifies the outstanding
+operation. The workload completed with a shorter flush delay and with
+no added delay. See the [test procedure](delay/README.md#reproduce-a-comparison)
+for the commands and limits.
+
 ## Three four-CPU timeouts
 
 Each four-CPU guest reported `Keruba boot refused ext4 errno 110`

@@ -143,6 +143,13 @@ a second. The [Server test runner](compat/ubuntu/cloud.md) now calls
 test. The guest timeout is unchanged and the cause of the earlier
 failures remains open.
 
+Could the five bytes tell us which operation timed out? We [delayed
+one disk reply at a time](compat/results/thread-mount-rejected-20270101/delay/README.md)
+on an x86-64 guest. A late write reply and a late flush reply left
+identical 2 GiB disk images. The console told us which operation timed
+out. A four-second delay on the flush still let the guest boot and
+finish its work.
+
 On the laptop, [macOS recorded the external volume disappearing](compat/results/thread-mount-rejected-20270101/README.md#when-the-volume-disappeared)
 while two Keruba guests and a Linux control saw I/O errors.
 [The Ubuntu base image was intact](compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).

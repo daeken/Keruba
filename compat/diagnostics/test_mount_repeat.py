@@ -47,6 +47,12 @@ FIRST_FLUSH = {
     '1-sync': 'c0f915a81ff3765209ad8b1989913f0d52ffe0bc78d22e25a00d0c43d06f6579',
     '1-direct': '08b28f91f76adf614984eb04911499f38a87df800bad1462baf60dfb90d1ad7f',
 }
+DELAYED = {
+    '4-control': 'b49d6cd838c0ce39177433e5f5866b7351338a8c3c5f8f651370be433d30cfa9',
+    '4-flush': '52b9fc304ce06e1ec1ace1c1c75bc090b7cdd96dfb652efaf36bcad776facbfe',
+    '4-short': 'c412b445b1ba67a4330ff5434cbf5373a433db912a92578e289d971722b43749',
+    '4-write': '73a0da4642528804f2822440f4915e14094c5c53807aa3bbcb08b389f445e218',
+}
 WORKLOADS = {'1': 'aarch64-5858c7a', '2': 'x86_64-5bdd9ab', '3': 'aarch64-9facf89', '4': 'x86_64-203fcd0'}
 
 
@@ -336,6 +342,10 @@ class MountRepeat(unittest.TestCase):
         self.assertGreater(datetime.fromisoformat(after['rehash_utc']),
                            datetime.fromisoformat(measured['started_utc']))
 
+        self.check_workload(row, task, repeat)
+
+    def check_workload(self, row, task, repeat):
+        arch, cpus, report = row['arch'], row['cpus'], repeat['report']
         platform = CHECK['ARM'] if arch == 'aarch64' else WORK['AMD']['NATIVE']
         label = row.get('phase') or row['step']
         raw = repeat['serial'].encode()
@@ -354,6 +364,71 @@ class MountRepeat(unittest.TestCase):
                      if row['suite'] == 'thread-compression' else ROOT / 'repeat/warning-baselines.json')
         M['observe'](task, row, raw, M['read'](reference)[arch], result)
         self.assertEqual(report['boots'], [result])
+
+    def test_one_reply_delay_per_private_disk(self):
+        harness = runpy.run_path(str(Path(__file__).with_name('mount_delay.py')))
+        cases = M['cases']()
+        records = ROOT / 'delay'
+        self.assertEqual(set(DELAYED), {'4-' + mode for mode in harness['DELAYS']})
+        self.assertEqual({path.name for path in records.glob('*.json.gz')},
+                         {key + '.json.gz' for key in DELAYED})
+        changes = M['read'](ROOT / 'changed-bytes.json')['runs']
+        for key, sha256 in DELAYED.items():
+            with self.subTest(boot=key):
+                raw = gzip.decompress((records / (key + '.json.gz')).read_bytes())
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), sha256)
+                index, mode = key.split('-')
+                name = WORKLOADS[index]
+                row = cases[name]
+                record = json.loads(raw)
+                self.check_delay(harness, record, name, row, mode)
+                report = record['report']
+                if mode in harness['LATE']:
+                    serial = record['serial'].encode()
+                    self.assertEqual(report['boots'], [])
+                    self.assertNotIn('e2fsck', record)
+                    self.assertEqual(record['assigned_input_sha256'], hashlib.sha256(b'').hexdigest())
+                    self.assertEqual(report['refused'], {
+                        'serial_sha256': hashlib.sha256(serial).hexdigest(),
+                        'timeout': harness['timeout_result'](name, row, mode, serial),
+                        'delta': changes[name],
+                    })
+                else:
+                    self.assertNotIn('refused', report)
+                    self.assertEqual(record['assigned_input_sha256'], row['planned_input_sha256'])
+                    self.check_workload(row, M['workload'](row), record)
+
+    def check_delay(self, harness, record, name, row, mode):
+        self.assertEqual(record['schema'], 'keruba-mount-delay-record/1')
+        self.assertEqual(record['runner'], 'f6d3318fce7fc81b0a96262f9b82bc1731f5e76f')
+        self.assertEqual(record['source'], name)
+        self.assertEqual(record['original_launch_sha256'], row['launch_sha256'])
+        self.assertEqual(record['qemu_status'], 0)
+        for log in ('qemu_stderr_sha256', 'backend_log_sha256'):
+            self.assertEqual(record[log], hashlib.sha256(b'').hexdigest())
+        task = M['workload'](row)
+        command, data = plan(row, task)
+        M['check_plan'](row, command, record['launch']['before'], data)
+        expected = harness['diagnostic_command'](M['portable'](command))
+        self.assertEqual(record['launch']['argv'], expected)
+        self.assertEqual(record['guest_sha256'], M['sha'](task[0]['GUEST']))
+        self.assertEqual(record['planned_input_sha256'], row['planned_input_sha256'])
+
+        report = record['report']
+        self.assertEqual(report['schema'], 'keruba-mount-delay/1')
+        self.assertEqual(report['fixture'], name)
+        self.assertRegex(report['launch_sha256'], r'^[0-9a-f]{64}$')
+        control = json.loads(gzip.decompress((ROOT / 'raid' / (name + '.json.gz')).read_bytes()))
+        for k in ('arch', 'cpus', 'disk_sha256', 'kernels', 'qemu_sha256'):
+            self.assertEqual(report[k], control['report'][k])
+        self.assertEqual(report['backend'], {
+            'plugin_sha256': M['sha'](harness['PLUGIN']), 'version': 'nbdkit 1.42.2', 'mode': mode,
+        })
+        selected = harness['trace_result'](report['requests'], mode)
+        duration = (selected['reply_ns'] - selected['done_ns']) / 1e6
+        expected = 'EXPECTED MOUNT REFUSAL' if mode in harness['LATE'] else 'WORKLOAD PASSED'
+        self.assertEqual(record['checked_log'].splitlines()[-1],
+                         f'{name} {mode} {expected} after {duration:.2f} ms reply delay')
 
     def test_changed_launch_disk_or_console_is_rejected(self):
         row = M['cases']()['aarch64-5858c7a']

@@ -202,3 +202,13 @@ Use `python3 -B scripts/linux_diagnostics.py run --timeout 60 OUT -- QEMU ...`
 for a foreground noninteractive test with the usual `-kernel`,
 `-machine` and `-m 512M` options. The
 [latency runner](../latency/README.md) also accepts `--diagnostics`.
+
+## Delaying a disk reply at mount
+
+The [mount test](../results/thread-mount-rejected-20270101/delay/README.md)
+uses unmodified Keruba images and private Ubuntu Server disks. A local
+test device finishes a single host write or flush, waits, then returns
+the reply. The test checks both early mount refusals and completed
+workloads. It records operation times separately from delays, old and
+new disk hashes and the guest console. It does not need a diagnostic
+kernel or a network connection.

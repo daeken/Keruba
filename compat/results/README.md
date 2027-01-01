@@ -387,6 +387,8 @@ the guest's 30-second deadline. The earlier cause remains open.
 compared syncing the new disk with waiting before launch.
 [Eight further boots](thread-mount-rejected-20270101/README.md#measuring-the-first-flush)
 isolated the time spent in the first flush on each workload.
+We then [delayed individual replies](thread-mount-rejected-20270101/delay/README.md)
+to distinguish write and flush timeouts on a private test disk.
 
 At `bee1222`, version 24 added [six single-word futex cases](../thread-futex2/README.md).
 The [Arm](thread-gate-bee1222/aarch64.json) and
