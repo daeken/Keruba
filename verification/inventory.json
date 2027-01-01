@@ -924,7 +924,8 @@
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/process.rs", "anchor": "crate::futex::reserve_tid("},
-        {"path": "kernel/linux/src/futex/robust.rs", "anchor": "release_owner(self, i, tid, link, offset, false)"}
+        {"path": "kernel/linux/src/futex/list.rs", "anchor": "release_owner(ops, list.slot, list.tid, link,"},
+        {"path": "kernel/linux/src/futex/list.rs", "anchor": "release_owner(ops, list.slot, list.tid, list.pending,"}
       ],
       "use": "A retiring thread may be a sibling. The kernel supplies its slot and list entry. The checked routine uses that slot for every load, store and wake request.",
       "scope": "kernel/linux/src/futex/owner.rs, TID reservation and the ordered VM operations for one tagged robust list entry",
@@ -932,6 +933,21 @@
       "claim": "Accept exactly the positive 30-bit IDs and return a strictly greater successor. For a valid retiring TID, strip the PI tag, apply a signed offset and reject overflow or misalignment before access. Request an owner-death store exactly on matching low 30 bits, preserving the waiter flag. Propagate load and store errors without waking. Request one non-private all-bits wake on a successful store with waiters or the specified pending unlock cases, never for PI. The adapter supplies access outcomes and resolves the key.",
       "check": "python3 -B verification/futex-wake/verify.py",
       "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE"]
+    },
+    {
+      "id": "M4-ROBUST-LIST",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/futex/robust.rs", "anchor": "retire_list(self, i, tid, head)"},
+        {"path": "kernel/linux/src/process/threads.rs", "anchor": "self.release_robust_list(i)"},
+        {"path": "kernel/linux/src/process/threads.rs", "anchor": "self.release_robust_list(self.current)"}
+      ],
+      "use": "Exit and exec consume the old registration before dropping the VM or replacing the caller's TID. The list check composes the per-lock contract over arbitrary access outcomes.",
+      "scope": "kernel/linux/src/futex/list.rs, native header reads and the bounded traversal including pending operations",
+      "status": "verified",
+      "claim": "For every registration and positive 30-bit TID, follow at most 2,048 links, even on a cycle. Keep the signed offset and thread slot, fetch each successor before touching the current lock, and skip a pending entry by untagged address. Handle the pending word once with its own tag after the sentinel or limit. Preserve the exact ordered access and wake requests on failures, including a failed successor read. The proof assumes the VM adapter reports the stated results and the caller supplies the correct slot, head and TID.",
+      "check": "python3 -B verification/futex-wake/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-ROBUST-OWNER"]
     },
     {
       "id": "M4-EL0-RUNTIME",
@@ -970,6 +986,7 @@
         "M4-FUTEX-WAKE",
         "M4-FUTEX-REQUEUE",
         "M4-ROBUST-OWNER",
+        "M4-ROBUST-LIST",
         "M4-SPARSE-BITMAP",
         "PO-M4-EXEC",
         "PO-M4-THREADS",
@@ -1396,7 +1413,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Connect the verified wait and wake loops to syscall decoding, signal dispatch, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked per-word robust action to the retiring TID and old address space across exit and exec. Show successful cursor publication, list traversal, pending classification, word stability, shared key selection and agreement of access and wake effects with the checked ordering."
+      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Connect the verified wait and wake loops to syscall decoding, signal dispatch, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
     },
     {
       "id": "PO-M4-SPARSE",

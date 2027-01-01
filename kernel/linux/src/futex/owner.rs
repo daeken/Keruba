@@ -3,6 +3,10 @@
 //! caller commits the successor only after every admission check succeeds.
 //! The same executable decisions are expanded by the futex proof.
 
+#[macro_use]
+#[path = "list.rs"]
+mod list;
+
 /// The caller keeps the departing thread's VM resident for both operations.
 pub(super) trait TidOps {
     fn store_tid(&mut self, address: usize, value: u32) -> bool;
@@ -13,6 +17,7 @@ pub(super) trait TidOps {
 /// Resolve each word in the retiring slot's VM. During group exit that
 /// slot can belong to a sibling of the thread running the syscall.
 pub(super) trait LockOps {
+    fn read_link(&mut self, slot: usize, address: usize) -> Result<usize, i32>;
     fn read_lock(&mut self, slot: usize, address: usize) -> Result<u32, i32>;
     fn write_lock(&mut self, slot: usize, address: usize, value: u32) -> Result<(), i32>;
     fn wake_lock(&mut self, slot: usize, address: usize, private: bool, bits: u32, count: usize);
@@ -21,7 +26,7 @@ pub(super) trait LockOps {
 macro_rules! owner_source {
     ($items:ident, $step:ident, $facts:ident) => {
         $items! {
-            pub const PI: usize = 1;
+            const PI: usize = 1;
             const TID_MASK: u32 = 0x3fff_ffff;
             const OWNER_DIED: u32 = 0x4000_0000;
             const WAITERS: u32 = 0x8000_0000;
@@ -107,8 +112,9 @@ macro_rules! owner_source {
             [
                 requires 1 <= tid < 0x4000_0000,
                 ensures
-                    (out, final(ops).lock_events()) ==
-                        release_effect(old(ops), slot, tid, link, offset, pending),
+                    final(ops).responses() == old(ops).responses(),
+                    (out, final(ops).lock_events()) == release_effect(
+                        old(ops).responses(), old(ops).lock_events(), slot, tid, link, offset, pending),
             ]
             {
                 $facts! { link_parts(link); }
@@ -147,12 +153,25 @@ macro_rules! native_step {
     };
 }
 
+macro_rules! native_scan {
+    (fn $name:ident<$t:ident : $bound:ident>($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] { $($start:tt)* }
+        while [$condition:expr] [$($invariants:tt)*] $body:block $finish:block) => {
+        fn $name<$t: $bound>($($args)*) -> $ret {
+            $($start)*
+            while $condition $body
+            $finish
+        }
+    };
+}
+
 macro_rules! native_facts {
     ($($body:tt)*) => {};
 }
 
 use super::AGAIN;
 owner_source!(native_items, native_step, native_facts);
+list_source!(native_items, native_step, native_scan, native_facts);
 
 #[cfg(test)]
 mod tests {
@@ -204,6 +223,10 @@ mod tests {
     }
 
     impl LockOps for Locks {
+        fn read_link(&mut self, _slot: usize, _address: usize) -> Result<usize, i32> {
+            panic!("a single lock operation should not read a list link")
+        }
+
         fn read_lock(&mut self, slot: usize, address: usize) -> Result<u32, i32> {
             self.log.push(Event::Load(slot, address));
             self.read

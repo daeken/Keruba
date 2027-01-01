@@ -6,12 +6,12 @@
 //! checked load, owner comparison, store and wake cannot race a user write.
 use super::{
     Kernel,
-    owner::{LockOps, PI, release_owner},
+    owner::{LockOps, retire_list},
 };
 use keruba_linux::vfs::Result;
 
 const HEAD_SIZE: usize = 3 * size_of::<usize>();
-const LIST_LIMIT: usize = 2048;
+const _: () = assert!(size_of::<usize>() == 8);
 
 impl Kernel<'_> {
     pub(crate) fn set_robust_list(&mut self, head: usize, size: usize) -> Result<usize> {
@@ -38,10 +38,9 @@ impl Kernel<'_> {
 
     pub(crate) fn release_robust_list(&mut self, i: usize) {
         let head = core::mem::take(&mut self.tasks[i].robust_head);
-        if head != 0 {
-            // An unreadable or incomplete user list cannot prevent exit.
-            let _ = self.walk_robust_list(i, head);
-        }
+        let tid = self.tasks[i].tid as u32;
+        // An unreadable or incomplete user list cannot prevent exit.
+        let _ = retire_list(self, i, tid, head);
     }
 
     fn robust_bytes<const N: usize>(&self, i: usize, address: usize) -> Result<[u8; N]> {
@@ -50,34 +49,13 @@ impl Kernel<'_> {
             .read(self.spaces[self.tasks[i].mm].space(), address, &mut bytes)?;
         Ok(bytes)
     }
-
-    fn walk_robust_list(&mut self, i: usize, head: usize) -> Result<()> {
-        let tid = self.tasks[i].tid as u32;
-        let word = |address| self.robust_bytes(i, address).map(usize::from_le_bytes);
-        let mut link = word(head)?;
-        let offset = word(head.checked_add(8).ok_or(14)?)? as isize;
-        let pending = word(head.checked_add(16).ok_or(14)?)?;
-        for _ in 0..LIST_LIMIT {
-            let node = link & !PI;
-            if node == head {
-                break;
-            }
-            // Fetch the successor before touching the lock word. A pending
-            // operation may already be linked. Process it exactly once, last.
-            let next = self.robust_bytes(i, node).map(usize::from_le_bytes);
-            if node != pending & !PI {
-                release_owner(self, i, tid, link, offset, false)?;
-            }
-            link = next?;
-        }
-        if pending & !PI != 0 {
-            release_owner(self, i, tid, pending, offset, true)?;
-        }
-        Ok(())
-    }
 }
 
 impl LockOps for Kernel<'_> {
+    fn read_link(&mut self, slot: usize, address: usize) -> Result<usize> {
+        self.robust_bytes(slot, address).map(usize::from_le_bytes)
+    }
+
     fn read_lock(&mut self, slot: usize, address: usize) -> Result<u32> {
         self.robust_bytes(slot, address).map(u32::from_le_bytes)
     }

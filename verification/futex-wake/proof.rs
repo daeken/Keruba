@@ -28,11 +28,11 @@ macro_rules! checked_step {
 }
 
 macro_rules! checked_scan {
-    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+    ($vis:vis fn $name:ident $(<$t:ident : $bound:ident>)? ($($args:tt)*) -> ($out:ident : $ret:ty)
         [$($contract:tt)*] { $($start:tt)* }
         while [$($condition:tt)*] [$($invariants:tt)*] $body:block { $($end:tt)* }) => {
         verus! {
-            fn $name($($args)*) -> ($out: $ret) $($contract)* {
+            fn $name $(<$t: $bound>)? ($($args)*) -> ($out: $ret) $($contract)* {
                 $($start)*
                 while $($condition)* $($invariants)* $body
                 $($end)*
@@ -62,6 +62,7 @@ macro_rules! checked_items {
 }
 
 owner_source!(checked_items, checked_step, facts);
+list_source!(checked_items, checked_step, checked_scan, facts);
 wait_source!(checked_data, checked_step);
 wake_source!(checked_step, checked_scan, facts);
 transfer_source!(checked_step, checked_scan, facts);
@@ -125,9 +126,12 @@ proof fn aligned_word(address: usize)
     assert((address & 3usize) == address % 4usize) by (bit_vector);
 }
 
-// The adapter reports the outcome of each checked access. Log attempts
-// even on a fault. No successful access or wake delivery is assumed.
+// One arbitrary reply per position, slot and address. A later read of
+// the same address can return a different word, even in a circular list.
+// No assumptions about list shape or successful memory accesses.
+type Responses = spec_fn(int, usize, usize) -> (Result<usize, i32>, Result<u32, i32>, Result<(), i32>);
 enum LockEvent {
+    Link(usize, usize),
     Load(usize, usize),
     Store(usize, usize, u32),
     Wake(usize, usize, bool, u32, usize),
@@ -135,25 +139,34 @@ enum LockEvent {
 
 trait LockOps {
     spec fn lock_events(&self) -> Seq<LockEvent>;
-    spec fn load_result(&self, slot: usize, address: usize) -> Result<u32, i32>;
-    spec fn store_result(&self, slot: usize, address: usize) -> Result<(), i32>;
+    spec fn responses(&self) -> Responses;
+
+    fn read_link(&mut self, slot: usize, address: usize) -> (out: Result<usize, i32>)
+        ensures
+            out == old(self).responses()(old(self).lock_events().len() as int, slot, address).0,
+            final(self).responses() == old(self).responses(),
+            final(self).lock_events() ==
+                old(self).lock_events().push(LockEvent::Link(slot, address));
 
     fn read_lock(&mut self, slot: usize, address: usize) -> (out: Result<u32, i32>)
         ensures
-            out == old(self).load_result(slot, address),
-            final(self).store_result(slot, address) == old(self).store_result(slot, address),
+            out == old(self).responses()(old(self).lock_events().len() as int, slot, address).1,
+            final(self).responses() == old(self).responses(),
             final(self).lock_events() ==
                 old(self).lock_events().push(LockEvent::Load(slot, address));
 
     fn write_lock(&mut self, slot: usize, address: usize, value: u32) -> (out: Result<(), i32>)
         ensures
-            out == old(self).store_result(slot, address),
+            out == old(self).responses()(old(self).lock_events().len() as int, slot, address).2,
+            final(self).responses() == old(self).responses(),
             final(self).lock_events() ==
                 old(self).lock_events().push(LockEvent::Store(slot, address, value));
 
     fn wake_lock(&mut self, slot: usize, address: usize, private: bool, bits: u32, count: usize)
-        ensures final(self).lock_events() == old(self).lock_events().push(
-            LockEvent::Wake(slot, address, private, bits, count));
+        ensures
+            final(self).responses() == old(self).responses(),
+            final(self).lock_events() == old(self).lock_events().push(
+                LockEvent::Wake(slot, address, private, bits, count));
 }
 
 proof fn link_parts(link: usize)
@@ -167,10 +180,10 @@ proof fn link_parts(link: usize)
 
 // Interpret the low tag by parity and add the signed offset over
 // mathematical integers. Each branch specifies the entire ordered log.
-spec fn release_effect<O: LockOps>(
-    ops: &O, slot: usize, tid: u32, link: usize, offset: isize, pending: bool,
+spec fn release_effect(
+    responses: Responses, start: Seq<LockEvent>,
+    slot: usize, tid: u32, link: usize, offset: isize, pending: bool,
 ) -> (Result<(), i32>, Seq<LockEvent>) {
-    let start = ops.lock_events();
     let dest = link as int - link % 2 + offset as int;
     if dest < 0 || dest > usize::MAX as int {
         (Err(14), start)
@@ -180,7 +193,7 @@ spec fn release_effect<O: LockOps>(
         let addr = dest as usize;
         let loaded = start.push(LockEvent::Load(slot, addr));
         let wake = LockEvent::Wake(slot, addr, false, 0xffff_ffff, 1);
-        match ops.load_result(slot, addr) {
+        match responses(start.len() as int, slot, addr).1 {
             Err(e) => (Err(e), loaded),
             Ok(word) => {
                 let waiters = word >= 0x8000_0000;
@@ -188,7 +201,7 @@ spec fn release_effect<O: LockOps>(
                 if owner == tid {
                     let value = if waiters { 0xc000_0000u32 } else { 0x4000_0000u32 };
                     let attempted = loaded.push(LockEvent::Store(slot, addr, value));
-                    let result = ops.store_result(slot, addr);
+                    let result = responses(loaded.len() as int, slot, addr).2;
                     if let Err(e) = result {
                         (Err(e), attempted)
                     } else if waiters && link % 2 == 0 {
@@ -203,6 +216,93 @@ spec fn release_effect<O: LockOps>(
                 }
             },
         }
+    }
+}
+
+spec fn untag(link: usize) -> usize {
+    (link as int - link % 2) as usize
+}
+
+// One successful step consumes one unit, even for a duplicate pending
+// entry. A fault on the successor does not erase the current operation.
+#[verifier::opaque]
+spec fn remaining(
+    responses: Responses, log: Seq<LockEvent>, list: List, link: usize, budget: int,
+) -> (Result<(), i32>, Seq<LockEvent>)
+    decreases budget,
+{
+    let node = untag(link);
+    let pending = untag(list.pending);
+    if budget <= 0 || node == list.head {
+        if pending == 0 {
+            (Ok(()), log)
+        } else {
+            release_effect(responses, log, list.slot, list.tid, list.pending, list.offset, true)
+        }
+    } else {
+        let next = responses(log.len() as int, list.slot, node).0;
+        let fetched = log.push(LockEvent::Link(list.slot, node));
+        let action = if node == pending {
+            (Ok(()), fetched)
+        } else {
+            release_effect(responses, fetched, list.slot, list.tid, link, list.offset, false)
+        };
+        match (action.0, next) {
+            (Err(e), _) => (Err(e), action.1),
+            (_, Err(e)) => (Err(e), action.1),
+            (Ok(_), Ok(successor)) =>
+                remaining(responses, action.1, list, successor, budget - 1),
+        }
+    }
+}
+
+// The ABI stores a signed displacement in a native unsigned word.
+spec fn displacement(raw: usize) -> int {
+    if raw as int <= isize::MAX as int {
+        raw as int
+    } else {
+        raw as int - usize::MAX as int - 1
+    }
+}
+
+proof fn signed_offset(raw: usize)
+    ensures (raw as isize) as int == displacement(raw),
+{
+    assert(usize::MAX as int == 2 * (isize::MAX as int) + 1);
+    if raw > isize::MAX as usize {
+        let max = usize::MAX;
+        assert(max <= !0usize) by (bit_vector);
+        assert((raw as isize) == sub(-1isize, sub(max, raw) as isize)) by (bit_vector)
+            requires max == !0usize;
+    }
+}
+
+spec fn list_effect(
+    responses: Responses, start: Seq<LockEvent>, slot: usize, tid: u32, head: usize,
+) -> (Result<(), i32>, Seq<LockEvent>) {
+    let first = responses(start.len() as int, slot, head).0;
+    let a = start.push(LockEvent::Link(slot, head));
+    let second = (head as int + 8) as usize;
+    let raw = responses(a.len() as int, slot, second).0;
+    let b = a.push(LockEvent::Link(slot, second));
+    let third = (head as int + 16) as usize;
+    let pending = responses(b.len() as int, slot, third).0;
+    let c = b.push(LockEvent::Link(slot, third));
+    if head == 0 {
+        (Ok(()), start)
+    } else if let Err(e) = first {
+        (Err(e), a)
+    } else if head as int + 8 > usize::MAX as int {
+        (Err(14), a)
+    } else if let Err(e) = raw {
+        (Err(e), b)
+    } else if head as int + 16 > usize::MAX as int {
+        (Err(14), b)
+    } else if let Err(e) = pending {
+        (Err(e), c)
+    } else {
+        let list = List { slot, tid, head, offset: displacement(raw.unwrap()) as isize, pending: pending.unwrap() };
+        remaining(responses, c, list, first.unwrap(), 2048)
     }
 }
 

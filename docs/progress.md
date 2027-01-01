@@ -947,12 +947,17 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **45 verified claims,
+The [inventory](../verification/inventory.json) has **46 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- [Robust list cleanup](../verification/futex-wake/README.md#walking-a-robust-list)
+  checks the exact requests for header reads, link fetches, lock accesses
+  and wakes on exit and exec. The bounded loop handles a pending lock
+  last, even on a circular list. The proof takes the thread slot, TID and
+  registration as inputs. It assumes accurate VM access results.
 - [Thread ID cleanup](../verification/futex-wake/README.md#clearing-the-thread-id)
   checks the exact order and arguments of the store and wake requests on
   both task limits. The proof assumes a resident VM, the correct owner

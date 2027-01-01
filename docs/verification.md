@@ -135,6 +135,7 @@ the same Rust bodies as the corresponding images.
 | [Futex wake](../verification/futex-wake/README.md) | At both task limits, expire waits against one clock sample, complete the oldest matching waits and count distinct successes up to the requested limit |
 | [Futex requeue](../verification/futex-wake/README.md#moving-waiters-between-queues) | Complete and move ordered prefixes, count same-key moves, preserve wait metadata and reject sequence exhaustion before waking |
 | [Thread ID on exit](../verification/futex-wake/README.md#clearing-the-thread-id) | Use the old VM owner count to decide whether to attempt a zero store and whether to request a single non-private wake afterward |
+| [Robust lists](../verification/futex-wake/README.md#walking-a-robust-list) | Decode the three-word header and check the exact ordered accesses and wake requests through a 2,048-link walk, pending operation and access errors |
 | [Robust ownership](../verification/futex-wake/README.md#robust-mutex-ownership) | Reserve a 30-bit TID, resolve a tagged link and signed offset, and order the lock load, owner-death store and wake request even when a memory access fails |
 
 The space runner also checks user copies. All suites use the pinned

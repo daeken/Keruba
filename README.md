@@ -441,7 +441,7 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **45 verified
+The [proof inventory](docs/progress.md#proof-status) records **46 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
@@ -454,8 +454,11 @@ each keeps its original timeout and wake mask. For a robust mutex,
 [another check](verification/futex-wake/README.md#robust-mutex-ownership)
 shows that only the departing owner can mark its word abandoned and
 that this preserves the waiter bit. When a store is needed, the kernel
-must get a successful result before requesting a wake. The check covers
-one list entry and assumes accurate memory access results.
+must get a successful result before requesting a wake. The
+[list proof](verification/futex-wake/README.md#walking-a-robust-list)
+also checks when to stop, even if the list loops back on itself, and
+when to handle a pending lock. These checks assume accurate memory
+access results and the right thread identity.
 
 The [worker return proof](verification/handoff/README.md#returning-to-a-live-thread)
 checks that a returned pair of registers and memory goes back to the

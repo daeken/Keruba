@@ -158,14 +158,14 @@ The proof checks the two limits, source order and the exact fields that
 can change. The caller must form the keys and compare the word correctly,
 prevent an intervening write or wake during enrollment, interpret the
 user-supplied limit and order clock samples, signals and exit.
-[Robust cleanup](../kernel/linux/src/futex/robust.rs) calls the
-[checked owner decision](../verification/futex-wake/README.md#robust-mutex-ownership)
-on each tagged link. That check includes the signed word offset, the
-retiring thread slot and the order of the load, optional owner-death
-store and wake request. A failed store stops the operation. The adapter
-must use the right resident space and report accurate access results.
-Traversing the list, identifying the pending operation and ordering
-cleanup relative to VM release remain outside the proof.
+[Robust cleanup](../kernel/linux/src/futex/robust.rs) supplies the
+retiring slot, old TID and registered head to the
+[checked walker](../verification/futex-wake/README.md#walking-a-robust-list).
+Its proof checks all three header reads and composes the per-lock operation
+through the list limit or sentinel, including the pending unlock. The
+adapter must use the right resident space and report accurate access
+results. Binding the registration to the thread and ordering the call
+relative to VM release remain outside that proof.
 
 ## Shared-file adapter decision
 

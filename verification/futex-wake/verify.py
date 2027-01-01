@@ -10,6 +10,7 @@ SOURCE = Path('kernel/linux/src/futex/selection.rs')
 ENROLL = Path('kernel/linux/src/futex/enrollment.rs')
 TRANSFER = Path('kernel/linux/src/futex/transfer.rs')
 OWNER = Path('kernel/linux/src/futex/owner.rs')
+LIST = Path('kernel/linux/src/futex/list.rs')
 PROOF = Path('verification/futex-wake/proof.rs')
 STORE = 'ops.write_lock(slot, address, abandoned)?;'
 SIGNAL = 'ops.wake_lock(slot, address, false, u32::MAX, 1);'
@@ -20,7 +21,47 @@ WAKE = f"""if wake {{
                     {SIGNAL}
                 }}"""
 BETWEEN = '\n                '
+FETCH = 'let next = ops.read_link(list.slot, node);'
+CURRENT = '''if node != list.pending & !PI {
+                    release_owner(ops, list.slot, list.tid, link, list.offset, false)?;
+                }'''
+PENDING = 'release_owner(ops, list.slot, list.tid, list.pending, list.offset, true)?;'
 MUTATIONS = (
+    (LIST, 'follow a disabled registration', 'if head == 0 {', 'if head == 1 {'),
+    (LIST, 'read a different list owner', 'ops.read_link(slot, head)?;', 'ops.read_link(0, head)?;'),
+    (LIST, 'skip a failed header read', 'ops.read_link(slot, head)?;',
+     'match ops.read_link(slot, head) { Ok(link) => link, Err(_) => return Ok(()) };'),
+    (LIST, 'read a different offset field', 'head.checked_add(8).ok_or', 'head.checked_add(4).ok_or'),
+    (LIST, 'discard the signed displacement', 'let offset = raw as isize;', 'let offset = 0isize;'),
+    (LIST, 'truncate a negative displacement', 'let offset = raw as isize;',
+     'let offset = if raw > isize::MAX as usize { 0isize } else { raw as isize };'),
+    (LIST, 'read the wrong pending field', 'head.checked_add(16)', 'head.checked_add(8)'),
+    (LIST, 'hide header address overflow', 'head.checked_add(16).ok_or(14)', 'head.checked_add(16).ok_or(22)'),
+    (LIST, 'start on the pending entry', 'let mut link = first;', 'let mut link = list.pending;'),
+    (LIST, 'skip the last allowed list entry', 'LIST_LIMIT: usize = 2048', 'LIST_LIMIT: usize = 2047'),
+    (LIST, 'allow an extra list entry', 'LIST_LIMIT: usize = 2048', 'LIST_LIMIT: usize = 2049'),
+    (LIST, 'mistake a tagged sentinel for a node', 'link & !PI != list.head', 'link != list.head'),
+    (LIST, 'read through a tagged successor', 'let node = link & !PI;', 'let node = link;'),
+    (LIST, 'fetch after releasing the current word', FETCH + BETWEEN + CURRENT, CURRENT + BETWEEN + FETCH),
+    (LIST, 'read another slot for the next link', FETCH, 'let next = ops.read_link(0, node);'),
+    (LIST, 'stop before handling the current lock on a failed fetch', FETCH,
+     'let next = ops.read_link(list.slot, node); if let Err(e) = next { return Err(e); }'),
+    (LIST, 'release a linked pending lock twice', 'if node != list.pending & !PI {', 'if true {'),
+    (LIST, 'use the pending tag to suppress a skip', 'if node != list.pending & !PI {',
+     'if node != list.pending {'),
+    (LIST, 'drop the current PI tag', 'list.tid, link, list.offset, false', 'list.tid, node, list.offset, false'),
+    (LIST, 'apply pending semantics to an ordinary node', 'list.offset, false)?;', 'list.offset, true)?;'),
+    (LIST, 'continue after a failed current lock operation', CURRENT, CURRENT.replace('release_owner(',
+     'let _ = release_owner(').replace(')?;', ');')),
+    (LIST, 'use the first link again', 'link = next?;', 'link = first;'),
+    (LIST, 'skip a pending unlock at the list limit', 'if list.pending & !PI != 0 {',
+     'if left != 0 && list.pending & !PI != 0 {'),
+    (LIST, 'treat only a tag as a pending pointer', 'if list.pending & !PI != 0 {', 'if list.pending != 0 {'),
+    (LIST, 'omit priority tag on pending release', PENDING, PENDING.replace('list.pending,', 'list.pending & !PI,')),
+    (LIST, 'forget the pending unlock', PENDING, PENDING.replace('true', 'false')),
+    (LIST, 'release the pending operation twice', PENDING, PENDING + ' ' + PENDING),
+    (LIST, 'swallow the pending operation error', PENDING, 'let _ = ' + PENDING.replace(')?;', ');')),
+
     (OWNER, 'keep the PI tag in the address', '(link & !PI).checked_add_signed', 'link.checked_add_signed'),
     (OWNER, 'ignore the signed lock offset', '.checked_add_signed(offset)', '.checked_add_signed(0)'),
     (OWNER, 'wrap the lock address on overflow', 'None => return Err(14)', 'None => 0'),
@@ -132,7 +173,7 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 27, extra_sources=(ENROLL, TRANSFER, OWNER),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 35, extra_sources=(ENROLL, TRANSFER, OWNER, LIST),
            extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_'))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 14, cfg='server_root', extra_sources=(ENROLL, TRANSFER, OWNER),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 19, cfg='server_root', extra_sources=(ENROLL, TRANSFER, OWNER, LIST),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))
