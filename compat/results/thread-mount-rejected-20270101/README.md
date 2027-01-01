@@ -196,6 +196,58 @@ requests. An incomplete capture cannot pass. To reproduce the timing
 run, use a separate directory and add `--block-latency` to both
 [commands below](#repeating-a-previous-mount-timeout).
 
+### Preparing the private disk before launch
+
+We compared two ways to start the same guest. Each trial copied
+and hashed its own writable disk, then did one of the following before
+starting QEMU.
+
+- **Sync** called `fsync` on the new copy and waited for it to finish.
+- **Pause** waited without requesting a sync. For each input the
+  requested pause was the first sync time rounded up to a millisecond.
+
+We recorded the actual time spent on that step separately from
+the time QEMU measured for the guest. The x86-64 `203fcd0` case ran
+twice in opposite orders. The other inputs ran once each way.
+The table follows the order of execution.
+
+| Boot and preparation | Time before launch | Flushes | At least 1 s | Longest flush |
+| --- | ---: | ---: | ---: | ---: |
+| [x86-64 203fcd0, sync](copy/4-sync0.json.gz) | 4,498.5 ms | 185 | 0 | 100 ms–1 s |
+| [x86-64 203fcd0, pause](copy/4-wait0.json.gz) | 4,499.0 ms | 190 | 1 | 2–5 s |
+| [x86-64 203fcd0, pause](copy/4-wait1.json.gz) | 4,499.1 ms | 185 | 1 | 2–5 s |
+| [x86-64 203fcd0, sync](copy/4-sync1.json.gz) | 4,379.9 ms | 185 | 0 | 10–100 ms |
+| [x86-64 5bdd9ab, sync](copy/2-sync0.json.gz) | 4,510.6 ms | 244 | 0 | 10–100 ms |
+| [x86-64 5bdd9ab, pause](copy/2-wait0.json.gz) | 4,511.0 ms | 249 | 1 | 2–5 s |
+| [Arm 9facf89, sync](copy/3-sync0.json.gz) | 4,441.0 ms | 239 | 0 | 100 ms–1 s |
+| [Arm 9facf89, pause](copy/3-wait0.json.gz) | 4,442.1 ms | 234 | 1 | 2–5 s |
+| [Arm 5858c7a, sync](copy/1-sync0.json.gz) | 3,509.2 ms | 321 | 0 | 100 ms–1 s |
+| [Arm 5858c7a, pause](copy/1-wait0.json.gz) | 3,510.1 ms | 307 | 1 | 2–5 s |
+
+All 1,174 guest flushes in the five sync trials took less than
+one second. Across 1,165 flushes in the five pause controls, each boot
+had exactly one flush in the 2–5 second interval. The host spent 3.51
+to 4.51 seconds syncing each copy before QEMU started. That time was
+outside the guest's deadline.
+
+These are ten new boots of the same four workloads. The kernel,
+starting disk bytes, QEMU version and planned input match the
+originals. Other jobs used the host, so total elapsed time and host
+load varied. Every trial passed the workload, shutdown and read-only
+disk checks. The original disks still matched their recorded hashes.
+
+This experiment asks whether host work from copying a disk can affect
+guest flush times. It cannot establish what caused a previous timeout
+or show how storage would behave during a power cut.
+
+To repeat it, use the [commands below](#repeating-a-previous-mount-timeout)
+in a fresh directory with `--block-latency --sync-copy` for both
+collection and review. Use another new directory and replace
+`--sync-copy` with `--wait-copy-ms N` for the pause control.
+Take N from `copy.elapsed_ns` in the first sync report, rounded up to
+whole milliseconds. The [tests](../../diagnostics/test_mount_repeat.py)
+verify the delay request, timing counters and launch order.
+
 ## Three four-CPU timeouts
 
 Each four-CPU guest reported `Keruba boot refused ext4 errno 110`

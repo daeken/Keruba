@@ -25,6 +25,18 @@ TIMINGS = {
     'x86_64-203fcd0': '5ba227d6f3c68631f652daf9d7c57d027f9d92fb10ad52c37838385772647ac1',
     'x86_64-5bdd9ab': 'ada96abec4a6266fd2324a9d6dcad10ea61985576d9d73a04369c7641e31e242',
 }
+COPIES = {
+    '4-sync0': '8c06e85194c2b9898cb32e13ff8f77f3cf6f09bb6ff8acfe0e06a634523bc567',
+    '4-wait0': '7124f59519628647cfdfed6eeabc233e72b54d12901e78c310e56f5f64a5558d',
+    '4-wait1': '4067a419cd68911311b463da022d33104c991975f32d9aa86452b16d1988ddcf',
+    '4-sync1': '3d38a57e9d09222ec92aa8ea4e93be80848b3c0df159b4835471e5603449fc99',
+    '2-sync0': 'd225703eb794dae91029792851f141945710c5e2454f450cf4322d5a9280b842',
+    '2-wait0': '1016a80be14ccafd882c329d704aab3edb6daa1820d8cc54d2ccfbd7b600a37b',
+    '3-sync0': 'bd85ef494595f8d499c13ef581ba9269c934dc3ebf6ab7946ba5ca86b2a9ae8d',
+    '3-wait0': '67dcf55db64d30c688740373e88826e67c9a20505338696debf9fff0ebc4b0a2',
+    '1-sync0': '127ce54076e31419196e071117929a45627a530f786c2ee3a444451c66c25846',
+    '1-wait0': '0793bcdc100768eeb09f9a03dce69eed38e4f329e49efb28285ee425dc82857f',
+}
 
 
 def plan(row, task):
@@ -177,8 +189,45 @@ class MountRepeat(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(data).hexdigest(), hashes[name])
                     self.check_repeat(name, row, json.loads(data), group)
 
+    def test_prepared_copies_same_launch_with_sync_or_pause(self):
+        table = M['cases']()
+        folder = ROOT / 'copy'
+        self.assertEqual({p.name for p in folder.iterdir()}, {f'{key}.json.gz' for key in COPIES})
+        names = {'1': 'aarch64-5858c7a', '2': 'x86_64-5bdd9ab', '3': 'aarch64-9facf89', '4': 'x86_64-203fcd0'}
+        labels = ['under 1 ms', '1–10 ms', '10–100 ms', '100 ms–1 s', '1–2 s',
+                  '2–5 s', '5–15 s', '15–30 s', '30 s or more']
+        previous, sync = None, {}
+        docs = (ROOT / 'README.md').read_text()
+        for key, digest in COPIES.items():
+            with self.subTest(key=key):
+                data = gzip.decompress((folder / f'{key}.json.gz').read_bytes())
+                self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+                repeat = json.loads(data)
+                case, step = key.split('-')
+                name = names[case]
+                row = table[name]
+                self.check_repeat(name, row, repeat, 'copy')
+                report = repeat['report']
+                obs, host = report['copy'], report['host_io']
+                if step.startswith('sync'):
+                    request = {'mode': 'sync'}
+                    if step == 'sync0':
+                        sync[case] = (obs['elapsed_ns'] + 999_999) // 1_000_000
+                else:
+                    request = {'mode': 'wait', 'requested_ms': sync[case]}
+                self.assertEqual(obs, M['review_copy'](obs, request, row['disk_before_sha256'], host))
+                if previous:
+                    self.assertGreater(obs['start'], previous)
+                previous = host['end'][0]
+                stats = report['block_latency']['flush']
+                bins = stats['bins']
+                slowest = labels[max(i for i, count in enumerate(bins) if count)]
+                self.assertIn(f"(copy/{key}.json.gz) | {obs['elapsed_ns'] / 1e6:,.1f} ms | "
+                              f"{stats['operations']:,} | {sum(bins[4:])} | {slowest} |", docs)
+        self.assertEqual(set(sync), set(names))
+
     def check_repeat(self, name, row, repeat, group):
-        if group == 'latency':
+        if group in ('latency', 'copy'):
             self.assertEqual(repeat['schema'], 'keruba-mount-latency/1')
             fields = repeat['latency']
             expected = (11, 1, 4) if row['arch'] == 'aarch64' else (9, 2, 1)
@@ -213,7 +262,7 @@ class MountRepeat(unittest.TestCase):
         summary = f"| {measured['started_utc'][11:19]} | {elapsed:.2f} s | {busy:.2f}% |"
         if group == 'raid':
             self.assertIn(f"(raid/{name}.json.gz) " + summary, (ROOT / 'README.md').read_text())
-        else:
+        elif group == 'latency':
             labels = ['under 1 ms', '1–10 ms', '10–100 ms', '100 ms–1 s', '1–2 s',
                       '2–5 s', '5–15 s', '15–30 s', '30 s or more']
             message = f"(latency/{name}.json.gz) |"
