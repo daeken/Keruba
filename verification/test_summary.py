@@ -39,6 +39,19 @@ test result: ok. 4 passed; 0 failed; 0 ignored;
             with self.assertRaises(ValueError):
                 summary.summarize(corrupt.encode(), '1' * 40)
 
+    def test_detailed_summary_preserves_repeated_tests_and_probes(self):
+        tests = 'test z ... ok\ntest a ... ok\ntest a ... ok\n'
+        self.assertEqual(summary.cases(tests + 'proof rejected sample\n', {'host_tests_passed': 3}),
+                         (['a', 'a', 'z'], ['proof rejected sample']))
+        with self.assertRaisesRegex(ValueError, 'native test names'):
+            summary.cases(tests, {'host_tests_passed': 4})
+        standalone = {'authority': {'host_tests_passed': 2}, 'memory_plan': {'host_tests_passed': 1}}
+        probe = 'rejected private.rs (E0451)'
+        self.assertEqual(summary.cases(tests + probe, standalone, True), (['a', 'a', 'z'], [probe]))
+        for invalid in ('', probe + '\n' + probe, 'rejected private.rs'):
+            with self.subTest(log=invalid), self.assertRaisesRegex(ValueError, 'compiler probes'):
+                summary.cases(tests + invalid, standalone, True)
+
     def test_published_totals_include_leaf_and_copy_checks(self):
         root = Path(__file__).resolve().parent / 'results'
         for name in ('71023b0', '6b25df4', 'a62c714', 'e740d5b', '9e1ddfb', 'e025172', '51754dc', '6760b70', 'd05b126', '2ed9379', '1007908', 'e106a85', '4b8342e', 'e849168', 'dd8b091', 'c5cb096', '48ce6e6', 'e7c85ad', '845e1d8', '4860947', 'bee1222', 'b216ca6'):

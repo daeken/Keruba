@@ -101,6 +101,8 @@ the same test programs passed the remaining 15 ext4 cases. All eleven
 output images matched across both kernels and architectures.
 The [14 recovery boots](compat/results/bootstrap-20270101/x86_64/recovery/README.md)
 used x86-64 Linux and the kernel built inside Keruba.
+That kernel also ran the [standalone proof scripts](compat/results/bootstrap-20270101/x86_64/standalone/README.md),
+including the authority and memory planning tests.
 
 [Check the records offline](compat/results/bootstrap-20270101/README.md#check-the-evidence-offline)
 or read the [first runs](compat/results/bootstrap-20270101/README.md#earlier-runs).

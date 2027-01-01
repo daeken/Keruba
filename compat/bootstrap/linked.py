@@ -11,18 +11,20 @@ from fixture import PIN, digest
 from prove import FOCUS, LINKED
 from review import GUEST_RELEASE, normalize, require, review
 from run import boot, check_exit, clean_fs, dialogue, machine, outputs, transcript
-from verification.summary import REJECTIONS, counts
+from verification.summary import cases, counts, standalone_counts
+
+ALL = (*LINKED, 'standalone')
 
 
 def commands(name, arch, verus_timeout=None):
-    require(name in LINKED, 'unknown linked proof suite')
+    require(name in ALL, 'unknown linked proof suite')
     prefix = ''
     if verus_timeout is not None:
         require(type(verus_timeout) is int and verus_timeout > 0, 'invalid Verus timeout')
         prefix = f'KERUBA_VERUS_TIMEOUT={verus_timeout} '
     # The fixture uses the pinned compiler directly, without a rustup proxy.
     # Limit the larger stack to the test program, not the compiler or linker.
-    return [
+    setup = [
         'uname -a',
         "cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'",
         f'export VERUS=/opt/verus/keruba-verus CARGO_TARGET_{arch.upper()}_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester',
@@ -32,9 +34,18 @@ def commands(name, arch, verus_timeout=None):
         "printf '%s\\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 \"$@\"' >>\"$VERUS\"",
         "printf '%s\\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec \"$@\"' >/opt/tester",
         'chmod 755 "$VERUS" /opt/tester && "$VERUS" --version',
-        prefix + f'python3 -B verification/{name}/verify.py',
-        'git status --porcelain',
     ]
+    if name == 'standalone':
+        tests = [
+            'command -v tee || ln -s /bin/busybox /bin/tee',
+            '"$VERUS" --no-cheating --crate-type=lib verification/checked_byte_end.rs',
+            'python3 -B scripts/rust_tools_test.py',
+            'bash scripts/authority-verify.sh',
+            'bash crates/memory-plan/check.sh',
+        ]
+    else:
+        tests = [prefix + f'python3 -B verification/{name}/verify.py']
+    return setup + tests + ['git status --porcelain']
 
 
 def results(serial, name, source, verus_timeout=None):
@@ -48,11 +59,32 @@ def results(serial, name, source, verus_timeout=None):
     pin = json.loads(PIN.read_text())
     require('  Version: ' + pin['verus']['release'] in blocks[8].splitlines() and
             f"Toolchain: {pin['rust']}-{arch}-unknown-linux-gnu" in blocks[8], 'wrong verifier')
+    verified = source['runs']['boot']['verified']
+    if name == 'standalone':
+        # Check the four commands independently before combining their output
+        # for the same summary parser used on a native host.
+        _, byte_end, tools, authority, planner = blocks[9:-1]
+        require(byte_end.strip() == 'verification results:: 1 verified, 0 errors' and
+                tools.rstrip().endswith('OK') and 'verification results::' not in tools,
+                'missing arithmetic or tool checks')
+        require(authority.startswith('== verify crates/authority/src/lib.rs') and
+                planner.startswith('== verify crates/memory-plan/src/lib.rs'), 'wrong standalone suites')
+        result = standalone_counts('\n'.join((byte_end, tools, authority, planner)))
+        require(result['byte_end_verified'] == verified['checked-byte-end'] and
+                result['authority']['verified_per_run'] == [verified['authority']] * 3 and
+                result['memory_plan']['verified_per_run'] == [verified['memory-plan']] * 2,
+                'standalone counts differ from offline boot')
+        cases(authority + '\n' + planner, result, True)
+        return result
     log = blocks[-2]
     require(not re.search(r'^(error(?:\[.*?\])?:|FAILED\b|test result: FAILED)', log, re.M),
             'failed proof or test')
     data = counts(log)
-    wanted = [v for key, v in source['runs']['boot']['verified'].items() if key.split('/')[0] == name]
+    cases(log, data)
+    # The linked retirement script uses its second configuration only to
+    # reject bad variants. The separate offline boot verifies it positively.
+    wanted = [v for key, v in verified.items()
+              if key.split('/')[0] == name and key != 'retirement/two-banks']
     require(data['verified_per_run'] == wanted, 'proofs differ from the offline boot')
     return data
 
@@ -104,11 +136,12 @@ def check(folder, source, names, summary=None):
         measured = results(serial, name, source, verus_timeout)
         require(measured == row['counts'], f'{name} counts changed')
         if summary is not None:
-            require(measured == summary['linked'][name], f'{name} differs from Linux')
+            control = summary[name] if name == 'standalone' else summary['linked'][name]
+            require(measured == control, f'{name} differs from Linux')
             if 'tests' in summary or 'rejections' in summary:
-                tests = sorted(re.findall(r'^test (.*) \.\.\. ok$', serial, re.M))
-                changes = [s for s in serial.splitlines() if s.startswith(REJECTIONS)]
-                require(tests == summary['tests'][name] and changes == summary['rejections'][name],
+                tests, changes = cases(serial, measured, name == 'standalone')
+                require(tests == summary.get('tests', {}).get(name) and
+                        changes == summary.get('rejections', {}).get(name),
                         f'{name} exercised different cases')
         totals[name] = measured
     return totals
@@ -118,7 +151,7 @@ def main(args):
     directory = args.cycle if args.review else args.cycle / 'evidence'
     source = review(directory, args.commit, args.tree, args.sha256, expected_proofs='all')
     arch = source.get('arch', 'x86_64')
-    names = args.suite or FOCUS
+    names = ALL if args.all else (args.suite or FOCUS)
     require(len(names) == len(set(names)), 'duplicate suite')
     folder = args.output
     if not args.review:
@@ -139,6 +172,11 @@ def main(args):
         capture(folder, runs, source, accel, args.verus_timeout)
     summary = json.loads(args.summary.read_text()) if args.summary else None
     for name, row in check(folder, source, names, summary).items():
+        if name == 'standalone':
+            print(name, row['tool_tests_passed'], 'tool tests,',
+                  row['authority']['host_tests_passed'], 'authority tests,',
+                  row['memory_plan']['host_tests_passed'], 'planner tests passed')
+            continue
         print(name, sum(row['verified_per_run']), 'verified,', row['mutations_rejected'],
               'mutations rejected,', row['host_tests_passed'], 'native tests passed')
 
@@ -150,7 +188,9 @@ if __name__ == '__main__':
     cli.add_argument('commit')
     cli.add_argument('tree')
     cli.add_argument('--sha256')
-    cli.add_argument('--suite', choices=LINKED, action='append', help='repeatable, defaults to developer memory suites')
+    suites = cli.add_mutually_exclusive_group()
+    suites.add_argument('--suite', choices=ALL, action='append', help='repeatable, defaults to memory suites')
+    suites.add_argument('--all', action='store_true', help='all linked suites and standalone checks')
     cli.add_argument('--summary', type=Path, help='compare each suite with a verification/summary.py record')
     cli.add_argument('--review', action='store_true', help='use the two compact evidence directories')
     cli.add_argument('--accel', choices=('kvm', 'hvf', 'tcg'))

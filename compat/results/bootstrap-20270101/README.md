@@ -45,7 +45,9 @@ recovery comparison passed [all 14 boots](x86_64/recovery/README.md).
 The [five memory suites](x86_64/memory/README.md) then exercised the
 same test cases as Linux on separate copies of the checkout. They
 rejected 35 incorrect variants and passed 147 native tests. These
-overlap with the runs above.
+overlap with the runs above. The [standalone scripts](x86_64/standalone/README.md)
+on the same kernel passed another 52 Rust tests and 33 tool tests.
+All 13 compiler checks produced the expected Rust diagnostics.
 
 ## Check the evidence offline
 

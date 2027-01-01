@@ -190,3 +190,34 @@ invocation up to five minutes in revisions that support
 The frame-window suite needs the matching Rust `rustdoc` executable,
 now included on the x86-64 disk. [Recorded results](../results/bootstrap-20270101/x86_64/memory/README.md)
 include the transcripts, command lines and filesystem reports.
+
+Use `--suite standalone` for checked arithmetic, tool tests, authority
+and memory planning. The [saved run](../results/bootstrap-20270101/x86_64/standalone/README.md)
+also includes the Rust compiler's diagnostics for the private API checks.
+
+Use `--all` for all 37 linked suites plus the standalone scripts.
+The longest suite runs hundreds of verifier processes. Budget hours
+and space for a 2 GiB disk per suite when replaying the entire set.
+Use a guest from a revision supporting the longer verifier timeout.
+For a separate Linux control, run the normal full gate in a clean
+checkout of that **same revision** with all its pinned tools. Use
+the current summary reader to record the exact cases.
+
+```sh
+# Run this first in the pinned Linux checkout.
+python3 -B verification/verify.py > "$HOME/keruba-host.log" 2>&1
+
+# After a successful exit, use the checkout containing the replay tools.
+python3 -B verification/summary.py "$HOME/keruba-host.log" --revision "$commit" \
+  --cases > host.json
+python3 -B compat/bootstrap/linked.py run-x86 full-x86 "$commit" "$tree" \
+  --all --verus-timeout 300 --timeout 75200 --summary host.json
+python3 -B compat/bootstrap/linked.py run-x86/evidence full-x86/evidence \
+  "$commit" "$tree" --review --all --summary host.json
+```
+
+The optional case lists preserve repeated tests. The reviewer compares
+their names independent of order and checks each rejection label in
+sequence. The compiler probes have their own labels with Rust error
+codes. The 51 positive checks include one extra retirement configuration
+that the normal linked script only uses for rejection tests.

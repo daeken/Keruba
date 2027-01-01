@@ -3,7 +3,7 @@
 """Run the positive Verus checks using the release's Linux rust_verify driver.
 
 The ordinary verification/verify.py runner also builds native tests and
-checks deliberately wrong variants. Run that broader gate on the host.
+checks deliberately wrong variants. Use linked.py to repeat those in a guest.
 """
 import argparse
 import json

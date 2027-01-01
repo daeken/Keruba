@@ -244,6 +244,35 @@ class LinkedTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'different cases'):
                 linked.check(self.folder, self.source, linked.FOCUS, control)
 
+    def test_standalone_matches_the_repository_probes(self):
+        directory = self.folder.parent / 'standalone'
+        data = linked.check(directory, self.source, ['standalone'])['standalone']
+        self.assertEqual(data['tool_tests_passed'], 33)
+        self.assertEqual(data['authority']['host_tests_passed'], 28)
+        self.assertEqual(data['memory_plan']['host_tests_passed'], 24)
+        serial = (directory / 'standalone.serial.txt').read_text()
+        tests, probes = linked.cases(serial, data, True)
+        self.assertEqual(len(tests), 52)
+        self.assertEqual(len(probes), 13)
+        control = {'source_revision': self.source['commit'], 'standalone': data,
+                   'tests': {'standalone': tests}, 'rejections': {'standalone': probes}}
+        linked.check(directory, self.source, ['standalone'], control)
+        probes[0] = 'rejected same_name.rs (E0603)'
+        with self.assertRaisesRegex(ValueError, 'different cases'):
+            linked.check(directory, self.source, ['standalone'], control)
+
+    def test_standalone_checks_each_command_and_each_test(self):
+        serial = (self.folder.parent / 'standalone/standalone.serial.txt').read_text()
+        for old, new in [('217 verified', '216 verified'), ('28 passed', '27 passed'),
+                         ('rejected forge_handle.rs (E0451)', 'rejected forge_handle.rs (missing)'),
+                         ('1 verified, 0 errors', '1 verified, 1 errors'),
+                         ('scripts/rust_tools_test.py', 'scripts/other.py'),
+                         ('== structural probe\nok:', '== structural probe\nfailed:')]:
+            changed = serial.replace(old, new, 1)
+            self.assertNotEqual(changed, serial)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                linked.results(changed, 'standalone', self.source)
+
     def test_slow_guest_timeout_is_explicit_and_bounded(self):
         self.assertEqual(linked_checks.verus_timeout({}), 60)
         self.assertEqual(linked_checks.verus_timeout({'KERUBA_VERUS_TIMEOUT': '300'}), 300)

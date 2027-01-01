@@ -17,6 +17,7 @@ COMMIT = '4f701da821f7d87465d166659cbff473e9bace20'
 TREE = 'c5709236c2a141b0e87711b3042dc5df50fd7cee'
 CONTROL = 'c5b9d1de31a4c299f0ede9ebe74a1c613b4b7c638168839f504ea2953996d326'
 MEMORY = 'bf1092925733e6f1c5266ab77b7634e64074c46129d61f4c14c6494030478d0e'
+STANDALONE = 'db5a6f4d3c7c7220919cf482eba14be7eead41d073662d8fda0786038ff447e0'
 MACHINES = {
     'aarch64': ('2b036c3e598c2d2ad5acadb5abd5de7ec6ef3a64d100beff24cf8015ea8056b2', 560),
     'x86_64': ('e94813cc8ddc491a13f65176fd3fa3804b08f83d42021dcd7e6d3ebb25a22b53', 568),
@@ -60,6 +61,12 @@ def check(here=HERE):
             print(len(rows), 'memory suites,', sum(r['mutations_rejected'] for r in rows.values()),
                   'mutations rejected,', sum(r['host_tests_passed'] for r in rows.values()),
                   'native tests passed, all case names match')
+            folder = machine / 'standalone'
+            require(digest(folder / 'record.json') == STANDALONE, 'standalone record changed')
+            row = linked.check(folder, source, ['standalone'])['standalone']
+            tests, probes = linked.cases((folder / 'standalone.serial.txt').read_text(), row, True)
+            print(len(tests), 'standalone Rust tests,', row['tool_tests_passed'],
+                  'tool tests,', len(probes), 'compiler checks')
 
 
 if __name__ == '__main__':
