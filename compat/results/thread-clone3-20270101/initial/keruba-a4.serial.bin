@@ -1,0 +1,57 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02,03,04,05,06,07,08
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN clone3-fork
+KERUBA-PTHREAD 01 FAIL line=50 value=-1 errno=38 child
+
+K-THREADS end 01 1
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN clone3-pidfd
+KERUBA-PTHREAD 02 FAIL line=50 value=-1 errno=38 child
+
+K-THREADS end 02 1
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN clone3-files
+KERUBA-PTHREAD 03 FAIL line=50 value=-1 errno=38 child
+
+K-THREADS end 03 1
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN clone3-pthread
+KERUBA-PTHREAD 04 FAIL line=50 value=-1 errno=38 child
+
+K-THREADS end 04 1
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN clone3-spawn
+KERUBA-PTHREAD 05 STEP 01 posix_spawn redirected the exec child, delivered S and reported exit 76
+KERUBA-PTHREAD 05 PASS clone3-spawn
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN clone3-spawn-error
+KERUBA-PTHREAD 06 STEP 01 posix_spawn returned EBADF and ECHILD followed, with the parent writer still usable
+KERUBA-PTHREAD 06 PASS clone3-spawn-error
+
+K-THREADS end 06 0
+K-THREADS start 07
+KERUBA-PTHREAD 07 BEGIN clone3-signals
+KERUBA-PTHREAD 07 FAIL line=50 value=-1 errno=38 child
+
+K-THREADS end 07 1
+K-THREADS start 08
+KERUBA-PTHREAD 08 BEGIN clone3-tid
+KERUBA-PTHREAD 08 FAIL line=50 value=-1 errno=38 child
+
+K-THREADS end 08 1
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1709 timer=46
+Keruba SMP cpu=1 runs=65 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=55 overlap_ns=601168
+Keruba power down

@@ -382,6 +382,14 @@ The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
 
+At `2ed9379` the [first eight-case comparison](thread-clone3-20270101/initial.json)
+recorded `ENOSYS` on all 24 direct calls to create a waitable `clone3`
+child. Both glibc spawn cases passed in all four boots. At `e106a85`
+[all 32 observations](thread-clone3-20270101/clone3.json) matched Linux
+6.12.121 across AArch64 and x86-64 with one and four CPUs. The
+[probe](../thread-clone3/README.md) checks which thread can reap a child,
+which process sees a file close and where the kernel writes the IDs.
+
 At `d05b126` all six [waitable file-table cases](thread-fdshare-20270101/initial.json)
 and five of the six [lock cases](thread-locks-20270101/initial.json)
 stopped at `clone` with `EINVAL`. The remaining pthread case found no

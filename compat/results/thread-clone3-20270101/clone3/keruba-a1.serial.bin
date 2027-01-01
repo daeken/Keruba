@@ -1,0 +1,57 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+
+K-THREADS ready aarch64 01,02,03,04,05,06,07,08
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN clone3-fork
+KERUBA-PTHREAD 01 STEP 01 child had its own PID and TID, reported its parent PID and exited 71 after release
+KERUBA-PTHREAD 01 PASS clone3-fork
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN clone3-pidfd
+KERUBA-PTHREAD 02 STEP 01 parent TID matched the child PID and the close-on-exec pidfd reported exit 72
+KERUBA-PTHREAD 02 PASS clone3-pidfd
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN clone3-files
+KERUBA-PTHREAD 03 STEP 01 private close preserved the parent writer, which sent P before EOF
+KERUBA-PTHREAD 03 STEP 02 CLONE_FILES close left the parent writer at EBADF and the reader at EOF
+KERUBA-PTHREAD 03 PASS clone3-files
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN clone3-pthread
+KERUBA-PTHREAD 04 STEP 01 leader observed ECHILD with __WNOTHREAD and reaped exit 75 with ordinary waitpid
+KERUBA-PTHREAD 04 PASS clone3-pthread
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN clone3-spawn
+KERUBA-PTHREAD 05 STEP 01 posix_spawn redirected the exec child, delivered S and reported exit 76
+KERUBA-PTHREAD 05 PASS clone3-spawn
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN clone3-spawn-error
+KERUBA-PTHREAD 06 STEP 01 posix_spawn returned EBADF and ECHILD followed, with the parent writer still usable
+KERUBA-PTHREAD 06 PASS clone3-spawn-error
+
+K-THREADS end 06 0
+K-THREADS start 07
+KERUBA-PTHREAD 07 BEGIN clone3-signals
+KERUBA-PTHREAD 07 STEP 01 child reset the caught handler and kept SIG_IGN, parent kept both actions
+KERUBA-PTHREAD 07 PASS clone3-signals
+
+K-THREADS end 07 0
+K-THREADS start 08
+KERUBA-PTHREAD 08 BEGIN clone3-tid
+KERUBA-PTHREAD 08 STEP 01 each TID reached only its own address space and the other word stayed untouched
+KERUBA-PTHREAD 08 PASS clone3-tid
+
+K-THREADS end 08 0
+K-THREADS done
+Keruba power down

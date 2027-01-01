@@ -49,6 +49,15 @@ class InitialComparisonTests(unittest.TestCase):
         locks['05'] = (0, 'line=72 value=2 errno=9 lock.l_type')
         self.check_failures(record.LOCKS, old, locks)
 
+    def test_before_waitable_clone3(self):
+        old = replace(record.LOCKS, revision='2ed9379ed54b77ce0f84171e11c6b138d827828a', inputs={
+            'aarch64': {'keruba_sha256': 'c442a8034da30f995fbd0fc1e5adeb12687efbb7fa928bd81ca79b21af7bbcca'},
+            'x86_64': {'keruba_sha256': '31ac03320c844b13fe7c040f2c603ea05d9af49ea2e9988687f5fe8c2aaca728'},
+        })
+        self.check_failures(record.CLONE3, old, {
+            case: (0, 'line=50 value=-1 errno=38 child') for case in ('01', '02', '03', '04', '07', '08')
+        })
+
     def check_failures(self, current, old, failures):
         # The same probe disks ran against the earlier suite's Keruba images.
         inputs = {arch: dict(pins, keruba_sha256=old.inputs[arch]['keruba_sha256'])
@@ -108,6 +117,7 @@ class InitialComparisonTests(unittest.TestCase):
             (record.ARGUMENTS, '9facf89725547312e1493fd75392fc7574bd6089'),
             (record.FDSHARE, '761deca296a148d2368499f97b9f030b97f9c5b9'),
             (record.LOCKS, '761deca296a148d2368499f97b9f030b97f9c5b9'),
+            (record.CLONE3, 'e106a854282b0e958846475707193fb56320ed6c'),
         ]:
             with self.subTest(suite=suite.name):
                 self.assertEqual(suite.revision, rev)

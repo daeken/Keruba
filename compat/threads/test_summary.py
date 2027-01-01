@@ -159,7 +159,7 @@ class SummaryTests(unittest.TestCase):
 
     def test_newer_reports_require_each_added_suite_and_the_offline_timer_mask(self):
         probes = ('cpu', 'affinity', 'limits', 'release', 'files', 'tid', 'vm', 'robust', 'wake', 'failed', 'interrupt', 'arguments',
-                  'fdshare', 'locks')
+                  'fdshare', 'locks', 'clone3')
         for arch in ('aarch64', 'x86_64'):
             for version, last, boots, glibc in ((7, 'release', 48, 69),
                                                  (8, 'files', 52, 75),
@@ -169,7 +169,8 @@ class SummaryTests(unittest.TestCase):
                                                  (12, 'wake', 68, 98),
                                                  (13, 'interrupt', 76, 110),
                                                  (14, 'arguments', 80, 116),
-                                                 (15, 'locks', 88, 128)):
+                                                 (15, 'locks', 88, 128),
+                                                 (16, 'clone3', 92, 136)):
                 with self.subTest(arch=arch, version=version):
                     report = make_report(arch)
                     report['schema'] = f'keruba-thread-gate/{version}'

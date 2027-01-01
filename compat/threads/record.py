@@ -562,6 +562,31 @@ LOCKS = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+CLONE3 = Suite(
+    name='clone3', result=HERE.parent / 'results/thread-clone3-20270101',
+    revision='e106a854282b0e958846475707193fb56320ed6c',
+    cases=case_map('clone3-fork', 'clone3-pidfd', 'clone3-files', 'clone3-pthread',
+                   'clone3-spawn', 'clone3-spawn-error', 'clone3-signals', 'clone3-tid'),
+    inputs=input_map({
+        'aarch64': {
+            **LOCKS.inputs['aarch64'],
+            'disk_sha256': 'fcfcc7ac6fb4c731a17d4df7d4bde7b722e4aab787e550842a0de1f03ed481d4',
+            'pthread_sha256': '799f08f9a058b601c17b770fb207c3e8ba5eaaf31320410d2b4d7a5e0af67068',
+            'keruba_sha256': '4d027f4475070a79c2fcac2391f69b451bd23bf7f5addb51f8244de40ace0322',
+        },
+        'x86_64': {
+            **LOCKS.inputs['x86_64'],
+            'disk_sha256': 'a349eb7dd85427900d4d10d8bb950f0cdcdddd79c8ba83cc74e8b8fbe0bdae5b',
+            'pthread_sha256': '72aa2d228388c45db850eea65fdbcf75da684852202196b8b61a2dc388ee2233',
+            'keruba_sha256': 'ae02b698d4bdf6a439afcb8ca5eb429e3c01fe66579e8a090eb143284058b1ba',
+        },
+    }),
+    payload_sha='7dd8750aad2be0901cf133866f7f486ebd1d2b31f7e005970d2848406e0032b1',
+    capture_prefix='c3t2', capture_candidate='keruba', disk='c3t2/{deb}/root.img',
+    binary='c3t2/pthread-{deb}', kernel='childPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -587,7 +612,7 @@ PLACED_WAKE = Suite(
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3,
     )
 })
 

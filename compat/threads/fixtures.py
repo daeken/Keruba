@@ -33,6 +33,7 @@ GLIBC = {
     'arguments': 'threads',
     'fdshare': 'threads',
     'locks': 'threads',
+    'clone3': 'threads',
 }
 
 
