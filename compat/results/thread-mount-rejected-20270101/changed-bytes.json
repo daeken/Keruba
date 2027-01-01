@@ -1,0 +1,69 @@
+{
+  "runs": {
+    "aarch64-5858c7a": {
+      "after_hex": "c64f56abde",
+      "before_hex": "c2120ad15e",
+      "bytes_compared": 2147483648,
+      "changed_offsets": [
+        1120,
+        2044,
+        2045,
+        2046,
+        2047
+      ],
+      "disk_after_sha256": "d7c589ca2b420a0ae7489c44a21d9163fef517c50d49a5b0b0dfd006169d98c8",
+      "disk_before_sha256": "b4514edfbc695a75bf881a0c031d69d3f30051f505aea445a0f38e16755e5268",
+      "flags_after": 710,
+      "flags_before": 706
+    },
+    "aarch64-9facf89": {
+      "after_hex": "c6fa4ac7d7",
+      "before_hex": "c2a716bd57",
+      "bytes_compared": 2147483648,
+      "changed_offsets": [
+        1120,
+        2044,
+        2045,
+        2046,
+        2047
+      ],
+      "disk_after_sha256": "96d117f802273a5b5049c701b674bc0ac13e9574fb7db773b0ee8e3daf3b2efc",
+      "disk_before_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "flags_after": 710,
+      "flags_before": 706
+    },
+    "x86_64-203fcd0": {
+      "after_hex": "c6ba64dcc7",
+      "before_hex": "c2e738a647",
+      "bytes_compared": 2147483648,
+      "changed_offsets": [
+        1120,
+        2044,
+        2045,
+        2046,
+        2047
+      ],
+      "disk_after_sha256": "e8d71700635c6b6f7e67d37897e36f95330b54ca729edebbaaf5591e1232c3f1",
+      "disk_before_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "flags_after": 710,
+      "flags_before": 706
+    },
+    "x86_64-5bdd9ab": {
+      "after_hex": "c6ba64dcc7",
+      "before_hex": "c2e738a647",
+      "bytes_compared": 2147483648,
+      "changed_offsets": [
+        1120,
+        2044,
+        2045,
+        2046,
+        2047
+      ],
+      "disk_after_sha256": "e8d71700635c6b6f7e67d37897e36f95330b54ca729edebbaaf5591e1232c3f1",
+      "disk_before_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "flags_after": 710,
+      "flags_before": 706
+    }
+  },
+  "schema": "keruba-mount-deltas/1"
+}

@@ -115,7 +115,9 @@ last calls, waits and disk errors without putting them on the console.
 
 Four [Ubuntu Server boots](compat/results/thread-mount-rejected-20270101/README.md)
 timed out while mounting ext4. All four used the test host's local RAID
-volume. [All four workloads passed](compat/results/thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
+volume. Each disk changed at [the same five bytes](compat/results/thread-mount-rejected-20270101/README.md#where-the-four-boots-stopped)
+when Keruba marked the filesystem as mounted and updated its checksum.
+[All four workloads passed](compat/results/thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
 when we ran them one at a time from fresh copies on that array.
 In [four more boots with disk timings](compat/results/thread-mount-rejected-20270101/README.md#timing-the-virtual-disk),
 one flush per boot took 2–5 seconds. None reached the 30-second timeout.

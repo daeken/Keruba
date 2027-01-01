@@ -13,7 +13,10 @@ and [open work](#boundaries-and-next-work).
 
 The [four Ubuntu mount timeouts](../compat/results/thread-mount-rejected-20270101/README.md#where-the-disk-images-lived)
 came from one Linux host with a local ext4 volume on RAID10. They are
-separate from three interrupted Arm boots on an external volume.
+separate from three Arm boots that lost their
+[external drive](../compat/results/thread-mount-rejected-20270101/README.md#when-the-volume-disappeared).
+[Every stopped server disk](../compat/results/thread-mount-rejected-20270101/changed-bytes.json)
+changed at just the ext4 recovery bit and superblock checksum.
 The host samples, launch hashes and console hashes let us identify
 the original runs. They leave the latency of individual guest requests
 unknown. We kept the stopped disks. The [repeat runner](../compat/diagnostics/mount_repeat.py)

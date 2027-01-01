@@ -142,6 +142,41 @@ also records the mean queue length and mean I/O time in milliseconds.
 All three measures describe the whole array. They cannot tell us how
 long any one request waited or establish why a guest timed out.
 
+### Where the four boots stopped
+
+Each stopped disk differed from its input at exactly **five bytes**
+out of 2,147,483,648. We read every byte of each pair without mounting
+either image. Both SHA-256 values matched the original records.
+For `5858c7a` we compared against the previous Linux writer's output.
+The other three inputs were the pristine Server fixtures.
+
+| Byte offsets from the start of the disk | Change in all four [comparisons](changed-bytes.json) |
+| --- | --- |
+| 1,120 | The ext4 incompatibility flags changed from `0x2c2` to `0x2c6`, setting the journal recovery bit. |
+| 2,044–2,047 | All four bytes of the superblock checksum changed. The old and new checksums were valid. |
+| Everywhere else | The bytes were identical. |
+
+On an initially clean filesystem the [mount path](../../../kernel/linux/src/ext4/journal/recovery.rs)
+reads the namespace before [writing the marker and flushing it](../../../kernel/linux/src/ext4.rs).
+Each boot got as far as submitting the marker write. For three boots,
+the disk alone cannot distinguish a late write completion from a wait
+for the following flush. For `203fcd0` the
+[guest log](flush-x86_64-203fcd0/serial.bin) identifies the flush.
+None of the comparisons establishes why a deadline expired or what
+would have survived a power loss.
+
+With the retained input and stopped images, repeat one comparison with
+
+```sh
+python3 -B compat/diagnostics/mount_delta.py x86_64-203fcd0 "$initial" "$stopped"
+```
+
+The [comparison](../../diagnostics/mount_delta.py) opens both files
+read-only and checks the expected hashes, size, changed bytes and
+superblock checksums. Run `python3 -B -m unittest compat.diagnostics.test_mount_delta`
+without the images to check the saved results and exercise the
+comparator on small inputs.
+
 ### Successful boots in the same period
 
 [Five earlier boots](nearby-boots.json.gz) on this array reached
