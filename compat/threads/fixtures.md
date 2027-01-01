@@ -1,7 +1,7 @@
 # Prepare thread gate fixtures offline
 
 Run the fixture builder from the repository root on the macOS development
-host. It creates thirteen Ubuntu Base images and one Alpine image for a single
+host. It creates fourteen Ubuntu Base images and one Alpine image for a single
 guest architecture. The gate uses the same inputs for both kernels.
 
 ## Cached inputs and tools
@@ -27,7 +27,7 @@ guest architecture. The gate uses the same inputs for both kernels.
 
 Cache the inputs before invoking the command. The original builders
 verify the pins and run their containers without network access or image
-pulls. Allow space for 3.4 GiB of logical image data and temporary formatter
+pulls. Allow space for 3.7 GiB of logical image data and temporary formatter
 files. Build each architecture into a separate new directory.
 
 ```sh
@@ -38,14 +38,14 @@ python3 -B compat/threads/fixtures.py "$arch" "$fixtures"
 
 The output contains `native.img`, `exit.img`, `sync.img`, `process.img`,
 `requeue.img`, `procfs.img`, `ioprio.img`, `cpu.img`, `affinity.img`, `limits.img`,
-`release.img`, `files.img`, `tid.img` and `musl.img`. Each is
-read-only. The command prints its SHA-256 hash when all fourteen builds succeed. A builder
+`release.img`, `files.img`, `tid.img`, `vm.img` and `musl.img`. Each is
+read-only. The command prints its SHA-256 hash when all fifteen builds succeed. A builder
 failure stops the sequence and leaves the output directory empty. Use a
 new destination on retry.
 
 ## Transfer to the QEMU host
 
-Create a new destination directory on the QEMU host. Copy the fourteen
+Create a new destination directory on the QEMU host. Copy the fifteen
 images together, keeping their names and read-only modes. For example,
 set `QEMU_HOST` and `QEMU_FIXTURES` to that host and directory.
 
@@ -56,4 +56,4 @@ rsync -aS "$fixtures/" "$QEMU_HOST:$QEMU_FIXTURES/"
 On the QEMU host, run `(cd "$QEMU_FIXTURES" && sha256sum *.img)` and
 compare each digest to the preparation output. Pass that directory as
 `--fixtures` to [the thread gate](gate.py) for the same architecture. Use
-`--part native` to run the fourteen fixture suites independently.
+`--part native` to run the fifteen fixture suites independently.

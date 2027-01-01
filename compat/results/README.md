@@ -322,6 +322,12 @@ four-CPU x86-64 alarm. Run
 `python3 -B -m unittest compat.threads.test_affinity` to check both the
 failures and the eight passing boots.
 
+The [shared VM archive](thread-vm-20270101/vm.json) preserves the
+eight paired boots at `5858c7a` for [six waitable process cases](../thread-vm/README.md).
+Recheck them with `python3 -B compat/threads/record.py review --suite vm`.
+The [first attempt](thread-vm-first-20270101/README.md) keeps the 24
+`EINVAL` results at `4da7c1d` and the Linux timeout on four x86-64 CPUs.
+
 The [thread ID archive](thread-tid-20270101/tid.json) preserves
 all eight Linux and Keruba captures for [five exit cases](../thread-tid/README.md).
 The [four earlier Keruba guests](thread-tid-20270101/initial.json) at

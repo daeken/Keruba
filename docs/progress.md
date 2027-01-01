@@ -307,6 +307,15 @@ last process regains independent scheduling. Both ABI configurations
 passed. Cross-process sharing of signal dispositions and file tables
 is outside this change.
 
+At `5858c7a` [six guest cases](../compat/thread-vm/README.md)
+matched Linux at one and four CPUs on each architecture. The
+[first attempt](../compat/results/thread-vm-first-20270101/README.md)
+had a Linux timeout in case 03 on four x86-64 CPUs. A separate trial
+moved a print out of the interval between observing the child ID and
+waiting. It completed 500 iterations without a timeout. The revised
+case keeps the actual requeue, wake, cleared word and exit status
+checks. The reason for the original timeout remains open.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution

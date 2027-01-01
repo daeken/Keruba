@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 80 cases on 1 and 4 CPUs | 80 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 86 cases on 1 and 4 CPUs | 86 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -85,7 +85,9 @@ A program can also use `clone(CLONE_VM | SIGCHLD)` to start a child
 with its own PID and a copy of the parent's file table. They take
 turns in the same memory. The parent can keep working and use
 `waitpid` to collect the child. A child that calls `exec` switches
-to a new address space. This is the legacy `clone` interface.
+to a new address space. [Six glibc tests](compat/thread-vm/README.md)
+matched Linux on both architectures, including a child waking its
+parent on a private futex. This uses the legacy `clone` interface.
 `clone3` still supports thread creation only.
 
 [Four pipe tests](compat/thread-release/README.md) show when the last

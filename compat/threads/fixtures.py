@@ -25,6 +25,7 @@ GLIBC = {
     'release': 'threads',
     'files': 'threads',
     'tid': 'threads',
+    'vm': 'threads',
 }
 
 

@@ -90,7 +90,7 @@ def main():
                         help='directory containing the verified amd64-debs and arm64-debs caches')
     parser.add_argument('--out', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--probe', choices=('native', 'ioprio', 'cpu', 'affinity', 'limits', 'release',
-                                            'files', 'tid'), default='native')
+                                            'files', 'tid', 'vm'), default='native')
     args = parser.parse_args()
     try:
         output = args.out.expanduser().resolve()

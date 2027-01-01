@@ -364,8 +364,35 @@ TID = Suite(
     binary='tid1/pthread-{deb}', kernel='tidPin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+VM = Suite(
+    name='vm', result=HERE.parent / 'results/thread-vm-20270101',
+    revision='5858c7a2545a01a5eb9932ec45e2711ca4bb6462',
+    cases=case_map('vm-identity', 'vm-files', 'vm-clear-tid', 'vm-private-futex',
+                   'vm-exec', 'vm-altstack'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'qemu_executable_sha256': '69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37',
+            'disk_sha256': 'da9ccd92bbb824e2e2a34b3977a611f7f4489ce26411e8b88922dcf9c8bc00d4',
+            'pthread_sha256': '3e9735b2666a3842a95e88299eb1749d12f5edcd0d1806dd613e80a715e08c9e',
+            'keruba_sha256': '2a2805996f9b27b198a6e4779dde91465799294b090986b689141ae7e4982628',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': '1b3dbe8862cf4106306900de185545bda26f44107946721f880727a902d289f6',
+            'pthread_sha256': 'ec1a5ed52a81631bee9bbf64d18f23a0eaf55ec20642f9ba2eb10bd2f3284feb',
+            'keruba_sha256': '5fcb0a84e7d59261f65b9b14ce42002b440fd21e1e38e53199f11a5e06773628',
+        },
+    }),
+    payload_sha='97b232bef3d94e38e9e17b6bd46fc4163dc37339f691a46beeb7b73240aea17f',
+    capture_prefix='vm2', capture_candidate='keruba', disk='vm2/{deb}/root.img',
+    binary='vm2/pthread-{deb}', kernel='vmPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 SUITES = MappingProxyType({
-    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES, TID)
+    suite.name: suite for suite in (
+        NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES, TID, VM,
+    )
 })
 
 
