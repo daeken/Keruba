@@ -87,11 +87,35 @@ exactly when its full saved identity remains in the live slot. This
 includes the translation generation, which can change across exec even
 when the group, task slot and VM object survive.
 
-The signal projections, group state, ordering of the two traps and
-their effects are outside this proof. Its cursor result assumes the
-caller uses it only after the joint reservation succeeds.
+The signal projections and group state are inputs. The cursor result
+assumes the caller uses it only after the joint reservation succeeds.
 
-For each table size the runner requires 46 changes to the executable
+## Serving the two traps
+
+The [dispatcher](../../kernel/linux/src/scheduler/paired.rs) and
+[proof](returns.rs) expand the same
+[service code](../../kernel/linux/src/scheduler/return_pair.rs). Both
+register frames have returned and CPU 0 has activated the shared map.
+Each saved interval must go to its own task exactly once before either
+handler runs. The first winner goes first unless the other thread took
+a synchronous fault. That gives the fault handler the original mapping
+when the sibling is about to change it. An interrupt alone never
+overrides winner order.
+
+The first handler can replace the **entire task table**. The control
+flow must reactivate and serve the other trap exactly when its saved
+identity still matches a live task in the new table. This uses the same
+`pending_return` check as the image. The proof models the handler calls
+and their inputs. It assumes accurate trap classification, slot and
+register observations, accounting, and activation. It makes no claim
+about the correctness of the two handlers themselves. The
+[hosted tests](../../kernel/linux/src/scheduler/worker_tests.rs)
+exercise group exit, exec into a reused slot, a surviving sibling, CPU
+timers and permission faults with the real handlers.
+
+## Checks
+
+For each table size the runner requires 65 changes to the executable
 code to produce contract failures. [Host tests](../../kernel/linux/src/selection_tests.rs)
 use the full task and context types. They compare the winner at every
 cursor against a rotated bit mask. The 16-slot tests cover all 65,536

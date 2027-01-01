@@ -1071,12 +1071,17 @@ banner and panic-path smoke tests passed.
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **51 verified claims,
-five conditional claims and 18 specified without proof**. Of 36 open
+six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model. Both CPUs depend on faithful timer, frame
 and page-table observations.
 
+- [Serving the two traps](../verification/selection/README.md#serving-the-two-traps)
+  checks that both time charges precede either handler. A sibling
+  fault takes priority over a syscall. After an arbitrary first
+  handler, only a matching live identity gets the other trap.
+  The proof assumes the adapters implement those observations and calls.
 - [Paired reply collection](../verification/handoff/README.md#collecting-a-paired-reply)
   connects issue to the post, the local check, the wait, the mailbox
   read and recovery. A failed local check leaves an early reply unread.

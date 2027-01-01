@@ -9,7 +9,30 @@ from linked_checks import verify
 SOURCE = Path("kernel/linux/src/selection.rs")
 RECIPIENT = Path("kernel/linux/src/recipient.rs")
 PROOF = Path("verification/selection/proof.rs")
+RETURNS = Path("kernel/linux/src/scheduler/return_pair.rs")
+MODEL = Path("verification/selection/returns.rs")
+SOURCES = (RECIPIENT, RETURNS, MODEL)
 MUTATIONS = (
+    (RETURNS, "omit the local charge", "turns.charge(local.0.owner.task, local.1);", ""),
+    (RETURNS, "charge the worker to the local task", "charge(worker.0.owner.task", "charge(local.0.owner.task"),
+    (RETURNS, "charge the wrong interval", "charge(worker.0.owner.task, worker.1)",
+     "charge(worker.0.owner.task, local.1)"),
+    (RETURNS, "omit the worker charge",
+     "turns.charge(worker.0.owner.task, worker.1);", ""),
+    (RETURNS, "ignore the first winner", "first == local.0.owner.task", "true"),
+    (RETURNS, "treat an IRQ like a fault", "!b.1.irq && ", ""),
+    (RETURNS, "classify the wrong trap", "syscall(b.0.owner.task)", "syscall(a.0.owner.task)"),
+    (RETURNS, "allow unmap before fault classification", "!b.1.irq &&", "false &&"),
+    (RETURNS, "serve the wrong slot first", "finish(a.0.owner.task,", "finish(b.0.owner.task,"),
+    (RETURNS, "cross the two returned slices", "a.1, false", "b.1, false"),
+    (RETURNS, "reactivate before the first handler", "a.1, false", "a.1, true"),
+    (RETURNS, "trust the pre-syscall identity",
+     "if pending_return(&turns.kernel.tasks, b.0)", "if true"),
+    (RETURNS, "skip a surviving trap", "if pending_return(&turns.kernel.tasks, b.0)", "if false"),
+    (RETURNS, "check the retired peer instead", "pending_return(&turns.kernel.tasks, b.0)",
+     "pending_return(&turns.kernel.tasks, a.0)"),
+    (RETURNS, "serve the same trap twice", "finish(b.0.owner.task, b.1", "finish(a.0.owner.task, a.1"),
+    (RETURNS, "forget the second activation", "b.1, true", "b.1, false"),
     (SOURCE, "capture another slot", "Some(i) => tasks[i].choice(i)", "Some(i) => tasks[0].choice(i)"),
     (SOURCE, "save the wrong slot number", "Some(i) => tasks[i].choice(i)", "Some(i) => tasks[i].choice(0)"),
     (SOURCE, "lose a selected context", "Some(i) => tasks[i].choice(i)", "Some(i) => None"),
@@ -78,6 +101,7 @@ MUTATIONS = (
 
 if __name__ == "__main__":
     tests = "scheduler::selection::tests::"
-    verify(SOURCE, PROOF, MUTATIONS, tests, 7, extra_sources=(RECIPIENT,))
-    verify(SOURCE, PROOF, MUTATIONS, tests, 7, cfg="server_root", extra_sources=(RECIPIENT,),
+    verify(SOURCE, PROOF, MUTATIONS, tests, 18, extra_sources=SOURCES,
+           extra_filters=("scheduler::worker_tests::paired::",))
+    verify(SOURCE, PROOF, MUTATIONS, tests, 7, cfg="server_root", extra_sources=SOURCES,
            profile=("--features", "image,server-root", "--bin", "keruba-linux"))

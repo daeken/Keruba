@@ -3,6 +3,45 @@
 use super::*;
 use crate::priority::{self, WeightedTurn};
 use memory::Pair;
+use selection::pending_return;
+
+#[macro_use]
+#[path = "return_pair.rs"]
+mod returns;
+
+macro_rules! serve_step {
+    (fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        fn $name($($args)*) $body
+    };
+}
+
+returned_pair_source!(serve_step);
+
+struct PairedService<'a, 'k> {
+    kernel: &'a mut Kernel<'k>,
+    blocked: &'a mut [bool; TASKS],
+    mm: crate::resources::Key<crate::vm::Vm>,
+}
+
+impl PairedService<'_, '_> {
+    fn charge(&mut self, i: usize, slice: Slice) {
+        self.kernel.account_slice(i, slice);
+    }
+
+    fn syscall(&self, i: usize) -> bool {
+        is_syscall(&self.kernel.tasks[i].ctx().regs)
+    }
+
+    fn finish(&mut self, i: usize, slice: Slice, reactivate: bool) {
+        let k = &mut self.kernel;
+        k.current = i;
+        if reactivate {
+            k.memory.activate(k.spaces[self.mm].space());
+        }
+        k.finish_trap(slice, self.blocked);
+    }
+}
 
 impl Kernel<'_> {
     // A retry needs the syscall service loop. Any deliverable signal
@@ -118,28 +157,16 @@ impl Kernel<'_> {
         // A syscall can retire the entire group or replace the leader's
         // registers on exec. Both intervals belong to the old identities.
         self.memory.activate(self.spaces[mm].space());
-        self.account_slice(l, local);
-        self.account_slice(w, worker);
-        let (a, b) = if first.owner.task == l {
-            ((pair.local, local), (pair.worker, worker))
-        } else {
-            ((pair.worker, worker), (pair.local, local))
-        };
-        // Classify synchronous faults against the mapping that faulted,
-        // before a sibling syscall can change it.
-        let (a, b) = if !b.1.irq && !is_syscall(&self.tasks[b.0.owner.task].ctx().regs) {
-            (b, a)
-        } else {
-            (a, b)
-        };
-        self.current = a.0.owner.task;
-        self.finish_trap(a.1, blocked);
-        let j = b.0.owner.task;
-        if selection::pending_return(&self.tasks, b.0) {
-            self.current = j;
-            self.memory.activate(self.spaces[mm].space());
-            self.finish_trap(b.1, blocked);
-        }
+        serve_pair(
+            &mut PairedService {
+                kernel: self,
+                blocked,
+                mm,
+            },
+            first.owner.task,
+            (pair.local, local),
+            (pair.worker, worker),
+        );
         true
     }
 }

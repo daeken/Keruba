@@ -12,6 +12,10 @@ mod production;
 #[path = "../../kernel/linux/src/recipient.rs"]
 mod recipient;
 
+#[macro_use]
+#[path = "../../kernel/linux/src/scheduler/return_pair.rs"]
+mod returns;
+
 macro_rules! checked_data {
     ($($item:tt)*) => { verus! { $($item)* } };
 }
@@ -62,6 +66,7 @@ macro_rules! facts {
 selection_source!(checked_scan, facts);
 placement_source!(checked_step);
 peer_source!(checked_step, facts);
+include!("returns.rs");
 
 verus! {
 

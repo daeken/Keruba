@@ -784,6 +784,22 @@
       "depends_on": ["TOOL-VERUS", "M4-EXECUTION-RESERVATIONS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
     },
     {
+      "id": "M4-PAIRED-TRAPS",
+      "profiles": ["paired"],
+      "call_sites": [
+        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "serve_pair("},
+        {"path": "kernel/linux/src/scheduler/return_pair.rs", "anchor": "turns.charge(worker.0.owner.task, worker.1)"},
+        {"path": "kernel/linux/src/scheduler/return_pair.rs", "anchor": "turns.finish(a.0.owner.task, a.1, false)"},
+        {"path": "kernel/linux/src/scheduler/return_pair.rs", "anchor": "pending_return(&turns.kernel.tasks, b.0)"}
+      ],
+      "use": "After paired user execution CPU 0 accounts both intervals and decides which traps still belong to live threads.",
+      "scope": "kernel/linux/src/scheduler/return_pair.rs and selection.rs with the service projection in verification/selection/returns.rs",
+      "status": "conditionally_verified",
+      "claim": "Given two distinct current choices, the linked dispatcher charges each exact slice once before either handler. The first winner runs first unless the other reports a synchronous fault. For an arbitrary task array after the first handler, the other trap is reactivated and served exactly when its live slot still projects the saved identity. This assumes faithful classification, accounting, handler and identity adapters. Handler effects and delivery are outside this proof.",
+      "check": "python3 -B verification/selection/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-PAIRED-TRANSFER", "M4-SCHEDULER-SELECTION", "PO-M4-CONTEXT", "PO-M4-SMP"]
+    },
+    {
       "id": "M4-PAIRED-TRANSFER",
       "profiles": ["paired"],
       "call_sites": [
@@ -838,7 +854,7 @@
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::pick(&self.tasks"},
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::place(&self.tasks"},
         {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "selection::pick_peer("},
-        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "selection::pending_return("}
+        {"path": "kernel/linux/src/scheduler/return_pair.rs", "anchor": "if pending_return("}
       ],
       "use": "The scheduler picks among eligible slots after priority filtering. Selection bounds count choices, without bounding syscall time. Paired entry checks the next choice and the second trap.",
       "scope": "kernel/linux/src/selection.rs and recipient.rs, selection and revalidation over the projected task fields, blocked flags, cursor and free masks",

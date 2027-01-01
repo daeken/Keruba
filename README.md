@@ -522,7 +522,7 @@ We check Keruba in two different ways.
   and installs those pages is a separate question.
 
 The [proof inventory](docs/progress.md#proof-status) records **51 verified
-claims, 5 conditional claims and 18 specified without proof**. There are
+claims, 6 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
 or follow the [verification guide](docs/verification.md) to rerun the proofs.
@@ -562,6 +562,13 @@ leaves even an early worker reply unread if the local check fails.
 A separate check restores the result
 only to the same live owner. The proof relies on accurate identities
 and on the platform saving the right registers.
+
+Once both threads return, CPU 0
+[accounts for both intervals](verification/selection/README.md#serving-the-two-traps)
+before handling either trap. If one thread replaces the program, the
+other thread’s old syscall must never run in the new program. Verus
+checks that decision for any task table left by the first handler.
+The proof assumes accurate task identities and trap classification.
 
 A process tracks the exact slots occupied by its threads. When a worker
 replaces the program with `exec`, it takes the leader's slot and releases

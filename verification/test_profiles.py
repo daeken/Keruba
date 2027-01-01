@@ -62,7 +62,7 @@ class ProfileTests(unittest.TestCase):
         self.assertNotIn('M2A-HOST-REVOKE', view)
 
     def test_local_withdrawal_is_only_in_paired_builds(self):
-        names = {'M4-LOCAL-WITHDRAWAL', 'M4-PAIRED-TRANSFER'}
+        names = {'M4-LOCAL-WITHDRAWAL', 'M4-PAIRED-TRANSFER', 'M4-PAIRED-TRAPS'}
         for arch in profiles.ARCHES:
             for root in profiles.ROOTS:
                 for network in (False, True):
