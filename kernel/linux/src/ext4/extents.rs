@@ -164,6 +164,12 @@ impl Map {
         &self.spans[..self.count]
     }
 
+    pub(super) fn has_mapping_in(&self, range: &core::ops::Range<u32>) -> bool {
+        let spans = self.spans();
+        let next = spans.partition_point(|span| span.end() <= u64::from(range.start));
+        !range.is_empty() && spans.get(next).is_some_and(|span| span.logical < range.end)
+    }
+
     pub(super) fn end_block(&self) -> u64 {
         self.spans().last().map_or(0, |span| span.end())
     }

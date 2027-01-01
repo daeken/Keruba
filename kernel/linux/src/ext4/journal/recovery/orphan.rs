@@ -4,22 +4,30 @@
 //! an interrupted truncate requires a different recovery operation.
 use super::{Overlay, State, Volume};
 use crate::ext4::{
-    BLOCK_SIZE, Block, Checksums, Device, EIO, ENOSPC, EOPNOTSUPP, FIRST_INO, MAX_GROUPS,
-    PublishError, SUPER, new_bitmap, put32,
+    BLOCK_SIZE, Block, Checksums, Device, EIO, ENOSPC, EOPNOTSUPP, FIRST_INO, PublishError, SUPER,
+    new_bitmap, put32,
 };
 
 #[cfg(test)]
 mod tests;
 
-use crate::ext4::{MAX_ORPHANS, groups::MAX_DESCRIPTOR_BLOCKS};
+use crate::ext4::MAX_ORPHANS;
+#[cfg(keruba_dynamic_disk)]
+use crate::ext4::Vec;
+#[cfg(not(keruba_dynamic_disk))]
+use crate::ext4::{MAX_GROUPS, groups::MAX_DESCRIPTOR_BLOCKS};
 // One inode-table block per orphan, both maps per group, descriptors and super.
+#[cfg(not(keruba_dynamic_disk))]
 const SLOTS: usize = MAX_ORPHANS + MAX_GROUPS * 2 + MAX_DESCRIPTOR_BLOCKS + 1;
 
 struct Cleanup<'a, 'b> {
     view: &'a mut Overlay<'b>,
+    #[cfg(not(keruba_dynamic_disk))]
     keys: [u32; SLOTS],
     #[cfg(keruba_dynamic_disk)]
-    data: crate::ext4::Vec<Block>,
+    keys: Vec<u32>,
+    #[cfg(keruba_dynamic_disk)]
+    data: Vec<Block>,
     #[cfg(not(keruba_dynamic_disk))]
     data: [Block; SLOTS],
     used: usize,
@@ -44,8 +52,25 @@ impl Device for Cleanup<'_, '_> {
             .iter()
             .position(|&b| b == block)
             .unwrap_or(self.used);
-        if slot == SLOTS || u64::from(block) >= self.blocks() {
+        if u64::from(block) >= self.blocks() {
             return Err(EIO);
+        }
+        #[cfg(not(keruba_dynamic_disk))]
+        if slot == SLOTS {
+            return Err(EIO);
+        }
+        #[cfg(keruba_dynamic_disk)]
+        if slot == self.used {
+            // These staged updates must fit in the single cleanup commit.
+            if slot >= super::super::MAX_LOG_BLOCKS as usize {
+                return Err(ENOSPC);
+            }
+            self.keys.try_reserve(1).map_err(|_| ENOSPC)?;
+            self.data.try_reserve(1).map_err(|_| ENOSPC)?;
+            self.keys.push(block);
+            self.data.push(*src);
+            self.used += 1;
+            return Ok(());
         }
         self.keys[slot] = block;
         self.data[slot].copy_from_slice(src);
@@ -71,9 +96,12 @@ pub(super) fn recover(
     }
     let mut cleanup = Cleanup {
         view,
+        #[cfg(not(keruba_dynamic_disk))]
         keys: [0; SLOTS],
         #[cfg(keruba_dynamic_disk)]
-        data: crate::ext4::heap_filled(SLOTS, [0; BLOCK_SIZE])?,
+        keys: Vec::new(),
+        #[cfg(keruba_dynamic_disk)]
+        data: Vec::new(),
         #[cfg(not(keruba_dynamic_disk))]
         data: [[0; BLOCK_SIZE]; SLOTS],
         used: 0,

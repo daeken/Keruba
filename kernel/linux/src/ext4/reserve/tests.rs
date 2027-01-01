@@ -67,6 +67,32 @@ fn apply(volume: &mut Volume, dev: &mut Tracked, ino: u32, mode: u32, start: usi
 }
 
 #[test]
+fn punching_a_sparse_file_at_the_limit_only_releases_mapped_pages() {
+    let (mut volume, mut dev, ino, mut meta) = fixture(b"head");
+    let free = volume.free_blocks();
+    let first = map(&volume, &mut dev, ino).physical(0);
+    meta.size = MAX_FILE_BYTES;
+    volume
+        .edit_range(&mut dev, ino, meta, MAX_FILE_BYTES - 4, b"tail")
+        .unwrap();
+    assert_eq!(volume.free_blocks(), free - 1);
+
+    apply(
+        &mut volume,
+        &mut dev,
+        ino,
+        3,
+        BLOCK_SIZE,
+        MAX_FILE_BYTES as usize,
+    );
+    let remaining = map(&volume, &mut dev, ino);
+    assert_eq!(remaining.physical(0), first);
+    assert_eq!(remaining.end_block(), 1);
+    assert_eq!(volume.free_blocks(), free);
+    assert_eq!(volume.stat(&mut dev, ino).unwrap().size, MAX_FILE_BYTES);
+}
+
+#[test]
 fn validates_linux_modes_and_range_boundaries() {
     for mode in [2, 4, 5, 8, 18, 19, 32, u32::MAX] {
         assert_eq!(Reserve::new(mode, 0, 1), Err(EOPNOTSUPP));

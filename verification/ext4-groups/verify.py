@@ -11,22 +11,18 @@ PROOF = Path("verification/ext4-groups/proof.rs")
 MUTATIONS = (
     (SOURCE, "accept fewer than 2048 blocks", "blocks < MIN_BLOCKS",
      "blocks < MIN_BLOCKS - 1"),
-    (SOURCE, "keep the four-group geometry ceiling", "const MAX_GROUPS: usize = 512;",
-     "const MAX_GROUPS: usize = 4;"),
-    (SOURCE, "allow a 513th group", "const MAX_GROUPS: usize = 512;",
-     "const MAX_GROUPS: usize = 513;"),
-    (SOURCE, "restore an independent inode ceiling", "inodes < MIN_INODES || inodes != expected",
-     "inodes < MIN_INODES || inodes > 131072 || inodes != expected"),
+    (SOURCE, "restore the 512-group volume ceiling", "blocks < MIN_BLOCKS",
+     "blocks < MIN_BLOCKS || blocks > 16777216"),
+    (SOURCE, "restore an independent inode ceiling", "inodes < MIN_INODES || inodes as u64 != expected",
+     "inodes < MIN_INODES || inodes > 131072 || inodes as u64 != expected"),
     (SOURCE, "accept a block group width that splits a byte", " || per_group % 8 != 0", ""),
     (SOURCE, "accept a partial inode table block per group", " || ipg % 16 != 0", ""),
-    (SOURCE, "reject an exactly full 512th group", "blocks > (MAX_GROUPS as u32) * per_group",
-     "blocks >= (MAX_GROUPS as u32) * per_group"),
     (SOURCE, "assign the last block of a group to the next group", "let group = (bit / width) as usize;",
      "let group = ((bit + 1) / width) as usize;"),
     (SOURCE, "discard the final group", "group_at(blocks - 1, per_group) + 1",
      "group_at(blocks - 1, per_group)"),
-    (SOURCE, "ignore an inconsistent inode total", " || inodes != expected", ""),
-    (SOURCE, "extend the short final group past the volume", "if next < self.blocks { next } else { self.blocks }", "next"),
+    (SOURCE, "ignore an inconsistent inode total", " || inodes as u64 != expected", ""),
+    (SOURCE, "extend the short final group past the volume", "if next < self.blocks as u64 { next as u32 } else { self.blocks }", "next as u32"),
     (SOURCE, "alias every bitmap slot to the start", "let start = group_offset(bytes, n);",
      "let start = group_offset(bytes, 0);"),
     (SOURCE, "drop the last descriptor block", "(groups - 1) / 64 + 1", "(groups - 1) / 64"),
@@ -36,6 +32,6 @@ MUTATIONS = (
 
 if __name__ == "__main__":
     verify(
-        SOURCE, PROOF, MUTATIONS, "ext4::groups::geometry::tests::", 5,
+        SOURCE, PROOF, MUTATIONS, "ext4::groups::geometry::tests::", 6,
         profile=("--features", "disk", "--lib"),
     )

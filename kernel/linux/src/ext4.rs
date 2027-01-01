@@ -41,13 +41,8 @@ pub(crate) use reserve::Reserve;
 pub const BLOCK_SIZE: usize = 4096;
 pub const ROOT_INO: u32 = 2;
 pub const FIRST_INO: u32 = 11;
-const MAX_GROUPS: usize = if cfg!(keruba_dynamic_disk) {
-    512
-} else if cfg!(feature = "server-root") {
-    16
-} else {
-    4
-};
+#[cfg(not(keruba_dynamic_disk))]
+const MAX_GROUPS: usize = if cfg!(feature = "server-root") { 16 } else { 4 };
 pub(crate) const MAX_ORPHANS: usize = 32;
 const BITMAP_BITS: u32 = BLOCK_SIZE as u32 * 8;
 // Fixed-profile import tables retain their independent inode limit.
@@ -129,7 +124,15 @@ const SUPER: usize = 1024;
 const INODE_SIZE: usize = 256;
 const INODES_PER_BLOCK: u32 = (BLOCK_SIZE / INODE_SIZE) as u32;
 const MIN_BLOCKS: u32 = 8 * 1024 * 1024 / BLOCK_SIZE as u32;
+#[cfg(not(keruba_dynamic_disk))]
 pub(crate) const MAX_BLOCKS: u32 = BITMAP_BITS * MAX_GROUPS as u32;
+// This layout has a zero high block count, and uses zero-based u32 block IDs.
+#[cfg(keruba_dynamic_disk)]
+pub(crate) const MAX_BLOCKS: u32 = u32::MAX;
+#[cfg(all(test, keruba_dynamic_disk))]
+pub(crate) const TEST_BLOCKS: u32 = 1 << 24;
+#[cfg(all(test, not(keruba_dynamic_disk)))]
+pub(crate) const TEST_BLOCKS: u32 = MAX_BLOCKS;
 pub const MAX_FILE_BYTES: u64 = MAX_BLOCKS as u64 * BLOCK_SIZE as u64;
 #[cfg(not(keruba_dynamic_disk))]
 const MAP_BYTES: usize = MAX_BLOCKS as usize / 8;
@@ -363,6 +366,9 @@ impl Volume {
     ) -> Result<(), i32> {
         // Server's read transport can fetch up to 16 contiguous ext4 blocks.
         const SCAN_BLOCKS: u32 = if cfg!(feature = "server-root") { 16 } else { 1 };
+        #[cfg(keruba_dynamic_disk)]
+        let mut dirs = heap_filled(self.groups.count(), 0u16)?;
+        #[cfg(not(keruba_dynamic_disk))]
         let mut dirs = [0u16; MAX_GROUPS];
         let mut tables = [[0; BLOCK_SIZE]; SCAN_BLOCKS as usize];
         let mut window = 0..0;

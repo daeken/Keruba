@@ -88,6 +88,7 @@ impl Volume {
                     ino,
                     &old_map,
                     keep,
+                    pages.clone(),
                     |logical, prior| {
                         if pages.contains(&logical) {
                             Some(false)

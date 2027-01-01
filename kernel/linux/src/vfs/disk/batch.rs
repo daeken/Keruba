@@ -154,6 +154,7 @@ impl Device for Batch<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ext4::TEST_BLOCKS;
     #[cfg(feature = "server-root")]
     use crate::ext4::{
         BLOCK_SIZE, Metadata,
@@ -196,7 +197,7 @@ mod tests {
             let mut batch = Batch::new(
                 &mut fake,
                 &mut tmp,
-                crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+                crate::ext4::new_bitmap(TEST_BLOCKS as usize / 8, 0).unwrap(),
             );
             batch.write(1, &[4; 4096]).unwrap();
             batch.write(3, &[5; 4096]).unwrap();
@@ -207,7 +208,7 @@ mod tests {
         let mut batch = Batch::new(
             &mut fake,
             &mut tmp,
-            crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+            crate::ext4::new_bitmap(TEST_BLOCKS as usize / 8, 0).unwrap(),
         );
         let mut data = [0; 4096];
         batch.read(1, &mut data).unwrap();
@@ -237,10 +238,10 @@ mod tests {
         let mut batch = Batch::new(
             &mut fake,
             &mut tmp,
-            crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+            crate::ext4::new_bitmap(TEST_BLOCKS as usize / 8, 0).unwrap(),
         );
         // 8,222 and 65,536 collide at the initial hash bucket.
-        let homes = [65_535, 8_222, 65_536, MAX_BLOCKS - 1];
+        let homes = [65_535, 8_222, 65_536, TEST_BLOCKS - 1];
         for (home, byte) in homes.into_iter().zip([1, 2, 3, 4]) {
             batch.write(home, &[byte; 4096]).unwrap();
         }
@@ -249,7 +250,7 @@ mod tests {
         assert_eq!(&batch.keys[..batch.used], &homes);
         assert_eq!(batch.ordered[usize::from(u16::MAX) / 8], 0);
         assert_eq!(batch.ordered[65_536 / 8], 1);
-        assert_eq!(batch.ordered[MAX_BLOCKS as usize / 8 - 1], 1 << 7);
+        assert_eq!(batch.ordered[TEST_BLOCKS as usize / 8 - 1], 1 << 7);
         let mut actual = [0; 4096];
         for (home, byte) in homes.into_iter().zip([1, 2, 5, 6]) {
             batch.read(home, &mut actual).unwrap();
@@ -311,7 +312,7 @@ mod tests {
             let mut batch = Batch::new(
                 &mut dev,
                 &mut staging,
-                crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+                crate::ext4::new_bitmap(TEST_BLOCKS as usize / 8, 0).unwrap(),
             );
             batch.write(3, &[3; BLOCK_SIZE]).unwrap();
             batch.read_blocks(1, &mut out).unwrap();
@@ -326,7 +327,7 @@ mod tests {
         let mut batch = Batch::new(
             &mut dev,
             &mut staging,
-            crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+            crate::ext4::new_bitmap(TEST_BLOCKS as usize / 8, 0).unwrap(),
         );
         batch.write(3, &[5; BLOCK_SIZE]).unwrap();
         assert_eq!(batch.read_blocks(1, &mut out), Err(5));

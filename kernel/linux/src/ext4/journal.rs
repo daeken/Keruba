@@ -237,7 +237,7 @@ impl Journal {
 #[cfg(test)]
 mod capacity_tests {
     use super::*;
-    use crate::ext4::{Block, MAX_BLOCKS, put32};
+    use crate::ext4::{Block, TEST_BLOCKS, put32};
     use std::collections::BTreeMap;
 
     #[derive(Default)]
@@ -245,11 +245,11 @@ mod capacity_tests {
 
     impl Device for SparseDisk {
         fn blocks(&self) -> u64 {
-            u64::from(MAX_BLOCKS)
+            u64::from(TEST_BLOCKS)
         }
 
         fn read(&mut self, block: u32, dst: &mut Block) -> Result<(), i32> {
-            if block >= MAX_BLOCKS {
+            if block >= TEST_BLOCKS {
                 return Err(EIO);
             }
             if let Some(bytes) = self.0.get(&block) {
@@ -261,7 +261,7 @@ mod capacity_tests {
         }
 
         fn write(&mut self, block: u32, src: &Block) -> Result<(), i32> {
-            if block >= MAX_BLOCKS {
+            if block >= TEST_BLOCKS {
                 return Err(EIO);
             }
             self.0.insert(block, *src);
@@ -299,14 +299,14 @@ mod capacity_tests {
     #[test]
     fn journal_length_stays_bounded_on_a_large_volume() {
         let (mut disk, sb) = fixture(MAX_LOG_BLOCKS);
-        let log = Journal::load(&mut disk, &sb, MAX_BLOCKS).unwrap();
+        let log = Journal::load(&mut disk, &sb, TEST_BLOCKS).unwrap();
         assert_eq!(log.len, MAX_LOG_BLOCKS);
         assert_eq!(log.block(MAX_LOG_BLOCKS - 1), Ok(MAX_LOG_BLOCKS + 1));
         assert!(plan::layout(log.len, 1).is_some());
 
         let (mut disk, sb) = fixture(MAX_LOG_BLOCKS + 1);
         assert!(matches!(
-            Journal::load(&mut disk, &sb, MAX_BLOCKS),
+            Journal::load(&mut disk, &sb, TEST_BLOCKS),
             Err(EIO)
         ));
         assert!(plan::layout(MAX_LOG_BLOCKS + 1, 1).is_none());

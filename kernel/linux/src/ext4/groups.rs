@@ -9,6 +9,7 @@ use geometry::{Geometry, descriptor_blocks, descriptor_slot};
 
 const DESC_BYTES: usize = 64;
 const DESCS_PER_BLOCK: usize = BLOCK_SIZE / DESC_BYTES;
+#[cfg(not(keruba_dynamic_disk))]
 pub(super) const MAX_DESCRIPTOR_BLOCKS: usize = MAX_GROUPS.div_ceil(DESCS_PER_BLOCK);
 const INODE_UNINIT: u16 = 1;
 const BLOCK_UNINIT: u16 = 2;
@@ -36,10 +37,9 @@ impl Group {
 }
 
 // sparse_super places copies in group 1 and powers of 3, 5 and 7.
-#[cfg(keruba_dynamic_disk)]
-const BACKUP_GROUPS: [u32; 12] = [1, 3, 5, 7, 9, 25, 27, 49, 81, 125, 243, 343];
 #[cfg(not(keruba_dynamic_disk))]
 const BACKUP_GROUPS: [u32; 5] = [1, 3, 5, 7, 9];
+#[cfg(not(keruba_dynamic_disk))]
 pub(super) const MAX_BACKUPS: usize = BACKUP_GROUPS.len();
 const _: () = assert!(DESCS_PER_BLOCK * DESC_BYTES == BLOCK_SIZE && DESCS_PER_BLOCK == 64);
 
@@ -50,7 +50,10 @@ pub(super) struct Groups {
     entries: [Group; MAX_GROUPS],
     #[cfg(keruba_dynamic_disk)]
     entries: Vec<Group>,
+    #[cfg(not(keruba_dynamic_disk))]
     backups: [u32; MAX_BACKUPS],
+    #[cfg(keruba_dynamic_disk)]
+    backups: Vec<u32>,
     #[cfg(keruba_dynamic_disk)]
     metadata: Vec<(u32, u32)>,
 }
@@ -81,6 +84,27 @@ impl Descriptors {
     }
 }
 
+#[cfg(keruba_dynamic_disk)]
+fn sparse_backups(count: usize, width: u32) -> Result<Vec<u32>, i32> {
+    let mut starts = Vec::new();
+    for power in [1u32, 3, 5, 7] {
+        let mut group = power;
+        while (group as usize) < count {
+            starts.try_reserve(1).map_err(|_| ENOSPC)?;
+            starts.push(group.checked_mul(width).ok_or(EIO)?);
+            if power == 1 {
+                break;
+            }
+            let Some(next) = group.checked_mul(power) else {
+                break;
+            };
+            group = next;
+        }
+    }
+    starts.sort_unstable();
+    Ok(starts)
+}
+
 impl Groups {
     pub(super) fn read(
         format: Format,
@@ -100,8 +124,18 @@ impl Groups {
             return Err(EIO);
         }
         let count = shape.count();
-        if count > MAX_GROUPS || (count > 1 && format.checksums.is_none()) {
+        #[cfg(not(keruba_dynamic_disk))]
+        if count > MAX_GROUPS {
             return Err(EOPNOTSUPP);
+        }
+        if count > 1 && format.checksums.is_none() {
+            return Err(EOPNOTSUPP);
+        }
+        #[cfg(keruba_dynamic_disk)]
+        if 1 + descriptor_blocks(count) + usize::from(format.reserved_gdt) > per_group as usize {
+            // An ordinary (non-meta_bg) table and its reserved blocks must
+            // fit immediately after the superblock in its own group.
+            return Err(EIO);
         }
         let descriptors = Descriptors::read(dev, count)?;
         let mut groups = Self {
@@ -110,7 +144,10 @@ impl Groups {
             entries: [Group::default(); MAX_GROUPS],
             #[cfg(keruba_dynamic_disk)]
             entries: heap_filled(count, Group::default())?,
+            #[cfg(not(keruba_dynamic_disk))]
             backups: BACKUP_GROUPS.map(|group| group * per_group),
+            #[cfg(keruba_dynamic_disk)]
+            backups: sparse_backups(count, per_group)?,
             #[cfg(keruba_dynamic_disk)]
             metadata: Vec::new(),
         };
@@ -158,7 +195,7 @@ impl Groups {
         Ok(Self {
             shape: self.shape,
             entries: heap_copy(&self.entries)?,
-            backups: self.backups,
+            backups: heap_copy(&self.backups)?,
             metadata: heap_copy(&self.metadata)?,
         })
     }
@@ -176,9 +213,20 @@ impl Groups {
         self.shape.ipg()
     }
 
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn count(&self) -> usize {
+        self.shape.count()
+    }
+
     pub(super) fn backup_starts(&self) -> &[u32] {
-        let copies = BACKUP_GROUPS.partition_point(|&group| (group as usize) < self.shape.count());
-        &self.backups[..copies]
+        #[cfg(keruba_dynamic_disk)]
+        return &self.backups;
+        #[cfg(not(keruba_dynamic_disk))]
+        {
+            let copies =
+                BACKUP_GROUPS.partition_point(|&group| (group as usize) < self.shape.count());
+            &self.backups[..copies]
+        }
     }
 
     pub(super) fn descriptor_blocks(&self) -> u32 {
@@ -247,7 +295,7 @@ impl Groups {
         Ok(&mut self.entries[n].dirs)
     }
 
-    pub(super) fn check_dirs(&self, observed: &[u16; MAX_GROUPS]) -> bool {
+    pub(super) fn check_dirs(&self, observed: &[u16]) -> bool {
         self.entries
             .iter()
             .zip(observed)
@@ -281,7 +329,7 @@ impl Groups {
         mut visit: impl FnMut(Range<u32>) -> Result<(), i32>,
     ) -> Result<(), i32> {
         for start in core::iter::once(0).chain(self.backup_starts().iter().copied()) {
-            visit(start..start + self.prefix_blocks())?;
+            visit(start..start.checked_add(self.prefix_blocks()).ok_or(EIO)?)?;
         }
         let tables = self.shape.ipg() / INODES_PER_BLOCK;
         for group in &self.entries[..self.shape.count()] {
@@ -418,6 +466,27 @@ impl Volume {
         Ok(claimed)
     }
 
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn write_maps(&self, dev: &mut dyn Device) -> Result<(), i32> {
+        let mut table = [0; BLOCK_SIZE];
+        for (index, groups) in self.groups.entries.chunks(DESCS_PER_BLOCK).enumerate() {
+            if groups.iter().all(|group| group.dirty_maps == 0) {
+                continue;
+            }
+            let block = 1 + index as u32;
+            dev.read(block, &mut table)?;
+            for (offset, desc) in table.as_chunks_mut::<DESC_BYTES>().0[..groups.len()]
+                .iter_mut()
+                .enumerate()
+            {
+                self.write_group_maps(dev, index * DESCS_PER_BLOCK + offset, desc)?;
+            }
+            dev.write(block, &table)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(keruba_dynamic_disk))]
     pub(super) fn write_maps(&self, dev: &mut dyn Device) -> Result<(), i32> {
         let count = self.groups.shape.count();
         let mut descriptors = Descriptors::read(dev, count)?;

@@ -241,11 +241,11 @@ turns. The timing checks establish overlap. They do not measure speedup.
 **The dynamic disk build grows its inode and directory tables on demand.**
 On both architectures, [Linux and Keruba took turns writing inode
 135,146](compat/ext4/README.md#high-inode-numbers-on-real-ext4-media).
-We tested both 192 MiB and 64 GiB disks. Each boot left a clean
-filesystem. The volume still sets its own inode
-supply. The [current ext4 format support](docs/linux-storage.md) reaches
-512 groups, or 64 GiB with full groups. Earlier fixed builds have smaller
-tables.
+We tested 192 MiB, 64 GiB and 128 GiB disks. Each boot left a clean
+filesystem. Keruba now sizes the group tables from the superblock.
+The volume supplies its own inode count. Available memory and the
+[supported ext4 formats](docs/linux-storage.md#formats-and-limits)
+still matter. The older fixed builds keep smaller tables.
 
 The disk and service tests below run in QEMU. A
 [Python service under systemd](compat/ubuntu/service.md) runs five

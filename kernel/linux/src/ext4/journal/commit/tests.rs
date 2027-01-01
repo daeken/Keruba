@@ -1,4 +1,5 @@
 use super::*;
+use crate::ext4::TEST_BLOCKS;
 use crate::ext4::set_bit;
 use std::{vec, vec::Vec};
 
@@ -86,11 +87,11 @@ fn single_redo_trace(log: &Journal, home: u32, payload: u32) -> [Io; SINGLE_REDO
 
 #[test]
 fn publication_stops_at_each_failed_device_operation() {
-    let home = MAX_BLOCKS - 1;
+    let home = TEST_BLOCKS - 1;
     let payload = [0x57; BLOCK_SIZE];
     for fail_at in 0..=SINGLE_REDO_OPERATIONS {
         let (mut disk, sb) = super::super::capacity_tests::fixture(1024);
-        let mut log = Journal::load(&mut disk, &sb, MAX_BLOCKS).unwrap();
+        let mut log = Journal::load(&mut disk, &sb, TEST_BLOCKS).unwrap();
         let expected = single_redo_trace(&log, home, be(&payload, 4));
         let mut trace = Trace {
             device: &mut disk,
@@ -104,7 +105,7 @@ fn publication_stops_at_each_failed_device_operation() {
             &mut trace,
             &[home],
             &[payload],
-            &crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+            &crate::ext4::new_bitmap(TEST_BLOCKS as usize / 8, 0).unwrap(),
             0,
         );
         if fail_at < expected.len() {
@@ -121,13 +122,13 @@ fn publication_stops_at_each_failed_device_operation() {
 #[test]
 fn ordered_data_precedes_the_log_barriers_and_redo_home_write() {
     let (mut disk, sb) = super::super::capacity_tests::fixture(1024);
-    let mut log = Journal::load(&mut disk, &sb, MAX_BLOCKS).unwrap();
-    let keys: Vec<_> = (MAX_BLOCKS - 1020..MAX_BLOCKS).collect();
+    let mut log = Journal::load(&mut disk, &sb, TEST_BLOCKS).unwrap();
+    let keys: Vec<_> = (TEST_BLOCKS - 1020..TEST_BLOCKS).collect();
     assert!(plan::layout(log.len, keys.len()).is_none());
     let (home, ordered_keys) = keys.split_last().unwrap();
     let payload = [0x57; BLOCK_SIZE];
     let data = vec![payload; keys.len()];
-    let mut ordered: AllocationMap = crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap();
+    let mut ordered: AllocationMap = crate::ext4::new_bitmap(TEST_BLOCKS as usize / 8, 0).unwrap();
     for &key in ordered_keys {
         set_bit(&mut ordered, key, true);
     }
@@ -155,7 +156,7 @@ fn ordered_data_precedes_the_log_barriers_and_redo_home_write() {
 #[cfg(feature = "server-root")]
 #[test]
 fn journal_runs_split_at_escapes_and_home_gaps_and_stop_on_error() {
-    let first = MAX_BLOCKS - 30;
+    let first = TEST_BLOCKS - 30;
     let keys = [0, 1, 2, 5, 6, 7].map(|offset| first + offset);
     let mut data = vec![[0; BLOCK_SIZE]; keys.len()];
     for (i, bytes) in data.iter_mut().enumerate() {
@@ -165,7 +166,7 @@ fn journal_runs_split_at_escapes_and_home_gaps_and_stop_on_error() {
     let mut expected = Vec::new();
     for fail_at in [usize::MAX, 1, 4, 17] {
         let (mut disk, sb) = super::super::capacity_tests::fixture(1024);
-        let mut log = Journal::load(&mut disk, &sb, MAX_BLOCKS).unwrap();
+        let mut log = Journal::load(&mut disk, &sb, TEST_BLOCKS).unwrap();
         let mut trace = Trace {
             device: &mut disk,
             header: log.block(0).unwrap(),
@@ -177,7 +178,7 @@ fn journal_runs_split_at_escapes_and_home_gaps_and_stop_on_error() {
             &mut trace,
             &keys,
             &data,
-            &crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+            &crate::ext4::new_bitmap(TEST_BLOCKS as usize / 8, 0).unwrap(),
             0,
         );
         if fail_at != usize::MAX {

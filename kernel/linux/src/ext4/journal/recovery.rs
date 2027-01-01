@@ -385,6 +385,7 @@ mod tests {
     use super::super::capacity_tests::fixture;
     use super::*;
     use crate::ext4::AllocationMap;
+    use crate::ext4::TEST_BLOCKS;
 
     fn at(locations: &Locations, home: u32) -> u16 {
         #[cfg(keruba_dynamic_disk)]
@@ -473,12 +474,12 @@ mod tests {
     #[test]
     fn published_redo_retains_home_blocks_above_the_u16_range() {
         let (mut device, sb) = fixture(1024);
-        let mut log = Journal::load(&mut device, &sb, MAX_BLOCKS).unwrap();
+        let mut log = Journal::load(&mut device, &sb, TEST_BLOCKS).unwrap();
         let sequence = log.sequence;
-        let home = MAX_BLOCKS - 1;
+        let home = TEST_BLOCKS - 1;
         let low_word = home & u32::from(u16::MAX);
         assert_ne!(home, low_word);
-        let ordered: AllocationMap = crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap();
+        let ordered: AllocationMap = crate::ext4::new_bitmap(TEST_BLOCKS as usize / 8, 0).unwrap();
         let mut payload = [0x5a; BLOCK_SIZE];
         set(&mut payload, 0, MAGIC);
         log.publish(&mut device, &[home], &[payload], &ordered, 1)
@@ -487,18 +488,18 @@ mod tests {
         // The synchronous writer leaves its completed records in the ring.
         // Scan them from slot 1 to exercise the same home indexing as replay.
         #[cfg(keruba_dynamic_disk)]
-        let mut committed = Locations::new(MAX_BLOCKS as usize).unwrap();
+        let mut committed = Locations::new(TEST_BLOCKS as usize).unwrap();
         #[cfg(not(keruba_dynamic_disk))]
-        let mut committed = [0; MAX_BLOCKS as usize];
+        let mut committed = [0; TEST_BLOCKS as usize];
         #[cfg(keruba_dynamic_disk)]
-        let mut pending = Locations::new(MAX_BLOCKS as usize).unwrap();
+        let mut pending = Locations::new(TEST_BLOCKS as usize).unwrap();
         #[cfg(not(keruba_dynamic_disk))]
-        let mut pending = [0; MAX_BLOCKS as usize];
+        let mut pending = [0; TEST_BLOCKS as usize];
         {
             let mut reader = Reader {
                 device: &mut device,
                 journal: &log,
-                blocks: MAX_BLOCKS,
+                blocks: TEST_BLOCKS,
                 cursor: 1,
                 left: log.len - 1,
                 sequence,
@@ -519,12 +520,12 @@ mod tests {
     #[test]
     fn replay_commits_revokes_and_later_writes_per_home_block() {
         let (mut device, sb) = fixture(1024);
-        let log = Journal::load(&mut device, &sb, MAX_BLOCKS).unwrap();
+        let log = Journal::load(&mut device, &sb, TEST_BLOCKS).unwrap();
         let sequence = log.sequence;
         let seed = log.seed();
-        let rewritten = MAX_BLOCKS - 1;
-        let erased = MAX_BLOCKS - 2;
-        let retained = MAX_BLOCKS - 3;
+        let rewritten = TEST_BLOCKS - 1;
+        let erased = TEST_BLOCKS - 2;
+        let retained = TEST_BLOCKS - 3;
         let mut next = 1;
         let mut append = |generation: u32, kind, home| {
             let id = sequence.wrapping_add(generation);
@@ -578,17 +579,17 @@ mod tests {
         append(3, DESCRIPTOR, rewritten); // No commit for the suffix.
 
         #[cfg(keruba_dynamic_disk)]
-        let mut committed = Locations::new(MAX_BLOCKS as usize).unwrap();
+        let mut committed = Locations::new(TEST_BLOCKS as usize).unwrap();
         #[cfg(not(keruba_dynamic_disk))]
-        let mut committed = [0; MAX_BLOCKS as usize];
+        let mut committed = [0; TEST_BLOCKS as usize];
         #[cfg(keruba_dynamic_disk)]
-        let mut pending = Locations::new(MAX_BLOCKS as usize).unwrap();
+        let mut pending = Locations::new(TEST_BLOCKS as usize).unwrap();
         #[cfg(not(keruba_dynamic_disk))]
-        let mut pending = [0; MAX_BLOCKS as usize];
+        let mut pending = [0; TEST_BLOCKS as usize];
         let mut reader = Reader {
             device: &mut device,
             journal: &log,
-            blocks: MAX_BLOCKS,
+            blocks: TEST_BLOCKS,
             cursor: 1,
             left: log.len - 1,
             sequence,

@@ -892,7 +892,7 @@ pub(crate) mod wide_namespace {
         let table = inode_map + 1;
         let root_data = table + TABLE_BLOCKS;
         let resize_dind = root_data + 1;
-        let backups: Vec<_> = [1, 3, 5, 7, 9, 25, 27, 49, 81, 125, 243, 343]
+        let backups: Vec<_> = [1, 3, 5, 7, 9, 25, 27, 49, 81, 125, 243, 343, 625, 729]
             .into_iter()
             .filter(|&group| group < count)
             .collect();
@@ -971,7 +971,7 @@ pub(crate) mod wide_namespace {
             };
             // Linux can leave both on-disk maps uninitialized in an empty
             // sparse-super group, including its reserved descriptor block.
-            let lazy = matches!(group, 49 | 343) && group != count - 1;
+            let lazy = matches!(group, 49 | 343 | 729) && group != count - 1;
             if !lazy {
                 disk.block_mut(base + block_map).copy_from_slice(&blocks);
                 disk.block_mut(base + inode_map).copy_from_slice(&inodes);
@@ -1225,6 +1225,59 @@ pub(crate) mod wide_namespace {
         let desc = &mut disk.block_mut(2).as_chunks_mut::<64>().0[0];
         assert!(checksums.seal_block_bitmap(desc, &bitmap));
         assert!(checksums.seal_group(64, desc));
+        assert_eq!(Volume::open(&mut disk).err(), Some(EIO));
+    }
+    #[test]
+    fn persists_a_high_inode_after_the_former_group_limit() {
+        let mut disk = groups_image(731, 4097);
+        let mut volume = Volume::open(&mut disk).unwrap();
+        let last = 731 * BITMAP_BITS;
+        let last_group = 730 * BITMAP_BITS;
+        assert_eq!(volume.inodes(), last);
+        assert_eq!(volume.blocks(), last_group + 4097);
+        assert_eq!(volume.groups.count(), 731);
+        assert_eq!(volume.groups.descriptor_blocks(), 12);
+        assert_eq!(volume.inode_address(last), Ok((last_group + 2063, 3840)));
+        assert_eq!(volume.inode_address(last + 1), Err(ENOENT));
+        let backups = volume.groups.backup_starts();
+        assert_eq!(
+            backups[backups.len() - 2..],
+            [625 * BITMAP_BITS, 729 * BITMAP_BITS]
+        );
+        for &backup in &backups[backups.len() - 2..] {
+            assert!(!volume.is_data_block(backup + 12));
+            assert!(bit_set(&volume.block_bitmap, backup + 13));
+        }
+        let first = disk.contents[&1].clone();
+        let final_gdt = disk.contents[&12].clone();
+        volume.begin(&mut disk).unwrap();
+        volume
+            .replace(&mut disk, last, meta(S_IFREG | 0o600, 4, 1), b"high")
+            .unwrap();
+        volume.finish(&mut disk).unwrap();
+        assert_eq!(disk.contents[&1], first);
+        assert_ne!(disk.contents[&12], final_gdt);
+        let reopened = Volume::open(&mut disk).unwrap();
+        let mut block = [0; 4];
+        assert_eq!(reopened.read(&mut disk, last, 0, &mut block), Ok(4));
+        assert_eq!(&block, b"high");
+    }
+
+    #[test]
+    fn refuses_a_contiguous_descriptor_table_that_cannot_fit_in_group_zero() {
+        let mut disk = groups_image(64, BITMAP_BITS);
+        // There are 16,384 groups at this width, requiring 256 descriptor
+        // blocks. The superblock needs an additional block in group zero.
+        disk.blocks = 16_384 * 256;
+        let sb = &mut disk.block_mut(0)[SUPER..2 * SUPER];
+        put32(sb, 4, 16_384 * 256);
+        put32(sb, 0x20, 256);
+        put32(sb, 0x24, 256);
+        put32(sb, 0x28, 16);
+        put32(sb, 0, 16_384 * 16);
+        put32(sb, 0x10, 16_384 * 16 - 11);
+        put32(sb, 0x0c, 0);
+        assert!(Checksums::seal_super(sb));
         assert_eq!(Volume::open(&mut disk).err(), Some(EIO));
     }
 }

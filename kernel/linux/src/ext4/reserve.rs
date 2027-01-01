@@ -112,15 +112,29 @@ impl Volume {
                 Operation::Allocate | Operation::Zero => before.or(Some(true)),
             }
         };
-        let remap = touched.clone().any(|logical| {
-            let before = old_map.physical(logical).map(|(_, unwritten)| unwritten);
-            desired(logical, before) != before
-        });
+        let punch = request.operation == Operation::Punch;
+        let remap = if punch {
+            old_map.has_mapping_in(&whole)
+        } else {
+            touched.clone().any(|logical| {
+                let before = old_map.physical(logical).map(|(_, unwritten)| unwritten);
+                desired(logical, before) != before
+            })
+        };
         let mut bitmap = self.copy_block_bitmap()?;
         let mut updated_map = Map::new();
         let map = if remap {
             let end = old_map.end_block().max(u64::from(touched.end));
-            self.assign_pages(&mut bitmap, ino, &old_map, end, desired, &mut updated_map)?;
+            let new = if punch { 0..0 } else { touched.clone() };
+            self.assign_pages(
+                &mut bitmap,
+                ino,
+                &old_map,
+                end,
+                new,
+                desired,
+                &mut updated_map,
+            )?;
             inode.set_extent_payload(&updated_map);
             &updated_map
         } else {

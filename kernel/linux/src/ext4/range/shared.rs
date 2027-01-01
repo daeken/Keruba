@@ -31,6 +31,7 @@ impl Volume {
             ino,
             &old,
             old.end_block().max(u64::from(pages.end)),
+            pages.clone(),
             |logical, before| {
                 if pages.contains(&logical) {
                     Some(false)
@@ -115,7 +116,7 @@ impl Volume {
             while used < READ_PAGES
                 && let Some(&(offset, slot)) = pages.peek()
                 && let Ok((count, Some(block))) = page(offset)
-                && block == first + used as u32
+                && first.checked_add(used as u32) == Some(block)
             {
                 pages.next();
                 group[used] = (count, slot);

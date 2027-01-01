@@ -1293,8 +1293,8 @@
         {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let block_slot = groups.shape.block_slot(n)"},
         {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let inode_slot = groups.shape.inode_slot(n)"}
       ],
-      "use": "Mount and recovery compute group boundaries. Dynamic disks accept up to 512 groups. The fixed profiles enforce smaller limits.",
-      "scope": "kernel/linux/src/ext4/groups/geometry.rs, up to 512 ext4 block groups and 16,777,216 inodes",
+      "use": "Mount and recovery compute group boundaries. Dynamic disks derive their group count from the superblock. The fixed profiles enforce smaller limits.",
+      "scope": "kernel/linux/src/ext4/groups/geometry.rs, ext4 block groups and inode coordinates for low 32-bit counts",
       "status": "verified",
       "claim": "The shared geometry decision admits exactly the supported volume counts and group widths with the required alignment and inode total. The group count is the ceiling of the block count divided by the group width. Block intervals cover the volume through the short final group, each bitmap slice fits and is disjoint from its peers, and lookup maps valid one-based inode numbers to the corresponding group and slot. Decoding metadata, the calling code, bitmap contents, allocation and device I/O remain outside this claim.",
       "check": "python3 -B verification/ext4-groups/verify.py",

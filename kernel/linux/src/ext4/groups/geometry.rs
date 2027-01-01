@@ -1,16 +1,13 @@
-//! Common geometry and flat bitmap placement for up to 512 ext4 block groups.
+//! Geometry and flat bitmap placement for ext4's low 32-bit counts.
 
 use core::ops::Range;
 
 macro_rules! group_geometry_source {
     ($item:ident, $methods:ident, $facts:ident) => {
         $item! { const MIN_BLOCKS: u32 = 2048; }
-        $item! { const MAX_GROUPS: usize = 512; }
         $item! { const MAX_BITS_PER_GROUP: u32 = 32768; }
-        $item! { const MAX_BLOCKS: u32 = MAX_GROUPS as u32 * MAX_BITS_PER_GROUP; }
         $item! { const MIN_INODES: u32 = 256; }
         $item! { const EIO: i32 = 5; }
-        $item! { const EOPNOTSUPP: i32 = 95; }
 
         $item! {
             #[derive(Clone, Copy)]
@@ -25,8 +22,8 @@ macro_rules! group_geometry_source {
 
         $item! {
             fn group_at(bit: u32, width: u32) -> (group: usize)
-            [requires 1 <= width <= 32768, (bit as int) < 512 * width as int,
-             ensures group < 512, contains_bit(group as int, width as int, bit as int),
+            [requires 16 <= width <= 32768,
+             ensures group < 268435456, contains_bit(group as int, width as int, bit as int),
                      group as int + 1 == covering_groups(bit as int + 1, width as int),]
             {
                 let group = (bit / width) as usize;
@@ -36,32 +33,33 @@ macro_rules! group_geometry_source {
         }
 
         $item! {
-            fn group_offset(width: u32, n: usize) -> (offset: u32)
-            [requires width <= 32768, n <= 512,
-             ensures offset as int == n as int * width as int, offset <= 16777216,]
+            fn group_offset(width: u32, n: usize) -> (offset: u64)
+            [requires width <= 32768, n <= 16777216,
+             ensures offset as int == n as int * width as int, offset <= 549755813888,]
             {
                 $facts! { small_product_bound(n as int, width as int); }
-                (n as u32) * width
+                (n as u64) * (width as u64)
             }
         }
 
         $item! {
             fn bitmap_range(n: usize, width: u32) -> (range: Range<usize>)
-            [requires n < 512, 8 <= width <= 32768, width % 8 == 0,
+            [requires n < 16777216, 8 <= width <= 32768, width % 8 == 0,
+                      (n as int + 1) * (width as int / 8) <= 536875007,
              ensures bitmap_span(n, width, range),]
             {
                 let bytes = width / 8;
                 let start = group_offset(bytes, n);
                 let end = group_offset(bytes, n + 1);
-                $facts! { bitmap_bounds(n as int, bytes as int); }
+                $facts! { adjacent_product(n as int, bytes as int); }
                 Range { start: start as usize, end: end as usize }
             }
         }
 
         $item! {
             pub(super) fn descriptor_blocks(groups: usize) -> (blocks: usize)
-            [requires 0 < groups <= 512,
-             ensures blocks as int == (groups as int - 1) / 64 + 1, 1 <= blocks <= 8,]
+            [requires 0 < groups <= 16777216,
+             ensures blocks as int == (groups as int - 1) / 64 + 1, 1 <= blocks <= 262144,]
             {
                 (groups - 1) / 64 + 1
             }
@@ -69,8 +67,8 @@ macro_rules! group_geometry_source {
 
         $item! {
             pub(super) fn descriptor_slot(group: usize) -> (slot: (usize, usize))
-            [requires group < 512,
-             ensures slot.0 as int == group as int / 64, slot.0 < 8,
+            [requires group < 16777216,
+             ensures slot.0 as int == group as int / 64, slot.0 < 262144,
                      slot.1 as int == group as int % 64, slot.1 < 64,
                      slot.0 as int * 64 + slot.1 as int == group as int,]
             {
@@ -90,22 +88,20 @@ macro_rules! group_geometry_source {
                     -> (result: Result<Self, i32>)
                 [ensures geometry_result(blocks, per_group, inodes, ipg, result),]
                 {
-                    if blocks < MIN_BLOCKS || blocks > MAX_BLOCKS
+                    if blocks < MIN_BLOCKS
                         || per_group < 256 || per_group > MAX_BITS_PER_GROUP || per_group % 8 != 0
                         || ipg < 16 || ipg > MAX_BITS_PER_GROUP || ipg % 16 != 0
                     {
                         return Err(EIO);
                     }
-                    if blocks > (MAX_GROUPS as u32) * per_group {
-                        return Err(EOPNOTSUPP);
-                    }
                     let count = group_at(blocks - 1, per_group) + 1;
+                    $facts! { group_count_bound(blocks, per_group, count); }
                     let expected = group_offset(ipg, count);
                     $facts! {
                         assert(count as int == covering_groups(blocks as int, per_group as int));
                         assert(expected as int == covering_groups(blocks as int, per_group as int) * ipg as int);
                     }
-                    if inodes < MIN_INODES || inodes != expected {
+                    if inodes < MIN_INODES || inodes as u64 != expected {
                         return Err(EIO);
                     }
                     Ok(Self { blocks, per_group, inodes, ipg, count })
@@ -135,8 +131,8 @@ macro_rules! group_geometry_source {
                         block_bounds(self, n);
                         adjacent_product(n as int, self.per_group as int);
                     }
-                    let end = if next < self.blocks { next } else { self.blocks };
-                    Some(Range { start, end })
+                    let end = if next < self.blocks as u64 { next as u32 } else { self.blocks };
+                    Some(Range { start: start as u32, end })
                 }
 
                 pub(super) fn block_slot(self, n: usize) -> (result: Option<Range<usize>>)
@@ -144,6 +140,9 @@ macro_rules! group_geometry_source {
                 {
                     if n >= self.count {
                         return None;
+                    }
+                    $facts! {
+                        bitmap_volume_bound(n as int, self.count as int, self.per_group as int, self.blocks as int);
                     }
                     Some(bitmap_range(n, self.per_group))
                 }
@@ -154,9 +153,11 @@ macro_rules! group_geometry_source {
                     if n >= self.count {
                         return None;
                     }
-                    let range = bitmap_range(n, self.ipg);
-                    $facts! { inode_bitmap_bound(self, n, range.end); }
-                    Some(range)
+                    $facts! {
+                        adjacent_product(self.count as int - 1, self.ipg as int);
+                        bitmap_volume_bound(n as int, self.count as int, self.ipg as int, self.inodes as int);
+                    }
+                    Some(bitmap_range(n, self.ipg))
                 }
 
                 /// Return the owning group and zero-based index in its inode table.
@@ -167,15 +168,14 @@ macro_rules! group_geometry_source {
                         return None;
                     }
                     let bit = ino - 1;
-                    $facts! { inode_in_flat_map(self, bit); }
                     let group = group_at(bit, self.ipg);
+                    $facts! { inode_group_bound(self, bit, group); }
                     let first = group_offset(self.ipg, group);
                     $facts! {
-                        inode_group_bound(self, bit, group);
-                        assert(first <= bit);
+                        assert(first as int <= bit as int);
                         assert((bit as int) - (first as int) < self.ipg as int);
                     }
-                    Some((group, bit - first))
+                    Some((group, (bit as u64 - first) as u32))
                 }
             }
         }
@@ -312,7 +312,23 @@ mod tests {
     }
 
     #[test]
-    fn rejects_inconsistent_counts_alignment_and_excess_groups() {
+    fn rounds_the_last_group_without_wrapping_u32_coordinates() {
+        let geometry = Geometry::new(u32::MAX, 32768, 131072 * 32752, 32752).unwrap();
+        assert_eq!(geometry.count(), 131072);
+        assert_eq!(geometry.block_range(131071), Some(0xffff8000..u32::MAX));
+        assert_eq!(geometry.block_slot(131071), Some(0x1ffff000..0x20000000));
+        let last = 131072 * 32752;
+        assert_eq!(geometry.inode_location(last), Some((131071, 32751)));
+        assert_eq!(geometry.inode_location(last + 1), None);
+        assert_eq!(descriptor_blocks(131072), 2048);
+        assert_eq!(descriptor_slot(131071), (2047, 63));
+        let more_groups = Geometry::new(1048577, 2048, 131328, 256).unwrap();
+        assert_eq!(more_groups.count(), 513);
+        assert_eq!(more_groups.block_range(512), Some(1048576..1048577));
+    }
+
+    #[test]
+    fn rejects_inconsistent_counts_and_alignment() {
         for (blocks, per_group, inodes, ipg) in [
             (2047, 2048, 256, 256),
             (524289, 32768, 131072, 8192),
@@ -333,8 +349,8 @@ mod tests {
             );
         }
         assert_eq!(
-            Geometry::new(1048577, 2048, 131328, 256).err(),
-            Some(EOPNOTSUPP)
+            Geometry::new(u32::MAX, 32768, u32::MAX, 32768).err(),
+            Some(EIO)
         );
     }
 }

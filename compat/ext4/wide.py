@@ -66,7 +66,7 @@ exit 1
 '''
 
 
-def make_image(path, large):
+def make_image(path, size_gib):
     """Build on the host. None of the image contents need a privileged mount."""
     with tempfile.TemporaryDirectory(dir=path.parent) as folder:
         root = Path(folder)
@@ -76,11 +76,11 @@ def make_image(path, large):
             for n in range(1000):
                 (directory / f'f{n:03d}').touch()
         with path.open('xb') as f:
-            f.truncate((64 << 30) if large else (192 << 20))
-        # Limit written metadata on the sparse 64 GiB fixture. The larger
-        # format also exercises eight primary descriptor blocks.
+            f.truncate((size_gib << 30) if size_gib else (192 << 20))
+        # Keep sparse fixtures small on the host. A 128 GiB volume
+        # exercises 1,024 groups and sixteen primary descriptor blocks.
         options = (['-g', '32768', '-J', 'size=16', '-E', 'lazy_itable_init=1,lazy_journal_init=1']
-                   if large else ['-g', '8192', '-E', 'lazy_itable_init=0,lazy_journal_init=0'])
+                   if size_gib else ['-g', '8192', '-E', 'lazy_itable_init=0,lazy_journal_init=0'])
         subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-I', '256',
                         '-m', '0', '-N', '147456', *options,
                         '-O', fixture.NATIVE_MODERN + ',has_journal',
@@ -140,7 +140,7 @@ def run(args):
                 raise ValueError('a sparse copy is required for the larger fixture')
             shutil.copyfile(args.fixture, disk)
     else:
-        make_image(disk, args.large)
+        make_image(disk, args.size_gib)
     ino = inspect(disk, 'initial')
     print(f'Checking ext4 inode {ino}', flush=True)
     results = {}
@@ -178,7 +178,10 @@ def main():
     parser.add_argument('--kernel', type=Path, required=True, help='dynamic-disk,paired Image or x86-64 ELF')
     parser.add_argument('--linux-image', type=Path, default=Path.home() / 'keruba-oracle/6.12.121/out/Image')
     source = parser.add_mutually_exclusive_group()
-    source.add_argument('--large', action='store_true', help='build a sparse 64 GiB image on a sparse filesystem')
+    source.add_argument('--large', dest='size_gib', action='store_const', const=64,
+                        help='build a sparse 64 GiB image on a sparse filesystem')
+    source.add_argument('--size-gib', type=int, choices=(64, 128),
+                        help='build a sparse image of this size in GiB')
     source.add_argument('--fixture', type=Path, help='a clean copy of the original 135,000-file image')
     parser.add_argument('--timeout', type=int, default=1800)
     run(guest_profile.parse_args(parser))

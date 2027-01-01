@@ -4,6 +4,7 @@ use super::{BLOCK_SIZE, Device, EIO, INODE_SIZE, S_IFREG, get16, get32};
 
 pub(super) const INO: u32 = 7;
 
+#[cfg(not(keruba_dynamic_disk))]
 use super::groups::MAX_BACKUPS;
 const POINTER_SIZE: usize = size_of::<u32>();
 const POINTERS: usize = BLOCK_SIZE / POINTER_SIZE;
@@ -25,7 +26,11 @@ pub(super) fn validate(
     mut claim: impl FnMut(u32) -> Result<(), i32>,
 ) -> Result<(), i32> {
     let reserved = usize::from(reserved);
-    if inode.len() != INODE_SIZE || reserved > POINTERS || backups.len() > MAX_BACKUPS {
+    #[cfg(not(keruba_dynamic_disk))]
+    if backups.len() > MAX_BACKUPS {
+        return Err(EIO);
+    }
+    if inode.len() != INODE_SIZE || reserved > POINTERS || backups.len() > POINTERS {
         return Err(EIO);
     }
     let size = u64::from(get32(inode, 0x4)) | (u64::from(get32(inode, 0x6c)) << 32);

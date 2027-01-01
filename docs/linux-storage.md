@@ -77,9 +77,13 @@ volume formatted by a different tool can carry unsupported features.
 | `--modern` | Up to four groups, 8–512 MiB | Metadata checksums, 64-byte descriptors, flexible groups | Requires a clean disk |
 | `--journal` | Same limits as modern | Modern features and an internal JBD2 journal | A writable mount can replay supported transactions |
 
-- The optional `dynamic-disk` build accepts up to 512 groups with
-  32,768 blocks and 32,768 inode slots each. At 4 KiB per block this
-  gives at most 64 GiB and 16,777,216 inode numbers. Keruba still needs
+- The optional `dynamic-disk` build sizes its group tables from the
+  superblock. The volume determines its inode supply. The reader
+  supports 4 KiB blocks, up to 32,768 blocks and 32,768 inodes per
+  group, and 32-bit block and inode counts. That format bounds the
+  disk below 16 TiB. The contiguous descriptor table and its copies
+  must fit in their groups. Mounting also needs RAM for the block and
+  inode bitmaps, group records and directory traversal. Keruba needs
   enough free memory for all live names and inode records. It allocates
   reverse lookups in pages and reserves deletion records for persisted
   inodes. A disk with few files and many empty groups no longer needs a

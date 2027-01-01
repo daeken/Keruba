@@ -10,6 +10,7 @@ use self::alloc::vec::Vec;
 pub(super) trait Prior {
     fn nodes(&self) -> &[u32];
     fn data_at(&self, logical: u32) -> Option<(u32, bool)>;
+    /// Visit each mapped page in ascending logical order.
     fn for_each(&self, visit: impl FnMut(u32, u32) -> Result<(), i32>) -> Result<(), i32>;
 }
 
@@ -75,6 +76,7 @@ impl Volume {
             ino,
             old,
             blocks,
+            0..blocks as u32,
             |logical, prior| materialize(logical, prior == Some(false)).then_some(false),
             map,
         )
@@ -82,13 +84,14 @@ impl Volume {
 
     /// Determine which mappings survive before reusing any freed page.
     /// None is a hole, Some(true) is an unwritten reservation and
-    /// Some(false) is initialized data. Decisions depend on the old map.
+    /// Some(false) is initialized data. Only `new` may allocate a hole.
     pub(super) fn assign_pages(
         &self,
         bitmap: &mut AllocationMap,
         ino: u32,
         old: &impl Prior,
         blocks: u64,
+        new: core::ops::Range<u32>,
         desired: impl Fn(u32, Option<bool>) -> Option<bool>,
         map: &mut Map,
     ) -> Result<(), i32> {
@@ -107,16 +110,34 @@ impl Volume {
         for &physical in old.nodes() {
             set_bit(bitmap, physical, false);
         }
-        for logical in 0..blocks as u32 {
-            let prior = old.data_at(logical);
+        let blocks = blocks as u32;
+        let mut new = new.start.min(blocks)..new.end.min(blocks);
+        let mut assign = |logical, prior: Option<(u32, bool)>| {
             let Some(unwritten) = desired(logical, prior.map(|(_, unwritten)| unwritten)) else {
-                continue;
+                return Ok(());
             };
             let physical = match prior {
                 Some((block, _)) => block,
                 None => allocate(bitmap, self.blocks, &mut next_free)?,
             };
-            map.add_mapping(logical, physical, unwritten)?;
+            map.add_mapping(logical, physical, unwritten)
+        };
+        // Prior visits its mapped pages in logical order. Merge with the
+        // requested range so large holes cost no work or storage.
+        old.for_each(|logical, _| {
+            if logical >= blocks {
+                return Ok(());
+            }
+            while new.start < logical && !new.is_empty() {
+                assign(new.next().ok_or(EIO)?, None)?;
+            }
+            if new.start == logical {
+                new.next();
+            }
+            assign(logical, old.data_at(logical))
+        })?;
+        for logical in new {
+            assign(logical, None)?;
         }
         for index in 0..map.node_count() {
             let prior = old.nodes().get(index).copied();

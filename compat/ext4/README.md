@@ -195,7 +195,10 @@ python3 -B compat/ext4/wide.py --out target/wide-x86 --kernel path/to/keruba-lin
 
 The default disk is 192 MiB with six groups. On a host filesystem
 that supports sparse files, `--large` creates a sparse 64 GiB disk with
-512 groups and eight descriptor blocks. Creating either fixture briefly
+512 groups and eight descriptor blocks. Use `--size-gib 128` for
+1,024 groups and sixteen descriptor blocks. All three sizes passed on
+Arm and x86-64. A separate in-memory test persists and reopens inode
+23,953,408 of a 731-group volume. Creating each guest fixture briefly
 uses 135,000 empty files on the host. The test never mounts the guest
 disk on the host and never modifies an image supplied with `--fixture`.
 Use a pristine copy if reusing a fixture, since each test expects the
