@@ -37,6 +37,17 @@ COPIES = {
     '1-sync0': '127ce54076e31419196e071117929a45627a530f786c2ee3a444451c66c25846',
     '1-wait0': '0793bcdc100768eeb09f9a03dce69eed38e4f329e49efb28285ee425dc82857f',
 }
+FIRST_FLUSH = {
+    '4-direct': '6da66068709d222f963d6e9805d6e68c2509b814873e7c899b31e506e87fa2ad',
+    '4-sync': '0236ca2865b130c1225b04687afea64de727cc0781e9cdc7bf3f0a6cf3181dd1',
+    '2-sync': 'f8b3ef87dc85a541304a41f31b0e2c9dbc210b16cabfc3d677f325851d9f9b53',
+    '2-direct': '64d869a3b825a7da30bb65fa3a5c1c8fea26a52aa9dfe397dc30a353a1718b05',
+    '3-direct': '9e150fab907bfe208a42a78f9160ab4abc303843de476dd7f6dd4a13d2977f75',
+    '3-sync': '5277004d6cafff7e0a65fd8e8a173ba2e5dea7159ff65bfdd694d0fef397fc85',
+    '1-sync': 'c0f915a81ff3765209ad8b1989913f0d52ffe0bc78d22e25a00d0c43d06f6579',
+    '1-direct': '08b28f91f76adf614984eb04911499f38a87df800bad1462baf60dfb90d1ad7f',
+}
+WORKLOADS = {'1': 'aarch64-5858c7a', '2': 'x86_64-5bdd9ab', '3': 'aarch64-9facf89', '4': 'x86_64-203fcd0'}
 
 
 def plan(row, task):
@@ -193,7 +204,7 @@ class MountRepeat(unittest.TestCase):
         table = M['cases']()
         folder = ROOT / 'copy'
         self.assertEqual({p.name for p in folder.iterdir()}, {f'{key}.json.gz' for key in COPIES})
-        names = {'1': 'aarch64-5858c7a', '2': 'x86_64-5bdd9ab', '3': 'aarch64-9facf89', '4': 'x86_64-203fcd0'}
+        names = WORKLOADS
         labels = ['under 1 ms', '1–10 ms', '10–100 ms', '100 ms–1 s', '1–2 s',
                   '2–5 s', '5–15 s', '15–30 s', '30 s or more']
         previous, sync = None, {}
@@ -226,13 +237,59 @@ class MountRepeat(unittest.TestCase):
                               f"{stats['operations']:,} | {sum(bins[4:])} | {slowest} |", docs)
         self.assertEqual(set(sync), set(names))
 
+    def test_first_flush_in_each_original_workload_with_and_without_copy_sync(self):
+        table = M['cases']()
+        folder = ROOT / 'first-flush'
+        keys = {n + '-' + mode for n in WORKLOADS for mode in ('direct', 'sync')}
+        self.assertEqual(set(FIRST_FLUSH), keys)
+        self.assertEqual({p.name for p in folder.iterdir()}, {f'{key}.json.gz' for key in keys})
+        docs = (ROOT / 'README.md').read_text()
+        prior_end = 0
+        later_count = 0
+        for key, digest in FIRST_FLUSH.items():
+            with self.subTest(key=key):
+                data = gzip.decompress((folder / f'{key}.json.gz').read_bytes())
+                self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+                repeat = json.loads(data)
+                case, mode = key.split('-')
+                name = WORKLOADS[case]
+                row = table[name]
+                self.check_repeat(name, row, repeat, 'first-flush')
+                report = repeat['report']
+                host = report['host_io']
+                if mode == 'sync':
+                    obs = report['copy']
+                    self.assertEqual(obs, M['review_copy'](obs, {'mode': 'sync'}, row['disk_before_sha256'], host))
+                    self.assertGreater(obs['start'], prior_end)
+                else:
+                    self.assertNotIn('copy', report)
+                self.assertGreater(host['start'][0], prior_end)
+                prior_end = host['end'][0]
+
+                stats = report['block_latency']
+                sample = stats['first_flush']
+                self.assertLessEqual(sample['after_ns'], host['elapsed_ns'])
+                writes, flush = sample['write']['operations'], sample['flush']
+                # These eight captures isolate exactly one completed flush.
+                # The monitor can also return a batch on a different launch.
+                self.assertEqual((writes, flush['operations']), (1, 1))
+                self.assertEqual(sum(flush['bins'][4:]), int(mode == 'direct'))
+                later_count += stats['flush']['operations'] - flush['operations']
+                later = sum(stats['flush']['bins'][4:]) - sum(flush['bins'][4:])
+                self.assertEqual(later, 0)
+                self.assertIn(f"(first-flush/{key}.json.gz) | {writes:,} | {flush['operations']} | "
+                              f"{flush['total_ns'] / 1e6:,.3f} ms | {later} |", docs)
+
+        self.assertIn(f'All {later_count:,} later', docs)
+
     def check_repeat(self, name, row, repeat, group):
-        if group in ('latency', 'copy'):
+        if group in ('latency', 'copy', 'first-flush'):
             self.assertEqual(repeat['schema'], 'keruba-mount-latency/1')
             fields = repeat['latency']
             expected = (11, 1, 4) if row['arch'] == 'aarch64' else (9, 2, 1)
             self.assertEqual(tuple(fields['version'][k] for k in ('major', 'minor', 'micro')), expected)
-            summary = M['LATENCY']['review'](fields, repeat['launch_sha256'])
+            summary = M['LATENCY']['review'](fields, repeat['launch_sha256'],
+                                             first_flush=group == 'first-flush')
             self.assertEqual(summary, repeat['report']['block_latency'])
             base = M['LATENCY']['original'](repeat['launch']['argv'])
         else:
