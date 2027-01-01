@@ -132,7 +132,7 @@ fn wrong_idle_readback_stops_run_pair_with_worker_reply_unread() {
         .downcast_ref::<String>()
         .map(String::as_str)
         .or_else(|| refusal.downcast_ref::<&str>().copied());
-    assert_eq!(message, Some("invalid local pair transition"));
+    assert_eq!(message, Some("invalid paired handoff"));
     assert_eq!(tick.stops, 1);
     assert!(bank.mmu.pair_reads.borrow().is_empty());
     assert!(bank.busy(1));
@@ -154,4 +154,44 @@ fn wrong_idle_readback_stops_run_pair_with_worker_reply_unread() {
     bank.destroy(returned.space);
     bank.assert_drained();
     bank.park();
+}
+
+#[test]
+fn run_pair_preserves_both_frames_and_both_timing_records() {
+    use crate::memory::{Pair, test_bank};
+    with_timed_pair(|| {
+        let mut bank = test_bank();
+        bank.start_workers(2);
+        let space = bank.space().unwrap();
+        let (a, b, _) = partners();
+        let mut local = bank
+            .thread(&space, super::tests::sample_frame(11, 17))
+            .unwrap();
+        let worker = bank.bind(space, super::tests::sample_frame(22, 18));
+        let pair = Pair {
+            worker: worker.choice(a.owner),
+            local: local.choice(b.owner),
+        };
+        let mut tick = crate::Tick { stops: 0 };
+        let reply = bank.run_pair(pair, worker, &mut local, 2, &mut tick);
+        assert_eq!(reply.context.choice(a.owner), pair.worker);
+        assert_eq!(local.choice(b.owner), pair.local);
+        assert_eq!((reply.context.regs.pc, reply.context.regs.tls), (22, 18));
+        assert_eq!((local.regs.pc, local.regs.tls), (11, 17));
+        let stamps = |s: Slice| {
+            (
+                s.start - reply.sent,
+                s.end - reply.sent,
+                s.released - reply.sent,
+                s.irq,
+            )
+        };
+        assert_eq!(stamps(reply.worker), (20, 170, 180, false));
+        assert_eq!(stamps(reply.local), (100, 200, 300, false));
+        assert_eq!(tick.stops, 1);
+        assert!(bank.runs.may_access(pair.worker.root));
+        assert!(!bank.busy(1));
+        assert_eq!(bank.mmu.observed_root(), (None, bank.mmu.idle_table()));
+        bank.park();
+    });
 }

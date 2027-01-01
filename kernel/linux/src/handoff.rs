@@ -512,6 +512,8 @@ recovery_source!(recovery);
 paired_source!(methods, scan);
 #[cfg(any(test, feature = "paired"))]
 local_cycle_source!(methods);
+#[cfg(any(test, feature = "paired"))]
+pair_bridge_source!(recovery);
 
 #[cfg(test)]
 impl<C> Outstanding<C> {

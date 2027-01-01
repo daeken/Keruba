@@ -17,6 +17,10 @@ mod frame_ids;
 #[macro_use]
 #[path = "local_cycle.rs"]
 mod local_cycle;
+#[cfg(any(test, feature = "paired"))]
+#[macro_use]
+#[path = "pair_bridge.rs"]
+mod pair_bridge;
 #[path = "handoff.rs"]
 mod handoff;
 #[cfg(any(test, feature = "paired"))]

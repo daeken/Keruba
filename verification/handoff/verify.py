@@ -11,7 +11,28 @@ RECIPIENT = Path("kernel/linux/src/recipient.rs")
 PROOF = Path("verification/handoff/proof.rs")
 LOCAL = Path("kernel/linux/src/local_cycle.rs")
 MODEL = Path("verification/handoff/local.rs")
+BRIDGE = Path("kernel/linux/src/pair_bridge.rs")
+CHANNEL = Path("verification/handoff/bridge.rs")
 MUTATIONS = (
+    (BRIDGE, "post to the local processor", "engine.post(remote,", "engine.post(here,"),
+    (BRIDGE, "post the idle root", "remote, table, run.context", "remote, idle, run.context"),
+    (BRIDGE, "post the local register frame", "run.context.1.regs", "*regs"),
+    (BRIDGE, "omit the paired post", "engine.post(remote, table, run.context.1.regs);", ""),
+    (BRIDGE, "collect a waiting response before local validation", "let local = self.run_local",
+     "let _ = engine.complete(cpu); let local = self.run_local"),
+    (BRIDGE, "exchange the local root arguments", "here, table, idle, regs, engine)?", "here, idle, table, regs, engine)?"),
+    (BRIDGE, "skip the paired wait", "engine.await_worker(cpu, local.released);", ""),
+    (BRIDGE, "wait on CPU zero", "engine.await_worker(cpu,", "engine.await_worker(0,"),
+    (BRIDGE, "mark withdrawal at trap time", "cpu, local.released);", "cpu, local.end);"),
+    (BRIDGE, "collect from CPU zero", "engine.complete(cpu)?", "engine.complete(0)?"),
+    (BRIDGE, "discard the received ticket", "self.recover(cpu, receipt, frame)", "self.recover(cpu, remote, frame)"),
+    (BRIDGE, "recover on the local CPU", "self.recover(cpu, receipt, frame)", "self.recover(0, receipt, frame)"),
+    (BRIDGE, "recover with the local frame", "self.recover(cpu, receipt, frame)", "self.recover(cpu, receipt, *regs)"),
+    (BRIDGE, "exchange the two returned slices", "owner, context, worker, local", "owner, context, local, worker"),
+    (BRIDGE, "omit the returned pair", "Some((owner, context, worker, local))", "None"),
+    (CHANNEL, "lose a reply that arrived during the wait", "self.mail.ready = self.mail.later;", ""),
+    (CHANNEL, "leave a read reply available", "self.mail.ready.take()", "self.mail.ready"),
+    (CHANNEL, "give the local ticket to the paired transfer", "s.transfer_pair(remote, here,", "s.transfer_pair(here, remote,"),
     (LOCAL, "run without checking local ticket", "!self.holds_local(here) || ", ""),
     (LOCAL, "enter on idle table", " || table == idle", ""),
     (LOCAL, "skip local slot on entry", "slot != Some(here.slot) || ", ""),
@@ -156,8 +177,9 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "memory::", 80, extra_sources=(RECIPIENT, LOCAL, MODEL),
+    verify(SOURCE, PROOF, MUTATIONS, "memory::", 80, extra_sources=(RECIPIENT, LOCAL, MODEL, BRIDGE, CHANNEL),
            extra_filters=("recipient::", "scheduler::worker_tests::",
+                          "memory::handoff::local_tests::run_pair_preserves_both_frames_and_both_timing_records",
                           "memory::handoff::local_tests::stale_or_misdirected_local_entry_cannot_run",
                           "memory::handoff::local_tests::wrong_table_at_trap_or_after_withdrawal_keeps_both_reservations",
                           "memory::handoff::local_tests::observed_idle_releases_exactly_one_local_slot_before_worker_acceptance",

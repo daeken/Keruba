@@ -266,7 +266,11 @@ reply and checks the worker ticket, even if the worker finished first.
 The [withdrawal proof](../verification/handoff/README.md#withdrawing-two-attachments)
 covers the software ordering of receipts. A
 [local execution proof](../verification/handoff/README.md#checking-the-local-page-table)
-connects those receipts to the three observations. Hardware execution and
+connects those receipts to the three observations. The
+[paired dispatcher proof](../verification/handoff/README.md#collecting-a-paired-reply)
+requires successful local withdrawal even to read the mailbox. A missing
+or mismatched reply still leaves the worker reservation in place.
+Hardware execution and
 the effects of the barriers remain platform assumptions.
 
 CPU 0 restores and accounts for both threads before serving either

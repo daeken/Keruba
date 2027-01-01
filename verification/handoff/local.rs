@@ -24,6 +24,7 @@ enum Phase {
 
 struct LocalEngine<'a> {
     samples: Samples,
+    mail: Mailbox,
     phase: Phase,
     entered: Ghost<Option<Registers>>,
     token: &'a u64,
@@ -42,6 +43,7 @@ spec fn local_result(ticket: Option<Ticket>, here: Ticket, table: u64, idle: u64
     let stopped = ran && s.trapped == request;
     let withdrew = stopped && s.detached == (None, idle);
     &&& b.samples == s
+    &&& b.mail == a.mail
     &&& b.entered@ == if ran { Some(initial) } else { None }
     &&& saved == if ran { s.saved } else { initial }
     &&& b.phase == if withdrew { Phase::Released } else if stopped { Phase::Detached }

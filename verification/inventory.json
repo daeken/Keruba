@@ -772,7 +772,7 @@
       "id": "M4-LOCAL-WITHDRAWAL",
       "profiles": ["paired"],
       "call_sites": [
-        {"path": "kernel/linux/src/paired.rs", "anchor": ".run_local(here,"},
+        {"path": "kernel/linux/src/pair_bridge.rs", "anchor": ".run_local(here,"},
         {"path": "kernel/linux/src/paired.rs", "anchor": "self.mmu.observed_root()"},
         {"path": "kernel/linux/src/local_cycle.rs", "anchor": "self.withdraw_local(here)"}
       ],
@@ -782,6 +782,22 @@
       "claim": "Given an accurate local engine and the supplied user and idle tables, entry requires the exact held ticket, distinct tables and matching logical and physical selections. After the trap CPU 0 must observe its user table, request withdrawal and observe both an empty selection and the idle table. A refusal preserves both reservations and rejects even the right worker reply. On success only the local attachment is released, and only the exact worker return can then restore the saved context. Hardware invalidation, ordering, timer accuracy and the register adapter remain open.",
       "check": "python3 -B verification/handoff/verify.py",
       "depends_on": ["TOOL-VERUS", "M4-EXECUTION-RESERVATIONS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
+    },
+    {
+      "id": "M4-PAIRED-TRANSFER",
+      "profiles": ["paired"],
+      "call_sites": [
+        {"path": "kernel/linux/src/paired.rs", "anchor": ".transfer_pair(remote, here,"},
+        {"path": "kernel/linux/src/pair_bridge.rs", "anchor": "engine.post(remote, table, run.context.1.regs)"},
+        {"path": "kernel/linux/src/pair_bridge.rs", "anchor": "engine.complete(cpu)"},
+        {"path": "kernel/linux/src/pair_bridge.rs", "anchor": "self.recover(cpu, receipt, frame)"}
+      ],
+      "use": "CPU 0 posts the reserved worker frame and leaves the reply unread until its own attachment is gone.",
+      "scope": "kernel/linux/src/pair_bridge.rs, local_cycle.rs and handoff.rs with the paired engine in verification/handoff/bridge.rs",
+      "status": "conditionally_verified",
+      "claim": "For a valid bound pair, the linked dispatcher posts its worker ticket, table and saved frame. Local refusal leaves the mailbox unread and both reservations intact. After local release a missing or mismatched response leaves the root reserved. Only the matching reply returns the original worker context with its new registers and the two distinct sources of timing data. This depends on faithful engine and mailbox operations, frame projections and the supplied tables. It does not imply progress, physical invalidation or hardware publication order.",
+      "check": "python3 -B verification/handoff/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-LOCAL-WITHDRAWAL", "M4-WORKER-RETURN", "M4-MAILBOX-OWNERSHIP", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
     },
     {
       "id": "M4-MAILBOX-OWNERSHIP",
@@ -1496,7 +1512,7 @@
     {
       "id": "PO-M4-SMP",
       "state": "open",
-      "scope": "kernel/linux/src/{entry.S,workers.rs,exchange.rs,scheduler.rs,scheduler/paired.rs,selection.rs,platform.rs,memory.rs,paired.rs,x86} and crates/arch-aarch64",
+      "scope": "kernel/linux/src/{entry.S,workers.rs,exchange.rs,scheduler.rs,scheduler/paired.rs,selection.rs,platform.rs,memory.rs,paired.rs,pair_bridge.rs,local_cycle.rs,x86} and crates/arch-aarch64",
       "detail": "Show that the dispatcher moves the right live context into the verified reservation table and restores the recovered context to the same task. Connect the register and address-space projections in recovery to the actual machine state. Link the selection inputs and cursor to actual service state through signal delivery, retries and slot reuse. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Relate actual packet publication and acquisition to the checked value transfers. Link the request to the response across worker execution, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. For paired entry, link each receipt to actual withdrawal and both trap decisions to the original continuations, including exec and exit. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
     },
     {

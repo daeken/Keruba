@@ -516,7 +516,7 @@ We check Keruba in two different ways.
   and installs those pages is a separate question.
 
 The [proof inventory](docs/progress.md#proof-status) records **51 verified
-claims, 4 conditional claims and 18 specified without proof**. There are
+claims, 5 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
 or follow the [verification guide](docs/verification.md) to rerun the proofs.
@@ -551,7 +551,9 @@ The [worker return proof](verification/handoff/README.md#returning-to-a-live-thr
 checks a worker's reply against the saved thread and address space.
 On a mismatch the reservation stays intact. If two threads used the
 same page tables together, CPU 0 has to stop using them before it can
-accept the returned registers. A separate check restores the result
+accept the returned registers. The [paired dispatcher](verification/handoff/README.md#collecting-a-paired-reply)
+leaves even an early worker reply unread if the local check fails.
+A separate check restores the result
 only to the same live owner. The proof relies on accurate identities
 and on the platform saving the right registers.
 

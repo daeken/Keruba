@@ -1,6 +1,7 @@
 //! Synchronous shared-root user entry. Only this module owns the two
 //! register files and the bank while both CPUs may execute user code.
 //! The worker reservation holds the unique Space, including edit rights.
+use super::handoff::Ticket;
 use super::{Choice, Context, Memory, Slice, Space, ThreadContext, nanos, platform};
 
 #[derive(Clone, Copy)]
@@ -24,6 +25,21 @@ pub(super) struct LocalEngine<'a> {
 }
 
 impl LocalEngine<'_> {
+    pub(super) fn post(&mut self, remote: Ticket, table: u64, regs: super::Registers) {
+        platform::post(remote, table, regs);
+    }
+
+    pub(super) fn await_worker(&mut self, cpu: usize, _local_release: u64) {
+        platform::await_trap(cpu);
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::waited(_local_release);
+    }
+
+    pub(super) fn complete(&mut self, cpu: usize) -> Option<(Ticket, super::Registers, Slice)> {
+        platform::healthy();
+        platform::complete(cpu)
+    }
+
     pub(super) fn current(&self) -> (Option<usize>, u64) {
         self.mmu.observed_root()
     }
@@ -81,7 +97,6 @@ impl Memory {
         assert_eq!(local.binding, context.space.key);
         assert!(self.can_pair(pair, &context.space, owners));
         let sharing = context.space.sharing(owners);
-        let regs = context.regs;
 
         // Prepare both attachments before publication. CPU 0 loads the
         // same immutable user subtree the worker will install. Neither CPU
@@ -110,22 +125,17 @@ impl Memory {
             remote.generation,
             sent,
         );
-        platform::post(remote, table, regs);
         let mut engine = LocalEngine {
             mmu: &mut self.mmu,
             tick,
         };
-        let slice = self
+        let (owner, context, worker, local) = self
             .runs
-            .run_local(here, table, idle, &mut local.regs, &mut engine)
-            .expect("invalid local pair transition");
-        self.await_trap(remote.cpu, remote.task);
+            .transfer_pair(remote, here, table, idle, &mut local.regs, &mut engine)
+            .expect("invalid paired handoff");
+        self.authorize(&context.space);
         #[cfg(feature = "diagnostics")]
-        crate::diagnostics::waited(slice.released);
-        // The response is released only after the worker has switched
-        // to idle and completed its own invalidation. collect checks the
-        // exact CPU, epoch, principal, task, root and root generation.
-        let (owner, context, worker) = self.collect(remote.cpu).expect("paired worker");
+        crate::diagnostics::collected(remote.cpu, sent, worker.released);
         assert_eq!(owner, pair.worker.owner);
         ReturnedPair {
             context,
@@ -133,7 +143,7 @@ impl Memory {
             #[cfg(any(test, feature = "pair-stats"))]
             epoch: remote.epoch,
             worker,
-            local: slice,
+            local,
         }
     }
 }

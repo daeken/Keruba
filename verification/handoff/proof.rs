@@ -7,6 +7,10 @@
 mod local_cycle;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/pair_bridge.rs"]
+mod pair_bridge;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/handoff.rs"]
 mod production;
 
@@ -106,6 +110,7 @@ mod checked {
     paired_source!(checked_methods, checked_scan);
     recovery_source!(checked_recovery);
     include!("local.rs");
+    include!("bridge.rs");
 
     verus! {
 
