@@ -184,15 +184,19 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fd::Target;
+    use crate::fd::{FileLimit, Target};
 
     #[test]
     fn whole_records_have_monotonic_cursors_and_separate_reader_positions() {
         let mut files = Files::new();
         let mut fds = Fds::new();
-        let first = files.install(&mut fds, Target::Console, 0, false).unwrap();
-        let second = files.install(&mut fds, Target::Console, 0, false).unwrap();
-        let dup = files.dup(&mut fds, first).unwrap();
+        let first = files
+            .install(&mut fds, FileLimit::INITIAL, Target::Console, 0, false)
+            .unwrap();
+        let second = files
+            .install(&mut fds, FileLimit::INITIAL, Target::Console, 0, false)
+            .unwrap();
+        let dup = files.dup(&mut fds, FileLimit::INITIAL, first).unwrap();
         let mut out = [0; 128];
         files.boot_log(1520);
         let message = b"<5>one\x01\\two\n";

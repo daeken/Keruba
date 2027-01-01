@@ -2,14 +2,21 @@
 use super::*;
 
 impl Files {
-    pub fn inotify_init(&mut self, fds: &mut Fds, fs: &mut Vfs<'_>, flags: u32) -> Result<i32> {
+    pub fn inotify_init(
+        &mut self,
+        fds: &mut Fds,
+        limit: FileLimit,
+        fs: &mut Vfs<'_>,
+        flags: u32,
+    ) -> Result<i32> {
         if flags & !(O_NONBLOCK | O_CLOEXEC) != 0 {
             return Err(EINVAL);
         }
-        self.check_install(fds)?;
+        self.check_install(fds, limit)?;
         let id = fs.inotify_init()?;
         let result = self.install_named(
             fds,
+            limit,
             Target::Event(EventTarget::Inotify(id)),
             flags,
             flags & O_CLOEXEC != 0,
@@ -33,9 +40,16 @@ mod tests {
         let mut files = Files::new();
         let mut parent = Fds::new();
         let fd = files
-            .inotify_init(&mut parent, &mut fs, O_NONBLOCK | O_CLOEXEC)
+            .inotify_init(
+                &mut parent,
+                FileLimit::INITIAL,
+                &mut fs,
+                O_NONBLOCK | O_CLOEXEC,
+            )
             .unwrap();
-        let alias = files.dup_min(&mut parent, fd, 0, false).unwrap();
+        let alias = files
+            .dup_min(&mut parent, FileLimit::INITIAL, fd, 0, false)
+            .unwrap();
         let mut child = files.fork(&parent).unwrap();
         let Target::Event(EventTarget::Inotify(id)) = files.target(&child, alias).unwrap() else {
             panic!("inotify fd");
@@ -52,7 +66,9 @@ mod tests {
         assert_eq!(i32::from_le_bytes(record[..4].try_into().unwrap()), watch);
         files.close(&mut child, alias, &mut fs, |_| {}).unwrap();
         assert_eq!(fs.inotify_first(id, &mut record), Err(EBADF));
-        let new = files.inotify_init(&mut parent, &mut fs, 0).unwrap();
+        let new = files
+            .inotify_init(&mut parent, FileLimit::INITIAL, &mut fs, 0)
+            .unwrap();
         assert_eq!(
             files.target(&parent, new),
             Ok(Target::Event(EventTarget::Inotify(id)))

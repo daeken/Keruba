@@ -87,9 +87,11 @@ impl Kernel<'_> {
         if self.pidfd_state(pid).is_none() {
             return Err(ESRCH);
         }
+        let limit = self.process().nofile;
         self.files
             .pidfd_open(
                 &mut self.tables[self.tasks[self.current].fd_table],
+                limit,
                 pid,
                 flags,
             )

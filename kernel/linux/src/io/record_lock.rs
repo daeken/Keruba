@@ -91,7 +91,7 @@ impl Kernel<'_> {
 mod tests {
     use super::*;
     use crate::test_support::{USER, kernel, syscall};
-    use keruba_linux::layout::PAGE;
+    use keruba_linux::{fd::FileLimit, layout::PAGE};
 
     fn fcntl(kernel: &mut Kernel<'_>, fd: i32, cmd: usize) -> Result<usize> {
         syscall(kernel, (25, 72), [fd as usize, cmd, USER, 0, 0, 0])
@@ -119,11 +119,11 @@ mod tests {
         let fds = &mut kernel.tables[kernel.tasks[0].fd_table];
         let held = kernel
             .files
-            .install(fds, Target::File(node), 2, false)
+            .install(fds, FileLimit::INITIAL, Target::File(node), 2, false)
             .unwrap();
         let other = kernel
             .files
-            .install(fds, Target::File(node), 2, false)
+            .install(fds, FileLimit::INITIAL, Target::File(node), 2, false)
             .unwrap();
 
         let mut lock = [0; SIZE];

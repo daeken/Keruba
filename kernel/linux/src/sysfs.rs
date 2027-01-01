@@ -254,7 +254,8 @@ impl Kernel<'_> {
         } else {
             base
         };
-        self.files.check_install(self.fds())?;
+        self.files
+            .check_install(self.fds(), self.process().nofile)?;
 
         self.fs.set_now(self.now());
         let magic = if resolve.unrestricted() {
@@ -326,9 +327,11 @@ impl Kernel<'_> {
         if !path_only && self.fs.ext4_fits(node, None) {
             self.disk.cache(&mut self.fs, node)?;
         }
+        let limit = self.process().nofile;
         if let Some(link) = name {
             return self.files.install_file(
                 &mut self.tables[self.tasks[self.current].fd_table],
+                limit,
                 &mut self.fs,
                 link,
                 saved_flags,
@@ -381,6 +384,7 @@ impl Kernel<'_> {
         }
         let installed = self.files.install(
             &mut self.tables[self.tasks[self.current].fd_table],
+            limit,
             target,
             saved_flags,
             flags & fd::O_CLOEXEC != 0,
@@ -451,7 +455,8 @@ impl Kernel<'_> {
         if flags & !(fd::O_ACCMODE | O_NOCTTY | fd::O_NONBLOCK | fd::O_CLOEXEC) != 0 {
             return Err(EINVAL);
         }
-        self.files.check_install(self.fds())?;
+        self.files
+            .check_install(self.fds(), self.process().nofile)?;
         let node = self.files.ptys.slave_node(id)?;
         self.fs.retain(node)?;
         match self.install_open_node(node, None, flags, (flags & !OPEN_ONLY) | O_LARGEFILE, false) {

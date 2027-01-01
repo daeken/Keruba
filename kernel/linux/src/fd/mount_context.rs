@@ -1,5 +1,5 @@
 //! Shared open descriptions for the bounded tmpfs filesystem contexts.
-use super::{EBADF, EINVAL, ENFILE, EventTarget, Fds, Files, Result, Target};
+use super::{EBADF, EINVAL, ENFILE, EventTarget, Fds, FileLimit, Files, Result, Target};
 use crate::vfs::{Node, Vfs, tmpfs::Options};
 
 pub(super) const CONTEXTS: usize = 8;
@@ -43,8 +43,8 @@ impl Context {
 }
 
 impl Files {
-    pub fn fsopen_tmpfs(&mut self, fds: &mut Fds, cloexec: bool) -> Result<i32> {
-        self.check_install(fds)?;
+    pub fn fsopen_tmpfs(&mut self, fds: &mut Fds, limit: FileLimit, cloexec: bool) -> Result<i32> {
+        self.check_install(fds, limit)?;
         let id = self
             .mount_contexts
             .iter()
@@ -52,6 +52,7 @@ impl Files {
             .ok_or(ENFILE)?;
         let fd = self.install_named(
             fds,
+            limit,
             Target::Event(EventTarget::MountContext(id)),
             2,
             cloexec,
@@ -101,8 +102,10 @@ mod tests {
         let mut fs = Vfs::new(&mut arena);
         let mut files = Files::new();
         let mut parent = Fds::new();
-        let fd = files.fsopen_tmpfs(&mut parent, true).unwrap();
-        let alias = files.dup(&mut parent, fd).unwrap();
+        let fd = files
+            .fsopen_tmpfs(&mut parent, FileLimit::INITIAL, true)
+            .unwrap();
+        let alias = files.dup(&mut parent, FileLimit::INITIAL, fd).unwrap();
         let root = fs
             .create_detached_tmpfs(b"private", Options::default())
             .unwrap();
@@ -116,7 +119,9 @@ mod tests {
         assert!(fs.stat(root).is_ok());
         files.close(&mut child, alias, &mut fs, |_| {}).unwrap();
         assert!(fs.stat(root).is_err());
-        let new = files.fsopen_tmpfs(&mut child, false).unwrap();
+        let new = files
+            .fsopen_tmpfs(&mut child, FileLimit::INITIAL, false)
+            .unwrap();
         assert!(matches!(
             files.mount_context(&child, new).unwrap().phase,
             Phase::Configure

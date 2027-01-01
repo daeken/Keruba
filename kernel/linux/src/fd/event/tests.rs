@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    fd::{FD_CLOEXEC, Fds, Files, O_CLOEXEC, O_NONBLOCK, Target},
+    fd::{FD_CLOEXEC, Fds, FileLimit, Files, O_CLOEXEC, O_NONBLOCK, Target},
     vfs::Vfs,
 };
 
@@ -30,9 +30,15 @@ fn counter_shares_state_and_interest_until_the_last_description_reference() {
     let mut vfs = Vfs::new(&mut arena);
     let mut files = Files::new();
     let mut parent = Fds::new();
-    let poller = files.epoll_create1(&mut parent, 0).unwrap();
-    let fd = files.eventfd2(&mut parent, 0, 1 | O_NONBLOCK).unwrap();
-    let duplicate = files.dup_min(&mut parent, fd, 0, true).unwrap();
+    let poller = files
+        .epoll_create1(&mut parent, FileLimit::INITIAL, 0)
+        .unwrap();
+    let fd = files
+        .eventfd2(&mut parent, FileLimit::INITIAL, 0, 1 | O_NONBLOCK)
+        .unwrap();
+    let duplicate = files
+        .dup_min(&mut parent, FileLimit::INITIAL, fd, 0, true)
+        .unwrap();
     let mut child = files.fork(&parent).unwrap();
     assert_eq!(files.getfd(&child, duplicate), Ok(FD_CLOEXEC));
 
@@ -55,7 +61,9 @@ fn counter_shares_state_and_interest_until_the_last_description_reference() {
     files.close(&mut parent, fd, &mut vfs, |_| {}).unwrap();
     files.close_exec(&mut parent, &mut vfs, |_| {}).unwrap();
 
-    let replacement = files.eventfd2(&mut parent, 1, O_CLOEXEC).unwrap();
+    let replacement = files
+        .eventfd2(&mut parent, FileLimit::INITIAL, 1, O_CLOEXEC)
+        .unwrap();
     assert_eq!(replacement, fd);
     let fresh = Event {
         mask: u32::from(POLLIN),
@@ -83,13 +91,17 @@ fn counter_shares_state_and_interest_until_the_last_description_reference() {
     assert_eq!(collect(&mut files, &parent, poller, 2), [fresh]);
 
     // A freed counter ID can be reused without bringing its old watches back.
-    let reused = files.eventfd2(&mut parent, 1, 0).unwrap();
+    let reused = files
+        .eventfd2(&mut parent, FileLimit::INITIAL, 1, 0)
+        .unwrap();
     assert_eq!(event(&files, &parent, reused), source);
     assert_eq!(collect(&mut files, &parent, poller, 2), [fresh]);
     files.close(&mut parent, poller, &mut vfs, |_| {}).unwrap();
     assert_eq!(collect(&mut files, &child, poller, 2), [fresh]);
     files.close(&mut child, poller, &mut vfs, |_| {}).unwrap();
-    let new_poller = files.epoll_create1(&mut parent, 0).unwrap();
+    let new_poller = files
+        .epoll_create1(&mut parent, FileLimit::INITIAL, 0)
+        .unwrap();
     assert!(collect(&mut files, &parent, new_poller, 2).is_empty());
 }
 
@@ -99,8 +111,10 @@ fn edge_triggered_pipe_wakes_on_new_input_and_peer_close() {
     let mut vfs = Vfs::new(&mut arena);
     let mut files = Files::new();
     let mut fds = Fds::new();
-    let epoll = files.epoll_create1(&mut fds, 0).unwrap();
-    let (read, write) = files.pipe2(&mut fds, 0).unwrap();
+    let epoll = files
+        .epoll_create1(&mut fds, FileLimit::INITIAL, 0)
+        .unwrap();
+    let (read, write) = files.pipe2(&mut fds, FileLimit::INITIAL, 0).unwrap();
     let interest = Event {
         mask: u32::from(POLLIN) | EPOLLET,
         data: 7,
@@ -134,9 +148,13 @@ fn edge_triggered_pipe_wakes_on_new_input_and_peer_close() {
 fn level_triggered_delivery_rotates_and_nested_graph_is_bounded() {
     let mut files = Files::new();
     let mut fds = Fds::new();
-    let pollers = core::array::from_fn::<_, 6, _>(|_| files.epoll_create1(&mut fds, 0).unwrap());
-    let source = files.eventfd2(&mut fds, 1, 0).unwrap();
-    let other = files.eventfd2(&mut fds, 1, 0).unwrap();
+    let pollers = core::array::from_fn::<_, 6, _>(|_| {
+        files
+            .epoll_create1(&mut fds, FileLimit::INITIAL, 0)
+            .unwrap()
+    });
+    let source = files.eventfd2(&mut fds, FileLimit::INITIAL, 1, 0).unwrap();
+    let other = files.eventfd2(&mut fds, FileLimit::INITIAL, 1, 0).unwrap();
     let watch = |id| {
         Control::Add(Event {
             mask: u32::from(POLLIN),
@@ -193,8 +211,12 @@ fn signal_and_timer_descriptions_share_state_across_fork_and_restart_clean_on_re
     let mut vfs = Vfs::new(&mut arena);
     let mut files = Files::new();
     let mut parent = Fds::new();
-    let timer = files.timerfd_create(&mut parent, 1, 0).unwrap();
-    let signal = files.signalfd4(&mut parent, -1, 1 << 9, 0, 1).unwrap();
+    let timer = files
+        .timerfd_create(&mut parent, FileLimit::INITIAL, 1, 0)
+        .unwrap();
+    let signal = files
+        .signalfd4(&mut parent, FileLimit::INITIAL, -1, 1 << 9, 0, 1)
+        .unwrap();
     let timer_target = event(&files, &parent, timer);
     let signal_target = event(&files, &parent, signal);
     let EventTarget::Timer(timer_id) = timer_target else {
@@ -220,8 +242,13 @@ fn signal_and_timer_descriptions_share_state_across_fork_and_restart_clean_on_re
         .unwrap();
 
     let mut child = files.fork(&parent).unwrap();
-    let alias = files.dup_min(&mut child, signal, 0, false).unwrap();
-    assert_eq!(files.signalfd4(&mut child, alias, 1 << 16, 0, 2), Ok(alias));
+    let alias = files
+        .dup_min(&mut child, FileLimit::INITIAL, signal, 0, false)
+        .unwrap();
+    assert_eq!(
+        files.signalfd4(&mut child, FileLimit::INITIAL, alias, 1 << 16, 0, 2),
+        Ok(alias)
+    );
     assert_eq!(files.signalfd_mask(signal_id), Ok(1 << 16));
     files.close_all(&mut parent, &mut vfs, |_| {}).unwrap();
     let now = ClockSample {
@@ -234,8 +261,12 @@ fn signal_and_timer_descriptions_share_state_across_fork_and_restart_clean_on_re
     assert_eq!(files.timerfd_read(timer_id, now), Err(EAGAIN));
     files.close_all(&mut child, &mut vfs, |_| {}).unwrap();
 
-    let timer = files.timerfd_create(&mut parent, 1, 0).unwrap();
-    let signal = files.signalfd4(&mut parent, -1, 1 << 11, 0, 1).unwrap();
+    let timer = files
+        .timerfd_create(&mut parent, FileLimit::INITIAL, 1, 0)
+        .unwrap();
+    let signal = files
+        .signalfd4(&mut parent, FileLimit::INITIAL, -1, 1 << 11, 0, 1)
+        .unwrap();
     assert_eq!(event(&files, &parent, timer), timer_target);
     assert_eq!(event(&files, &parent, signal), signal_target);
     assert_eq!(

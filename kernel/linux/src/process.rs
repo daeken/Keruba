@@ -125,7 +125,7 @@ impl Kernel<'_> {
         let parent_result = if flags & PIDFD != 0 {
             match self
                 .files
-                .pidfd_open(&mut self.tables[parent.fd_table], pid, 0)
+                .pidfd_open(&mut self.tables[parent.fd_table], process.nofile, pid, 0)
             {
                 Ok(fd) => fd,
                 Err(error) => {
@@ -425,7 +425,6 @@ impl Kernel<'_> {
         process.departed.add(task.usage);
 
         if let Some(mut fds) = detached.files {
-            assert_eq!(fds.limit, process.nofile);
             self.files
                 .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
                 .unwrap();
@@ -451,10 +450,6 @@ impl Kernel<'_> {
         self.processes.assert_owners(&self.tasks);
         for task in self.tasks.iter().filter(|t| t.active()) {
             assert!(self.tables[task.fd_table].record_owner_is(task.fd_table.identity()));
-            assert_eq!(
-                self.tables[task.fd_table].limit,
-                self.processes[task.group].nofile
-            );
         }
     }
 

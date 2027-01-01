@@ -76,7 +76,13 @@ mod tests {
         let key = k.task().fd_table;
         let fd = k
             .files
-            .install(&mut k.tables[key], fd::Target::Console, 2, false)
+            .install(
+                &mut k.tables[key],
+                fd::FileLimit::INITIAL,
+                fd::Target::Console,
+                2,
+                false,
+            )
             .unwrap();
         use crate::test_support::USER;
         let clone = [0x3d0f00, USER + 4096, USER + 64, USER + 128, USER + 68, 0];
@@ -102,7 +108,13 @@ mod tests {
         let key = k.task().fd_table;
         let fd = k
             .files
-            .install(&mut k.tables[key], fd::Target::Console, 2, false)
+            .install(
+                &mut k.tables[key],
+                fd::FileLimit::INITIAL,
+                fd::Target::Console,
+                2,
+                false,
+            )
             .unwrap();
         let extra = k.tables.share(key);
         let free = k.tables.vacant().unwrap();

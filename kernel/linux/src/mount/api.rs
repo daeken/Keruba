@@ -68,9 +68,11 @@ impl Kernel<'_> {
             // Preserve the existing capability probe and legacy mount fallback.
             return Err(ENOSYS);
         }
+        let limit = self.process().nofile;
         self.files
             .fsopen_tmpfs(
                 &mut self.tables[self.tasks[self.current].fd_table],
+                limit,
                 flags != 0,
             )
             .map(|fd| fd as usize)
@@ -182,18 +184,19 @@ impl Kernel<'_> {
             return Err(EINVAL);
         }
         let options = attrs_to_flags(attr) | atime_flags(attr)?;
+        let limit = self.process().nofile;
         let fds = &mut self.tables[self.tasks[self.current].fd_table];
         let root = match self.files.mount_context(fds, fd)?.phase {
             Phase::Created(root) => root,
             Phase::Configure => return Err(EINVAL),
             Phase::Mounted(_) => return Err(BUSY),
         };
-        self.files.check_install(fds)?;
+        self.files.check_install(fds, limit)?;
         self.fs.set_tmpfs_flags(root, options, MS_ATIME)?;
         self.fs.retain(root)?;
         let new = match self
             .files
-            .install(fds, Target::File(root), O_PATH, flags != 0)
+            .install(fds, limit, Target::File(root), O_PATH, flags != 0)
         {
             Ok(fd) => fd,
             Err(error) => {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::{USER, install_next_image, kernel, syscall};
+use keruba_linux::fd::FileLimit;
 
 mod anonymous;
 mod files;
@@ -170,7 +171,9 @@ fn shutdown_drains_waits_and_shared_tables_even_after_leader_exit() {
     k.fs.publish_task(0, 1);
     let fds = k.task().fd_table;
     let mm = k.task().mm;
-    k.files.pipe2(&mut k.tables[fds], 0).unwrap();
+    k.files
+        .pipe2(&mut k.tables[fds], FileLimit::INITIAL, 0)
+        .unwrap();
     syscall(&mut k, (19, 290), [0; 6]).unwrap(); // eventfd2
     syscall(&mut k, (20, 291), [0; 6]).unwrap(); // epoll_create1
 
@@ -251,7 +254,9 @@ fn shutdown_rejects_wrong_live_thread_slots_even_at_the_right_count() {
 fn shutdown_rejects_orphaned_pipe_descriptions() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);
-    k.files.pipe2(&mut crate::Fds::new(), 0).unwrap();
+    k.files
+        .pipe2(&mut crate::Fds::new(), FileLimit::INITIAL, 0)
+        .unwrap();
     k.drain_tasks();
 }
 

@@ -612,7 +612,7 @@ impl Kernel<'_> {
     }
     fn ppoll(&mut self, a: [usize; 6], timeout: crate::system::RelativeTimeout) -> Result<usize> {
         let n = a[1];
-        if n > self.fds().nofile().0 as usize {
+        if n > self.process().nofile.soft() {
             return Err(EINVAL);
         }
         let mut raw = [0; fd::MAX_FDS * 8];
@@ -866,18 +866,23 @@ impl Kernel<'_> {
         let fd = a[0] as i32;
         let i = self.current;
         match num {
-            23 => Ok(self
-                .files
-                .dup(&mut self.tables[self.tasks[i].fd_table], fd)? as usize),
+            23 => Ok(self.files.dup(
+                &mut self.tables[self.tasks[i].fd_table],
+                self.processes[self.tasks[i].group].nofile,
+                fd,
+            )? as usize),
             24 => {
                 if a[2] & !(O_CLOEXEC as usize) != 0 {
                     return Err(EINVAL);
                 }
                 Ok(self.files.dup_to(
                     &mut self.tables[self.tasks[i].fd_table],
-                    fd,
-                    a[1] as i32,
-                    a[2] != 0,
+                    self.processes[self.tasks[i].group].nofile,
+                    fd::DupTo {
+                        old: fd,
+                        new: a[1] as i32,
+                        cloexec: a[2] != 0,
+                    },
                     &mut self.fs,
                     |id| self.net.close(id),
                 )? as usize)
@@ -885,9 +890,13 @@ impl Kernel<'_> {
             25 => {
                 let fds = &mut self.tables[self.tasks[i].fd_table];
                 match a[1] as i32 {
-                    0 | 1030 => {
-                        Ok(self.files.dup_min(fds, fd, a[2] as i32, a[1] == 1030)? as usize)
-                    }
+                    0 | 1030 => Ok(self.files.dup_min(
+                        fds,
+                        self.processes[self.tasks[i].group].nofile,
+                        fd,
+                        a[2] as i32,
+                        a[1] == 1030,
+                    )? as usize),
                     1 => Ok(self.files.getfd(fds, fd)? as usize),
                     2 => self.files.setfd(fds, fd, a[2] as u32).map(|_| 0),
                     3 => Ok(self.files.getfl(fds, fd)? as usize),
@@ -939,9 +948,11 @@ impl Kernel<'_> {
                 .map(|_| 0),
             59 => {
                 self.check_write(a[0], 8)?;
-                let (r, w) = self
-                    .files
-                    .pipe2(&mut self.tables[self.tasks[i].fd_table], a[1] as u32)?;
+                let (r, w) = self.files.pipe2(
+                    &mut self.tables[self.tasks[i].fd_table],
+                    self.processes[self.tasks[i].group].nofile,
+                    a[1] as u32,
+                )?;
                 self.copyout(a[0], &r.to_le_bytes())?;
                 self.copyout(a[0] + 4, &w.to_le_bytes())?;
                 Ok(0)

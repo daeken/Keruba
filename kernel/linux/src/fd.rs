@@ -212,12 +212,16 @@ impl Pipe {
     }
 }
 
-/// One process limit, mirrored in its live tables for allocation checks.
+/// A process's RLIMIT_NOFILE, supplied when allocating a descriptor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileLimit([u16; 2]);
 
 impl FileLimit {
     pub const INITIAL: Self = Self([MAX_FDS as u16; 2]);
+
+    pub fn soft(self) -> usize {
+        usize::from(self.0[0])
+    }
 
     pub fn pair(self) -> (u64, u64) {
         let [soft, hard] = self.0;
@@ -236,9 +240,15 @@ impl FileLimit {
     }
 }
 
+/// The three user-visible arguments to a fixed-position duplication.
+pub struct DupTo {
+    pub old: i32,
+    pub new: i32,
+    pub cloexec: bool,
+}
+
 pub struct Fds {
     entries: [Option<Descriptor>; MAX_FDS],
-    pub limit: FileLimit,
     // Files sharing a table share classic POSIX locks. The PID printed by
     // F_GETLK belongs to the operation that established a range.
     record_owner: Option<(usize, u64)>,
@@ -247,7 +257,6 @@ impl Fds {
     pub const fn new() -> Self {
         Self {
             entries: [None; MAX_FDS],
-            limit: FileLimit::INITIAL,
             record_owner: None,
         }
     }
@@ -266,18 +275,6 @@ impl Fds {
     #[cfg(feature = "diagnostics")]
     pub fn diagnostic_usage(&self) -> (usize, usize) {
         (self.entries.iter().filter(|d| d.is_some()).count(), MAX_FDS)
-    }
-
-    pub fn nofile(&self) -> (u64, u64) {
-        self.limit.pair()
-    }
-
-    pub fn set_nofile(&mut self, soft: u64, hard: u64) -> Result<()> {
-        self.limit.set(soft, hard)
-    }
-
-    fn allocation_end(&self) -> usize {
-        self.nofile().0 as usize
     }
 }
 impl Default for Fds {
@@ -356,8 +353,8 @@ impl Files {
             .and_then(Option::as_mut)
             .ok_or(EBADF)
     }
-    fn free_fd(fds: &Fds, min: usize) -> Result<usize> {
-        (min..fds.allocation_end())
+    fn free_fd(fds: &Fds, limit: FileLimit, min: usize) -> Result<usize> {
+        (min..limit.soft())
             .find(|&i| fds.entries[i].is_none())
             .ok_or(EMFILE)
     }
@@ -367,8 +364,8 @@ impl Files {
 
     /// Check capacity before opening a file that may create or truncate it.
     /// The caller holds the operation gate through the subsequent install.
-    pub fn check_install(&self, fds: &Fds) -> Result<()> {
-        Self::free_fd(fds, 0)?;
+    pub fn check_install(&self, fds: &Fds, limit: FileLimit) -> Result<()> {
+        Self::free_fd(fds, limit, 0)?;
         self.free_ofd()?;
         Ok(())
     }
@@ -379,6 +376,7 @@ impl Files {
     pub fn install(
         &mut self,
         fds: &mut Fds,
+        limit: FileLimit,
         target: Target,
         flags: u32,
         cloexec: bool,
@@ -386,7 +384,7 @@ impl Files {
         if matches!(target, Target::Event(_)) {
             return Err(EINVAL);
         }
-        self.install_named(fds, target, flags, cloexec, None)
+        self.install_named(fds, limit, target, flags, cloexec, None)
     }
 
     /// Each independent open pins its own parent. Duplicated descriptors
@@ -394,13 +392,21 @@ impl Files {
     pub fn install_file(
         &mut self,
         fds: &mut Fds,
+        limit: FileLimit,
         fs: &mut Vfs<'_>,
         link: DirectoryEntry,
         flags: u32,
         cloexec: bool,
     ) -> Result<i32> {
         fs.retain(link.parent)?;
-        let result = self.install_named(fds, Target::File(link.node), flags, cloexec, Some(link));
+        let result = self.install_named(
+            fds,
+            limit,
+            Target::File(link.node),
+            flags,
+            cloexec,
+            Some(link),
+        );
         if result.is_err() {
             fs.release(link.parent)?;
         }
@@ -410,6 +416,7 @@ impl Files {
     fn install_named(
         &mut self,
         fds: &mut Fds,
+        limit: FileLimit,
         target: Target,
         flags: u32,
         cloexec: bool,
@@ -427,7 +434,7 @@ impl Files {
         {
             return Err(EINVAL);
         }
-        let fd = Self::free_fd(fds, 0)?;
+        let fd = Self::free_fd(fds, limit, 0)?;
         let ofd = self.free_ofd()?;
         self.ofds[ofd] = Some(Ofd {
             target,
@@ -539,28 +546,36 @@ impl Files {
         d.cloexec = flags & FD_CLOEXEC != 0;
         Ok(())
     }
-    pub fn dup(&mut self, fds: &mut Fds, fd: i32) -> Result<i32> {
+    pub fn dup(&mut self, fds: &mut Fds, limit: FileLimit, fd: i32) -> Result<i32> {
         let old = Self::descriptor(fds, fd)?;
-        self.duplicate(fds, old, 0, false)
+        self.duplicate(fds, limit, old, 0, false)
     }
 
-    pub fn dup_min(&mut self, fds: &mut Fds, fd: i32, min: i32, cloexec: bool) -> Result<i32> {
+    pub fn dup_min(
+        &mut self,
+        fds: &mut Fds,
+        limit: FileLimit,
+        fd: i32,
+        min: i32,
+        cloexec: bool,
+    ) -> Result<i32> {
         let old = Self::descriptor(fds, fd)?;
         let min = usize::try_from(min).map_err(|_| EINVAL)?;
-        if min >= fds.allocation_end() {
+        if min >= limit.soft() {
             return Err(EINVAL);
         }
-        self.duplicate(fds, old, min, cloexec)
+        self.duplicate(fds, limit, old, min, cloexec)
     }
 
     fn duplicate(
         &mut self,
         fds: &mut Fds,
+        limit: FileLimit,
         old: Descriptor,
         min: usize,
         cloexec: bool,
     ) -> Result<i32> {
-        let dest = Self::free_fd(fds, min)?;
+        let dest = Self::free_fd(fds, limit, min)?;
         let ofd = self.ofds[old.ofd].as_mut().ok_or(EBADF)?;
         ofd.refs = ofd.refs.checked_add(1).ok_or(ENFILE)?;
         fds.entries[dest] = Some(Descriptor {
@@ -574,9 +589,8 @@ impl Files {
     pub fn dup_to(
         &mut self,
         fds: &mut Fds,
-        old: i32,
-        new: i32,
-        cloexec: bool,
+        limit: FileLimit,
+        DupTo { old, new, cloexec }: DupTo,
         fs: &mut Vfs<'_>,
         mut socket_closed: impl FnMut(usize),
     ) -> Result<i32> {
@@ -585,7 +599,7 @@ impl Files {
         }
         let source = Self::descriptor(fds, old)?;
         let dest = usize::try_from(new).map_err(|_| EBADF)?;
-        if dest >= fds.allocation_end() {
+        if dest >= limit.soft() {
             return Err(EBADF);
         }
         self.ofds[source.ofd]
@@ -627,7 +641,6 @@ impl Files {
         }
         Ok(Fds {
             entries: fds.entries,
-            limit: fds.limit,
             record_owner: None,
         })
     }
@@ -741,12 +754,12 @@ impl Files {
         }
         Ok(())
     }
-    pub fn pipe2(&mut self, fds: &mut Fds, flags: u32) -> Result<(i32, i32)> {
+    pub fn pipe2(&mut self, fds: &mut Fds, limit: FileLimit, flags: u32) -> Result<(i32, i32)> {
         if flags & !(O_NONBLOCK | O_CLOEXEC | O_DIRECT) != 0 {
             return Err(EINVAL);
         }
-        let r = Self::free_fd(fds, 0)?;
-        let w = Self::free_fd(fds, r + 1)?;
+        let r = Self::free_fd(fds, limit, 0)?;
+        let w = Self::free_fd(fds, limit, r + 1)?;
         let mut slots = self
             .ofds
             .iter()
@@ -851,15 +864,22 @@ impl Files {
         }
     }
 
-    pub fn eventfd2(&mut self, fds: &mut Fds, initial: u32, flags: u32) -> Result<i32> {
+    pub fn eventfd2(
+        &mut self,
+        fds: &mut Fds,
+        limit: FileLimit,
+        initial: u32,
+        flags: u32,
+    ) -> Result<i32> {
         const EFD_SEMAPHORE: u32 = 1;
         if flags & !(O_CLOEXEC | O_NONBLOCK | EFD_SEMAPHORE) != 0 {
             return Err(EINVAL);
         }
-        self.check_install(fds)?;
+        self.check_install(fds, limit)?;
         let event = self.events.counter(initial, flags & EFD_SEMAPHORE != 0)?;
         self.install_named(
             fds,
+            limit,
             Target::Event(event),
             2 | (flags & O_NONBLOCK),
             flags & O_CLOEXEC != 0,
@@ -867,18 +887,26 @@ impl Files {
         )
     }
 
-    pub fn epoll_create1(&mut self, fds: &mut Fds, flags: u32) -> Result<i32> {
+    pub fn epoll_create1(&mut self, fds: &mut Fds, limit: FileLimit, flags: u32) -> Result<i32> {
         if flags & !O_CLOEXEC != 0 {
             return Err(EINVAL);
         }
-        self.check_install(fds)?;
+        self.check_install(fds, limit)?;
         let event = self.events.poller()?;
-        self.install_named(fds, Target::Event(event), 2, flags & O_CLOEXEC != 0, None)
+        self.install_named(
+            fds,
+            limit,
+            Target::Event(event),
+            2,
+            flags & O_CLOEXEC != 0,
+            None,
+        )
     }
 
     pub fn signalfd4(
         &mut self,
         fds: &mut Fds,
+        limit: FileLimit,
         fd: i32,
         mask: u64,
         flags: u32,
@@ -896,10 +924,11 @@ impl Files {
             self.events.set_signal_mask(id, ofd, pid, mask)?;
             return Ok(fd);
         }
-        self.check_install(fds)?;
+        self.check_install(fds, limit)?;
         let event = self.events.signalfd(mask)?;
         self.install_named(
             fds,
+            limit,
             Target::Event(event),
             2 | (flags & O_NONBLOCK),
             flags & O_CLOEXEC != 0,
@@ -911,24 +940,37 @@ impl Files {
         self.events.signal_mask(id)
     }
 
-    pub fn pidfd_open(&mut self, fds: &mut Fds, pid: i32, flags: u32) -> Result<i32> {
-        self.check_install(fds)?;
+    pub fn pidfd_open(
+        &mut self,
+        fds: &mut Fds,
+        limit: FileLimit,
+        pid: i32,
+        flags: u32,
+    ) -> Result<i32> {
+        self.check_install(fds, limit)?;
         let event = self.events.pidfd(pid)?;
-        self.install_named(fds, Target::Event(event), 2 | flags, true, None)
+        self.install_named(fds, limit, Target::Event(event), 2 | flags, true, None)
     }
 
     pub fn pidfd_pid(&self, id: usize) -> Result<i32> {
         self.events.pidfd_pid(id)
     }
 
-    pub fn timerfd_create(&mut self, fds: &mut Fds, clock: i32, flags: u32) -> Result<i32> {
+    pub fn timerfd_create(
+        &mut self,
+        fds: &mut Fds,
+        limit: FileLimit,
+        clock: i32,
+        flags: u32,
+    ) -> Result<i32> {
         if flags & !(O_CLOEXEC | O_NONBLOCK) != 0 {
             return Err(EINVAL);
         }
-        self.check_install(fds)?;
+        self.check_install(fds, limit)?;
         let event = self.events.timerfd(clock)?;
         self.install_named(
             fds,
+            limit,
             Target::Event(event),
             2 | (flags & O_NONBLOCK),
             flags & O_CLOEXEC != 0,
@@ -1063,37 +1105,57 @@ mod tests {
         let mut arena = [0; 4096];
         let mut fs = Vfs::new(&mut arena);
         let mut files = Files::new();
-        let mut parent = Fds::new();
+        let mut table = Fds::new();
+        let mut limit = FileLimit::INITIAL;
         let fd = files
-            .install(&mut parent, Target::Console, 2, false)
+            .install(&mut table, limit, Target::Console, 2, false)
             .unwrap();
-        let high = files.dup_min(&mut parent, fd, 7, false).unwrap();
-        assert_eq!(parent.nofile(), (MAX_FDS as u64, MAX_FDS as u64));
-        assert_eq!(parent.set_nofile(4, 3), Err(EINVAL));
-        assert_eq!(parent.set_nofile(1, MAX_FDS as u64 + 1), Err(EPERM));
-        parent.set_nofile(2, 3).unwrap();
-        assert_eq!(files.target(&parent, high), Ok(Target::Console));
-        assert_eq!(files.dup_min(&mut parent, high, 2, false), Err(EINVAL));
+        let high = files.dup_min(&mut table, limit, fd, 7, false).unwrap();
+        assert_eq!(limit.pair(), (MAX_FDS as u64, MAX_FDS as u64));
+        assert_eq!(limit.set(4, 3), Err(EINVAL));
+        assert_eq!(limit.set(1, MAX_FDS as u64 + 1), Err(EPERM));
+        limit.set(2, 3).unwrap();
+        assert_eq!(files.target(&table, high), Ok(Target::Console));
         assert_eq!(
-            files.dup_to(&mut parent, fd, high, false, &mut fs, |_| {}),
+            files.dup_min(&mut table, limit, high, 2, false),
+            Err(EINVAL)
+        );
+        assert_eq!(
+            files.dup_to(
+                &mut table,
+                limit,
+                DupTo {
+                    old: fd,
+                    new: high,
+                    cloexec: false
+                },
+                &mut fs,
+                |_| {}
+            ),
             Err(EBADF),
         );
-        assert_eq!(files.pipe2(&mut parent, 0), Err(EMFILE));
-        assert_eq!(files.dup(&mut parent, high), Ok(1));
-        assert_eq!(files.check_install(&parent), Err(EMFILE));
+        assert_eq!(files.pipe2(&mut table, limit, 0), Err(EMFILE));
+        assert_eq!(files.dup(&mut table, limit, high), Ok(1));
+        assert_eq!(files.check_install(&table, limit), Err(EMFILE));
 
-        let mut child = files.fork(&parent).unwrap();
-        assert_eq!(child.nofile(), (2, 3));
-        assert_eq!(files.target(&child, high), Ok(Target::Console));
-        child.set_nofile(0, 3).unwrap();
-        assert_eq!(files.dup(&mut child, high), Err(EMFILE));
-        assert_eq!(files.dup_min(&mut child, high, 0, false), Err(EINVAL));
-        assert_eq!(files.pipe2(&mut child, 0), Err(EMFILE));
-        assert_eq!(parent.nofile(), (2, 3));
-        files.close(&mut child, high, &mut fs, |_| {}).unwrap();
-        child.set_nofile(3, 3).unwrap();
-        assert_eq!(files.dup(&mut child, fd), Ok(2));
-        assert_eq!(files.check_install(&child), Err(EMFILE));
+        let mut copy = files.fork(&table).unwrap();
+        assert_eq!(files.target(&copy, high), Ok(Target::Console));
+        files.close_all(&mut copy, &mut fs, |_| {}).unwrap();
+
+        let mut other = limit;
+        other.set(0, 3).unwrap();
+        assert_eq!(files.dup(&mut table, other, high), Err(EMFILE));
+        assert_eq!(
+            files.dup_min(&mut table, other, high, 0, false),
+            Err(EINVAL)
+        );
+        assert_eq!(files.pipe2(&mut table, other, 0), Err(EMFILE));
+        other.set(3, 3).unwrap();
+        assert_eq!(files.check_install(&table, other), Ok(()));
+        assert_eq!(files.check_install(&table, limit), Err(EMFILE));
+        assert_eq!(files.dup(&mut table, other, high), Ok(2));
+        assert_eq!(files.check_install(&table, other), Err(EMFILE));
+        files.close(&mut table, high, &mut fs, |_| {}).unwrap();
     }
 
     #[test]
@@ -1109,7 +1171,14 @@ mod tests {
         };
         let (node, source) = fs.open_named(ROOT, b"source", options).unwrap();
         let source = files
-            .install_file(&mut parent, &mut fs, source.unwrap(), 0, false)
+            .install_file(
+                &mut parent,
+                FileLimit::INITIAL,
+                &mut fs,
+                source.unwrap(),
+                0,
+                false,
+            )
             .unwrap();
         fs.link(node, ROOT, b"second").unwrap();
         fs.symlink(b"second", ROOT, b"via").unwrap();
@@ -1120,9 +1189,18 @@ mod tests {
         let (same, second) = fs.open_named(ROOT, b"via", path).unwrap();
         assert_eq!(same, node);
         let second = files
-            .install_file(&mut parent, &mut fs, second.unwrap(), 0, false)
+            .install_file(
+                &mut parent,
+                FileLimit::INITIAL,
+                &mut fs,
+                second.unwrap(),
+                0,
+                false,
+            )
             .unwrap();
-        let dup = files.dup_min(&mut parent, second, 0, false).unwrap();
+        let dup = files
+            .dup_min(&mut parent, FileLimit::INITIAL, second, 0, false)
+            .unwrap();
         let mut child = files.fork(&parent).unwrap();
 
         // A same-inode destination leaves both hard links unchanged.
@@ -1148,7 +1226,14 @@ mod tests {
         // The replaced descriptor must not follow the new occupant.
         let (_, name) = fs.open_named(ROOT, b"other", options).unwrap();
         let fd = files
-            .install_file(&mut parent, &mut fs, name.unwrap(), 0, false)
+            .install_file(
+                &mut parent,
+                FileLimit::INITIAL,
+                &mut fs,
+                name.unwrap(),
+                0,
+                false,
+            )
             .unwrap();
         for (old, new) in [
             ("other", "a-long-executable"),
@@ -1191,9 +1276,18 @@ mod tests {
         };
         let (node, link) = fs.open_named(source, b"data", create).unwrap();
         let fd = files
-            .install_file(&mut fds, &mut fs, link.unwrap(), 0, false)
+            .install_file(
+                &mut fds,
+                FileLimit::INITIAL,
+                &mut fs,
+                link.unwrap(),
+                0,
+                false,
+            )
             .unwrap();
-        let dup = files.dup_min(&mut fds, fd, 0, false).unwrap();
+        let dup = files
+            .dup_min(&mut fds, FileLimit::INITIAL, fd, 0, false)
+            .unwrap();
         files.set_offset(&fds, fd, 7).unwrap();
         let moved = fs.rename(source, b"data", leaf, b"new").unwrap().unwrap();
         files.renamed(&mut fs, moved);
@@ -1217,7 +1311,7 @@ mod tests {
         // even if a descriptor is duplicated or inherited.
         assert_eq!(fs.reopen(&link, create), Ok(node));
         let again = files
-            .install_file(&mut fds, &mut fs, link, O_APPEND, true)
+            .install_file(&mut fds, FileLimit::INITIAL, &mut fs, link, O_APPEND, true)
             .unwrap();
         assert_eq!(files.offset(&fds, dup), Ok(7));
         assert_eq!(files.offset(&fds, again), Ok(0));
@@ -1251,9 +1345,11 @@ mod tests {
         let mut fs = Vfs::new(&mut memory);
         let mut files = Files::new();
         let mut parent = Fds::new();
-        let (r, w) = files.pipe2(&mut parent, 0).unwrap();
+        let (r, w) = files.pipe2(&mut parent, FileLimit::INITIAL, 0).unwrap();
         let mut child = files.fork(&parent).unwrap();
-        let w2 = files.dup_min(&mut child, w, 3, false).unwrap();
+        let w2 = files
+            .dup_min(&mut child, FileLimit::INITIAL, w, 3, false)
+            .unwrap();
         files.close(&mut parent, w, &mut fs, |_| {}).unwrap();
         files.close(&mut child, w, &mut fs, |_| {}).unwrap();
         let mut out = [0; 8];
@@ -1273,7 +1369,9 @@ mod tests {
         let mut fs = Vfs::new(&mut memory);
         let mut files = Files::new();
         let mut fds = Fds::new();
-        let (r, w) = files.pipe2(&mut fds, O_NONBLOCK).unwrap();
+        let (r, w) = files
+            .pipe2(&mut fds, FileLimit::INITIAL, O_NONBLOCK)
+            .unwrap();
         let data = [0x42; PIPE_CAPACITY];
         assert_eq!(files.pipe_write(&fds, w, &data), Ok(PIPE_CAPACITY));
         assert_eq!(files.pipe_write(&fds, w, b"x"), Err(EAGAIN));
@@ -1296,9 +1394,16 @@ mod tests {
     fn pipe_packet_flags_are_per_open_description() {
         let mut files = Files::new();
         let mut fds = Fds::new();
-        assert_eq!(files.pipe2(&mut fds, O_APPEND), Err(EINVAL));
+        assert_eq!(
+            files.pipe2(&mut fds, FileLimit::INITIAL, O_APPEND),
+            Err(EINVAL)
+        );
         let (r, w) = files
-            .pipe2(&mut fds, O_CLOEXEC | O_NONBLOCK | O_DIRECT)
+            .pipe2(
+                &mut fds,
+                FileLimit::INITIAL,
+                O_CLOEXEC | O_NONBLOCK | O_DIRECT,
+            )
             .unwrap();
         assert_eq!((r, w), (0, 1));
         assert_eq!(files.getfd(&fds, r), Ok(FD_CLOEXEC));
@@ -1306,7 +1411,7 @@ mod tests {
         assert_eq!(files.getfl(&fds, r), Ok(O_NONBLOCK));
         assert_eq!(files.getfl(&fds, w), Ok(1 | O_NONBLOCK | O_DIRECT));
 
-        let duplicate = files.dup(&mut fds, w).unwrap();
+        let duplicate = files.dup(&mut fds, FileLimit::INITIAL, w).unwrap();
         files.setfl(&fds, duplicate, O_NONBLOCK).unwrap();
         files.setfl(&fds, r, O_DIRECT).unwrap();
         assert_eq!(files.getfl(&fds, w), Ok(1 | O_NONBLOCK));
@@ -1330,7 +1435,7 @@ mod tests {
         let mut fs = Vfs::new(&mut []);
         let mut files = Files::new();
         let mut fds = Fds::new();
-        let (r, w) = files.pipe2(&mut fds, O_DIRECT).unwrap();
+        let (r, w) = files.pipe2(&mut fds, FileLimit::INITIAL, O_DIRECT).unwrap();
         assert_eq!(files.pipe_write(&fds, w, b"first"), Ok(5));
         assert_eq!(files.pipe_write(&fds, w, b""), Ok(0));
         assert_eq!(files.pipe_write(&fds, w, b"second"), Ok(6));
@@ -1354,7 +1459,9 @@ mod tests {
         let mut fs = Vfs::new(&mut []);
         let mut files = Files::new();
         let mut fds = Fds::new();
-        let (r, w) = files.pipe2(&mut fds, O_DIRECT | O_NONBLOCK).unwrap();
+        let (r, w) = files
+            .pipe2(&mut fds, FileLimit::INITIAL, O_DIRECT | O_NONBLOCK)
+            .unwrap();
         let big = [b'p'; PIPE_BUF + 2];
         assert_eq!(
             files.pipe_write(&fds, w, &big[..PIPE_BUF - 1]),
@@ -1389,7 +1496,7 @@ mod tests {
     fn pipe_packet_mode_changes_preserve_the_kind_of_buffered_data() {
         let mut files = Files::new();
         let mut fds = Fds::new();
-        let (r, w) = files.pipe2(&mut fds, O_DIRECT).unwrap();
+        let (r, w) = files.pipe2(&mut fds, FileLimit::INITIAL, O_DIRECT).unwrap();
         assert_eq!(files.pipe_write(&fds, w, b"packet"), Ok(6));
         files.setfl(&fds, w, 0).unwrap();
         assert_eq!(files.pipe_write(&fds, w, b"stream"), Ok(6));
@@ -1439,9 +1546,11 @@ mod tests {
             )
             .unwrap();
         let fd = files
-            .install(&mut fds, Target::File(node), 1, false)
+            .install(&mut fds, FileLimit::INITIAL, Target::File(node), 1, false)
             .unwrap();
-        let dup = files.dup_min(&mut fds, fd, 0, true).unwrap();
+        let dup = files
+            .dup_min(&mut fds, FileLimit::INITIAL, fd, 0, true)
+            .unwrap();
         files.set_offset(&fds, fd, 33).unwrap();
         assert_eq!(files.offset(&fds, dup), Ok(33));
         files.setfl(&fds, dup, O_NONBLOCK | O_APPEND).unwrap();
@@ -1463,12 +1572,14 @@ mod tests {
         let mut open = || {
             fs.retain(ROOT).unwrap();
             files
-                .install(&mut fds, Target::File(ROOT), 0, false)
+                .install(&mut fds, FileLimit::INITIAL, Target::File(ROOT), 0, false)
                 .unwrap()
         };
         let a = open();
         let b = open();
-        let dup = files.dup_min(&mut fds, a, 0, true).unwrap();
+        let dup = files
+            .dup_min(&mut fds, FileLimit::INITIAL, a, 0, true)
+            .unwrap();
         assert_eq!(files.flock(&fds, a, 3), Err(EINVAL));
         assert_eq!(files.flock(&fds, 72, 1), Err(EBADF));
         files.flock(&fds, a, 1).unwrap();
@@ -1500,18 +1611,46 @@ mod tests {
         let mut fds = Fds::new();
         let last = (MAX_FDS - 1) as i32;
         for _ in 0..last {
-            files.install(&mut fds, Target::Console, 2, false).unwrap();
+            files
+                .install(&mut fds, FileLimit::INITIAL, Target::Console, 2, false)
+                .unwrap();
         }
-        assert_eq!(files.pipe2(&mut fds, O_CLOEXEC), Err(EMFILE));
-        assert_eq!(files.check_install(&fds), Ok(()));
-        assert_eq!(files.install(&mut fds, Target::Console, 2, false), Ok(last));
-        assert_eq!(files.check_install(&fds), Err(EMFILE));
         assert_eq!(
-            files.dup_to(&mut fds, 0, 0, false, &mut fs, |_| {}),
+            files.pipe2(&mut fds, FileLimit::INITIAL, O_CLOEXEC),
+            Err(EMFILE)
+        );
+        assert_eq!(files.check_install(&fds, FileLimit::INITIAL), Ok(()));
+        assert_eq!(
+            files.install(&mut fds, FileLimit::INITIAL, Target::Console, 2, false),
+            Ok(last)
+        );
+        assert_eq!(files.check_install(&fds, FileLimit::INITIAL), Err(EMFILE));
+        assert_eq!(
+            files.dup_to(
+                &mut fds,
+                FileLimit::INITIAL,
+                DupTo {
+                    old: 0,
+                    new: 0,
+                    cloexec: false
+                },
+                &mut fs,
+                |_| {}
+            ),
             Err(EINVAL)
         );
         assert_eq!(
-            files.dup_to(&mut fds, 0, last, true, &mut fs, |_| {}),
+            files.dup_to(
+                &mut fds,
+                FileLimit::INITIAL,
+                DupTo {
+                    old: 0,
+                    new: last,
+                    cloexec: true
+                },
+                &mut fs,
+                |_| {}
+            ),
             Ok(last)
         );
         assert_eq!(files.getfd(&fds, last), Ok(FD_CLOEXEC));
@@ -1523,11 +1662,13 @@ mod tests {
         for (index, table) in tables.iter_mut().enumerate() {
             let count = (MAX_OFD - index * MAX_FDS).min(MAX_FDS);
             for _ in 0..count {
-                files.install(table, Target::Console, 2, false).unwrap();
+                files
+                    .install(table, FileLimit::INITIAL, Target::Console, 2, false)
+                    .unwrap();
             }
         }
         let spare = Fds::new();
-        assert_eq!(files.check_install(&spare), Err(ENFILE));
+        assert_eq!(files.check_install(&spare, FileLimit::INITIAL), Err(ENFILE));
         assert_eq!(files.target(&spare, 0), Err(EBADF));
     }
     #[test]
@@ -1537,13 +1678,15 @@ mod tests {
         let mut files = Files::new();
         let mut fds = Fds::new();
         let fd = files
-            .install(&mut fds, Target::Socket(7), 2, false)
+            .install(&mut fds, FileLimit::INITIAL, Target::Socket(7), 2, false)
             .unwrap();
         assert_eq!(
-            files.install(&mut fds, Target::Socket(7), 2, false),
+            files.install(&mut fds, FileLimit::INITIAL, Target::Socket(7), 2, false),
             Err(EINVAL)
         );
-        let dup = files.dup_min(&mut fds, fd, 0, false).unwrap();
+        let dup = files
+            .dup_min(&mut fds, FileLimit::INITIAL, fd, 0, false)
+            .unwrap();
         let mut closed = Vec::new();
         files
             .close(&mut fds, fd, &mut fs, |id| closed.push(id))
@@ -1562,15 +1705,18 @@ mod tests {
         let mut fds = Fds::new();
         let mut pairs = [(0, 0); MAX_PIPES];
         for pair in &mut pairs {
-            *pair = files.pipe2(&mut fds, 0).unwrap();
+            *pair = files.pipe2(&mut fds, FileLimit::INITIAL, 0).unwrap();
         }
-        assert_eq!(files.pipe2(&mut fds, 0), Err(ENFILE));
+        assert_eq!(files.pipe2(&mut fds, FileLimit::INITIAL, 0), Err(ENFILE));
         assert_eq!(
-            files.install(&mut fds, Target::Console, 0, false),
+            files.install(&mut fds, FileLimit::INITIAL, Target::Console, 0, false),
             Ok((MAX_PIPES * 2) as i32)
         );
         files.close(&mut fds, pairs[0].0, &mut fs, |_| {}).unwrap();
         files.close(&mut fds, pairs[0].1, &mut fs, |_| {}).unwrap();
-        assert_eq!(files.pipe2(&mut fds, O_CLOEXEC), Ok((0, 1)));
+        assert_eq!(
+            files.pipe2(&mut fds, FileLimit::INITIAL, O_CLOEXEC),
+            Ok((0, 1))
+        );
     }
 }

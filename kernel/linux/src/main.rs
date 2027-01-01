@@ -329,7 +329,13 @@ fn start(boot: memory::Boot) -> ! {
     init.fd_table = tables.put_files(tables.vacant().unwrap(), Fds::new());
     for fd in 0..3 {
         assert_eq!(
-            files.install(&mut tables[init.fd_table], Target::Console, 2, false),
+            files.install(
+                &mut tables[init.fd_table],
+                processes[init.group].nofile,
+                Target::Console,
+                2,
+                false
+            ),
             Ok(fd)
         )
     }

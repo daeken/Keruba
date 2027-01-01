@@ -119,7 +119,9 @@ A fresh table gets its own [POSIX lock owner](../kernel/linux/src/fd/record_lock
 at publication. A copy that fails before publication owns no locks. The
 [copy routine](../kernel/linux/src/fd.rs) checks all increments before
 updating counts. Its relationship to the live file objects is tested
-separately from the pool proof.
+separately from the pool proof. The [allocation routines](../kernel/linux/src/fd.rs)
+take the caller's file limit explicitly. The process owns the limit, so
+changing it requires no updates to the tables used by its threads.
 
 Both architectures and all image profiles use the same entry operations in
 [resource pools](../kernel/linux/src/resources.rs) for address spaces and

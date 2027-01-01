@@ -33,10 +33,11 @@ fn segments(
 impl Kernel<'_> {
     pub(crate) fn inotify_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
         if num == 26 {
+            let limit = self.process().nofile;
             let fds = &mut self.tables[self.tasks[self.current].fd_table];
             return self
                 .files
-                .inotify_init(fds, &mut self.fs, a[0] as u32)
+                .inotify_init(fds, limit, &mut self.fs, a[0] as u32)
                 .map(|fd| fd as usize);
         }
         let Target::Event(EventTarget::Inotify(id)) = self.fd_target(a[0] as i32)? else {

@@ -1,5 +1,5 @@
 //! In-flight SCM_RIGHTS references use the same open description as dup and fork.
-use super::{Descriptor, EBADF, ENFILE, Fds, Files, Result, Target, Vfs};
+use super::{Descriptor, EBADF, ENFILE, Fds, FileLimit, Files, Result, Target, Vfs};
 
 /// A live reference held by a queued UNIX message. The provider releases it
 /// through Files when the message leaves the queue.
@@ -16,8 +16,14 @@ impl Files {
 
     /// Copy the reference into a guest fd. The queue still owns its reference
     /// until it consumes the message, including on a peek or failed install.
-    pub fn install_passed(&mut self, fds: &mut Fds, held: PassedFd, cloexec: bool) -> Result<i32> {
-        let fd = Self::free_fd(fds, 0)?;
+    pub fn install_passed(
+        &mut self,
+        fds: &mut Fds,
+        limit: FileLimit,
+        held: PassedFd,
+        cloexec: bool,
+    ) -> Result<i32> {
+        let fd = Self::free_fd(fds, limit, 0)?;
         let index = usize::from(held.0);
         let ofd = self.ofds[index].as_mut().ok_or(EBADF)?;
         ofd.refs = ofd.refs.checked_add(1).ok_or(ENFILE)?;
@@ -50,7 +56,7 @@ mod tests {
         let mut files = Files::new();
         let (mut source, mut receiver) = (Fds::new(), Fds::new());
         let fd = files
-            .install(&mut source, Target::Socket(3), 2, false)
+            .install(&mut source, FileLimit::INITIAL, Target::Socket(3), 2, false)
             .unwrap();
         let (held, target) = files.hold_passed(&source, fd).unwrap();
         assert_eq!(target, Target::Socket(3));
@@ -59,8 +65,12 @@ mod tests {
             .close(&mut source, fd, &mut fs, |id| closed.push(id))
             .unwrap();
         assert!(closed.is_empty());
-        let first = files.install_passed(&mut receiver, held, true).unwrap();
-        let second = files.install_passed(&mut receiver, held, false).unwrap();
+        let first = files
+            .install_passed(&mut receiver, FileLimit::INITIAL, held, true)
+            .unwrap();
+        let second = files
+            .install_passed(&mut receiver, FileLimit::INITIAL, held, false)
+            .unwrap();
         files
             .release_passed(held, &mut fs, |id| closed.push(id))
             .unwrap();
@@ -83,12 +93,13 @@ mod tests {
         let mut fs = Vfs::new(&mut data);
         let mut files = Files::new();
         let (mut source, mut receiver) = (Fds::new(), Fds::new());
-        receiver.set_nofile(1, 1).unwrap();
+        let mut limit = FileLimit::INITIAL;
+        limit.set(1, 1).unwrap();
         files
-            .install(&mut receiver, Target::Console, 2, false)
+            .install(&mut receiver, limit, Target::Console, 2, false)
             .unwrap();
         let socket = files
-            .install(&mut source, Target::Socket(5), 2, false)
+            .install(&mut source, FileLimit::INITIAL, Target::Socket(5), 2, false)
             .unwrap();
         let (held, _) = files.hold_passed(&source, socket).unwrap();
         let mut closed = Vec::new();
@@ -96,7 +107,7 @@ mod tests {
             .close(&mut source, socket, &mut fs, |id| closed.push(id))
             .unwrap();
         assert_eq!(
-            files.install_passed(&mut receiver, held, false),
+            files.install_passed(&mut receiver, limit, held, false),
             Err(super::super::EMFILE)
         );
         assert!(closed.is_empty());

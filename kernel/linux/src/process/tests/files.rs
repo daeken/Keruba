@@ -1,7 +1,7 @@
 //! Exercise descriptor sharing with the real process and task pools.
 use super::*;
 use crate::resources::Key;
-use keruba_linux::fd::{Fds, O_NONBLOCK};
+use keruba_linux::fd::{Fds, FileLimit, O_NONBLOCK};
 
 fn unshare(k: &mut Kernel<'_>, flags: usize) -> Result<usize> {
     syscall(k, (97, 272), [flags, 0, 0, 0, 0, 0])
@@ -16,7 +16,10 @@ fn only_the_caller_leaves_a_shared_table_and_its_next_thread_joins_it() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);
     let original = k.task().fd_table;
-    let (r, w) = k.files.pipe2(&mut k.tables[original], 0).unwrap();
+    let (r, w) = k
+        .files
+        .pipe2(&mut k.tables[original], FileLimit::INITIAL, 0)
+        .unwrap();
     assert_eq!(spawn(&mut k), Ok(2));
     switch_to(&mut k, 1);
     assert_eq!(unshare(&mut k, 0), Ok(0));
@@ -57,7 +60,10 @@ fn clone_and_clone3_can_copy_descriptors_while_sharing_the_process_and_vm() {
         let mut arena = [0; 4096];
         let mut k = kernel(&mut arena);
         let original = k.task().fd_table;
-        let (r, w) = k.files.pipe2(&mut k.tables[original], 0).unwrap();
+        let (r, w) = k
+            .files
+            .pipe2(&mut k.tables[original], FileLimit::INITIAL, 0)
+            .unwrap();
         assert_eq!(fcntl(&mut k, r, 2, FD_CLOEXEC), Ok(0));
         let flags = THREAD_FLAGS & !CLONE_FILES;
         let tls = USER + 128;
@@ -104,7 +110,9 @@ fn failed_table_reservation_changes_no_owner_and_publishes_no_tid() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);
     let original = k.task().fd_table;
-    k.files.pipe2(&mut k.tables[original], 0).unwrap();
+    k.files
+        .pipe2(&mut k.tables[original], FileLimit::INITIAL, 0)
+        .unwrap();
     assert_eq!(spawn(&mut k), Ok(2));
     let mut held = [Key::NONE; crate::TASKS - 1];
     for key in &mut held {

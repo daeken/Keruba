@@ -285,10 +285,12 @@ Two new [hosted tests](../kernel/linux/src/process/tests/limits.rs)
 failed at `4ff867b`. A worker changed its soft limit from 64 to zero and
 the leader still saw 64. Releasing the first independent table also
 recorded an exit-only limit while live process members remained.
-The limit now stays on the process through reaping. CPU 0 updates the
-allocation limit in every live table in the same group. Fork copies
-the value and a later change in the parent leaves the child alone.
-The ownership check compares every active table with its process.
+The limit now stays on the process through reaping. Every descriptor
+allocation takes the caller's process limit explicitly, even on receipt
+of a file over a Unix socket. Fork copies the value and a later change
+in the parent leaves the child alone. A single table can serve callers
+with different limits. Lowering a limit still lets a thread use or
+close a descriptor above it.
 
 The [descriptor tests](../kernel/linux/src/process/tests/files.rs)
 also call the native dispatchers on both architectures. A thread

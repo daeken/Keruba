@@ -48,7 +48,7 @@ mod tests {
     use super::*;
     use crate::{
         ext4::tests::image,
-        fd::{Fds, Files, Target},
+        fd::{Fds, FileLimit, Files, Target},
     };
     use std::vec;
 
@@ -70,11 +70,23 @@ mod tests {
         };
         let file = fs.open(root, b"file", create).unwrap();
         let writer = files
-            .install(&mut parent, Target::File(file), 1, false)
+            .install(
+                &mut parent,
+                FileLimit::INITIAL,
+                Target::File(file),
+                1,
+                false,
+            )
             .unwrap();
         let ram_file = fs.open(ROOT, b"ram", create).unwrap();
         files
-            .install(&mut parent, Target::File(ram_file), 2, false)
+            .install(
+                &mut parent,
+                FileLimit::INITIAL,
+                Target::File(ram_file),
+                2,
+                false,
+            )
             .unwrap();
         let mut child = files.fork(&parent).unwrap();
         files.close(&mut parent, writer, &mut fs, |_| {}).unwrap();
@@ -91,7 +103,13 @@ mod tests {
 
         fs.retain(file).unwrap();
         let reader = files
-            .install(&mut parent, Target::File(file), 0, false)
+            .install(
+                &mut parent,
+                FileLimit::INITIAL,
+                Target::File(file),
+                0,
+                false,
+            )
             .unwrap();
         files.close(&mut child, writer, &mut fs, |_| {}).unwrap();
         assert!(!files.has_ext4_writers(&fs));

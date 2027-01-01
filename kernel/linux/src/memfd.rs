@@ -13,11 +13,13 @@ impl Kernel<'_> {
         let len = self
             .cstr(address, &mut name)
             .map_err(|err| if err == 36 { 22 } else { err })?;
-        self.files.check_install(self.fds())?;
+        let limit = self.process().nofile;
+        self.files.check_install(self.fds(), limit)?;
         let entry = self.fs.memfd(&name[..len], flags)?;
         let fds = &mut self.tables[self.tasks[self.current].fd_table];
         let result = self.files.install_file(
             fds,
+            limit,
             &mut self.fs,
             entry,
             2 | O_LARGEFILE,

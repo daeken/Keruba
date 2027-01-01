@@ -105,7 +105,8 @@ impl Kernel<'_> {
 
     pub(super) fn create_unix(&mut self, a: [usize; 6]) -> Result<usize> {
         let (kind, flags) = Self::unix_kind(a)?;
-        self.files.check_install(self.fds())?;
+        self.files
+            .check_install(self.fds(), self.process().nofile)?;
         let slot = self.net.unix.open(kind)?;
         self.install_socket(UNIX_BASE + slot, flags)
     }
@@ -116,7 +117,8 @@ impl Kernel<'_> {
         }
         let (kind, flags) = Self::unix_kind(a)?;
         self.check_write(a[3], 8)?;
-        self.files.check_install(self.fds())?;
+        self.files
+            .check_install(self.fds(), self.process().nofile)?;
         let (left, right) = self.net.unix.pair(kind, self.unix_credentials())?;
         let first = match self.install_socket(UNIX_BASE + left, flags) {
             Ok(fd) => fd,
@@ -235,7 +237,8 @@ impl Kernel<'_> {
         if flags & !SOCK_FLAGS != 0 {
             return Err(INVALID);
         }
-        self.files.check_install(self.fds())?;
+        self.files
+            .check_install(self.fds(), self.process().nofile)?;
         let size = if addr == 0 {
             0
         } else {
@@ -489,9 +492,11 @@ impl Kernel<'_> {
         let space = control.len().saturating_sub(CMSG_HEADER) / 4;
         let total = rights.iter().count();
         let mut installed = 0;
+        let limit = self.process().nofile;
         for right in rights.iter().take(space) {
             let Ok(fd) = self.files.install_passed(
                 &mut self.tables[self.tasks[self.current].fd_table],
+                limit,
                 right.fd,
                 cloexec,
             ) else {

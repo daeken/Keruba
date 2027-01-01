@@ -40,6 +40,7 @@ fn file(k: &mut Kernel<'_>, flags: u32) -> usize {
     k.files
         .install(
             &mut k.tables[k.tasks[0].fd_table],
+            fd::FileLimit::INITIAL,
             Target::File(node),
             2 | flags,
             false,
@@ -112,7 +113,11 @@ fn v2_can_use_a_pipe_only_without_an_explicit_position() {
     vectors(&mut k);
     let (r, w) = k
         .files
-        .pipe2(&mut k.tables[k.tasks[0].fd_table], 0)
+        .pipe2(
+            &mut k.tables[k.tasks[0].fd_table],
+            fd::FileLimit::INITIAL,
+            0,
+        )
         .unwrap();
     let mut read = [r as usize, USER, 3, usize::MAX, 0, 0];
     let mut write = [w as usize, USER, 3, usize::MAX, usize::MAX, 0];
@@ -148,7 +153,11 @@ fn zero_length_scalar_pipe_io_checks_position_before_access_and_buffer() {
     let mut k = kernel(&mut arena);
     let (r, w) = k
         .files
-        .pipe2(&mut k.tables[k.tasks[0].fd_table], 0)
+        .pipe2(
+            &mut k.tables[k.tasks[0].fd_table],
+            fd::FileLimit::INITIAL,
+            0,
+        )
         .unwrap();
     let (r, w) = (r as usize, w as usize);
     let unmapped = USER + PAGE;

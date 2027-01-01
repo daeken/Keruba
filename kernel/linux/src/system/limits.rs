@@ -61,19 +61,6 @@ impl Kernel<'_> {
         self.prlimit(0, resource, set, 0)
     }
 
-    /// CPU 0 owns both tables. A split file table still uses the same
-    /// process limit. A zombie retains the limit without owning any table.
-    fn set_nofile(&mut self, group: crate::GroupId, soft: u64, hard: u64) -> Result<(), i32> {
-        let process = &mut self.processes[group];
-        process.nofile.set(soft, hard)?;
-        for task in &self.tasks {
-            if task.group == group && task.active() {
-                self.tables[task.fd_table].limit = process.nofile;
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn prlimit(
         &mut self,
         pid: i32,
@@ -115,7 +102,7 @@ impl Kernel<'_> {
                 if requested.1 > previous.1 {
                     self.task().caps.require(super::caps::SYS_RESOURCE)?;
                 }
-                self.set_nofile(group, requested.0, requested.1)?;
+                self.processes[group].nofile.set(requested.0, requested.1)?;
             } else if requested != previous {
                 return Err(EPERM);
             }

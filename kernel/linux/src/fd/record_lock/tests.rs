@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    fd::{LOCK_NB, O_CLOEXEC},
+    fd::{DupTo, FileLimit, LOCK_NB, O_CLOEXEC},
     vfs::{OpenOptions, ROOT, Vfs},
 };
 
@@ -29,7 +29,13 @@ fn file(files: &mut Files, fs: &mut Vfs<'_>, fds: &mut Fds, path: &[u8], flags: 
         )
         .unwrap();
     files
-        .install(fds, Target::File(node), flags, flags & O_CLOEXEC != 0)
+        .install(
+            fds,
+            FileLimit::INITIAL,
+            Target::File(node),
+            flags,
+            flags & O_CLOEXEC != 0,
+        )
         .unwrap()
 }
 
@@ -162,7 +168,9 @@ fn close_fork_replacement_and_cloexec_follow_process_inode_ownership() {
     let mut files = Files::new();
     let mut parent = owner(1);
     let lock = file(&mut files, &mut fs, &mut parent, b"lock", 2);
-    let copy = files.dup_min(&mut parent, lock, 0, true).unwrap();
+    let copy = files
+        .dup_min(&mut parent, FileLimit::INITIAL, lock, 0, true)
+        .unwrap();
     let other = file(&mut files, &mut fs, &mut parent, b"other", 2);
     files
         .set_record_lock(&parent, 1, lock, Some(RecordKind::Write), bytes(0, 0))
@@ -186,7 +194,17 @@ fn close_fork_replacement_and_cloexec_follow_process_inode_ownership() {
     );
 
     files
-        .dup_to(&mut parent, other, copy, false, &mut fs, |_| {})
+        .dup_to(
+            &mut parent,
+            FileLimit::INITIAL,
+            DupTo {
+                old: other,
+                new: copy,
+                cloexec: false,
+            },
+            &mut fs,
+            |_| {},
+        )
         .unwrap();
     assert_eq!(
         files.get_record_lock(&child, copy, RecordKind::Read, bytes(0, 0)),
@@ -223,7 +241,7 @@ fn description_locks_survive_dup_fork_and_other_closes_until_the_last_reference(
     let held = file(&mut files, &mut fs, &mut parent, b"lock", 2);
     let unrelated = file(&mut files, &mut fs, &mut parent, b"lock", 2);
     let witness = file(&mut files, &mut fs, &mut observer, b"lock", 2);
-    let dup = files.dup(&mut parent, held).unwrap();
+    let dup = files.dup(&mut parent, FileLimit::INITIAL, held).unwrap();
     let scope = RecordScope::OpenDescription;
     let range = bytes(10, 20);
     files

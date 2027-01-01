@@ -131,7 +131,10 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fd::event::{Control, Event, MAX_WATCHES};
+    use crate::fd::{
+        FileLimit,
+        event::{Control, Event, MAX_WATCHES},
+    };
 
     const READABLE: u16 = POLLIN | POLLRDNORM;
     const HOSTNAME_IDLE: u16 = READABLE | POLLOUT | POLLWRNORM;
@@ -144,14 +147,18 @@ mod tests {
     fn mount_events_are_shared_by_duplicates_and_independent_across_opens() {
         let mut files = Files::new();
         let mut fds = Fds::new();
-        let first = files.install(&mut fds, Target::Console, 0, false).unwrap();
-        let second = files.install(&mut fds, Target::Console, 0, false).unwrap();
+        let first = files
+            .install(&mut fds, FileLimit::INITIAL, Target::Console, 0, false)
+            .unwrap();
+        let second = files
+            .install(&mut fds, FileLimit::INITIAL, Target::Console, 0, false)
+            .unwrap();
         for fd in [first, second] {
             files
                 .watch_proc(&fds, fd, ProcSource::Mounts, epochs(1, 0))
                 .unwrap();
         }
-        let alias = files.dup(&mut fds, first).unwrap();
+        let alias = files.dup(&mut fds, FileLimit::INITIAL, first).unwrap();
         assert_eq!(
             files.proc_poll(&fds, first, epochs(1, 0)).unwrap(),
             Some(READABLE)
@@ -165,7 +172,9 @@ mod tests {
             Some(READABLE)
         );
 
-        let epfd = files.epoll_create1(&mut fds, 0).unwrap();
+        let epfd = files
+            .epoll_create1(&mut fds, FileLimit::INITIAL, 0)
+            .unwrap();
         let epoll = files.epoll_id(&fds, epfd).unwrap();
         let interest = Event {
             mask: u32::from(POLLPRI),
@@ -195,10 +204,16 @@ mod tests {
     fn hostname_and_mount_events_have_independent_sequences() {
         let mut files = Files::new();
         let mut fds = Fds::new();
-        let mounts = files.install(&mut fds, Target::Console, 0, false).unwrap();
-        let hostname = files.install(&mut fds, Target::Console, 0, false).unwrap();
-        let other = files.install(&mut fds, Target::Console, 0, false).unwrap();
-        let alias = files.dup(&mut fds, hostname).unwrap();
+        let mounts = files
+            .install(&mut fds, FileLimit::INITIAL, Target::Console, 0, false)
+            .unwrap();
+        let hostname = files
+            .install(&mut fds, FileLimit::INITIAL, Target::Console, 0, false)
+            .unwrap();
+        let other = files
+            .install(&mut fds, FileLimit::INITIAL, Target::Console, 0, false)
+            .unwrap();
+        let alias = files.dup(&mut fds, FileLimit::INITIAL, hostname).unwrap();
         files
             .watch_proc(&fds, mounts, ProcSource::Mounts, epochs(0, 0))
             .unwrap();
@@ -216,7 +231,9 @@ mod tests {
             Some(READABLE)
         );
 
-        let epfd = files.epoll_create1(&mut fds, 0).unwrap();
+        let epfd = files
+            .epoll_create1(&mut fds, FileLimit::INITIAL, 0)
+            .unwrap();
         let poller = files.epoll_id(&fds, epfd).unwrap();
         let interest = Control::Add(Event {
             mask: u32::from(POLLPRI),
@@ -272,10 +289,16 @@ mod tests {
     fn nested_delivery(source: ProcSource, idle: u16) {
         let mut files = Files::new();
         let mut fds = Fds::new();
-        let proc = files.install(&mut fds, Target::Console, 0, false).unwrap();
+        let proc = files
+            .install(&mut fds, FileLimit::INITIAL, Target::Console, 0, false)
+            .unwrap();
         files.watch_proc(&fds, proc, source, epochs(0, 0)).unwrap();
-        let inner = files.epoll_create1(&mut fds, 0).unwrap();
-        let outer = files.epoll_create1(&mut fds, 0).unwrap();
+        let inner = files
+            .epoll_create1(&mut fds, FileLimit::INITIAL, 0)
+            .unwrap();
+        let outer = files
+            .epoll_create1(&mut fds, FileLimit::INITIAL, 0)
+            .unwrap();
         let inner_id = files.epoll_id(&fds, inner).unwrap();
         let outer_id = files.epoll_id(&fds, outer).unwrap();
         let watch = |flags| {

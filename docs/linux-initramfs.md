@@ -526,7 +526,10 @@ A query reports PID −1 for a blocking open description lock.
 
 The default limits are 64 descriptors per table, 256 open descriptions and
 16 pipes. The Server build raises these to 256, 1,024 and 64
-respectively. Each pipe holds 4 KiB. A reader observes EOF only after
+respectively. Each allocation checks the calling process's current
+`RLIMIT_NOFILE`, including duplication and receiving an open description
+through `SCM_RIGHTS`. Lowering the soft limit leaves higher descriptors
+usable and closable. Each pipe holds 4 KiB. A reader observes EOF only after
 all write descriptions close and buffered data drains. With `pipe2`
 and `O_DIRECT`, writes use packet mode. A short read discards the
 unread tail of that packet. A write larger than 4 KiB can return a

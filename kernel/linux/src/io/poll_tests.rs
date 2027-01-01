@@ -67,7 +67,10 @@ fn fd_readiness_after_retry_writes_the_original_deadline_remainder() {
         let mut k = kernel(&mut arena);
         setup(&mut k);
         let table = k.task().fd_table;
-        let (read, write) = k.files.pipe2(&mut k.tables[table], 0).unwrap();
+        let (read, write) = k
+            .files
+            .pipe2(&mut k.tables[table], fd::FileLimit::INITIAL, 0)
+            .unwrap();
         let args = if nr == PPOLL {
             k.copyout(FDS, &read.to_le_bytes()).unwrap();
             k.copyout(FDS + 4, &POLLIN.to_le_bytes()).unwrap();

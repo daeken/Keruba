@@ -169,10 +169,12 @@ fn nofile(k: &mut Kernel<'_>, pid: usize, set: usize) -> Result<(usize, usize)> 
 
 fn split_table(k: &mut Kernel<'_>) {
     let old = k.task().fd_table;
+    let limit = k.process().nofile;
     let fd = k
         .files
         .install(
             &mut k.tables[old],
+            limit,
             keruba_linux::fd::Target::Console,
             2,
             false,
@@ -189,6 +191,7 @@ fn split_table(k: &mut Kernel<'_>) {
 
 #[test]
 fn split_tables_share_one_process_limit_and_fork_copies_it() {
+    const FCNTL: (usize, usize) = (25, 72);
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);
     let initial = nofile(&mut k, 0, 0).unwrap();
@@ -198,18 +201,27 @@ fn split_tables_share_one_process_limit_and_fork_copies_it() {
     let split = k.task().fd_table;
     store(&mut k, 0, initial.1);
     assert_eq!(nofile(&mut k, 2, PAIR), Ok(initial));
+    assert_eq!(syscall(&mut k, (59, 293), [USER, 0, 0, 0, 0, 0]), Err(24));
     switch_to(&mut k, 0);
     assert_eq!(nofile(&mut k, 1, 0), Ok((0, initial.1)));
-    // Allocation consults the local file table, including after a split.
     assert_eq!(syscall(&mut k, (59, 293), [USER, 0, 0, 0, 0, 0]), Err(24));
+    assert_eq!(syscall(&mut k, (73, 271), [USER, 1, 0, 0, 0, 0]), Err(22));
     store(&mut k, 9, initial.1);
     assert_eq!(nofile(&mut k, 0, PAIR), Ok((0, initial.1)));
-    assert_eq!(k.tables[split].nofile().0, 9);
     assert_eq!(fork(&mut k), Ok(3));
+
+    switch_to(&mut k, 1);
+    assert_eq!(syscall(&mut k, (19, 290), [0; 6]), Ok(0));
+    assert_eq!(syscall(&mut k, FCNTL, [0, 0, 8, 0, 0, 0]), Ok(8));
     store(&mut k, 5, initial.1);
     assert_eq!(nofile(&mut k, 2, PAIR), Ok((9, initial.1)));
-    assert_eq!(nofile(&mut k, 3, 0), Ok((9, initial.1)));
-    assert_eq!(k.tables[split].nofile().0, 5);
+    assert_eq!(syscall(&mut k, FCNTL, [8, 1, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(syscall(&mut k, FCNTL, [0, 0, 8, 0, 0, 0]), Err(22));
+
+    switch_to(&mut k, 2);
+    assert_eq!(nofile(&mut k, 0, 0), Ok((9, initial.1)));
+    assert_eq!(syscall(&mut k, FCNTL, [0, 0, 8, 0, 0, 0]), Ok(8));
+
     switch_to(&mut k, 1);
     k.exit_thread(0);
     switch_to(&mut k, 0);
@@ -246,7 +258,7 @@ fn split_table_can_close_before_or_after_the_leader() {
         k.assert_task_ownership();
         store(&mut k, 7, initial.1);
         assert_eq!(nofile(&mut k, 2, PAIR), Ok(initial));
-        assert_eq!(k.fds().nofile().0, 7);
+        assert_eq!(k.process().nofile.soft(), 7);
         k.exit_current(0);
         switch_to(&mut k, 0);
         assert!(k.tables.get(original).is_none() && k.tables.get(split).is_none());
@@ -276,7 +288,7 @@ fn nofile_survives_leader_exit_and_table_reuse_until_wait_reaps_the_process() {
     store(&mut k, 7, initial.1);
     assert_eq!(nofile(&mut k, 2, PAIR), Ok(initial));
     assert_eq!(nofile(&mut k, 3, 0), Ok((7, initial.1)));
-    assert_eq!(k.fds().nofile().0, 7);
+    assert_eq!(k.process().nofile.soft(), 7);
     k.exit_current(0);
     switch_to(&mut k, 0);
     assert!(k.tables.get(first).is_none());
@@ -313,8 +325,7 @@ fn split_worker_exec_keeps_its_own_table_and_the_process_limit() {
     assert_eq!(nofile(&mut k, 1, PAIR), Ok(initial));
     store(&mut k, 9, 3);
     assert_eq!(nofile(&mut k, 2, PAIR), Err(22));
-    assert_eq!(k.tables[old].nofile().0, 8);
-    assert_eq!(k.tables[kept].nofile().0, 8);
+    assert_eq!(nofile(&mut k, 0, 0), Ok((8, initial.1)));
     k.copyout(USER, b"/next\0").unwrap();
     assert_eq!(
         syscall(&mut k, (221, 59), [USER, 0, 0, 0, 0, 0]),
@@ -323,8 +334,7 @@ fn split_worker_exec_keeps_its_own_table_and_the_process_limit() {
     assert_eq!((k.current, k.task().tid), (0, 1));
     assert!(k.tables.get(old).is_none());
     assert!(k.task().fd_table == kept);
-    assert_eq!(k.fds().nofile().0, 8);
-    assert_eq!(k.process().nofile.pair().0, 8);
+    assert_eq!(k.process().nofile.soft(), 8);
     k.assert_task_ownership();
     k.drain_tasks();
     k.memory.assert_drained();

@@ -68,8 +68,10 @@ impl Kernel<'_> {
         self.copyout(lenp, &16i32.to_le_bytes())
     }
     fn install_socket(&mut self, id: usize, flags: u32) -> Result<usize> {
+        let limit = self.process().nofile;
         match self.files.install(
             &mut self.tables[self.tasks[self.current].fd_table],
+            limit,
             Target::Socket(id),
             2 | (flags & O_NONBLOCK),
             flags & O_CLOEXEC != 0,
@@ -98,7 +100,8 @@ impl Kernel<'_> {
             (1 | 2, _) => return Err(93),
             _ => return Err(94),
         };
-        self.files.check_install(self.fds())?;
+        self.files
+            .check_install(self.fds(), self.process().nofile)?;
         let id = self.net.open(udp)?;
         self.install_socket(id, flags)
     }
@@ -106,7 +109,8 @@ impl Kernel<'_> {
         if flags & !SOCK_FLAGS != 0 {
             return Err(INVALID);
         }
-        self.files.check_install(self.fds())?;
+        self.files
+            .check_install(self.fds(), self.process().nofile)?;
         let len = if addr != 0 {
             self.output_length(addr, lenp, 16)?
         } else {

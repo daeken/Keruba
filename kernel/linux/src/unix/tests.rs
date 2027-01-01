@@ -296,14 +296,20 @@ fn pathname_identity_follows_rename_and_unlink_detaches_the_socket() {
 
 #[test]
 fn ordinary_read_discards_a_queued_right_and_peek_preserves_it() {
-    use keruba_linux::fd::{Fds, Files, Target};
+    use keruba_linux::fd::{Fds, FileLimit, Files, Target};
     let mut arena = [[0; BUFFER]; SOCKETS];
     let mut unix = Unix::new(&mut arena);
     let (source, dest) = unix.pair(Kind::Stream, Credentials::root(1)).unwrap();
     let mut files = Files::new();
     let mut descriptors = Fds::new();
     let fd = files
-        .install(&mut descriptors, Target::Console, 2, false)
+        .install(
+            &mut descriptors,
+            FileLimit::INITIAL,
+            Target::Console,
+            2,
+            false,
+        )
         .unwrap();
     let (fd, _) = files.hold_passed(&descriptors, fd).unwrap();
     let mut rights = Rights::EMPTY;
@@ -337,7 +343,7 @@ fn ordinary_read_discards_a_queued_right_and_peek_preserves_it() {
 
 #[test]
 fn queued_unix_socket_edges_reject_cycles_and_release_on_close() {
-    use keruba_linux::fd::{Fds, Files, Target};
+    use keruba_linux::fd::{Fds, FileLimit, Files, Target};
     let mut arena = [[0; BUFFER]; SOCKETS];
     let mut unix = Unix::new(&mut arena);
     let cred = Credentials::root(1);
@@ -352,10 +358,22 @@ fn queued_unix_socket_edges_reject_cycles_and_release_on_close() {
     let mut files = Files::new();
     let mut descriptors = Fds::new();
     let left_fd = files
-        .install(&mut descriptors, Target::Socket(left), 2, false)
+        .install(
+            &mut descriptors,
+            FileLimit::INITIAL,
+            Target::Socket(left),
+            2,
+            false,
+        )
         .unwrap();
     let right_fd = files
-        .install(&mut descriptors, Target::Socket(right), 2, false)
+        .install(
+            &mut descriptors,
+            FileLimit::INITIAL,
+            Target::Socket(right),
+            2,
+            false,
+        )
         .unwrap();
     let (left_fd, _) = files.hold_passed(&descriptors, left_fd).unwrap();
     let (right_fd, _) = files.hold_passed(&descriptors, right_fd).unwrap();

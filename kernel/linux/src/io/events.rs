@@ -219,15 +219,16 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn event_call(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
+        let limit = self.process().nofile;
         let fds = &mut self.tables[self.tasks[self.current].fd_table];
         match num {
             19 => self
                 .files
-                .eventfd2(fds, a[0] as u32, a[1] as u32)
+                .eventfd2(fds, limit, a[0] as u32, a[1] as u32)
                 .map(|fd| fd as usize),
             20 => self
                 .files
-                .epoll_create1(fds, a[0] as u32)
+                .epoll_create1(fds, limit, a[0] as u32)
                 .map(|fd| fd as usize),
             21 => self.epoll_ctl(a),
             22 | 441 => {
@@ -242,7 +243,7 @@ impl Kernel<'_> {
             74 => self.signalfd4(a),
             85 => self
                 .files
-                .timerfd_create(fds, a[0] as i32, a[1] as u32)
+                .timerfd_create(fds, limit, a[0] as i32, a[1] as u32)
                 .map(|fd| fd as usize),
             86 => self.timerfd_settime(a),
             87 => self.timerfd_gettime(a[0] as i32, a[1]),
@@ -262,6 +263,7 @@ impl Kernel<'_> {
         self.files
             .signalfd4(
                 &mut self.tables[task.fd_table],
+                self.processes[task.group].nofile,
                 a[0] as i32,
                 u64::from_le_bytes(mask),
                 a[3] as u32,
