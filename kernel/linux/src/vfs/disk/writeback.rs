@@ -4,10 +4,6 @@
 use super::*;
 use batch::Batch;
 
-const RECORD: usize = (8 + NAME_MAX).next_multiple_of(4);
-const DIR_BYTES: usize =
-    ((MAX_DIRENTS + 2) * RECORD).div_ceil(BLOCK_SIZE - 12 - RECORD) * BLOCK_SIZE;
-
 impl Stat {
     pub(super) fn ext4_metadata(self) -> Result<Metadata> {
         let time = |ts: Timespec| ext4::Time {
@@ -228,32 +224,7 @@ impl Vfs<'_> {
         Ok(meta.size)
     }
 
-    // Reserve the maximum directory's scratch on the directory path only.
-    #[cfg_attr(feature = "large-root", inline(never))]
     fn write_directory(
-        &self,
-        i: usize,
-        root: Node,
-        volume: &mut Volume,
-        dev: &mut dyn Device,
-        on_disk: bool,
-        meta: Metadata,
-    ) -> Result<u64> {
-        #[cfg(feature = "server-root")]
-        {
-            const SMALL_DIR_BYTES: usize = 128 * 1024;
-            let node = Node::new(i as u16, self.inodes[i].generation);
-            if self.disk_directory_size(node) <= SMALL_DIR_BYTES as u64 {
-                return self
-                    .encode_disk_directory::<SMALL_DIR_BYTES>(i, root, volume, dev, on_disk, meta);
-            }
-        }
-        self.encode_disk_directory::<DIR_BYTES>(i, root, volume, dev, on_disk, meta)
-    }
-
-    // Keep the large scratch space off the stack when the short path is used.
-    #[cfg_attr(feature = "server-root", inline(never))]
-    fn encode_disk_directory<const BYTES: usize>(
         &self,
         i: usize,
         root: Node,
@@ -270,20 +241,11 @@ impl Vfs<'_> {
         } else {
             self.dir(inode.parent)?.metadata.ino as u32
         };
-        let mut directory = [0; BYTES];
-        let len = dir::encode(
-            ino,
-            parent,
-            self.disk_children(node),
-            volume.dir_limit(),
-            &mut directory,
-        )?;
-        meta.size = len as u64;
-        if on_disk {
-            volume.replace(dev, ino, meta, &directory[..len])?;
-        } else {
-            volume.create_at(dev, ino, meta, &directory[..len])?;
-        }
+        // The preflight counts the packed blocks from the same stable
+        // directory. Stream into the ordinary single-block write buffer.
+        meta.size = self.disk_directory_size(node);
+        let encode = dir::encoder(ino, parent, self.disk_children(node), volume.dir_limit());
+        volume.store_directory(dev, ino, on_disk, meta, encode)?;
         Ok(meta.size)
     }
 }

@@ -1,12 +1,15 @@
 //! Compare whole-file replacement blocks before staging their writes.
-use super::{BLOCK_SIZE, Block, Device, EIO, InodeSeed, Map, Payload, S_IFDIR, S_IFMT, S_IFREG};
+use super::{
+    BLOCK_SIZE, Block, Contents, Device, EIO, InodeSeed, Map, Payload, S_IFDIR, S_IFMT, S_IFREG,
+    block_count,
+};
 
 #[cfg(all(test, feature = "server-root"))]
 mod tests;
 
 impl Payload<'_> {
     pub(super) fn write_data(
-        &self,
+        &mut self,
         dev: &mut dyn Device,
         map: &Map,
         old: &Map,
@@ -28,7 +31,7 @@ impl Payload<'_> {
     #[cfg(feature = "server-root")]
     #[inline(never)]
     fn write_batched(
-        &self,
+        &mut self,
         dev: &mut dyn Device,
         map: &Map,
         old: &Map,
@@ -40,7 +43,7 @@ impl Payload<'_> {
     }
 
     fn compare_data(
-        &self,
+        &mut self,
         dev: &mut dyn Device,
         map: &Map,
         old: &Map,
@@ -50,10 +53,22 @@ impl Payload<'_> {
         let kind = self.meta.mode & S_IFMT;
         let mut pending = 0..0;
         let mut next = [0; BLOCK_SIZE];
+        let mut emitted = 0;
+        let blocks = block_count(self.meta.size);
         map.visit_data(|logical, physical| {
-            let data = self.block(logical).ok_or(EIO)?;
-            next[..data.len()].copy_from_slice(data);
-            next[data.len()..].fill(0);
+            if let Contents::Directory(emit) = &mut self.contents {
+                if u64::from(logical) != emitted || emitted >= blocks {
+                    return Err(EIO);
+                }
+                emitted += 1;
+                if emit(&mut next)? != (emitted < blocks) {
+                    return Err(EIO);
+                }
+            } else {
+                let data = self.block(logical).ok_or(EIO)?;
+                next[..data.len()].copy_from_slice(data);
+                next[data.len()..].fill(0);
+            }
             if kind == S_IFDIR && seed.is_some_and(|s| !s.seal_dir(&mut next)) {
                 return Err(EIO);
             }
@@ -83,6 +98,10 @@ impl Payload<'_> {
                 }
             }
             Ok(())
-        })
+        })?;
+        if matches!(self.contents, Contents::Directory(_)) && emitted != blocks {
+            return Err(EIO);
+        }
+        Ok(())
     }
 }

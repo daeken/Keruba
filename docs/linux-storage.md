@@ -116,8 +116,13 @@ volume formatted by a different tool can carry unsupported features.
    a short count. See the [capacity](../compat/ext4/CAPACITY.md) and
    [preallocation](../compat/ext4/FALLOCATE.md) cases.
 3. A [writeback](../kernel/linux/src/vfs/disk/writeback.rs) stages
-   updates in a private batch of up to 5,120 blocks. Preparation errors
-   discard the batch. Syncing a disk file publishes pending changes
+   updates in a private batch of up to 5,120 blocks. The
+   [directory encoder](../kernel/linux/src/vfs/disk/dir.rs) emits one
+   4 KiB block at a time. It keeps the next name for the following block
+   when the current one fills. The [writer](../kernel/linux/src/ext4/install_data.rs)
+   checks the order and count against the measured directory size before
+   the batch can be published. Preparation errors discard the batch.
+   Syncing a disk file publishes pending changes
    for the volume. A media failure during publication leaves the mount
    failed and the disk dirty.
 4. [VirtIO block](../kernel/linux/src/virtio_block.rs) uses a modern

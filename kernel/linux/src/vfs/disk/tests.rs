@@ -900,6 +900,91 @@ fn mount_boundaries_busy_references_and_readonly_mutations() {
 }
 
 #[test]
+fn staged_directory_stream_rejects_an_early_or_late_end_without_publishing() {
+    let mut disk = image(256);
+    let mut live = Volume::open(&mut disk).unwrap();
+    live.begin(&mut disk).unwrap();
+    let unchanged = disk.bytes.clone();
+    let mut scratch = vec![[0; BLOCK_SIZE]; 16];
+    let mode = (S_IFDIR | 0o755) as u16;
+    let meta = |blocks: u64| Metadata {
+        mode,
+        links: 2,
+        size: blocks * BLOCK_SIZE as u64,
+        ..Metadata::default()
+    };
+    for (claimed, supplied) in [(2, 1), (1, 2), (3, 2)] {
+        let (mut staged, ordered) = live.stage();
+        let mut batch = batch::Batch::new(&mut disk, &mut scratch, ordered);
+        let mut count = 0;
+        let result = staged.store_directory(&mut batch, FIRST_INO, false, meta(claimed), |out| {
+            count += 1;
+            out.fill(count as u8);
+            Ok(count < supplied)
+        });
+        assert_eq!(result, Err(EIO));
+        assert_eq!(count, claimed.min(supplied));
+        assert_eq!(disk.bytes, unchanged);
+    }
+    // A failed stream leaves the live volume writable.
+    let mut called = 0;
+    let malformed = Metadata {
+        mode: S_IFREG as u16,
+        ..meta(1)
+    };
+    assert_eq!(
+        live.store_directory(&mut disk, FIRST_INO, false, malformed, |_| {
+            called += 1;
+            Ok(false)
+        }),
+        Err(EINVAL)
+    );
+    assert_eq!(called, 0);
+    assert_eq!(disk.bytes, unchanged);
+    live.finish(&mut disk).unwrap();
+    assert_eq!(disk.fs_state(), 1);
+}
+
+#[test]
+fn multiblock_directory_can_retry_and_reopen_with_the_same_links() {
+    let mut disk = image(256);
+    let mut ram = vec![0; 64 * 1024];
+    let mut vfs = Vfs::new(&mut ram);
+    let root = mounted(&mut vfs, &mut disk);
+    let dir = vfs.mkdir(root, b"aliases", 0o755, 0).unwrap();
+    let anchor = create(&mut vfs, root, b"anchor").unwrap();
+    let name = |i: usize| {
+        let mut name = [b'x'; NAME_MAX];
+        name[..4].copy_from_slice(std::format!("{i:04}").as_bytes());
+        name
+    };
+    for i in 0..512 {
+        vfs.link(anchor, dir, &name(i)).unwrap();
+    }
+    let size = vfs.disk_directory_size(dir);
+    assert!(size > 128 * 1024);
+    vfs.release(anchor).unwrap();
+    let unchanged = disk.bytes.clone();
+    let mut scratch = vec![[0; BLOCK_SIZE]; 128];
+    assert_eq!(vfs.sync_ext4(&mut disk, &mut scratch[..8]), Err(ENOSPC));
+    assert_eq!(disk.bytes, unchanged);
+    vfs.sync_ext4(&mut disk, &mut scratch).unwrap();
+    // Write the same directory again on the replacement path.
+    let anchor = vfs.lookup(root, b"anchor", true).unwrap();
+    vfs.link(anchor, dir, &name(512)).unwrap();
+    vfs.umount_ext4(root, &mut disk, &mut scratch).unwrap();
+    assert_eq!(disk.fs_state(), 1);
+    vfs.mount_ext4(root, &mut disk, true).unwrap();
+    let dir = vfs.lookup(root, b"aliases", true).unwrap();
+    let anchor = vfs.lookup(root, b"anchor", true).unwrap();
+    assert!(vfs.disk_directory_size(dir) >= size);
+    for i in 0..=512 {
+        assert_eq!(vfs.lookup(dir, &name(i), true), Ok(anchor));
+    }
+    vfs.umount_ext4(root, &mut disk, &mut scratch).unwrap();
+}
+
+#[test]
 fn staging_enospc_does_not_publish_and_can_be_retried() {
     let mut disk = image(256);
     let mut ram = vec![0; 32 * 1024];

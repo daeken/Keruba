@@ -134,19 +134,47 @@ enum State {
     Failed,
 }
 
+/// Directory encoders produce exactly one complete logical block per
+/// call and return whether another follows. Shape and block count are
+/// checked independently of the encoder by the extent installation path.
+enum Contents<'a> {
+    Bytes(&'a [u8]),
+    Directory(&'a mut dyn FnMut(&mut Block) -> Result<bool, i32>),
+}
+
 struct Payload<'a> {
     meta: Metadata,
-    bytes: &'a [u8],
+    contents: Contents<'a>,
 }
 
 impl<'a> Payload<'a> {
+    fn bytes(meta: Metadata, data: &'a [u8]) -> Self {
+        Self {
+            meta,
+            contents: Contents::Bytes(data),
+        }
+    }
+
+    fn check(&self) -> Result<(), i32> {
+        match &self.contents {
+            Contents::Bytes(data) => Inode::check_data(self.meta, data),
+            Contents::Directory(_) if self.meta.mode & S_IFMT == S_IFDIR => {
+                Inode::check_shape(self.meta)
+            }
+            Contents::Directory(_) => Err(EINVAL),
+        }
+    }
+
     fn block(&self, logical: u32) -> Option<&'a [u8]> {
+        let Contents::Bytes(bytes) = self.contents else {
+            return None;
+        };
         let start = u64::from(logical) * BLOCK_SIZE as u64;
         if start >= self.meta.size {
             return None;
         }
         let start = start as usize;
-        Some(&self.bytes[start..(start + BLOCK_SIZE).min(self.bytes.len())])
+        bytes.get(start..(start + BLOCK_SIZE).min(bytes.len()))
     }
 }
 
@@ -766,8 +794,40 @@ impl Volume {
         data: &[u8],
         is_initialized: impl Fn(u32) -> bool,
     ) -> Result<(), i32> {
+        self.create_payload(dev, ino, Payload::bytes(meta, data), is_initialized)
+    }
+
+    /// The VFS has already measured the packed directory. Keep the
+    /// normal allocation, checksum, staging and publication paths.
+    pub(crate) fn store_directory(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        on_disk: bool,
+        meta: Metadata,
+        mut encode: impl FnMut(&mut Block) -> Result<bool, i32>,
+    ) -> Result<(), i32> {
+        let payload = Payload {
+            meta,
+            contents: Contents::Directory(&mut encode),
+        };
+        if on_disk {
+            self.replace_payload(dev, ino, payload, |_, _| true)
+        } else {
+            self.create_payload(dev, ino, payload, |_| true)
+        }
+    }
+
+    fn create_payload(
+        &mut self,
+        dev: &mut dyn Device,
+        ino: u32,
+        payload: Payload<'_>,
+        is_initialized: impl Fn(u32) -> bool,
+    ) -> Result<(), i32> {
         self.writable()?;
-        Inode::check_data(meta, data)?;
+        payload.check()?;
+        let meta = payload.meta;
         if !(FIRST_INO..=self.inodes).contains(&ino) {
             return Err(EINVAL);
         }
@@ -776,14 +836,9 @@ impl Volume {
         }
         let generation = self.load_inode(dev, ino)?.generation().wrapping_add(1);
         let inode = Inode::new(meta.ctime, self.extra_isize, generation)?;
-        self.install(
-            dev,
-            ino,
-            inode,
-            Payload { meta, bytes: data },
-            &Map::new(),
-            |logical, _| is_initialized(logical),
-        )?;
+        self.install(dev, ino, inode, payload, &Map::new(), |logical, _| {
+            is_initialized(logical)
+        })?;
         set_bit(&mut self.inode_bitmap, ino - 1, true);
         self.free_inodes -= 1;
         if meta.mode & S_IFMT == S_IFDIR {
@@ -800,7 +855,9 @@ impl Volume {
         meta: Metadata,
         data: &[u8],
     ) -> Result<(), i32> {
-        self.replace_payload(dev, ino, meta, data, |_, initialized| initialized)
+        self.replace_payload(dev, ino, Payload::bytes(meta, data), |_, initialized| {
+            initialized
+        })
     }
 
     /// Replace an inode's payload and the set of materialized regular-file zero blocks.
@@ -812,33 +869,28 @@ impl Volume {
         data: &[u8],
         is_initialized: impl Fn(u32) -> bool,
     ) -> Result<(), i32> {
-        self.replace_payload(dev, ino, meta, data, |logical, _| is_initialized(logical))
+        self.replace_payload(dev, ino, Payload::bytes(meta, data), |logical, _| {
+            is_initialized(logical)
+        })
     }
 
     fn replace_payload(
         &mut self,
         dev: &mut dyn Device,
         ino: u32,
-        meta: Metadata,
-        data: &[u8],
+        payload: Payload<'_>,
         is_initialized: impl Fn(u32, bool) -> bool,
     ) -> Result<(), i32> {
         self.writable()?;
-        Inode::check_data(meta, data)?;
+        payload.check()?;
+        let meta = payload.meta;
         let inode = self.inode(dev, ino)?;
         let old = inode.metadata()?;
         if old.mode & S_IFMT != meta.mode & S_IFMT {
             return Err(EINVAL);
         }
         let map = self.map(dev, ino, &inode, old)?;
-        self.install(
-            dev,
-            ino,
-            inode,
-            Payload { meta, bytes: data },
-            &map,
-            is_initialized,
-        )
+        self.install(dev, ino, inode, payload, &map, is_initialized)
     }
 
     /// Apply after creating or updating this inode in the same staged
@@ -885,7 +937,7 @@ impl Volume {
         dev: &mut dyn Device,
         ino: u32,
         mut inode: Inode,
-        payload: Payload<'_>,
+        mut payload: Payload<'_>,
         old: &Map,
         is_initialized: impl Fn(u32, bool) -> bool,
     ) -> Result<(), i32> {
@@ -893,25 +945,22 @@ impl Volume {
         let mut bitmap = self.block_bitmap;
         let mut map = Map::new();
         let kind = payload.meta.mode & S_IFMT;
-        let fast = kind == S_IFLNK && payload.bytes.len() < inode::PAYLOAD_SIZE;
+        let blocks = block_count(payload.meta.size);
+        let fast = kind == S_IFLNK && payload.meta.size < inode::PAYLOAD_SIZE as u64;
+        // Directories and non-inline symlinks are dense. Allocation can
+        // ask about a logical block repeatedly without advancing a stream.
         let materialize = |logical: u32, already_initialized: bool| {
             !fast
-                && payload.block(logical).is_some_and(|bytes| {
-                    kind != S_IFREG
-                        || is_initialized(logical, already_initialized)
-                        || bytes.iter().any(|&byte| byte != 0)
-                })
+                && u64::from(logical) < blocks
+                && (kind != S_IFREG
+                    || is_initialized(logical, already_initialized)
+                    || payload
+                        .block(logical)
+                        .is_some_and(|bytes| bytes.iter().any(|&byte| byte != 0)))
         };
-        self.assign(
-            &mut bitmap,
-            ino,
-            old,
-            block_count(payload.meta.size),
-            materialize,
-            &mut map,
-        )?;
+        self.assign(&mut bitmap, ino, old, blocks, materialize, &mut map)?;
         if fast {
-            inode.set_fast_symlink(payload.bytes);
+            inode.set_fast_symlink(payload.block(0).ok_or(EINVAL)?);
         } else {
             inode.set_extent_payload(&map);
         }

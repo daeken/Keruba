@@ -129,10 +129,7 @@ impl Fixture {
             &mut trace,
             self.ino,
             inode,
-            Payload {
-                meta,
-                bytes: &self.next,
-            },
+            Payload::bytes(meta, &self.next),
             &old,
             |logical, _| !self.sparse || logical != 35,
         );

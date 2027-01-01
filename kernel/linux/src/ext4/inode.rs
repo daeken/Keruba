@@ -169,7 +169,7 @@ impl Inode {
         Ok(meta)
     }
 
-    fn check_shape(meta: Metadata) -> Result<(), i32> {
+    pub(super) fn check_shape(meta: Metadata) -> Result<(), i32> {
         if meta.size > MAX_FILE_SIZE {
             return Err(EFBIG);
         }
