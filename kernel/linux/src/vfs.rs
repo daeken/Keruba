@@ -29,8 +29,8 @@ mod tables;
 pub mod tmpfs;
 use core::num::NonZeroU32;
 use pages::Pages;
-#[cfg(all(feature = "disk", target_os = "none"))]
-pub use tables::DiskTables;
+#[cfg(all(keruba_separate_tables, target_os = "none"))]
+pub use tables::KernelTables;
 
 pub type Result<T> = core::result::Result<T, i32>;
 
@@ -68,13 +68,13 @@ pub const MS_RDONLY: usize = 1;
 pub const MS_NOSUID: usize = 2;
 pub const MS_NODEV: usize = 4;
 pub const MS_NOEXEC: usize = 8;
-// The disk profile admits a complete BusyBox applet installation plus
-// other userspace. Synthetic /proc entries have their own slots.
+// The large initrd and disk profiles admit a full applet directory
+// and distribution userspace. Synthetic /proc entries have separate slots.
 const MAX_INODES: usize = if cfg!(feature = "server-root") {
     60_000
 } else if cfg!(feature = "large-root") {
     8192
-} else if cfg!(feature = "disk") {
+} else if cfg!(keruba_separate_tables) {
     1024
 } else {
     128
@@ -83,7 +83,7 @@ const MAX_DIRENTS: usize = if cfg!(feature = "server-root") {
     60_000
 } else if cfg!(feature = "large-root") {
     8192
-} else if cfg!(feature = "disk") {
+} else if cfg!(keruba_separate_tables) {
     1536
 } else {
     192
@@ -344,23 +344,32 @@ pub struct Vfs<'a> {
 impl<'a> Vfs<'a> {
     pub fn new(
         ram: &'a mut [u8],
-        #[cfg(all(feature = "disk", target_os = "none"))] tables: &'a mut DiskTables,
+        #[cfg(all(keruba_separate_tables, target_os = "none"))] tables: &'a mut KernelTables,
     ) -> Self {
-        #[cfg(all(feature = "disk", target_os = "none"))]
-        let (inodes, entries, proc_names, detached, disk_attrs, directory_slots, notifications) =
-            tables.reset();
-        #[cfg(all(feature = "disk", not(feature = "large-root"), target_os = "none"))]
-        let () = directory_slots;
-        #[cfg(all(feature = "disk", not(target_os = "none")))]
-        let (mut inodes, entries, proc_names, detached, disk_attrs, notifications) = (
+        #[cfg(all(keruba_separate_tables, target_os = "none"))]
+        let tables::Ready {
+            inodes,
+            entries,
+            proc_names,
+            detached,
+            #[cfg(feature = "disk")]
+            disk_attrs,
+            #[cfg(feature = "large-root")]
+            directory_slots,
+            #[cfg(feature = "disk")]
+            notifications,
+        } = tables.reset();
+        #[cfg(all(keruba_separate_tables, not(target_os = "none")))]
+        let (mut inodes, entries, proc_names, detached) = (
             tables::filled(Inode::EMPTY),
             tables::filled(None),
             tables::filled(info::ProcName::EMPTY),
             tables::filled(Name::EMPTY),
-            tables::filled(None),
-            tables::filled(inotify::State::EMPTY),
         );
-        #[cfg(not(feature = "disk"))]
+        #[cfg(all(feature = "disk", not(target_os = "none")))]
+        let (disk_attrs, notifications) =
+            (tables::filled(None), tables::filled(inotify::State::EMPTY));
+        #[cfg(not(keruba_separate_tables))]
         let (mut inodes, entries, proc_names, detached) = (
             [Inode::EMPTY; MAX_INODES + info::SLOTS],
             [None; MAX_DIRENTS],

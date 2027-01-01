@@ -183,8 +183,8 @@ fn start(boot: memory::Boot) -> ! {
     diagnostics::start(boot.cpus);
     let mut fs = Vfs::new(
         boot.files,
-        #[cfg(feature = "disk")]
-        boot.disk_tables,
+        #[cfg(keruba_separate_tables)]
+        boot.vfs_tables,
     );
     #[cfg(feature = "disk")]
     let mut block = boot.block;

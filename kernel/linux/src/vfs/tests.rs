@@ -116,6 +116,37 @@ fn insert(fs: &mut Vfs<'_>, path: &[u8], mode: u32, data: &[u8]) -> Result<()> {
     })
 }
 
+#[cfg(not(feature = "disk"))]
+#[test]
+fn initrd_quotas_distinguish_entries_from_inodes_and_recover_space() {
+    let (nodes, names) = if cfg!(keruba_separate_tables) {
+        (1024, 1536)
+    } else {
+        (128, 192)
+    };
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    // Root consumes one inode and no entry. An import cannot consume a
+    // synthetic proc slot, even when there is free space in the file arena.
+    for i in 1..nodes {
+        insert(&mut fs, format!("f{i}").as_bytes(), S_IFREG | 0o644, b"x").unwrap();
+    }
+    assert_eq!(insert(&mut fs, b"full", S_IFREG | 0o644, b"x"), Err(ENOSPC));
+    assert_eq!(fs.lookup(ROOT, b"full", true), Err(ENOENT));
+    let first = fs.lookup(ROOT, b"f1", true).unwrap();
+    for i in nodes..=names {
+        fs.link(first, ROOT, format!("a{i}").as_bytes()).unwrap();
+    }
+    let before = fs.stat(first).unwrap();
+    assert_eq!(fs.link(first, ROOT, b"overflow"), Err(ENOSPC));
+    assert_eq!(fs.stat(first).unwrap(), before);
+    fs.unlink(ROOT, b"f2", false).unwrap();
+    insert(&mut fs, b"new", S_IFREG | 0o755, b"y").unwrap();
+    let last = fs.lookup(ROOT, b"new", true).unwrap();
+    assert_eq!(fs.regular(last).unwrap(), b"y");
+    assert_eq!(fs.regular(first).unwrap(), b"x");
+}
+
 #[test]
 fn archive_entries_keep_bytes_types_and_ownership_without_requiring_parent_order() {
     let mut ram = [0xcc; 8192];
@@ -414,7 +445,7 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
             + attributes;
         #[cfg(feature = "large-root")]
         let tables = tables + core::mem::size_of_val(&*fs.directory_slots);
-        assert!(tables <= tables::DISK_TABLES_BUDGET);
+        assert!(tables <= tables::TABLES_BUDGET);
         #[cfg(not(feature = "server-root"))]
         assert_eq!(
             core::mem::size_of::<crate::ext4::AllocationMap>(),
@@ -431,7 +462,16 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
             assert!(core::mem::size_of::<Vfs<'static>>() <= 96 * 1024);
         }
     }
-    #[cfg(not(feature = "disk"))]
+    #[cfg(all(keruba_separate_tables, not(feature = "disk")))]
+    {
+        let tables = core::mem::size_of_val(&*fs.inodes)
+            + core::mem::size_of_val(&*fs.entries)
+            + core::mem::size_of_val(&*fs.proc_names)
+            + core::mem::size_of_val(&*fs.detached);
+        assert!(tables <= tables::TABLES_BUDGET);
+        assert!(core::mem::size_of::<Vfs<'static>>() < 16 * 1024);
+    }
+    #[cfg(not(keruba_separate_tables))]
     {
         // Keep the original 72 KiB RAM namespace budget. Reserve an additional
         // 56 KiB for process entries, independent of file and directory quotas.

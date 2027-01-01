@@ -26,6 +26,14 @@ fn main() {
     if x86 {
         println!("cargo:rustc-cfg=keruba_x86");
     }
+    // Larger RAM roots and disk roots share the BSS-backed namespace.
+    // Only a disk build may probe devices or allocate writeback buffers.
+    println!("cargo:rustc-check-cfg=cfg(keruba_separate_tables)");
+    if std::env::var_os("CARGO_FEATURE_DISK").is_some()
+        || std::env::var_os("CARGO_FEATURE_LARGE_INITRD").is_some()
+    {
+        println!("cargo:rustc-cfg=keruba_separate_tables");
+    }
     println!("cargo:rustc-check-cfg=cfg(keruba_shared)");
     // File aliases and writeback use the large-root cache. Anonymous
     // aliases use the same machinery with a smaller pool in other builds.

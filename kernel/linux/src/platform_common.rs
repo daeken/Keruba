@@ -26,9 +26,9 @@ static mut RESERVATIONS: super::ReservationTable = [super::Reservations::EMPTY; 
 #[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_staging"))]
 static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_BLOCKS] =
     [[0; keruba_linux::ext4::BLOCK_SIZE]; keruba_linux::vfs::disk::STAGE_BLOCKS];
-#[cfg(feature = "disk")]
+#[cfg(keruba_separate_tables)]
 #[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
-static mut DISK_TABLES: keruba_linux::vfs::DiskTables = keruba_linux::vfs::DiskTables::EMPTY;
+static mut VFS_TABLES: keruba_linux::vfs::KernelTables = keruba_linux::vfs::KernelTables::EMPTY;
 #[cfg(keruba_shared)]
 static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::empty();
 #[cfg_attr(
@@ -61,8 +61,8 @@ pub struct Boot {
     pub read_cache: &'static mut crate::disk::cache::Store,
     pub memory: Memory,
     pub archive: &'static [u8],
-    #[cfg(feature = "disk")]
-    pub disk_tables: &'static mut keruba_linux::vfs::DiskTables,
+    #[cfg(keruba_separate_tables)]
+    pub vfs_tables: &'static mut keruba_linux::vfs::KernelTables,
     pub files: &'static mut [u8],
 }
 
@@ -118,7 +118,7 @@ unsafe fn start_personality(
         core::ptr::write_bytes(addr_of_mut!(FILES), 0, 1);
         #[cfg(not(feature = "bootstrap"))]
         core::ptr::write_bytes(addr_of_mut!(STAGING), 0, 1);
-        core::ptr::write_bytes(addr_of_mut!(DISK_TABLES), 0, 1);
+        core::ptr::write_bytes(addr_of_mut!(VFS_TABLES), 0, 1);
     }
     // SAFETY: the FS arena is separately linked in BSS and passed on once.
     let files = unsafe { &mut *addr_of_mut!(FILES) };
@@ -184,8 +184,8 @@ unsafe fn start_personality(
         archive,
         files,
         // SAFETY: the boot owner lends these distinct BSS arrays once to the VFS.
-        #[cfg(feature = "disk")]
-        disk_tables: unsafe { &mut *addr_of_mut!(DISK_TABLES) },
+        #[cfg(keruba_separate_tables)]
+        vfs_tables: unsafe { &mut *addr_of_mut!(VFS_TABLES) },
         #[cfg(feature = "disk")]
         disk_root: root,
         #[cfg(feature = "disk")]

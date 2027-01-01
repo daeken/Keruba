@@ -571,6 +571,15 @@ a regular file. Duplication and fork share these. Competing descriptions
 can hold shared locks or one exclusive lock. A nonblocking conflict
 reports `EAGAIN`. The final reference drops any lock and its backing object.
 
+The optional `large-initrd` Cargo feature raises the RAM root limits
+to 1,024 inodes and 1,536 names. Like the disk profile, it uses up
+to 1 MiB of statically reserved tables outside the boot stack. CPU 0
+lends these tables once to the VFS. The 16 MiB file arena, 16 MiB
+archive limit and separate process entries stay the same. Adding a
+name or inode beyond either quota fails with `ENOSPC`. Unlinking
+the last name of an unreferenced inode frees both slots. A rejected
+archive stops the boot before init. No block device is required.
+
 The `fcntl` byte-range table supports both traditional process locks and
 Linux open-file-description locks (`F_OFD_GETLK`, `F_OFD_SETLK` and
 `F_OFD_SETLKW`). The two kinds conflict with each other. Classic locks belong to
