@@ -4,9 +4,7 @@
 use super::{AliasPlan, Backing, Mapping, Memory, Node, PAGE, Range, Result, SLOTS, Space, Vfs};
 use crate::disk::Disk;
 
-#[path = "shared_disk/writeback.rs"]
-mod writeback;
-use writeback::{Ext4Writeback, WritebackProvider};
+use super::writeback::{Ext4Writeback, FileBacking, WritebackProvider};
 
 #[cfg(test)]
 #[path = "shared_disk/writeback_tests.rs"]
@@ -88,11 +86,21 @@ impl Memory {
             run[n..].fill(0);
             Ok(())
         })?;
-        if let Err(error) = fs.pin_shared(node, plan.missing) {
-            self.clear_unpublished(&plan, count);
+        self.publish_staged_aliases(s, &mut Ext4Writeback { fs, disk }, map, &plan)
+    }
+
+    pub(super) fn publish_staged_aliases(
+        &mut self,
+        s: &mut Space,
+        backing: &mut impl FileBacking,
+        map: Mapping,
+        plan: &AliasPlan,
+    ) -> Result<()> {
+        if let Err(error) = backing.retain_pages(map.node, plan.missing) {
+            self.clear_unpublished(plan, map.range.len() / PAGE);
             return Err(error);
         }
-        self.install_aliases(s, map, &plan);
+        self.install_aliases(s, map, plan);
         Ok(())
     }
 
@@ -197,10 +205,23 @@ impl Memory {
         Ok(())
     }
 
-    pub(super) fn drain_unmapped(&self, fs: &mut Vfs<'_>, disk: &mut Disk<'_>) -> Result<()> {
-        self.drain_matching(&mut Ext4Writeback { fs, disk }, |i, _| {
-            self.shared.pages[i].users == 0
-        })
+    pub(crate) fn reap_shared(&mut self, fs: &mut Vfs<'_>, disk: &mut Disk<'_>) -> Result<()> {
+        self.reap_with_backing(&mut Ext4Writeback { fs, disk })
+    }
+
+    fn reap_with_backing(&mut self, backing: &mut impl WritebackProvider) -> Result<()> {
+        if self.shared.pending {
+            // A failed writeback leaves the idle pages and their pins intact
+            // so the next reap can retry even though the aliases are gone.
+            let result = self.drain_matching(backing, |i, _| self.shared.pages[i].users == 0);
+            #[cfg(feature = "diagnostics")]
+            if let Err(errno) = result {
+                crate::diagnostics::deferred(errno);
+            }
+            result?;
+            self.release_idle(backing);
+        }
+        Ok(())
     }
 
     pub(crate) fn sync_disk_pages(

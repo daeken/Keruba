@@ -4,9 +4,8 @@ Keep one serialized owner of kernel services. Use the
 Linux image's current memory service as the integration point for frame and
 mapping contracts. Keep Linux syscall policy in the personality and keep
 architecture-specific translation and device operations behind their existing
-adapters. The proposed first extraction is the shared-file backing adapter
-described below. C1–C8 name responsibilities in the
-[foundational contracts](contracts.md#common-transition-rules).
+adapters. The shared-file adapter handles inode pins and writeback. C1–C8 name
+responsibilities in the [foundational contracts](contracts.md#common-transition-rules).
 
 ## Running profiles
 
@@ -169,15 +168,17 @@ relative to VM release remain outside that proof.
 
 ## Shared-file adapter decision
 
-Today `map_shared` and `map_shared_disk` take concrete VFS and disk objects.
-Memory plans capacity, stages pages and publishes aliases after reads and pins
-succeed. The VFS owns inode pins and ext4 range preparation, which can
-materialize file blocks before alias publication. While mapped, reads overlay
-cached bytes and file writes patch the accepted range. Explicit sync or
-deferred reap submits selected pages per inode. A failed reap keeps pages and
-pins for retry. The shared-budget proof assumes accurate input counts and fresh
-anonymous identities. The linked journal ordering and replay proofs cover their
-own contracts under stated I/O assumptions. End-to-end durability, accurate
+`map_shared` and `map_shared_disk` take concrete VFS and disk objects for range
+preparation and reads. Ext4 preparation can materialize file blocks before
+alias publication. Memory plans capacity, stages pages and publishes aliases
+after reads and backing-store pin acquisition succeed. The backing store
+acquires each batch of page pins as a unit and retains the generational inode
+until its last page pin drops. Repeated aliases reuse those pages and pins. If
+disk pin acquisition fails, memory scrubs the staged slots and leaves existing
+aliases intact. While mapped, reads overlay cached bytes and file writes patch
+the accepted range. The shared-budget proof assumes accurate input counts and
+fresh anonymous identities. The linked journal ordering and replay proofs cover
+their own contracts under stated I/O assumptions. End-to-end durability, accurate
 alias lifetimes and failure behavior remain open under `PO-M4-EXT4`.
 [Memory and pins](../kernel/linux/src/shared.rs),
 [disk aliases](../kernel/linux/src/shared_disk.rs),
@@ -188,19 +189,20 @@ alias lifetimes and failure behavior remain open under `PO-M4-EXT4`.
 
 ### Writeback ownership
 
-[The writeback interface](../kernel/linux/src/shared_disk/writeback.rs)
-has two operations. The backing store identifies inodes it handles and
+For synchronous writeback, the backing store identifies inodes it handles and
 accepts a batch for a single pinned inode. The memory service selects
 the pages in slot order, lending a page loader and offset/slot pairs for
 one synchronous call. Ext4 checks the current size, stages data and owns
 the flush policy. A failure stops selection before later inodes. Earlier
-commits stand. The caller keeps pending pages and pins until a successful
-drain permits release.
+commits stand. Memory keeps every pending page and pin until the full idle
+drain succeeds. It then lends each idle page to the backing store for any
+resident-file writeback, scrubs and frees the slot, and drops its pin.
+[Backing-store interface](../kernel/linux/src/shared_disk/writeback.rs).
 
 [The in-memory provider tests](../kernel/linux/src/shared_disk/writeback_tests.rs)
 use the production selection code and check repeated aliases, read-only
-pages, ordering, recovery after a later inode fails and retry without
-losing pending pages. Existing VFS tests cover storage failures. Reading
-and pinning new mappings still use the concrete VFS and disk. The
-interface does not move allocation, leaf publication, alias withdrawal
-or frame retirement out of memory.
+pages, ordering, pin refusal during fixed replacement, and deferred
+release and retry after an inode fails. A mixed batch checks that a later
+disk error also defers the earlier resident page. Existing VFS tests cover
+storage failures. Memory owns allocation, leaf publication, alias withdrawal and
+frame retirement.

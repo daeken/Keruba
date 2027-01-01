@@ -844,8 +844,8 @@ fn a_late_read_error_scrubs_only_unpublished_frames_before_fixed_replacement() {
         Ok(())
     })
     .unwrap();
-    fs.pin_shared(node, plan.missing).unwrap();
-    m.install_aliases(&mut s, map, &plan);
+    m.publish_staged_aliases(&mut s, &mut fs, map, &plan)
+        .unwrap();
     m.read(&s, old, &mut data).unwrap();
     assert_eq!(&data, b"keep");
     assert_eq!(m.write(&s, old, b"hold"), Err(BAD_ADDRESS));

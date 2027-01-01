@@ -15,6 +15,11 @@ mod budget;
 #[cfg(keruba_shared)]
 #[path = "shared_disk.rs"]
 mod disk;
+#[cfg(keruba_shared)]
+#[path = "shared_disk/writeback.rs"]
+mod writeback;
+#[cfg(keruba_shared)]
+use writeback::FileBacking;
 #[cfg(feature = "server-root")]
 #[path = "text_snapshot.rs"]
 mod text;
@@ -539,7 +544,7 @@ impl Memory {
         map.writable = may_write;
         let size = file.len();
         let plan = self.check_aliases(s, &map, size)?;
-        fs.pin_shared(node, plan.missing)?;
+        fs.retain_pages(node, plan.missing)?;
         let file = fs.regular(node).expect("pinned resident file");
         for (i, slot) in plan.fresh(map.range.len() / PAGE) {
             let off = map.offset + i * PAGE;
@@ -618,26 +623,7 @@ impl Memory {
         }
     }
 
-    pub(crate) fn reap_shared(
-        &mut self,
-        fs: &mut Vfs<'_>,
-        disk: &mut crate::disk::Disk<'_>,
-    ) -> Result<()> {
-        if self.shared.pending {
-            // A failed writeback must leave pages and inode pins intact.
-            // A later sync or retirement can retry without user aliases.
-            let result = self.drain_unmapped(fs, disk);
-            #[cfg(feature = "diagnostics")]
-            if let Err(errno) = result {
-                crate::diagnostics::deferred(errno);
-            }
-            result?;
-            self.release_idle(fs);
-        }
-        Ok(())
-    }
-
-    fn release_idle(&mut self, fs: &mut Vfs<'_>) {
+    fn release_idle(&mut self, backing: &mut impl FileBacking) {
         for (i, page) in self.shared.pages[..self.shared.upper]
             .iter_mut()
             .enumerate()
@@ -645,16 +631,14 @@ impl Memory {
             if let Backing::File(node) = page.backing
                 && page.users == 0
             {
-                if !fs.on_ext4(node) {
-                    let mut data = [0; PAGE];
-                    self.mmu.load_cache(i, &mut data);
-                    fs.writeback_shared(node, page.offset, &data);
-                }
+                backing.finish_resident_page(node, page.offset, |data| {
+                    self.mmu.load_cache(i, data);
+                });
                 self.mmu.scrub_cache(i);
                 self.shared.write_reserved -= usize::from(page.write_reserved);
                 *page = Page::EMPTY;
                 self.shared.used -= 1;
-                fs.unpin_shared(node);
+                backing.release_page(node);
             }
         }
         self.shared.trim();
