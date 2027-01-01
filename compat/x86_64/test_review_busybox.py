@@ -134,6 +134,12 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "launch profile"):
             reviewer.review(self.out)
         mutation = deepcopy(original)
+        for argv in mutation["qemu_argv"].values():
+            argv[argv.index("-machine") + 1] = "pc-q35-9.2"
+        self.replace_manifest(mutation)
+        with self.assertRaisesRegex(ValueError, "launch profile"):
+            reviewer.review(self.out)
+        mutation = deepcopy(original)
         mutation["network"] = False
         self.replace_manifest(mutation)
         with self.assertRaisesRegex(ValueError, "launch profile"):

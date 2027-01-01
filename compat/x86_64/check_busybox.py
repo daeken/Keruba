@@ -44,6 +44,10 @@ STDIN_HEX = [data.hex() for _, data in REFERENCE["DRIVE"]]
 
 def command(qemu, kernel, archive, *, cpus, accel, network):
     argv = PROFILE["qemu_command"](qemu, kernel, archive, cpus=cpus, accel=accel, network=network)
+    # Serial-only comparison. A late PS/2 mouse probe can print in the
+    # middle of the shell transcript. Omit the unused controller on both
+    # machines and keep the original byte-for-byte comparison.
+    argv[argv.index("-machine") + 1] += ",i8042=off"
     append = argv.index("-append") + 1
     argv[append] = " ".join(option for option in argv[append].split() if option != "quiet")
     return argv

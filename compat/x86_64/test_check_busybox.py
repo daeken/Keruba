@@ -156,6 +156,7 @@ class RunnerTests(unittest.TestCase):
             right = check.command("qemu", "keruba", "/tmp/initramfs.cpio", cpus=4, accel="kvm", network=network)
             self.assertEqual([i for i, (a, b) in enumerate(zip(left, right, strict=True)) if a != b],
                              [left.index("-kernel") + 1])
+            self.assertEqual(right[right.index("-machine") + 1], "pc-q35-9.2,i8042=off")
             self.assertNotIn("quiet", right[right.index("-append") + 1].split())
             self.assertEqual("-netdev" in left, network)
 

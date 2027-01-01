@@ -161,6 +161,13 @@ four CPUs. Even an occasional change in the order of Linux's console
 echo fails that run. The ordinary paired test sends Ctrl-C after a
 100 ms pause, [waits for its echo](../m4/README.md), then releases the
 shell's interrupt trap. It requires the exact transcript and status 130.
+The BusyBox comparison alone uses `pc-q35-9.2,i8042=off` for both
+kernels. The shell uses the serial console. With the unused PS/2
+controller enabled, a four-CPU Linux boot at `ec9a39f` printed a mouse
+discovery message at byte 136 of the interactive transcript. That
+comparison failed. All five four-CPU network repeats with the controller
+absent matched on two fresh Linux and two Keruba boots each. The
+reviewer checks the machine option and rejects stray transcript bytes.
 
 The [storage runner](check_storage.py) builds a disk kernel in a fresh
 source tree, runs Rust and formatter tests and starts four independent
