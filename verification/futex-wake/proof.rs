@@ -9,6 +9,10 @@ use vstd::set_lib::set_int_range;
 mod syscall;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/futex/entry.rs"]
+mod entry;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/owner.rs"]
 mod owner;
 
@@ -65,6 +69,21 @@ macro_rules! checked_items {
     ($($tokens:tt)*) => { verus! { $($tokens)* } };
 }
 
+macro_rules! checked_entry {
+    (fn $name:ident ($k:ident: &mut Kernel, $($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        verus! {
+            fn $name<O: Inputs>($k: &mut Kernel<O>, $($args)*) -> ($out: $ret)
+                $($contract)* $body
+        }
+    };
+}
+
+macro_rules! reader {
+    ($k:ident) => { &mut $k.input };
+}
+
+entry_source!(checked_entry, reader);
 argument_source!(checked_items, checked_step, facts);
 owner_source!(checked_items, checked_step, facts);
 list_source!(checked_items, checked_step, checked_scan, facts);
@@ -545,6 +564,58 @@ struct Pending {
 struct Task {
     pending: Pending,
     other: int,
+}
+
+// The VM reader is a separate projection of the production Kernel.
+// Record the user-read log at every sample, including on failing calls.
+struct Kernel<O: Inputs> {
+    current: usize,
+    tasks: [Task; TASKS],
+    futex_seq: u64,
+    input: O,
+    clock: Clock,
+    samples: Ghost<Seq<Seq<Fetch>>>,
+}
+
+impl<O: Inputs> Kernel<O> {
+    fn futex_clock(&mut self) -> (now: Clock)
+        ensures
+            now == old(self).clock,
+            final(self).samples@ == old(self).samples@.push(old(self).input.reads()),
+            *final(self) == (Kernel { samples: final(self).samples, ..*old(self) }),
+    {
+        self.samples = Ghost(self.samples@.push(self.input.reads()));
+        self.clock
+    }
+}
+
+spec fn turn<O: Inputs>(before: &Kernel<O>, after: &Kernel<O>, a: [usize; 6],
+                        limit: usize, out: Result<usize, i32>) -> bool {
+    let i = before.current;
+    let original = before.tasks[i as int];
+    let data = before.input.input();
+    let log = before.input.reads();
+    let now = before.clock;
+    &&& after.current == i
+    &&& after.clock == now
+    &&& after.input.input() == data
+    &&& after.samples@ == before.samples@.push(after.input.reads())
+    &&& match original.pending.futex {
+        Some(wait) => {
+            let (saved, status) = resumed(wait, now);
+            let pending = Pending { futex: saved, ..original.pending };
+            &&& after.input == before.input
+            &&& after.tasks@ == before.tasks@.update(i as int, Task { pending, ..original })
+            &&& after.futex_seq == before.futex_seq
+            &&& out == status
+        },
+        None => {
+            let (request, reads) = prepare_spec(data, log, a, limit);
+            &&& after.input.reads() == reads
+            &&& applied(before.tasks@, after.tasks@, before.futex_seq, after.futex_seq,
+                        i, request, now, out)
+        },
+    }
 }
 
 spec fn applied(before: Seq<Task>, after: Seq<Task>, base: u64, last: u64, slot: usize,

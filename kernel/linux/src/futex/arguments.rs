@@ -54,6 +54,7 @@ macro_rules! argument_source {
                                         private: bool, compare: bool) -> (out: Result<Prepared, i32>)
             [
                 ensures
+                    final(ops).input() == old(ops).input(),
                     (out, final(ops).reads()) == requeue_spec(old(ops).input(), old(ops).reads(),
                         a, limit, private, compare),
             ]
@@ -88,6 +89,7 @@ macro_rules! argument_source {
                 -> (out: Result<Prepared, i32>)
             [
                 ensures
+                    final(ops).input() == old(ops).input(),
                     (out, final(ops).reads()) == prepare_spec(old(ops).input(), old(ops).reads(), a, limit),
             ]
             {

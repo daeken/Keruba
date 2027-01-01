@@ -1121,11 +1121,12 @@ and page-table observations.
   transfers an unbound copy to just the caller, with a new record lock
   identity. The proof starts after copying descriptors and taking open
   file references.
-- [Futex arguments](../verification/futex-wake/README.md#preparing-and-applying-a-request)
-  covers the order of timespec and word reads and the table update that
-  consumes the result. Verus checked 96 items in each profile. The VM
-  and clock adapters, stable observations and the connection between
-  preparation and the update remain assumptions.
+- [Futex entry](../verification/futex-wake/README.md#preparing-and-applying-a-request)
+  connects the retry check, all user reads, a single clock sample and the
+  resulting task table. A saved wait wins even if the registers describe
+  a fresh wake. Verus checked 98 items at each task limit. The VM and
+  clock adapters, raw syscall routing and serialization across successive
+  turns remain assumptions.
 - [Robust list cleanup](../verification/futex-wake/README.md#walking-a-robust-list)
   checks the exact requests for header reads, link fetches, lock accesses
   and wakes on exit and exec. The bounded loop handles a pending lock

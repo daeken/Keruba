@@ -2,10 +2,14 @@
 //! on thread exit. A worker executing a sibling or writable alias must have
 //! returned before either operation. No user pointer is borrowed on retry.
 use crate::{Kernel, RETRY, memory, resources, vm::Vm};
+use arguments::{apply, prepare};
+use enrollment::resume;
 use keruba_linux::vfs::Result;
 
 mod arguments;
 mod enrollment;
+#[macro_use]
+mod entry;
 mod owner;
 #[cfg(test)]
 mod requeue;
@@ -71,6 +75,21 @@ impl owner::TidOps for Kernel<'_> {
     }
 }
 
+macro_rules! native_entry {
+    (fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        fn $name($($args)*) -> $ret $body
+    };
+}
+
+macro_rules! reader {
+    ($k:ident) => {
+        $k
+    };
+}
+
+entry_source!(native_entry, reader);
+
 impl Kernel<'_> {
     fn identity(&self, mm: resources::Key<Vm>, address: usize, private: bool) -> Identity {
         if !private && let Some(word) = self.memory.shared_word(self.spaces[mm].space(), address) {
@@ -110,25 +129,56 @@ impl Kernel<'_> {
         owner::clear_tid(self, address, owners);
     }
 
+    fn futex_clock(&self) -> Clock {
+        Clock::sample(self.realtime_offset)
+    }
+
     pub(crate) fn futex(&mut self, a: [usize; 6]) -> Result<usize> {
-        let slot = &mut self.tasks[self.current].pending.futex;
-        if slot.is_some() {
-            return enrollment::resume(slot, Clock::sample(self.realtime_offset));
-        }
-        let prepared = arguments::prepare(self, a, memory::USER_LIMIT);
-        arguments::apply(
-            &mut self.tasks,
-            &mut self.futex_seq,
-            self.current,
-            prepared,
-            Clock::sample(self.realtime_offset),
-        )
+        enter(self, a, memory::USER_LIMIT)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn saved_wait_takes_precedence_over_fresh_wake_arguments() {
+        use crate::test_support::{USER, kernel};
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        let mm = k.task().mm;
+        k.tasks[1].mm = k.spaces.share(mm);
+        k.tasks[2].mm = k.spaces.share(mm);
+        let wait = [USER, (WAIT | PRIVATE) as usize, 0, 0, 0, 0];
+        let wake = [USER, (WAKE | PRIVATE) as usize, 1, 0, 0, 0];
+        for i in [1, 0] {
+            k.current = i;
+            assert_eq!(k.futex(wait), Err(RETRY));
+        }
+        let last = k.futex_seq;
+
+        // A retry is about the saved call. Neither a pending nor an
+        // already woken caller may start a new operation on this turn.
+        assert_eq!(k.futex(wake), Err(RETRY));
+        k.current = 2;
+        assert_eq!(k.futex(wake), Ok(1));
+        k.current = 1;
+        assert_eq!(k.futex(wake), Ok(0));
+        assert!(k.tasks[1].pending.futex.is_none());
+        k.current = 0;
+        assert_eq!(k.futex(wake), Err(RETRY));
+        k.current = 2;
+        assert_eq!(k.futex(wake), Ok(1));
+        k.current = 0;
+        assert_eq!(k.futex(wait), Ok(0));
+        assert_eq!(k.futex_seq, last);
+        assert!(k.tasks[0].pending.futex.is_none());
+        for _ in 0..2 {
+            assert!(k.spaces.release(mm).is_none());
+        }
+    }
+
     #[cfg(not(any(feature = "disk", keruba_network)))]
     #[test]
     fn wait_copies_the_timeout_before_testing_the_address_and_mask() {

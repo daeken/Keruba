@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linked_checks import verify
 
+ENTRY = Path('kernel/linux/src/futex/entry.rs')
 ARGS = Path('kernel/linux/src/futex/arguments.rs')
 SOURCE = Path('kernel/linux/src/futex/selection.rs')
 ENROLL = Path('kernel/linux/src/futex/enrollment.rs')
@@ -27,7 +28,27 @@ CURRENT = '''if node != list.pending & !PI {
                     release_owner(ops, list.slot, list.tid, link, list.offset, false)?;
                 }'''
 PENDING = 'release_owner(ops, list.slot, list.tid, list.pending, list.offset, true)?;'
+READ = 'let request = prepare($reader!(k), a, limit);'
+SAMPLE = 'let now = k.futex_clock();'
+FRESH = READ + '\n                ' + SAMPLE
 MUTATIONS = (
+    (ENTRY, 'resume slot zero instead of the caller', 'let slot = k.current;', 'let slot = 0usize;'),
+    (ENTRY, 'ignore a saved wait', 'if k.tasks[slot].pending.futex.is_some()', 'if false'),
+    (ENTRY, 'read user data before checking for a saved wait', 'let slot = k.current;',
+     'let _ = prepare($reader!(k), a, limit); let slot = k.current;'),
+    (ENTRY, 'advance the sequence on a retry', 'return resume(',
+     'k.futex_seq = 0; return resume('),
+    (ENTRY, 'report success for an unfinished wait', 'return resume(&mut k.tasks[slot].pending.futex, now);',
+     'return Ok(0);'),
+    (ENTRY, 'sample before fetching the arguments', FRESH, SAMPLE + ' ' + READ),
+    (ENTRY, 'sample twice for a new operation', FRESH, FRESH + ' let _ = k.futex_clock();'),
+    (ENTRY, 'prepare a new request twice', READ, READ + ' ' + READ),
+    (ENTRY, 'pass the wrong user limit', 'prepare($reader!(k), a, limit)', 'prepare($reader!(k), a, 0)'),
+    (ENTRY, 'replace the incoming registers', 'prepare($reader!(k), a, limit)',
+     'prepare($reader!(k), [0usize; 6], limit)'),
+    (ENTRY, 'discard the prepared operation', 'slot, request, now)', 'slot, Err(14), now)'),
+    (ENTRY, 'discard the applied result', 'apply(&mut k.tasks, &mut k.futex_seq, slot, request, now)',
+     'let _ = apply(&mut k.tasks, &mut k.futex_seq, slot, request, now); Err(RETRY)'),
     (ARGS, 'treat a private request as shared', 'let private = flags & PRIVATE != 0;', 'let private = false;'),
     (ARGS, 'allow unknown command bits', 'let op = flags & !(PRIVATE | REALTIME);', 'let op = flags & 127;'),
     (ARGS, 'accept realtime on a relative wait', 'op != WAIT_BITSET', 'op != WAIT_BITSET && op != WAIT'),
@@ -213,7 +234,7 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 40, extra_sources=(ARGS, ENROLL, TRANSFER, OWNER, LIST),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 41, extra_sources=(ENTRY, ARGS, ENROLL, TRANSFER, OWNER, LIST),
            extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_'))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 23, cfg='server_root', extra_sources=(ARGS, ENROLL, TRANSFER, OWNER, LIST),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 23, cfg='server_root', extra_sources=(ENTRY, ARGS, ENROLL, TRANSFER, OWNER, LIST),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))

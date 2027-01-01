@@ -987,7 +987,7 @@
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/futex/arguments.rs", "anchor": "enroll(&mut tasks[slot]"},
-        {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::resume("},
+        {"path": "kernel/linux/src/futex/entry.rs", "anchor": "return resume("},
         {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::cancel("}
       ],
       "use": "The wait path works from a copied word and clock samples. The caller controls copying, signal delivery and serialization.",
@@ -1044,13 +1044,14 @@
       "id": "M4-FUTEX-ARGUMENTS",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/futex.rs", "anchor": "arguments::prepare("},
-        {"path": "kernel/linux/src/futex.rs", "anchor": "arguments::apply("}
+        {"path": "kernel/linux/src/futex.rs", "anchor": "enter(self, a, memory::USER_LIMIT)"},
+        {"path": "kernel/linux/src/futex/entry.rs", "anchor": "let request = prepare("},
+        {"path": "kernel/linux/src/futex/entry.rs", "anchor": "apply(&mut k.tasks"}
       ],
-      "use": "CPU 0 prepares a fresh request after the retry check. The table update uses only the prepared request and one clock sample.",
-      "scope": "kernel/linux/src/futex/arguments.rs for both task limits with a fixed VM input snapshot and an empty wait slot",
+      "use": "CPU 0 resumes a saved wait before inspecting a fresh request. The observed slot and counter belong to the same turn as the preparation and update.",
+      "scope": "kernel/linux/src/futex/{entry,arguments}.rs for both task limits with an exclusive turn, stable VM reader and supplied clock",
       "status": "verified",
-      "claim": "For arbitrary argument registers, verify the exact sequence of word and timespec reads, the decoding and error order for the supported commands, masks, clocks, signed counts, queue identities and comparison. Applying a preparation error leaves the table and sequence unchanged. Applying a successful request follows the enrollment, wake or transfer contract on the indicated slot and keys. The caller supplies the same prepared value, stable inputs and exclusive access.",
+      "claim": "For all six registers and any in-bounds current slot, a saved wait resumes without fetching user data, changing other slots or advancing the sequence. A fresh request performs exactly the prescribed timespec and word reads in order, including failing reads. One clock sample follows those reads. The result, table and counter obey the retry rule or the application of that exact preparation, including masks, signed counts, queue identities, comparisons and error precedence. The reader, key and clock adapters must implement the modeled observations and preserve the rest of the kernel.",
       "check": "python3 -B verification/futex-wake/verify.py",
       "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAIT", "M4-FUTEX-WAKE", "M4-FUTEX-REQUEUE"]
     },
@@ -1564,7 +1565,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Prove that the VM adapter supplies accurate timespec and word results, that raw registers reach preparation unchanged, and that the caller passes its exact result to the checked table update. Connect this pair to retry, signal delivery, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
+      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Prove that the VM adapter supplies accurate timespec and word results, that raw registers and the correct user limit reach entry unchanged, and that the clock adapter records an accurate sample without side effects on the table or reader. Connect successive checked turns to blocking, retry, signal delivery, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
     },
     {
       "id": "PO-M4-SPARSE",

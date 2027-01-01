@@ -2,11 +2,22 @@
 
 ## Preparing and applying a request
 
-The [syscall handler](../../kernel/linux/src/futex.rs) first checks for a
-saved wait. A new request goes through [two functions](../../kernel/linux/src/futex/arguments.rs)
-that the kernel and Verus compile from the same source. The first has a
-VM reader and no table operations. The second has the table, counter and
-a clock sample, and has no user pointers to follow.
+The [syscall handler](../../kernel/linux/src/futex.rs) supplies the
+registers and address limit to [one shared entry function](../../kernel/linux/src/futex/entry.rs).
+The kernel and Verus expand the same control flow. If the current
+thread has a saved wait, it takes precedence even if the registers
+would otherwise wake a different thread. This path samples the clock
+once, does no user reads and leaves every other slot and the sequence
+counter alone. The current slot and result obey the retry rule below.
+
+With no saved wait, the entry function calls
+[prepare and apply](../../kernel/linux/src/futex/arguments.rs) in one
+turn. The proof records the user-read log at every clock sample. On
+return, the old sample history must have grown by exactly one entry
+containing the final read log. This detects an extra sample, sampling
+before a required read and fetching a pointer on retry. The complete
+table, counter and status must match the application of the value
+specified for these registers, even after a failed read.
 
 For arbitrary values of all six registers, `prepare` checks which
 timespec and word reads are attempted, in order, including reads that
@@ -32,8 +43,11 @@ on a preparation error and returns the same error. Otherwise it invokes
 the verified wait, wake or transfer operation. The postcondition checks
 the resulting table, counter and return value against the corresponding
 contract. The wait case includes the rest of the calling task as well
-as every other slot. The two checks assume that the caller passes the
-exact prepared value on the same turn.
+as every other slot. The entry contract ties this result to the original
+slot and input. It assumes CPU 0 has exclusive access throughout, the VM
+reader leaves the table and clock alone and the clock returns the
+supplied observation. Raw register decoding, VM access and timekeeping
+still need independent checks.
 
 [Six native argument cases](../../compat/thread-arguments/README.md)
 exercise this order through the real VM and both syscall ABIs.
@@ -226,7 +240,7 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits, requires 156 executable mutations to
+The runner checks both task limits, requires 168 executable mutations to
 violate the contracts in each limit, and runs the native futex tests for both
 profiles. The default native suite exercises enrollment and wake through the
 kernel, including timeout, masked FIFO, retry and thread-exit wake. Both

@@ -138,7 +138,7 @@ the same Rust bodies as the corresponding images.
 | [Shared VM exec](../verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec) | Transfer the prepared image to one owner and preserve every peer and its old VM |
 | [Thread membership](../verification/thread-members/README.md) | Exact live slots, last-thread exit, group wait cancellation before sibling retirement and promotion at exec |
 | [CPU timers](../verification/cpu-timers/README.md) | Initial tick, remaining duration and one periodic or one-shot expiration at a supplied sample, including saturation and overflow |
-| [Futex arguments](../verification/futex-wake/README.md#preparing-and-applying-a-request) | Check read order and errors for six commands and apply the prepared result to the task table under the VM and clock contracts |
+| [Futex entry](../verification/futex-wake/README.md#preparing-and-applying-a-request) | Resume a saved wait without user reads or apply the precise request for six commands, checking read order, one clock sample, status, counter and task table |
 | [Futex wait](../verification/futex-wake/README.md) | Compare a copied word, allocate a fresh sequence, set the deadline, preserve an existing result and consume or cancel the wait |
 | [Futex wake](../verification/futex-wake/README.md) | At both task limits, expire waits against one clock sample, complete the oldest matching waits and count distinct successes up to the requested limit |
 | [Futex requeue](../verification/futex-wake/README.md#moving-waiters-between-queues) | Complete and move ordered prefixes, count same-key moves, preserve wait metadata and reject sequence exhaustion before waking |
