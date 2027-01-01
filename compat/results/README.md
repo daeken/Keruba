@@ -373,6 +373,13 @@ disk byte for byte. We verified journal recovery on a separate copy.
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
 
+At `48ce6e6` the scheduler considered both CPU assignments for the
+selected siblings. The version 19 comparison added per-thread nice
+values. Both [Arm](thread-gate-48ce6e6/aarch64.json) and
+[x86-64](thread-gate-48ce6e6/x86_64.json) passed 104 native and 32
+offline Server boots each. Replaying every saved boot reproduced
+both reports byte for byte.
+
 With weighted selection at `203fcd0`, both the
 [Arm](thread-gate-203fcd0/aarch64.json) and
 [x86-64](thread-gate-203fcd0/x86_64.json) runs passed version 18.

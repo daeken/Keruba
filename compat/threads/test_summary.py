@@ -147,6 +147,10 @@ class ArchivedReportTests(unittest.TestCase):
          'ed66306068adbb06418c1597b2844e5c6a17a490b874e5a4e6a9fe1a22bf2869'),
         ('203fcd0', 18, 'x86_64',
          'b44f7b6338539dc968b43ae1b5414d9203660dfa007331352aaf98b7e2827c23'),
+        ('48ce6e6', 19, 'aarch64',
+         '7381e561b2167fdabb68810ece9be5d0bd90e36768cf775285dc31bba71a4040'),
+        ('48ce6e6', 19, 'x86_64',
+         '506cf0d61170722cc00e9724cfa5059954bc54b2157cc22db3ba3a7d62e8958e'),
     )
 
     def test_archived_reports(self):
