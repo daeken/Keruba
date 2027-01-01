@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify futex wait, wake, requeue and robust owner decisions in both profiles."""
+"""Verify futex wait, wake, requeue and exit decisions in both profiles."""
 from pathlib import Path
 import sys
 
@@ -12,6 +12,20 @@ TRANSFER = Path('kernel/linux/src/futex/transfer.rs')
 OWNER = Path('kernel/linux/src/futex/owner.rs')
 PROOF = Path('verification/futex-wake/proof.rs')
 MUTATIONS = (
+    (OWNER, 'write through a disabled registration', 'address == 0 || owners', 'owners'),
+    (OWNER, 'clear on last VM release', 'owners <= 1', 'owners < 1'),
+    (OWNER, 'skip a two-owner VM', 'owners <= 1', 'owners <= 2'),
+    (OWNER, 'leave a stale TID', 'ops.store_tid(address, 0)', 'ops.store_tid(address, 1)'),
+    (OWNER, 'write to another word', 'ops.store_tid(address, 0)', 'ops.store_tid(0, 0)'),
+    (OWNER, 'skip the clear attempt', 'let stored = ops.store_tid(address, 0);', 'let stored = true;'),
+    (OWNER, 'wake an unaligned address', 'address & 3 == 0 && ', ''),
+    (OWNER, 'lose a read-only shared wake', 'stored || ops.readable_shared_tid(address)', 'stored'),
+    (OWNER, 'wake without a usable key', 'stored || ops.readable_shared_tid(address)', 'true'),
+    (OWNER, 'wake a private join key', 'address, false, u32::MAX, 1', 'address, true, u32::MAX, 1'),
+    (OWNER, 'restrict the join bitset', 'address, false, u32::MAX, 1', 'address, false, 1, 1'),
+    (OWNER, 'wake two joiners', 'address, false, u32::MAX, 1', 'address, false, u32::MAX, 2'),
+    (OWNER, 'wake before clearing', 'let stored = ops.store_tid(address, 0);',
+     'ops.wake_tid(address, false, u32::MAX, 1); let stored = ops.store_tid(address, 0);'),
     (OWNER, 'issue owner zero', 'cursor <= 0', 'cursor < 0'),
     (OWNER, 'skip the last owner', 'cursor as u32 > TID_MASK', 'cursor as u32 >= TID_MASK'),
     (OWNER, 'overlap the owner died bit', 'cursor as u32 > TID_MASK', 'cursor as u32 > TID_MASK + 1'),
@@ -86,6 +100,7 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 15, extra_sources=(ENROLL, TRANSFER, OWNER))
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 19, extra_sources=(ENROLL, TRANSFER, OWNER),
+           extra_filters=('process::tests::anonymous::clear_tid_',))
     verify(SOURCE, PROOF, MUTATIONS, 'futex::', 11, cfg='server_root', extra_sources=(ENROLL, TRANSFER, OWNER),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))

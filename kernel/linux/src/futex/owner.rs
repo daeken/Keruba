@@ -3,6 +3,13 @@
 //! caller commits the successor only after every admission check succeeds.
 //! The same executable decisions are expanded by the futex proof.
 
+/// The caller keeps the departing thread's VM resident for both operations.
+pub(super) trait TidOps {
+    fn store_tid(&mut self, address: usize, value: u32) -> bool;
+    fn readable_shared_tid(&self, address: usize) -> bool;
+    fn wake_tid(&mut self, address: usize, private: bool, bits: u32, count: usize);
+}
+
 macro_rules! owner_source {
     ($items:ident, $step:ident, $facts:ident) => {
         $items! {
@@ -25,6 +32,29 @@ macro_rules! owner_source {
                     return Err(AGAIN);
                 }
                 Ok((cursor, cursor + 1))
+            }
+        }
+
+        // mm_release looks at users of this address space, not the number
+        // of aliases of a backing page or members of the thread group.
+        $step! {
+            pub(super) fn clear_tid<O: TidOps>(ops: &mut O, address: usize, owners: usize)
+                -> (out: ())
+            [
+                ensures
+                    final(ops).events() == exit_events(old(ops), address, owners),
+            ]
+            {
+                if address == 0 || owners <= 1 {
+                    return;
+                }
+                // Linux attempts FUTEX_WAKE even if the store fails. A shared
+                // mapping may have a readable futex key but no write access.
+                let stored = ops.store_tid(address, 0);
+                $facts! { aligned_word(address); }
+                if address & 3 == 0 && (stored || ops.readable_shared_tid(address)) {
+                    ops.wake_tid(address, false, u32::MAX, 1);
+                }
             }
         }
 
@@ -66,9 +96,9 @@ macro_rules! native_items {
 }
 
 macro_rules! native_step {
-    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+    ($vis:vis fn $name:ident $(<$t:ident : $bound:ident>)? ($($args:tt)*) -> ($out:ident : $ret:ty)
         [$($contract:tt)*] $body:block) => {
-        $vis fn $name($($args)*) -> $ret $body
+        $vis fn $name $(<$t: $bound>)? ($($args)*) -> $ret $body
     };
 }
 

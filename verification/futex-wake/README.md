@@ -72,6 +72,30 @@ exercise source-word comparison, address aliases and file lifetime.
 Those inputs and the relationship between the counter and historical
 enrollments are outside the table proof.
 
+## Clearing the thread ID
+
+A thread can register a word for the kernel to clear when it exits.
+The [exit and exec paths](../../kernel/linux/src/process/threads.rs)
+release the old robust list, consume this registration and then
+release a waiting `vfork` parent. The caller still owns the old address
+space. At exec, sibling retirement has already finished.
+
+Verus checks the sequence of calls in the production
+[clear_tid function](../../kernel/linux/src/futex/owner.rs) against a
+log of store attempts and wake requests. For a null registration or
+at most one owner of the VM, the log stays unchanged. Otherwise
+the kernel attempts one store of zero. An aligned word gets one
+non-private wake request with all bits set and a limit of one if
+the write succeeded or the shared mapping is still readable.
+The latter matters when a process makes shared memory read-only.
+
+The proof takes the address, VM owner count and memory permissions as
+inputs. Calling the function at the right time, copying to user memory,
+resolving aliases and connecting this request to the verified wake
+loop remain outside this proof. The [hosted tests](../../kernel/linux/src/process/tests/anonymous.rs)
+exercise those connections, including a worker outliving the leader
+and a `vfork` child exiting or replacing its program.
+
 ## Robust mutex ownership
 
 The [executable decisions](../../kernel/linux/src/futex/owner.rs) reserve
@@ -115,7 +139,7 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits, requires 61 executable mutations to
+The runner checks both task limits, requires 74 executable mutations to
 violate the contracts in each limit, and runs the native futex tests for both
 profiles. The default native suite exercises enrollment and wake through the
 kernel, including timeout, masked FIFO, retry and thread-exit wake. Both

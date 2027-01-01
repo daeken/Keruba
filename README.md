@@ -103,6 +103,13 @@ mutexes. If an owner exits or replaces its program while holding a robust
 mutex, a waiter can detect the loss and repair the protected state.
 Priority-inheritance futexes are still unsupported.
 
+When a thread exits, the kernel checks whether anyone else still uses
+its address space before clearing its registered thread ID. A parent
+can share a page with a child after `fork` and still have its own address
+space. In that case the child leaves the parent's word alone.
+[A proof](verification/futex-wake/README.md#clearing-the-thread-id)
+checks when the kernel attempts the store and requests a wake.
+
 [Seven synchronization cases](compat/thread-sync/README.md)
 cover one-time initialization, reusable barriers,
 read/write locks, timed semaphores, condition broadcasts and signals
@@ -405,7 +412,7 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **43 verified
+The [proof inventory](docs/progress.md#proof-status) records **44 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory

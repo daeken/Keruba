@@ -358,10 +358,6 @@ impl Kernel<'_> {
         self.become_leader();
         self.task_mut().command = image.command;
         let old_mm_shared = self.spaces.refs(mm) > 1;
-        if old_mm_shared {
-            // A vfork child or parent can still observe the old image.
-            self.clear_child_tid(self.current, self.task().clear_tid);
-        }
         let task = &mut self.tasks[self.current];
         if old_mm_shared {
             let key = new_mm.expect("preflighted shared exec");
@@ -379,7 +375,6 @@ impl Kernel<'_> {
         }
         task.signals.exec();
         self.processes[task.group].dispositions.exec();
-        task.clear_tid = 0;
         self.processes[task.group].execed = true;
         task.caps.exec();
         self.files

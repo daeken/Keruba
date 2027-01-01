@@ -116,3 +116,137 @@ fn small_root_accepts_anonymous_sharing_and_keeps_file_sharing_unsupported() {
     k.drain_tasks();
     k.memory.assert_drained();
 }
+
+#[test]
+fn clear_tid_keeps_a_shared_word_and_waiter_when_the_child_owns_its_vm_alone() {
+    for exec in [false, true] {
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        install_next_image(&mut k);
+        let addr = map(&mut k).unwrap();
+        k.copyout(addr, &77i32.to_le_bytes()).unwrap();
+        assert_eq!(fork(&mut k), Ok(2));
+        let wait = [addr, 0, 77, 0, 0, 0];
+        assert_eq!(k.futex(wait), Err(RETRY));
+        switch_to(&mut k, 1);
+        assert_eq!(k.spaces.refs(k.task().mm), 1);
+        assert_eq!(syscall(&mut k, (96, 218), [addr, 0, 0, 0, 0, 0]), Ok(2));
+        if exec {
+            k.copyout(USER, b"/next\0").unwrap();
+            assert_eq!(
+                syscall(&mut k, (221, 59), [USER, 0, 0, 0, 0, 0]),
+                Err(RESUME)
+            );
+            assert_eq!(k.task().clear_tid, 0);
+        }
+        k.exit_current(74 << 8);
+        switch_to(&mut k, 0);
+        assert_eq!(word(&k, addr), 77);
+        assert_eq!(k.futex(wait), Err(RETRY));
+        assert!(k.cancel_futex());
+        assert_eq!(wait4(&mut k, 2, USER, 0), Ok(2));
+        assert_eq!(word(&k, USER), 74 << 8);
+        k.drain_tasks();
+        k.memory.assert_drained();
+        k.fs.assert_drained();
+    }
+}
+
+#[test]
+fn clear_tid_counts_vm_owners_when_the_leader_leaves_before_the_worker() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let addr = map(&mut k).unwrap();
+    assert_eq!(fork(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    assert_eq!(spawn(&mut k), Ok(3));
+    for (slot, tid) in [(1, 2i32), (2, 3)] {
+        switch_to(&mut k, slot);
+        let p = addr + (slot - 1) * 4;
+        assert_eq!(
+            syscall(&mut k, (96, 218), [p, 0, 0, 0, 0, 0]),
+            Ok(tid as usize)
+        );
+        k.copyout(p, &tid.to_le_bytes()).unwrap();
+    }
+    switch_to(&mut k, 1);
+    k.exit_thread(0);
+    switch_to(&mut k, 2);
+    assert_eq!(word(&k, addr), 0);
+    assert_eq!(word(&k, addr + 4), 3);
+    assert_eq!(k.spaces.refs(k.task().mm), 1);
+    k.exit_thread(0);
+    switch_to(&mut k, 0);
+    assert_eq!(word(&k, addr + 4), 3);
+    assert_eq!(wait4(&mut k, 2, USER, 0), Ok(2));
+    k.drain_tasks();
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn clear_tid_reaches_a_vfork_parent_on_exit_or_exec_across_thread_groups() {
+    for exec in [false, true] {
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        install_next_image(&mut k);
+        k.copyout(CTID, &99i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            syscall(&mut k, (220, 58), [VM | VFORK | 17, 0, 0, 0, 0, 0]),
+            Ok(2)
+        );
+        switch_to(&mut k, 1);
+        assert!(k.process().members.sole(1));
+        assert_eq!(k.spaces.refs(k.task().mm), 2);
+        assert_eq!(syscall(&mut k, (96, 218), [CTID, 0, 0, 0, 0, 0]), Ok(2));
+        if exec {
+            k.copyout(USER, b"/next\0").unwrap();
+            assert_eq!(
+                syscall(&mut k, (221, 59), [USER, 0, 0, 0, 0, 0]),
+                Err(RESUME)
+            );
+            assert_eq!(k.task().clear_tid, 0);
+        } else {
+            k.exit_current(0);
+        }
+        switch_to(&mut k, 0);
+        assert_eq!(k.task().state, State::Live);
+        assert_eq!(k.spaces.refs(k.task().mm), 1);
+        assert_eq!(word(&k, CTID), 0);
+        k.drain_tasks();
+        k.memory.assert_drained();
+        k.fs.assert_drained();
+    }
+}
+
+#[test]
+fn clear_tid_wakes_one_waiter_on_a_read_only_shared_mapping_without_writing() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let addr = map(&mut k).unwrap();
+    k.copyout(addr, &77i32.to_le_bytes()).unwrap();
+    assert_eq!(syscall(&mut k, (226, 10), [addr, PAGE, 1, 0, 0, 0]), Ok(0));
+    assert_eq!(spawn(&mut k), Ok(2));
+    assert_eq!(spawn(&mut k), Ok(3));
+    assert_eq!(spawn(&mut k), Ok(4));
+    let shared = [addr, 0, 77, 0, 0, 0];
+    let private = [addr, 128, 77, 0, 0, 0];
+    assert_eq!(k.futex(private), Err(RETRY));
+    for slot in [1, 2] {
+        switch_to(&mut k, slot);
+        assert_eq!(k.futex(shared), Err(RETRY));
+    }
+    switch_to(&mut k, 3);
+    assert_eq!(syscall(&mut k, (96, 218), [addr, 0, 0, 0, 0, 0]), Ok(4));
+    k.exit_thread(0);
+    switch_to(&mut k, 0);
+    assert_eq!(word(&k, addr), 77);
+    assert_eq!(k.futex(private), Err(RETRY));
+    switch_to(&mut k, 1);
+    assert_eq!(k.futex(shared), Ok(0));
+    switch_to(&mut k, 2);
+    assert_eq!(k.futex(shared), Err(RETRY));
+    k.drain_tasks();
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}

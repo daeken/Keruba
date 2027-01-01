@@ -133,6 +133,7 @@ the same Rust bodies as the corresponding images.
 | [Futex wait](../verification/futex-wake/README.md) | Compare a copied word, allocate a fresh sequence, set the deadline, preserve an existing result and consume or cancel the wait |
 | [Futex wake](../verification/futex-wake/README.md) | At both task limits, expire waits against one clock sample, complete the oldest matching waits and count distinct successes up to the requested limit |
 | [Futex requeue](../verification/futex-wake/README.md#moving-waiters-between-queues) | Complete and move ordered prefixes, count same-key moves, preserve wait metadata and reject sequence exhaustion before waking |
+| [Thread ID on exit](../verification/futex-wake/README.md#clearing-the-thread-id) | Use the old VM owner count to decide whether to attempt a zero store and whether to request a single non-private wake afterward |
 | [Robust ownership](../verification/futex-wake/README.md#robust-mutex-ownership) | Reserve a 30-bit TID and decide whether one copied mutex word needs an owner-death store and a wake |
 
 The space runner also checks user copies. All suites use the pinned

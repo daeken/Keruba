@@ -886,6 +886,20 @@
       "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE"]
     },
     {
+      "id": "M4-CLEAR-TID",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/futex.rs", "anchor": "owner::clear_tid("},
+        {"path": "kernel/linux/src/process/threads.rs", "anchor": "self.clear_child_tid(i)"}
+      ],
+      "use": "Exit and exec check the old VM before detaching the thread. The caller supplies its owner count and the adapter supplies access results.",
+      "scope": "kernel/linux/src/futex/owner.rs, clear_tid and the ordered calls it makes to the resident VM adapter",
+      "status": "verified",
+      "claim": "Do nothing for a zero address or at most one VM owner. Otherwise attempt exactly one zero store, then request one non-private all-bits wake at the same address exactly when the word is aligned and either the store succeeded or the shared word is readable. The proof assumes correct VM ownership, adapter effects and key resolution.",
+      "check": "python3 -B verification/futex-wake/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE"]
+    },
+    {
       "id": "M4-ROBUST-OWNER",
       "profiles": ["linux"],
       "call_sites": [

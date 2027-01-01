@@ -21,9 +21,9 @@ mod movement;
 mod production;
 
 macro_rules! checked_step {
-    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+    ($vis:vis fn $name:ident $(<$t:ident : $bound:ident>)? ($($args:tt)*) -> ($out:ident : $ret:ty)
         [$($contract:tt)*] $body:block) => {
-        verus! { fn $name($($args)*) -> ($out: $ret) $($contract)* $body }
+        verus! { fn $name $(<$t: $bound>)? ($($args)*) -> ($out: $ret) $($contract)* $body }
     };
 }
 
@@ -79,6 +79,51 @@ type Identity = u64;
 const AGAIN: i32 = 11;
 const RETRY: i32 = -1;
 const TIMEOUT: i32 = 110;
+
+// The VM adapter keeps one root resident. Its two access decisions are
+// inputs to the proof. Record attempted stores, including failed writes.
+enum TidEvent {
+    Store(usize, u32),
+    Wake(usize, bool, u32, usize),
+}
+
+trait TidOps {
+    spec fn events(&self) -> Seq<TidEvent>;
+    spec fn writable(&self, address: usize) -> bool;
+    spec fn shared(&self, address: usize) -> bool;
+
+    fn store_tid(&mut self, address: usize, value: u32) -> (written: bool)
+        ensures
+            written == old(self).writable(address),
+            final(self).shared(address) == old(self).shared(address),
+            final(self).events() == old(self).events().push(TidEvent::Store(address, value));
+
+    fn readable_shared_tid(&self, address: usize) -> (ok: bool)
+        ensures ok == self.shared(address);
+
+    fn wake_tid(&mut self, address: usize, private: bool, bits: u32, count: usize)
+        ensures final(self).events() == old(self).events().push(
+            TidEvent::Wake(address, private, bits, count));
+}
+
+spec fn exit_events<O: TidOps>(ops: &O, address: usize, owners: usize) -> Seq<TidEvent> {
+    if owners > 1 && address != 0 {
+        let attempt = ops.events().push(TidEvent::Store(address, 0));
+        if address % 4 == 0 && (ops.writable(address) || ops.shared(address)) {
+            attempt.push(TidEvent::Wake(address, false, 0xffff_ffff, 1))
+        } else {
+            attempt
+        }
+    } else {
+        ops.events()
+    }
+}
+
+proof fn aligned_word(address: usize)
+    ensures (address & 3usize == 0) == (address % 4 == 0),
+{
+    assert((address & 3usize) == address % 4usize) by (bit_vector);
+}
 
 // The independent contract interprets the owner as a number modulo
 // 2^30. Only the high waiter flag may survive marking the word abandoned.
@@ -494,6 +539,14 @@ proof fn after_wake(start: Seq<Task>, after: Seq<Task>, source: Identity, woken:
     assert forall |i: int| #[trigger] done.contains(i) implies
         prior.contains(i) && !remaining.contains(i) by {
         assert(after[i] == completed(start[i]));
+    }
+    // A slot absent from the change set retains its exact wait state.
+    assert forall |i: int| #[trigger] prior.contains(i)
+        == (done.contains(i) || remaining.contains(i)) by {
+        if 0 <= i < TASKS && !done.contains(i) {
+            assert(start[i] == after[i]);
+            assert(ready(start, i, source, u32::MAX) == ready(after, i, source, u32::MAX));
+        }
     }
     assert(prior =~= done.union(remaining));
     assert(done.disjoint(remaining));

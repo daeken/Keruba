@@ -253,7 +253,7 @@ impl Kernel<'_> {
         assert!(self.tasks[i].active());
         self.tasks[i].pending.futex = None;
         self.release_robust_list(i);
-        self.clear_child_tid(i, self.tasks[i].clear_tid);
+        self.clear_child_tid(i);
         self.release_vfork(i);
         self.release_task(i);
         if !self.tasks[i].leader() {
@@ -283,6 +283,8 @@ impl Kernel<'_> {
         self.retire_siblings();
         // The old list is keyed to the caller's original TID and VM.
         self.release_robust_list(self.current);
+        // Siblings have left, but a vfork parent may still own this VM.
+        self.clear_child_tid(self.current);
         let group = self.task().group;
         self.release_vfork(self.current);
         if self.current != group.slot {

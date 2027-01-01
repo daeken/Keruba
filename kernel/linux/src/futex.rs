@@ -57,6 +57,22 @@ fn operation(address: usize, flags: u32, bits: u32) -> Result<u32> {
     Ok(op)
 }
 
+impl owner::TidOps for Kernel<'_> {
+    fn store_tid(&mut self, address: usize, value: u32) -> bool {
+        self.copyout(address, &value.to_le_bytes()).is_ok()
+    }
+
+    fn readable_shared_tid(&self, address: usize) -> bool {
+        self.memory.check(self.space(), address, 4, false).is_ok()
+            && self.memory.shared_word(self.space(), address).is_some()
+    }
+
+    fn wake_tid(&mut self, address: usize, private: bool, bits: u32, count: usize) {
+        let key = self.identity(self.task().mm, address, private);
+        self.wake(key, bits, count);
+    }
+}
+
 impl Kernel<'_> {
     fn identity(&self, mm: resources::Key<Vm>, address: usize, private: bool) -> Identity {
         if !private && let Some(word) = self.memory.shared_word(self.spaces[mm].space(), address) {
@@ -86,23 +102,13 @@ impl Kernel<'_> {
         enrollment::cancel(&mut self.task_mut().pending.futex)
     }
 
-    pub(crate) fn clear_child_tid(&mut self, i: usize, address: usize) {
+    pub(crate) fn clear_child_tid(&mut self, i: usize) {
+        // The caller retires itself or a sibling on its own resident root.
         let mm = self.tasks[i].mm;
-        if address == 0 {
-            return;
-        }
-        let space = self.spaces[mm].space();
-        if self
-            .memory
-            .write(space, address, &0u32.to_le_bytes())
-            .is_ok()
-            && address & 3 == 0
-        {
-            // Linux uses the non-private key here, including for glibc's
-            // join word in an otherwise private TLS allocation.
-            let identity = self.identity(mm, address, false);
-            self.wake(identity, u32::MAX, 1);
-        }
+        assert!(self.task().mm == mm);
+        let address = core::mem::take(&mut self.tasks[i].clear_tid);
+        let owners = self.spaces.refs(mm);
+        owner::clear_tid(self, address, owners);
     }
 
     pub(crate) fn futex(&mut self, a: [usize; 6]) -> Result<usize> {
@@ -236,7 +242,9 @@ mod tests {
         let wait = [USER, WAIT as usize, 17, 0, 0, 0];
         assert_eq!(k.futex(wait), Err(RETRY));
         k.current = 1;
-        k.clear_child_tid(1, USER);
+        k.tasks[1].clear_tid = USER;
+        k.clear_child_tid(1);
+        assert_eq!(k.tasks[1].clear_tid, 0);
         k.current = 0;
         let mut tid = [1; 4];
         k.copyin(USER, &mut tid).unwrap();

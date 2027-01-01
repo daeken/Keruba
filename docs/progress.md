@@ -858,12 +858,17 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **43 verified claims,
+The [inventory](../verification/inventory.json) has **44 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- [Thread ID cleanup](../verification/futex-wake/README.md#clearing-the-thread-id)
+  checks the exact order and arguments of the store and wake requests on
+  both task limits. The proof assumes a resident VM, the correct owner
+  count and accurate access decisions. It does not establish the state of
+  the page tables or the memory effects of the adapter.
 - At `4ff867b`, selection binds the winning slot to its recipient and
   translation root. The [selection checks](../verification/selection/README.md)
   verified 34 items and rejected 23 edits for each task-table size.
