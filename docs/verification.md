@@ -62,7 +62,7 @@ linked into images](../verification/verify.py), including their native
 tests and negative controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
 
-To save a compact [record](../verification/results/dd8b091.json) for a
+To save a compact [record](../verification/results/c5cb096.json) for a
 clean checkout, capture both output streams and wait for the full run to
 succeed. Set `VERUS` to the pinned executable as above.
 
