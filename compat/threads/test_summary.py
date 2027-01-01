@@ -97,6 +97,13 @@ def make_report(arch):
 
 
 class ArchivedReportTests(unittest.TestCase):
+    def test_x86_64_at_d6b2b82(self):
+        report = gate.read(gate.HERE.parent / 'results/thread-gate-d6b2b82/x86_64.json')
+        self.assertEqual(report['inputs']['kernels']['keruba'],
+                         'd881040062446806f603b38661cd5ef8fac6754382d732bfff121044f443d195')
+        self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 44,
+                                                   'server_boots': 32, 'glibc_cases': 65, 'musl_cases': 6})
+
     def test_x86_64_at_5e3a5b3(self):
         report = gate.read(gate.HERE.parent / 'results/thread-gate-5e3a5b3/x86_64.json')
         self.assertEqual(report['inputs']['kernels']['keruba'],

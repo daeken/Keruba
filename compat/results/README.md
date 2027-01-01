@@ -107,6 +107,13 @@ new threads. Run `python3 -B compat/shared-anon/record.py review` to
 
 ## Combined thread comparisons
 
+The [x86-64 limits run](thread-gate-d6b2b82/x86_64.json) at `d6b2b82`
+passed 44 native boots and 32 Ubuntu Server boots with one and four
+CPUs. Version 6 adds six glibc process-limit cases, for 65 glibc and six
+musl cases. Linux and Keruba ran the same workloads. All 32 offline
+Server boots confirmed the scheduled firmware refresh timer was
+masked. Replaying all 76 captures produced an identical report.
+
 The [x86-64 affinity run](thread-gate-5e3a5b3/x86_64.json) at
 `5e3a5b3` passed all 40 native boots and 32 Ubuntu Server boots.
 Version 5 checks 59 glibc cases and six musl cases on both kernels

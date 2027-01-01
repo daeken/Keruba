@@ -187,6 +187,13 @@ where the mapping is shorter than the scratch buffer and the case
 where it needs extra zeroed pages. Verus verified 19 items and rejected
 15 altered implementations. Seven hosted tests passed on each ABI.
 
+The [combined x86-64 run](../compat/results/thread-gate-d6b2b82/x86_64.json)
+at `d6b2b82` included the six limit cases. All 76 boots passed a second
+review. At `0b05d02`, both ABIs passed the six limit cases at one and
+four CPUs again. A separate replay checked all eight launches, kernel
+and disk hashes, consoles and shutdowns. The 16 small-kernel musl
+boots at the same revision also passed execution and replay.
+
 ## Sharing an anonymous page through fork
 
 The [small-root musl test](../compat/shared-anon/README.md) runs as
