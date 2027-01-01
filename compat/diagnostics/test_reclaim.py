@@ -13,8 +13,9 @@ CHECK = runpy.run_path(str(HERE / 'reclaim.py'))
 REPORTS = HERE.parent / 'results' / 'thread-reclamation-aeedbe7'
 
 
-def report(arch='aarch64'):
-    return json.loads((REPORTS / f'{arch}.json').read_bytes())
+def report(arch='aarch64', revision='aeedbe7'):
+    root = REPORTS.parent / f'thread-reclamation-{revision}'
+    return json.loads((root / f'{arch}.json').read_bytes())
 
 
 class Reclamation(unittest.TestCase):
@@ -89,6 +90,38 @@ class Reclamation(unittest.TestCase):
                             for when in ('initial', 'last'):
                                 self.assertEqual(new['resources']['pools'][pool][when],
                                                  old['resources']['pools'][pool][when])
+
+    def test_reclamation_repeats_with_the_same_controls(self):
+        revisions = {
+            '48db0b5': {
+                'aarch64': (
+                    'e6d0ad77d92b011447a7ec209a33fb4ffaff0e97ae1cb0df9d76ae896f93a100',
+                    'bdce54aecfd58f1bec36e228e7f8ddc87cc373c717f47d83df3c3676972be202',
+                    'c9fae43d41f540126556c6f451c5ad8b0d911372c88b5224f42212f849824326',
+                ),
+                'x86_64': (
+                    '890388e243298c689177278eef5aa39f788ce55a9b0dd3a8f87e24439ce2f5e5',
+                    '694d6daa612a9b123ffb63265db9119639cd664e7a2f11c6800c74342e1a3b0b',
+                    'debe95a4d5bea2be0c3bc1baa93618990544e26deb6d117e1da21458e4d06c62',
+                ),
+            },
+        }
+        for revision, pins in revisions.items():
+            for arch, pin in pins.items():
+                with self.subTest(revision=revision, arch=arch):
+                    prior = report(arch, 'b5a1833')
+                    current = report(arch, revision)
+                    expected = deepcopy(prior['inputs'])
+                    expected['sha256'].update(zip(('keruba', 'diagnostic', 'layout'), pin, strict=True))
+                    self.assertEqual(current['inputs'], expected)
+                    self.assertEqual(CHECK['validate'](current), CHECK['validate'](prior))
+                    for old, new in zip(prior['boots'], current['boots'], strict=True):
+                        if new['guest'] == 'diagnostic':
+                            self.assertEqual(new['resources']['limits'], old['resources']['limits'])
+                            for pool in CHECK['CAPACITY']:
+                                for when in ('initial', 'last'):
+                                    self.assertEqual(new['resources']['pools'][pool][when],
+                                                     old['resources']['pools'][pool][when])
 
     def test_interleaved_and_incomplete_linux_reports_stay_rejected(self):
         path = REPORTS.parent / 'thread-reclamation-b5a1833/rejected-linux.json'

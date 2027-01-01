@@ -172,6 +172,15 @@ retain the serial output from the first marker through poweroff. One had
 a timer notice between markers. One ended mid-report. The checker
 still rejects both.
 
+At `48db0b5` the [Arm](thread-reclamation-48db0b5/aarch64.json) and
+[x86-64](thread-reclamation-48db0b5/x86_64.json) records cover 36 boots
+with the same fixture digests and separate standard and diagnostic Keruba
+images. Offline review reproduced both summaries from the saved launches
+and logs and verified the Keruba images and layouts by hash. The last
+live sample matched the zero-batch control in all ten pools, with 303
+private frames on Arm and 304 on x86-64. All 12 diagnostic boots recorded
+zero limit errors.
+
 The first attempt at a zero-batch control on each architecture
 failed a rule intended for the threaded workload. PID 1 finished
 on CPU 0 without sending work to the other CPUs. The
@@ -191,6 +200,13 @@ new threads. Run `python3 -B compat/shared-anon/record.py review` to
 [replay the archive](../shared-anon/README.md#replay-the-archive).
 
 ## Combined thread comparisons
+
+At `48db0b5` the [x86-64 run](thread-gate-48db0b5/x86_64.json)
+passed 52 native and 32 offline Server boots under KVM. Version 8 adds
+six glibc cases for private file tables, bringing the total to 75 glibc
+and six musl cases. The independent replay produced an identical report.
+On Arm the [Linux timer notice](thread-musl-rejected-20270101/README.md)
+interrupted the four-CPU musl case. That run did not complete.
 
 The [x86-64 resource release run](thread-gate-b5a1833/x86_64.json)
 at `b5a1833` passed 48 native and 32 offline Server boots on KVM.
