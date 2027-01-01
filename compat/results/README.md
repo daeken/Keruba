@@ -312,9 +312,12 @@ two successful pilots. Both failures remain in the offline replay.
 
 ## Combined thread comparisons
 
-[Three Server boots](thread-mount-rejected-20270101/README.md)
+[Three four-CPU Server boots](thread-mount-rejected-20270101/README.md)
 stopped at ext4 mount before any workload started. Their serial logs
 and offline disk checks are kept separately from completed comparisons.
+A [later one-CPU failure](thread-mount-rejected-20270101/README.md#a-later-flush-timeout-on-one-cpu)
+records a flush timeout. The stopped disk matched the earlier x86-64
+disk byte for byte. We verified journal recovery on a separate copy.
 [Repeating those three boots](thread-mount-rejected-20270101/README.md#separate-repeats-on-ram-backed-disks)
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
