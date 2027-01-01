@@ -5,6 +5,7 @@ import copy
 import json
 from pathlib import Path
 import runpy
+import select
 import socket
 from tempfile import TemporaryDirectory
 import unittest
@@ -47,6 +48,7 @@ class BlockLatency(unittest.TestCase):
         for keys, value in [
             (('launch_sha256',), 'e' * 64), (('status', 'running'), True),
             (('final', 'node-name'), 'other'), (('final', 'qdev'), '/machine/other'),
+            (('quit_acknowledged',), False), (('quit_acknowledged',), 1),
             (('events',), events()[:-1]), (('events', 1, 'data', 'guest'), False),
             (('start',), disk(True)), (('final',), disk(False)),
             (('final', 'stats', 'account_failed'), False),
@@ -140,10 +142,23 @@ class BlockLatency(unittest.TestCase):
             B['review'](data, LAUNCH, first_flush=True)
 
     def test_private_monitor_negotiates_latency_before_resume(self):
+        case = self.exchange({'id': 'quit', 'return': {}})
+        report = json.loads((case / 'latency.json').read_bytes())
+        self.assertIs(report['quit_acknowledged'], True)
+        self.assertEqual(report['events'], events())
+        self.assertEqual(B['review'](report, report['launch_sha256'])['read']['operations'], 1)
+
+    def test_missing_mismatched_or_invalid_quit_reply_cannot_publish_a_sample(self):
+        for reply in (None, {'id': 'other', 'return': {}}, {'id': 'quit', 'return': 1},
+                      {'id': 'quit', 'error': {'class': 'GenericError'}}):
+            with self.subTest(reply=reply), self.assertRaises(ValueError):
+                self.exchange(reply)
+
+    def exchange(self, reply):
         # Reply to the real local listener without starting a guest.
-        with TemporaryDirectory() as where:
-            case = Path(where)
-            (case / 'launch.json').write_bytes(b'{}')
+        case = Path(self.enterContext(TemporaryDirectory()))
+        (case / 'launch.json').write_bytes(b'{}')
+        try:
             address = case / B['SOCKET']
             with B['recording'](case, 3) as options:
                 self.assertEqual(options, ['-S', '-no-shutdown', '-qmp', 'unix:latency.sock'])
@@ -170,7 +185,17 @@ class BlockLatency(unittest.TestCase):
                             if call == 'cont':
                                 for event in events()[1:]:
                                     send(event)
-                        self.assertEqual(json.loads(io.readline()), {'execute': 'quit'})
+                        request = json.loads(io.readline())
+                        self.assertEqual(request, {'execute': 'quit', 'arguments': {}, 'id': 'quit'})
+                        # A slow monitor still has an open connection: no EOF,
+                        # extra command or accepted report before the reply.
+                        self.assertEqual(select.select([client], [], [], .04)[0], [])
+                        self.assertFalse((case / 'latency.json').exists())
+                        send({'event': 'SHUTDOWN', 'data': {'guest': False, 'reason': 'host-qmp-quit'}})
+                        if reply is not None:
+                            send(reply)
+        finally:
             self.assertFalse(address.exists())
-            report = json.loads((case / 'latency.json').read_bytes())
-            self.assertEqual(B['review'](report, report['launch_sha256'])['read']['operations'], 1)
+            if reply != {'id': 'quit', 'return': {}}:
+                self.assertFalse((case / 'latency.json').exists())
+        return case

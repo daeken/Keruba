@@ -86,7 +86,7 @@ class Monitor:
         status = self.call('query-status')
         final = self.disk()
         return dict(schema='keruba-block-latency/1', version=self.version, start=start, final=final,
-                    status=status, events=self.events, **samples)
+                    status=status, events=self.events.copy(), **samples)
 
 
 def collect(listener, case, timeout, first_flush):
@@ -96,18 +96,26 @@ def collect(listener, case, timeout, first_flush):
         connection.settimeout(timeout)
         with connection.makefile('rwb') as stream:
             try:
-                data = Monitor(stream).collect(first_flush)
+                monitor = Monitor(stream)
+                data = monitor.collect(first_flush)
                 data['launch_sha256'] = hashlib.sha256((case / 'launch.json').read_bytes()).hexdigest()
-                with (case / 'latency.json').open('x') as output:
-                    json.dump(data, output, sort_keys=True, indent=2)
-                    output.write('\n')
-            finally:
-                # On success the guest is stopped. On a protocol error stop
-                # this disposable run so the serial driver needn't time out.
+                # -no-shutdown leaves QEMU alive after the guest has stopped.
+                # Sending bytes is not confirmation that QEMU handled quit.
+                # Keep the connection open until the matching reply arrives.
+                connection.settimeout(min(15, timeout))
+                require(monitor.call('quit') == {}, 'unexpected QMP quit response')
+                data['quit_acknowledged'] = True
+            except Exception:
+                # A broken protocol still invalidates the run. Request cleanup
+                # on a best-effort basis so a running VM can exit promptly.
                 try:
                     connection.sendall(b'{"execute":"quit"}\n')
                 except OSError:
                     pass
+                raise
+            with (case / 'latency.json').open('x') as output:
+                json.dump(data, output, sort_keys=True, indent=2)
+                output.write('\n')
 
 
 @contextmanager
@@ -184,6 +192,9 @@ def first_batch(samples, device, final):
 def review(data, launch_sha256, *, first_flush=False):
     require(data['schema'] == 'keruba-block-latency/1', 'unknown latency record')
     require(data['launch_sha256'] == launch_sha256, 'different latency launch')
+    # Earlier observers recorded counters before requesting monitor shutdown.
+    if 'quit_acknowledged' in data:
+        require(data['quit_acknowledged'] is True, 'unconfirmed monitor shutdown')
     status = data['status']
     require(status['running'] is False and status['status'] == 'shutdown', 'guest did not stop')
     events = [row for row in data['events'] if row['event'] in ('RESUME', 'SHUTDOWN', 'STOP')]

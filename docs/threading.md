@@ -322,6 +322,16 @@ used four connections to one database. Writers took turns while readers
 kept their old snapshots. All 16 boots passed, including reading the 12
 committed rows and the previous journal after switching kernels.
 
+A [longer service](../compat/threads/steady.md) ran 64 batches in the same
+Python process. Each created four workers and joined all four. The test
+checked the original file descriptors and the thread count after every
+batch. A second writer had to see a busy database while the first held
+its lock. The readers had to see their old snapshots until they ended
+their own transactions. The [32 disk-backed boots](../compat/results/thread-steady-20270101/README.md#disk-backed-comparisons)
+included 16 clean handoffs. In each, the next kernel read all 256 rows
+and the writer's 66 journal messages. This test sampled resident memory
+after every batch. Small leaks can still escape a run of this length.
+
 In a [separate recovery test](../compat/threads/README.md#recover-a-sqlite-log-after-the-writer-exits),
 a worker ended the process while a second thread had a read transaction
 open. The other kernel recovered the four committed rows and none of
@@ -342,8 +352,8 @@ return to UTC. It recalculated the same 12 timers each time.
 
 The native gate runs individual glibc and musl cases on one and four
 CPUs. Version 23 also checks floating-point state and `FUTEX_WAKE_OP`.
-Version 24 adds six typed futex cases. The Rust workload and timing
-measurements have separate records.
+Version 24 adds six typed futex cases. The Rust and 64-batch SQLite
+workloads and the timing measurements have separate records.
 The Server tests use a fixed offline configuration with a firmware
 refresh timer masked. The [results index](../compat/results/README.md#combined-thread-comparisons)
 keeps the early mount failures separate from complete runs.

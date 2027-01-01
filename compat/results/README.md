@@ -361,6 +361,19 @@ at `276814f`. The [first implementation](thread-futex2-20270101/restart.json)
 passed five. At `c46d51a` [all six matched](thread-futex2-20270101/futex2.json)
 on Linux and Keruba at both CPU counts on both architectures.
 
+## Repeated SQLite workers
+
+The [64-batch comparison](thread-steady-20270101/README.md) used the
+same Ubuntu roots, QEMU binaries and Server kernels as the shorter
+pool tests at `b216ca6`. Every writer created and joined 256 workers.
+Each reader recovered the other kernel's 256 committed rows and 66
+journal messages after clean shutdown. All 32 disk-backed boots and
+the four RAM-backed pilot boots passed. The saved consoles and
+timings have a [standalone review](thread-steady-20270101/README.md#how-to-check-the-results).
+
+We kept a [separate timeout record](thread-steady-20270101/monitor/README.md)
+for an earlier Arm attempt that stopped before the readers ran.
+
 ## Combined thread comparisons
 
 Three [interrupted Arm runs](thread-mount-rejected-20270101/README.md#interruptions-on-the-external-drive)

@@ -39,6 +39,7 @@ tests at 09:02 UTC. It compares the main branch with the Server candidate.
 | [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 164 cases on 1 and 4 CPUs | 164 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
+| [Python and SQLite on Server](compat/threads/steady.md) | 256 workers in 64 batches | 256 workers in 64 batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
 | [Local SSH](compat/dropbear/README.md) with Dropbear | Yes | Yes |
 | Program loading | Static programs, Alpine's musl programs and Ubuntu's glibc programs | Static, musl and glibc programs |
@@ -88,6 +89,11 @@ in eight extra boots. Both kernels returned `EINTR` each time.
   four connections. In a separate recovery test the other kernel read
   all four committed rows and none of the 32 pending rows after the
   writer process exited.
+- In a [longer test](compat/results/thread-steady-20270101/README.md#disk-backed-comparisons),
+  each writer started and joined 256 Python workers, four at a time.
+  After every batch, one thread and the original three descriptors
+  remained. After a clean shutdown, the other kernel read all 256
+  committed rows and 66 journal entries in all 16 disk handoffs.
 
 How do we know two threads actually ran together? In the
 [image filter](compat/thread-phase/README.md), the recorded CPU intervals

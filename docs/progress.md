@@ -25,6 +25,22 @@ restartable signal handler, the newer timed wait checks the value
 again where the older interface returns `EINTR`. The Linux controls
 caught an incorrect test expectation before we changed Keruba.
 
+## A longer threaded service on 1 January
+
+The [SQLite comparison](../compat/results/thread-steady-20270101/README.md)
+ran 64 batches in each writer process on Ubuntu Server. Arm and x86-64
+used one and four CPUs each, with QEMU disk timing both on and off.
+The same 256 rows and 66 journal messages survived all 16 disk-backed
+handoffs between Linux and Keruba. A four-boot RAM-backed pilot also
+passed. This test uses clean shutdowns. It leaves process failure to
+the [shorter recovery case](../compat/threads/README.md#recover-a-sqlite-log-after-the-writer-exits).
+
+An [earlier Arm run](../compat/results/thread-steady-20270101/monitor/README.md)
+stopped after both writers had verified their data. The guest shut
+down but QEMU did not exit before the host deadline, so the run is
+excluded. We now keep the private monitor socket open until QEMU
+confirms its quit command. The repeat finished with the same deadline.
+
 ## Host storage on 1 January
 
 The [four Ubuntu mount timeouts](../compat/results/thread-mount-rejected-20270101/README.md#where-the-disk-images-lived)
@@ -279,10 +295,11 @@ delivery, joins, repeated thread lifetimes, and fork, exec and group
 exit from a worker. They also check that a worker can join an exited
 leader and retain the process PID until the last thread exits.
 
-CPU 0 still owns kernel services. Threads sharing an address space
-take turns and can use any CPU allowed by their affinity. Independent
-address spaces can execute in parallel. These runs cover the native C
-probe. The earlier BusyBox archive, distribution comparisons and
+In this comparison, threads sharing an address space took turns and
+could use any CPU allowed by their affinity. Independent processes
+could already run in parallel. [Later Server builds](smp.md#paired-user-entry)
+also run pairs of sibling threads together. CPU 0 still owns kernel
+services. These runs cover the native C probe. The earlier BusyBox archive, distribution comparisons and
 scheduling proofs have their own scopes.
 
 Later [glibc comparisons](../compat/threads/README.md) cover 65 cases

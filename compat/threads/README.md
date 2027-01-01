@@ -372,8 +372,10 @@ The [runner](pool.py) validates the five journal messages, then boots a
 copy of each powered-off disk under the other kernel. It checks the
 previous boot's messages, all rows and the integrity result again.
 Each disk must pass an offline filesystem check. This exercises concurrent
-transactions with controlled scheduling and clean shutdowns. Threads in
-one Keruba address space still take turns executing user code.
+transactions with controlled scheduling and clean shutdowns. The first
+comparison ran on a build where threads in the same address space took
+turns. The current Server kernel enables
+[paired execution](../../docs/smp.md#paired-user-entry).
 
 The [first 16 boots](../results/ubuntu-thread-pool-20261231.json) passed
 on both architectures at one and four CPUs. This record uses the kernel
@@ -392,6 +394,17 @@ for n in 1 4; do
     python3 -B compat/threads/pool.py "$out" --cloud-run target/ubuntu-server-check --cpus "$n" --review
 done
 ```
+
+## Repeat 64 batches in one service
+
+The [longer comparison](steady.md) keeps the same Python process
+alive while it creates and joins 256 workers, four at a time. It
+checks descriptor numbers, live threads and resident memory in each
+batch. Linux and Keruba each have to read the other's data and
+journal on the next boot. The [saved results](../results/thread-steady-20270101/README.md)
+include the first four RAM-backed boots and 32 disk-backed boots
+with and without QEMU disk timing. These tests run separately from
+the 320-boot comparison.
 
 ## Recover a SQLite log after the writer exits
 
