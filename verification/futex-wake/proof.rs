@@ -131,7 +131,7 @@ spec fn restart_spec(number: Option<usize>, flags: u64, untimed: bool) -> bool {
     number.is_some() && flags & 0x1000_0000u64 != 0 && (
         (n == 98 && untimed) || n == 455 ||
         n == 25 || n == 32 || 63 <= n <= 71 || n == 95 || n == 260 ||
-        202 <= n <= 203 || 206 <= n <= 207 || 211 <= n <= 212 || n == 242
+        202 <= n <= 203 || 206 <= n <= 207 || 211 <= n <= 212 || n == 242 || n == 269
     )
 }
 

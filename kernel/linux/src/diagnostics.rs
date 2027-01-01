@@ -175,7 +175,7 @@ fn category(k: &Kernel<'_>, call: Call) -> u64 {
         Operation::Linux(72 | 73 | 22 | 441) => 9,
         Operation::Linux(101 | 115) => 10,
         Operation::Linux(133 | 137) => 11,
-        Operation::Linux(198..=212 | 242) => 3,
+        Operation::Linux(198..=212 | 242 | 269) => 3,
         Operation::Linux(25 | 32) => 12,
         #[cfg(keruba_x86)]
         Operation::Poll | Operation::Select => 9,

@@ -231,7 +231,12 @@ impl Kernel<'_> {
                 self.files.ptys.read(id, master, out)
             }
             #[cfg(keruba_network)]
-            Target::Socket(id) => self.net.read(id, out, false),
+            Target::Socket(id) => match self.net.read(id, out, false) {
+                Err(EAGAIN) if flags & O_NONBLOCK == 0 && self.net.datagram_read_closed(id) => {
+                    Ok(0)
+                }
+                result => result,
+            },
             Target::PipeRead(_) => self.files.pipe_read(fds, fd, out),
             _ => Err(EBADF),
         }

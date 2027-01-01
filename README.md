@@ -116,9 +116,12 @@ the source and runs the build. The Rust compiler is a trusted input.
 Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`
 for q35 or `bash scripts/linux_build.sh --bootstrap` for AArch64 virt.
 Both use 3 GiB of RAM, a larger mmap area and an expanded file cache.
-Only this profile enables outbound TCP over the QEMU user network. The VM
-still needs explicit permission to reach GitHub. The standard test launchers
-keep their network restrictions.
+Only this profile enables outbound TCP over the QEMU user network.
+It also supports [guest DNS](compat/bootstrap/DNS.md). In an x86-64
+trial with an empty Cargo cache, Keruba resolved GitHub and crates.io,
+downloaded all eight locked dependencies and reproduced the Linux build.
+The VM needs explicit permission for outbound connections. The standard
+test launchers keep their network restrictions.
 
 ## What works with threads
 

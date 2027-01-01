@@ -1,6 +1,9 @@
 //! AF_UNIX ABI. Validate output buffers before consuming a queued packet or
 //! installing an accepted socket. Retry from user scalars when an operation waits.
-use super::{DONTWAIT, INVALID, Kernel, MORE, NOSIGNAL, NOT_SUPPORTED, PEEK, SOCK_FLAGS};
+use super::{
+    CMSG_HEADER, CTRUNC, DONTWAIT, INVALID, Kernel, MORE, Message, NOSIGNAL, NOT_SUPPORTED, PEEK,
+    SOCK_FLAGS, number, word,
+};
 use crate::{
     net::UNIX_BASE,
     unix::{ADDRESS_MAX, Address, BUFFER, BoundName, Credentials, Kind, MAX_RIGHTS, Right, Rights},
@@ -13,34 +16,15 @@ use keruba_linux::{
 
 const AF_UNIX: i32 = 1;
 const TRUNC: u32 = 0x20;
-const CTRUNC: u32 = 0x8;
 const CMSG_CLOEXEC: u32 = 0x40000000;
-const MAX_IOV: usize = 64;
-const CMSG_HEADER: usize = 16;
 const CMSG_LEN: usize = CMSG_HEADER + 12;
 const CMSG_SPACE: usize = 32;
 // Receive timestamps, credentials and descriptor rights may arrive together.
 const CONTROL_OUT: usize = 2 * CMSG_SPACE + CMSG_HEADER + MAX_RIGHTS * 4;
 const CONTROL_IN: usize = MAX_RIGHTS * (CMSG_HEADER + 8) + CMSG_SPACE;
 
-type Views = [(usize, usize); MAX_IOV];
-
-/// Append a SOL_SOCKET record with the Linux LP64 header, including
-/// partially fitting records. The caller pre-zeroes alignment padding.
 fn put_control(out: &mut [u8], kind: i32, payload: &[u8], flags: &mut u32) -> usize {
-    let full = CMSG_HEADER + payload.len();
-    if out.len() < full {
-        *flags |= CTRUNC;
-    }
-    if out.len() < CMSG_HEADER {
-        return 0;
-    }
-    let len = full.min(out.len());
-    out[..8].copy_from_slice(&len.to_le_bytes());
-    out[8..12].copy_from_slice(&1u32.to_le_bytes());
-    out[12..16].copy_from_slice(&kind.to_le_bytes());
-    out[CMSG_HEADER..len].copy_from_slice(&payload[..len - CMSG_HEADER]);
-    full.next_multiple_of(8).min(out.len())
+    super::write_control(out, 1, kind, payload, flags)
 }
 
 fn timestamp_bytes(kind: i32, time: keruba_linux::vfs::Timespec) -> [u8; 16] {
@@ -55,30 +39,12 @@ fn timestamp_bytes(kind: i32, time: keruba_linux::vfs::Timespec) -> [u8; 16] {
     bytes
 }
 
-fn word(data: &[u8], offset: usize) -> usize {
-    usize::from_le_bytes(data[offset..offset + 8].try_into().unwrap())
-}
-
-fn number(data: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
-}
-
 fn credentials_bytes(cred: Credentials) -> [u8; 12] {
     let mut bytes = [0; 12];
     bytes[..4].copy_from_slice(&cred.pid.to_le_bytes());
     bytes[4..8].copy_from_slice(&cred.uid.to_le_bytes());
     bytes[8..].copy_from_slice(&cred.gid.to_le_bytes());
     bytes
-}
-
-struct Message {
-    name: usize,
-    name_len: usize,
-    control: usize,
-    control_len: usize,
-    iov: Views,
-    count: usize,
-    length: usize,
 }
 
 struct SendControls {
@@ -324,35 +290,6 @@ impl Kernel<'_> {
         })
     }
 
-    fn unix_message(&self, address: usize) -> Result<Message> {
-        let mut header = [0; 56];
-        self.copyin(address, &mut header)?;
-        let count = word(&header, 24);
-        if count > MAX_IOV {
-            return Err(90);
-        }
-        let mut raw = [0; 16 * MAX_IOV];
-        self.copyin(word(&header, 16), &mut raw[..count * 16])?;
-        let mut iov = [(0, 0); MAX_IOV];
-        let mut length = 0usize;
-        for (view, record) in iov[..count].iter_mut().zip(raw.as_chunks::<16>().0) {
-            *view = (word(record, 0), word(record, 8));
-            length = length
-                .checked_add(view.1)
-                .filter(|n| *n <= isize::MAX as usize)
-                .ok_or(INVALID)?;
-        }
-        Ok(Message {
-            name: word(&header, 0),
-            name_len: number(&header, 8) as usize,
-            control: word(&header, 32),
-            control_len: word(&header, 40),
-            iov,
-            count,
-            length,
-        })
-    }
-
     fn unix_send_controls(&self, message: &Message) -> Result<SendControls> {
         let actual = self.unix_credentials();
         let mut controls = SendControls {
@@ -445,7 +382,7 @@ impl Kernel<'_> {
         if flags & !(DONTWAIT | NOSIGNAL | MORE) != 0 {
             return Err(NOT_SUPPORTED);
         }
-        let message = self.unix_message(address)?;
+        let message = self.socket_message(address)?;
         if self.net.unix.kind(slot).packet() && message.length > BUFFER {
             return Err(90);
         }
@@ -523,7 +460,7 @@ impl Kernel<'_> {
         if flags & !(DONTWAIT | PEEK | TRUNC | NOSIGNAL | CMSG_CLOEXEC) != 0 {
             return Err(NOT_SUPPORTED);
         }
-        let message = self.unix_message(address)?;
+        let message = self.socket_message(address)?;
         self.check_write(address + 8, 4)?;
         self.check_write(address + 40, 12)?;
         let capacity = message.name_len.min(ADDRESS_MAX);

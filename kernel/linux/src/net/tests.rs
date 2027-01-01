@@ -403,3 +403,6 @@ fn datagrams_preserve_packet_boundaries_peer_addresses_and_readiness() {
 #[cfg(feature = "bootstrap")]
 #[path = "tests/client.rs"]
 mod client;
+#[cfg(feature = "bootstrap")]
+#[path = "tests/datagram.rs"]
+mod datagram;

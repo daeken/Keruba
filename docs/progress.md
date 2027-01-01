@@ -34,6 +34,13 @@ caught an incorrect test expectation before we changed Keruba.
 
 ## Building inside Keruba
 
+A follow-up x86-64 trial started with an empty Cargo home and no
+GitHub entry in the hosts file. The guest resolved the public hosts,
+cloned `3f38da8` and fetched all eight dependencies with the expected
+checksums. Its output matched the 1,235,432-byte Linux control.
+The [developer networking notes](../compat/bootstrap/DNS.md) explain
+why the glibc resolver needed batched UDP sends and IPv4 error reports.
+
 The [same-revision comparison](../compat/results/bootstrap-20270101/README.md)
 at `4f701da` passed on Arm and x86-64. A Linux guest built the first
 kernel on each architecture. Two fresh Keruba builds reproduced it

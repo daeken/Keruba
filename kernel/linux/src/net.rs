@@ -8,6 +8,8 @@ mod client;
 pub(crate) use client::ConnectWait;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "bootstrap")]
+pub(crate) mod udp_error;
 
 #[cfg(not(test))]
 use crate::virtio::{Nic, Rng};
@@ -32,6 +34,7 @@ use tests::{Nic, Rng};
 const STREAMS: usize = 12;
 const DATAGRAMS: usize = 4;
 const COUNT: usize = STREAMS + DATAGRAMS;
+const PROVIDERS: usize = COUNT + cfg!(feature = "bootstrap") as usize;
 pub(crate) const UNIX_BASE: usize = COUNT;
 const BUFFER: usize = 16384;
 // A larger receive window lets a routed TCP connection keep more than one
@@ -47,6 +50,7 @@ const INVALID: i32 = 22;
 const NO_BUFFER: i32 = 105;
 const NOT_CONNECTED: i32 = 107;
 const NOT_SUPPORTED: i32 = 95;
+const POLLRDHUP: u16 = 0x2000;
 
 pub(crate) struct Rx([u8; 1536], usize);
 pub(crate) struct Tx<'a>(&'a mut Nic);
@@ -84,7 +88,9 @@ impl Device for Nic {
 }
 
 pub struct Storage<'a> {
-    sockets: [SocketStorage<'a>; COUNT],
+    sockets: [SocketStorage<'a>; PROVIDERS],
+    #[cfg(feature = "bootstrap")]
+    error_buffers: udp_error::Buffers,
     tcp_receive: [[u8; TCP_RECEIVE_BUFFER]; STREAMS],
     tcp_transmit: [[u8; BUFFER]; STREAMS],
     datagrams: [[[u8; BUFFER]; 2]; DATAGRAMS],
@@ -94,7 +100,9 @@ pub struct Storage<'a> {
 impl Storage<'_> {
     pub const fn empty() -> Self {
         Self {
-            sockets: [const { SocketStorage::EMPTY }; COUNT],
+            sockets: [const { SocketStorage::EMPTY }; PROVIDERS],
+            #[cfg(feature = "bootstrap")]
+            error_buffers: udp_error::Buffers::empty(),
             tcp_receive: [[0; TCP_RECEIVE_BUFFER]; STREAMS],
             tcp_transmit: [[0; BUFFER]; STREAMS],
             datagrams: [[[0; BUFFER]; 2]; DATAGRAMS],
@@ -151,6 +159,12 @@ struct Entry {
     keepalive: bool,
     #[cfg(feature = "bootstrap")]
     keepidle: Option<u32>,
+    #[cfg(feature = "bootstrap")]
+    recv_errors: bool,
+    #[cfg(feature = "bootstrap")]
+    last_datagram: Option<Address>,
+    #[cfg(feature = "bootstrap")]
+    pending_error: Option<i32>,
     read_closed: bool,
     write_closed: bool,
     #[cfg(feature = "bootstrap")]
@@ -163,6 +177,8 @@ pub struct Network<'a> {
     rng: Rng,
     sockets: SocketSet<'a>,
     handles: [SocketHandle; COUNT],
+    #[cfg(feature = "bootstrap")]
+    datagram_errors: udp_error::Errors<'a>,
     entries: [Entry; COUNT],
     addr: [u8; 4],
     prefix: u8,
@@ -212,7 +228,11 @@ impl<'a> Network<'a> {
                 ))
             }
         });
+        #[cfg(feature = "bootstrap")]
+        let datagram_errors = storage.error_buffers.attach(&mut sockets);
         Self {
+            #[cfg(feature = "bootstrap")]
+            datagram_errors,
             iface,
             nic,
             rng,
@@ -309,10 +329,18 @@ impl<'a> Network<'a> {
                 break;
             }
             #[cfg(feature = "bootstrap")]
-            self.update_clients(ns);
+            {
+                self.update_clients(ns);
+                self.collect_datagram_error();
+            }
         }
         #[cfg(feature = "bootstrap")]
-        self.update_clients(ns);
+        {
+            self.update_clients(ns);
+            for i in STREAMS..COUNT {
+                self.filter_datagrams(i);
+            }
+        }
         for _ in 0..8 {
             if matches!(
                 self.iface.poll_egress(t, &mut self.nic, &mut self.sockets),
@@ -363,7 +391,11 @@ impl<'a> Network<'a> {
         }
         match self.entries[i].role {
             Role::Free | Role::Closing => unreachable!("duplicate final socket close"),
-            Role::Datagram => self.udp_mut(i).close(),
+            Role::Datagram => {
+                self.udp_mut(i).close();
+                #[cfg(feature = "bootstrap")]
+                self.datagram_errors.clear(i);
+            }
             Role::Stream => {}
             #[cfg(feature = "bootstrap")]
             Role::Client => {
@@ -477,7 +509,15 @@ impl<'a> Network<'a> {
             }
             self.entries[i].peer.ok_or(NOT_CONNECTED)
         } else {
-            Ok(self.entries[i].local)
+            let entry = self.entries[i];
+            #[cfg(feature = "bootstrap")]
+            if entry.role == Role::Datagram && entry.peer.is_some() {
+                return Ok(Address {
+                    ip: self.addr,
+                    ..entry.local
+                });
+            }
+            Ok(entry.local)
         }
     }
     pub fn ready(&self, i: usize) -> u16 {
@@ -498,8 +538,21 @@ impl<'a> Network<'a> {
             Role::Client => self.client_ready(i),
             Role::Datagram => {
                 let udp = self.udp(i);
-                (if udp.can_send() { POLLOUT } else { 0 })
-                    | (if udp.can_recv() { POLLIN } else { 0 })
+                let mut flags = if udp.can_send() { POLLOUT } else { 0 };
+                #[cfg(feature = "bootstrap")]
+                if entry.pending_error.is_some() || self.datagram_errors.queued(i) {
+                    flags |= POLLERR;
+                }
+                if udp.can_recv() || entry.read_closed {
+                    flags |= POLLIN;
+                }
+                if entry.read_closed {
+                    flags |= POLLRDHUP;
+                    if entry.write_closed {
+                        flags |= POLLHUP;
+                    }
+                }
+                flags
             }
             Role::Stream => POLLHUP | POLLOUT,
             _ => POLLERR,
@@ -537,6 +590,10 @@ impl<'a> Network<'a> {
     pub fn receive(&mut self, i: usize, out: &mut [u8], peek: bool) -> Result<(usize, Address)> {
         let entry = self.entries[i];
         if entry.role == Role::Datagram {
+            #[cfg(feature = "bootstrap")]
+            if let Some(errno) = self.entries[i].pending_error.take() {
+                return Err(errno);
+            }
             let udp = self.udp_mut(i);
             let (data, source) = if peek {
                 let (d, s) = udp.peek().map_err(|_| AGAIN)?;
@@ -547,6 +604,10 @@ impl<'a> Network<'a> {
             };
             let n = out.len().min(data.len());
             out[..n].copy_from_slice(&data[..n]);
+            #[cfg(feature = "bootstrap")]
+            if !peek {
+                self.filter_datagrams(i);
+            }
             return Ok((n, source.into()));
         }
         #[cfg(feature = "bootstrap")]
@@ -581,7 +642,14 @@ impl<'a> Network<'a> {
     pub fn send(&mut self, i: usize, bytes: &[u8], addr: Option<Address>) -> Result<usize> {
         let entry = self.entries[i];
         if entry.role == Role::Datagram {
-            let remote = addr.ok_or(89)?;
+            if entry.write_closed {
+                return Err(32);
+            }
+            #[cfg(feature = "bootstrap")]
+            if let Some(errno) = self.entries[i].pending_error.take() {
+                return Err(errno);
+            }
+            let remote = addr.or(entry.peer).ok_or(89)?;
             if bytes.len() > 1472 {
                 return Err(90);
             }
@@ -599,6 +667,10 @@ impl<'a> Network<'a> {
                     udp::SendError::BufferFull => AGAIN,
                     udp::SendError::Unaddressable => INVALID,
                 })?;
+            #[cfg(feature = "bootstrap")]
+            {
+                self.entries[i].last_datagram = Some(remote);
+            }
             return Ok(bytes.len());
         }
         match entry.role {
@@ -642,6 +714,13 @@ impl<'a> Network<'a> {
         }
         self.send(i, bytes, None)
     }
+    // On a connected UDP socket Linux still delivers queued datagrams
+    // after SHUT_RD. Only an empty blocking read returns EOF.
+    pub(crate) fn datagram_read_closed(&self, i: usize) -> bool {
+        self.entries
+            .get(i)
+            .is_some_and(|e| e.role == Role::Datagram && e.read_closed)
+    }
     pub fn shutdown(&mut self, i: usize, how: i32) -> Result<()> {
         if !(0..=2).contains(&how) {
             return Err(INVALID);
@@ -654,7 +733,9 @@ impl<'a> Network<'a> {
         }
         if how != 0 {
             self.entries[i].write_closed = true;
-            self.tcp_mut(i).close()
+            if !self.datagram(i) {
+                self.tcp_mut(i).close();
+            }
         }
         Ok(())
     }
@@ -676,6 +757,13 @@ impl<'a> Network<'a> {
         let tcp = !self.datagram(i);
         let e = &mut self.entries[i];
         match (level, opt) {
+            #[cfg(feature = "bootstrap")]
+            (0, 11) if !tcp => {
+                e.recv_errors = value != 0;
+                if !e.recv_errors {
+                    self.datagram_errors.clear(i);
+                }
+            }
             (1, 2) => e.reuse = value != 0,
             (1, 9) if tcp => e.keepalive = value != 0,
             (6, 1) if tcp => e.nodelay = value != 0,
@@ -696,6 +784,8 @@ impl<'a> Network<'a> {
     pub fn get_opt(&self, i: usize, level: i32, opt: i32) -> Result<i32> {
         let e = self.entries[i];
         match (level, opt) {
+            #[cfg(feature = "bootstrap")]
+            (0, 11) if self.datagram(i) => Ok(e.recv_errors as i32),
             (1, 2) => Ok(e.reuse as i32),
             (1, 3) => Ok(if self.datagram(i) { 2 } else { 1 }),
             #[cfg(feature = "bootstrap")]

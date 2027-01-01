@@ -1,6 +1,8 @@
 //! AArch64 Linux socket ABI. Only staged copies cross this boundary. A retry
 //! holds syscall scalars and is resolved against the caller's descriptors.
 
+#[cfg(feature = "bootstrap")]
+mod datagram;
 mod local;
 
 use crate::{
@@ -23,6 +25,8 @@ const NOSIGNAL: u32 = 0x4000;
 const PEEK: u32 = 2;
 const MORE: u32 = 0x8000;
 const STAGE: usize = 16384;
+const CMSG_HEADER: usize = 16;
+const CTRUNC: u32 = 0x8;
 
 fn decode(data: &[u8]) -> Result<Address> {
     if data.len() < 16 || data[..2] != AF_INET.to_le_bytes() {
@@ -41,7 +45,77 @@ fn encode(addr: Address) -> [u8; 16] {
     data
 }
 
+// Linux uses the same LP64 msghdr and iovec layout on both architectures.
+// Copy the descriptors once per message. Unix and IP sockets validate their
+// own address and control layouts before consuming the staged data.
+const MAX_IOV: usize = 64;
+type Views = [(usize, usize); MAX_IOV];
+
+/// Append a control record with the Linux LP64 header, including
+/// partially fitting records. The caller pre-zeroes alignment padding.
+fn write_control(out: &mut [u8], level: i32, kind: i32, payload: &[u8], flags: &mut u32) -> usize {
+    let full = CMSG_HEADER + payload.len();
+    if out.len() < full {
+        *flags |= CTRUNC;
+    }
+    if out.len() < CMSG_HEADER {
+        return 0;
+    }
+    let len = full.min(out.len());
+    out[..8].copy_from_slice(&len.to_le_bytes());
+    out[8..12].copy_from_slice(&level.to_le_bytes());
+    out[12..16].copy_from_slice(&kind.to_le_bytes());
+    out[CMSG_HEADER..len].copy_from_slice(&payload[..len - CMSG_HEADER]);
+    full.next_multiple_of(8).min(out.len())
+}
+
+fn word(data: &[u8], offset: usize) -> usize {
+    usize::from_le_bytes(data[offset..offset + 8].try_into().unwrap())
+}
+
+fn number(data: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
+}
+
+struct Message {
+    name: usize,
+    name_len: usize,
+    control: usize,
+    control_len: usize,
+    iov: Views,
+    count: usize,
+    length: usize,
+}
+
 impl Kernel<'_> {
+    fn socket_message(&self, address: usize) -> Result<Message> {
+        let mut header = [0; 56];
+        self.copyin(address, &mut header)?;
+        let count = word(&header, 24);
+        if count > MAX_IOV {
+            return Err(90);
+        }
+        let mut raw = [0; 16 * MAX_IOV];
+        self.copyin(word(&header, 16), &mut raw[..count * 16])?;
+        let mut iov = [(0, 0); MAX_IOV];
+        let mut length = 0usize;
+        for (view, record) in iov[..count].iter_mut().zip(raw.as_chunks::<16>().0) {
+            *view = (word(record, 0), word(record, 8));
+            length = length
+                .checked_add(view.1)
+                .filter(|n| *n <= isize::MAX as usize)
+                .ok_or(INVALID)?;
+        }
+        Ok(Message {
+            name: word(&header, 0),
+            name_len: number(&header, 8) as usize,
+            control: word(&header, 32),
+            control_len: word(&header, 40),
+            iov,
+            count,
+            length,
+        })
+    }
     fn signed32(&self, ptr: usize) -> Result<i32> {
         let mut data = [0; 4];
         self.copyin(ptr, &mut data)?;
@@ -213,7 +287,7 @@ impl Kernel<'_> {
             };
         }
         let nonblock = self.files.getfl(self.fds(), fd)? & O_NONBLOCK != 0
-            || matches!(num, 206 | 207) && a[3] as u32 & DONTWAIT != 0
+            || matches!(num, 206 | 207 | 269) && a[3] as u32 & DONTWAIT != 0
             || matches!(num, 211 | 212) && a[2] as u32 & DONTWAIT != 0;
         let result = if let Some(slot) = net::unix_slot(id) {
             self.unix_call(num, slot, a)
@@ -260,10 +334,23 @@ impl Kernel<'_> {
                     Ok(0)
                 }
                 210 => self.net.shutdown(id, a[1] as i32).map(|_| 0),
+                #[cfg(feature = "bootstrap")]
+                211 if self.net.datagram(id) => self.udp_sendmsg(id, a[1], a[2] as u32),
+                #[cfg(feature = "bootstrap")]
+                212 if self.net.datagram(id) => self.udp_recvmsg(id, a[1], a[2] as u32),
+                #[cfg(feature = "bootstrap")]
+                269 if self.net.datagram(id) => self.udp_sendmmsg(id, a),
                 _ => Err(NOT_SUPPORTED),
             }
         };
         if result == Err(AGAIN) && !nonblock {
+            #[cfg(feature = "bootstrap")]
+            if num == 212 && a[2] as u32 & datagram::ERRQUEUE != 0 {
+                return Err(AGAIN);
+            }
+            if matches!(num, 207 | 212) && self.net.datagram_read_closed(id) {
+                return Ok(0);
+            }
             Err(RETRY)
         } else {
             result

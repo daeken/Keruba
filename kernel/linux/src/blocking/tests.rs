@@ -45,6 +45,8 @@ fn restart_policy_uses_the_decoded_operation_for_every_transfer_and_wait() {
         (211, 46),
         (212, 47),
         (242, 288),
+        #[cfg(all(keruba_network, feature = "bootstrap"))]
+        (269, 307),
     ] {
         for offset in [0, usize::MAX] {
             let op = native(arm, x86, offset).operation();

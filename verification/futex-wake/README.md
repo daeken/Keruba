@@ -134,7 +134,10 @@ futex resumes only an untimed wait. The [single-word `futex_wait`
 syscall](../../compat/thread-futex2/README.md) can also restart with
 an absolute deadline. Verus checks the full list of eligible operations
 against common syscall numbers and the saved slot. The caller supplies
-the decoded number and signal flags.
+the decoded number and signal flags. This includes a blocked UDP
+`sendmmsg` in the developer kernel. The proof covers the restart
+decision. The separate datagram tests check that a batch returns its
+completed count when a later send fails.
 
 ## Restoring registers on interruption
 
@@ -338,7 +341,7 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits. For each limit it requires 244
+The runner checks both task limits. For each limit it requires 245
 deliberate code changes to violate the contracts. It then runs the
 native futex and signal tests. The default suite exercises enrollment and
 wake through the kernel, including timeout, masked FIFO, retry and

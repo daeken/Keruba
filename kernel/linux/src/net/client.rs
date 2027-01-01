@@ -1,8 +1,8 @@
 //! Active IPv4 streams use the same bounded socket pool as incoming streams.
 
 use super::{
-    AGAIN, Address, Entry, INVALID, IpEndpoint, NO_BUFFER, NOT_CONNECTED, NOT_SUPPORTED, Network,
-    POLLERR, POLLHUP, POLLIN, POLLOUT, Result, Role, STREAMS, tcp,
+    AGAIN, Address, Entry, INVALID, IpEndpoint, NO_BUFFER, NOT_CONNECTED, Network, POLLERR,
+    POLLHUP, POLLIN, POLLOUT, POLLRDHUP, Result, Role, STREAMS, tcp,
 };
 use smoltcp::wire::Ipv4Address;
 
@@ -17,7 +17,6 @@ const TIMED_OUT: i32 = 110;
 const CONNECTION_REFUSED: i32 = 111;
 const ALREADY: i32 = 114;
 const IN_PROGRESS: i32 = 115;
-const POLLRDHUP: u16 = 0x2000;
 const CONNECT_NS: u64 = 127_000_000_000;
 const CLOSE_NS: u64 = 60_000_000_000;
 
@@ -58,6 +57,42 @@ impl Network<'_> {
         }
     }
 
+    // The guest resolver uses connect(2) for datagrams to its local
+    // nameserver. Keep the same on-link limit as sendto(2). UDP chooses
+    // a default destination immediately and never owns a TCP wait ticket.
+    fn connect_datagram(&mut self, i: usize, remote: Address) -> Result<()> {
+        if remote.port == 0 || remote.ip == [0; 4] || remote.ip[0] >= 224 {
+            return Err(INVALID);
+        }
+        if !self.up
+            || self.addr == [0; 4]
+            || !self.on_link(remote.ip)
+            || self.iface.get_source_address(&remote.ip()).is_none()
+        {
+            return Err(NETWORK_UNREACHABLE);
+        }
+        self.autobind(i)?;
+        self.entries[i].peer = Some(remote);
+        self.filter_datagrams(i);
+        Ok(())
+    }
+
+    // smoltcp binds a UDP socket to its local endpoint only. Keep its
+    // head packet eligible for reads, poll and FIONREAD. Each removal
+    // consumes one of at most eight queued packets, including empty ones.
+    pub(super) fn filter_datagrams(&mut self, i: usize) {
+        let Some(peer) = self.entries[i].peer else {
+            return;
+        };
+        let socket = self.udp_mut(i);
+        while let Ok((_, meta)) = socket.peek() {
+            if Address::from(meta.endpoint) == peer {
+                break;
+            }
+            let _ = socket.recv();
+        }
+    }
+
     pub(crate) fn connect(
         &mut self,
         i: usize,
@@ -68,7 +103,7 @@ impl Network<'_> {
         match self.entries[i].role {
             Role::Client => return self.finish_connect(i, nonblock, false),
             Role::Accepted | Role::Listening => return Err(IS_CONNECTED),
-            Role::Datagram => return Err(NOT_SUPPORTED),
+            Role::Datagram => return self.connect_datagram(i, remote),
             Role::Stream => (),
             _ => unreachable!("closed socket has no descriptor"),
         }
@@ -285,10 +320,15 @@ impl Network<'_> {
     }
 
     pub(super) fn socket_error(&self, i: usize) -> i32 {
-        self.entries[i].client.and_then(|c| c.error).unwrap_or(0)
+        let entry = self.entries[i];
+        entry
+            .pending_error
+            .or_else(|| entry.client.and_then(|c| c.error))
+            .unwrap_or(0)
     }
 
     pub(crate) fn clear_socket_error(&mut self, i: usize) {
+        self.entries[i].pending_error = None;
         if let Some(client) = &mut self.entries[i].client {
             client.error = None;
         }

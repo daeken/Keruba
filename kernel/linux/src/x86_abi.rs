@@ -177,6 +177,8 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         296 => 70, // pwritev
         302 => 261, // prlimit64
         306 => 267, // syncfs
+        #[cfg(all(keruba_network, feature = "bootstrap"))]
+        307 => 269, // sendmmsg
         309 => 168, // getcpu
         316 => 276, // renameat2
         318 => 278, // getrandom

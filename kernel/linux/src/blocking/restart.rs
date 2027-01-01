@@ -20,7 +20,7 @@ macro_rules! restart_source {
                 }
                 // Locks, transfers, child waits and socket operations.
                 num == 455 || matches!(num,
-                    25 | 32 | 63..=71 | 95 | 202 | 203 | 206 | 207 | 211 | 212 | 242 | 260)
+                    25 | 32 | 63..=71 | 95 | 202 | 203 | 206 | 207 | 211 | 212 | 242 | 260 | 269)
             }
         }
 
