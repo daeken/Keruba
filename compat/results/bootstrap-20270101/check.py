@@ -7,6 +7,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / 'bootstrap'))
+import ext4_cases
 from fixture import digest
 import linked
 import native
@@ -40,6 +41,10 @@ def check(here=HERE):
               passed, 'tests passed, 15 ignored, both executables match')
 
         if arch == 'x86_64':
+            names, images = ext4_cases.check(machine / 'ext4', source, tests['lib'])
+            count = ext4_cases.check_recovery(machine / 'recovery', source, images)
+            print(len(names), 'additional ext4 tests passed,', len(images),
+                  'matching output images,', count, 'clean recovery boots')
             folder = machine / 'memory'
             control_path = folder / 'linux.json'
             require(digest(control_path) == MEMORY, 'Linux memory suite control changed')

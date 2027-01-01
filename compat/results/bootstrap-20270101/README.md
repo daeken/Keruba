@@ -34,6 +34,12 @@ matched their architecture's Linux controls byte for byte. The default
 test runs passed [560 on AArch64](aarch64/native/README.md) and
 [568 on x86-64](x86_64/native/README.md), with 15 ignored on each.
 
+With [separate filesystem fixtures](x86_64/ext4/README.md), all 15
+additional x86-64 tests passed. Both guests produced identical images.
+Linux and Keruba then booted the six interrupted filesystems from
+these tests. Including a separate handoff, the recovery comparison
+passed [all 14 boots](x86_64/recovery/README.md).
+
 The [five memory suites](x86_64/memory/README.md) then exercised the
 same test cases as Linux on separate copies of the checkout. They
 rejected 35 incorrect variants and passed 147 native tests. These

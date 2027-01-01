@@ -121,7 +121,8 @@ def run(args):
         raise RuntimeError('Linux forced specimen does not request recovery')
 
     def boot(label, kernel, image, steps, require_linux_replay=False):
-        command = driver.command(qemu, kernel, None, image, cpus=args.cpus, root=True)
+        command = driver.command(qemu, kernel, None, image, cpus=args.cpus, root=True,
+                                 bootstrap=args.bootstrap)
         if '-initrd' in command:
             raise RuntimeError('recovery guest unexpectedly has an initrd')
         (out / f'{label}.command.txt').write_text(shlex.join(map(str, command)) + '\n')
@@ -151,9 +152,17 @@ def run(args):
          verify_linux + ["printf 'guest-recovery-write\\n' | cmp - /root/recovered-by-guest"])
 
     if not args.skip_host:
-        host_images = out / 'checkpoint-images'
-        host_images.mkdir()
-        cargo_generator(clean, host_images, out, args.host_timeout)
+        if args.checkpoints:
+            # The bootstrap test extracts these files from the VM which ran
+            # the Rust tests. Each destination below still gets a fresh copy.
+            root = args.checkpoints.resolve(strict=True)
+            host_images = root / 'journal'
+            publication = root / 'publication'
+        else:
+            host_images = out / 'checkpoint-images'
+            publication = out / 'publication-images'
+            host_images.mkdir()
+            cargo_generator(clean, host_images, out, args.host_timeout)
         for name in IMAGES:
             source = host_images / name
             if not image_recovery_flag(source):
@@ -172,7 +181,6 @@ def run(args):
                 boot(label, kernel, disk, expect, require_linux_replay=(guest == 'linux'))
                 if test_root.digest(source) != sources[source]:
                     raise RuntimeError(f'source specimen changed: {source}')
-        publication = out / 'publication-images'
         before = test_orphan.disk_state(publication / 'before-commit.img')
         if len(before['chain']) != 1:
             raise RuntimeError('expected one unnamed inode before publication')
@@ -221,7 +229,14 @@ def main():
     parser.add_argument('--timeout', type=int, default=120, help='seconds per guest boot')
     parser.add_argument('--host-timeout', type=int, default=300, help='seconds for host fixture generation')
     parser.add_argument('--skip-host', action='store_true', help='run only Linux-origin recovery')
+    parser.add_argument('--bootstrap', action='store_true', help='use 3 GiB for the developer kernel comparison')
+    parser.add_argument('--checkpoints', type=Path,
+                        help='trusted bootstrap readback directory with journal/ and publication/ images')
     args = guest_profile.parse_args(parser)
+    if args.bootstrap and not args.x86_64:
+        parser.error('--bootstrap requires --x86_64')
+    if args.checkpoints and args.skip_host:
+        parser.error('--checkpoints cannot be combined with --skip-host')
     if args.linux_only == bool(args.kernel):
         parser.error('choose exactly one of --linux-only or --kernel')
     if args.timeout <= 0 or args.host_timeout <= 0:

@@ -18,11 +18,19 @@ VDA_MAJOR = 254
 X86 = SHELL["X86"]
 
 
-def qemu_command(qemu, kernel, archive, disk, *, cpus=1, readonly=False, root=False, x86=False, accel=None):
+def qemu_command(qemu, kernel, archive, disk, *, cpus=1, readonly=False, root=False, x86=False,
+                 accel=None, bootstrap=False):
     """The JSON form keeps paths containing commas distinct from QEMU options."""
     if x86:
-        return X86["qemu_command"](qemu, kernel, archive, cpus=cpus, disk=disk, readonly=readonly,
-                                   root=root, accel=accel or X86["DEFAULT_ACCEL"])
+        # The developer profile needs the NIC even for a disk-only test.
+        # Leave the user-mode network restricted, with no port forwarding.
+        command = X86["qemu_command"](qemu, kernel, archive, cpus=cpus, disk=disk, readonly=readonly,
+                                     root=root, accel=accel or X86["DEFAULT_ACCEL"], network=bootstrap)
+        if bootstrap:
+            command[command.index("-m") + 1] = "3072M"
+        return command
+    if bootstrap:
+        raise ValueError("this disk fixture supports --bootstrap on x86-64 only")
     command = SHELL["qemu_command"](qemu, kernel, archive, cpus=cpus)
     machine = command.index("-machine") + 1
     command[machine] = command[machine].replace("virtio-mmio-transports=0", "virtio-mmio-transports=32")

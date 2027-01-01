@@ -102,6 +102,15 @@ step then ran on the larger stack. Linux and Keruba agreed on every
 enabled result and produced identical 8,611,832-byte and 10,317,040-byte
 test executables.
 
+The [x86-64 opt-in run](../compat/results/bootstrap-20270101/x86_64/ext4/README.md)
+supplied the missing ext4 inputs for the same test program. All 15
+passed, bringing the total to 583 distinct tests. Five ordinary disks
+and six journal snapshots matched Linux byte for byte. On the first
+boot attempt the disk test's machine lacked the VirtIO NIC required
+by the developer profile. The [recovery runner](../compat/bootstrap/EXT4.md)
+now provides the NIC and entropy source while keeping QEMU's outbound
+network restricted. All 14 comparison boots passed.
+
 ### Proofs for the larger guest
 
 The [x86 bank proof](../verification/x86-banks/README.md) now checks the

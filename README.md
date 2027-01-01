@@ -96,7 +96,10 @@ the toolchain has a correctness proof.
 
 Each kernel also compiled its own library and kernel test executables.
 They matched Linux byte for byte. Both default runs skipped the same
-15 ext4 tests that need separate disk images.
+15 ext4 tests that need separate disk images. With those fixtures
+attached, [all 15 passed on x86-64](compat/results/bootstrap-20270101/x86_64/ext4/README.md).
+We booted the interrupted filesystems produced by those tests.
+[All 14 recovery boots passed](compat/results/bootstrap-20270101/x86_64/recovery/README.md).
 [Check the records offline](compat/results/bootstrap-20270101/README.md#check-the-evidence-offline)
 or read the [first runs](compat/results/bootstrap-20270101/README.md#earlier-runs).
 

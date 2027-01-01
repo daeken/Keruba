@@ -158,7 +158,10 @@ one code generation unit for the test build, then the larger stack for
 the test fixtures. The test artifacts go under the ignored top-level
 `target/` directory. Neither run changes the tracked source.
 
-Run `python3 -B -m unittest compat.bootstrap.test_bootstrap` for
+The [ext4 follow-up](EXT4.md) supplies real disk images for the 15
+ignored tests and boots the resulting journal snapshots.
+
+Run `python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases` for
 the offline regression checks. These also exercise rejection of a
 wrong Git tree, missing command, mismatched binary, dirty filesystem
 report, skipped proof configuration or failed verifier.
