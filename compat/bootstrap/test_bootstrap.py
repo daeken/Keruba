@@ -7,7 +7,10 @@ import re
 import shutil
 import sys
 from tempfile import TemporaryDirectory
+from threading import Barrier
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -291,6 +294,63 @@ class LinkedTests(unittest.TestCase):
         data = linked.check(self.folder, self.source, linked.FOCUS, self.linux)
         self.assertEqual(sum(d['mutations_rejected'] for d in data.values()), 35)
         self.assertEqual(sum(d['host_tests_passed'] for d in data.values()), 147)
+
+    def test_parallel_checkpoints_are_revalidated_and_disks_are_private(self):
+        # Replay the recorded VM output on private, tiny media. Requiring
+        # both workers to meet catches accidental sequential dispatch.
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        base = root / 'second'
+        base.mkdir()
+        (base / 'kernel').write_bytes(b'kernel')
+        (base / 'root.img').write_bytes(b'checkout')
+        self.source['kernel'] = fixture.digest(base / 'kernel')
+        self.source['runs']['second']['disk_after'] = fixture.digest(base / 'root.img')
+        args = SimpleNamespace(cycle=root, output=root / 'suites', accel='kvm', qemu='qemu',
+                               resume=False, jobs=2, timeout=10, verus_timeout=None, discard_images=True)
+        names = ['range', 'space']
+        meet = Barrier(2, timeout=5)
+
+        def replay(qemu, kernel, image, target, steps, **options):
+            self.assertFalse(options['linux'] or options['network'])
+            self.assertEqual(steps, linked.commands(target.name, 'x86_64'))
+            target.mkdir()
+            shutil.copyfile(image, target / 'root.img')
+            launch = linked.launch(target.name, 'x86_64', 'kvm', None)
+            argv = launch['argv']
+            argv[argv.index('-kernel') + 1] = str(kernel)
+            (target / 'launch.json').write_text(json.dumps(launch))
+            for kind in ('serial', 'e2fsck'):
+                shutil.copyfile(self.folder / f'{target.name}.{kind}.txt', target / f'{kind}.log')
+            meet.wait()
+
+        with patch.object(linked, 'boot', side_effect=replay), patch('builtins.print'):
+            out = linked.execute(args, names, self.source, self.linux)
+        self.assertEqual(list(linked.check(out, self.source, names, self.linux)), names)
+        self.assertEqual((base / 'root.img').read_bytes(), b'checkout')
+        for name in names:
+            self.assertFalse((args.output / name / 'root.img').exists())
+        out.rename(root / 'first-summary')
+        args.resume = True
+        prior = args.output / 'range'
+        (prior / 'root.img').write_bytes(b'leave existing images alone')
+        with patch.object(linked, 'boot') as start, patch('builtins.print'):
+            args.verus_timeout = 301
+            with self.assertRaisesRegex(ValueError, 'execution settings'):
+                linked.execute(args, names, self.source, self.linux)
+            args.verus_timeout = None
+            out = linked.execute(args, names, self.source, self.linux)
+            self.assertEqual((prior / 'root.img').read_bytes(), b'leave existing images alone')
+            self.assertEqual((out / 'record.json').read_bytes(), (root / 'first-summary/record.json').read_bytes())
+            out.rename(root / 'second-summary')
+            (prior / 'evidence/range.serial.txt').write_text('changed')
+            with self.assertRaisesRegex(ValueError, 'serial changed'):
+                linked.execute(args, names, self.source, self.linux)
+            (prior / 'evidence/record.json').unlink()
+            with self.assertRaisesRegex(ValueError, 'incomplete'):
+                linked.execute(args, names, self.source, self.linux)
+            start.assert_not_called()
 
     def test_rejects_a_skipped_or_substituted_case(self):
         with self.assertRaisesRegex(ValueError, 'suite list'):

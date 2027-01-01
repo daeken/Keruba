@@ -237,7 +237,9 @@ original schedule by full Git revision. Unknown revisions always
 require the current suite list. The new [UDP batch suite](../../verification/datagram-batch/README.md)
 uses the same offline Cargo cache as the developer kernel.
 The longest suite runs hundreds of verifier processes. Budget hours
-and space for a 2 GiB disk per suite when replaying the entire set.
+for the full set. Each VM uses one vCPU, 3 GiB of RAM and a private
+copy of a 2 GiB disk. By default the runner uses one VM at a time and
+keeps all copies.
 Use a guest from a revision supporting the longer verifier timeout.
 For a separate Linux control, run the normal full gate in a clean
 checkout of that **same revision** with all its pinned tools. Use
@@ -255,6 +257,20 @@ python3 -B compat/bootstrap/linked.py run-x86 full-x86 "$commit" "$tree" \
 python3 -B compat/bootstrap/linked.py run-x86/evidence full-x86/evidence \
   "$commit" "$tree" --review --all --summary host.json
 ```
+
+For a faster live run on a larger machine, add `--jobs 3` to start up
+to three independent VMs. The runner starts the longest suites first.
+Use `--discard-images` to remove each newly created VM disk after its
+successful review. The source disks, failed runs, logs and per-suite
+records stay in place.
+
+To recover from an interrupted live run, move any incomplete suite
+directory aside and rerun the same command with `--resume`. Each saved
+suite must still pass review against the requested kernel, disk, source
+revision, execution settings and optional Linux summary. An invalid
+checkpoint stops the run. A completed collection is read with `--review`.
+The offline reviewer requires the same set of results for serial and
+parallel runs.
 
 The optional case lists preserve repeated tests. The reviewer compares
 their names independent of order and checks each rejection label in

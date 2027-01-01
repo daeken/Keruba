@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Run linked proof suites, including rejection checks and native tests, in Keruba."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 
 from fixture import PIN, digest
 from prove import FOCUS, cases as proof_cases
@@ -155,32 +157,96 @@ def check(folder, source, names, summary=None):
     return totals
 
 
+def checkpoint(run, name, source, accel, verus_timeout, summary):
+    """A saved suite can only stand in for the same VM and proof invocation."""
+    folder = run / 'evidence'
+    require((folder / 'record.json').is_file(), f'{run} incomplete, move it aside before retrying')
+    record = json.loads((folder / 'record.json').read_text())
+    require(record['accel'] == accel and record.get('verus_timeout') == verus_timeout,
+            f'{name} used different execution settings')
+    check(folder, source, [name], summary)
+    return record
+
+
+def collect(folder, names, source, accel, verus_timeout, summary):
+    """Assemble exactly the requested set, including successful resumed suites."""
+    output = folder / 'evidence'
+    output.mkdir()
+    combined = None
+    for name in names:
+        saved = checkpoint(folder / name, name, source, accel, verus_timeout, summary)
+        if combined is None:
+            combined = dict(saved, runs={})
+        combined['runs'][name] = saved['runs'][name]
+        for kind in ('serial', 'e2fsck'):
+            file = f'{name}.{kind}.txt'
+            shutil.copyfile(folder / name / 'evidence' / file, output / file)
+    (output / 'record.json').write_text(json.dumps(combined, indent=2, sort_keys=True) + '\n')
+    return output
+
+
+def execute(args, names, source, summary):
+    arch, folder = source.get('arch', 'x86_64'), args.output
+    accel = args.accel or source.get('accel', 'kvm')
+    kernel = args.cycle / 'second/kernel'
+    image = args.cycle / 'second/root.img'
+    require(names and args.jobs > 0 and args.timeout > 0, 'expected suites and positive VM limits')
+    require(digest(kernel) == source['kernel'] and
+            digest(image) == source['runs']['second']['disk_after'], 'wrong source media')
+    folder.mkdir(exist_ok=args.resume)
+    require(not (folder / 'evidence').exists(), 'output already collected, use --review')
+    # Start the longest runs first. Their completion order has no bearing
+    # on the order or membership of the final record.
+    longest = ('futex-wake', 'handoff', 'selection', 'resource-lifetime', 'standalone', 'priority')
+    order = [n for n in longest if n in names] + [n for n in names if n not in longest]
+    pending = []
+    for name in order:
+        run = folder / name
+        if args.resume and run.exists():
+            checkpoint(run, name, source, accel, args.verus_timeout, summary)
+            print('Rechecked', name, flush=True)
+        else:
+            pending.append(name)
+
+    def one(name):
+        run = folder / name
+        steps = commands(name, arch, args.verus_timeout)
+        boot(args.qemu or f'qemu-system-{arch}', kernel, image, run, steps,
+             network=False, linux=False, timeout=args.timeout, arch=arch, accel=accel)
+        capture(run / 'evidence', {name: run}, source, accel, args.verus_timeout)
+        checkpoint(run, name, source, accel, args.verus_timeout, summary)
+        if args.discard_images:
+            # Only the newly created and successfully checked private copy.
+            (run / 'root.img').unlink()
+        print('Completed', name, flush=True)
+
+    if args.jobs == 1:
+        for name in pending:
+            one(name)
+    elif pending:
+        with ThreadPoolExecutor(max_workers=min(args.jobs, len(pending))) as pool:
+            list(pool.map(one, pending))
+    require(digest(kernel) == source['kernel'] and
+            digest(image) == source['runs']['second']['disk_after'], 'source media changed')
+    return collect(folder, names, source, accel, args.verus_timeout, summary)
+
+
 def main(args):
     directory = args.cycle if args.review else args.cycle / 'evidence'
     source = review(directory, args.commit, args.tree, args.sha256, expected_proofs='all')
-    arch = source.get('arch', 'x86_64')
     suites = available(source['commit'])
     names = suites if args.all else (args.suite or FOCUS)
     require(set(names) <= set(suites), 'suite unavailable at this revision')
     require(len(names) == len(set(names)), 'duplicate suite')
-    folder = args.output
-    if not args.review:
-        accel = args.accel or source.get('accel', 'kvm')
-        folder.mkdir()
-        runs = {}
-        kernel = args.cycle / 'second/kernel'
-        image = args.cycle / 'second/root.img'
-        require(digest(kernel) == source['kernel'] and
-                digest(image) == source['runs']['second']['disk_after'], 'wrong source media')
-        for name in names:
-            run = folder / name
-            steps = commands(name, arch, args.verus_timeout)
-            boot(args.qemu or f'qemu-system-{arch}', kernel, image, run, steps,
-                 network=False, linux=False, timeout=args.timeout, arch=arch, accel=accel)
-            runs[name] = run
-        folder = folder / 'evidence'
-        capture(folder, runs, source, accel, args.verus_timeout)
     summary = json.loads(args.summary.read_text()) if args.summary else None
+    if summary is not None:
+        require(summary['source_revision'] == source['commit'], 'wrong Linux source revision')
+    if args.review:
+        require(not args.discard_images and not args.resume and args.jobs == 1,
+                'live run options cannot be used with --review')
+        folder = args.output
+    else:
+        folder = execute(args, names, source, summary)
     for name, row in check(folder, source, names, summary).items():
         if name == 'standalone':
             print(name, row['tool_tests_passed'], 'tool tests,',
@@ -203,6 +269,9 @@ if __name__ == '__main__':
     suites.add_argument('--all', action='store_true', help='all linked suites and standalone checks')
     cli.add_argument('--summary', type=Path, help='compare each suite with a verification/summary.py record')
     cli.add_argument('--review', action='store_true', help='use the two compact evidence directories')
+    cli.add_argument('--jobs', type=int, default=1, help='maximum concurrent proof VMs')
+    cli.add_argument('--resume', action='store_true', help='recheck successful suites and start missing ones')
+    cli.add_argument('--discard-images', action='store_true', help='discard each new VM disk after checking it')
     cli.add_argument('--accel', choices=('kvm', 'hvf', 'tcg'))
     cli.add_argument('--qemu')
     cli.add_argument('--verus-timeout', type=int, help='seconds per timed verifier process')
