@@ -1,0 +1,26 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+
+K-THREADS ready aarch64 01,02
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN policy-other
+KERUBA-PTHREAD 01 STEP 01 glibc and raw queries reported SCHED_OTHER with priority zero for both threads
+KERUBA-PTHREAD 01 STEP 02 raising the sibling's nice value preserved priority zero and SCHED_OTHER
+KERUBA-PTHREAD 01 STEP 03 priority zero could be set and nonzero priority was rejected
+KERUBA-PTHREAD 01 STEP 04 policy queries and updates rejected the retired TID
+KERUBA-PTHREAD 01 STEP 05 explicit SCHED_OTHER pthread creation used priority zero
+KERUBA-PTHREAD 01 PASS policy-other
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN policy-arguments
+KERUBA-PTHREAD 02 STEP 01 priority ranges and invalid policy numbers matched Linux
+KERUBA-PTHREAD 02 STEP 02 argument validation and TID lookup used Linux error ordering
+KERUBA-PTHREAD 02 STEP 03 unaligned sched_param occupied exactly four bytes
+KERUBA-PTHREAD 02 PASS policy-arguments
+
+K-THREADS end 02 0
+K-THREADS done
+Keruba power down

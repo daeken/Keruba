@@ -1,4 +1,6 @@
-# Three Ubuntu Server boots stopped at mount
+# Ubuntu Server boots that stopped at mount
+
+## Three four-CPU timeouts
 
 Each four-CPU guest reported `Keruba boot refused ext4 errno 110`
 before PID 1 started. None reached its test program. All three runs
@@ -55,3 +57,27 @@ check results. The repository holds the logs and hashes. Rerunning
 `e2fsck` requires the retained disk images. The
 [controlled delay tests](../../diagnostics/block_wait.md) use another
 fixture and a newer kernel.
+
+## A later flush timeout on one CPU
+
+During the [Ubuntu compression comparison](../../thread-compression/README.md),
+the instrumented x86-64 image at `203fcd0` stopped before it could start
+`/sbin/init`. Its [serial log](flush-x86_64-203fcd0/serial.bin) records
+a flush with no completion after 30,000,009,004 ns. The limit was
+30,000,000,000 ns. The boot and disk shutdown both reported errno 110.
+The [report](flush-x86_64-203fcd0/report.json) keeps the portable command,
+kernel, input and output disk hashes and the digest of the planned
+console input. No commands ran. This boot remains a failure.
+
+Both disk hashes and the [read-only check](flush-x86_64-203fcd0/check.txt)
+match the earlier four-CPU `5bdd9ab` failure. The older console does not
+identify the failed operation. Several jobs shared the storage host.
+The captures do not establish why the device missed the deadline.
+
+The first check skipped journal recovery. We verified a separate copy
+against the stopped image hash and ran [journal replay](flush-x86_64-203fcd0/replay/apply.txt)
+using `e2fsck -p -E journal_only` on that copy. The
+[recovery flag cleared](flush-x86_64-203fcd0/replay/result.json).
+A second [read-only check](flush-x86_64-203fcd0/replay/verify.txt)
+completed all five passes without a warning. The original disk was
+hashed again and was unchanged.

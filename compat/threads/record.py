@@ -660,6 +660,30 @@ NICE = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+POLICY = Suite(
+    name='policy', result=HERE.parent / 'results/thread-policy-20270101',
+    revision='10aebf8692d440c9e692b5b1f1e2a59b0b092ac9',
+    cases=case_map('policy-other', 'policy-arguments'),
+    inputs=input_map({
+        'aarch64': {
+            **NICE.inputs['aarch64'],
+            'disk_sha256': '7f41f5b565975c80129a311f8f528bd5493f8ae28519734eaa479310d01d630a',
+            'pthread_sha256': '68e1133f1934d29d440eb34a5f5b40b8e491e6eaed4524aafd461a7c00016db3',
+            'keruba_sha256': '08d47b0b620738fecec3c05b7d8af6d4c10b5925081b04acdb9e97227f1758e5',
+        },
+        'x86_64': {
+            **NICE.inputs['x86_64'],
+            'disk_sha256': '976dcb4c30f5818fc55f077f8344ac90d34acc23b0a8815eee914ee5f511c2e5',
+            'pthread_sha256': '374a6e1ec2126b28ede8e558b6fb56479f08e0838f17ccbe37e91a827e0f3ee3',
+            'keruba_sha256': 'd5ec52caec38967fcfbdd62813c51c805b4162dc7a9764e6e769a0d2ccd93276',
+        },
+    }),
+    payload_sha='b0c5db9098bc069cf55d2d652679ba9da6c23030d7ec27044389ee3173d7793d',
+    capture_prefix='policy2', capture_candidate='keruba', disk='policy2/{deb}/root.img',
+    binary='policy2/pthread-{deb}', kernel='policyPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -685,7 +709,7 @@ PLACED_WAKE = Suite(
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK, CAPACITY, NICE,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK, CAPACITY, NICE, POLICY,
     )
 })
 

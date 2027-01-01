@@ -233,9 +233,9 @@ live sample matched the zero-batch control in all ten pools, with 303
 private frames on Arm and 304 on x86-64. All 12 diagnostic boots recorded
 zero limit errors.
 
-[Five later revisions](../diagnostics/README.md#reclaiming-resources-after-thread-batches)
-passed another 180 boots and independent replay, through the futex
-change at `6760b70`. The 60 diagnostic boots kept the same final counts,
+[Six later revisions](../diagnostics/README.md#reclaiming-resources-after-thread-batches)
+passed another 216 boots and independent replay, through the shared
+worker path at `e7c85ad`. The 72 diagnostic boots kept the same final counts,
 including the two private frames already present in each empty control.
 The test reads the final counts before the kernel drains user resources.
 
@@ -306,11 +306,21 @@ Another [24 boots](thread-phase-20270101/report.json) add the
 to those checks. Both experiments are separate from the standard
 comparison below.
 
+[Python compression on Ubuntu Server](thread-compression-20270101/README.md)
+shows the first failure to overlap under weighted scheduling and the
+two successful pilots. Full comparisons at `203fcd0` then measured about
+2 ms of overlap on four CPUs and none on one CPU on both architectures.
+The replay retains the two failures. The x86-64 one-CPU measurement is
+a repeat after the mount timeout described below.
+
 ## Combined thread comparisons
 
-[Three Server boots](thread-mount-rejected-20270101/README.md)
+[Three four-CPU Server boots](thread-mount-rejected-20270101/README.md)
 stopped at ext4 mount before any workload started. Their serial logs
 and offline disk checks are kept separately from completed comparisons.
+A [later one-CPU failure](thread-mount-rejected-20270101/README.md#a-later-flush-timeout-on-one-cpu)
+records a flush timeout. The stopped disk matched the earlier x86-64
+disk byte for byte. We verified journal recovery on a separate copy.
 [Repeating those three boots](thread-mount-rejected-20270101/README.md#separate-repeats-on-ram-backed-disks)
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
@@ -424,6 +434,13 @@ for the [offline consistency checks](../threads/README.md#checking-a-saved-repor
 The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
+
+The [normal scheduling policy checks](../thread-policy/README.md)
+[first failed](thread-policy-20270101/initial.json) at `e7c85ad` on
+both architectures with one and four CPUs. At `10aebf8`, Keruba and
+Linux [passed both cases on every boot](thread-policy-20270101/policy.json).
+glibc could query a live sibling, set its normal policy and explicitly
+choose `SCHED_OTHER` when starting a thread.
 
 The [niceness comparison](../thread-nice/README.md) passed on all
 [eight boots](thread-nice-20270101/nice.json) at `e849168` and on Linux.

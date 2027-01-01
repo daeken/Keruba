@@ -1,0 +1,32 @@
+{
+  "after": "e40efe3ceac2dd3d0601f8f4e6e5204671cb3d3d5995aaf941ea2828505b5a92",
+  "apply": {
+    "args": [
+      "-p",
+      "-E",
+      "journal_only"
+    ],
+    "sha256": "c06e286f8c4c8d4e4429904e0649cbc8437b7c6871db10bec8140fc580fcc79b",
+    "status": 0
+  },
+  "before": "e8d71700635c6b6f7e67d37897e36f95330b54ca729edebbaaf5591e1232c3f1",
+  "initial": {
+    "Filesystem features": "has_journal ext_attr resize_inode dir_index filetype needs_recovery extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+    "Filesystem state": "clean",
+    "Free blocks": "206916",
+    "Free inodes": "11007"
+  },
+  "replayed": {
+    "Filesystem features": "has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+    "Filesystem state": "clean",
+    "Free blocks": "206916",
+    "Free inodes": "11007"
+  },
+  "verify": {
+    "args": [
+      "-fn"
+    ],
+    "sha256": "50219da14c07209839caee8bf227615fc51bcc54dd8b8576c12dcff3f2cfcf80",
+    "status": 0
+  }
+}

@@ -478,6 +478,15 @@ returning success. `getcpu` reports the CPU that took the caller's trap
 and node zero. `sched_yield` ends the current turn through the regular
 syscall path.
 
+[Normal scheduling](../compat/thread-policy/README.md) uses `SCHED_OTHER`
+and priority zero. Both ABIs support `sched_getscheduler`, `sched_getparam`,
+`sched_setscheduler` and `sched_setparam` by TID or with zero for the
+caller. Setting the current policy or priority leaves the nice value
+and scheduling credit alone. `sched_get_priority_min` and
+`sched_get_priority_max` return the Linux ranges. The kernel does not
+implement real-time, batch, idle, deadline or extension policies, or
+the reset-on-fork flag.
+
 The personality supports child wait and reaping, process groups and
 sessions, a bounded Linux signal subset, clock and interval timers,
 supplementary groups and selected system queries. Unknown syscall numbers
