@@ -512,6 +512,56 @@ ARGUMENTS = Suite(
     binary='arg1/pthread-{deb}', kernel='argPin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+FDSHARE = Suite(
+    name='fdshare', result=HERE.parent / 'results/thread-fdshare-20270101',
+    revision='761deca296a148d2368499f97b9f030b97f9c5b9',
+    cases=case_map('fdshare-table', 'fdshare-limits', 'fdshare-unshare',
+                   'fdshare-exec', 'fdshare-exec-failure', 'fdshare-lifetime'),
+    inputs=input_map({
+        'aarch64': {
+            **ARGUMENTS.inputs['aarch64'],
+            'disk_sha256': 'd022a6f06bed85a905a957c650ac3e7caf63ace1c032e310c1a9cc310269f2fb',
+            'pthread_sha256': '2bd829c9addea6d2db18488ebe498b7b6397984b2841014081c8d2e874e5d7f1',
+            'keruba_sha256': 'b73c6bc02054804e63ef1e03e035cad9e01b1a8a5a5481f40b00e030407eb76f',
+        },
+        'x86_64': {
+            **ARGUMENTS.inputs['x86_64'],
+            'disk_sha256': '1ddb049b1f5e7e3104e089ded9c31441ca6f7e9d1f380c25e625f8ddd136cc8a',
+            'pthread_sha256': '1715b2d5107fde7268350977aab928deb46236a178ff529aea17f100adccd0e9',
+            'keruba_sha256': '854f2b9097d4b89ffbfd8991bdff4626155ec8c26f976e873e74c80b800fc176',
+        },
+    }),
+    payload_sha='1681a953c7466b8a20a9b7db011e1d9acd55f2b6839e75d1658334322c5da0cb',
+    capture_prefix='fg1', capture_candidate='keruba', disk='fg1/{deb}/root.img',
+    binary='fg1/pthread-{deb}', kernel='fgPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
+LOCKS = Suite(
+    name='locks', result=HERE.parent / 'results/thread-locks-20270101',
+    revision='761deca296a148d2368499f97b9f030b97f9c5b9',
+    cases=case_map('locks-shared', 'locks-exit', 'locks-close',
+                   'locks-unshare', 'locks-pthread', 'locks-ranges'),
+    inputs=input_map({
+        'aarch64': {
+            **ARGUMENTS.inputs['aarch64'],
+            'disk_sha256': '1eb4af565a480c7281d199e11fc214c7101fc232bc21391b9bdfe8604cb46555',
+            'pthread_sha256': '79a7963317503f12781a39a03eea8dad703d704359a8b388e7a37f38f3f90c90',
+            'keruba_sha256': 'b73c6bc02054804e63ef1e03e035cad9e01b1a8a5a5481f40b00e030407eb76f',
+        },
+        'x86_64': {
+            **ARGUMENTS.inputs['x86_64'],
+            'disk_sha256': 'c4d79ccc114134821c9be04a0b53c84b1b30ce2adffb68fcad74d5567b37fa3d',
+            'pthread_sha256': '64edbf1f83955fc622b9e4cf320e2d69162104f6cf600d78c6c068ec413d549b',
+            'keruba_sha256': '854f2b9097d4b89ffbfd8991bdff4626155ec8c26f976e873e74c80b800fc176',
+        },
+    }),
+    payload_sha='e6b895752bffee140e38bf02d89ab503f3bf4b3a00b4a79f4eead64887261741',
+    capture_prefix='fl3', capture_candidate='keruba', disk='fl3/{deb}/root.img',
+    binary='fl3/pthread-{deb}', kernel='fgPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -537,7 +587,7 @@ PLACED_WAKE = Suite(
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS,
     )
 })
 

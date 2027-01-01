@@ -302,6 +302,24 @@ publishing a copy. A full pool leaves owner counts and TID outputs
 unchanged. Other forms of `unshare` remain unsupported except for
 the no-op `unshare(0)`.
 
+## A waitable child sharing a file table
+
+At `761deca`, legacy `clone(CLONE_FILES | SIGCHLD)` accepts a shared
+descriptor table independently of `CLONE_VM`. A private copy takes its
+open-file references before the parent receives a pidfd. A shared table
+sees the new descriptor. A failed pidfd allocation neither parks a
+`vfork` parent nor publishes a child. A separate process that still shares
+the table forces a split before `exec` closes marked descriptors. The
+[dispatch tests](../kernel/linux/src/process/tests/shared_files.rs)
+exercise both ABIs, including worker exec and a full table pool.
+
+Classic [record locks](../kernel/linux/src/fd/record_lock.rs) now use
+the table slot and generation for ownership. The holder PID reported
+by `F_GETLK` is a separate field. The [paired results](../compat/results/README.md#threads-on-ubuntu)
+retain all 48 earlier failures and 48 successful Keruba observations.
+The current `clone3` subset still creates only threads. A `vfork` child
+cannot start a new thread before replacing its image.
+
 ## A waitable child in a shared address space
 
 Legacy `clone(CLONE_VM | SIGCHLD)` now copies the process and descriptor

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Retain the first futex mismatches and the matching Linux and Keruba boots."""
+"""Replay the first failed observations and their matching Linux and Keruba boots."""
 from dataclasses import replace
 import json
 import runpy
@@ -12,7 +12,7 @@ def checker(suite):
     return runpy.run_path(str(record.HERE.parent / f'thread-{suite.name}/check.py'))
 
 
-class FutexComparisonTests(unittest.TestCase):
+class InitialComparisonTests(unittest.TestCase):
     def test_before_private_wake_fix(self):
         self.check_failures(record.WAKE, record.ROBUST, {
             '01': (0, 'line=145 result=-1 errno=14 wake(word, FUTEX_WAKE_PRIVATE, 0)'),
@@ -34,6 +34,21 @@ class FutexComparisonTests(unittest.TestCase):
             '03': (1, 'line=107 result=-1 errno=22 wait(unaligned, VALUE + 1, timeout)'),
         })
 
+    def test_before_separate_file_table_ownership(self):
+        kernels = {
+            'aarch64': 'b99fe180b08aa67b64ce72a51b98e7c5dc9ea53751ea7a9a7d1773ab6254aa20',
+            'x86_64': 'ee8024c37fa16ba9c406ead71b1f2886c0847a0bea65398a1fd9b149e2bf39ec',
+        }
+        old = replace(record.ARGUMENTS, revision='d05b12698b36991c96181a16d750766e1dfe9466',
+                      inputs={arch: {'keruba_sha256': sha} for arch, sha in kernels.items()})
+        sharing = {case: (0, 'line=51 value=-1 errno=22 child') for case in record.FDSHARE.cases}
+        sharing['06'] += ('line=61 value=1 errno=0 WEXITSTATUS(status)',)
+        self.check_failures(record.FDSHARE, old, sharing)
+        locks = {case: (0, 'line=92 value=-1 errno=22 child') for case in record.LOCKS.cases}
+        locks['02'] += ('line=151 value=0 errno=0 poll(&ready, 1, WAIT_SECONDS * 1000)',)
+        locks['05'] = (0, 'line=72 value=2 errno=9 lock.l_type')
+        self.check_failures(record.LOCKS, old, locks)
+
     def check_failures(self, current, old, failures):
         # The same probe disks ran against the earlier suite's Keruba images.
         inputs = {arch: dict(pins, keruba_sha256=old.inputs[arch]['keruba_sha256'])
@@ -50,7 +65,7 @@ class FutexComparisonTests(unittest.TestCase):
             count = failures[case][0] if case in failures else len(steps)
             observations.extend(f'{prefix}STEP {i:02d} {step}' for i, step in enumerate(steps[:count], 1))
             if case in failures:
-                observations.append(f'{prefix}FAIL {failures[case][1]}')
+                observations.extend(f'{prefix}FAIL {line}' for line in failures[case][1:])
             else:
                 observations.append(f'{prefix}PASS {name}')
         expected = [int(case in failures) for case in suite.cases]
@@ -79,7 +94,8 @@ class FutexComparisonTests(unittest.TestCase):
                                  [line.encode() for line in observations])
                 self.assertEqual(lines[-1], b'Keruba power down')
                 shutdown = lines[lines.index(b'K-THREADS done') + 1:-1]
-                counters = record.BASE['ARM']['REF'].check_keruba_shutdown(shutdown, cpus)
+                counters = record.BASE['ARM']['REF'].check_keruba_shutdown(
+                    shutdown, cpus, init_may_run=suite.init_may_run)
                 self.assertEqual(counters['parked'], row['parked_workers'])
         self.assertEqual(len(boots), 4)
         self.assertEqual(paths, set((suite.result / 'initial').iterdir()))
@@ -90,6 +106,8 @@ class FutexComparisonTests(unittest.TestCase):
             (record.FAILED, '51754dc60e8e36f0e542c4be591cbb2b1af41aff'),
             (record.INTERRUPT, '6760b70d9b2a201943d061f6450fa99e6fe91e63'),
             (record.ARGUMENTS, '9facf89725547312e1493fd75392fc7574bd6089'),
+            (record.FDSHARE, '761deca296a148d2368499f97b9f030b97f9c5b9'),
+            (record.LOCKS, '761deca296a148d2368499f97b9f030b97f9c5b9'),
         ]:
             with self.subTest(suite=suite.name):
                 self.assertEqual(suite.revision, rev)

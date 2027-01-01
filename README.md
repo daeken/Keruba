@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 116 cases on 1 and 4 CPUs | 116 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 128 cases on 1 and 4 CPUs | 128 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -98,9 +98,18 @@ the hardware page tables are separate steps.
 [Four pipe tests](compat/thread-release/README.md) show when the last
 writer closes on exit and `exec`. A thread can start with a private
 [descriptor table](compat/thread-files/README.md) or split off later
-with `unshare(CLONE_FILES)` or `close_range`. Closing a file in a private table leaves the other
-threads' descriptors open. They still share file offsets and one
-limit on open files, even after the original thread exits.
+with `unshare(CLONE_FILES)` or `close_range`. The copy shares file offsets
+with the original. Each thread can then close its own descriptors.
+The limit on open files belongs to the process, even after the main thread exits.
+
+The reverse works too. A [waitable child](compat/thread-fdshare/README.md)
+can share a descriptor table with its parent, with or without shared memory.
+Closing a file in the child closes it in the parent. A successful `exec`
+splits the table before closing marked files. A failed `exec` leaves it shared.
+[Six lock tests](compat/thread-locks/README.md) show why the distinction
+matters. Two threads in one process can block each other when they have
+separate tables, while two processes sharing a table can unlock each
+other's byte ranges.
 [The teardown proof](verification/resource-lifetime/README.md#detaching-a-thread)
 checks when the kernel can release a file table, an address space and
 the last thread in a process. Each can happen at a different time.

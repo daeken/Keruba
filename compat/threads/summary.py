@@ -25,6 +25,7 @@ V11_SUITES = (*V10_SUITES, 'robust')
 V12_SUITES = (*V11_SUITES, 'wake')
 V13_SUITES = (*V12_SUITES, 'failed', 'interrupt')
 V14_SUITES = (*V13_SUITES, 'arguments')
+V15_SUITES = (*V14_SUITES, 'fdshare', 'locks')
 # Pin each generation's suite list, boot and case counts and timer setting.
 COVERAGE = {
     'keruba-thread-gate/3': (V3_SUITES, 32, 48, False),
@@ -39,6 +40,7 @@ COVERAGE = {
     'keruba-thread-gate/12': (V12_SUITES, 68, 98, True),
     'keruba-thread-gate/13': (V13_SUITES, 76, 110, True),
     'keruba-thread-gate/14': (V14_SUITES, 80, 116, True),
+    'keruba-thread-gate/15': (V15_SUITES, 88, 128, True),
 }
 SHA256 = re.compile(r'[0-9a-f]{64}')
 require = gate.require

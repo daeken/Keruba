@@ -1,0 +1,50 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+
+K-THREADS ready aarch64 01,02,03,04,05,06
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN fdshare-table
+KERUBA-PTHREAD 01 STEP 01 live child had a private VM and shared its descriptor flags, dup and close with the parent
+KERUBA-PTHREAD 01 STEP 02 child saw the parent's flag change, wrote C and closed the shared writer before exit
+KERUBA-PTHREAD 01 PASS fdshare-table
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN fdshare-limits
+KERUBA-PTHREAD 02 STEP 01 parent lowered RLIMIT_NOFILE, child kept its limit and installed high descriptors with dup2 and fcntl
+KERUBA-PTHREAD 02 STEP 02 parent used and closed both high descriptors despite its own lower limit
+KERUBA-PTHREAD 02 PASS fdshare-limits
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN fdshare-unshare
+KERUBA-PTHREAD 03 STEP 01 unshare kept the child's close and FD_CLOEXEC private while O_NONBLOCK remained shared
+KERUBA-PTHREAD 03 STEP 02 close_range with CLOSE_RANGE_UNSHARE closed only the child's writer and left the parent able to write
+KERUBA-PTHREAD 03 PASS fdshare-unshare
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN fdshare-exec
+KERUBA-PTHREAD 04 STEP 01 exec closed the marked writer in the replacement and both parent descriptors stayed open
+KERUBA-PTHREAD 04 STEP 02 parent exchanged data on its pipe after the replacement closed its surviving reader
+KERUBA-PTHREAD 04 PASS fdshare-exec
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN fdshare-exec-failure
+KERUBA-PTHREAD 05 STEP 01 exec returned ENOEXEC and left the marked writer usable in the child
+KERUBA-PTHREAD 05 STEP 02 parent saw the child's flag change and the child saw the parent's close
+KERUBA-PTHREAD 05 PASS fdshare-exec-failure
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN fdshare-lifetime
+KERUBA-PTHREAD 06 STEP 01 parent observed the CLONE_VM child's memory and descriptor flag changes while the child was live
+KERUBA-PTHREAD 06 STEP 02 child retained the writer after parent exit, wrote W and released the last writer on exit
+KERUBA-PTHREAD 06 PASS fdshare-lifetime
+
+K-THREADS end 06 0
+K-THREADS done
+Keruba power down

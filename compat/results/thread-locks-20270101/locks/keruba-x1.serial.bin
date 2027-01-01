@@ -1,0 +1,50 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+
+K-THREADS ready x86_64 01,02,03,04,05,06
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN locks-shared
+KERUBA-PTHREAD 01 STEP 01 observer saw the parent PID, then the shared child unlocked the byte
+KERUBA-PTHREAD 01 STEP 02 observer saw the child PID, then the parent unlocked the byte
+KERUBA-PTHREAD 01 PASS locks-shared
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN locks-exit
+KERUBA-PTHREAD 02 STEP 01 observer saw the owner PID and a conflict after its shared child exited
+KERUBA-PTHREAD 02 STEP 02 observer acquired the byte after the last user of the owner table exited
+KERUBA-PTHREAD 02 PASS locks-exit
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN locks-close
+KERUBA-PTHREAD 03 STEP 01 shared child closed an alias and released the lock while the original descriptor stayed open
+KERUBA-PTHREAD 03 PASS locks-close
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN locks-unshare
+KERUBA-PTHREAD 04 STEP 01 after unshare the child saw the parent PID and a conflict, then unlocked and closed its copy
+KERUBA-PTHREAD 04 STEP 02 observer still saw the parent lock and the parent kept its descriptor
+KERUBA-PTHREAD 04 PASS locks-unshare
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN locks-pthread
+KERUBA-PTHREAD 05 STEP 01 private pthread saw a conflict with the leader PID and its alias close left the leader lock held
+KERUBA-PTHREAD 05 STEP 02 leader and observer saw the private pthread lock with the process PID after the leader closed its alias
+KERUBA-PTHREAD 05 STEP 03 observer acquired the byte after the private pthread closed its descriptor
+KERUBA-PTHREAD 05 PASS locks-pthread
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN locks-ranges
+KERUBA-PTHREAD 06 STEP 01 joining the two write locks kept the leftmost holder PID after the child exited
+KERUBA-PTHREAD 06 STEP 02 a read lock split the write range and both outside pieces kept the child PID
+KERUBA-PTHREAD 06 PASS locks-ranges
+
+K-THREADS end 06 0
+K-THREADS done
+Keruba power down

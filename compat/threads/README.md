@@ -1,6 +1,6 @@
 # Thread compatibility
 
-The nineteen native suites cover 116 cases on glibc. This page describes the
+The twenty-one native suites cover 128 cases on glibc. This page describes the
 first 13. The others check [cancellation and robust mutexes](../thread-exit/README.md),
 [synchronization](../thread-sync/README.md), [process and signal behavior](../thread-process/README.md),
 [direct futex requeue and shared memfd operations](../thread-requeue/README.md),
@@ -16,13 +16,15 @@ first 13. The others check [cancellation and robust mutexes](../thread-exit/READ
 [which locks change on exit or exec](../thread-robust/README.md),
 [private wakes on protected pages](../thread-wake/README.md),
 [failed exec while a sibling is waiting](../thread-failed/README.md),
-[futex waits interrupted by signals](../thread-interrupt/README.md)
-and [timeout argument order](../thread-arguments/README.md).
+[futex waits interrupted by signals](../thread-interrupt/README.md),
+[timeout argument order](../thread-arguments/README.md),
+[shared descriptor tables across processes](../thread-fdshare/README.md)
+and [POSIX byte-range locks](../thread-locks/README.md).
 Each has a separate [paired boot record](../results/README.md#threads-on-ubuntu).
-Replay all nineteen archives from the repository root with Python 3.11 or newer.
+Replay all twenty-one archives from the repository root with Python 3.11 or newer.
 
 ```sh
-for suite in native exit sync process requeue procfs ioprio cpu affinity limits release files tid vm robust wake failed interrupt arguments; do
+for suite in native exit sync process requeue procfs ioprio cpu affinity limits release files tid vm robust wake failed interrupt arguments fdshare locks; do
     python3 -B compat/threads/record.py review --suite "$suite" || exit 1
 done
 ```
@@ -54,12 +56,12 @@ commands below for a new build.
 
 [The runner](gate.py) compares a single Server kernel with Linux
 6.12.121 at **one and four CPUs on the same architecture**. Run it once
-on AArch64 TCG and once on x86-64 KVM. It runs all nineteen glibc suites
+on AArch64 TCG and once on x86-64 KVM. It runs all twenty-one glibc suites
 and [Alpine musl](../alpine/threads/README.md). On Ubuntu Server it
 checks Python threads, a threaded SQLite service, [service recovery](../ubuntu/service.md),
 [SQLite recovery after a worker exits the process](#recover-a-sqlite-log-after-the-writer-exits)
 and two starts of [systemd-tmpfiles-clean](../ubuntu/cleanup_check.py).
-Each complete run boots **80 native and 32 Server guests per architecture**.
+Each complete run boots **88 native and 32 Server guests per architecture**.
 The two services that write application data and the SQLite recovery
 test each reboot their private disks under the opposite kernel.
 
@@ -69,7 +71,7 @@ offline Server boots on both kernels. It checks the timer state inside
 each guest, including the reboots. Versions 3 through 5 ran with the
 usual timer settings and their saved reports must match that setup.
 
-1. [Build the twenty fixtures](fixtures.md) and transfer them to the
+1. [Build the twenty-two fixtures](fixtures.md) and transfer them to the
    QEMU host. Leave the originals read-only.
 2. Retain a [paired Ubuntu Server cloud run](../ubuntu/cloud.md) including
    its pristine disk, exact Linux image and QEMU executable. Use those
@@ -163,7 +165,9 @@ Version 12 adds four for private wakes on protected pages. It also
 checks for new console warnings in the Python boots, which brings all
 five Server workloads under the same warning policy. Version 13 adds
 four boots each for failed exec and interrupted futex waits. Version 14
-adds four boots for futex time arguments. The current gate also requires both [protected requeue cases](../thread-wake/README.md#requeue-and-cpu-placement)
+adds four boots for futex time arguments. Version 15 adds eight for
+sharing a descriptor table across processes and checking lock ownership.
+The current gate also requires both [protected requeue cases](../thread-wake/README.md#requeue-and-cpu-placement)
 to verify that the caller and waiter share CPU 0. Rebuild `wake.img` if
 your fixtures predate this check. Use the matching
 harness revision to replay older raw guest directories. The summary

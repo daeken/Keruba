@@ -364,6 +364,18 @@ The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
 
+At `d05b126` all six [waitable file-table cases](thread-fdshare-20270101/initial.json)
+and five of the six [lock cases](thread-locks-20270101/initial.json)
+stopped at `clone` with `EINVAL`. The remaining pthread case found no
+conflict after the worker took a private table. At `761deca` the
+[descriptor results](thread-fdshare-20270101/fdshare.json) and
+[lock results](thread-locks-20270101/locks.json) matched Linux 6.12.121
+in all 48 observations per kernel. Each suite has four Linux boots,
+four earlier Keruba boots and four current Keruba boots across one and
+four CPUs on AArch64 TCG and x86-64 KVM. Both four-CPU x86 descriptor
+runs returned PID 1 from one worker at shutdown. The recorded TID and
+all three parked workers are required when replaying those captures.
+
 [Native pthreads](threads-20261231/native.json) and
 [Python threads](threads-20261231/python.json) cover sixteen boots at
 Keruba `cdfbd2d`. Each workload ran on Linux and Keruba at one and four

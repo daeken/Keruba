@@ -31,6 +31,8 @@ GLIBC = {
     'failed': 'threads',
     'interrupt': 'threads',
     'arguments': 'threads',
+    'fdshare': 'threads',
+    'locks': 'threads',
 }
 
 
