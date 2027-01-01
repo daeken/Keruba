@@ -252,6 +252,12 @@ deadline returns `EINTR`, even with `SA_RESTART`. The [newer
 word in both cases under `SA_RESTART`. Both interfaces use the same 32-bit
 queues. Either can wake or requeue a waiter registered by the other.
 
+A [separate check](../verification/futex-wake/README.md#restoring-registers-on-interruption)
+covers the saved register update. To restart, Keruba restores the native
+number and all six arguments before it saves the signal frame. Returning
+an error changes only the result register. The check takes the restart
+decision and native call as inputs.
+
 [Six more cases](../compat/thread-arguments/README.md) check which error
 the caller gets when several arguments are invalid. A wait checks the
 timeout first. A wake ignores that argument.
@@ -335,7 +341,9 @@ return to UTC. It recalculated the same 12 timers each time.
 ## Limits of these results
 
 The native gate runs individual glibc and musl cases on one and four
-CPUs. The Rust, floating-point and overlap checks have separate records.
+CPUs. Version 23 also checks floating-point state and `FUTEX_WAKE_OP`.
+Version 24 adds six typed futex cases. The Rust workload and timing
+measurements have separate records.
 The Server tests use a fixed offline configuration with a firmware
 refresh timer masked. The [results index](../compat/results/README.md#combined-thread-comparisons)
 keeps the early mount failures separate from complete runs.

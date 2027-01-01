@@ -29,7 +29,7 @@ class ProfileTests(unittest.TestCase):
                 'M4-CPU-TIMERS', 'M4-FUTEX-ARGUMENTS', 'M4-CLEAR-TID', 'M4-ROBUST-OWNER', 'M4-ROBUST-LIST', 'M4-SHARED-EXEC',
                 'M4-FILE-COPY', 'M4-FORK-CANCEL', 'M4-PRIVATE-FILES', 'M4-THREAD-MEMBERS', 'M4-THREAD-DETACH', 'M4-RESOURCE-LIFETIME', 'M4-MAILBOX-OWNERSHIP',
                 'M4-EXECUTION-RESERVATIONS', 'M4-WORKER-RETURN',
-                'M4-SCHEDULER-SELECTION', 'M4-COPY-ADMISSION'}
+                'M4-SCHEDULER-SELECTION', 'M4-COPY-ADMISSION', 'M4-INTERRUPTED-REGISTERS'}
         for arch in profiles.ARCHES:
             for root in profiles.ROOTS:
                 for net in (False, True):

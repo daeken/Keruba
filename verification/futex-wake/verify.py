@@ -61,6 +61,21 @@ MUTATIONS = (
     (ENTRY, 'wake a waiter with a zero typed count', 'if num == 454 && a[2] as u32 == 0', 'if false'),
     (ENTRY, 'skip pointer and mask checks for a zero wake', 'prepare($reader!(k), mapped, limit)?;', ''),
     (ENTRY, 'forward untranslated registers', 'enter(k, mapped, limit)', 'enter(k, a, limit)'),
+    (RESTART, 'restore a positive error', '(-(error as i64)) as usize', 'error as usize'),
+    (RESTART, 'put the result in the second word', 'x[0] = (-(error', 'x[1] = (-(error'),
+    (RESTART, 'rewind after returning an error', 'return Ok(());', '*pc = 0; return Ok(());'),
+    (RESTART, 'swap the two syscall layouts', 'if x86 {', 'if !x86 {'),
+    (RESTART, 'rewind x86 by four bytes', 'checked_sub(2)', 'checked_sub(4)'),
+    (RESTART, 'rewind Arm by two bytes', 'checked_sub(4)', 'checked_sub(2)'),
+    (RESTART, 'use a different x86 underflow error', 'checked_sub(2).ok_or(14)', 'checked_sub(2).ok_or(22)'),
+    (RESTART, 'clear X8 before detecting underflow', '*pc = pc.checked_sub(4)', 'x[8] = 0; *pc = pc.checked_sub(4)'),
+    (RESTART, 'restore a different x86 syscall', 'x[0] = number;', 'x[0] = args[0];'),
+    (RESTART, 'write the native number to X7', 'x[8] = number;', 'x[7] = number;'),
+    (RESTART, 'shift the Arm arguments', 'x[..6].copy_from_slice', 'x[1..7].copy_from_slice'),
+    (RESTART, 'omit the last x86 argument', 'x[1..7].copy_from_slice(&args);',
+     'x[1..7].copy_from_slice(&args); x[6] = 0;'),
+    (RESTART, 'overwrite the last saved word', 'x[8] = number;', 'x[8] = number; x[30] = number;'),
+    (RESTART, 'overwrite the x86 frame pointer', 'x[0] = number;', 'x[0] = number; x[10] = number;'),
     (RESTART, 'ignore the restart action flag', 'flags & SA_RESTART == 0', 'flags & SA_RESTART != 0'),
     (RESTART, 'treat any flag as restart', 'flags & SA_RESTART == 0', 'flags == 0'),
     (RESTART, 'restart an unrelated x86 operation', 'None => return false,', 'None => return true,'),
@@ -306,8 +321,8 @@ MUTATIONS = (
 
 if __name__ == '__main__':
     sources = (ENTRY, TYPED, TYPED_SPEC, ARGS, UPDATE, SPEC, ENROLL, RESTART, TRANSFER, OWNER, LIST)
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 52, extra_sources=sources,
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 55, extra_sources=sources,
            extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_', 'blocking::tests::'))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 28, cfg='server_root', extra_sources=sources,
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 30, cfg='server_root', extra_sources=sources,
            extra_filters=('blocking::tests::',),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))

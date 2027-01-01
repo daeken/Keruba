@@ -1111,13 +1111,18 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **52 verified claims,
+The [inventory](../verification/inventory.json) has **53 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model. Both CPUs depend on faithful timer, frame
 and page-table observations.
 
+- [Interrupted calls](../verification/futex-wake/README.md#restoring-registers-on-interruption)
+  restore the saved native number and all six arguments on restart.
+  The same step returns a negative error in slot zero on interruption
+  and leaves every register intact if the PC is too small to rewind.
+  The ABI, inputs and restart decision are supplied to this step.
 - [Serving the two traps](../verification/selection/README.md#serving-the-two-traps)
   checks that both time charges precede either handler. A sibling
   fault takes priority over a syscall. After an arbitrary first

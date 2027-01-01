@@ -134,8 +134,39 @@ futex resumes only an untimed wait. The [single-word `futex_wait`
 syscall](../../compat/thread-futex2/README.md) can also restart with
 an absolute deadline. Verus checks the full list of eligible operations
 against common syscall numbers and the saved slot. The caller supplies
-the decoded number and signal flags. Actual delivery, register rewind
-and the subsequent retry remain outside this proof.
+the decoded number and signal flags.
+
+## Restoring registers on interruption
+
+When a caught signal interrupts a blocked syscall,
+[the caller](../../kernel/linux/src/blocking.rs)
+passes the program counter, all 31 saved frame words, and the saved
+native number and arguments to [the register step](../../kernel/linux/src/blocking/restart.rs).
+The scheduler has already truncated the syscall number to 32 bits.
+The `preadv2` and `pwritev2` restart tests include the offset that selects
+the ordinary vector operation internally. A restart still needs the
+original native number and all six original arguments.
+
+| Outcome | Program counter | Register changes |
+| --- | --- | --- |
+| Return an error | Unchanged | Only slot zero receives the negative error as a machine word. |
+| Restart AArch64 | Subtract four bytes | X8 gets the saved number. X0 through X5 get the arguments. |
+| Restart x86-64 | Subtract two bytes | RAX gets the saved number. RDI, RSI, RDX, R10, R8 and R9 get the arguments. |
+| Counter too small for a restart | Unchanged | The step returns `EFAULT` without writing any register. |
+
+Verus checks the same function for either ABI, including the words that
+must stay unchanged. The [host tests](../../kernel/linux/src/blocking/tests.rs)
+give each slot a distinct value. They check the boundary where a rewind
+lands exactly at zero and the smaller counters where it must fail.
+The caller has already taken the pending call and cancelled the wait.
+The register guarantee on error does not undo that cleanup.
+
+This claim assumes the slot layout and the supplied values are correct.
+It excludes the trap instruction itself, the caller's choice between
+return and restart, signal-frame construction, `sigreturn` and actual
+execution after the handler. Those links remain part of
+`PO-M4-CONTEXT`. The [signal tests](../../compat/thread-futex2/README.md)
+exercise delivery and restart in a guest.
 
 The hosted tests also park actual typed and legacy waits with both
 deadline choices. With each restart setting they inspect the return
@@ -307,9 +338,10 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits, requires 230 executable mutations to
-violate the contracts in each limit, and runs the native futex and signal tests for both
-profiles. The default native suite exercises enrollment and wake through the
-kernel, including timeout, masked FIFO, retry and thread-exit wake. Both
+The runner checks both task limits. For each limit it requires 244
+deliberate code changes to violate the contracts. It then runs the
+native futex and signal tests. The default suite exercises enrollment and
+wake through the kernel, including timeout, masked FIFO, retry and
+thread-exit wake. Both
 profiles exercise the production step on the real task array and check
 the counter and time boundaries, cancellation and completion precedence.

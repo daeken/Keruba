@@ -336,11 +336,16 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **52 verified
+The [proof inventory](docs/progress.md#proof-status) records **53 verified
 claims, 6 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
 or follow the [verification guide](docs/verification.md) to rerun the proofs.
+When a caught signal interrupts a blocked call, the
+[register check](verification/futex-wake/README.md#restoring-registers-on-interruption)
+covers exactly which saved words change on each architecture. Building
+a signal frame and returning from it still need separate proofs.
+
 For example, the [futex proof](verification/futex-wake/README.md) checks
 which arguments the kernel reads and in what order. A failed request
 check leaves the queue and counter alone. Retrying a wait cannot
