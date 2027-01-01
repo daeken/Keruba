@@ -224,7 +224,7 @@ def main(argv=None):
         require(qemu := shutil.which(name), f'QEMU not found: {name}')
         args.qemu = Path(qemu).absolute()
         inputs = inputs_for(args)
-        report = {'schema': 'keruba-thread-gate/18', 'inputs': inputs}
+        report = {'schema': 'keruba-thread-gate/19', 'inputs': inputs}
         build = build_for(args.kernel_provenance, inputs)
         if build is not None:
             report['build'] = build

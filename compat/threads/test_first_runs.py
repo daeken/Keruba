@@ -183,6 +183,7 @@ class InitialComparisonTests(unittest.TestCase):
             (record.CLONE3, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.ATFORK, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.CAPACITY, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
+            (record.NICE, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
         ]:
             with self.subTest(suite=suite.name):
                 self.assertEqual(suite.revision, rev)

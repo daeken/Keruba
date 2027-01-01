@@ -636,6 +636,30 @@ CAPACITY = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+NICE = Suite(
+    name='nice', result=HERE.parent / 'results/thread-nice-20270101',
+    revision='e849168f56ea87ebb4df5b3f03563fc35910c818',
+    cases=case_map('nice-threads'),
+    inputs=input_map({
+        'aarch64': {
+            **CAPACITY.inputs['aarch64'],
+            'disk_sha256': '19f52ed46c449ce3e750a80d2d9818e0ca13a7b11d7179df288ac80da38d895c',
+            'pthread_sha256': '4fe8039d356087da58ca94ae2a4dd6983a936c64b91a7cb2d079ce96343debc0',
+            'keruba_sha256': '234cb2ab979f99b5e973787040ac107134f2c819df329822482e2f1cb3dacb88',
+        },
+        'x86_64': {
+            **CAPACITY.inputs['x86_64'],
+            'disk_sha256': '6c7b7c7701e8ddbcb61192e79437d2c59408ab33683e3676f0113318753fa408',
+            'pthread_sha256': 'd792240a32544b97131ed44f86e6c7b8c0ff980b4ceac9a8b7e4c3deef80a048',
+            'keruba_sha256': 'c06d68dba310c35847b31b2790ab5402426ea2bbe62860f20a9c674f6be2f92e',
+        },
+    }),
+    payload_sha='5dd64ce89756a83d9628e0f91e8b7e3fd49391f80994b0cf67b1b88881000e1a',
+    capture_prefix='nice1', capture_candidate='before', disk='nice1/{deb}/root.img',
+    binary='nice1/pthread-{deb}', kernel='rollPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -661,7 +685,7 @@ PLACED_WAKE = Suite(
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK, CAPACITY,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK, CAPACITY, NICE,
     )
 })
 

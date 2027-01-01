@@ -315,6 +315,13 @@ and offline disk checks are kept separately from completed comparisons.
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
 
+Version 17 at `4b8342e` passed on [x86-64 under KVM](thread-gate-4b8342e/x86_64.json).
+It includes [five fork callback cases](../thread-atfork/README.md)
+while another thread is live. The 96 native boots cover 141 glibc cases
+and six musl cases. Another 32 boots exercised Ubuntu Server. The
+reviewer reproduced the full report byte for byte, including the
+build record.
+
 At `9facf89` the [x86-64 comparison](thread-gate-9facf89/x86_64.json)
 passed 80 native and 32 offline Server boots under KVM. Version 14
 covered 116 glibc and six musl cases, including [six checks of futex
@@ -417,6 +424,13 @@ for the [offline consistency checks](../threads/README.md#checking-a-saved-repor
 The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
+
+The [niceness comparison](../thread-nice/README.md) passed on all
+[eight boots](thread-nice-20270101/nice.json) at `e849168` and on Linux.
+The leader changed one worker's priority. A process group query then
+found the highest priority on the other worker. A new thread inherited
+the changed value from its creator. Both workers finished their fixed
+calculations. This case makes no claim about throughput.
 
 With all 12 descriptor slots in use, a [pidfd request](../thread-capacity/README.md)
 failed before publishing a child. The parent retained its pipe aliases
