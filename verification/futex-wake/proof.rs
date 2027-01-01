@@ -5,6 +5,10 @@ use vstd::prelude::*;
 use vstd::set_lib::set_int_range;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/futex/wake_op.rs"]
+mod arithmetic;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/arguments.rs"]
 mod syscall;
 
@@ -26,7 +30,7 @@ mod movement;
 
 #[macro_use]
 #[path = "../../kernel/linux/src/futex/selection.rs"]
-mod production;
+mod selection;
 
 macro_rules! checked_step {
     ($vis:vis fn $name:ident $(<$t:ident : $bound:ident>)? ($($args:tt)*) -> ($out:ident : $ret:ty)
@@ -85,6 +89,8 @@ macro_rules! reader {
 
 entry_source!(checked_entry, reader);
 argument_source!(checked_items, checked_step, facts);
+wake_op_source!(checked_step, facts);
+include!("operation.rs");
 owner_source!(checked_items, checked_step, facts);
 list_source!(checked_items, checked_step, checked_scan, facts);
 wait_source!(checked_data, checked_step);
@@ -111,10 +117,12 @@ const TIMEOUT: i32 = 110;
 enum Fetch {
     Word(usize),
     Time(usize),
+    Store(usize, u32),
 }
 
 struct UserInput {
     words: spec_fn(usize) -> Result<u32, i32>,
+    stores: spec_fn(usize, u32) -> Result<(), i32>,
     times: spec_fn(usize) -> Result<u64, i32>,
     keys: spec_fn(usize, bool) -> Identity,
 }
@@ -128,6 +136,12 @@ trait Inputs {
             v == (old(self).input().words)(address),
             final(self).input() == old(self).input(),
             final(self).reads() == old(self).reads().push(Fetch::Word(address));
+
+    fn store(&mut self, address: usize, value: u32) -> (out: Result<(), i32>)
+        ensures
+            out == (old(self).input().stores)(address, value),
+            final(self).input() == old(self).input(),
+            final(self).reads() == old(self).reads().push(Fetch::Store(address, value));
 
     fn timespec(&mut self, address: usize) -> (v: Result<u64, i32>)
         ensures
@@ -175,7 +189,7 @@ proof fn count_sign(raw: usize)
 
 spec fn operation_spec(address: usize, flags: u32, mask: u32) -> Result<u32, i32> {
     let cmd = opcode(flags);
-    if !(cmd == 0 || cmd == 1 || cmd == 3 || cmd == 4 || cmd == 9 || cmd == 10)
+    if !(cmd == 0 || cmd == 1 || cmd == 3 || cmd == 4 || cmd == 5 || cmd == 9 || cmd == 10)
         || (realtime_flag(flags) && cmd != 9) {
         Err(38)
     } else if address % 4 != 0 || (cmd >= 9 && mask == 0) {
@@ -236,6 +250,8 @@ spec fn prepare_spec(data: UserInput, log: Seq<Fetch>, a: [usize; 6], limit: usi
         (Err(checked.unwrap_err()), after_time)
     } else if cmd == 3 || cmd == 4 {
         requeue_spec(data, log, a, limit, private, cmd == 4)
+    } else if cmd == 5 {
+        wake_op_spec(data, log, a, limit, private)
     } else if private && wake && addr >= limit {
         (Err(14), log)
     } else if fetch && word.is_err() {
@@ -635,6 +651,9 @@ spec fn applied(before: Seq<Task>, after: Seq<Task>, base: u64, last: u64, slot:
                 result.unwrap() as int == exact_count(fresh, key, mask, count) &&
                 batch(fresh, after, key, mask, result.unwrap() as int)
         },
+        Ok(Prepared::WakeOp(one, two, first, second)) =>
+            result.is_ok() && last == base &&
+            paired_wakes(sampled(before, now), after, one, two, first, second, result.unwrap()),
         Ok(Prepared::Requeue(source, destination, count, moves)) =>
             transferred(sampled(before, now), after, source, destination,
                         base, last, count, moves, result),

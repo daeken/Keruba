@@ -1122,9 +1122,11 @@ and page-table observations.
   identity. The proof starts after copying descriptors and taking open
   file references.
 - [Futex entry](../verification/futex-wake/README.md#preparing-and-applying-a-request)
-  connects the retry check, all user reads, a single clock sample and the
+  connects the retry check, all user accesses, a single clock sample and the
   resulting task table. A saved wait wins even if the registers describe
-  a fresh wake. Verus checked 98 items at each task limit. The VM and
+  a fresh wake. With [wake-op](../verification/futex-wake/README.md#updating-a-word-and-waking-two-queues),
+  the two batches complete distinct waiters even when the keys are equal.
+  Verus checked 116 items at each task limit. The VM and
   clock adapters, raw syscall routing and serialization across successive
   turns remain assumptions.
 - [Robust list cleanup](../verification/futex-wake/README.md#walking-a-robust-list)

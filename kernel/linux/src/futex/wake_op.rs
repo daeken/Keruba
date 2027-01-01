@@ -9,6 +9,7 @@ macro_rules! wake_op_source {
             fn signed_argument(raw: u32) -> (out: i32)
             [ensures out == signed_twelve(raw),]
             {
+                $facts! { signed_bits(raw); }
                 ((raw << 20) as i32) >> 20
             }
         }
@@ -18,6 +19,7 @@ macro_rules! wake_op_source {
             [ensures out == update_spec(encoded, old),]
             {
                 let operand = signed_argument(encoded >> 12) as u32;
+                $facts! { operation_fields(encoded, operand); }
                 let value = if encoded & 0x8000_0000 != 0 {
                     1u32 << (operand & 31)
                 } else {
@@ -38,6 +40,7 @@ macro_rules! wake_op_source {
             fn compare_old(encoded: u32, old: u32) -> (out: Result<bool, i32>)
             [ensures out == comparison_spec(encoded, old),]
             {
+                $facts! { operation_fields(encoded, 0); }
                 let left = old as i32;
                 let right = signed_argument(encoded);
                 match (encoded >> 24) & 15 {

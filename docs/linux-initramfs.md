@@ -445,6 +445,12 @@ waiter at most once and leaves its place unchanged. Keruba uses this
 path for Alpine musl condition broadcasts. Priority inheritance remains
 unsupported. See the [paired musl cases](../compat/alpine/threads/README.md).
 
+[`FUTEX_WAKE_OP`](../compat/thread-wake-op/README.md) can update a
+second word and wake threads on two queues in one call. The comparison
+uses the old signed value. The second wake runs only when the comparison
+holds. Both addresses can identify the same queue. A thread completed
+by the first wake cannot be counted again.
+
 Each CPU saves general registers, TLS, FP and SIMD on a trap. The dispatcher
 rotates eligible tasks and respects their affinity masks. Siblings can run
 on allowed CPUs. With paired entry CPU 0 can run a second sibling on

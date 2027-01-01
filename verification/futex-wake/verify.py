@@ -6,6 +6,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linked_checks import verify
 
+UPDATE = Path('kernel/linux/src/futex/wake_op.rs')
+SPEC = Path('verification/futex-wake/operation.rs')
 ENTRY = Path('kernel/linux/src/futex/entry.rs')
 ARGS = Path('kernel/linux/src/futex/arguments.rs')
 SOURCE = Path('kernel/linux/src/futex/selection.rs')
@@ -32,6 +34,33 @@ READ = 'let request = prepare($reader!(k), a, limit);'
 SAMPLE = 'let now = k.futex_clock();'
 FRESH = READ + '\n                ' + SAMPLE
 MUTATIONS = (
+    (UPDATE, 'zero extend the low twelve bits', '((raw << 20) as i32) >> 20', '(raw & 4095) as i32'),
+    (UPDATE, 'shift the operand by one less bit', 'signed_argument(encoded >> 12)', 'signed_argument(encoded >> 11)'),
+    (UPDATE, 'use the encoded shift as a literal', 'if encoded & 0x8000_0000 != 0', 'if false'),
+    (UPDATE, 'wrap shifts at sixteen', '1u32 << (operand & 31)', '1u32 << (operand & 15)'),
+    (UPDATE, 'drop a SET operation', '0 => Ok(value)', '0 => Ok(old)'),
+    (UPDATE, 'add without the old value', 'old.wrapping_add(value)', 'value'),
+    (UPDATE, 'replace OR with XOR', '2 => Ok(old | value)', '2 => Ok(old ^ value)'),
+    (UPDATE, 'clear the wrong bits', 'old & !value', 'old & value'),
+    (UPDATE, 'replace XOR with OR', '4 => Ok(old ^ value)', '4 => Ok(old | value)'),
+    (UPDATE, 'compare signed words as unsigned', '2 => Ok(left < right)', '2 => Ok((left as u32) < right as u32)'),
+    (UPDATE, 'test equality for a not-equal request', '1 => Ok(left != right)', '1 => Ok(left == right)'),
+    (UPDATE, 'accept unsupported comparisons', '(encoded >> 24) & 15', '(encoded >> 24) & 3'),
+    (UPDATE, 'read a private first word', 'if !private {', 'if true {'),
+    (UPDATE, 'ignore second alignment', 'if second & 3 != 0', 'if false'),
+    (UPDATE, 'ignore second range', 'if second >= limit', 'if false'),
+    (UPDATE, 'take the old word from the first address', 'let old = ops.word(second)?;', 'let old = ops.word(first)?;'),
+    (UPDATE, 'store to the first address', 'ops.store(second, next)?;', 'ops.store(first, next)?;'),
+    (UPDATE, 'ignore failed update', 'ops.store(second, next)?;', 'let _ = ops.store(second, next);'),
+    (UPDATE, 'compare the new value', 'if compare_old(encoded, old)?', 'if compare_old(encoded, next)?'),
+    (UPDATE, 'leave a wake when comparison is false', 'wake_limit(a[3]) } else { 0 }', 'wake_limit(a[3]) } else { 1 }'),
+    (UPDATE, 'repeat the first limit for both keys', 'wake_limit(a[3])', 'wake_limit(a[2])'),
+    (UPDATE, 'reuse the first key', 'ops.key(second, private)', 'ops.key(first, private)'),
+    (UPDATE, 'wake before expiring old waiters', 'expire_all(tasks, now);', ''),
+    (UPDATE, 'serve the second key twice', 'wake_many(tasks, one, u32::MAX, first)', 'wake_many(tasks, two, u32::MAX, first)'),
+    (UPDATE, 'return just the second count', 'a + b', 'b'),
+    (ARGS, 'dispatch both wakes to the same queue', 'wake_op_queues(tasks, one, two, first, second, now)',
+     'wake_op_queues(tasks, one, one, first, second, now)'),
     (ENTRY, 'resume slot zero instead of the caller', 'let slot = k.current;', 'let slot = 0usize;'),
     (ENTRY, 'ignore a saved wait', 'if k.tasks[slot].pending.futex.is_some()', 'if false'),
     (ENTRY, 'read user data before checking for a saved wait', 'let slot = k.current;',
@@ -234,7 +263,7 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 41, extra_sources=(ENTRY, ARGS, ENROLL, TRANSFER, OWNER, LIST),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 44, extra_sources=(ENTRY, ARGS, UPDATE, SPEC, ENROLL, TRANSFER, OWNER, LIST),
            extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_'))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 23, cfg='server_root', extra_sources=(ENTRY, ARGS, ENROLL, TRANSFER, OWNER, LIST),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 25, cfg='server_root', extra_sources=(ENTRY, ARGS, UPDATE, SPEC, ENROLL, TRANSFER, OWNER, LIST),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))
