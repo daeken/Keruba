@@ -75,6 +75,7 @@ impl Kernel<'_> {
         }
         match self.files.set_record_lock_for(
             &self.tables[self.tasks[self.current].fd_table],
+            self.process().pid,
             handle,
             scope,
             kind,

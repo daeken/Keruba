@@ -326,8 +326,7 @@ fn start(boot: memory::Boot) -> ! {
     fs.retain(ROOT).unwrap();
     fs.retain_executable(&img.file).unwrap();
     let mut tables = resources::Pool::new();
-    init.fd_table = tables.put(tables.vacant().unwrap(), Fds::new());
-    tables[init.fd_table].set_record_owner(init.group.pid);
+    init.fd_table = tables.put_files(tables.vacant().unwrap(), Fds::new());
     for fd in 0..3 {
         assert_eq!(
             files.install(&mut tables[init.fd_table], Target::Console, 2, false),

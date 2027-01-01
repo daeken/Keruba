@@ -22,17 +22,8 @@ pub enum RecordScope {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RecordOwner {
-    Process(i32),
+    Table((usize, u64)),
     OpenDescription(u32),
-}
-
-impl RecordOwner {
-    fn reported_pid(self) -> i32 {
-        match self {
-            Self::Process(pid) => pid,
-            Self::OpenDescription(_) => -1,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +97,7 @@ pub struct RecordLock {
 struct HeldLock {
     node: Node,
     owner: RecordOwner,
+    pid: i32,
     kind: RecordKind,
     range: FileRange,
 }
@@ -141,9 +133,9 @@ impl RecordLocks {
                     && lock.range.overlaps(range)
                     && (lock.kind == RecordKind::Write || kind == RecordKind::Write)
             })
-            .min_by_key(|lock| (lock.range.start, lock.owner.reported_pid()))
+            .min_by_key(|lock| (lock.range.start, lock.pid))
             .map(|lock| RecordLock {
-                pid: lock.owner.reported_pid(),
+                pid: lock.pid,
                 kind: lock.kind,
                 range: lock.range,
             })
@@ -153,6 +145,7 @@ impl RecordLocks {
         &mut self,
         node: Node,
         owner: RecordOwner,
+        mut pid: i32,
         kind: Option<RecordKind>,
         mut range: FileRange,
     ) -> Result<()> {
@@ -161,13 +154,19 @@ impl RecordLocks {
                 return Err(EAGAIN);
             }
             // Existing ranges of a particular owner and type are already
-            // coalesced. Join the matching adjacent pieces before replacement.
+            // coalesced. Linux reuses the leftmost matching lock, including
+            // the PID that established it. Storage order need not be file order.
+            let mut leftmost = EOF;
             for lock in self.entries.iter().flatten() {
                 if lock.node == node
                     && lock.owner == owner
                     && lock.kind == kind
                     && lock.range.touches(range)
                 {
+                    if lock.range.start < leftmost {
+                        leftmost = lock.range.start;
+                        pid = lock.pid;
+                    }
                     range = range.union(lock.range);
                 }
             }
@@ -210,6 +209,7 @@ impl RecordLocks {
             kind.map(|kind| HeldLock {
                 node,
                 owner,
+                pid,
                 kind,
                 range,
             }),
@@ -234,10 +234,10 @@ impl RecordLocks {
         Ok(())
     }
 
-    /// Closing any fd for this inode drops all locks by this process, even
-    /// when a duplicate or a recipient of SCM_RIGHTS still holds the OFD.
-    pub(super) fn close_file(&mut self, node: Node, pid: i32) {
-        self.remove(|lock| lock.node == node && lock.owner == RecordOwner::Process(pid));
+    /// Closing any ordinary fd for this inode drops its table's POSIX
+    /// locks, even if an alias or SCM_RIGHTS still pins the description.
+    pub(super) fn close_file(&mut self, node: Node, table: (usize, u64)) {
+        self.remove(|lock| lock.node == node && lock.owner == RecordOwner::Table(table));
     }
 
     /// Release only when no descriptor or in-flight reference owns this slot.
@@ -270,8 +270,7 @@ impl Files {
             return Err(EBADF);
         }
         let owner = match scope {
-            RecordScope::Process if fds.record_owner > 0 => RecordOwner::Process(fds.record_owner),
-            RecordScope::Process => return Err(EBADF),
+            RecordScope::Process => RecordOwner::Table(fds.record_owner.ok_or(EBADF)?),
             RecordScope::OpenDescription => RecordOwner::OpenDescription(index as u32),
         };
         Ok((node, owner, ofd.flags & O_ACCMODE))
@@ -302,16 +301,18 @@ impl Files {
     pub fn set_record_lock(
         &mut self,
         fds: &Fds,
+        pid: i32,
         fd: i32,
         kind: Option<RecordKind>,
         range: FileRange,
     ) -> Result<()> {
-        self.set_record_lock_for(fds, fd, RecordScope::Process, kind, range)
+        self.set_record_lock_for(fds, pid, fd, RecordScope::Process, kind, range)
     }
 
     pub fn set_record_lock_for(
         &mut self,
         fds: &Fds,
+        pid: i32,
         fd: i32,
         scope: RecordScope,
         kind: Option<RecordKind>,
@@ -324,7 +325,12 @@ impl Files {
         ) {
             return Err(EBADF);
         }
-        self.records.update(node, owner, kind, range)
+        let reported = match owner {
+            RecordOwner::Table(_) if pid > 0 => pid,
+            RecordOwner::Table(_) => return Err(EINVAL),
+            RecordOwner::OpenDescription(_) => -1,
+        };
+        self.records.update(node, owner, reported, kind, range)
     }
 }
 

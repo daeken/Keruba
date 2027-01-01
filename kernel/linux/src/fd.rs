@@ -239,20 +239,28 @@ impl FileLimit {
 pub struct Fds {
     entries: [Option<Descriptor>; MAX_FDS],
     pub limit: FileLimit,
-    record_owner: i32,
+    // Files sharing a table share classic POSIX locks. The PID printed by
+    // F_GETLK belongs to the operation that established a range.
+    record_owner: Option<(usize, u64)>,
 }
 impl Fds {
     pub const fn new() -> Self {
         Self {
             entries: [None; MAX_FDS],
             limit: FileLimit::INITIAL,
-            record_owner: 0,
+            record_owner: None,
         }
     }
 
-    pub fn set_record_owner(&mut self, pid: i32) {
-        assert!(pid > 0 && self.record_owner == 0);
-        self.record_owner = pid;
+    /// Bind a fresh table exactly once, after all fallible preparation.
+    /// An unattached copy cannot drop the source's locks during rollback.
+    pub fn bind_record_owner(&mut self, key: (usize, u64)) {
+        assert!(key.1 != 0 && self.record_owner.is_none());
+        self.record_owner = Some(key);
+    }
+
+    pub fn record_owner_is(&self, key: (usize, u64)) -> bool {
+        self.record_owner == Some(key)
     }
 
     #[cfg(feature = "diagnostics")]
@@ -620,7 +628,7 @@ impl Files {
         Ok(Fds {
             entries: fds.entries,
             limit: fds.limit,
-            record_owner: 0,
+            record_owner: None,
         })
     }
     pub fn close(
@@ -632,12 +640,12 @@ impl Files {
     ) -> Result<()> {
         let i = usize::try_from(fd).map_err(|_| EBADF)?;
         let d = fds.entries.get_mut(i).and_then(Option::take).ok_or(EBADF)?;
-        if fds.record_owner > 0
+        if let Some(owner) = fds.record_owner
             && let Some(ofd) = self.ofds[d.ofd].as_ref()
             && ofd.flags & O_PATH == 0
             && let Target::File(node) = ofd.target
         {
-            self.records.close_file(node, fds.record_owner);
+            self.records.close_file(node, owner);
         }
         self.release_description(d.ofd, fs, socket_closed)
     }

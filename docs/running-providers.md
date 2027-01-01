@@ -115,7 +115,8 @@ The [thread clone path](../kernel/linux/src/process/threads.rs) and
 [descriptor operations](../kernel/linux/src/system/local.rs) can create
 a private table in the same process. Copying retains each open file
 description once per descriptor, including duplicated descriptors.
-The process identity used by record locks stays the same. The
+A fresh table gets its own [POSIX lock owner](../kernel/linux/src/fd/record_lock.rs)
+at publication. A copy that fails before publication owns no locks. The
 [copy routine](../kernel/linux/src/fd.rs) checks all increments before
 updating counts. Its relationship to the live file objects is tested
 separately from the pool proof.

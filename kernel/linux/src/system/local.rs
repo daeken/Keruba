@@ -34,8 +34,7 @@ impl Kernel<'_> {
     fn unshare_files(&mut self) -> Result<(), i32> {
         let old = self.task().fd_table;
         if self.tables.users(&self.tasks, self.current) > 1 {
-            let pid = self.process().pid;
-            let copy = self.tables.copy_for_thread(&mut self.files, old, pid)?;
+            let copy = self.tables.copy_files(&mut self.files, old)?;
             self.tasks[self.current].fd_table = copy;
             assert!(self.tables.release(old).is_none());
         }

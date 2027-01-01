@@ -179,19 +179,23 @@ impl<T> Pool<T> {
 }
 
 impl Pool<Fds> {
-    /// Reserve a slot before taking any open-file references. The copy
-    /// owns its descriptor flags but uses the same open file descriptions
-    /// and process record-lock identity. No fallible work follows fork.
-    pub(crate) fn copy_for_thread(
+    /// Publish a fully prepared table under a fresh generation. Classic
+    /// record locks are owned by this key, independently of process identity.
+    pub(crate) fn put_files(&mut self, key: Key<Fds>, mut fds: Fds) -> Key<Fds> {
+        fds.bind_record_owner(key.identity());
+        self.put(key, fds)
+    }
+
+    /// Reserve a slot before taking open-file references. The copy has
+    /// private descriptor flags and shares open file descriptions only.
+    pub(crate) fn copy_files(
         &mut self,
         files: &mut Files,
         source: Key<Fds>,
-        pid: i32,
     ) -> Result<Key<Fds>, i32> {
         let key = self.vacant()?;
-        let mut copy = files.fork(&self[source])?;
-        copy.set_record_owner(pid);
-        Ok(self.put(key, copy))
+        let copy = files.fork(&self[source])?;
+        Ok(self.put_files(key, copy))
     }
 }
 

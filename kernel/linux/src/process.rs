@@ -176,7 +176,6 @@ impl Kernel<'_> {
             self.memory.activate(space);
             self.memory.write(space, ctid, &pid.to_le_bytes()).unwrap()
         }
-        fds.set_record_owner(pid);
         let child = Process {
             parent_tid: parent.tid,
             pgid: process.pgid,
@@ -201,7 +200,7 @@ impl Kernel<'_> {
             affinity: parent.affinity,
             priority: parent.priority.inherited(),
             last_cpu: parent.last_cpu,
-            fd_table: self.tables.put(new_table, fds),
+            fd_table: self.tables.put_files(new_table, fds),
             command: parent.command,
             usage: crate::procfs::Usage::new(),
             groups: parent.groups,
@@ -451,6 +450,7 @@ impl Kernel<'_> {
         self.tables.assert_owners(&self.tasks);
         self.processes.assert_owners(&self.tasks);
         for task in self.tasks.iter().filter(|t| t.active()) {
+            assert!(self.tables[task.fd_table].record_owner_is(task.fd_table.identity()));
             assert_eq!(
                 self.tables[task.fd_table].limit,
                 self.processes[task.group].nofile

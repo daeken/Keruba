@@ -517,9 +517,11 @@ reports `EAGAIN`. The final reference drops any lock and its backing object.
 
 The `fcntl` byte-range table supports both traditional process locks and
 Linux open-file-description locks (`F_OFD_GETLK`, `F_OFD_SETLK` and
-`F_OFD_SETLKW`). The two kinds conflict with each other. Closing a
-descriptor drops that process's traditional locks on the file. An open
-description lock survives `dup` and `fork` until the last reference closes.
+`F_OFD_SETLKW`). The two kinds conflict with each other. Classic locks belong to
+the descriptor table. Closing an ordinary descriptor drops that table's
+locks on the file. Threads that split their tables can conflict even when
+they report the same process ID. A joined range retains the PID of the
+leftmost existing lock of the same kind. An open description lock survives `dup` and `fork` until the last reference closes.
 A query reports PID −1 for a blocking open description lock.
 
 The default limits are 64 descriptors per table, 256 open descriptions and

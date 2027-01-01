@@ -281,7 +281,9 @@ fn signal_readiness_uses_registration_task_across_fork_and_pid_switch() {
         .files
         .fork(&kernel.tables[kernel.tasks[0].fd_table])
         .unwrap();
-    kernel.tasks[1].fd_table = kernel.tables.put(kernel.tables.vacant().unwrap(), child);
+    kernel.tasks[1].fd_table = kernel
+        .tables
+        .put_files(kernel.tables.vacant().unwrap(), child);
     kernel.tasks[1].state = State::Live;
     kernel.tasks[1].tid = 2;
     kernel.tasks[1].group = kernel.processes.insert(1, crate::Process::new(2, 1));

@@ -108,8 +108,7 @@ impl Kernel<'_> {
         let fd_table = if flags & CLONE_FILES != 0 {
             self.tables.share(parent.fd_table)
         } else {
-            self.tables
-                .copy_for_thread(&mut self.files, parent.fd_table, group.pid)?
+            self.tables.copy_files(&mut self.files, parent.fd_table)?
         };
         // All fallible admissions precede user stores and publication.
         if flags & PARENT_SETTID != 0 {

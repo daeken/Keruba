@@ -51,8 +51,7 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
         ..Task::empty()
     };
     let mut tables = crate::resources::Pool::new();
-    tasks[0].fd_table = tables.put(tables.vacant().unwrap(), crate::Fds::new());
-    tables[tasks[0].fd_table].set_record_owner(1);
+    tasks[0].fd_table = tables.put_files(tables.vacant().unwrap(), crate::Fds::new());
     Kernel {
         tables,
         spaces,
