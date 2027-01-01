@@ -91,8 +91,8 @@ def main():
     if args.timeout < 1 or args.ram_mib < 2048 or max(args.capacity[0], args.shared) >= args.ram_mib:
         cli.error('choose a positive timeout and at least 2048 MiB with room for the workload')
     alpine.capacity_commands(*args.capacity)
-    if not 3 <= args.shared <= 128:
-        cli.error('choose a shared size between 3 and 128 MiB')
+    if not 3 <= args.shared <= 65535:
+        cli.error('choose a shared size between 3 and 65535 MiB')
     if args.linux:
         alpine.REF.require_digest(args.linux, x86.LINUX_SHA if args.x86_64 else alpine.REF.LINUX_IMAGE_SHA)
     path = args.archive or alpine.BUILD['ARCHIVES'][arch][0]

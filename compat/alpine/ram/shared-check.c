@@ -90,7 +90,8 @@ static void wake_peer(uint32_t *word)
 static _Noreturn void child_run(unsigned char *mapping, size_t bytes, size_t pages, uint32_t *word, int ready)
 {
     unsigned char *guard = mapping + (pages / 2) * sizeof(zeros);
-    const struct timespec limit = {.tv_sec = 8};
+    // Two whole-mapping tag passes precede the parent's wake.
+    const struct timespec limit = {.tv_sec = 8 + (long)(bytes / (128 * MIB))};
     tags(mapping, pages, 1, 0);
     tags(mapping, pages, 2, 1);
     if (mprotect(guard, sizeof(zeros), PROT_READ) < 0
@@ -114,8 +115,8 @@ int main(int argc, char **argv)
 {
     char *end = NULL;
     unsigned long mib = argc == 2 ? strtoul(argv[1], &end, 10) : 32;
-    if (argc > 2 || (end && *end) || mib < 3 || mib > 128) {
-        dprintf(STDERR_FILENO, "usage: shared-check [MiB: 3..128]\n");
+    if (argc > 2 || (end && *end) || mib < 3 || mib > 65535) {
+        dprintf(STDERR_FILENO, "usage: shared-check [MiB: 3..65535]\n");
         return 2;
     }
     if (sysconf(_SC_PAGESIZE) != (long)sizeof(zeros))

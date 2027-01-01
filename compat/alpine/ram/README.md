@@ -120,7 +120,8 @@ free-memory count after each pass.
 
 [inode-check](inode-check.c) creates a directory full of files, checks
 each payload, compares directory inode numbers with `fstat` and sorts
-them to detect duplicates. It then unlinks every second file, holds
+them to detect duplicates. The probe allocates its bookkeeping at run
+time and can generate up to 9,999,999 distinct numbered names. It unlinks every second file, holds
 one open while replacing its path, and checks every file again. The
 `--large` option adds a 17 MiB file and a sparse write at 8 GiB. Those
 checks are mandatory for the automated comparison. A guest with enough
@@ -133,9 +134,18 @@ python3 -B scripts/xavier_alpine.py --shared 32 --smoke \
   --linux ~/keruba-oracle/6.12.121/out/Image
 ```
 
-`--shared` runs a separate test and writes its serial records under
-`target/xavier/shared/`. It accepts 3 through 128 MiB. The probe checks every
-page across `fork`, verifies that the child's `mprotect` does not affect
+On its own, `--shared` runs a separate test and writes its serial
+records under `target/xavier/shared/`. It accepts at least 3 MiB and
+must leave room for the kernel and other allocations. Combine it with
+`--capacity` to exercise all three workloads in the same boot under
+`target/xavier/ram/`.
+
+```sh
+python3 -B scripts/xavier_alpine.py --ram-mib 4096 --capacity 256 65536 --shared 256 --smoke \
+  --linux ~/keruba-oracle/6.12.121/out/Image
+```
+
+The probe checks every page across `fork`, verifies that the child's `mprotect` does not affect
 its parent's alias, and wakes a futex shared by the two processes. The
 parent verifies the final data after the child unmaps its alias, then
 unmaps and remaps to check zeroing. The Keruba run also checks that

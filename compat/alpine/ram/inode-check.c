@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { DEFAULT_FILES = 10000, MAX_FILES = 150000, NAME_SIZE = 8, BLOCK_SIZE = 4096 };
+enum { DEFAULT_FILES = 10000, MAX_FILES = 9999999, NAME_SIZE = 9, BLOCK_SIZE = 4096 };
 
 static const char *stage;
 static _Thread_local unsigned item;
@@ -20,9 +20,9 @@ static int work_fd = -1;
 static char directory_name[48];
 static int directory_created;
 static unsigned created;
-static uint64_t inodes[MAX_FILES];
-static uint64_t sorted[MAX_FILES];
-static unsigned char seen[MAX_FILES];
+static uint64_t *inodes;
+static uint64_t *sorted;
+static unsigned char *seen;
 
 static void file_name(char name[NAME_SIZE], unsigned index)
 {
@@ -325,6 +325,11 @@ static int run(int argc, char **argv)
     }
 
     stage = "setup";
+    inodes = calloc(count, sizeof(*inodes));
+    sorted = calloc(count, sizeof(*sorted));
+    seen = calloc(count, sizeof(*seen));
+    if (!inodes || !sorted || !seen)
+        fail(__LINE__, "calloc", errno);
     parent_fd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     CALL(parent_fd);
     int n = snprintf(directory_name, sizeof(directory_name), "inode-check-%ld", (long)getpid());
@@ -366,6 +371,9 @@ static int run(int argc, char **argv)
     directory_created = 0;
     CALL(close(parent_fd));
     parent_fd = -1;
+    free(seen);
+    free(sorted);
+    free(inodes);
     CALL(dprintf(STDOUT_FILENO, "INODE-CHECK PASS files=%u\n", count));
     return 0;
 }
