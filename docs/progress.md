@@ -4,6 +4,13 @@
 status review stay local. Pinned inputs live under `~/keruba-oracle/`.
 Raw disk evidence stays outside Git under `target/integration/`.
 
+The two 1 January reports cover different snapshots. The
+[project overview](../output/pdf/keruba-status-2027-01-01.pdf) describes
+the boot process, early LTP results and December review. The
+[threading and storage update](../output/pdf/keruba-threading-update-2027-01-01.pdf)
+covers the current Server scheduler, the interrupted USB disks,
+separate server timeouts and the proof run for `b216ca6`.
+
 The Linux personality runs on [AArch64](smp.md) and [x86-64](x86-linux.md)
 with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
 processes can run in parallel. On Server, [two threads from one address

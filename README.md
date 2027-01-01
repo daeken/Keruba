@@ -21,14 +21,22 @@ The matching files are `/proc/version` and `/proc/sys/kernel/{ostype,osrelease,v
 The version names our compatibility target. Some Linux features are
 [still missing](docs/progress.md#boundaries-and-next-work).
 
+[What works](#what-works-today) · [Threads](#what-works-with-threads)
+· [Storage limits](#storage-and-service-limits) · [Linux tests](#linux-test-project)
+· [Proofs](#how-much-is-verified)
+
 Ubuntu Server on [Arm](#boot-ubuntu-server-on-aarch64) or [x86-64](compat/x86_64/ubuntu/README.md) ·
 Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/README.md)
 
 [![Ubuntu Server on Keruba showing four CPUs, systemd, the journal and Python](docs/images/ubuntu-server-aarch64.png)](docs/images/ubuntu-server-aarch64.png)
 
-[Read the 1 January 2027 progress report (11-page PDF)](output/pdf/keruba-status-2027-01-01.pdf)
-for the original LTP results, timing traces, proof status and remaining
-tests at 09:02 UTC. It compares the main branch with the Server candidate.
+**Reports from 1 January 2027** · [Threading and storage update](output/pdf/keruba-threading-update-2027-01-01.pdf)
+· [Project overview at 09:02 UTC](output/pdf/keruba-status-2027-01-01.pdf)
+
+The update covers parallel threads on Server, repeated SQLite writes,
+the disk failures and the latest proof and test results.
+The earlier report walks through the boot process, the first LTP run
+and the work that followed the December review.
 
 ## What works today
 
@@ -103,6 +111,11 @@ account for the difference. Each writer's data and journal passed the
 same checks on the next boot, bringing the total to **24 successful
 disk handoffs in 48 boots**.
 
+We excluded [one earlier Arm comparison](compat/results/thread-steady-20270101/monitor/README.md).
+Both writers checked their data, but QEMU stayed open after guest
+shutdown. The monitor now waits for QEMU to confirm its quit request.
+All four boots passed on fresh copies with the same timeout.
+
 How do we know two threads actually ran together? In the
 [image filter](compat/thread-phase/README.md), the recorded CPU intervals
 for the two worker IDs overlapped by about 2 ms inside the calculation.
@@ -139,46 +152,41 @@ measures timers, fork/exec and shared writes on both architectures.
 An optional [diagnostic build](compat/diagnostics/README.md) records the
 last calls, waits and disk errors without putting them on the console.
 
-Four [Ubuntu Server boots](compat/results/thread-mount-rejected-20270101/README.md)
-timed out while mounting ext4. All four used the test host's local RAID
-volume. Each disk changed at [the same five bytes](compat/results/thread-mount-rejected-20270101/README.md#where-the-four-boots-stopped)
-when Keruba marked the filesystem as mounted and updated its checksum.
-[All four workloads passed](compat/results/thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
-when we ran them one at a time from fresh copies on that array.
-In [four more boots with disk timings](compat/results/thread-mount-rejected-20270101/README.md#timing-the-virtual-disk),
-one flush per boot took 2–5 seconds. None reached the 30-second timeout.
+**The host matters.** We found two different kinds of disk failure.
+The original Ubuntu Server disk on the laptop still matched its hash.
+The three interrupted boots and the four failed mounts remain excluded.
+When the checkout is on a removable drive, [choose a local directory
+for the Arm console's writable copy](compat/ubuntu/cloud.md#choose-where-the-writable-copy-lives).
 
-In [five pairs of boots](compat/results/thread-mount-rejected-20270101/README.md#preparing-the-private-disk-before-launch),
-waiting for the host to finish writing the new disk copy kept all 1,174
-guest flushes under a second. When we paused for about the same time
-instead, each boot had a slow flush. In [eight further boots](compat/results/thread-mount-rejected-20270101/README.md#measuring-the-first-flush),
-the first flush took 2.94–4.18 seconds without the host sync and
-32–47 milliseconds with it. All 1,947 later flushes took less than
-a second. The [Server test runner](compat/ubuntu/cloud.md) now calls
-`fsync` on each private copy before launch. A host error stops the
-test. The guest timeout is unchanged and the cause of the earlier
-failures remains open.
+| Where the guest disk lived | What happened | What we checked next |
+| --- | --- | --- |
+| Laptop, external USB drive | [macOS lost the volume](compat/results/thread-mount-rejected-20270101/README.md#when-the-volume-disappeared) while two Keruba guests and one Linux guest were using it. All three reported I/O errors. | On [private copies](compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive), journal recovery was enough for both Keruba disks. The Linux copy needed an additional repair. |
+| Laptop, internal SSD | [All three workloads](compat/results/thread-mount-rejected-20270101/README.md#repeating-the-workloads-on-the-internal-ssd) completed without disk errors. One older Keruba build failed when a cleanup service stopped during shutdown. | A repeat passed. Its journal ended before the timer was due. We kept both results. |
+| Separate Linux host, local RAID10 | [Four boots timed out mounting ext4](compat/results/thread-mount-rejected-20270101/README.md#where-the-four-boots-stopped). Each disk changed in the same five places. | [All four workloads passed](compat/results/thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array) when run individually on new copies. We still don't know what delayed the original requests. |
 
-Could the five bytes tell us which operation timed out? We [delayed
-one disk reply at a time](compat/results/thread-mount-rejected-20270101/delay/README.md)
-on an x86-64 guest. A late write reply and a late flush reply left
-identical 2 GiB disk images. The console told us which operation timed
-out. A four-second delay on the flush still let the guest boot and
-finish its work. For the [three older kernels](compat/results/thread-mount-rejected-20270101/delay/README.md#three-four-cpu-kernels-without-the-operation-name),
-both delays even reproduced the original console byte for byte.
+The [Server test runner](compat/ubuntu/cloud.md) now waits for the host
+to finish writing each private disk copy before it launches QEMU.
+The [first guest flush](compat/results/thread-mount-rejected-20270101/README.md#measuring-the-first-flush)
+took about 32–47 milliseconds after that change, down from 2.94–4.18
+seconds in eight comparison boots. The guest deadlines are unchanged.
 
-On the laptop, [macOS recorded the external volume disappearing](compat/results/thread-mount-rejected-20270101/README.md#when-the-volume-disappeared)
-while two Keruba guests and a Linux control saw I/O errors.
-[The Ubuntu base image was intact](compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).
-Both Keruba disks passed a filesystem check after journal recovery
-on private copies. The Linux disk needed further repair on a copy.
-All three interrupted runs remain excluded.
+<details>
+<summary>How we measured the delay and checked the stopped disks</summary>
 
-[Repeating the three workloads on the internal SSD](compat/results/thread-mount-rejected-20270101/README.md#repeating-the-workloads-on-the-internal-ssd)
-produced no disk errors. Linux and one Keruba build passed on the
-first try. The other Keruba build completed the Python checks, then
-a cleanup service failed at shutdown. We kept that rejection alongside
-a successful repeat of the same boot.
+In [four boots with disk timings](compat/results/thread-mount-rejected-20270101/README.md#timing-the-virtual-disk),
+one flush per boot took 2–5 seconds. In [five pairs of boots](compat/results/thread-mount-rejected-20270101/README.md#preparing-the-private-disk-before-launch),
+calling `fsync` on the new copy kept all 1,174 guest flushes under a
+second. When we paused for about the same time instead, each boot
+still had a slow flush. The eight comparison boots isolated the first
+flush. All 1,947 later flushes took less than a second.
+
+[Delaying individual disk replies](compat/results/thread-mount-rejected-20270101/delay/README.md)
+showed why the five changed bytes are ambiguous. A late write reply
+and a late flush reply produced identical 2 GiB disks. Only one of
+the four original guests recorded the operation by name. It was
+waiting for a flush. The three older kernels reported only a timeout.
+
+</details>
 
 The [offline service tests](compat/ubuntu/service.md#offline-thread-comparisons)
 turn off Ubuntu's firmware refresh timer. In a [separate Arm boot](compat/results/thread-mount-rejected-20270101/README.md#the-same-service-with-and-without-the-offline-setting)
@@ -420,6 +428,9 @@ When a caught signal interrupts a blocked call, the
 covers exactly which saved words change on each architecture. Building
 a signal frame and returning from it still need separate proofs.
 
+<details>
+<summary>What the thread, CPU and memory proofs assume</summary>
+
 For example, the [futex proof](verification/futex-wake/README.md) checks
 which arguments the kernel reads and in what order. A failed request
 check leaves the queue and counter alone. Retrying a wait cannot
@@ -485,6 +496,12 @@ One permission check now covers a buffer even if it crosses from
 private memory into a shared mapping. Its [proof](verification/space/README.md#user-copies)
 assumes the kernel reports the right pages and permissions and keeps
 them stable through the copy.
+
+</details>
+
+The [full verification run](verification/results/b216ca6.json) at
+`b216ca6` recorded 1,507 Verus checks across 36 linked suites.
+These counts include repeated configurations of the same rules.
 The [proof inventory by build](verification/profiles.md) links each
 claim to its callers. The [guide to running code](docs/running-providers.md)
 explains which parts each build uses and where the proofs stop. The pthread results above
