@@ -179,6 +179,43 @@ requires the same rejection for the failed boot. The Linux console
 uses the same build-host redaction as the thread comparisons.
 Rechecking the guest journal and disk contents needs the retained files.
 
+### The same service with and without the offline setting
+
+We then ran the Python service on Linux 6.12.121 and on the standard
+Server build of [Keruba at `b216ca6`](https://github.com/daeken/Keruba/commit/b216ca653d723b669ceb95b967569652843e1aa5).
+Each of the four boots used a fresh internal SSD copy of the same
+Arm root, four virtual CPUs and the same QEMU executable. Both
+kernels received the console input from `g8b-a` with ordinary timers.
+The offline runs used the `g9-a` input, which checks that the firmware
+refresh timer is masked and inactive. The cleanup timer stayed enabled.
+
+| Firmware refresh timer | Linux | Keruba |
+| --- | --- | --- |
+| Distribution default | [Passed](internal/service-linux.json.gz) | [Rejected at shutdown](internal/service-current.json.gz) |
+| Masked for this boot | [Passed](internal/service-linux-offline.json.gz) | [Passed](internal/service-current-offline.json.gz) |
+
+The five starts, SQLite integrity check and five-row read all passed
+in each guest. QEMU returned zero with empty stderr. All four disks
+passed their read-only checks. In the rejected boot, systemd first
+reported a problem connecting standard output to the journal after
+`CLOUD-CHECK END`. It then logged a group change failure while setting
+up the keyring for `fwupd-refresh.service`. That unit exited with
+`237/KEYRING`. This is the same [single-user limit](../../ubuntu/service.md#offline-thread-comparisons)
+observed in an earlier comparison. We saw no new disk errors.
+
+These four boots compare the two settings. Completing a default boot
+does not establish that the timer fired. Passing with the timer
+masked does not demonstrate firmware refresh support. The
+[offline checks](../../diagnostics/test_interrupted_disks.py) require
+the full rejection and check the separate, successful application
+results from before shutdown.
+
+In the separate [cleanup test](../../ubuntu/service.md#temporary-file-cleanup)
+we start the installed cleanup unit explicitly twice per boot. The
+[Arm](../thread-gate-bee1222/aarch64.json) and
+[x86-64](../thread-gate-bee1222/x86_64.json) records at `bee1222` show
+sixteen successful starts across eight boots. These cover ordinary
+completion. The shutdown interruption remains a separate result.
 
 ### Mount timeouts on the server
 

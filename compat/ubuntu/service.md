@@ -64,6 +64,13 @@ command line and the normal system health checks, including failed
 units. The standard Ubuntu boot, service and timer comparisons have
 no such mask.
 
+[Four additional Arm boots](../results/thread-mount-rejected-20270101/README.md#the-same-service-with-and-without-the-offline-setting)
+on internal storage used the same Python workload with and without
+the timer mask. Both Linux boots and the offline Keruba boot passed.
+Keruba at `b216ca6` with the timer enabled completed the application
+checks, then failed the full comparison at `237/KEYRING`. No other
+timer was disabled for the comparison.
+
 ## What a pass requires
 
 * A selector reads the expected payload over a Unix socket pair, a child

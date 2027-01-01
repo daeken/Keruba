@@ -156,6 +156,11 @@ first try. The other Keruba build completed the Python checks, then
 a cleanup service failed at shutdown. We kept that rejection alongside
 a successful repeat of the same boot.
 
+The [offline service tests](compat/ubuntu/service.md#offline-thread-comparisons)
+turn off Ubuntu's firmware refresh timer. In a [separate Arm boot](compat/results/thread-mount-rejected-20270101/README.md#the-same-service-with-and-without-the-offline-setting)
+with that timer enabled, the Python checks passed but systemd could
+not set up the firmware service's keyring. That boot failed the test.
+
 [![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 
 [See the SSH session and package install](docs/images/alpine-aarch64-ssh.png)
