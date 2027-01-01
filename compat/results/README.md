@@ -67,6 +67,17 @@ timeout and two reported I/O errors per machine are expected here.
 
 ## Existing workloads after the thread changes
 
+At `e82dbfe` a fresh [Arm comparison](thread-regression-e82dbfe/arm64.json)
+passed all 45 checks with the original terminal byte order. A separate
+[12-boot SMP run](thread-regression-e82dbfe/arm64-smp.json) used the same
+two Keruba images. All nine reviewer tests passed when supplied both
+sets of evidence. The [x86-64 comparison](thread-regression-e82dbfe/x86_64.json)
+passed all 34 checks, including 500 immediate interrupts per kernel.
+[32 context boots](thread-regression-e82dbfe/x86_64-context.json) and
+[776 storage boots](thread-regression-e82dbfe/x86_64-ext4.json) passed
+independent review. The 16 deliberately interrupted transactions needed
+recovery. All other volumes were clean.
+
 The [failed Linux controls](arm-controls-20270101.json) at `d6b2b82`
 preserve both BusyBox transcripts, the input and log hashes, and the
 original and replayed diagnostics. All 21 batch cases matched in both

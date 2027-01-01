@@ -101,7 +101,11 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(other["consecutive_logins"], 25)
 
     def test_thread_build_preserves_both_userland_comparisons(self):
-        prefix = "thread-regression-f0e96a6/"
+        for revision in ("f0e96a6", "e82dbfe"):
+            with self.subTest(revision=revision):
+                self._thread_build_preserves_both_userland_comparisons(f"thread-regression-{revision}/")
+
+    def _thread_build_preserves_both_userland_comparisons(self, prefix):
         arm = result(prefix + "arm64")
         x86 = result(prefix + "x86_64")
         for arch, current in (("arm64", arm), ("x86_64", x86)):
@@ -130,7 +134,11 @@ class MatrixTests(unittest.TestCase):
                     self.assertGreater(run["smp"]["overlap_ns"], 0)
 
     def test_thread_build_context_and_storage_match_the_same_x86_image(self):
-        prefix = "thread-regression-f0e96a6/"
+        for revision in ("f0e96a6", "e82dbfe"):
+            with self.subTest(revision=revision):
+                self._thread_build_context_and_storage_match_the_same_x86_image(f"thread-regression-{revision}/")
+
+    def _thread_build_context_and_storage_match_the_same_x86_image(self, prefix):
         context = result(prefix + "x86_64-context")
         comparison = HERE / "results" / prefix / "x86_64.json"
         self.assertEqual(context["comparison_sha256"], sha256(comparison.read_bytes()).hexdigest())
@@ -150,6 +158,25 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(profile["boots"], before["boots"])
             self.assertEqual(len(profile["suites"]), 39)
             self.assertEqual(effects(profile["suites"]), effects(before["suites"]), n)
+
+    def test_additional_arm_smp_run_uses_reviewed_images(self):
+        prefix = "thread-regression-e82dbfe/"
+        base = result(prefix + "arm64")
+        replay = result(prefix + "arm64-smp")
+        self.assertEqual(replay["network_manifest_sha256"], base["manifests_sha256"]["manifest.json"])
+        for field in ("inputs_sha256", "kernels"):
+            self.assertEqual(replay[field], base[field])
+        self.assertEqual(replay["boots"].keys(), base["smp"]["boots"].keys())
+        self.assertEqual(replay["probes"].keys(), base["smp"]["probes"].keys())
+        for name, boot in replay["boots"].items():
+            n = int(name[-1])
+            self.assertEqual(boot["online"], n)
+            if name.startswith("keruba"):
+                self.assertEqual(boot["parked"], n - 1)
+                self.assertEqual(boot["outstanding_at_stop"], n - 1)
+                self.assertTrue(all(cpu["runs"] for cpu in boot["per_cpu"]))
+                self.assertGreater(boot["overlap_ns"], 0)
+                self.assertGreater(boot["fresh_lease"], boot["old_lease"])
 
     def test_alpine_disk_and_programs(self):
         root = result('arm64-alpine-2026-12-31')
