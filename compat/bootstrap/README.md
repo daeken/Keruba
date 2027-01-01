@@ -237,12 +237,49 @@ ignored tests and boots the resulting journal snapshots.
 Run the offline regression checks with the following command.
 
 ```sh
-python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases compat.bootstrap.test_edit
+python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases compat.bootstrap.test_edit compat.bootstrap.test_gate
 ```
 
 The tests check both kernel identities. They reject a
 wrong Git tree, missing command, mismatched binary, dirty filesystem
 report, skipped proof configuration or failed verifier.
+
+## Run the entire verifier command in one boot
+
+Use [gate.py](gate.py) after a cycle with `--proofs all`. This tests
+whether a single session can run the ordinary repository command
+`python3 -B verification/verify.py` from start to finish. The control
+boots Linux on a copy of its build disk. The second boot uses the
+kernel and disk from the last Keruba build. The two VMs have the
+same CPU count, memory, compiler and verifier. Both run offline.
+
+```sh
+python3 -B compat/bootstrap/gate.py run-arm gate-arm "$commit" "$tree" \
+  --linux "$LINUX_IMAGE" --accel hvf --jobs 2 --verus-timeout 300
+python3 -B compat/bootstrap/gate.py run-arm/evidence gate-arm/evidence \
+  "$commit" "$tree" --review
+```
+
+For x86-64 use the x86 directories, Linux bzImage and `--accel kvm`.
+Omit `--jobs 2` to run the VMs in sequence. Each needs 3 GiB of RAM
+and a private disk. Allow hours per VM. The default `--timeout` is
+72,000 seconds per boot. `--verus-timeout` sets the same wall clock
+allowance for both guests without changing the solver's resource limit.
+Both VMs must exit successfully and pass read-only filesystem checks.
+
+The reviewer checks Git status and the pinned Git tree before and
+after the command. It checks the count for every proof configuration
+against the offline bootstrap. Then it compares the two runs by suite,
+including the individual Rust test names, expected contract failures
+and compiler diagnostics. Timing and log hashes can differ. Supply
+`--summary host.json` with a separate Linux `--cases` summary to compare
+both VMs against a third run of the same revision.
+
+A successful boot has an individual record in `gate-arm/evidence/`.
+If a VM is interrupted, move that VM's directory and any incomplete
+evidence aside. Rerun with `--resume` to recheck the completed boot
+and start the missing one. The interrupted command starts over.
+For separate VMs per suite, use the runner below.
 
 ## Run the memory suites
 

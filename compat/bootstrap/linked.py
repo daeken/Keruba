@@ -22,17 +22,13 @@ def available(revision=None):
 
 
 ALL = available()
+TEE = 'command -v tee || ln -s /bin/busybox /bin/tee'
 
 
-def commands(name, arch, verus_timeout=None):
-    require(name in ALL, 'unknown linked proof suite')
-    prefix = ''
-    if verus_timeout is not None:
-        require(type(verus_timeout) is int and verus_timeout > 0, 'invalid Verus timeout')
-        prefix = f'KERUBA_VERUS_TIMEOUT={verus_timeout} '
+def setup(arch):
     # The fixture uses the pinned compiler directly, without a rustup proxy.
     # Limit the larger stack to the test program, not the compiler or linker.
-    setup = [
+    return [
         'uname -a',
         "cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'",
         f'export VERUS=/opt/verus/keruba-verus CARGO_TARGET_{arch.upper()}_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester',
@@ -43,9 +39,17 @@ def commands(name, arch, verus_timeout=None):
         "printf '%s\\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec \"$@\"' >/opt/tester",
         'chmod 755 "$VERUS" /opt/tester && "$VERUS" --version',
     ]
+
+
+def commands(name, arch, verus_timeout=None):
+    require(name in ALL, 'unknown linked proof suite')
+    prefix = ''
+    if verus_timeout is not None:
+        require(type(verus_timeout) is int and verus_timeout > 0, 'invalid Verus timeout')
+        prefix = f'KERUBA_VERUS_TIMEOUT={verus_timeout} '
     if name == 'standalone':
         tests = [
-            'command -v tee || ln -s /bin/busybox /bin/tee',
+            TEE,
             '"$VERUS" --no-cheating --crate-type=lib verification/checked_byte_end.rs',
             'python3 -B scripts/rust_tools_test.py',
             'bash scripts/authority-verify.sh',
@@ -53,7 +57,29 @@ def commands(name, arch, verus_timeout=None):
         ]
     else:
         tests = [prefix + f'python3 -B verification/{name}/verify.py']
-    return setup + tests + ['git status --porcelain']
+    return setup(arch) + tests + ['git status --porcelain']
+
+
+def check_verifier(text, arch):
+    pin = json.loads(PIN.read_text())
+    require('  Version: ' + pin['verus']['release'] in text.splitlines() and
+            f"Toolchain: {pin['rust']}-{arch}-unknown-linux-gnu" in text, 'wrong verifier')
+
+
+def check_counts(name, data, source):
+    verified = source['runs']['boot']['verified']
+    if name == 'standalone':
+        require(data['byte_end_verified'] == verified['checked-byte-end'] and
+                data['authority']['verified_per_run'] == [verified['authority']] * 3 and
+                data['memory_plan']['verified_per_run'] == [verified['memory-plan']] * 2,
+                'standalone counts differ from offline boot')
+        return
+    # The linked retirement script uses its second configuration only to
+    # reject bad variants. The separate offline boot verifies it positively.
+    # JSON records may sort object keys. The verifier uses the schedule order.
+    wanted = [verified[key] for key in proof_cases(True, revision=source['commit'])
+              if key.split('/')[0] == name and key != 'retirement/two-banks']
+    require(data['verified_per_run'] == wanted, 'proofs differ from the offline boot')
 
 
 def results(serial, name, source, verus_timeout=None):
@@ -64,10 +90,7 @@ def results(serial, name, source, verus_timeout=None):
     require(blocks[0] == GUEST_RELEASE.format(arch), 'wrong machine')
     require(blocks[1].splitlines() == [source['commit'], source['tree']], 'wrong Git revision')
     require(not blocks[-1], 'checkout changed during proof')
-    pin = json.loads(PIN.read_text())
-    require('  Version: ' + pin['verus']['release'] in blocks[8].splitlines() and
-            f"Toolchain: {pin['rust']}-{arch}-unknown-linux-gnu" in blocks[8], 'wrong verifier')
-    verified = source['runs']['boot']['verified']
+    check_verifier(blocks[8], arch)
     if name == 'standalone':
         # Check the four commands independently before combining their output
         # for the same summary parser used on a native host.
@@ -78,10 +101,7 @@ def results(serial, name, source, verus_timeout=None):
         require(authority.startswith('== verify crates/authority/src/lib.rs') and
                 planner.startswith('== verify crates/memory-plan/src/lib.rs'), 'wrong standalone suites')
         result = standalone_counts('\n'.join((byte_end, tools, authority, planner)))
-        require(result['byte_end_verified'] == verified['checked-byte-end'] and
-                result['authority']['verified_per_run'] == [verified['authority']] * 3 and
-                result['memory_plan']['verified_per_run'] == [verified['memory-plan']] * 2,
-                'standalone counts differ from offline boot')
+        check_counts(name, result, source)
         cases(authority + '\n' + planner, result, True)
         return result
     log = blocks[-2]
@@ -89,12 +109,7 @@ def results(serial, name, source, verus_timeout=None):
             'failed proof or test')
     data = counts(log)
     cases(log, data)
-    # The linked retirement script uses its second configuration only to
-    # reject bad variants. The separate offline boot verifies it positively.
-    # JSON records may sort object keys. The verifier uses the schedule order.
-    wanted = [verified[key] for key in proof_cases(True, revision=source['commit'])
-              if key.split('/')[0] == name and key != 'retirement/two-banks']
-    require(data['verified_per_run'] == wanted, 'proofs differ from the offline boot')
+    check_counts(name, data, source)
     return data
 
 
