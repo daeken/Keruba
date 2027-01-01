@@ -457,6 +457,40 @@ is confined to x86-64. The [fresh captures](../compat/results/thread-affinity-20
 at `5e3a5b3` passed on both architectures at one and four CPUs, with
 all six cases matched against Linux and all eight boots reviewed.
 
+## Running two siblings at once
+
+On 1 January 2027 the [paired reservation](../verification/handoff/README.md#withdrawing-two-attachments)
+at `9a3cb73` gained a second receipt for CPU 0. The worker retains
+the sole right to edit the root. Even an exact worker reply cannot
+release it before CPU 0 has withdrawn its own translation and returned
+its ticket. A worker may finish before the dispatcher. The sequence
+also handles the reverse order. Higher-level code must still ensure
+the receipts correspond to real hardware withdrawals.
+
+At `dd8b091` a separate build used that reservation to run two sibling
+threads on CPU 0 and one worker. Both return before kernel services
+resume. CPU 0 remains the only dispatcher. The
+[first 24 boots](../compat/thread-pair/README.md#first-observations)
+compared Linux 6.12.121, serialized Keruba at `e849168` and the paired
+image. Pinned arithmetic, inherited affinity and disjoint mapping
+changes passed on one through four CPUs on AArch64 TCG and x86-64 KVM.
+
+A [second 24 boots](../compat/thread-phase/README.md#what-we-measured)
+compared a two-stripe image filter with a scalar calculation. Each
+worker recorded its start and end time. At two, three and four CPUs,
+one measured entry on each CPU overlapped **inside both work windows**
+for about 2 ms. The one-CPU runs recorded no pairs. These are guest
+intervals. No speedup or physical CPU throughput follows from them.
+
+The [placement proof](../verification/selection/README.md#choosing-a-sibling)
+at `85dbf31` checks the second round-robin choice, the CPU left for it
+and the exact identity check after servicing the other trap. With 16
+and 32 slots Verus checked 44 obligations per run. All 46 changes to
+private copies per run failed verification. The [hosted scheduler tests](../kernel/linux/src/scheduler/worker_tests.rs)
+at `9cf553a` check nonzero CPU accounting in both trap orders, including
+exit and exec, delivery to an unmasked sibling and the weighted
+scheduler's separate path. All 26 scheduler tests passed on each ABI.
+
 ## Linux Test Project
 
 **31 December 2026 UTC.** We ran [82 commands](../compat/ltp/README.md)
