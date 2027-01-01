@@ -3,6 +3,7 @@
 """Repeat a recorded Ubuntu mount refusal on a new private copy of its initial disk."""
 
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -13,6 +14,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parent / 'results/thread-mount-rejected-20270101'
+LATENCY = runpy.run_path(str(HERE / 'block_latency.py'))
 WORK = runpy.run_path(str(HERE.parent / 'ubuntu/workload.py'))
 CHECK, require, sha = WORK['CHECK'], WORK['require'], WORK['sha']
 
@@ -122,9 +124,10 @@ def review_counters(record):
 
 
 class Recorder:
-    def __init__(self, row, device):
+    def __init__(self, row, device, profile):
         self.row = row
         self.device = device
+        self.profile = profile
 
     def launch(self, case, command, timeout, requests, before):
         check_plan(self.row, command, before, b''.join(data for _, data in requests))
@@ -132,13 +135,15 @@ class Recorder:
         utc = datetime.now(timezone.utc).isoformat()
         start = counters(stat)
         try:
-            CHECK['launch_case'](case, command, timeout, requests, before)
+            capture = LATENCY['recording'](case, timeout) if self.profile else nullcontext([])
+            with capture as options:
+                CHECK['launch_case'](case, command + options, timeout, requests, before)
         finally:
             stats = measurement(filesystem, kind, utc, start, counters(stat))
             CHECK['write_json'](case / 'host-io.json', stats)
 
     def replay(self, case, command):
-        return command
+        return command + LATENCY['OPTIONS'] if self.profile else command
 
 
 def run(args):
@@ -158,10 +163,14 @@ def run(args):
     require(vm.report['arch'] == row['arch'], 'wrong guest architecture')
     boot, _ = vm.boot(label, 'keruba', job['drive'](argument),
                       source=args.writer_disk, before=row['disk_before_sha256'],
-                      recorder=Recorder(row, args.device))
+                      recorder=Recorder(row, args.device, args.block_latency))
     case = out / label
     launch = read(case / 'launch.json')
-    check_plan(row, launch['argv'], launch['before'], (case / 'stdin.bin').read_bytes())
+    argv = launch['argv']
+    if args.block_latency:
+        argv = LATENCY['original'](argv)
+        vm.report['block_latency'] = LATENCY['review'](read(case / 'latency.json'), sha(case / 'launch.json'))
+    check_plan(row, argv, launch['before'], (case / 'stdin.bin').read_bytes())
     observe(task, row, vm.serial, vm.reference, boot)
     vm.report['host_io'] = review_counters(read(case / 'host-io.json'))
     vm.finish(row['suite'], job['GUEST'])
@@ -175,13 +184,15 @@ def main():
     cli.add_argument('--kernel', required=True, type=Path)
     cli.add_argument('--writer-disk', type=Path)
     cli.add_argument('--device', help='backing kernel block device name for aggregate host counters')
+    cli.add_argument('--block-latency', action='store_true',
+                     help='separate QMP timing run with VM startup and shutdown paused')
     cli.add_argument('--review', action='store_true')
     args = cli.parse_args()
     if not args.review and not args.device:
         cli.error('choose a backing --device when collecting a new run')
     try:
         run(args)
-    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
         cli.exit(1, f'Cannot accept mount repeat. {error}\n')
 
 

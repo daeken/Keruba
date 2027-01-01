@@ -379,7 +379,9 @@ using RAM-backed copies of the same inputs succeeded.
 [All four later repeats](thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
 passed on the same RAID10 volume with one guest at a time. Each fresh
 copy passed a read-only filesystem check. All four failed disks kept
-their original hashes. The cause of the timeouts remains open.
+their original hashes. A separate [timing run for each case](thread-mount-rejected-20270101/README.md#timing-the-virtual-disk)
+recorded 91,910 completed read, write and flush requests. None reached
+the guest's 30-second deadline. The earlier cause remains open.
 
 At `4860947` we tested the Server build with paired thread entry
 enabled by default. The version 22 comparison passed 116 native

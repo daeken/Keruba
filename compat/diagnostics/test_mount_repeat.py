@@ -17,6 +17,12 @@ ARCHIVES = {
     'x86_64-203fcd0': '4a486efe2d87d8ef1da1937691f8fee6560684794b9366f4fe5ca99150c9555e',
     'x86_64-5bdd9ab': '8a8aeab29b0311d494b1107ed8dbefa12fbe08f80eb75cc53a4dc9d84d3514e9',
 }
+TIMINGS = {
+    'aarch64-5858c7a': '4d007adc09460a14b2602f2a7f39e0ae4373562338965bfec23c1e488a13f8ac',
+    'aarch64-9facf89': 'f7e06b9c72b2a88aeb6f1e6aa7e4b5f8c74369225ef032a75708b9b1cea86597',
+    'x86_64-203fcd0': '5ba227d6f3c68631f652daf9d7c57d027f9d92fb10ad52c37838385772647ac1',
+    'x86_64-5bdd9ab': 'ada96abec4a6266fd2324a9d6dcad10ea61985576d9d73a04369c7641e31e242',
+}
 
 
 def plan(row, task):
@@ -160,22 +166,34 @@ class MountRepeat(unittest.TestCase):
 
     def test_repeats_on_the_original_host_storage(self):
         table = M['cases']()
-        folder = ROOT / 'raid'
-        self.assertEqual({f.name for f in folder.iterdir()}, {name + '.json.gz' for name in table})
-        for name, row in table.items():
-            with self.subTest(name=name):
-                data = gzip.decompress((folder / (name + '.json.gz')).read_bytes())
-                self.assertEqual(hashlib.sha256(data).hexdigest(), ARCHIVES[name])
-                self.check_repeat(name, row, json.loads(data))
+        for group, hashes in [('raid', ARCHIVES), ('latency', TIMINGS)]:
+            folder = ROOT / group
+            self.assertEqual({f.name for f in folder.iterdir()}, {name + '.json.gz' for name in table})
+            for name, row in table.items():
+                with self.subTest(name=name, group=group):
+                    data = gzip.decompress((folder / (name + '.json.gz')).read_bytes())
+                    self.assertEqual(hashlib.sha256(data).hexdigest(), hashes[name])
+                    self.check_repeat(name, row, json.loads(data), group)
 
-    def check_repeat(self, name, row, repeat):
-        self.assertEqual(repeat['schema'], 'keruba-mount-host-repeat/1')
+    def check_repeat(self, name, row, repeat, group):
+        if group == 'latency':
+            self.assertEqual(repeat['schema'], 'keruba-mount-latency/1')
+            fields = repeat['latency']
+            expected = (11, 1, 4) if row['arch'] == 'aarch64' else (9, 2, 1)
+            self.assertEqual(tuple(fields['version'][k] for k in ('major', 'minor', 'micro')), expected)
+            summary = M['LATENCY']['review'](fields, repeat['launch_sha256'])
+            self.assertEqual(summary, repeat['report']['block_latency'])
+            base = M['LATENCY']['original'](repeat['launch']['argv'])
+        else:
+            self.assertEqual(repeat['schema'], 'keruba-mount-host-repeat/1')
+            self.assertNotIn('block_latency', repeat['report'])
+            base = repeat['launch']['argv']
         self.assertEqual(repeat['source'], name)
         self.assertEqual(repeat['original_launch_sha256'], row['launch_sha256'])
         task = M['workload'](row)
         command, data = plan(row, task)
-        self.assertEqual(repeat['launch']['argv'], M['portable'](command))
-        M['check_plan'](row, repeat['launch']['argv'], repeat['launch']['before'], data)
+        self.assertEqual(base, M['portable'](command))
+        M['check_plan'](row, base, repeat['launch']['before'], data)
         self.assertEqual(repeat['planned_input_sha256'], row['planned_input_sha256'])
         self.assertEqual(repeat['qemu_status'], 0)
         self.assertEqual(repeat['qemu_stderr_sha256'], hashlib.sha256(b'').hexdigest())
@@ -191,7 +209,20 @@ class MountRepeat(unittest.TestCase):
         elapsed = measured['elapsed_ns'] / 1_000_000_000
         busy = measured['io_ms'] / (10 * elapsed)
         summary = f"| {measured['started_utc'][11:19]} | {elapsed:.2f} s | {busy:.2f}% |"
-        self.assertIn(f"(raid/{name}.json.gz) " + summary, (ROOT / 'README.md').read_text())
+        if group == 'raid':
+            self.assertIn(f"(raid/{name}.json.gz) " + summary, (ROOT / 'README.md').read_text())
+        else:
+            labels = ['under 1 ms', '1–10 ms', '10–100 ms', '100 ms–1 s', '1–2 s',
+                      '2–5 s', '5–15 s', '15–30 s', '30 s or more']
+            message = f"(latency/{name}.json.gz) |"
+            for op in ('read', 'write', 'flush'):
+                values = report['block_latency'][op]
+                last = max(i for i, n in enumerate(values['bins']) if n)
+                self.assertEqual(values['bins'][4:], [0, 1, 0, 0, 0] if op == 'flush' else [0] * 5)
+                if op != 'flush':
+                    self.assertEqual(values['bins'][3], 0)
+                message += f" {values['operations']:,} | {labels[last]} |"
+            self.assertIn(message, (ROOT / 'README.md').read_text())
         after = repeat['original_after_repeat']
         self.assertEqual(after['original_disk_sha256'], row['disk_after_sha256'])
         self.assertGreater(datetime.fromisoformat(after['rehash_utc']),

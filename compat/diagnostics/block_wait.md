@@ -41,3 +41,18 @@ archive stores their ASCII bytes, including line endings, with SHA-256
 digests. Its launch arguments replace the QEMU executable, kernel,
 private root image and RNG device paths with `$QEMU`, `$KERNEL`,
 `$ROOT` and `$RNG`.
+
+## Measuring completed requests on Server
+
+The [four Server timing trials](../results/thread-mount-rejected-20270101/README.md#timing-the-virtual-disk)
+use a separate host observer and the original guest kernels. Add
+`--block-latency` to collection and review in
+[`mount_repeat.py`](mount_repeat.py). QEMU waits for the observer
+before the guest runs and pauses again on shutdown. The observer
+collects device-wide read, write and flush histograms. A histogram
+has no entry for an unfinished operation and no timestamp for any
+single request.
+
+```sh
+python3 -B -m unittest compat.diagnostics.test_block_latency compat.diagnostics.test_mount_repeat
+```

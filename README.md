@@ -117,7 +117,9 @@ Four [Ubuntu Server boots](compat/results/thread-mount-rejected-20270101/README.
 timed out while mounting ext4. All four used the test host's local RAID
 volume. [All four workloads passed](compat/results/thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
 when we ran them one at a time from fresh copies on that array.
-The cause of the timeouts remains open.
+In [four more boots with disk timings](compat/results/thread-mount-rejected-20270101/README.md#timing-the-virtual-disk),
+one flush per boot took 2–5 seconds. None reached the 30-second timeout.
+The cause of the earlier failures remains open.
 
 Three different Arm guests saw I/O errors on an external drive.
 [The Ubuntu base image was intact](compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).

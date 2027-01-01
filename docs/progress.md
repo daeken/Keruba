@@ -24,6 +24,11 @@ passed a read-only ext4 check. All four original disks still matched
 their post-failure hashes. We cannot attribute the timeout to a single
 cause from the host counters.
 
+In [four additional boots with QEMU timings](../compat/results/thread-mount-rejected-20270101/README.md#timing-the-virtual-disk),
+each virtual disk completed one flush in the 2–5 second interval. All
+other flushes took less than a second. The device reported no failed
+requests. We do not have these measurements for the original failures.
+
 We also [checked copies of the interrupted disks](../compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).
 The retained base matched the published hash. Journal recovery was
 sufficient for both Keruba copies. The Linux copy still had incorrect

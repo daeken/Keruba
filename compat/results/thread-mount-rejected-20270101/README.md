@@ -154,6 +154,48 @@ the repository root, run
 This also checks the interrupted local runs and compares the original
 host samples with the retained launch and console hashes.
 
+## Timing the virtual disk
+
+We repeated the four workloads again using the same kernels, starting
+disk bytes and planned console input. On these runs we asked QEMU to
+measure completed requests on the guest root device. The additional
+monitor changes how QEMU starts and stops. Another Arm comparison
+was active on the same host. These are separate observations from
+the four uninstrumented repeats above.
+
+Each count covers one entire boot. The adjacent column gives the
+interval containing the slowest completion of that type. A range
+includes its lower limit and excludes its upper limit.
+
+| Guest | Reads | Slowest read | Writes | Slowest write | Flushes | Slowest flush |
+| --- | ---: | --- | ---: | --- | ---: | --- |
+| [x86-64 `203fcd0`](latency/x86_64-203fcd0.json.gz) | 21,417 | under 1 ms | 1,036 | under 1 ms | 190 | 2–5 s |
+| [x86-64 `5bdd9ab`](latency/x86_64-5bdd9ab.json.gz) | 21,904 | under 1 ms | 1,595 | under 1 ms | 250 | 2–5 s |
+| [Arm `9facf89`](latency/aarch64-9facf89.json.gz) | 21,623 | 1–10 ms | 1,159 | under 1 ms | 219 | 2–5 s |
+| [Arm `5858c7a`](latency/aarch64-5858c7a.json.gz) | 20,652 | 1–10 ms | 1,554 | 10–100 ms | 311 | 2–5 s |
+
+Every workload finished and every new root passed a read-only disk
+check. Each guest saw exactly one flush in the 2–5 second interval.
+All 85,596 reads and 5,344 writes took less than 100 ms. The other 966
+flushes took less than one second. The histogram does not tell us when
+that longer flush happened. We
+rechecked the four stopped originals against their earlier hashes.
+Nothing here times a request from a failed run. These measurements
+cover the virtual device. They cannot distinguish time spent in the
+host filesystem, the array or the rest of the QEMU I/O path.
+
+The [monitor](../../diagnostics/block_latency.py) starts QEMU paused
+with a private local socket. It enables response-time histograms on
+`rootfs`, checks the initial counters, resumes the guest and reads the
+results after guest shutdown. See the
+[QEMU command reference](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html)
+for `block-latency-histogram-set` and `query-blockstats`.
+The reviewer requires a matching launch digest, the same device, a
+guest-initiated stop, complete bin counts and no failed or invalid
+requests. An incomplete capture cannot pass. To reproduce the timing
+run, use a separate directory and add `--block-latency` to both
+[commands below](#repeating-a-previous-mount-timeout).
+
 ## Three four-CPU timeouts
 
 Each four-CPU guest reported `Keruba boot refused ext4 errno 110`
