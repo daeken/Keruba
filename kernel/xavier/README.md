@@ -213,3 +213,8 @@ with no extra metadata. Both have bounded waits. The hosted tests
 exercise register ordering and failures. The NVMe test also runs
 the same Rust queue code against an emulated PCI device and checks
 a disposable read-only fixture before and after the run.
+
+The extra `--write-test` option on `nvme_qtest.py` creates a second,
+writable **temporary QEMU fixture**. It checks a flush, controller
+restart, and full byte comparison after two writes. The board test
+does not include the write commands.

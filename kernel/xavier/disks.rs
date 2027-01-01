@@ -161,7 +161,9 @@ fn drive_error(c: &Console, e: nvme::Error) -> Option<()> {
         NoNamespace => c.text(b"NVMe no namespace\n"),
         InvalidDma => c.text(b"NVMe DMA invalid\n"),
         MmioWindow => c.text(b"NVMe BAR too small\n"),
-        NotReady | AlreadyInitialized | LbaOutOfRange => c.text(b"NVMe invalid state or LBA\n"),
+        NotReady | AlreadyInitialized | LbaOutOfRange | InvalidTransferSize => {
+            c.text(b"NVMe invalid state, length or LBA\n")
+        }
         Timeout(Wait::Command { queue, opcode }) => {
             c.fields(b"NVMe timeout queue opcode", &[queue as u64, opcode as u64])
         }

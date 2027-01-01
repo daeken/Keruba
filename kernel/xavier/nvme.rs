@@ -3,6 +3,7 @@
 //! See the [NVM Express Base specification] for controller and queue setup,
 //! and the [NVM Command Set specification] for Identify Namespace and Read.
 //! Run the hosted and emulator tests with `python3 kernel/xavier/nvme_qtest.py`.
+//! Pass `--write-test` to include an independent writable temporary disk.
 //!
 //! [NVM Express Base specification]: https://nvmexpress.org/wp-content/uploads/NVM-Express-Base-Specification-Revision-2.1-2024.08.05-Ratified.pdf
 //! [NVM Command Set specification]: https://nvmexpress.org/wp-content/uploads/NVM-Express-NVM-Command-Set-Specification-Revision-1.1-2024.08.05-Ratified.pdf
@@ -52,6 +53,10 @@ const NUMBER_OF_QUEUES: u32 = 7;
 const CREATE_IO_SQ: u8 = 0x01;
 const CREATE_IO_CQ: u8 = 0x05;
 const READ: u8 = 0x02;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const WRITE: u8 = 0x01;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const FLUSH: u8 = 0x00;
 
 /// Supply an exclusive controller BAR and five disjoint, coherent 4 KiB
 /// pages. MMIO offsets are bytes and DMA indices are little-endian dwords.
@@ -101,6 +106,7 @@ pub enum Error {
     MmioWindow,
     NotReady,
     AlreadyInitialized,
+    InvalidTransferSize,
     LbaOutOfRange,
     Timeout(Wait),
     UnexpectedCompletion { queue: u16, cid: u16 },
@@ -369,29 +375,76 @@ impl<'a, H: Host> Controller<'a, H> {
         Ok(Namespace { id, blocks })
     }
 
-    /// Read exactly one 512-byte logical block. Data is copied out only
-    /// after a correctly identified, successful completion.
+    /// Read exactly one 512-byte logical block.
     pub fn read_sector(&mut self, lba: u64, out: &mut [u8; SECTOR_SIZE]) -> Result<(), Error> {
+        self.read_sectors(lba, out)
+    }
+
+    /// Read 1 to 8 contiguous sectors in one command.
+    /// The output changes only after a successful completion.
+    pub fn read_sectors(&mut self, lba: u64, out: &mut [u8]) -> Result<(), Error> {
+        let read = self.data_command(READ, lba, out.len())?;
+        self.submit_io(read)?;
+        for (i, dst) in out.chunks_exact_mut(4).enumerate() {
+            dst.copy_from_slice(&self.host.dma_read32(DATA, i).to_le_bytes());
+        }
+        Ok(())
+    }
+
+    /// Write 1 to 8 contiguous sectors using the single-page bounce buffer.
+    /// Call [`Self::flush`] to wait for the controller to persist the data.
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    pub fn write_sectors(&mut self, lba: u64, data: &[u8]) -> Result<(), Error> {
+        let write = self.data_command(WRITE, lba, data.len())?;
+        for (i, word) in data.chunks_exact(4).enumerate() {
+            self.host.dma_write32(
+                DATA,
+                i,
+                u32::from_le_bytes(word.try_into().expect("DMA dword")),
+            );
+        }
+        self.submit_io(write)
+    }
+
+    /// Flush preceding writes to the selected namespace.
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    pub fn flush(&mut self) -> Result<(), Error> {
         let ns = self.namespace.ok_or(Error::NotReady)?;
-        if lba >= ns.blocks {
+        self.submit_io(command(FLUSH, ns.id, 0))
+    }
+
+    fn data_command(&self, opcode: u8, lba: u64, bytes: usize) -> Result<[u32; SQ_WORDS], Error> {
+        let ns = self.namespace.ok_or(Error::NotReady)?;
+        if !(SECTOR_SIZE..=PAGE_SIZE).contains(&bytes) || !bytes.is_multiple_of(SECTOR_SIZE) {
+            return Err(Error::InvalidTransferSize);
+        }
+        let sectors = (bytes / SECTOR_SIZE) as u32;
+        if ns
+            .blocks
+            .checked_sub(lba)
+            .is_none_or(|remaining| remaining < u64::from(sectors))
+        {
             return Err(Error::LbaOutOfRange);
         }
-        let mut read = command(READ, ns.id, self.dma[DATA]);
-        read[10] = lba as u32;
-        read[11] = (lba >> 32) as u32;
-        if let Err(error) = self.io.submit(self.host, self.stride, read) {
+
+        let mut request = command(opcode, ns.id, self.dma[DATA]);
+        request[10] = lba as u32;
+        request[11] = (lba >> 32) as u32;
+        request[12] = sectors - 1;
+        Ok(request)
+    }
+
+    fn submit_io(&mut self, request: [u32; SQ_WORDS]) -> Result<(), Error> {
+        let result = self.io.submit(self.host, self.stride, request);
+        if let Err(error) = result {
             // A valid command failure consumes the CQ entry. A timeout,
             // missing controller, or mismatched CQ entry requires reset.
             if !matches!(error, Error::CommandStatus { .. }) {
                 self.namespace = None;
             }
             self.host.trace(Event::Error(error));
-            return Err(error);
         }
-        for (i, dst) in out.chunks_exact_mut(4).enumerate() {
-            dst.copy_from_slice(&self.host.dma_read32(DATA, i).to_le_bytes());
-        }
-        Ok(())
+        result
     }
 
     /// Request normal shutdown and disable DMA before returning success.

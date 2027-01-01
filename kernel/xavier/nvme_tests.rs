@@ -11,6 +11,7 @@ struct Mock {
     addresses: [u64; DMA_PAGES],
     commands: Vec<(u16, [u32; SQ_WORDS])>,
     writes: Vec<(usize, u32)>,
+    written_data: Vec<(u64, Vec<u32>)>,
     trace: Vec<Event>,
     tails: [u16; 2],
     heads: [u16; 2],
@@ -45,6 +46,7 @@ impl Mock {
             addresses: core::array::from_fn(|page| BASE + (page * PAGE_SIZE) as u64),
             commands: Vec::new(),
             writes: Vec::new(),
+            written_data: Vec::new(),
             trace: Vec::new(),
             tails: [0; 2],
             heads: [0; 2],
@@ -108,16 +110,30 @@ impl Mock {
                 assert_eq!(pointer(&cmd), self.addresses[IO_SQ]);
                 assert_eq!(cmd[11], 0x0001_0001);
             }
-            (1, READ, _) => {
+            (1, READ | WRITE, _) => {
                 assert_eq!(cmd[1], TEST_NSID);
                 assert_eq!(pointer(&cmd), self.addresses[DATA]);
                 assert_eq!(&cmd[8..10], &[0; 2]);
-                assert_eq!(&cmd[12..16], &[0; 4]);
+                assert_eq!(&cmd[13..16], &[0; 3]);
                 let lba = u64::from(cmd[10]) | (u64::from(cmd[11]) << 32);
-                assert!(lba < TEST_BLOCKS);
-                for word in 0..(SECTOR_SIZE / 4) {
-                    self.pages[DATA][word] = content(lba, word);
+                assert!(cmd[12] < (PAGE_SIZE / SECTOR_SIZE) as u32);
+                let sectors = cmd[12] as usize + 1;
+                assert!(lba + sectors as u64 <= TEST_BLOCKS);
+                let words_per_sector = SECTOR_SIZE / 4;
+                let words = &mut self.pages[DATA][..sectors * words_per_sector];
+                if opcode == READ {
+                    for (sector, payload) in words.chunks_exact_mut(words_per_sector).enumerate() {
+                        for (word, dst) in payload.iter_mut().enumerate() {
+                            *dst = content(lba + sector as u64, word);
+                        }
+                    }
+                } else if self.command_status == 0 {
+                    self.written_data.push((lba, words.to_vec()));
                 }
+            }
+            (1, FLUSH, 0) => {
+                assert_eq!(cmd[1], TEST_NSID);
+                assert_eq!(&cmd[2..], &[0; SQ_WORDS - 2]);
             }
             _ => panic!("unexpected command"),
         }
@@ -390,10 +406,138 @@ fn bad_completion_or_timeout_requires_reset_but_valid_error_consumes_the_entry()
     driver.disable().unwrap();
 }
 
-#[cfg(unix)]
 #[test]
-#[ignore = "requires the dedicated local QEMU fixture and a KERUBA_NVME_QTEST socket"]
-fn qemu_reads_fixture_through_pci_mmio() {
+fn read_sectors_bounds_and_data_for_two_through_eight_blocks() {
+    let mut host = Mock::new();
+    let mut driver = Controller::new(&mut host);
+    assert_eq!(
+        driver.read_sectors(0, &mut [0; PAGE_SIZE]),
+        Err(Error::NotReady)
+    );
+    driver.initialize().unwrap();
+
+    let mut data = [0xa5; PAGE_SIZE + SECTOR_SIZE];
+    let before = driver.host.commands.len();
+    for bytes in [0, SECTOR_SIZE - 1, SECTOR_SIZE + 1, PAGE_SIZE + SECTOR_SIZE] {
+        assert_eq!(
+            driver.read_sectors(0, &mut data[..bytes]),
+            Err(Error::InvalidTransferSize)
+        );
+    }
+    for start in [TEST_BLOCKS - 7, TEST_BLOCKS, u64::MAX - 1, u64::MAX] {
+        assert_eq!(
+            driver.read_sectors(start, &mut data[..PAGE_SIZE]),
+            Err(Error::LbaOutOfRange)
+        );
+    }
+    assert_eq!(driver.host.commands.len(), before);
+    assert_eq!(data, [0xa5; PAGE_SIZE + SECTOR_SIZE]);
+
+    for sectors in 2..=8 {
+        let start = TEST_BLOCKS - sectors as u64;
+        let bytes = sectors * SECTOR_SIZE;
+        driver.read_sectors(start, &mut data[..bytes]).unwrap();
+        for (i, sector) in data[..bytes].chunks_exact(SECTOR_SIZE).enumerate() {
+            for (word, bytes) in sector.chunks_exact(4).enumerate() {
+                assert_eq!(bytes, content(start + i as u64, word).to_le_bytes());
+            }
+        }
+        assert_eq!(
+            driver.host.commands.last().unwrap().1[12],
+            sectors as u32 - 1
+        );
+    }
+    assert_eq!(&data[PAGE_SIZE..], &[0xa5; SECTOR_SIZE]);
+
+    data.fill(0xa5);
+    driver.host.command_status = 2;
+    assert_eq!(
+        driver.read_sectors(0, &mut data[..PAGE_SIZE]),
+        Err(Error::CommandStatus {
+            queue: IO_ID,
+            opcode: READ,
+            status: 2
+        })
+    );
+    assert_eq!(data, [0xa5; PAGE_SIZE + SECTOR_SIZE]);
+}
+
+#[test]
+fn opt_in_write_validates_before_dma_and_reports_write_and_flush_errors() {
+    let mut host = Mock::new();
+    let mut driver = Controller::new(&mut host);
+    driver.initialize().unwrap();
+    let before = driver.host.commands.len();
+    let original = driver.host.pages[DATA];
+    let data = [0x5a; PAGE_SIZE + SECTOR_SIZE];
+    for bytes in [0, SECTOR_SIZE - 1, SECTOR_SIZE + 1, PAGE_SIZE + SECTOR_SIZE] {
+        assert_eq!(
+            driver.write_sectors(0, &data[..bytes]),
+            Err(Error::InvalidTransferSize)
+        );
+    }
+    for start in [TEST_BLOCKS - 7, TEST_BLOCKS, u64::MAX] {
+        assert_eq!(
+            driver.write_sectors(start, &data[..PAGE_SIZE]),
+            Err(Error::LbaOutOfRange)
+        );
+    }
+    assert_eq!(driver.host.commands.len(), before);
+    assert_eq!(driver.host.pages[DATA], original);
+
+    driver.host.command_status = 2;
+    assert_eq!(
+        driver.write_sectors(0, &data[..PAGE_SIZE]),
+        Err(Error::CommandStatus {
+            queue: IO_ID,
+            opcode: WRITE,
+            status: 2
+        })
+    );
+    assert_eq!(
+        driver.flush(),
+        Err(Error::CommandStatus {
+            queue: IO_ID,
+            opcode: FLUSH,
+            status: 2
+        })
+    );
+    assert!(driver.host.written_data.is_empty());
+
+    driver.host.command_status = 0;
+    driver
+        .write_sectors(TEST_BLOCKS - 8, &data[..PAGE_SIZE])
+        .unwrap();
+    assert_eq!(driver.host.commands.last().unwrap().1[12], 7);
+    assert_eq!(
+        driver.host.written_data[0],
+        (TEST_BLOCKS - 8, vec![0x5a5a_5a5a; PAGE_SIZE / 4])
+    );
+    driver
+        .write_sectors(TEST_BLOCKS - 1, &[0x11; SECTOR_SIZE])
+        .unwrap();
+    assert_eq!(
+        driver.host.written_data[1],
+        (TEST_BLOCKS - 1, vec![0x1111_1111; SECTOR_SIZE / 4])
+    );
+    driver.flush().unwrap();
+
+    driver.host.skip_completion = true;
+    assert_eq!(
+        driver.write_sectors(0, &data[..PAGE_SIZE]),
+        Err(Error::Timeout(Wait::Command {
+            queue: IO_ID,
+            opcode: WRITE
+        }))
+    );
+    assert_eq!(driver.flush(), Err(Error::NotReady));
+    driver.disable().unwrap();
+}
+
+#[cfg(unix)]
+mod qemu {
+    use super::*;
+
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
 
@@ -449,39 +593,99 @@ fn qemu_reads_fixture_through_pci_mmio() {
         }
     }
 
-    let stream = UnixStream::connect(std::env::var_os("KERUBA_NVME_QTEST").unwrap()).unwrap();
-    stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
-        .unwrap();
-    let mut qtest = QTest(BufReader::new(stream));
-    qtest.request(format_args!("outl 0xcf8 0x80002000"));
-    assert_eq!(qtest.request(format_args!("inl 0xcfc")), 0x0010_1b36);
-    qtest.request(format_args!("outl 0xcf8 0x80002010"));
-    qtest.request(format_args!("outl 0xcfc {BAR:#x}"));
-    qtest.request(format_args!("outl 0xcf8 0x80002014"));
-    qtest.request(format_args!("outl 0xcfc 0"));
-    qtest.request(format_args!("outl 0xcf8 0x80002004"));
-    qtest.request(format_args!("outw 0xcfc 0x406"));
+    fn connect() -> QTest {
+        let stream = UnixStream::connect(std::env::var_os("KERUBA_NVME_QTEST").unwrap()).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let mut qtest = QTest(BufReader::new(stream));
+        qtest.request(format_args!("outl 0xcf8 0x80002000"));
+        assert_eq!(qtest.request(format_args!("inl 0xcfc")), 0x0010_1b36);
+        qtest.request(format_args!("outl 0xcf8 0x80002010"));
+        qtest.request(format_args!("outl 0xcfc {BAR:#x}"));
+        qtest.request(format_args!("outl 0xcf8 0x80002014"));
+        qtest.request(format_args!("outl 0xcfc 0"));
+        qtest.request(format_args!("outl 0xcf8 0x80002004"));
+        qtest.request(format_args!("outw 0xcfc 0x406"));
 
-    let mut driver = Controller::new(&mut qtest);
-    let ns = driver.initialize().unwrap();
-    assert_eq!(
-        ns,
-        Namespace {
-            id: 1,
-            blocks: 4096
-        }
-    );
-    let mut sector = [0; SECTOR_SIZE];
-    for lba in (0..22).chain([4095, 1700]) {
-        driver.read_sector(lba, &mut sector).unwrap();
+        qtest
+    }
+
+    fn assert_original(lba: u64, sector: &[u8]) {
         for (offset, &byte) in sector.iter().enumerate() {
             assert_eq!(byte, ((lba * 17 + offset as u64 * 29) ^ (lba >> 8)) as u8);
         }
     }
-    assert_eq!(
-        driver.read_sector(4096, &mut sector),
-        Err(Error::LbaOutOfRange)
-    );
-    driver.shutdown().unwrap();
+
+    #[test]
+    #[ignore = "requires the dedicated local QEMU fixture and a KERUBA_NVME_QTEST socket"]
+    fn qemu_reads_fixture_through_pci_mmio() {
+        let mut qtest = connect();
+        let mut driver = Controller::new(&mut qtest);
+        let ns = driver.initialize().unwrap();
+        assert_eq!(
+            ns,
+            Namespace {
+                id: 1,
+                blocks: 4096
+            }
+        );
+        let mut sector = [0; SECTOR_SIZE];
+        for lba in (0..22).chain([4095, 1700]) {
+            driver.read_sector(lba, &mut sector).unwrap();
+            assert_original(lba, &sector);
+        }
+        let mut page = [0; PAGE_SIZE];
+        for (lba, count) in [(0, 2), (125, 3), (4088, 8)] {
+            let bytes = count * SECTOR_SIZE;
+            driver.read_sectors(lba, &mut page[..bytes]).unwrap();
+            for (index, block) in page[..bytes].chunks_exact(SECTOR_SIZE).enumerate() {
+                assert_original(lba + index as u64, block);
+            }
+        }
+        assert_eq!(
+            driver.read_sector(4096, &mut sector),
+            Err(Error::LbaOutOfRange)
+        );
+        driver.shutdown().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires --write-test and its disposable QEMU disk"]
+    fn qemu_writes_disposable_fixture_and_flushes() {
+        assert_eq!(std::env::var("KERUBA_NVME_QTEST_WRITE").as_deref(), Ok("1"));
+        let mut qtest = connect();
+        let mut driver = Controller::new(&mut qtest);
+        let namespace = driver.initialize().unwrap();
+        assert_eq!(
+            namespace,
+            Namespace {
+                id: 1,
+                blocks: 4096
+            }
+        );
+
+        let page: [u8; PAGE_SIZE] = core::array::from_fn(|i| (i as u8).wrapping_mul(13) ^ 0xa5);
+        let short: [u8; 3 * SECTOR_SIZE] =
+            core::array::from_fn(|i| (i as u8).wrapping_mul(7) ^ 0x6c);
+        driver.write_sectors(37, &page).unwrap();
+        driver.write_sectors(59, &short).unwrap();
+        driver.flush().unwrap();
+        driver.shutdown().unwrap();
+
+        assert_eq!(driver.initialize(), Ok(namespace));
+        let mut observed = [0; PAGE_SIZE];
+        driver.read_sectors(37, &mut observed).unwrap();
+        assert_eq!(observed, page);
+        driver
+            .read_sectors(59, &mut observed[..short.len()])
+            .unwrap();
+        assert_eq!(&observed[..short.len()], &short);
+        let mut neighbor = [0; SECTOR_SIZE];
+        for lba in [36, 45, 58, 62] {
+            driver.read_sector(lba, &mut neighbor).unwrap();
+            assert_original(lba, &neighbor);
+        }
+        driver.shutdown().unwrap();
+    }
 }
