@@ -79,6 +79,23 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
     }
 }
 
+pub(super) fn install_next_image(k: &mut Kernel<'_>) {
+    // The hosted test loads the image without running the fixture's code.
+    let mut image = *include_bytes!("../../m3-fixture-probe/fixture/fixture");
+    let machine: u16 = if cfg!(keruba_x86) { 62 } else { 183 };
+    image[18..20].copy_from_slice(&machine.to_le_bytes());
+    k.fs.insert_newc(vfs::NewcEntry {
+        path: b"next",
+        data: &image,
+        mode: vfs::S_IFREG | 0o755,
+        uid: 0,
+        gid: 0,
+        major: 0,
+        minor: 0,
+    })
+    .unwrap();
+}
+
 pub(super) fn syscall(
     kernel: &mut Kernel<'_>,
     nr: (usize, usize),

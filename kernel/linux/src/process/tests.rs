@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{USER, kernel, syscall};
+use crate::test_support::{USER, install_next_image, kernel, syscall};
 
 mod anonymous;
 mod files;
@@ -621,23 +621,6 @@ fn exec_migrates_the_surviving_parents_children_without_reporting_its_death() {
     k.release_task(0);
     k.memory.assert_drained();
     k.fs.assert_drained();
-}
-
-fn install_next_image(k: &mut Kernel<'_>) {
-    // The hosted test loads the image without running the fixture's code.
-    let mut image = *include_bytes!("../../../m3-fixture-probe/fixture/fixture");
-    let machine: u16 = if cfg!(keruba_x86) { 62 } else { 183 };
-    image[18..20].copy_from_slice(&machine.to_le_bytes());
-    k.fs.insert_newc(vfs::NewcEntry {
-        path: b"next",
-        data: &image,
-        mode: vfs::S_IFREG | 0o755,
-        uid: 0,
-        gid: 0,
-        major: 0,
-        minor: 0,
-    })
-    .unwrap();
 }
 
 #[test]

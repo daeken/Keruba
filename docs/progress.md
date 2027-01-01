@@ -301,11 +301,15 @@ registration while the parent is suspended.
 exercise a private futex shared across two process IDs, independent
 wait status, signal stacks and a worker replacing the child process
 with `exec` while its parent keeps the old VM. The
-[worker test](../kernel/linux/src/scheduler/worker_tests.rs)
-checks that both process IDs serialize on their common root and the
-last process regains independent scheduling. Both ABI configurations
-passed. Cross-process sharing of signal dispositions and file tables
-is outside this change.
+[worker tests](../kernel/linux/src/scheduler/worker_tests.rs)
+check that both process IDs take turns on their common root and the
+last process regains independent scheduling. A second test replaces
+the parent and then, in a separate run, the child. Only the unchanged
+process can use its saved choice. Both roots can go out to workers
+before either comes back. The test checks their registers, reaps
+the child exactly once and checks the final resource counts.
+Both ABI configurations passed. Cross-process sharing of signal
+dispositions and file tables is outside this change.
 
 At `5858c7a` [six guest cases](../compat/thread-vm/README.md)
 matched Linux at one and four CPUs on each architecture. The

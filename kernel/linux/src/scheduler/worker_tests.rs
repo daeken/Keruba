@@ -137,6 +137,85 @@ fn distinct_processes_serialize_until_only_one_owns_the_root() {
 }
 
 #[test]
+fn shared_exec_rejects_only_the_replaced_choice_and_allows_both_workers() {
+    use crate::test_support::{USER, install_next_image, kernel, syscall};
+
+    for execer in 0..2 {
+        let peer = 1 - execer;
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        k.cpus = 4;
+        k.memory.start_workers(4);
+        k.tasks[0].affinity = 0b1111;
+        install_next_image(&mut k);
+        k.copyout(USER, b"/next\0").unwrap();
+        assert_eq!(
+            k.process_call(220, [0x100 | 17, USER + 4096, 0, 0, 0, 0]),
+            Ok(2)
+        );
+        let shared = k.tasks[peer].mm;
+        k.tasks[peer].ctx_mut().regs.tls = 47;
+        assert!(send(&mut k, execer, 1));
+        assert_eq!(k.collect(1).unwrap().0, execer);
+        k.memory.activate(k.spaces[shared].space());
+        let stale = k.tasks[execer].choice(execer).unwrap();
+        let preserved = k.tasks[peer].choice(peer).unwrap();
+        assert_eq!(stale.root, preserved.root);
+        assert_eq!(k.current, execer);
+        assert_eq!(
+            syscall(&mut k, (221, 59), [USER, 0, 0, 0, 0, 0]),
+            Err(RESUME)
+        );
+
+        let fresh = k.tasks[execer].choice(execer).unwrap();
+        assert_ne!(fresh.root, stale.root);
+        assert_ne!(fresh.owner.vm, stale.owner.vm);
+        assert_eq!(fresh.owner.tid, stale.owner.tid);
+        assert_eq!(k.tasks[peer].choice(peer), Some(preserved));
+        assert!(k.tasks[peer].mm == shared);
+        assert_eq!(k.spaces.users(&k.tasks, peer), 1);
+        assert_eq!(k.spaces.users(&k.tasks, execer), 1);
+        let mut blocked = [false; TASKS];
+        assert!(
+            k.prepare_turn(stale, 0, memory::nanos(), &mut blocked)
+                .is_none()
+        );
+        assert_eq!(k.tasks[execer].choice(execer), Some(fresh));
+        assert_eq!(k.memory.free_cpus(), 0b1111);
+
+        // Dispatch the old choice on its unchanged root. The new image
+        // may now borrow a different root before the first worker returns.
+        k.tasks[peer].affinity = 1 << 2;
+        let placed = k
+            .prepare_turn(preserved, 0, memory::nanos(), &mut blocked)
+            .unwrap();
+        assert_eq!(placed.owner.cpu, 2);
+        assert!(!k.dispatch_worker(placed));
+        assert!(!send(&mut k, execer, 3));
+        assert!(k.tasks[0].context.is_none() && k.tasks[1].context.is_none());
+        k.assert_task_ownership();
+        assert_eq!(k.collect(3).unwrap().0, execer);
+        assert_eq!(k.tasks[execer].ctx().regs.tls, 0);
+        assert!(k.tasks[peer].context.is_none());
+        assert_eq!(k.collect(2).unwrap().0, peer);
+        assert_eq!(k.tasks[peer].ctx().regs.tls, 47);
+        k.assert_task_ownership();
+
+        k.current = 1;
+        k.memory.activate(k.spaces[k.task().mm].space());
+        k.exit_current(19 << 8);
+        k.current = 0;
+        k.memory.activate(k.spaces[k.task().mm].space());
+        assert_eq!(syscall(&mut k, (260, 61), [2, 0, 0, 0, 0, 0]), Ok(2));
+        assert_eq!(syscall(&mut k, (260, 61), [2, 0, 0, 0, 0, 0]), Err(10));
+        k.drain_workers();
+        k.drain_tasks();
+        k.memory.assert_drained();
+        k.fs.assert_drained();
+    }
+}
+
+#[test]
 fn forked_roots_with_anonymous_aliases_run_serially_until_unmap() {
     use crate::test_support::kernel;
     let mut arena = [0; 4096];
