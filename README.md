@@ -104,6 +104,12 @@ used x86-64 Linux and the kernel built inside Keruba.
 That kernel also ran the [standalone proof scripts](compat/results/bootstrap-20270101/x86_64/standalone/README.md),
 including the authority and memory planning tests.
 
+We also [changed one line inside Keruba](compat/results/bootstrap-20270101/full/x86_64/README.md).
+The x86-64 guest rebuilt the kernel offline. After it booted,
+`uname -v` printed the new label. Git restored the source in that
+guest and another build reproduced every byte of the original kernel.
+The restored kernel booted with its original name.
+
 [Check the records offline](compat/results/bootstrap-20270101/README.md#check-the-evidence-offline)
 or read the [first runs](compat/results/bootstrap-20270101/README.md#earlier-runs).
 

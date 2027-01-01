@@ -49,6 +49,14 @@ overlap with the runs above. The [standalone scripts](x86_64/standalone/README.m
 on the same kernel passed another 52 Rust tests and 33 tool tests.
 All 13 compiler checks produced the expected Rust diagnostics.
 
+## Changing the source inside Keruba
+
+At `3f38da8` a fresh x86-64 bootstrap produced the same release kernel.
+We then [changed its version](full/x86_64/README.md) in the checked-out
+source and booted the result. Git and Cargo running inside that kernel
+restored the original version and reproduced the original bytes.
+The modified and restored boot logs are part of the offline check.
+
 ## Check the evidence offline
 
 From the repository root, with Python 3.11 or newer, run

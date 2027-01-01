@@ -34,6 +34,14 @@ caught an incorrect test expectation before we changed Keruba.
 
 ## Building inside Keruba
 
+A [one-line rebuild](../compat/results/bootstrap-20270101/full/x86_64/README.md)
+at `3f38da8` changed the version string in a disposable guest. We
+picked the label after building the reference. The modified kernel
+printed `Keruba rebuild 010bdc8f44135464` in uname and procfs. That
+same guest restored the original file with Git and recompiled it.
+The output matched the initial kernel byte for byte. The restored
+kernel booted with a clean checkout. All three boots ran offline.
+
 A follow-up x86-64 trial started with an empty Cargo home and no
 GitHub entry in the hosts file. The guest resolved the public hosts,
 cloned `3f38da8` and fetched all eight dependencies with the expected

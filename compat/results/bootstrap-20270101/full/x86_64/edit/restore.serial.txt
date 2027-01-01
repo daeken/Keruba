@@ -1,0 +1,70 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba rebuild 010bdc8f44135464 x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# uname -v
+Keruba rebuild 010bdc8f44135464
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cat /proc/version
+Linux version 6.12.121-keruba Keruba rebuild 010bdc8f44135464
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+3f38da8568300604958ed229bc2b85a72cde12af
+bfbfa137dce9f069faa6f9c6055c19337b1d5902
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true && rustc -V && cargo -V
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# p=kernel/linux/src/system.rs && sha256sum /work/kernel "$p"
+7d6088daef179c8d11dd1e87ced5ca2188d5a18d06bf50e5ef3f0349ff446ce0  /work/kernel
+1534e2c9615584ba175aae118570a830c995855e7aba433f2d609fd28bb3dafb  kernel/linux/src/system.rs
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+ M kernel/linux/src/system.rs
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git restore --worktree -- "$p"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git --no-pager diff --no-color --unified=0 -- "$p"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# out=$(bash scripts/linux_build.sh --x86_64 --bootstrap) && echo "$out"
+   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)
+    Finished `release` profile [optimized] target(s) in 1m 12s
+/work/Keruba/target/linux/network,disk,large-root,server-root,bootstrap/x86_64/x86_64-unknown-none/release/keruba-linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cp "$out" /work/kernel && sync && sha256sum /work/kernel "$p"
+e94813cc8ddc491a13f65176fd3fa3804b08f83d42021dcd7e6d3ebb25a22b53  /work/kernel
+777f0ddb3d51f79f20cbd2e3d04f90ab7d4b6f2fa7c803c0b6a3f8ff7bab0360  kernel/linux/src/system.rs
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

@@ -7,6 +7,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / 'bootstrap'))
+import edit
 import ext4_cases
 from fixture import digest
 import linked
@@ -22,6 +23,28 @@ MACHINES = {
     'aarch64': ('2b036c3e598c2d2ad5acadb5abd5de7ec6ef3a64d100beff24cf8015ea8056b2', 560),
     'x86_64': ('e94813cc8ddc491a13f65176fd3fa3804b08f83d42021dcd7e6d3ebb25a22b53', 568),
 }
+
+
+def compare(directory, commit, tree, control, machines, *, cold, edits=None):
+    """Check a complete chain at a single public revision against native Linux."""
+    proof = directory / 'linux-verus.txt'
+    require(digest(proof) == control, 'changed Linux proof control')
+    expected = proof_results(proof.read_text(), 'all', commit)
+    print(commit[:7], 'cold' if cold else 'cached', len(expected), 'configurations,',
+          sum(expected.values()), 'verified including repeats')
+    for arch, (kernel, cycle_digest) in machines.items():
+        machine = directory / arch
+        require(digest(machine / 'cycle/record.json') == cycle_digest, 'cycle record changed')
+        source = review(machine / 'cycle', commit, tree, kernel, expected_arch=arch,
+                        expected_cold=cold, expected_proofs='all')
+        require(source['runs']['boot']['verified'] == expected, 'guest counts differ from Linux')
+        fetched = len(source['runs']['second'].get('crates', ()))
+        print(arch, source['bytes'], 'bytes, two matching rebuilds,', fetched,
+              'crates fetched per build, all proof configurations match Linux')
+        if edits and arch in edits:
+            require(digest(machine / 'edit/record.json') == edits[arch], 'rebuild record changed')
+            result = edit.check(machine / 'edit', source)
+            print(arch, edit.label(result['token']), 'booted, restored and booted the original bytes')
 
 
 def check(here=HERE):
@@ -67,6 +90,17 @@ def check(here=HERE):
             tests, probes = linked.cases((folder / 'standalone.serial.txt').read_text(), row, True)
             print(len(tests), 'standalone Rust tests,', row['tool_tests_passed'],
                   'tool tests,', len(probes), 'compiler checks')
+
+    compare(here / 'full',
+            '3f38da8568300604958ed229bc2b85a72cde12af',
+            'bfbfa137dce9f069faa6f9c6055c19337b1d5902',
+            '2d0bdd0386006f0f9700b059e4f59888d55a86e7f3d22692fa75645653b8f420', {
+                'x86_64': (
+                    'e94813cc8ddc491a13f65176fd3fa3804b08f83d42021dcd7e6d3ebb25a22b53',
+                    'f0984423a442a546db1be2b677af49de771ab6ee6f61180119bf731b26086d85',
+                ),
+            }, cold=False,
+            edits={'x86_64': '282b01256dfe553faa4abac201be1230493987d848c708023fa25644be08ab8c'})
 
 
 if __name__ == '__main__':

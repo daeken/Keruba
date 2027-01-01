@@ -160,6 +160,37 @@ The proofs cover [recorded contracts](../../verification/profiles.md).
 The [host gate](../../docs/verification.md) also runs native tests and
 checks that intentionally incorrect variants fail verification.
 
+## Change the kernel and boot the change
+
+The [edit test](edit.py) starts from a private copy of the second
+build disk. It chooses a fresh 16-digit hexadecimal label after the
+baseline build, then runs three more VMs with outbound access disabled.
+
+1. Keruba changes the single `UTS_VERSION` declaration in
+   [system.rs](../../kernel/linux/src/system.rs) and shows the Git diff.
+   It recompiles the kernel with Cargo offline.
+2. The edited kernel must expose the new label in `uname -a`, `uname -v`
+   and `/proc/version` before any file changes. The guest runs
+   `git restore` and rebuilds. Every byte of that output must match the
+   second kernel from the original bootstrap.
+3. The restored kernel boots and reports the original version again.
+   All three boots retain the `Linux 6.12.121-keruba` system and release.
+
+The host compares the actual source file on each stopped disk with
+the expected one-line change or original file, checks the kernel image
+and reads the filesystem without repairing it. The developer fixture
+needs BusyBox with the `sed` applet. The build disks and host checkout
+are unchanged.
+
+```sh
+python3 -B compat/bootstrap/edit.py run-x86 edit-x86 "$commit" "$tree"
+python3 -B compat/bootstrap/edit.py run-x86/evidence edit-x86/evidence \
+  "$commit" "$tree" --review
+```
+
+Use a new output directory for each live run. As with the other
+follow-ups, use `--accel`, `--qemu` and `--timeout` for a different host.
+
 ## Compile the tests in Keruba
 
 After a completed cycle, run the Rust kernel tests on copies of the
@@ -197,8 +228,13 @@ the test fixtures. The test artifacts go under the ignored top-level
 The [ext4 follow-up](EXT4.md) supplies real disk images for the 15
 ignored tests and boots the resulting journal snapshots.
 
-Run `python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases` for
-the offline regression checks. These also exercise rejection of a
+Run the offline regression checks with the following command.
+
+```sh
+python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases compat.bootstrap.test_edit
+```
+
+The tests check both kernel identities. They reject a
 wrong Git tree, missing command, mismatched binary, dirty filesystem
 report, skipped proof configuration or failed verifier.
 
