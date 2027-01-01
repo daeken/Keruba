@@ -7,7 +7,6 @@ from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -138,8 +137,7 @@ def prepare_copy(disk, before, request):
     utc = datetime.now(timezone.utc).isoformat()
     start = time.monotonic_ns()
     if request['mode'] == 'sync':
-        with disk.open('r+b') as stream:
-            os.fsync(stream.fileno())
+        CHECK['sync_copy'](disk)
     else:
         time.sleep(request['requested_ms'] / 1000)
     end = time.monotonic_ns()
@@ -181,7 +179,9 @@ class Recorder:
             capture = (LATENCY['recording'](case, timeout, first_flush=self.first_flush)
                        if self.profile else nullcontext([]))
             with capture as options:
-                CHECK['launch_case'](case, command + options, timeout, requests, before)
+                # This experiment controls preparation explicitly. A second
+                # sync here would turn the unsynced controls into sync runs.
+                CHECK['launch_case'](case, command + options, timeout, requests, before, sync=False)
         finally:
             stats = measurement(filesystem, kind, utc, start, counters(stat))
             CHECK['write_json'](case / 'host-io.json', stats)
