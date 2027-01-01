@@ -75,7 +75,10 @@ classification for each profile. Each admissible frame and permission
 round-trips, and each accepted occupied word has a unique encoding.
 For each profile, a composed check relates exact word comparison and the
 software access decision to the decoded frame, permission and supplied
-current record. The scope is the private descriptor codec. Frame-bank
+current record. We prove the descriptor equivalence before combining it
+with the ledger decision. This keeps the Server check within the default
+solver resource limit with both the Linux and macOS releases of Verus.
+The scope is the private descriptor codec. Frame-bank
 admission, shared mappings, table selection, hardware interpretation,
 barriers and TLBI require separate evidence.
 

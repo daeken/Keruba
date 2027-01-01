@@ -301,7 +301,12 @@ macro_rules! readback_with_record {
                 let Some(expected) = $encoder(dep.frame, dep.perm) else { return false };
                 let checked = word == expected && allowed(record, space, dep, write);
                 let Some(effect) = current(record) else { return !checked };
-                let Ok(Some((frame, perm))) = $decoder(word) else { return !checked };
+                let decoded = $decoder(word);
+                // Separate the descriptor equation from the decisions
+                // about the active record and requested access below.
+                assert((word == expected) ==
+                    (decoded == Ok(Some((dep.frame, dep.perm))))) by {};
+                let Ok(Some((frame, perm))) = decoded else { return !checked };
                 let observed = same_effect(effect, dep)
                     && same_space(space, effect.space)
                     && frame == effect.frame && same_perm(perm, effect.perm)
