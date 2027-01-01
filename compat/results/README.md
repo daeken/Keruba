@@ -315,6 +315,13 @@ and offline disk checks are kept separately from completed comparisons.
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
 
+Version 17 at `4b8342e` passed on [x86-64 under KVM](thread-gate-4b8342e/x86_64.json).
+It includes [five fork callback cases](../thread-atfork/README.md)
+while another thread is live. The 96 native boots cover 141 glibc cases
+and six musl cases. Another 32 boots exercised Ubuntu Server. The
+reviewer reproduced the full report byte for byte, including the
+build record.
+
 At `9facf89` the [x86-64 comparison](thread-gate-9facf89/x86_64.json)
 passed 80 native and 32 offline Server boots under KVM. Version 14
 covered 116 glibc and six musl cases, including [six checks of futex
