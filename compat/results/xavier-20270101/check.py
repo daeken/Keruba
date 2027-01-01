@@ -9,6 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 STORAGE_RECORDS = {
+    'first-disk-read': 'b662069788b2f14b03786f712e895358a52de5a7ebc8f255bd0ad009cd316570',
     'storage': 'd48fec84ad64e707e89cc1d4563da784e6d5fc79d95255e24affee149b33305b',
 }
 RECORD = 'ba561f527bac144bc27e297c1d17d32f4b31d97eeed2beb5c6f88a6585d18884'
