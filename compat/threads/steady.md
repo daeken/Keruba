@@ -74,6 +74,9 @@ sequence, launch and virtual disk. For every operation, each latency
 bin must grow or stay constant through both samples and shutdown.
 The elapsed times must fit the observed bins. The reported counts
 cover requests **completed** between the two readings. A request
-can start before the first reading. Systemd and other processes
-can use the disk while the service runs. These counters cannot
-isolate SQLite, count journal transactions or measure CPU speed.
+can start before the first reading. Work queued by the service could
+also finish after the second one. Systemd and other processes can
+use the disk during the same interval. The monitors measure all 64
+batches together. This extra pair of samples runs only on the two
+writer boots. It cannot isolate SQLite, count journal transactions or
+measure CPU speed.
