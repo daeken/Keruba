@@ -72,7 +72,17 @@ volume formatted by a different tool can carry unsupported features.
 | `--modern` | Up to four groups, 8–512 MiB | Metadata checksums, 64-byte descriptors, flexible groups | Requires a clean disk |
 | `--journal` | Same limits as modern | Modern features and an internal JBD2 journal | A writable mount can replay supported transactions |
 
-- Each block group can contain up to 32,768 inode slots. The disk build
+- The optional `dynamic-disk` build accepts up to 512 groups with
+  32,768 blocks and 32,768 inode slots each. At 4 KiB per block this
+  gives at most 64 GiB and 16,777,216 inode numbers. Keruba still needs
+  enough free memory for all live names and inode records. It allocates
+  reverse lookups in pages and reserves deletion records for persisted
+  inodes. A disk with few files and many empty groups no longer needs a
+  VFS slot for each unused disk inode. Only modified allocation maps
+  need journal space on writeback. The [group geometry proof](../verification/ext4-groups/README.md)
+  covers the slot calculations. The [guest test](../compat/ext4/README.md#high-inode-numbers-on-real-ext4-media)
+  covers changes to a real disk.
+- Each block group can contain up to 32,768 inode slots. The fixed disk build
   shares 1,024 active inodes and 1,536 directory entries between RAM and
   the imported tree. The Ubuntu `--large-root` profile provides 8,192
   slots in each table. The AArch64 `--server-root` build gives each
@@ -80,7 +90,7 @@ volume formatted by a different tool can carry unsupported features.
   blocks per group). Both Ubuntu profiles cap the disk at 131,072
   inode numbers. Synthetic proc entries have their own slots. Disk
   capacity and the number of names Keruba can load are independent.
-- The 16 MiB [file cache](../compat/ext4/CACHE.md) includes RAM files.
+- On fixed builds the 16 MiB [file cache](../compat/ext4/CACHE.md) includes RAM files.
   Keruba loads regular data on demand. Sparse [range I/O](../compat/ext4/RANGE.md)
   supports edits through a logical file size of 512 MiB on the standard
   profile and 2 GiB on the Server profile. Executables

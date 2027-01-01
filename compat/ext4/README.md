@@ -65,7 +65,7 @@ mutually exclusive and `--boot` requires the pinned BusyBox. Two builds of the
 boot profile produced SHA-256
 `a3cc5a23bac7d4d950bd8090a83eb6c8b79039b5df709121ce098032a1fc3d6c`.
 
-The disk-enabled VFS holds 1,024 live inodes and 1,536 directory entries
+The fixed disk build holds 1,024 live inodes and 1,536 directory entries
 across RAM and disk. On a journaled boot fixture with at least 512 inodes
 you can [install all 402 BusyBox applets](APPLETS.md) in one directory.
 
@@ -152,3 +152,33 @@ When exiting an interactive writable Linux root shell launched by
 `scripts/linux_disk.py`, run `sync` and then
 `mount -n -t ext4 -o remount,ro /dev/vda /` before `exit`; forced BusyBox
 poweroff by itself does not cleanly unmount the root filesystem.
+
+## High inode numbers on real ext4 media
+
+The [wide test](wide.py) uses the opt-in `dynamic-disk,paired` kernel.
+It builds a journaled image with 135,000 regular files and 147,456
+inode slots. Linux 6.12.121 writes a file whose inode is above 131,072.
+Keruba verifies the data, changes it, renames the file, adds and removes
+a hard link, then unmounts and remounts the disk. The file still has
+the same inode number. Linux verifies the new name, data, inode number
+and link count. The host runs `e2fsck -fn` and `debugfs` before the first
+boot and after each shutdown.
+
+Install native `mke2fs`, `debugfs` and `e2fsck` and the normal
+[BusyBox reference artifacts](../shell/README.md). The output
+directory must be new. Set `--kernel` to the matching Arm raw Image or
+x86-64 ELF. Use `--accel tcg` on a host without KVM.
+
+```sh
+python3 -B compat/ext4/wide.py --out target/wide-arm --kernel path/to/Image
+python3 -B compat/ext4/wide.py --out target/wide-x86 --kernel path/to/keruba-linux.elf --x86_64
+```
+
+The default disk is 192 MiB with six groups. On a host filesystem
+that supports sparse files, `--large` creates a sparse 64 GiB disk with
+512 groups and eight descriptor blocks. Creating either fixture briefly
+uses 135,000 empty files on the host. The test never mounts the guest
+disk on the host and never modifies an image supplied with `--fixture`.
+Use a pristine copy if reusing a fixture, since each test expects the
+starting file to be empty. The guest needs enough RAM to import every
+directory entry and the live inode metadata.
