@@ -278,3 +278,28 @@ A controller failure leaves the RAM shell and disk readers available.
 For the controller layout see the [DWMAC4 DMA definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/stmicro/stmmac/dwmac4_dma.h),
 [Tegra pad calibration](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/stmicro/stmmac/dwmac-dwc-qos-eth.c)
 and [U-Boot EQOS implementation](https://github.com/u-boot/u-boot/blob/master/drivers/net/dwc_eth_qos.c).
+
+The [first session](../../compat/results/xavier-20270101/ethernet/README.md)
+shows a successful DHCPv4 lease and a TCP transfer with both disks
+still usable. To repeat the socket checks with the current build,
+run `ifconfig eth0` on the board. Wait for its IPv4 address, then
+start the [one-shot peer](../../compat/xavier/ethernet_peer.py)
+on a second machine on the same LAN. Use numeric IPv4 addresses.
+
+```sh
+python3 -B compat/xavier/ethernet_peer.py "$PEER_IP" "$BOARD_IP"
+```
+
+After the peer reports ready, run the following on the board with
+the peer's IPv4 address. The [Alpine test program](../../compat/xavier/ethernet.c)
+is included in the Ethernet initrd.
+
+```sh
+ethernet "$PEER_IP"
+cat /proc/net/dev
+```
+
+Both ends check the contents of 1-, 61- and 1,472-byte UDP messages
+and a 2 MiB TCP transfer in each direction. The peer exits after this
+one exchange. It binds only the requested address and accepts test
+traffic from the selected board on UDP 18457 and TCP 18458.
