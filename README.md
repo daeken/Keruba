@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 65 cases on 1 and 4 CPUs | 65 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 69 cases on 1 and 4 CPUs | 69 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -72,7 +72,9 @@ the main thread exit while a worker stays alive.
 happens when a worker changes the stack limit, starts another program
 or outlives the main thread. Ubuntu's glibc picked up the requested
 192 KiB default in the new program and used it for a real worker.
-Threads can also separate their file descriptors with `close_range`.
+[Four pipe tests](compat/thread-release/README.md) show when the last
+writer closes on exit and `exec`. Threads can also separate their file
+descriptors with `close_range`.
 They still share one limit on open files, even when the thread that
 created the process has exited. Keruba still caps the initial stack at 512 KiB. [A Verus proof](verification/exec-stack/README.md)
 checks that the initial data fits the byte limit before the kernel

@@ -294,8 +294,32 @@ LIMITS = Suite(
     binary='lim0/pthread-{deb}', kernel='nflPin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+RELEASE = Suite(
+    name='release', result=HERE.parent / 'results/thread-release-20270101',
+    revision='da5086cb52a80a57798cf4b4ddc0edc0e4522ca4',
+    cases=case_map('leader-exit-pipe', 'worker-cloexec-pipe', 'worker-exit-group-pipe',
+                   'worker-split-pipe'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'disk_sha256': 'b047d82657fcc4fc2ba3ea194a17853a8c98f1fda3bb14802f0b912b3b6eda91',
+            'pthread_sha256': 'c51bdde65a3c4a8c9d7f555378a13f100a5ba7a87df7370abc256f271acdc254',
+            'keruba_sha256': '215e02ca33f40fb8e9e74d9b0096edaf657098127c526fee12dd410ad48c928f',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': '609d822259fa0d3fb2edc0e9581800cc290d2bdfbe44b7d4cb7d7cc2b9b51168',
+            'pthread_sha256': '04f91901522bb378381a083440fda4e4eb921d5523c0166289fb0b671c673b3d',
+            'keruba_sha256': '9a816ced55d738f15c2491917bc7f9dd1f0a99452ba4824a6d03cd1c4848ca9f',
+        },
+    }),
+    payload_sha='25ee3a15b6bd4b6506a5dd7895993c51a68e7185392aa813566f8a9964959b0c',
+    capture_prefix='release0', capture_candidate='current', disk='release0/{deb}/root.img',
+    binary='release0/pthread-{deb}', kernel='splitPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 SUITES = MappingProxyType({
-    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS)
+    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE)
 })
 
 

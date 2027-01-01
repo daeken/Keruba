@@ -246,6 +246,13 @@ four-CPU x86-64 alarm. Run
 `python3 -B -m unittest compat.threads.test_affinity` to check both the
 failures and the eight passing boots.
 
+The [descriptor release archive](thread-release-20270101/release.json)
+adds [four glibc cases](../thread-release/README.md) at `da5086c`.
+Linux and Keruba agreed on EOF, child status and the soft file limit
+after a worker requested a separate descriptor table. Run
+`python3 -B compat/threads/record.py review --suite release` to check
+all eight one- and four-CPU boots.
+
 The [limit archive](thread-limits-20270101/limits.json) adds
 [six glibc cases](../thread-limits/README.md) at `7ca4d76`. The
 [three earlier boots](thread-limits-20270101/initial.json) retain the

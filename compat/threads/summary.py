@@ -17,12 +17,14 @@ V3_SUITES = ('native', 'exit', 'sync', 'process', 'requeue', 'procfs', 'ioprio')
 V4_SUITES = (*V3_SUITES, 'cpu')
 V5_SUITES = (*V4_SUITES, 'affinity')
 V6_SUITES = (*V5_SUITES, 'limits')
+V7_SUITES = (*V6_SUITES, 'release')
 # Freeze the suite list and counts for every accepted generation.
 COVERAGE = {
     'keruba-thread-gate/3': (V3_SUITES, 32, 48),
     'keruba-thread-gate/4': (V4_SUITES, 36, 53),
     'keruba-thread-gate/5': (V5_SUITES, 40, 59),
     'keruba-thread-gate/6': (V6_SUITES, 44, 65),
+    'keruba-thread-gate/7': (V7_SUITES, 48, 69),
 }
 SHA256 = re.compile(r'[0-9a-f]{64}')
 require = gate.require
@@ -222,7 +224,7 @@ def validate(report):
         require((native_boots, glibc_cases, musl_cases) == (expected_boots, expected_glibc, 6),
                 'wrong native gate coverage')
         server_boots = check_server(report['server'], inputs,
-                                    mask_fwupd_timer=report['schema'] == 'keruba-thread-gate/6')
+                                    mask_fwupd_timer=report['schema'] in ('keruba-thread-gate/6', 'keruba-thread-gate/7'))
         require(server_boots == 32, 'wrong Server gate coverage')
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError(f'malformed thread gate summary: {exc}') from exc
