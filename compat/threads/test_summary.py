@@ -97,33 +97,37 @@ def make_report(arch):
 
 
 class ArchivedReportTests(unittest.TestCase):
-    def test_x86_64_at_d6b2b82(self):
-        report = gate.read(gate.HERE.parent / 'results/thread-gate-d6b2b82/x86_64.json')
-        self.assertEqual(report['inputs']['kernels']['keruba'],
-                         'd881040062446806f603b38661cd5ef8fac6754382d732bfff121044f443d195')
-        self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 44,
-                                                   'server_boots': 32, 'glibc_cases': 65, 'musl_cases': 6})
+    # Revision, schema and SHA-256 of each Keruba Server kernel.
+    KERNELS = (
+        ('ca2ee8d', 3, 'x86_64',
+         '1c8d4be802292124ef8fa1039f2adb44a02ef4799ef24d0bbb37081d05a2b3e4'),
+        ('43a679c', 4, 'x86_64',
+         '9406d16f213ff2386df3404871e154d4fca357d71b260e5268bb85823c15c9cb'),
+        ('5e3a5b3', 5, 'x86_64',
+         '74ad2c7ee0679301c6e022129b7e0fcf1cd4c2dacee8406ad0a508a5e994701b'),
+        ('d6b2b82', 6, 'x86_64',
+         'd881040062446806f603b38661cd5ef8fac6754382d732bfff121044f443d195'),
+        ('4ff867b', 6, 'x86_64',
+         'f5f59659694f18a707ba1883ff1a8587304657ce24a058a4cd29153419cdeebd'),
+    )
 
-    def test_x86_64_at_5e3a5b3(self):
-        report = gate.read(gate.HERE.parent / 'results/thread-gate-5e3a5b3/x86_64.json')
-        self.assertEqual(report['inputs']['kernels']['keruba'],
-                         '74ad2c7ee0679301c6e022129b7e0fcf1cd4c2dacee8406ad0a508a5e994701b')
-        self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 40,
-                                                   'server_boots': 32, 'glibc_cases': 59, 'musl_cases': 6})
-
-    def test_x86_64_at_43a679c(self):
-        report = gate.read(gate.HERE.parent / 'results/thread-gate-43a679c/x86_64.json')
-        self.assertEqual(report['inputs']['kernels']['keruba'],
-                         '9406d16f213ff2386df3404871e154d4fca357d71b260e5268bb85823c15c9cb')
-        self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 36,
-                                                   'server_boots': 32, 'glibc_cases': 53, 'musl_cases': 6})
-
-    def test_x86_64_at_ca2ee8d(self):
-        report = gate.read(gate.HERE.parent / 'results/thread-gate-ca2ee8d/x86_64.json')
-        self.assertEqual(report['inputs']['kernels']['keruba'],
-                         '1c8d4be802292124ef8fa1039f2adb44a02ef4799ef24d0bbb37081d05a2b3e4')
-        self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 32,
-                                                   'server_boots': 32, 'glibc_cases': 48, 'musl_cases': 6})
+    def test_archived_reports(self):
+        results = gate.HERE.parent / 'results'
+        expected = set()
+        for revision, version, arch, kernel in self.KERNELS:
+            with self.subTest(revision=revision, arch=arch):
+                path = results / f'thread-gate-{revision}/{arch}.json'
+                expected.add(path)
+                report = gate.read(path)
+                schema = f'keruba-thread-gate/{version}'
+                self.assertEqual(report['schema'], schema)
+                self.assertEqual(report['inputs']['kernels']['keruba'], kernel)
+                _, native, glibc, _ = summary.COVERAGE[schema]
+                self.assertEqual(summary.validate(report), {
+                    'arch': arch, 'native_boots': native, 'server_boots': 32,
+                    'glibc_cases': glibc, 'musl_cases': 6,
+                })
+        self.assertEqual(set(results.glob('thread-gate-???????/*.json')), expected)
 
 
 class SummaryTests(unittest.TestCase):

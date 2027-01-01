@@ -168,6 +168,12 @@ new threads. Run `python3 -B compat/shared-anon/record.py review` to
 
 ## Combined thread comparisons
 
+The [x86-64 scheduling run](thread-gate-4ff867b/x86_64.json) at
+`4ff867b` repeats version 6 after the kernel began checking the selected
+thread and its address space at worker dispatch. All 44 native and
+32 offline Ubuntu boots passed on KVM. Reviewing the captures and
+disks independently produced a byte-identical report.
+
 The [x86-64 limits run](thread-gate-d6b2b82/x86_64.json) at `d6b2b82`
 passed 44 native boots and 32 Ubuntu Server boots with one and four
 CPUs. Version 6 adds six glibc process-limit cases, for 65 glibc and six
