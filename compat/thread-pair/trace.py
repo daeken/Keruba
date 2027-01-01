@@ -28,11 +28,11 @@ def numbers(pattern, line, description):
     return {key: int(value) for key, value in match.groupdict().items()}
 
 
-def observe(raw, placements, cpus):
+def observe(raw, placements, cpus, *, finished=b'K-THREADS done'):
     """Validate pair counters and match each selected case by its exact worker TIDs."""
     require(type(cpus) is int and cpus in (1, 2, 3, 4), 'invalid Keruba pair CPU count')
     lines = [line.removesuffix(b'\r') for line in raw.split(b'\n')]
-    done = [i for i, line in enumerate(lines) if line == b'K-THREADS done']
+    done = [i for i, line in enumerate(lines) if line == finished]
     poweroff = [i for i, line in enumerate(lines) if line == b'Keruba power down']
     indices = [i for i, line in enumerate(lines) if line.lstrip().startswith(b'Keruba pair')]
     require(len(done) == len(poweroff) == 1 and done[0] < poweroff[0],
@@ -91,3 +91,19 @@ def observe(raw, placements, cpus):
         cases[case] = sample
 
     return {**summary, 'pairs': list(pairs.values()), 'cases': cases}
+
+
+def match_work(report, cpus, windows, *, pid=None):
+    """Intersect one saved CPU pair with the windows of both named workers."""
+    if cpus == 1:
+        require(report['runs'] == 0 and not report['pairs'], 'one-CPU boot reported paired work')
+        return {'sample': None, 'work_overlap_ns': 0}
+    target = windows['tid0'], windows['tid1'], cpus - 1
+    pair = next((sample for sample in report['pairs']
+                 if (sample['local'], sample['worker'], sample['cpu']) == target), None)
+    require(pair is not None, 'missing slice for the exact TIDs on CPU 0 and the last CPU')
+    require(pid is None or pair['pid'] == pid, 'measured pair belongs to a different process')
+    shared_start = max(windows['start0'], windows['start1'], pair['start0'], pair['start1'])
+    shared_end = min(windows['end0'], windows['end1'], pair['end0'], pair['end1'])
+    require(shared_end > shared_start, 'kernel slice has no positive overlap inside both work windows')
+    return {'sample': pair, 'work_overlap_ns': shared_end - shared_start}

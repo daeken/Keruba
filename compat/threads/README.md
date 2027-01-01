@@ -255,6 +255,11 @@ output to drain before powering off.
 
 ## Ubuntu Server Python
 
+The separate [compression comparison](../thread-compression/README.md)
+checks for simultaneous user-mode execution during two Python zlib
+calls. It matches both worker IDs, affinity masks and work intervals to
+a measured kernel sample and requires a one-CPU control with zero pairs.
+
 The [Python workload](python_guest.py) uses the installed interpreter on
 the [Ubuntu Server cloud root](../ubuntu/cloud.md). It checks a timed join
 and shared list, then runs eight batches of four workers. Each batch has
