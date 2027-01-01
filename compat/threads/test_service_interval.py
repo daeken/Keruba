@@ -9,6 +9,7 @@ import runpy
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 HERE = Path(__file__).resolve().parent
@@ -108,6 +109,8 @@ class IntervalTests(unittest.TestCase):
                 stats = reviewed['writers'][boot['system']]
                 self.assertEqual(stats['interval'], boot['interval'])
                 self.assertGreater(stats['interval']['flush']['operations'], 0)
+                self.assertGreater(stats['bytes']['write'], 0)
+                self.assertGreaterEqual(stats['bytes']['read'], 0)
             for change in ('reader', 'mode', 'another-boot', 'totals', 'absent'):
                 with self.subTest(name=path.name, change=change), self.assertRaises(ValueError):
                     changed = copy.deepcopy(data)
@@ -123,6 +126,18 @@ class IntervalTests(unittest.TestCase):
                     else:
                         del logs['linux']['interval']
                     record['replay'](changed, *args, interval=True)
+
+    def test_guest_byte_counts_must_fit_the_whole_boot(self):
+        record, boot, *_ = readings()
+        samples = [boot['start'], *(p['disk'] for p in record['readings']), boot['final']]
+        for n, sample in enumerate(samples):
+            sample['stats'].update(rd_bytes=512 * n, wr_bytes=4096 * n)
+        self.assertEqual(B['transferred'](record, boot), {'read': 512, 'write': 4096})
+        for index, field, value in [(0, 'rd', 512), (1, 'wr', -512), (1, 'rd', 513),
+                                    (2, 'rd', 0), (2, 'wr', 16384), (3, 'rd', False)]:
+            with self.subTest(index=index, field=field), self.assertRaises(ValueError):
+                with patch.dict(samples[index]['stats'], {field + '_bytes': value}):
+                    B['transferred'](record, boot)
 
     def test_nonmonotone_histogram_bins_and_inconsistent_time(self):
         record, boot, whole, *rest = readings()

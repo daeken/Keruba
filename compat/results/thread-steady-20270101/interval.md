@@ -11,8 +11,8 @@ while the host waited for `systemctl start keruba-steady.service`.
 That command waits for all 64 batches to finish. The fourth count
 covers the entire boot, from before the first guest instruction
 through shutdown. We recorded both on the same device during the
-same run. These figures come from a separate set of boots from the
-[original comparison](README.md#flushes-per-boot).
+same run. These figures come from a new set of boots. The
+[earlier measurements](README.md#flushes-per-boot) cover entire boots.
 
 | Machine | Writer | Reads | Writes | Flushes | Whole-boot flushes | Total flush time during service |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -21,11 +21,10 @@ same run. These figures come from a separate set of boots from the
 
 The service intervals contained 4,889 of
 5,096 completed flushes on Keruba and
-904 of 949 on Linux. Of these
-5,793 interval flushes,
-0 lasted at least a second.
-Each total time adds up QEMU's per-request durations. Concurrent
-operations can overlap, so the sum is different from elapsed wall time.
+904 of 949 on Linux.
+All 5,793 interval flushes took less than one second.
+The time column sums QEMU's per-request durations. Some operations can
+overlap, so this sum may differ from elapsed wall time.
 
 Other services can write to the same device. A request can also start
 before the first sample or finish after the last one. The counts do
@@ -34,12 +33,26 @@ or the cause of a delay. They cannot establish a speedup. See the
 [measurement steps](../../threads/steady.md#count-requests-while-the-service-runs)
 and the [journal ordering contract](../../../verification/journal-order/README.md).
 
+## Data transferred and resident memory
+
+| Machine | Writer | Read (MiB) | Written (MiB) | Maximum RSS growth (KiB) |
+| --- | --- | ---: | ---: | ---: |
+| x86-64, 4 CPUs | Linux | 8.01 | 12.44 | 288 |
+| x86-64, 4 CPUs | Keruba | 25.80 | 221.20 | 8 |
+
+The byte counts measure traffic on the guest root disk in the same
+interval. They include filesystem metadata, other programs and any
+repeated writes to a block. They cannot tell how many bytes reached
+the physical drives. RSS is the guest process’s resident memory.
+Growth starts from the end of the eighth batch.
+
 ## Workload checks
 
-The Ubuntu disks and the kernel under test match those in the other
-[steady service runs](README.md). Each writer completed 256 transactions,
-checked that 256 competing writers found the database busy, and verified
-768 reader snapshots. Every batch ended with one thread and the same
+These runs used fresh copies of the same pristine Ubuntu images
+and the same kernels as the [other comparisons](README.md). Each writer
+completed 256 transactions, checked that 256 attempts to write while
+the database was busy failed as expected, and verified 768 reader
+snapshots. Every batch ended with one thread and the same
 three descriptors as at startup. The largest rise in resident memory
 from the eighth batch was 8 KiB on Keruba
 and 288 KiB on Linux, measured by each guest.

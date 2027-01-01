@@ -110,7 +110,10 @@ def replay(data, arch, cpus, timed, reference, *, interval=False):
         writers[boot['system']] = dict(peak_growth_kib=max(samples) - samples[0], fds=service['fds'],
                                        rows=service['committed'], elapsed_ns=service['elapsed_ns'])
         if interval:
-            writers[boot['system']]['interval'] = boot['interval']
+            writer = writers[boot['system']]
+            writer['interval'] = boot['interval']
+            case = logs[boot['case']]
+            writer['bytes'] = C['INTERVAL']['transferred'](case['interval'], case['latency'])
     return dict(inputs=dict(disk=report['disk_sha256'], qemu=report['qemu_sha256'], **report['kernels']),
                 writers=writers)
 

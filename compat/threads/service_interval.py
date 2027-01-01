@@ -80,6 +80,20 @@ def difference(before, after):
     return dict(bins=bins, operations=sum(bins), total_ns=elapsed)
 
 
+def transferred(record, boot):
+    """Reconstruct guest-visible byte counts from the same four device samples."""
+    require(record['launch_sha256'] == boot['launch_sha256'] and len(record['readings']) == 2,
+            'expected the service readings for this boot')
+    disks = [boot['start'], *(row['disk'] for row in record['readings']), boot['final']]
+    result = {}
+    for key, label in (('rd', 'read'), ('wr', 'write')):
+        counts = [d['stats'][key + '_bytes'] for d in disks]
+        require(all(type(n) is int and n >= 0 and n % 512 == 0 for n in counts)
+                and counts[0] == 0 and counts == sorted(counts), 'bad disk transfer counters')
+        result[label] = counts[2] - counts[1]
+    return result
+
+
 def review(record, boot, whole, requests, raw):
     """The outer reviewer has already validated the complete boot histogram."""
     require(record['launch_sha256'] == boot['launch_sha256'], 'different service launch')
