@@ -16,8 +16,10 @@ includes the entire session. We also saved the [first bytes from the
 earlier serial probe](compat/results/xavier-20270101/README.md).
 The [three-page PDF](output/pdf/keruba-xavier-first-boot-2027-01-01.pdf) includes
 the original serial text as attachments.
-The [board build](kernel/xavier/README.md#linux-userspace-kernel) uses
-one CPU and an initrd. The distribution boots and self-builds use QEMU.
+The first shell used one CPU. In [three more boots](compat/results/xavier-20270101/smp/README.md),
+four physical CPUs ran user code, took timer interrupts and shut down
+cleanly. The [board build](kernel/xavier/README.md#linux-userspace-kernel)
+uses an initrd. The distribution boots and self-builds use QEMU.
 
 **[Keruba can build itself](#building-inside-keruba)** on both architectures.
 It fetches its source from GitHub, builds the kernel with Rust, and boots

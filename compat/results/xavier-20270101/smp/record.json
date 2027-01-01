@@ -1,0 +1,178 @@
+{
+  "schema": 3,
+  "source": "176f210bf098a4712bc8fd335f7f99db9d7b8da8",
+  "selected_utc": "2027-01-01T20:32:55Z",
+  "board": "Jetson AGX Xavier (Tegra194)",
+  "image": {
+    "bytes": 499712,
+    "sha256": "c23cc0811106a4ef226684947cf4be41c9ef96d1a0fccec4fa21de5465f67e9b"
+  },
+  "elf": {
+    "bytes": 618048,
+    "sha256": "1cf684e00dd06816b9ba247e9c5b1db1f8a67062607f71b00580354211324b59"
+  },
+  "initrd": {
+    "bytes": 1371648,
+    "sha256": "de5f193addac795141827d9cbee0acb5f7f41a124d1c75496e614d36dbf8077b"
+  },
+  "raw": {
+    "bytes": 83533,
+    "sha256": "fe62e3d49600b0a16826a391b62f7a2bce58a5809700b288fdbc99ab42d01dcc"
+  },
+  "output": {
+    "bytes": 1097,
+    "sha256": "52eac9e7096e4a9dd7b4171f54f81d63a35fab443f9a1acece41479e310f03d3",
+    "start": 44583,
+    "end": 45680
+  },
+  "excerpt": {
+    "bytes": 2076,
+    "sha256": "ae02a6e96c4463b5d3062dd9765ab9ef1cafa84fee3b4c054e3f5ea21ce79f00",
+    "ranges": [
+      [
+        37751,
+        38143
+      ],
+      [
+        39584,
+        39745
+      ],
+      [
+        44480,
+        45680
+      ],
+      [
+        45684,
+        45734
+      ],
+      [
+        53143,
+        53175
+      ],
+      [
+        83325,
+        83533
+      ]
+    ]
+  },
+  "result": {
+    "online": 4,
+    "per_cpu": [
+      {
+        "runs": 1724,
+        "timer": 20
+      },
+      {
+        "runs": 234,
+        "timer": 18,
+        "drained_tid": 39
+      },
+      {
+        "runs": 142,
+        "timer": 15,
+        "drained_tid": 40
+      },
+      {
+        "runs": 136,
+        "timer": 14,
+        "drained_tid": 41
+      }
+    ],
+    "parked": 3,
+    "outstanding_at_stop": 3,
+    "migrations": 155,
+    "overlap_ns": 1999776,
+    "retired": 8488,
+    "frame": 978,
+    "old_lease": 17109,
+    "fresh_lease": 17113
+  },
+  "repeat_raw": {
+    "bytes": 91148,
+    "sha256": "a198efe7ab5f6e21a1906e67db5c795d034dcff8aa1ef61e849eb8fb21c2d65c"
+  },
+  "repeats": [
+    {
+      "selected_utc": "2027-01-01T20:33:39Z",
+      "output": {
+        "bytes": 1097,
+        "sha256": "6630be7c548af9d0caa91879c8a65712daea04562e8584dee7ccb55ee3965ec4",
+        "start": 6624,
+        "end": 7721
+      },
+      "result": {
+        "online": 4,
+        "per_cpu": [
+          {
+            "runs": 1428,
+            "timer": 17
+          },
+          {
+            "runs": 238,
+            "timer": 19,
+            "drained_tid": 39
+          },
+          {
+            "runs": 142,
+            "timer": 14,
+            "drained_tid": 40
+          },
+          {
+            "runs": 132,
+            "timer": 12,
+            "drained_tid": 41
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 3,
+        "migrations": 156,
+        "overlap_ns": 2000352,
+        "retired": 8488,
+        "frame": 693,
+        "old_lease": 17109,
+        "fresh_lease": 17113
+      }
+    },
+    {
+      "selected_utc": "2027-01-01T20:34:11Z",
+      "output": {
+        "bytes": 1097,
+        "sha256": "235d911db2cbdd7974c2acb8f3579616cf39e311a30283d485e538573b6839b5",
+        "start": 52198,
+        "end": 53295
+      },
+      "result": {
+        "online": 4,
+        "per_cpu": [
+          {
+            "runs": 1722,
+            "timer": 18
+          },
+          {
+            "runs": 240,
+            "timer": 17,
+            "drained_tid": 39
+          },
+          {
+            "runs": 138,
+            "timer": 11,
+            "drained_tid": 40
+          },
+          {
+            "runs": 133,
+            "timer": 14,
+            "drained_tid": 41
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 3,
+        "migrations": 155,
+        "overlap_ns": 2000032,
+        "retired": 8488,
+        "frame": 693,
+        "old_lease": 17109,
+        "fresh_lease": 17113
+      }
+    }
+  ]
+}

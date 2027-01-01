@@ -1,0 +1,62 @@
+[0015.282] I> L4T boot options
+[0015.285] I> [1]: "primary kernel"
+[0015.288] I> [2]: "Keruba serial"
+[0015.291] I> [3]: "Keruba BusyBox"
+[0015.294] I> [4]: "Keruba SMP test"
+[0015.298] I> Enter choice:
+[0020.001] I> Selected option: 4
+[0020.001] I> Loading kernel ...
+[0020.001] I> Loading kernel binary from rootfs ...
+[0020.002] I> rootfs path: /sdmmc_user/boot/KerubaSMP.Image
+[… omitted …]
+[0026.347] I> Loading ramdisk from rootfs ...
+[0026.348] I> Loading ramdisk binary from rootfs ...
+[0026.353] I> rootfs path: /sdmmc_user/boot/KerubaSMP.cpio
+[… omitted …]
+[0032.983] I> tegrabl_load_kernel_and_dtb: Done
+[0033.010] I> Kernel EP: 0x80080000, DTB: 0x91000000
+
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 512 MiB / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba initrd 0x93000000..0x9314ee00, 16384 frames
+Keruba MMU A=0 B=1 reissued=0 stale=denied zero=4096
+Keruba EL0 /init entry=0x4044c4 sp=0x3feffe90
+Keruba CPU 0 affinity=0x0 timer=30
+Keruba CPU 1 affinity=0x1 timer=30
+Keruba CPU 2 affinity=0x100 timer=30
+Keruba CPU 3 affinity=0x101 timer=30
+Keruba SMP online=4
+smp-ok
+smp-status=0
+smp-context-ok
+smp-context-status=0
+smp-lifetime-ok
+smp-lifetime-status=0
+smp-job-control-ok
+smp-job-control-status=0
+smp-times-ok
+smp-times-status=0
+smp-stop-ready
+Keruba SMP outstanding_at_stop=3
+Keruba SMP cpu=0 runs=1724 timer=20
+Keruba SMP cpu=1 runs=234 timer=18 drained_tid=39
+Keruba SMP cpu=2 runs=142 timer=15 drained_tid=40
+Keruba SMP cpu=3 runs=136 timer=14 drained_tid=41
+Keruba SMP parked=3 migrations=155 overlap_ns=1999776
+Keruba MMU drained=8488 frame=978 old=17109 new=17113 zero=4096
+Keruba power down
+[… omitted …]
+Shutdown state requested 1
+Rebooting system ...
+[… omitted …]
+[0001.138] I> Welcome to Cboot
+[… omitted …]
+[0015.279] I> L4T boot options
+[0015.282] I> [1]: "primary kernel"
+[0015.285] I> [2]: "Keruba serial"
+[0015.288] I> [3]: "Keruba BusyBox"
+[0015.291] I> [4]: "Keruba SMP test"
+[0015.295] I> Enter choice:

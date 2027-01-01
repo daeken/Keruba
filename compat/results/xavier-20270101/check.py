@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Read the first Xavier transcript or match it to the private serial recording."""
+"""Check Xavier transcripts and optionally match the private serial recordings."""
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RECORD = 'ba561f527bac144bc27e297c1d17d32f4b31d97eeed2beb5c6f88a6585d18884'
 KERNEL_RECORD = 'a6f9a281a2b6df39d285e6813c5062f53e786dbd081f4319f9107ec6c60e1c8d'
+SMP_RECORD = '0cacfa03e15c633aadb1e90c79e6c9823faffabbbc3aa686722fcb9bab01ebbf'
 
 
 def require(condition, error):
@@ -23,10 +25,30 @@ def checked(path, expected):
     return data
 
 
-def check(raw=None, image=None, *, kernel=False, initrd=None, elf=None):
-    folder = HERE / 'kernel' if kernel else HERE
+def check_repeats(folder, record, output, repeat_raw):
+    # Use the same workload contract as the live test. The two clusters'
+    # physical affinities distinguish these logs from the QEMU rehearsal.
+    sys.path.insert(0, str(HERE.parents[2] / 'scripts'))
+    from xavier_linux import check_smp
+    require(check_smp(output, 4, physical=True) == record['result'], 'first SMP result differs')
+    again = checked(repeat_raw, record['repeat_raw']) if repeat_raw else None
+    for number, row in enumerate(record['repeats'], start=2):
+        data = row['output']
+        serial = checked(folder / f'boot-{number}.bin', data)
+        result = check_smp(serial, 4, physical=True)
+        require(result == row['result'], f'SMP result differs at boot {number}')
+        if again is not None:
+            require(again[data['start']:data['end']] == serial, 'different repeat capture')
+        print(f"Boot {number} passed with {result['online']} CPUs and {result['migrations']} migrations")
+
+
+def check(raw=None, image=None, *, kernel=False, smp=False, initrd=None, elf=None, repeat_raw=None):
+    folder, pinned = HERE, RECORD
+    if kernel:
+        folder, pinned = HERE / 'kernel', KERNEL_RECORD
+    if smp:
+        folder, pinned = HERE / 'smp', SMP_RECORD
     data = (folder / 'record.json').read_bytes()
-    pinned = KERNEL_RECORD if kernel else RECORD
     require(hashlib.sha256(data).hexdigest() == pinned, 'changed record')
     record = json.loads(data)
     output = checked(folder / 'first-serial.bin', record['output'])
@@ -46,6 +68,9 @@ def check(raw=None, image=None, *, kernel=False, initrd=None, elf=None):
         require(commands[0] == b'uname -a' and commands[-1] == b'exit' and
                 len(sent) == record['input']['bytes'] and
                 hashlib.sha256(sent).hexdigest() == record['input']['sha256'], 'changed commands')
+    if smp:
+        check_repeats(folder, record, output, repeat_raw)
+    if kernel or smp:
         for key, supplied in [('initrd', initrd), ('elf', elf)]:
             if supplied:
                 checked(supplied, record[key])
@@ -68,12 +93,17 @@ def check(raw=None, image=None, *, kernel=False, initrd=None, elf=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--raw', type=Path, help='original private first-attempt.rx or first-kernel.rx')
+    parser.add_argument('--raw', type=Path, help='private recording of the selected first boot')
     parser.add_argument('--image', type=Path, help='original or reproduced arm64 Image')
-    parser.add_argument('--kernel', action='store_true', help='check the first BusyBox boot')
-    parser.add_argument('--initrd', type=Path, help='BusyBox initrd.cpio')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--kernel', action='store_true', help='check the first BusyBox boot')
+    mode.add_argument('--smp', action='store_true', help='check three physical SMP boots')
+    parser.add_argument('--repeat-raw', type=Path, help='private repeat-boots.rx for the SMP runs')
+    parser.add_argument('--initrd', type=Path, help='BusyBox initrd.cpio or smp.cpio')
     parser.add_argument('--elf', type=Path, help='kernel ELF with symbols')
     args = parser.parse_args()
-    if (args.initrd or args.elf) and not args.kernel:
-        parser.error('--initrd and --elf require --kernel')
-    check(args.raw, args.image, kernel=args.kernel, initrd=args.initrd, elf=args.elf)
+    if (args.initrd or args.elf) and not (args.kernel or args.smp):
+        parser.error('--initrd and --elf require --kernel or --smp')
+    if args.repeat_raw and not args.smp:
+        parser.error('--repeat-raw requires --smp')
+    check(**vars(args))

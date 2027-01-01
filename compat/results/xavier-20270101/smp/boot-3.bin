@@ -1,0 +1,33 @@
+
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 512 MiB / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba initrd 0x93000000..0x9314ee00, 16384 frames
+Keruba MMU A=0 B=1 reissued=0 stale=denied zero=4096
+Keruba EL0 /init entry=0x4044c4 sp=0x3feffe90
+Keruba CPU 0 affinity=0x0 timer=30
+Keruba CPU 1 affinity=0x1 timer=30
+Keruba CPU 2 affinity=0x100 timer=30
+Keruba CPU 3 affinity=0x101 timer=30
+Keruba SMP online=4
+smp-ok
+smp-status=0
+smp-context-ok
+smp-context-status=0
+smp-lifetime-ok
+smp-lifetime-status=0
+smp-job-control-ok
+smp-job-control-status=0
+smp-times-ok
+smp-times-status=0
+smp-stop-ready
+Keruba SMP outstanding_at_stop=3
+Keruba SMP cpu=0 runs=1722 timer=18
+Keruba SMP cpu=1 runs=240 timer=17 drained_tid=39
+Keruba SMP cpu=2 runs=138 timer=11 drained_tid=40
+Keruba SMP cpu=3 runs=133 timer=14 drained_tid=41
+Keruba SMP parked=3 migrations=155 overlap_ns=2000032
+Keruba MMU drained=8488 frame=693 old=17109 new=17113 zero=4096
+Keruba power down

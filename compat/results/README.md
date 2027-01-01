@@ -2,9 +2,10 @@
 
 ## Physical hardware
 
-The Jetson AGX Xavier [serial probe](xavier-20270101/README.md)
-and the [first BusyBox boot](xavier-20270101/kernel/README.md)
-have separate transcripts, original serial bytes and image digests.
+The Jetson AGX Xavier [serial probe](xavier-20270101/README.md),
+[first BusyBox boot](xavier-20270101/kernel/README.md) and
+[three four-core boots](xavier-20270101/smp/README.md) have separate
+transcripts, original serial bytes and image digests.
 
 ## Building the kernel
 

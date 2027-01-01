@@ -42,11 +42,18 @@ mailbox in both directions, the physical timer interrupted EL0, and
 PSCI returned the board to CBoot. We verified the entire session
 against two matching copies of the serial recording.
 
-The [Xavier build](../kernel/xavier/README.md#linux-userspace-kernel)
-uses one CPU and 512 MiB of memory, with a 64 MiB private frame pool.
-CBoot loads the kernel and archive from eMMC. Keruba uses a RAM
-filesystem. The storage, network, SMP and distribution results below
-are still virtual-machine tests.
+The first shell ran on one CPU. Fourteen minutes later the
+[first multicore test](../compat/results/xavier-20270101/smp/README.md)
+ran user code on four physical CPUs across two clusters. All four
+took timer interrupts. Three workers were still active at shutdown,
+and Keruba collected and parked all three before returning to CBoot.
+Both repeat boots passed the same tests.
+
+The [Xavier build](../kernel/xavier/README.md#multicore-test) supports
+up to four of the eight CPUs and uses 512 MiB of memory, including
+a 64 MiB private frame pool. CBoot loads the kernel and archive from
+eMMC. Keruba uses a RAM filesystem. Storage drivers, networking and
+distribution boots have so far been tested in virtual machines.
 
 ## Building inside Keruba
 
