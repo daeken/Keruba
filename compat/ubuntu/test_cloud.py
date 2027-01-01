@@ -28,7 +28,6 @@ class UbuntuCloud(unittest.TestCase):
         environment = patch.dict(os.environ)
         environment.start()
         self.addCleanup(environment.stop)
-        os.environ.pop('KERUBA_UBUNTU_FSCK', None)
         WORK.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=WORK)
         self.addCleanup(folder.cleanup)
@@ -51,6 +50,7 @@ class UbuntuCloud(unittest.TestCase):
             url.assert_not_called()
 
     def test_checker_binds_the_image_read_only_without_copying_it(self):
+        os.environ.pop('KERUBA_UBUNTU_FSCK', None)
         image = self.work / 'root,cloud.img'
         image.write_bytes(superblock())
         report = (b'e2fsck 1.47.0\n' + b''.join(f'Pass {n}: test\n'.encode() for n in range(1, 6))
