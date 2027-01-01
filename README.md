@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 145 cases on 1 and 4 CPUs | 145 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 146 cases on 1 and 4 CPUs | 146 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -71,6 +71,9 @@ no longer counts, even while its process is alive.
 A stop signal cancels the turn before user code runs. A blocked read
 can be retried on CPU 0, but its signal handler must wait for a CPU the
 thread is allowed to use.
+[The niceness comparison](compat/thread-nice/README.md) changes one
+worker's CPU priority, checks that the other threads keep theirs and
+checks that a new thread inherits its creator's priority.
 [Six placement cases](compat/thread-affinity/README.md) move threads
 between CPUs during condition waits, signal delivery and `exec`.
 Two busy pthreads exposed a timer problem on x86. CPU 0 could lose

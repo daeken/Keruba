@@ -418,6 +418,13 @@ The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
 
+The [niceness comparison](../thread-nice/README.md) passed on all
+[eight boots](thread-nice-20270101/nice.json) at `e849168` and on Linux.
+The leader changed one worker's priority. A process group query then
+found the highest priority on the other worker. A new thread inherited
+the changed value from its creator. Both workers finished their fixed
+calculations. This case makes no claim about throughput.
+
 With all 12 descriptor slots in use, a [pidfd request](../thread-capacity/README.md)
 failed before publishing a child. The parent retained its pipe aliases
 and record lock. Freeing one slot let the next request succeed. All

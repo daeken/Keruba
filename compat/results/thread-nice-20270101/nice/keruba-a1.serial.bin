@@ -1,0 +1,17 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+
+K-THREADS ready aarch64 01
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN nice-threads
+KERUBA-PTHREAD 01 STEP 01 a directed CPU niceness change preserved the live sibling and leader values
+KERUBA-PTHREAD 01 STEP 02 both process group selectors returned the best niceness from a nonleader
+KERUBA-PTHREAD 01 STEP 03 pthread creation inherited the creator's niceness from the leader and a nonleader
+KERUBA-PTHREAD 01 STEP 04 both runnable workers completed fixed CPU work with distinct nice values
+KERUBA-PTHREAD 01 PASS nice-threads
+
+K-THREADS end 01 0
+K-THREADS done
+Keruba power down

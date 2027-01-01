@@ -36,6 +36,7 @@ GLIBC = {
     'clone3': 'threads',
     'atfork': 'threads',
     'capacity': 'threads',
+    'nice': 'threads',
 }
 
 
