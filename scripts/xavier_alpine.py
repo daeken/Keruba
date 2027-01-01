@@ -77,17 +77,24 @@ def entries(source, program, packages):
             data = BUILD['FIXTURE']['_verified_archive'](packages / filename, digest)
             items.append(entry('opt/apks/' + filename, stat.S_IFREG | 0o644, data))
     names = {item.name for item in items}
-    check(len(names) == len(items) <= 1024, 'duplicate member or oversized initrd namespace')
+    check(len(names) == len(items), 'duplicate archive member')
     check(sum(n.startswith('opt/apks/') for n in names) == 4, 'expected four pinned packages')
     return items
 
 
-def archive(path, headers, packages, clang):
+def archive(path, headers, packages, clang, *, capacity=False):
     data = BUILD['FIXTURE']['_verified_archive'](path, DIGEST)
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as source, tempfile.TemporaryDirectory() as work:
         loader = source.extractfile('.' + LOADER).read()
         probe = BUILD['compile_probe'](Path(work), 'aarch64', LOADER, loader, headers, clang)
         items = entries(source, probe, packages)
+        if capacity:
+            for tool, tls in [('ram-check', 0), ('inode-check', 1)]:
+                out = Path(work) / tool
+                out.mkdir()
+                data = BUILD['compile_probe'](out, 'aarch64', LOADER, loader, headers, clang,
+                                              program=SOURCE / 'ram' / (tool + '.c'), expected_tls=tls)
+                items.append(REF.Entry('usr/local/bin/' + tool, stat.S_IFREG | 0o755, data))
     print(f'{len(items)} entries, thread probe {sha256(probe).hexdigest()}')
     return REF.pack_newc(items)
 
@@ -105,7 +112,57 @@ def check_ram(line, expected):
                 ranges=ranges, first=first)
 
 
-def observe(raw, *, linux=False, physical=False, ram_bytes=None):
+def capacity_commands(mib, files):
+    check(1 <= files <= 150000 and 1 <= mib <= 32768, 'invalid capacity test size')
+    return [f'ram-check {mib}'.encode(), f'inode-check {files} /tmp --large'.encode()]
+
+
+def check_capacity(lines, mib, files, *, managed=None):
+    """Validate two complete passes, including every accounting event."""
+    per_round = 256 * mib
+    size = f'mib={mib} page_size=4096 pages={per_round}'.encode()
+    check(len(lines) == 12 and lines[0] == b'RAM BEGIN ' + size and lines[10] == b'RAM PASS ' + size,
+          'incomplete RAM check')
+    counts = []
+    for i, (which, phase) in enumerate([(0, 'baseline'), (1, 'resident'), (1, 'unmapped'),
+                                         (2, 'resident'), (2, 'unmapped')]):
+        prefix = f'RAM SYSINFO round={which} phase={phase} '.encode()
+        match = re.fullmatch(prefix + rb'totalram=(\d+) freeram=(\d+) mem_unit=(\d+)', lines[1 + 2*i])
+        check(match, 'missing RAM accounting event')
+        total, free, unit = map(int, match.groups())
+        check(0 < unit and 0 < free <= total, 'invalid RAM accounting')
+        counts.append((total * unit, free * unit))
+    check(len({row[0] for row in counts}) == 1, 'RAM total changed')
+    if managed is not None:
+        check(counts[0][0] == managed, 'sysinfo and allocator disagree')
+    for which in (1, 2):
+        start = 2 + 4 * (which - 1)
+        suffix = f' round={which} pages={per_round}'.encode()
+        check(lines[start] == b'RAM ZERO_WRITE' + suffix and lines[start+2] == b'RAM VERIFY_UNMAP' + suffix,
+              'missing write or readback')
+        if managed is not None:
+            check(counts[which*2][1] == counts[0][1], 'unmap did not restore free RAM')
+            check(counts[0][1] - counts[which*2-1][1] >= mib << 20, 'missing resident pages')
+    prompt = capacity_commands(mib, files)[1]
+    check(lines[11] in (PROMPT + prompt, PROMPT + b'\x1b[6n' + prompt), 'inode test did not start')
+    return dict(mapping_mib=mib, pages_per_pass=per_round, total_bytes=counts[0][0],
+                free_bytes=[free for _, free in counts], files=files)
+
+
+def inode_results(count):
+    suffix = f'files={count} over65535={int(count > 65535)}'
+    return [s.encode() for s in (
+        f'INODE-CHECK START files={count}',
+        'INODE-CHECK VERIFIED phase=initial ' + suffix,
+        f'INODE-CHECK REUSED files={(count+1)//2} unlinked-open=ok',
+        'INODE-CHECK VERIFIED phase=replacement ' + suffix,
+        'INODE-CHECK LARGE bytes=17825792',
+        'INODE-CHECK SPARSE offset=8589934592',
+        f'INODE-CHECK PASS files={count}',
+    )]
+
+
+def observe(raw, *, linux=False, physical=False, ram_bytes=None, capacity=None):
     """Compare every case, command, status and result. Allow only known terminal queries."""
     check(not (linux and physical), 'Linux is a separate QEMU control')
     lines = raw.split(b'\r\n')
@@ -170,12 +227,22 @@ def observe(raw, *, linux=False, physical=False, ram_bytes=None):
     ]
     pos = 2
     for command, result in zip(COMMANDS, results, strict=True):
+        if command == b'exit' and capacity:
+            first, _ = capacity_commands(*capacity)
+            check(console[pos] in (PROMPT + first, PROMPT + b'\x1b[6n' + first), 'missing capacity check')
+            pos += 1
+            summary['capacity'] = check_capacity(console[pos:pos+12], *capacity,
+                                                 managed=summary.get('ram', {}).get('managed'))
+            pos += 12
+            expected = inode_results(capacity[1])
+            check(console[pos:pos + len(expected)] == expected, 'inode or file readback')
+            pos += len(expected)
         check(pos < len(console) and console[pos] in (PROMPT + command, PROMPT + b'\x1b[6n' + command),
               f'wrong command or prompt: {command!r}')
         pos += 1
         check(console[pos:pos + len(result)] == result, f'wrong output for {command!r}')
         pos += len(result)
-    summary['console_commands'] = len(COMMANDS)
+    summary['console_commands'] = len(COMMANDS) + (2 if capacity else 0)
     tail = console[pos:-1]
     if linux:
         check(tail and re.fullmatch(rb'\[ *\d+\.\d+\] reboot: Power down', tail[-1])
@@ -192,7 +259,7 @@ def observe(raw, *, linux=False, physical=False, ram_bytes=None):
     return summary
 
 
-def smoke(qemu, folder, linux, cpus=4, *, ram_mib=None):
+def smoke(qemu, folder, linux, cpus=4, *, ram_mib=None, capacity=None):
     qemu = SMOKE.executable(qemu)
     initrd = folder / 'alpine.cpio'
     args = f'{ARGS} keruba.cpus={cpus} {THREAD_ARGS}'
@@ -200,6 +267,8 @@ def smoke(qemu, folder, linux, cpus=4, *, ram_mib=None):
         REF.require_digest(linux, REF.LINUX_IMAGE_SHA)
         command = REF.qemu_command(qemu, linux.resolve(), initrd, cpus=cpus)
         command[-1] += ' ' + THREAD_ARGS
+        if ram_mib:
+            command[command.index('-m')+1] = f'{ram_mib}M'
         tag = f'linux-{cpus}'
     else:
         tag = f'virt-{cpus}-alpine'
@@ -207,15 +276,20 @@ def smoke(qemu, folder, linux, cpus=4, *, ram_mib=None):
     output = folder / tag
     output.mkdir(exist_ok=True)
     (output / 'record.json').unlink(missing_ok=True)
-    drive = [(PROMPT, c + b'\n') for c in COMMANDS]
-    raw, err, rc = SMOKE.boot(command, 120, output, drive)
+    commands = list(COMMANDS)
+    if capacity:
+        commands[-1:-1] = capacity_commands(*capacity)
+    drive = [(PROMPT, c + b'\n') for c in commands]
+    raw, err, rc = SMOKE.boot(command, 3600 if capacity else 120, output, drive)
     check(not err and rc == 0, f'{tag} failed, see {output}')
-    observed = observe(raw, linux=linux is not None, ram_bytes=ram_mib and ram_mib << 20)
+    observed = observe(raw, linux=linux is not None, ram_bytes=ram_mib and ram_mib << 20, capacity=capacity)
     record = {'command': [str(a) for a in command], 'serial': sha256(raw).hexdigest(),
               'kernel': REF.digest(linux if linux else folder / 'Image'), 'archive': REF.digest(initrd),
               'observed': observed}
     (output / 'record.json').write_text(json.dumps(record, indent=2) + '\n')
     print(f'{tag} passed all six musl tests, four sums, tmpfs and apk checks, jq and tree')
+    if capacity:
+        print(f'{tag} verified {capacity[0]} MiB twice, {capacity[1]} files, unlink/reuse and sparse I/O')
 
 
 def main():
@@ -228,18 +302,24 @@ def main():
     cli.add_argument('--smoke', action='store_true')
     cli.add_argument('--linux', type=Path)
     cli.add_argument('--ram-mib', type=int, help='use the dynamic RAM profile and this much memory in QEMU')
+    cli.add_argument('--capacity', type=int, nargs=2, metavar=('MIB', 'FILES'),
+                     help='also verify a large private mapping twice and a directory of FILES entries')
     args = cli.parse_args()
+    if args.capacity:
+        if not args.ram_mib or args.capacity[0] >= args.ram_mib:
+            cli.error('--capacity requires --ram-mib with room for the workload')
+        capacity_commands(*args.capacity)
     packages = args.packages or args.archive.parent / 'packages'
-    initrd = archive(args.archive, args.headers, packages, args.clang)
+    initrd = archive(args.archive, args.headers, packages, args.clang, capacity=bool(args.capacity))
     if args.ram_mib is not None and not 2048 <= args.ram_mib <= 32768:
         cli.error('--ram-mib must be between 2048 and 32768')
     profile = 'dynamic-ram' if args.ram_mib else 'large-initrd'
     folder = build_images(OUT / ('ram' if args.ram_mib else 'alpine'), 'xavier,paired,' + profile,
                           {'alpine.cpio': initrd})
     if args.smoke:
-        smoke(args.qemu, folder, None, ram_mib=args.ram_mib)
+        smoke(args.qemu, folder, None, ram_mib=args.ram_mib, capacity=args.capacity)
     if args.linux:
-        smoke(args.qemu, folder, args.linux)
+        smoke(args.qemu, folder, args.linux, ram_mib=args.ram_mib, capacity=args.capacity)
 
 
 if __name__ == '__main__':

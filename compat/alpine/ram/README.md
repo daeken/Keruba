@@ -90,3 +90,28 @@ reference closes. As with Linux tmpfs configured with `nr_inodes=0`,
 Free physical memory still limits allocations. The archive must still
 fit in the initial 16 MiB loader window. Disk images have separate
 filesystem accounting and their own profiles.
+
+## Capacity test
+
+Run a larger guest and compare the same Alpine executable files on Linux.
+
+```sh
+python3 -B scripts/xavier_alpine.py --ram-mib 4096 --capacity 768 2048 --smoke \
+  --linux ~/keruba-oracle/6.12.121/out/Image
+```
+
+The numbers after `--capacity` are the anonymous mapping size in MiB
+and the number of files in one directory. This also adds the two small
+programs to the initrd for interactive use. [ram-check](ram-check.c)
+verifies every byte starts at zero, writes a different pair of tags to
+every 4 KiB page and checks all the tags while the whole allocation is
+resident. It unmaps, then repeats. Keruba must recover the starting
+free-memory count after each pass.
+
+[inode-check](inode-check.c) creates a directory full of files, checks
+each payload, compares directory inode numbers with `fstat` and sorts
+them to detect duplicates. It then unlinks every second file, holds
+one open while replacing its path, and checks every file again. The
+`--large` option adds a 17 MiB file and a sparse write at 8 GiB. Those
+checks are mandatory for the automated comparison. A guest with enough
+RAM can run `ram-check 4608` and `inode-check 150000 /tmp --large`.

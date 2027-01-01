@@ -144,7 +144,7 @@ impl Memory {
         if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
         }
-        s.check_regions(start, end)?;
+        s.region_cost(start, end)?;
 
         // Acquire the immutable prefix before installing any alias. A
         // loader often maps an entire library, then replaces a short data

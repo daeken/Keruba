@@ -133,7 +133,9 @@ pub const SPACES: usize = if cfg!(feature = "server-root") {
 } else {
     24
 };
-pub const REGIONS: usize = if cfg!(feature = "bootstrap") {
+pub const REGIONS: usize = if cfg!(keruba_runtime) {
+    super::USER_LIMIT / BLOCK
+} else if cfg!(feature = "bootstrap") {
     1024
 } else {
     32
@@ -147,7 +149,10 @@ const ZERO: Table = Table([0; 512]);
 
 impl Table {
     fn descriptor(&self) -> u64 {
-        (self as *const Self as u64) | 3
+        #[cfg(keruba_runtime)]
+        return dynamic::table_address(core::ptr::from_ref(self).addr()) | 3;
+        #[cfg(not(keruba_runtime))]
+        return (self as *const Self as u64) | 3;
     }
     fn set(&mut self, i: usize, word: u64) {
         // SAFETY: unique table owner and a naturally aligned 64-bit store.
@@ -166,13 +171,15 @@ impl Table {
     }
 }
 
-#[derive(Clone, Copy)]
-#[cfg_attr(feature = "bootstrap", repr(C))]
+#[cfg_attr(any(feature = "bootstrap", keruba_runtime), repr(C))]
 struct UserTables {
     l2: Table,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(any(feature = "bootstrap", keruba_runtime))]
     high_l2: [Table; HIGH_USER_DIRECTORIES.end - HIGH_USER_DIRECTORIES.start],
+    #[cfg(not(keruba_runtime))]
     leaves: [Table; REGIONS],
+    #[cfg(keruba_runtime)]
+    leaves: dynamic::RegionPages<Table>,
 }
 struct Tables {
     root: Table,
@@ -212,11 +219,16 @@ static mut TABLES: Tables = Tables {
     scratch: ZERO,
     #[cfg(any(keruba_network, feature = "disk"))]
     transports: ZERO,
-    users: [UserTables {
-        l2: ZERO,
-        #[cfg(feature = "bootstrap")]
-        high_l2: [ZERO; HIGH_USER_DIRECTORIES.end - HIGH_USER_DIRECTORIES.start],
-        leaves: [ZERO; REGIONS],
+    users: [const {
+        UserTables {
+            l2: ZERO,
+            #[cfg(any(feature = "bootstrap", keruba_runtime))]
+            high_l2: [ZERO; HIGH_USER_DIRECTORIES.end - HIGH_USER_DIRECTORIES.start],
+            #[cfg(not(keruba_runtime))]
+            leaves: [ZERO; REGIONS],
+            #[cfg(keruba_runtime)]
+            leaves: dynamic::RegionPages::EMPTY,
+        }
     }; SPACES],
 };
 include!("platform_common.rs");
@@ -499,7 +511,14 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     #[cfg(keruba_xavier)]
     // SAFETY: the sole entry has a firmware-supplied physical FDT. Check
     // the device and RAM windows before activating any device mappings.
-    let (board, info, size, cpus) = unsafe { runtime::preflight(dtb) };
+    let runtime::Handoff {
+        board,
+        boot: info,
+        size,
+        cpus,
+        #[cfg(keruba_runtime)]
+        map,
+    } = unsafe { runtime::preflight(dtb) };
     #[cfg(keruba_runtime)]
     let inputs = {
         let end = (&raw const __image_end) as usize;
@@ -604,14 +623,10 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         tables.enable_extra_shared_cache();
     }
     #[cfg(keruba_runtime)]
-    let pages = {
-        // SAFETY: both extents were checked before mapping these exact input
-        // pages read-only. The boot CPU is the only active memory owner.
-        let tree = unsafe { core::slice::from_raw_parts(dtb as *const u8, size) };
-        let map = keruba_linux::xavier::memory_map(tree, image_end, dtb)
-            .expect("firmware RAM and reserved regions");
-        unsafe { dynamic::initialize(tables, &uart, map) }.expect("physical memory workspace")
-    };
+    // SAFETY: the complete map was admitted before any loader aliases
+    // were installed. CPU 0 owns all pages at this point.
+    let pages =
+        unsafe { dynamic::initialize(tables, &uart, map) }.expect("physical memory workspace");
     // SAFETY: single owner, validated immutable archive, distinct BSS arenas.
     unsafe {
         start_personality(
@@ -673,7 +688,7 @@ fn clear(table: &mut Table, i: usize) {
     invalidate();
     assert_eq!(table.get(i), 0);
 }
-#[cfg(feature = "bootstrap")]
+#[cfg(any(feature = "bootstrap", keruba_runtime))]
 fn switch_user(root: &mut Table, table: u64, idle: u64) {
     const _: () = {
         assert!(core::mem::offset_of!(UserTables, l2) == 0);
@@ -744,9 +759,9 @@ impl Mmu {
             None => self.tables.idle.descriptor(),
             Some(i) => self.tables.users[i].l2.descriptor(),
         };
-        #[cfg(feature = "bootstrap")]
+        #[cfg(any(feature = "bootstrap", keruba_runtime))]
         switch_user(&mut self.tables.root, next, self.tables.idle.descriptor());
-        #[cfg(not(feature = "bootstrap"))]
+        #[cfg(not(any(feature = "bootstrap", keruba_runtime)))]
         {
             clear(&mut self.tables.root, 0);
             self.tables.root.set(0, next);

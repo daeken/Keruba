@@ -187,7 +187,10 @@ impl AliasPlan {
 }
 
 pub(super) struct Tables {
+    #[cfg(not(keruba_runtime))]
     entries: [[[Entry; PAGES]; REGIONS]; SPACES],
+    #[cfg(keruba_runtime)]
+    entries: [super::platform::dynamic::RegionPages<[Entry; PAGES]>; SPACES],
     pages: [Page; SLOTS],
     #[cfg(feature = "server-root")]
     snapshots: text::Store,
@@ -200,7 +203,10 @@ pub(super) struct Tables {
 }
 impl Tables {
     pub(super) const EMPTY: Self = Self {
+        #[cfg(not(keruba_runtime))]
         entries: [[[Entry::EMPTY; PAGES]; REGIONS]; SPACES],
+        #[cfg(keruba_runtime)]
+        entries: [const { super::platform::dynamic::RegionPages::EMPTY }; SPACES],
         pages: [Page::EMPTY; SLOTS],
         #[cfg(feature = "server-root")]
         snapshots: text::Store::EMPTY,
@@ -281,12 +287,25 @@ impl Tables {
         }
     }
 
+    #[cfg(keruba_runtime)]
+    pub(super) fn claim_region(&mut self, slot: usize, i: usize) {
+        self.entries[slot].claim(i, [Entry::EMPTY; PAGES]);
+    }
+    #[cfg(keruba_runtime)]
+    pub(super) fn release_region(&mut self, slot: usize, i: usize) {
+        assert!(self.entries[slot][i].iter().all(|e| *e == Entry::EMPTY));
+        self.entries[slot].release(i);
+    }
+
     pub(super) fn assert_drained(&self) {
         assert_eq!(self.write_reserved, 0);
         assert_eq!(self.upper, 0);
         assert_eq!(self.used, 0);
         #[cfg(feature = "server-root")]
         self.snapshots.assert_drained();
+        #[cfg(keruba_runtime)]
+        assert!(self.entries.iter().all(|row| row.empty()));
+        #[cfg(not(keruba_runtime))]
         assert!(
             self.entries
                 .iter()
@@ -447,7 +466,10 @@ impl Memory {
         if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
         }
-        s.check_regions(start, end)
+        if s.region_cost(start, end)? > self.available() {
+            return Err(NO_MEMORY);
+        }
+        Ok(())
     }
 
     #[cfg(feature = "diagnostics")]

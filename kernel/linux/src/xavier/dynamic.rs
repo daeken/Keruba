@@ -19,7 +19,10 @@ use keruba_linux::xavier::FrameMap;
 
 #[path = "boot_memory.rs"]
 mod boot;
+#[path = "region_pages.rs"]
+mod region_pages;
 pub(super) use boot::{BootPages, initialize, map_inputs, supports_ram};
+pub(in crate::memory) use region_pages::RegionPages;
 
 const HEAP: usize = 256 * ROOT_SPAN;
 const PHYSICAL: u64 = 0x0000_00ff_ffff_f000;
@@ -82,6 +85,20 @@ pub(crate) fn pool_bytes() -> (u64, u64) {
             (pool.total() * PAGE) as u64,
             (pool.available() * PAGE) as u64,
         )
+    })
+}
+
+/// The early tables are identity mapped. Newly attached L3 tables
+/// live in the privileged heap, so hardware must receive their PA.
+pub(super) fn table_address(va: usize) -> u64 {
+    if va < HEAP {
+        return va as u64;
+    }
+    with_pages(|pages| {
+        let page = (va - HEAP) / PAGE;
+        let word = pages.leaves[page / 512].get(page % 512);
+        assert_eq!(word & !PHYSICAL, KERNEL | 3);
+        word & PHYSICAL
     })
 }
 

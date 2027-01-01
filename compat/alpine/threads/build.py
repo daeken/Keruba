@@ -53,7 +53,7 @@ def unpack_headers(package, out):
         raise ValueError('musl development archive has no pthread.h')
 
 
-def check_pie(data, arch, loader):
+def check_pie(data, arch, loader, *, expected_tls=1):
     header = struct.Struct('<16sHHIQQQIHHHHHH')
     segment = struct.Struct('<IIQQQQQQ')
     if len(data) < header.size:
@@ -71,11 +71,12 @@ def check_pie(data, arch, loader):
             interpreters.append(data[start:start + length])
         elif kind == 7:
             tls += 1
-    if interpreters != [loader.encode() + b'\0'] or tls != 1:
-        raise ValueError('pthread PIE requires the pinned musl interpreter and one TLS segment')
+    if interpreters != [loader.encode() + b'\0'] or tls != expected_tls:
+        raise ValueError(f'expected the pinned musl interpreter and {expected_tls} TLS segments')
 
 
-def compile_probe(out, arch, loader_path, loader_data, headers, clang, *, program=HERE / 'pthread.c'):
+def compile_probe(out, arch, loader_path, loader_data, headers, clang, *, program=HERE / 'pthread.c',
+                  expected_tls=1):
     compiler = SMOKE['executable'](clang)
     linker = shutil.which('ld.lld')
     link = [linker] if linker else [SMOKE['linker_for'](SMOKE['executable']('rustc')), '-flavor', 'gnu']
@@ -98,7 +99,7 @@ def compile_probe(out, arch, loader_path, loader_data, headers, clang, *, progra
                     '-pie', '--dynamic-linker', loader_path, str(start), str(source), str(loader),
                     '-o', str(executable)], check=True)
     data = executable.read_bytes()
-    check_pie(data, arch, loader_path)
+    check_pie(data, arch, loader_path, expected_tls=expected_tls)
     return data
 
 

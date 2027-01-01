@@ -343,15 +343,15 @@ fn whole_ram_includes_all_banks_and_uses_exact_loader_footprints() {
 }
 
 #[test]
-fn dynamic_reservations_respect_static_claims_windows_alignment_and_the_old_pool() {
+fn dynamic_reservations_respect_static_claims_windows_and_alignment() {
     let mut f = Fixture::map(false, MAP_INITRD);
     f.ram("memory", &[0x80000000, 0x20000000, 1 << 32, 0x20000]);
     f.reserved_bus();
     f.node("dynamic-nomap");
     f.wide_prop("size", &[0x1001]);
     f.wide_prop("alignment", &[0x4000]);
-    // The first tuple lists a higher address. The lower tuple only has
-    // room after the old pool and the overlapping static reservation.
+    // The first tuple lists a higher address. The lower tuple may use
+    // the old fixed pool when the boot-time map can honor that request.
     f.wide_prop("alloc-ranges", &[1 << 32, 0x20000, 0x84000001, 0x4008000]);
     f.prop("no-map", &[]);
     f.token(2);
@@ -371,9 +371,9 @@ fn dynamic_reservations_respect_static_claims_windows_alignment_and_the_old_pool
     let blob = f.finish(&[]);
     let map = discover(&blob).unwrap();
     assert_eq!(discover(&blob).as_ref(), Some(&map));
-    assert!(map.ranges().contains(&(0x84000000..0x88000000)));
-    assert!(map.ranges().contains(&(0x88003000..0x88004000)));
-    assert!(map.ranges().contains(&(0x88008000..MAP_DTB)));
+    assert!(map.ranges().contains(&(0x84000000..0x84004000)));
+    assert!(map.ranges().contains(&(0x84006000..0x88000000)));
+    assert!(map.ranges().contains(&(0x88005000..MAP_DTB)));
     assert!(map.ranges().contains(&(0x1_00000000..0x1_00020000)));
 }
 
@@ -508,7 +508,7 @@ fn reserved_memory_rejects_unsupported_or_impossible_constraints() {
         ("alloc-ranges", vec![0; 16]),
         (
             "alloc-ranges",
-            [0x84000000u64, 0x4000000]
+            [0x83e00000u64, 0x200000]
                 .into_iter()
                 .flat_map(u64::to_be_bytes)
                 .collect(),
@@ -638,4 +638,39 @@ fn disabled_reservation_bus_and_nested_memory_are_ignored() {
             .iter()
             .any(|r| r.start <= 0x84000000 && r.end >= 0x88000000)
     );
+}
+
+#[test]
+fn fragmented_boot_bank_and_reserved_pages_in_the_old_pool_are_admitted() {
+    let mut f = Fixture::map(false, [0x93000000, MAP_INITRD[1]]);
+    f.ram("memory@80000000", &[0x80000000, 0x06000000]);
+    f.ram("memory@86000000", &[0x86000000, 0x18000000]);
+    f.reserved_bus();
+    f.node("device");
+    f.reg(&[0x85400000, 4096]);
+    f.prop("no-map", &[]);
+    f.token(2);
+    f.token(2);
+    let blob = f.finish(&[]);
+    assert!(parse(&blob).is_none());
+    let (_, boot, _, map) = parse_memory(&blob, MAP_IMAGE_END, MAP_DTB).unwrap();
+    assert!(layout::admit(&boot, MAP_IMAGE_END, MAP_DTB, blob.len()).is_ok());
+    let frames = FrameMap::new(&map).unwrap();
+    assert!(frames.frame(0x85400000).is_none());
+    assert!(frames.frame(0x85401000).is_some());
+}
+
+#[test]
+fn refuse_device_overlap_with_mandatory_boot_aliases() {
+    for base in [0x80080000, 0x83e01000, 0x91000000, 0x93000000] {
+        let mut f = Fixture::map(false, MAP_INITRD);
+        f.ram("memory", &[0x80000000, 0x20000000]);
+        f.reserved_bus();
+        f.node("device");
+        f.reg(&[base, 4096]);
+        f.prop("no-map", &[]);
+        f.token(2);
+        f.token(2);
+        assert!(discover(&f.finish(&[])).is_none());
+    }
 }

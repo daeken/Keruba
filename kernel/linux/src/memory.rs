@@ -115,7 +115,7 @@ pub use platform::{Tick, Uart};
 pub use platform::{counter_hz, nanos, poweroff};
 use range::LIMIT;
 pub(crate) const USER_LIMIT: usize = LIMIT;
-#[cfg(feature = "bootstrap")]
+#[cfg(any(feature = "bootstrap", keruba_runtime))]
 pub(crate) const HIGH_USER_START: usize = range::HIGH_START;
 #[cfg(keruba_x86)]
 pub(crate) fn user_byte_address(addr: usize) -> bool {
@@ -126,6 +126,10 @@ pub(crate) use retirement::Perm;
 use retirement::{Effect, SpaceKey};
 
 const REGION: usize = file_tail::REGION_BYTES;
+#[cfg(keruba_runtime)]
+const REGION_PAGES: usize = 3;
+#[cfg(keruba_runtime)]
+const _: () = assert!(REGIONS * REGION == LIMIT && LIMIT == crate::vm::END);
 pub(crate) const MAX_CPUS: usize = handoff::CPUS;
 const _: () = assert!(PAGE == range::PAGE_SIZE && PAGE == file_tail::PAGE_BYTES);
 const _: () = assert!(FRAMES <= frame_ids::FrameIndex::MAX as usize + 1);
@@ -175,7 +179,10 @@ impl PageStats {
 pub struct Space {
     key: SpaceKey,
     reserved_principal: u64,
+    #[cfg(not(keruba_runtime))]
     regions: [Region; REGIONS],
+    #[cfg(keruba_runtime)]
+    regions: &'static mut [Region],
     // mmaps in the developer guest span hundreds of regions. Do not
     // rescan every slot on every page probe. Zero means no hardware table.
     #[cfg(feature = "bootstrap")]
@@ -194,20 +201,32 @@ impl Space {
         debug_assert_eq!(self.regions[index].base, addr & !(REGION - 1));
         Some(index)
     }
-    #[cfg(not(feature = "bootstrap"))]
+    #[cfg(keruba_runtime)]
+    fn region(&self, addr: usize) -> Option<usize> {
+        let index = addr / REGION;
+        (self.regions.get(index)?.base != EMPTY).then_some(index)
+    }
+    #[cfg(not(any(feature = "bootstrap", keruba_runtime)))]
     fn region(&self, addr: usize) -> Option<usize> {
         let base = addr & !(REGION - 1);
         self.regions.iter().position(|r| r.base == base)
     }
-    fn check_regions(&self, start: usize, end: usize) -> Result<()> {
+    /// Extra physical pages required before materializing the range.
+    /// The static tables charge no frame budget. The runtime tables need
+    /// one page each for leaves, file tails, and alias entries.
+    fn region_cost(&self, start: usize, end: usize) -> Result<usize> {
         let missing = (start & !(REGION - 1)..end)
             .step_by(REGION)
             .filter(|&va| self.region(va).is_none())
             .count();
+        #[cfg(keruba_runtime)]
+        return Ok(missing * REGION_PAGES);
+        #[cfg(not(keruba_runtime))]
         if missing > self.regions.iter().filter(|r| r.base == EMPTY).count() {
-            return Err(NO_MEMORY);
+            Err(NO_MEMORY)
+        } else {
+            Ok(0)
         }
-        Ok(())
     }
 
     pub fn pages(&self) -> PageStats {
@@ -316,6 +335,8 @@ pub struct Slice {
 pub struct Memory {
     mmu: Mmu,
     ledger: &'static mut Ledger,
+    #[cfg(keruba_runtime)]
+    spare: [Option<&'static mut [Region]>; SPACES],
     reservations: &'static mut ReservationTable,
     shared: &'static mut shared::Tables,
     serial: u64,
@@ -365,12 +386,17 @@ impl Memory {
     fn new(
         mmu: Mmu,
         ledger: &'static mut Ledger,
+        #[cfg(keruba_runtime)] region_storage: &'static mut [Region],
         reservations: &'static mut ReservationTable,
         shared: &'static mut shared::Tables,
     ) -> Self {
+        #[cfg(keruba_runtime)]
+        let mut rows = region_storage.chunks_exact_mut(REGIONS);
         Self {
             mmu,
             ledger,
+            #[cfg(keruba_runtime)]
+            spare: core::array::from_fn(|_| rows.next()),
             reservations,
             shared,
             serial: 0,
@@ -414,7 +440,10 @@ impl Memory {
         Space {
             key,
             reserved_principal,
+            #[cfg(not(keruba_runtime))]
             regions: [UNUSED; REGIONS],
+            #[cfg(keruba_runtime)]
+            regions: self.spare[slot].take().expect("unclaimed region directory"),
             #[cfg(feature = "bootstrap")]
             directory: [0; LIMIT / REGION],
             resident: 0,
@@ -724,7 +753,17 @@ impl Memory {
         match s.region(va) {
             Some(i) => i,
             None => {
+                #[cfg(not(keruba_runtime))]
                 let i = s.regions.iter().position(|r| r.base == EMPTY).unwrap();
+                #[cfg(keruba_runtime)]
+                let i = va / REGION;
+                #[cfg(keruba_runtime)]
+                {
+                    self.reservations[s.key.slot]
+                        .files
+                        .claim(i, ReservedPages::EMPTY);
+                    self.shared.claim_region(s.key.slot, i);
+                }
                 assert!(self.reservations[s.key.slot].files[i].empty());
                 s.regions[i].base = va & !(REGION - 1);
                 #[cfg(feature = "bootstrap")]
@@ -838,7 +877,8 @@ impl Memory {
         }
         let pages = backed_bytes.div_ceil(PAGE);
         let available = self.available();
-        if pages > available {
+        let needed_pages = pages + s.region_cost(start, end)?;
+        if needed_pages > available {
             let replaced = if replace {
                 (start..end)
                     .step_by(PAGE)
@@ -847,11 +887,10 @@ impl Memory {
             } else {
                 0
             };
-            if pages > available + replaced {
+            if needed_pages > available + replaced {
                 return Err(NO_MEMORY);
             }
         }
-        s.check_regions(start, end)?;
         if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
         }
@@ -903,6 +942,11 @@ impl Memory {
         if r.count == 0 {
             assert!(self.reservations[s.key.slot].files[region].empty());
             self.mmu.detach(s.key.slot, region, r.base);
+            #[cfg(keruba_runtime)]
+            {
+                self.shared.release_region(s.key.slot, region);
+                self.reservations[s.key.slot].files.release(region);
+            }
             #[cfg(feature = "bootstrap")]
             {
                 s.directory[r.base / REGION] = 0;
@@ -990,8 +1034,8 @@ impl Memory {
         }
         // Every address in the range is known to be mapped. A missing
         // region therefore contains only deferred pages in this span.
-        if materialize != 0 {
-            s.check_regions(start, end)?;
+        if materialize != 0 && materialize + s.region_cost(start, end)? > self.available() {
+            return Err(NO_MEMORY);
         }
         let needed = revisions
             .checked_add(Self::mapping_ids(materialize)?)
@@ -1042,7 +1086,16 @@ impl Memory {
     }
     pub fn duplicate(&mut self, s: &Space) -> Result<Space> {
         self.authorize(s);
-        if s.resident > self.available() {
+        #[cfg(keruba_runtime)]
+        let tables = s
+            .regions
+            .iter()
+            .filter(|region| region.base != EMPTY)
+            .count()
+            * REGION_PAGES;
+        #[cfg(not(keruba_runtime))]
+        let tables = 0;
+        if s.resident + tables > self.available() {
             return Err(NO_MEMORY);
         }
         let slot = self.vacant_slot()?;
@@ -1124,6 +1177,8 @@ impl Memory {
             self.reservations[key.slot].clear_anonymous();
         }
         assert!(self.reservations[key.slot].empty());
+        #[cfg(keruba_runtime)]
+        assert!(self.spare[key.slot].replace(s.regions).is_none());
         let slot = &mut self.live[key.slot];
         *slot = authority::finish(*slot, key).expect("draining space authority");
     }
@@ -1155,7 +1210,10 @@ impl Memory {
         assert_eq!(self.available(), FRAMES);
         // The root filesystem is still live after the last task exits.
         #[cfg(keruba_runtime)]
-        assert_eq!(self.ledger.leased(), 0);
+        {
+            assert_eq!(self.ledger.leased(), 0);
+            assert!(self.spare.iter().all(Option::is_some));
+        }
     }
 }
 

@@ -16,7 +16,10 @@ const CLEAN: u32 = 1 << 30;
 pub(super) struct Pool {
     cells: &'static mut [u32],
     next: usize,
-    head: u32,
+    // Preserve a LIFO of scrubbed frames across independent heap churn.
+    // Both consumers can use the entire bank when the other pool is empty.
+    clean: u32,
+    dirty: u32,
     available: usize,
 }
 
@@ -29,7 +32,8 @@ impl Pool {
             available: cells.len(),
             cells,
             next: 0,
-            head: 0,
+            clean: 0,
+            dirty: 0,
         }
     }
 
@@ -41,25 +45,35 @@ impl Pool {
         self.available
     }
 
-    fn selected(&self) -> Option<usize> {
-        if self.head != 0 {
-            Some((self.head - 1) as usize)
+    fn selected(&self, owner: u32) -> Option<usize> {
+        let (own, other) = if owner == USER {
+            (self.clean, self.dirty)
+        } else {
+            (self.dirty, self.clean)
+        };
+        if own != 0 {
+            Some((own - 1) as usize)
         } else if self.next < self.total() {
             Some(self.next)
         } else {
-            None
+            other.checked_sub(1).map(|f| f as usize)
         }
     }
 
     fn take(&mut self, owner: u32) -> Option<(usize, bool)> {
-        let frame = self.selected()?;
-        let clean = if self.head == 0 {
+        let frame = self.selected(owner)?;
+        let clean = if frame == self.next {
             self.next += 1;
             false
         } else {
             let entry = self.cells[frame];
-            self.head = entry & LINK_MASK;
-            entry & CLEAN != 0
+            if entry & CLEAN != 0 {
+                self.clean = entry & LINK_MASK;
+                true
+            } else {
+                self.dirty = entry & LINK_MASK;
+                false
+            }
         };
         self.cells[frame] = owner;
         self.available -= 1;
@@ -70,8 +84,13 @@ impl Pool {
         if frame >= self.next || self.cells[frame] != owner {
             return false;
         }
-        self.cells[frame] = self.head | clean;
-        self.head = (frame + 1) as u32;
+        let head = if clean == 0 {
+            &mut self.dirty
+        } else {
+            &mut self.clean
+        };
+        self.cells[frame] = *head | clean;
+        *head = (frame + 1) as u32;
         self.available += 1;
         true
     }
@@ -133,7 +152,7 @@ impl Ledger {
         with_pool(|pool| {
             // Check the record before committing the lease so a rejected
             // request keeps the candidate's position and cleanliness.
-            let frame = pool.selected()?;
+            let frame = pool.selected(USER)?;
             let previous = self.records.get_mut(frame)?;
             let effect = Effect {
                 frame,
@@ -254,17 +273,17 @@ pub(super) mod tests {
         assert!(pool.release_user(0));
         assert!(!pool.release_user(0));
 
-        assert_eq!(pool.take_heap(), Some(0));
-        assert_eq!(pool.take_user(), Some((2, false)));
+        assert_eq!(pool.take_heap(), Some(2));
+        assert_eq!(pool.take_user(), Some((0, true)));
         assert_eq!(pool.available(), 0);
         assert_eq!(pool.take_user(), None);
         assert_eq!(pool.take_heap(), None);
 
-        assert!(pool.release_user(2));
-        assert!(pool.release_heap(0));
-        assert!(!pool.release_heap(0));
-        assert_eq!(pool.take_user(), Some((0, false)));
-        assert_eq!(pool.take_user(), Some((2, true)));
+        assert!(pool.release_user(0));
+        assert!(pool.release_heap(2));
+        assert!(!pool.release_heap(2));
+        assert_eq!(pool.take_user(), Some((0, true)));
+        assert_eq!(pool.take_user(), Some((2, false)));
         assert!(pool.release_heap(1));
         assert!(pool.release_user(2));
         assert!(pool.release_user(0));

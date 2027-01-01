@@ -23,6 +23,7 @@ static mut LEDGER: Ledger = Ledger::EMPTY;
 #[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
 static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
 #[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
+#[cfg(not(keruba_runtime))]
 static mut RESERVATIONS: super::ReservationTable = [super::Reservations::EMPTY; SPACES];
 // Except in bootstrap, the linker includes the writeback arena in kernel BSS.
 #[cfg(all(feature = "disk", not(feature = "bootstrap")))]
@@ -141,13 +142,18 @@ unsafe fn start_personality(
     #[cfg(keruba_runtime)]
     let ledger = pages.ledger;
     // SAFETY: this separate BSS array belongs to the one boot memory bank.
+    #[cfg(not(keruba_runtime))]
     let reservations = unsafe { &mut *addr_of_mut!(RESERVATIONS) };
+    #[cfg(keruba_runtime)]
+    let reservations = pages.reservations;
     let memory = Memory::new(
         Mmu {
             tables,
             active: None,
         },
         ledger,
+        #[cfg(keruba_runtime)]
+        pages.region_storage,
         reservations,
         // SAFETY: one boot invocation, disjoint zero-initialized table.
         unsafe { &mut *addr_of_mut!(SHARED_TABLES) },
@@ -232,13 +238,14 @@ fn descriptor(e: Effect) -> u64 {
     encode_leaf(e.frame, e.perm).expect("managed frame")
 }
 
-#[cfg(feature = "bootstrap")]
+#[cfg(any(feature = "bootstrap", keruba_runtime))]
 const USER_DIRECTORY_BYTES: usize = 512 * BLOCK;
-#[cfg(feature = "bootstrap")]
-const HIGH_USER_DIRECTORIES: core::ops::Range<usize> = 4..8;
+#[cfg(any(feature = "bootstrap", keruba_runtime))]
+const HIGH_USER_DIRECTORIES: core::ops::Range<usize> =
+    (super::HIGH_USER_START / USER_DIRECTORY_BYTES)..(super::USER_LIMIT / USER_DIRECTORY_BYTES);
 
 impl UserTables {
-    #[cfg(feature = "bootstrap")]
+    #[cfg(any(feature = "bootstrap", keruba_runtime))]
     fn high_directory(va: usize) -> Option<usize> {
         let directory = va / USER_DIRECTORY_BYTES;
         if directory == 0 {
@@ -249,7 +256,7 @@ impl UserTables {
     }
 
     fn user_directory(&self, va: usize) -> (&Table, usize) {
-        #[cfg(feature = "bootstrap")]
+        #[cfg(any(feature = "bootstrap", keruba_runtime))]
         if let Some(directory) = Self::high_directory(va) {
             return (&self.high_l2[directory], va % USER_DIRECTORY_BYTES / BLOCK);
         }
@@ -257,7 +264,7 @@ impl UserTables {
     }
 
     fn user_directory_mut(&mut self, va: usize) -> (&mut Table, usize) {
-        #[cfg(feature = "bootstrap")]
+        #[cfg(any(feature = "bootstrap", keruba_runtime))]
         if let Some(directory) = Self::high_directory(va) {
             return (
                 &mut self.high_l2[directory],
@@ -271,6 +278,8 @@ impl UserTables {
 impl Mmu {
     pub(super) fn attach(&mut self, slot: usize, region: usize, va: usize) {
         let u = &mut self.tables.users[slot];
+        #[cfg(keruba_runtime)]
+        u.leaves.claim(region, ZERO);
         assert!(u.leaves[region].0.iter().all(|p| *p == 0));
         let descriptor = u.leaves[region].descriptor();
         let (directory, index) = u.user_directory_mut(va);
@@ -285,6 +294,8 @@ impl Mmu {
         let (directory, index) = u.user_directory_mut(va);
         assert_eq!(directory.get(index), descriptor);
         clear(directory, index);
+        #[cfg(keruba_runtime)]
+        u.leaves.release(region);
     }
     pub(super) fn frame(&self, slot: usize, region: usize, va: usize) -> Option<usize> {
         let u = &self.tables.users[slot];

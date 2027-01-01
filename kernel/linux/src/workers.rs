@@ -7,10 +7,10 @@ use super::super::{
 };
 #[cfg(keruba_xavier)]
 use super::runtime;
-#[cfg(feature = "bootstrap")]
+#[cfg(any(feature = "bootstrap", keruba_runtime))]
 use super::switch_user;
 use super::{Registers, Table, ZERO, enable_mmu, nanos, run_user};
-#[cfg(not(feature = "bootstrap"))]
+#[cfg(not(any(feature = "bootstrap", keruba_runtime)))]
 use super::{clear, publish};
 use arch_aarch64::cpu;
 #[cfg(not(keruba_xavier))]
@@ -85,9 +85,9 @@ impl Engine<'_> {
     }
 
     fn switch(&mut self, table: u64) {
-        #[cfg(feature = "bootstrap")]
+        #[cfg(any(feature = "bootstrap", keruba_runtime))]
         switch_user(self.root, table, self.idle);
-        #[cfg(not(feature = "bootstrap"))]
+        #[cfg(not(any(feature = "bootstrap", keruba_runtime)))]
         {
             clear(self.root, 0);
             self.root.set(0, table);
@@ -127,7 +127,7 @@ unsafe extern "C" fn linux_secondary(cpu: usize) -> ! {
         let mut engine = Engine {
             root,
             tick: &mut tick,
-            #[cfg(feature = "bootstrap")]
+            #[cfg(any(feature = "bootstrap", keruba_runtime))]
             idle,
         };
         assert!(

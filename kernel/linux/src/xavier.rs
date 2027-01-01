@@ -16,7 +16,7 @@ pub use board::{Board, identify};
 use board::{Visitor, includes, word};
 pub use frames::FrameMap;
 use layout::{IMAGE, RAM};
-pub use ram::{MemoryMap, memory_map};
+pub use ram::{MemoryMap, memory_map, parse_memory};
 
 impl Board {
     pub fn accepts(self, midr: u64) -> bool {

@@ -36,3 +36,14 @@ ledger entries through the software backend and cover the default upper
 bound, an end on a page boundary, and an inaccessible middle page. The
 hardware root, page-table lookup and the copy itself remain separate
 obligations.
+
+## Dynamic RAM image
+
+`VERUS=/absolute/path/to/verus python3 -B verification/range/runtime.py`
+runs the same range and [copy](../space/) proofs under `--cfg keruba_runtime`.
+The low segment remains below 1 GiB. The mmap segment extends from 4 GiB
+up to 68 GiB, so accesses crossing the supervisor gap must still fail.
+The separate runner checks both ends of that gap with three negative
+controls and three native tests, including a walk of both entire segments.
+It does not establish correct firmware reservations, physical frame
+selection, page-table edits, TLB behavior or the heap implementation.

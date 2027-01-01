@@ -2,7 +2,9 @@
 //! The fixed bitmap covers the mmap arena exactly. Any split, removal or
 //! partial replacement is infallible after argument validation. The map
 //! lives in the CPU 0 reservation bank, never in a worker packet.
-use super::{PAGE, REGIONS, ReservedPages};
+#[cfg(not(keruba_runtime))]
+use super::REGIONS;
+use super::{PAGE, ReservedPages};
 use crate::vm::{END, START};
 
 #[path = "sparse/bitmap.rs"]
@@ -16,20 +18,28 @@ const _: () = assert!(
         && (END - START).is_multiple_of(64 * PAGE)
 );
 
-#[derive(Clone, Copy)]
+#[cfg_attr(not(keruba_runtime), derive(Clone, Copy))]
 pub(super) struct Reservations {
+    #[cfg(not(keruba_runtime))]
     pub files: [ReservedPages; REGIONS],
+    #[cfg(keruba_runtime)]
+    pub files: super::platform::dynamic::RegionPages<ReservedPages>,
     anonymous: [u64; WORDS],
 }
 
 impl Reservations {
+    #[cfg(not(keruba_runtime))]
     pub const EMPTY: Self = Self {
         files: [ReservedPages::EMPTY; REGIONS],
         anonymous: [0; WORDS],
     };
 
     pub fn empty(&self) -> bool {
-        self.files.iter().all(ReservedPages::empty) && self.anonymous.iter().all(|&word| word == 0)
+        #[cfg(keruba_runtime)]
+        let empty = self.files.empty();
+        #[cfg(not(keruba_runtime))]
+        let empty = self.files.iter().all(ReservedPages::empty);
+        empty && self.anonymous.iter().all(|&word| word == 0)
     }
 
     pub fn contains(&self, va: usize) -> bool {

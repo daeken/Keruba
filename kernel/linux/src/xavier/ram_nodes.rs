@@ -1,5 +1,5 @@
 use super::{
-    PA_END, PAGE, POOL, Ranges, board::Visitor, extent, number, occupied_pages, pair, tuple_list,
+    PA_END, PAGE, Ranges, board::Visitor, extent, number, occupied_pages, pair, tuple_list,
 };
 use core::ops::Range;
 
@@ -252,16 +252,16 @@ impl<'a> Dynamic<'a> {
     }
 
     fn place(&self, free: &mut Ranges) -> Option<()> {
-        let start = free.as_slice().iter().find_map(|range| {
-            self.candidate(range.start..range.end.min(POOL.start))
-                .or_else(|| self.candidate(range.start.max(POOL.end)..range.end))
-        })?;
+        let start = free
+            .as_slice()
+            .iter()
+            .find_map(|range| self.candidate(range.clone()))?;
         free.subtract(&occupied_pages(extent(start, self.size)?))
     }
 }
 
 pub(super) struct Reservations<'a, 'map> {
-    free: &'map mut Ranges,
+    pub(super) free: &'map mut Ranges,
     bus: Option<ReservedBus<'a>>,
     active_bus: bool,
     seen_bus: bool,

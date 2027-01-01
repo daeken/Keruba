@@ -57,9 +57,18 @@ fn write(addr: usize, value: u32) {
     cpu::full_barrier();
 }
 
+pub(super) struct Handoff {
+    pub(super) board: Board,
+    pub(super) boot: Boot<'static>,
+    pub(super) size: usize,
+    pub(super) cpus: usize,
+    #[cfg(keruba_runtime)]
+    pub(super) map: xavier::MemoryMap,
+}
+
 /// Called exactly once, before enabling address translation. Firmware must
 /// supply a readable immutable FDT. No allocation is possible at this point.
-pub(super) unsafe fn preflight(dtb: usize) -> (Board, Boot<'static>, usize, usize) {
+pub(super) unsafe fn preflight(dtb: usize) -> Handoff {
     if layout::dtb_range(dtb, 40).is_err() {
         cpu::park()
     }
@@ -88,13 +97,29 @@ pub(super) unsafe fn preflight(dtb: usize) -> (Board, Boot<'static>, usize, usiz
         part(),
         counter_hz()
     ));
+    #[cfg(keruba_runtime)]
+    let Some((_, boot, cpus, map)) =
+        xavier::parse_memory(tree, (&raw const super::__image_end) as usize, dtb)
+    else {
+        uart.write_line("Keruba boot refused firmware memory map");
+        uart.sync();
+        reset()
+    };
+    #[cfg(not(keruba_runtime))]
     let Some((_, boot, cpus)) = xavier::parse(tree) else {
         uart.write_line("Keruba boot refused device tree or missing initrd");
         uart.sync();
         reset()
     };
     uart.sync();
-    (board, boot, size, cpus)
+    Handoff {
+        board,
+        boot,
+        size,
+        cpus,
+        #[cfg(keruba_runtime)]
+        map,
+    }
 }
 
 /// Only CPU 0 calls this, with the four device pages installed and DAIF masked.

@@ -11,7 +11,7 @@ struct Engine<'a> {
     tick: &'a mut crate::Tick,
     #[cfg(not(keruba_x86))]
     root: &'a mut Table,
-    #[cfg(all(not(keruba_x86), feature = "bootstrap"))]
+    #[cfg(all(not(keruba_x86), any(feature = "bootstrap", keruba_runtime)))]
     idle: u64,
 }
 

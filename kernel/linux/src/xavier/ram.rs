@@ -2,7 +2,7 @@
 //! policy. This map can be built on the bootstrap stack before an allocator.
 use super::{Board, board, inspect_boot, layout, word};
 use core::ops::Range;
-use layout::{IMAGE, PAGE, POOL, RAM};
+use layout::{IMAGE, PAGE, RAM};
 
 #[path = "ram_nodes.rs"]
 mod nodes;
@@ -62,8 +62,19 @@ impl MemoryMap {
 /// `image_end` is the end of the linked image, including its BSS and stacks.
 /// `dtb_addr` is the physical address corresponding to the provided FDT.
 pub fn memory_map(tree: &[u8], image_end: usize, dtb_addr: usize) -> Option<MemoryMap> {
+    Some(parse_memory(tree, image_end, dtb_addr)?.3)
+}
+
+/// Validate the device, loader and CPU descriptions with the actual bank
+/// map. No legacy requirement for a single contiguous 512 MiB boot bank.
+pub fn parse_memory(
+    tree: &[u8],
+    image_end: usize,
+    dtb_addr: usize,
+) -> Option<(Board, crate::fdt::Boot<'_>, usize, MemoryMap)> {
     let tree = tree.get(..board::length(tree)?)?;
-    let (board, boot, _) = inspect_boot(tree, false)?;
+    let (board, boot, cpus) = inspect_boot(tree, false)?;
+    layout::dtb_range(dtb_addr, tree.len()).ok()?;
     if image_end <= IMAGE.start || image_end > LOW_SHARED.start || !dtb_addr.is_multiple_of(8) {
         return None;
     }
@@ -75,7 +86,6 @@ pub fn memory_map(tree: &[u8], image_end: usize, dtb_addr: usize) -> Option<Memo
     let initrd = occupied_pages(boot.initrd_start..boot.initrd_end);
     let prefix = RAM.start..IMAGE.start;
     let used = [prefix, image, LOW_SHARED, dtb, initrd];
-    let must_exist = [RAM.start..IMAGE.start, POOL];
 
     let mut banks = Banks::default();
     board::inspect(tree, &mut banks)?;
@@ -90,11 +100,18 @@ pub fn memory_map(tree: &[u8], image_end: usize, dtb_addr: usize) -> Option<Memo
             return None;
         }
     }
-    if !must_exist.iter().all(|range| free.contains(range)) {
-        return None;
+    // Do not let a fixed device reservation be obscured by an
+    // overlapping Image, shared alias store, FDT or initrd. The prefix
+    // before the Image belongs to the loader and is never mapped.
+    let mut reservations = Reservations::new(&mut free);
+    board::inspect(tree, &mut reservations)?;
+    for range in &used[1..] {
+        if !reservations.free.contains(range) {
+            return None;
+        }
     }
     for range in &used {
-        free.subtract(range)?;
+        reservations.free.subtract(range)?;
     }
     // Retain the firmware stub and jump at 0x4008_0000 on virt, but make
     // the rest of the first GiB available. Never admit peripheral space.
@@ -102,14 +119,10 @@ pub fn memory_map(tree: &[u8], image_end: usize, dtb_addr: usize) -> Option<Memo
         Board::Xavier => RAM.start,
         Board::Virt => 0x4020_0000,
     };
-    free.subtract(&(0..first))?;
-    reserve_header(tree, &mut free)?;
-
-    let mut reservations = Reservations::new(&mut free);
-    board::inspect(tree, &mut reservations)?;
+    reservations.free.subtract(&(0..first))?;
+    reserve_header(tree, reservations.free)?;
     reservations.place_dynamic()?;
-    free.contains(&POOL)
-        .then_some(MemoryMap { free, total_bytes })
+    Some((board, boot, cpus, MemoryMap { free, total_bytes }))
 }
 
 fn extent(base: usize, size: usize) -> Option<Range<usize>> {

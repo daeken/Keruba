@@ -7,6 +7,7 @@ use super::{
     State, Table, publish,
 };
 use crate::memory::{
+    REGIONS, Region, ReservationTable, SPACES, UNUSED,
     retirement::Record,
     runtime_plan::{self, MAX_METADATA_DIRS},
 };
@@ -124,6 +125,8 @@ impl<'a> Arena<'a> {
 }
 
 pub(in crate::memory::platform) struct BootPages {
+    pub(in crate::memory::platform) region_storage: &'static mut [Region],
+    pub(in crate::memory::platform) reservations: &'static mut ReservationTable,
     pub(in crate::memory::platform) ledger: &'static mut Ledger,
 }
 
@@ -134,7 +137,10 @@ pub(in crate::memory::platform) unsafe fn initialize(
     uart: &Uart,
     mut map: MemoryMap,
 ) -> Option<BootPages> {
-    let plan = Plan::new(map.usable_bytes(), 0)?;
+    const RESERVE_BYTES: usize = size_of::<ReservationTable>().next_multiple_of(PAGE);
+    const REGION_COUNT: usize = SPACES * REGIONS;
+    const REGION_BYTES: usize = (REGION_COUNT * size_of::<Region>()).next_multiple_of(PAGE);
+    let plan = Plan::new(map.usable_bytes(), RESERVE_BYTES + REGION_BYTES)?;
     let total = map.total_bytes();
     let reserved = map.reserved_bytes();
     let mut arena = Arena::map(&mut tables.root, &mut tables.metadata, &mut map, plan.bytes)?;
@@ -145,6 +151,17 @@ pub(in crate::memory::platform) unsafe fn initialize(
         "Keruba RAM total={total} reserved={reserved} metadata={} managed={} ranges={} first={:#x}\n",
         plan.bytes, frames.len() * PAGE, map.ranges().len(), frames.address(0)?,
     ));
+    // The runtime table holds only integer bitmap words and
+    // Option<NonNull<T>> entries (null means None). These are all
+    // zero-valid. Keep the large bitmap out of the bootstrap stack.
+    const {
+        assert!(align_of::<ReservationTable>() <= PAGE);
+    }
+    let storage = arena.array(RESERVE_BYTES, 0u8);
+    // SAFETY: the complete allocation is page aligned, zeroed, disjoint,
+    // and transferred once. No byte borrow survives the conversion.
+    let reservations = unsafe { &mut *storage.as_mut_ptr().cast::<ReservationTable>() };
+    let region_storage = arena.array(REGION_COUNT, UNUSED);
     let records = arena.array(frames.len(), Record::EMPTY);
     let pool = Pool::new(arena.array(frames.len(), 0));
     let slots = Buddy::new(arena.array(plan.buddy_bytes, 0), plan.heap_pages)?;
@@ -177,5 +194,9 @@ pub(in crate::memory::platform) unsafe fn initialize(
     // SAFETY: boot once, the ledger is owned by the sole memory service
     // for the entire boot and never reachable through the heap API.
     let ledger = unsafe { (&mut *addr_of_mut!(LEDGER)).write(Ledger::new(records)) };
-    Some(BootPages { ledger })
+    Some(BootPages {
+        ledger,
+        reservations,
+        region_storage,
+    })
 }
