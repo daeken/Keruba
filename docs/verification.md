@@ -103,6 +103,7 @@ the same Rust bodies as the corresponding images.
 | [Shared mapping limits](../verification/shared-budget/README.md) | Exact pool and writeback limits for fresh anonymous mappings and overlapping file aliases, given the page counts |
 | [x86-64 large roots](../verification/x86-banks/README.md) | Private page words in two or four banks and immutable text below q35 firmware memory |
 | [x86-64 user leaves](../verification/x86-leaf/README.md) | Exact 64-bit word classification, physical and permission fields, round trips and uniqueness in the x86-64 frame bank |
+| [Heap ranges](../verification/heap/README.md) | Exact byte rounding, overflow and page containment for fixed anonymous replacement and unmap |
 | [Stack limits and exec](../verification/exec-stack/README.md) | Limit updates, exact byte admission, page rounding and the source offset of every staged byte |
 | [ELF load segments](../verification/elf-load/README.md) | Role and window selection, checked relocation, exact file and virtual ranges, permissions, prefix overlap and segment limit |
 | [Private file mappings](../verification/file-tail/README.md) | Address-to-bit selection, reservation changes and the access classification for pages wholly beyond EOF |

@@ -38,16 +38,7 @@ impl Vm {
     /// The last page belongs to the heap even for a byte-granular break.
     /// Never admit ELF pages below the floor or the unallocated gap above.
     fn heap_span(&self, start: usize, bytes: usize) -> bool {
-        self.floor >= 0x10000
-            && self.floor.is_multiple_of(PAGE)
-            && self.floor <= start
-            && start.is_multiple_of(PAGE)
-            && start < self.brk
-            && self.brk <= HEAP_END
-            && bytes >= PAGE
-            && bytes.is_multiple_of(PAGE)
-            && bytes <= HEAP_END - start
-            && start + bytes - PAGE < self.brk
+        heap::inside(self.floor, self.brk, start, bytes)
     }
 
     fn space_mut(&mut self) -> &mut crate::memory::Space {
@@ -57,7 +48,9 @@ impl Vm {
 
 pub(crate) const START: usize = INTERP_END;
 pub(crate) const END: usize = 0x3800_0000;
-const HEAP_END: usize = 0x0800_0000;
+mod heap;
+use heap::{HEAP_END, rounded_end};
+const _: () = assert!(PAGE == heap::PAGE && HEAP_END <= INTERP_BASE);
 const FIXED: usize = 0x10;
 const ANON: usize = 0x20;
 const NOREPLACE: usize = 0x100000;
@@ -75,16 +68,6 @@ fn protection(prot: usize) -> Result<Perm> {
         _ => Err(22),
     }
 }
-fn rounded_end(start: usize, len: usize) -> Result<usize> {
-    if !start.is_multiple_of(PAGE) || len == 0 {
-        return Err(22);
-    }
-    start
-        .checked_add(len)
-        .and_then(|v| v.checked_next_multiple_of(PAGE))
-        .ok_or(12)
-}
-
 fn bounds(start: usize, len: usize) -> Result<usize> {
     let end = rounded_end(start, len)?;
     if start < START || end > END {
@@ -128,10 +111,10 @@ impl Kernel<'_> {
             return Err(95);
         }
         let perm = protection(prot)?;
-        let bytes = len
-            .checked_next_multiple_of(PAGE)
-            .filter(|b| *b <= END - START)
-            .ok_or(12)?;
+        let bytes = rounded_end(0, len)?;
+        if bytes > END - START {
+            return Err(12);
+        }
         let file = if flags & ANON != 0 {
             if perm == Perm::Execute {
                 return Err(13);

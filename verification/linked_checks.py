@@ -79,3 +79,33 @@ def verify(source, proof, mutations, test_filter, minimum, *,
                     raise ValueError(f"missing native test coverage for {name}")
     except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit(f"{source.stem} verification failed: {error}")
+
+
+def verify_both_abis(source, proof, mutations, required):
+    """Verify one linked implementation, then test every listed prefix on each ABI."""
+    try:
+        verus, host, env = pinned()
+        command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(proof)]
+        subprocess.run(command, cwd=ROOT, env=env, timeout=60, check=True)
+        inputs = {path: (ROOT / path).read_text() for path in (source, proof)}
+        with tempfile.TemporaryDirectory(prefix=f"keruba-{source.stem}-") as folder:
+            scratch = Path(folder)
+            check_mutations(command, env, scratch, inputs, mutations)
+            for abi in ("aarch64", "x86_64"):
+                test = dict(env, CARGO_TARGET_DIR=str(scratch / abi))
+                test.pop("KERUBA_X86_TEST", None)
+                if abi == "x86_64":
+                    test["KERUBA_X86_TEST"] = "1"
+                print(f"hosted {source.stem} tests for {abi}", flush=True)
+                tests = subprocess.check_output([
+                    "cargo", "test", "--locked", "--offline", "-p", "keruba-linux",
+                    "--features", "image", "--bin", "keruba-linux", "--target", host,
+                    "--", *required,
+                ], cwd=ROOT, env=test, text=True, timeout=180)
+                print(tests, end="")
+                for prefix, minimum in required.items():
+                    passed = re.findall(r"^test " + re.escape(prefix) + r"\w+ \.\.\. ok$", tests, re.M)
+                    if len(passed) < minimum:
+                        raise ValueError(f"{abi} missing test coverage for {prefix}")
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f"{source.stem} verification failed: {error}")

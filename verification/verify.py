@@ -16,7 +16,7 @@ else:
 
 ROOT = Path(__file__).resolve().parent.parent
 LINKED = ("frame-window", "retirement", "text-leaf", "shared-cache", "shared-budget", "x86-leaf", "x86-banks",
-          "elf-load", "exec-stack", "file-tail", "sparse-bitmap",
+          "elf-load", "exec-stack", "heap", "file-tail", "sparse-bitmap",
           "frame-ids", "space", "geometry",
           "range", "virtqueue", "handoff", "exchange", "selection", "resource-lifetime",
           "thread-members", "futex-wake", "ext4-record",

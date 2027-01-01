@@ -2,13 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Verify stack limit updates and the exec layout, then exercise both syscall ABIs."""
 from pathlib import Path
-import re
-import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import ROOT, check_mutations, pinned
+from linked_checks import verify_both_abis
 
 SOURCE = Path('kernel/linux/src/exec_stack.rs')
 PROOF = Path('verification/exec-stack/proof.rs')
@@ -32,34 +29,5 @@ MUTATIONS = tuple((SOURCE, name, prior, after) for name, prior, after in (
 ))
 
 
-def main():
-    verus, host, env = pinned()
-    command = [verus, '--no-cheating', '--crate-type=lib', '--triggers-mode', 'silent', str(PROOF)]
-    subprocess.run(command, cwd=ROOT, env=env, timeout=60, check=True)
-    inputs = {path: (ROOT / path).read_text() for path in (SOURCE, PROOF)}
-    with TemporaryDirectory(prefix='keruba-exec-stack-') as folder:
-        scratch = Path(folder)
-        check_mutations(command, env, scratch, inputs, MUTATIONS)
-        for abi in ('aarch64', 'x86_64'):
-            test = dict(env, CARGO_TARGET_DIR=str(scratch / abi))
-            test.pop('KERUBA_X86_TEST', None)
-            if abi == 'x86_64':
-                test['KERUBA_X86_TEST'] = '1'
-            print(f'hosted process limit tests for {abi}', flush=True)
-            tests = subprocess.check_output([
-                'cargo', 'test', '--locked', '--offline', '-p', 'keruba-linux',
-                '--features', 'image', '--bin', 'keruba-linux', '--target', host,
-                '--', 'exec_stack::tests::', 'process::tests::limits::',
-            ], cwd=ROOT, env=test, text=True, timeout=180)
-            print(tests, end='')
-            for prefix, minimum in (('exec_stack::tests::', 2), ('process::tests::limits::', 5)):
-                passed = re.findall(r'^test ' + re.escape(prefix) + r'\w+ \.\.\. ok$', tests, re.M)
-                if len(passed) < minimum:
-                    raise ValueError(f'{abi} missing test coverage for {prefix}')
-
-
 if __name__ == '__main__':
-    try:
-        main()
-    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as exc:
-        sys.exit(f'exec stack verification failed: {exc}')
+    verify_both_abis(SOURCE, PROOF, MUTATIONS, {'exec_stack::tests::': 2, 'process::tests::limits::': 5})

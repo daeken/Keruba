@@ -226,6 +226,11 @@ on Arm and 304 on x86-64. The earlier result remains in the archive.
 The separate process-shared musl tests passed another 16 boots at the
 same revision, including requeue and cross-process condition waits.
 
+The [heap range proof](../verification/heap/README.md) established
+the exact page interval from the request and the live break. Verus
+accepted six checks and rejected all 17 alterations. The two range
+tests and four syscall tests passed on each ABI.
+
 ## Sharing an anonymous page through fork
 
 The [small-root musl test](../compat/shared-anon/README.md) runs as
@@ -819,7 +824,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **41 verified claims,
+The [inventory](../verification/inventory.json) has **42 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters

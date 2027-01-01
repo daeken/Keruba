@@ -525,6 +525,21 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-HEAP-RANGE",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/vm.rs", "anchor": "heap::inside(self.floor, self.brk, start, bytes)"},
+        {"path": "kernel/linux/src/vm.rs", "anchor": "let bytes = rounded_end(0, len)?"},
+        {"path": "kernel/linux/src/vm.rs", "anchor": "let end = rounded_end(a[0], a[1])?"}
+      ],
+      "use": "Fixed anonymous replacement and unmap check a rounded interval against the current heap. VM ownership, the flags and page updates are separate.",
+      "scope": "kernel/linux/src/vm/heap.rs, rounded byte ranges and containment in the live process heap",
+      "status": "verified",
+      "claim": "Rounding gives the least covering page end or the specified alignment, length or overflow error. Given a floor and byte break, admission is exact for nonempty whole-page intervals. Each admitted page starts at or above the floor and strictly below the break. Composing the operations covers all requested bytes without an extra page.",
+      "check": "python3 -B verification/heap/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-SPARSE-BITMAP",
       "profiles": ["linux"],
       "call_sites": [
@@ -891,6 +906,7 @@
         "M4-THREAD-MEMBERS",
         "M4-ELF-LOAD",
         "M4-EXEC-STACK",
+        "M4-HEAP-RANGE",
         "M4-ANONYMOUS-WINDOW",
         "M4-SHARED-BUDGET",
         "M4-FUTEX-WAIT",
