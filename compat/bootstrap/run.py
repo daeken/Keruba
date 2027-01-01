@@ -140,12 +140,19 @@ def check_exit(serial, commands, linux, arch='x86_64'):
         raise ValueError('missing Keruba boot or shutdown')
 
 
+def copy_disk(image, root):
+    """Clone a disposable disk beside the test output on APFS or Linux."""
+    if root.exists() or root.is_symlink():
+        raise FileExistsError(root)
+    flags = ['-c'] if sys.platform == 'darwin' else ['--sparse=always', '--reflink=auto']
+    subprocess.run(['cp', *flags, image.absolute(), root.absolute()], check=True)
+    root.chmod(0o600)
+
+
 def boot(qemu, kernel, image, run, commands, *, network, linux, timeout, arch, accel):
     run.mkdir()
     root = run / 'root.img'
-    flags = ['-c'] if sys.platform == 'darwin' else ['--sparse=always', '--reflink=auto']
-    subprocess.run(['cp', *flags, image, root], check=True)
-    root.chmod(0o600)
+    copy_disk(image, root)
     argv = machine(qemu, kernel.resolve(strict=True), root.absolute(), network, arch, accel)
     lines = dialogue(commands)
     (run / 'launch.json').write_text(json.dumps(dict(argv=argv, lines=lines), indent=2) + '\n')

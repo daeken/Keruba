@@ -29,6 +29,15 @@ comparison on an x86-64 host. Both architectures can read the same
 ten data files. The Rust tests manipulate their bytes without running
 the x86-64 code inside them. The boot tests below require x86-64.
 
+The fixture preparation step uses Linux and KVM. The resulting
+`inputs` directory can also travel to an Apple silicon Mac alongside
+the Arm test disks. Preserve sparse files when copying it. Run
+`ext4_cases.py` with the Arm cycle and native directories, the
+matching Arm Linux Image and `--accel hvf`. Use local APFS space for
+the disposable copies and put the e2fsprogs utilities on `PATH`.
+To compare outputs across architectures, reuse the exact same input
+images on both hosts.
+
 Each guest checks the hash of its test executable. It first prepares
 three images with the VFS test, then runs the full list of ignored
 cases and reports image hashes. The three setup calls repeat an

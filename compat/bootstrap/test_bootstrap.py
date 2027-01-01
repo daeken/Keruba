@@ -201,6 +201,27 @@ class ColdTests(unittest.TestCase):
 
 
 class Inputs(unittest.TestCase):
+    def test_private_disk_copy_never_replaces_an_input_or_existing_file(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            source = folder / 'source disk'
+            output = folder / 'copy'
+            source.write_bytes(b'initial data')
+            source.chmod(0o400)
+            run.copy_disk(source, output)
+            self.assertEqual(output.read_bytes(), source.read_bytes())
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            output.write_bytes(b'later writes')
+            self.assertEqual(source.read_bytes(), b'initial data')
+            for target in (source, output):
+                with self.assertRaises(FileExistsError):
+                    run.copy_disk(source, target)
+            output.unlink()
+            output.symlink_to('missing')
+            with self.assertRaises(FileExistsError):
+                run.copy_disk(source, output)
+            self.assertFalse((folder / 'missing').exists())
+
     def test_cargo_copies_only_the_selected_archives_and_checksums(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp)

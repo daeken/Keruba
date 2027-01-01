@@ -14,7 +14,7 @@ from cycle import debugfs
 from fixture import digest
 from native import ROLES, check_record
 from review import HASH, GUEST_RELEASE, normalize, require, review
-from run import boot, check_exit, clean_fs, dialogue, machine, outputs, transcript
+from run import boot, check_exit, clean_fs, copy_disk, dialogue, machine, outputs, transcript
 
 INPUTS = ('classic.img', 'modern.img', 'seed.img', 'large.img', 'grouped.img',
           'clean.img', 'forced.img', 'recovered.img', 'orphan.img', 'freed.img')
@@ -101,7 +101,7 @@ def prepare(fixture, old, folder, kernel, lib):
     """Inject only the fixed data files into a byte-checked copy, without mounting it."""
     folder.mkdir()
     disk = folder / 'prep.img'
-    subprocess.run(['cp', '--sparse=always', '--reflink=auto', old, disk], check=True)
+    copy_disk(old, disk)
     original = digest(old)
     require(digest(disk) == original, 'copy changed')
     debugfs(disk, 'dump ' + lib['path'] + ' copied.elf', cwd=folder)
