@@ -213,8 +213,41 @@ impl Queue {
     }
 }
 
-pub struct Controller<'a, H: Host> {
-    host: &'a mut H,
+// The physical driver owns the mapping for the controller lifetime.
+// The host tests borrow their emulator to inspect it after shutdown.
+#[cfg(test)]
+impl<T: Host> Host for &mut T {
+    fn read32(&mut self, o: usize) -> u32 {
+        (**self).read32(o)
+    }
+    fn write32(&mut self, o: usize, v: u32) {
+        (**self).write32(o, v)
+    }
+    fn dma_address(&self, p: usize) -> u64 {
+        (**self).dma_address(p)
+    }
+    fn dma_read32(&mut self, p: usize, i: usize) -> u32 {
+        (**self).dma_read32(p, i)
+    }
+    fn dma_write32(&mut self, p: usize, i: usize, v: u32) {
+        (**self).dma_write32(p, i, v)
+    }
+    fn delay_us(&mut self, t: u32) {
+        (**self).delay_us(t)
+    }
+    fn barrier(&mut self) {
+        (**self).barrier()
+    }
+    fn mmio_bytes(&self) -> usize {
+        (**self).mmio_bytes()
+    }
+    fn trace(&mut self, e: Event) {
+        (**self).trace(e)
+    }
+}
+
+pub struct Controller<H: Host> {
+    host: H,
     admin: Queue,
     io: Queue,
     stride: usize,
@@ -223,8 +256,8 @@ pub struct Controller<'a, H: Host> {
     namespace: Option<Namespace>,
 }
 
-impl<'a, H: Host> Controller<'a, H> {
-    pub const fn new(host: &'a mut H) -> Self {
+impl<H: Host> Controller<H> {
+    pub const fn new(host: H) -> Self {
         Self {
             host,
             admin: Queue::new(0, 0),
@@ -253,7 +286,7 @@ impl<'a, H: Host> Controller<'a, H> {
             }
             Err(error) => {
                 self.host.trace(Event::Error(error));
-                if status(self.host, false).is_ok_and(|value| value & CSTS_READY != 0)
+                if status(&mut self.host, false).is_ok_and(|value| value & CSTS_READY != 0)
                     && let Err(stop_error) = self.disable()
                 {
                     self.host.trace(Event::Error(stop_error));
@@ -316,7 +349,7 @@ impl<'a, H: Host> Controller<'a, H> {
 
     fn start(&mut self) -> Result<Namespace, Error> {
         wait(
-            self.host,
+            &mut self.host,
             Wait::Enable,
             CSTS_READY,
             CSTS_READY,
@@ -362,16 +395,16 @@ impl<'a, H: Host> Controller<'a, H> {
         // counts are zero-based, as are the queue size and Read NLB fields.
         let mut request = command(SET_FEATURES, 0, 0);
         request[10] = NUMBER_OF_QUEUES;
-        self.admin.submit(self.host, self.stride, request)?;
+        self.admin.submit(&mut self.host, self.stride, request)?;
         let id_and_size = u32::from(IO_ID) | (u32::from(self.io.depth - 1) << 16);
         let mut cq = command(CREATE_IO_CQ, 0, self.dma[IO_CQ]);
         cq[10] = id_and_size;
         cq[11] = 1; // Physically contiguous, interrupts disabled.
-        self.admin.submit(self.host, self.stride, cq)?;
+        self.admin.submit(&mut self.host, self.stride, cq)?;
         let mut sq = command(CREATE_IO_SQ, 0, self.dma[IO_SQ]);
         sq[10] = id_and_size;
         sq[11] = (u32::from(IO_ID) << 16) | 1;
-        self.admin.submit(self.host, self.stride, sq)?;
+        self.admin.submit(&mut self.host, self.stride, sq)?;
         Ok(Namespace { id, blocks })
     }
 
@@ -435,7 +468,7 @@ impl<'a, H: Host> Controller<'a, H> {
     }
 
     fn submit_io(&mut self, request: [u32; SQ_WORDS]) -> Result<(), Error> {
-        let result = self.io.submit(self.host, self.stride, request);
+        let result = self.io.submit(&mut self.host, self.stride, request);
         if let Err(error) = result {
             // A valid command failure consumes the CQ entry. A timeout,
             // missing controller, or mismatched CQ entry requires reset.
@@ -456,13 +489,13 @@ impl<'a, H: Host> Controller<'a, H> {
             if config == u32::MAX {
                 return Err(Error::ControllerAbsent);
             }
-            if config & CC_ENABLE == 0 || status(self.host, true)? & CSTS_READY == 0 {
+            if config & CC_ENABLE == 0 || status(&mut self.host, true)? & CSTS_READY == 0 {
                 return Err(Error::NotReady);
             }
             self.host
                 .write32(CC, (config & !CC_SHUTDOWN_MASK) | CC_SHUTDOWN);
             wait(
-                self.host,
+                &mut self.host,
                 Wait::Shutdown,
                 CSTS_SHUTDOWN_MASK,
                 CSTS_SHUTDOWN_COMPLETE,
@@ -490,7 +523,7 @@ impl<'a, H: Host> Controller<'a, H> {
             // Changing CC.EN while the previous enable transition still
             // has CSTS.RDY clear is undefined. Allow it to settle first.
             wait(
-                self.host,
+                &mut self.host,
                 Wait::Disable,
                 CSTS_READY,
                 CSTS_READY,
@@ -499,7 +532,7 @@ impl<'a, H: Host> Controller<'a, H> {
             self.host
                 .write32(CC, config & !(CC_ENABLE | CC_SHUTDOWN_MASK));
         }
-        wait(self.host, Wait::Disable, CSTS_READY, 0, self.ready_us)?;
+        wait(&mut self.host, Wait::Disable, CSTS_READY, 0, self.ready_us)?;
         self.host.barrier();
         self.host.trace(Event::Disabled);
         Ok(())
@@ -509,7 +542,7 @@ impl<'a, H: Host> Controller<'a, H> {
         self.clear_page(DATA);
         let mut cmd = command(IDENTIFY, nsid, self.dma[DATA]);
         cmd[10] = selector;
-        self.admin.submit(self.host, self.stride, cmd)
+        self.admin.submit(&mut self.host, self.stride, cmd)
     }
 
     fn clear_page(&mut self, page: usize) {

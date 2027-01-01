@@ -60,7 +60,7 @@ pub fn run(c: &Console, fdt: &[u8], hz: u64) -> Option<()> {
     }
     // SAFETY: entry.S requires translation disabled on the boot CPU.
     // The checked FDT describes the device ranges used by this bus.
-    let hw = &mut unsafe { Bus::new(hz) };
+    let hw = &mut unsafe { Bus::new(hz, |pa| pa) };
     c.fields(b"HSP dimensions", &[u64::from(hw.read(0x03c0_0380))])?;
     let mut ch = match Channel::open(hw) {
         Ok(ch) => ch,

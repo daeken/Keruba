@@ -7,6 +7,7 @@ use core::ptr::{read_volatile, write_volatile};
 
 pub struct Bus {
     hz: u64,
+    map: fn(usize) -> usize,
 }
 
 fn tick() -> u64 {
@@ -21,10 +22,11 @@ fn tick() -> u64 {
 impl Bus {
     /// # Safety
     /// The boot CPU must exclusively own the resource ranges admitted
-    /// by storage_map, mapped at their physical addresses. CPU accesses
+    /// by storage_map. The map must translate each register to its
+    /// privileged Device mapping and preserve alignment. CPU accesses
     /// must stop if the owning clock is gated or power is lost.
-    pub unsafe fn new(hz: u64) -> Self {
-        Self { hz }
+    pub unsafe fn new(hz: u64, map: fn(usize) -> usize) -> Self {
+        Self { hz, map }
     }
 }
 
@@ -32,12 +34,12 @@ impl Io for Bus {
     fn read(&mut self, pa: usize) -> u32 {
         // SAFETY: only the controller modules call this adapter, with an
         // aligned register or mailbox word in an admitted range.
-        unsafe { read_volatile(pa as *const u32) }
+        unsafe { read_volatile((self.map)(pa) as *const u32) }
     }
     fn write(&mut self, pa: usize, value: u32) {
         // SAFETY: same controlled register ranges as read.
         unsafe {
-            write_volatile(pa as *mut u32, value);
+            write_volatile((self.map)(pa) as *mut u32, value);
         }
     }
     fn barrier(&mut self) {
@@ -55,10 +57,10 @@ impl Io for Bus {
     }
 }
 
-#[cfg(disk_read)]
+#[cfg(any(disk_read, feature = "xavier-storage"))]
 pub use access::*;
 
-#[cfg(disk_read)]
+#[cfg(any(disk_read, feature = "xavier-storage"))]
 mod access {
     use super::super::{emmc, nvme, pcie, storage_map};
     use super::*;
@@ -67,7 +69,7 @@ mod access {
         fn write16(&mut self, pa: usize, val: u16) {
             // SAFETY: PCI command at offset four, on the root or its endpoint.
             unsafe {
-                write_volatile(pa as *mut u16, val);
+                write_volatile((self.map)(pa) as *mut u16, val);
             }
         }
     }
@@ -80,11 +82,11 @@ mod access {
     impl emmc::Io for Mmc<'_> {
         fn read8(&mut self, o: usize) -> u8 {
             // SAFETY: the driver uses byte access only for byte registers.
-            unsafe { read_volatile((emmc::BASE + o) as *const u8) }
+            unsafe { read_volatile((self.bus.map)(emmc::BASE + o) as *const u8) }
         }
         fn read16(&mut self, o: usize) -> u16 {
             // SAFETY: naturally aligned SDHCI halfword.
-            unsafe { read_volatile((emmc::BASE + o) as *const u16) }
+            unsafe { read_volatile((self.bus.map)(emmc::BASE + o) as *const u16) }
         }
         fn read32(&mut self, o: usize) -> u32 {
             self.bus.read(emmc::BASE + o)
@@ -92,13 +94,13 @@ mod access {
         fn write8(&mut self, o: usize, val: u8) {
             // SAFETY: naturally aligned byte inside the host.
             unsafe {
-                write_volatile((emmc::BASE + o) as *mut u8, val);
+                write_volatile((self.bus.map)(emmc::BASE + o) as *mut u8, val);
             }
         }
         fn write16(&mut self, o: usize, val: u16) {
             // SAFETY: naturally aligned SDHCI halfword.
             unsafe {
-                write_volatile((emmc::BASE + o) as *mut u16, val);
+                write_volatile((self.bus.map)(emmc::BASE + o) as *mut u16, val);
             }
         }
         fn write32(&mut self, o: usize, val: u32) {
@@ -116,19 +118,22 @@ mod access {
 
     pub const DMA_BYTES: usize = nvme::DMA_PAGES * nvme::PAGE_SIZE;
 
-    pub struct Drive<'a> {
-        bus: &'a mut Bus,
+    pub struct Drive {
+        bus: Bus,
         dma: usize,
         size: usize,
     }
 
-    impl<'a> Drive<'a> {
+    impl Drive {
         /// # Safety
         /// The complete DMA window must be coherent, disjoint, pinned, aligned
         /// and visible to C0 at its physical address until shutdown or reset.
-        pub unsafe fn new(bus: &'a mut Bus, ep: &pcie::Endpoint, dma: usize) -> Self {
+        pub unsafe fn new(bus: &Bus, ep: &pcie::Endpoint, dma: usize) -> Self {
             Self {
-                bus,
+                bus: Bus {
+                    hz: bus.hz,
+                    map: bus.map,
+                },
                 dma,
                 size: ep.bytes,
             }
@@ -139,7 +144,7 @@ mod access {
         }
     }
 
-    impl nvme::Host for Drive<'_> {
+    impl nvme::Host for Drive {
         fn read32(&mut self, o: usize) -> u32 {
             assert!(o < self.size && o & 3 == 0);
             self.bus.read(storage_map::MEM + o)

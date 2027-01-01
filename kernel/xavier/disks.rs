@@ -209,8 +209,8 @@ pub fn ssd(c: &Console, hw: &mut Bus, fw: &mut Channel) -> Option<()> {
     }
     // SAFETY: the Image explicitly reserves these five pages beyond the
     // stack. No other code uses them, including on shutdown failure.
-    let mut host = unsafe { Drive::new(hw, &ep, dma) };
-    let mut ctl = nvme::Controller::new(&mut host);
+    let host = unsafe { Drive::new(hw, &ep, dma) };
+    let mut ctl = nvme::Controller::new(host);
     let result = ctl.initialize().and_then(|ns| {
         let _ = c.fields(b"NVMe namespace sectors", &[u64::from(ns.id), ns.blocks]);
         check(c, ns.blocks, |lba, out| ctl.read_sector(lba, out))?;
