@@ -13,7 +13,7 @@ The runner verifies the executable bodies from
 [`range.rs`](../../kernel/linux/src/range.rs) and
 [`access.rs`](../../kernel/linux/src/access.rs) together using
 `--no-cheating` for the default layout and with
-`--cfg keruba_x86 --cfg 'feature="bootstrap"'` for the x86-64 bootstrap
+`--cfg 'feature="bootstrap"'` for the shared bootstrap
 layout. The proof and kernel expand the same source. The host checks
 run the linked memory-service functions against the software table
 backend in an isolated build directory.
@@ -42,7 +42,7 @@ failed duplicate leaves the active CPU root alone.
 the transfer. [The specification](copy.rs) characterizes both acceptance
 and rejection. An empty request succeeds at any address without querying
 the root or pages. A nonempty request must lie wholly in `[0, 1 GiB)`
-or, under x86-64 bootstrap, wholly in `[4 GiB, 8 GiB)`. It must name the
+or, under bootstrap, wholly in `[4 GiB, 8 GiB)`. It must name the
 exact live generation of the active slot. Every intersecting 4 KiB
 page must have an observation for that address and space. Private frame
 observations must select an active record containing the exact effect.

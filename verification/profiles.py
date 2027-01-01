@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 ARCHES = ('aarch64', 'x86_64')
-ROOTS = ('initramfs', 'disk', 'large-root', 'server-root')
+ROOTS = ('initramfs', 'disk', 'large-root', 'server-root', 'bootstrap')
 NON_LINUX = {
     'host': 'Host',
     'standalone': 'Standalone',
@@ -24,6 +24,7 @@ LINUX = {
     'small': 'Initramfs and ordinary disk',
     'shared': 'Large and Server',
     'server-root': 'Server',
+    'bootstrap': 'Developer',
     'network': 'Network',
     'paired': 'Paired user entry',
 }
@@ -40,6 +41,9 @@ def selected(arch, root, network, paired=False):
     if arch not in ARCHES or root not in ROOTS:
         raise ValueError('unknown Linux profile')
     tags = {'linux'}
+    if root == 'bootstrap':
+        tags.add('bootstrap')
+        root, network = 'server-root', True
     if root != 'initramfs':
         tags.add('disk')
     if root in ('large-root', 'server-root'):
@@ -88,7 +92,7 @@ def render(claims, arch=None, root='initramfs', network=False, paired=False):
     if arch:
         tags = selected(arch, root, network, paired)
         claims = [c for c in claims if tags.intersection(c['profiles'])]
-        title = f'{arch} {root}' + (' with networking' if network else '')
+        title = f'{arch} {root}' + (' with networking' if 'network' in tags else '')
         if 'paired' in tags:
             title += ' · paired user entry'
     else:
@@ -102,7 +106,8 @@ def render(claims, arch=None, root='initramfs', network=False, paired=False):
         'includes large-root and server-root, which also support shared files. '
         'Server also has immutable text and paired user entry. For smaller '
         'profiles select paired entry with `--paired`. '
-        'Network is an independent option. '
+        'The developer build adds more RAM and networking to Server. '
+        'Networking is optional on other profiles. '
         'Multiple profile labels indicate alternative uses. Host programs, '
         'boot probes and standalone contracts have their own entries.', '',
         'The source links give representative calls or entry points. The '

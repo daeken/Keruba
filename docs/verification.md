@@ -18,6 +18,7 @@ The [profile table](../verification/profiles.md) maps each claim to its
 builds and source entry points. To filter it to a particular Linux guest,
 select the architecture, root profile and any optional features.
 The default root is the initramfs. Server includes paired user entry.
+Select `--root bootstrap` for the developer kernel, which also uses networking.
 For smaller profiles use `--paired` to include that code. The following
 commands show two Arm builds and x86-64 Ubuntu Server.
 
@@ -103,6 +104,7 @@ the same Rust bodies as the corresponding images.
 | [Arm immutable text snapshots](../verification/text-leaf/README.md) | Exact physical frame, no writable encoding, bounds and unique recovery for all 4,095 Server text slots |
 | [Shared page addresses](../verification/shared-cache/README.md) | Exact, aligned, disjoint pages in the 512-slot anonymous window on small kernels or the 4,096 base and 7,680 optional slots on larger kernels. The optional bank also excludes supplied boot data. |
 | [Shared mapping limits](../verification/shared-budget/README.md) | Exact pool and writeback limits for fresh anonymous mappings and overlapping file aliases, given the page counts |
+| [Arm developer kernel](../verification/arm-bootstrap/README.md) | Encoding and decoding private page descriptors for the 27 additional banks |
 | [x86-64 large roots](../verification/x86-banks/README.md) | Private page words in two, four or 31 banks and immutable text below q35 firmware memory |
 | [x86-64 user leaves](../verification/x86-leaf/README.md) | Exact 64-bit word classification, physical and permission fields, round trips and uniqueness in the x86-64 frame bank |
 | [Heap ranges](../verification/heap/README.md) | Exact byte rounding, overflow and page containment for fixed anonymous replacement and unmap |

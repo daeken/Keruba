@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = "verification/range"
-BOOTSTRAP = ("--cfg", "keruba_x86", "--cfg", 'feature="bootstrap"')
+BOOTSTRAP = ("--cfg", 'feature="bootstrap"')
 
 
 def main():

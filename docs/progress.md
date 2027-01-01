@@ -81,8 +81,10 @@ area and supervisor gap. The hardware mapping, withdrawal acknowledgments
 and accuracy of the page observations are separate obligations.
 
 [The guest verifier runner](../compat/bootstrap/prove.py) invokes the
-Linux verifier and solver with one worker. Its default is the four new
-configurations. `--full` also runs the other positive proof cases.
+Linux verifier and solver with one worker. It checks the shared
+memory rules and both descriptor formats by default. The
+[Arm extension](../verification/arm-bootstrap/README.md) covers the
+27 additional banks and uses 52 Verus checks. `--full` also runs the other positive proof cases.
 The full host gate still runs the native tests and mutation checks.
 
 ## A longer threaded service on 1 January
@@ -1281,7 +1283,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **53 verified claims,
+The [inventory](../verification/inventory.json) has **54 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters

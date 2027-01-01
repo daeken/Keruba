@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROOF = Path("verification/space/proof.rs")
 ACCESS = Path("kernel/linux/src/access.rs")
 RANGE = Path("kernel/linux/src/range.rs")
-BOOTSTRAP = ("--cfg", "keruba_x86", "--cfg", 'feature="bootstrap"')
+BOOTSTRAP = ("--cfg", 'feature="bootstrap"')
 MUTATIONS = (
     ("empty request refused", "Plan::Empty => return true", "Plan::Empty => return false"),
     ("invalid range accepted", "Plan::Invalid => return false", "Plan::Invalid => return true"),

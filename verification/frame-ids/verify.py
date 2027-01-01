@@ -12,7 +12,7 @@ from linked_checks import ROOT, check_mutations, pinned
 SUITE = Path('verification/frame-ids')
 SOURCE = Path('kernel/linux/src/frame_ids.rs')
 INPUTS = (SOURCE, Path('kernel/linux/src/retirement.rs'), SUITE / 'proof.rs')
-BOOTSTRAP = ('--cfg', 'keruba_x86', '--cfg', 'feature="bootstrap"')
+BOOTSTRAP = ('--cfg', 'feature="bootstrap"')
 PUSH = 'self.stack[self.count] = frame as $index;'
 WRONG_FRAME = (SOURCE, 'queue the wrong frame', PUSH, 'self.stack[self.count] = 0;')
 TRUNCATED = (SOURCE, 'truncate a bootstrap index before queuing it', PUSH,

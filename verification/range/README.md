@@ -11,13 +11,13 @@ The verifier expands the same planner and iterator bodies
 [`Memory::check`](../../kernel/linux/src/memory.rs) uses from
 [`range.rs`](../../kernel/linux/src/range.rs). The runner checks pinned
 versions and invokes Verus with `--no-cheating` for the default layout
-and with `--cfg keruba_x86 --cfg 'feature="bootstrap"'` for the x86-64
+and with `--cfg 'feature="bootstrap"'` for the shared
 bootstrap layout. It runs standalone arithmetic tests for both layouts
 and linked memory tests for the default layout.
 
 A zero-length input produces the empty plan for every address. The
 default layout accepts a nonempty request wholly inside `[0, 1 GiB)`.
-The x86-64 bootstrap layout also accepts requests wholly inside
+The bootstrap layout also accepts requests wholly inside
 `[4 GiB, 8 GiB)`. A request that intersects the supervisor gap
 `[1 GiB, 4 GiB)` is refused. The planner checks the upper bound before
 adding, so overflowing inputs are refused. The iterator starts at the

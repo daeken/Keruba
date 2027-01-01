@@ -457,6 +457,24 @@
       ]
     },
     {
+      "id": "ARM-BOOTSTRAP-BANKS",
+      "profiles": ["bootstrap-aarch64"],
+      "call_sites": [
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "use super::arm_bootstrap_leaf::{"},
+        {"path": "kernel/linux/src/arm_bootstrap_leaf.rs", "anchor": "encode_extra(frame, perm)"},
+        {"path": "kernel/linux/src/arm_bootstrap_leaf.rs", "anchor": "match decode_extra(word)"}
+      ],
+      "use": "The Arm developer kernel uses 27 additional banks above the Server pool. The proof covers descriptor arithmetic for those banks. Firmware, legacy dispatch, hardware publication and lifetime are separate.",
+      "scope": "kernel/linux/src/arm_bootstrap_leaf.rs and verification/arm-bootstrap/proof.rs, supplemental private frames on Arm",
+      "status": "verified",
+      "claim": "Each frame from 65,536 through 507,903 and permission has a unique aligned physical page descriptor. Supplemental decoding accepts exactly the canonical words in this physical range, preserves the index and permission, and identifies words outside the range for separate handling.",
+      "check": "python3 -B verification/arm-bootstrap/verify.py",
+      "depends_on": [
+        "TOOL-VERUS",
+        "M4-USER-LEAF"
+      ]
+    },
+    {
       "id": "X86-PRIVATE-BANKS",
       "profiles": ["shared-x86_64"],
       "call_sites": [

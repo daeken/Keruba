@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from verification.verify import LINKED
 
-WIDE = ('keruba_x86', 'feature="bootstrap"')
+WIDE = ('feature="bootstrap"',)
 SERVER = ('feature="server-root"',)
 PROFILES = {
     'x86-banks': {'server': SERVER, 'bootstrap': (*SERVER, 'feature="bootstrap"')},
@@ -29,7 +29,7 @@ PROFILES = {
     **{name: {'server': ('server_root',)} for name in (
         'selection', 'priority', 'file-copy', 'futex-wake', 'resource-lifetime')},
 }
-FOCUS = ('range', 'frame-ids', 'x86-banks', 'space')
+FOCUS = ('range', 'frame-ids', 'x86-banks', 'arm-bootstrap', 'space')
 RESULT = re.compile(r'^verification results:: (\d+) verified, (\d+) errors$', re.MULTILINE)
 
 
@@ -37,7 +37,7 @@ def cases(full):
     items = {}
     for name in LINKED if full else FOCUS:
         path = f'verification/{name}/proof.rs'
-        if full:
+        if full or name == 'arm-bootstrap':
             items[name] = (path, ())
         for profile, cfg in PROFILES.get(name, {}).items():
             if full or profile == 'bootstrap':

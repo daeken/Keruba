@@ -37,12 +37,12 @@ class ProfileTests(unittest.TestCase):
                     self.assertTrue(core.issubset(names))
                     self.assertTrue(names.isdisjoint({'M2A-HOST-TRANSITIONS', 'M2B-WINDOW-TRANSITIONS',
                                                       'M2B-PLANNER-GEOMETRY', 'M6-NET-WIRE-ARP-REPLY'}))
-                    self.assertEqual('M4-NET-PROFILE' in names, net)
+                    self.assertEqual('M4-NET-PROFILE' in names, net or root == 'bootstrap')
                     self.assertEqual('M4-VIRTQUEUE-CURSOR' in names, net or root != 'initramfs')
                     self.assertEqual('M4-JOURNAL-ORDER' in names, root != 'initramfs')
                     self.assertIn('M4-SHARED-BUDGET', names)
                     self.assertEqual('M4-ANONYMOUS-WINDOW' in names, root in ('initramfs', 'disk'))
-                    self.assertEqual('M4-SHARED-CACHE' in names, root in ('large-root', 'server-root'))
+                    self.assertEqual('M4-SHARED-CACHE' in names, root in ('large-root', 'server-root', 'bootstrap'))
 
     def test_selects_the_actual_leaf_providers(self):
         for root in profiles.ROOTS:
@@ -50,10 +50,12 @@ class ProfileTests(unittest.TestCase):
             arm = subset('aarch64', root)
             self.assertTrue({'M4-BOOT-GEOMETRY', 'M4-USER-LEAF'}.issubset(arm - x86))
             self.assertIn('X86-USER-LEAF', x86 - arm)
-            self.assertEqual('X86-PRIVATE-BANKS' in x86, root in ('large-root', 'server-root'))
+            self.assertEqual('X86-PRIVATE-BANKS' in x86, root in ('large-root', 'server-root', 'bootstrap'))
             self.assertNotIn('X86-PRIVATE-BANKS', arm)
-            self.assertEqual('M4-TEXT-LEAF' in arm, root == 'server-root')
-            self.assertEqual('X86-TEXT-LEAF' in x86, root == 'server-root')
+            self.assertEqual('ARM-BOOTSTRAP-BANKS' in arm, root == 'bootstrap')
+            self.assertNotIn('ARM-BOOTSTRAP-BANKS', x86)
+            self.assertEqual('M4-TEXT-LEAF' in arm, root in ('server-root', 'bootstrap'))
+            self.assertEqual('X86-TEXT-LEAF' in x86, root in ('server-root', 'bootstrap'))
             self.assertNotIn('M4-TEXT-LEAF', x86)
             self.assertNotIn('X86-TEXT-LEAF', arm)
         view = profiles.render(CLAIMS, 'x86_64', 'server-root', True)
@@ -68,14 +70,14 @@ class ProfileTests(unittest.TestCase):
                 for network in (False, True):
                     standard = subset(arch, root, network)
                     instrumented = subset(arch, root, network, paired=True)
-                    self.assertEqual(names & standard, names if root == 'server-root' else set())
+                    self.assertEqual(names & standard, names if root in ('server-root', 'bootstrap') else set())
                     self.assertTrue(names.issubset(instrumented))
                     self.assertTrue(standard.issubset(instrumented))
                     self.assertIn('M4-MAILBOX-OWNERSHIP', standard)
                     for paired in (False, True):
                         view = profiles.render(CLAIMS, arch, root, network, paired)
                         for name in names:
-                            self.assertEqual(name in view, paired or root == 'server-root')
+                            self.assertEqual(name in view, paired or root in ('server-root', 'bootstrap'))
 
     def test_rejects_ambiguous_profiles_missing_calls_and_stale_anchors(self):
         claim = next(c for c in CLAIMS if c['id'] == 'M4-RESOURCE-LIFETIME')
