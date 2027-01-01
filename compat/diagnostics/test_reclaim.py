@@ -129,6 +129,30 @@ class Reclamation(unittest.TestCase):
                     'cbbf2434ec59303a3500c0bc9dec5a3d6b408603492c200310ea4fcc8f93cfd1',
                 ),
             },
+            'e025172': {
+                'aarch64': (
+                    '58a9b17a61cea27b05c80ae8230990b98735a626e4674a3220ae3c10b965c3ed',
+                    '3307bc8c0cd1feb7783c2d415d145cdc430b8c1c4d3313bb3f9c224109596fad',
+                    '3ef8291e0b67abccf7ae02f615151d5e50440bcd4c1b736a3dcd99dbe69a88b9',
+                ),
+                'x86_64': (
+                    'a5c6a3ea7dab07d8699bfb2344d2dff78dd42cb3e93457f094e421fd7b7cc48c',
+                    'f354d9751cd9bd183426a6a445983b60d9aa037a774aae34d8b29d16b49bb13f',
+                    '796a379267d761b5d4c9e8dcebf2bd8c3d1455ee8d32f9a4c076b696a64188e9',
+                ),
+            },
+            '51754dc': {
+                'aarch64': (
+                    'a7cc6c8c518796fe040ae7b88673de26a6a423f81bc1085cdb86306535bc157b',
+                    '1b032b2a47f9db384afb4fc65a8d500d8b77c1e8ec8df2827bfa114a893c37f0',
+                    '885bf3a8b40ccf8b16147a12550d482ea818a61c267d05152ea5effef861fa36',
+                ),
+                'x86_64': (
+                    'fe0b3c8fcae63f0c0e3585df821e498a216ea125bf372d065958cfd7accf0336',
+                    'ab4b375684c389b1f54ce6d7f8ffe72175e242c9da676717223a955f2ab0aa7f',
+                    '0ae735504379663544bd104c3fd0db00e1f172472efd7f3b947ab12006008415',
+                ),
+            },
         }
         for revision, pins in revisions.items():
             for arch, pin in pins.items():
@@ -137,7 +161,7 @@ class Reclamation(unittest.TestCase):
                     current = report(arch, revision)
                     expected = deepcopy(prior['inputs'])
                     expected['sha256'].update(zip(('keruba', 'diagnostic', 'layout'), pin, strict=True))
-                    if revision in ('4da7c1d', '5858c7a') and arch == 'aarch64':
+                    if arch == 'aarch64' and revision != '48db0b5':
                         expected['sha256']['qemu'] = (
                             '69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37')
                     self.assertEqual(current['inputs'], expected)
