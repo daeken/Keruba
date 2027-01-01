@@ -13,6 +13,17 @@ fn main() {
     } else {
         std::env::var("KERUBA_X86_TEST").as_deref() == Ok("1")
     };
+    println!("cargo:rustc-check-cfg=cfg(keruba_xavier)");
+    let xavier = std::env::var_os("CARGO_FEATURE_XAVIER").is_some();
+    if xavier {
+        assert!(
+            !x86 && (!guest || std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64"))
+                && std::env::var_os("CARGO_FEATURE_DISK").is_none()
+                && std::env::var_os("CARGO_FEATURE_PAIRED").is_none(),
+            "Xavier requires the single-CPU AArch64 initrd profile"
+        );
+        println!("cargo:rustc-cfg=keruba_xavier");
+    }
     if x86 {
         println!("cargo:rustc-cfg=keruba_x86");
     }
@@ -30,7 +41,10 @@ fn main() {
             assert!(x86 || std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64"));
             println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__bootstrap_profile=1");
         }
-        if !file_cache {
+        if xavier {
+            println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__xavier_profile=1");
+            println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__anonymous_start=0x83e00000");
+        } else if !file_cache {
             println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__anonymous_start=0x43e00000");
         }
         println!(

@@ -12,7 +12,7 @@ pub enum Board {
     Virt,
 }
 
-fn word(s: &[u8], off: usize) -> Option<usize> {
+pub(super) fn word(s: &[u8], off: usize) -> Option<usize> {
     Some(u32::from_be_bytes(*s.get(off..)?.first_chunk::<4>()?) as usize)
 }
 
@@ -25,7 +25,7 @@ fn split_at_nul(data: &[u8]) -> Option<&[u8]> {
     data.get(..data.iter().position(|b| *b == 0)?)
 }
 
-fn includes(data: &[u8], need: &[u8]) -> bool {
+pub(super) fn includes(data: &[u8], need: &[u8]) -> bool {
     data.ends_with(&[0]) && data.split(|c| *c == 0).any(|s| s == need)
 }
 
@@ -110,7 +110,28 @@ impl<'a> Devices<'a> {
 
 /// Read only root properties and the immediate children named below.
 /// Nested nodes cannot supply a console or change the PSCI method.
+#[allow(dead_code)] // The full kernel installs a visitor instead.
 pub fn identify(blob: &[u8]) -> Option<Board> {
+    inspect(blob, &mut ())
+}
+
+/// The kernel also needs the memory map, devices and boot inputs. Keep
+/// token boundaries and the checks on direct children shared with the probe.
+pub(super) trait Visitor<'a> {
+    fn begin(&mut self, _depth: usize, _name: &[u8]) -> Option<()> {
+        Some(())
+    }
+    fn property(&mut self, _depth: usize, _name: &[u8], _value: &'a [u8]) -> Option<()> {
+        Some(())
+    }
+    fn end(&mut self, _depth: usize) -> Option<()> {
+        Some(())
+    }
+}
+
+impl Visitor<'_> for () {}
+
+pub(super) fn inspect<'a>(blob: &'a [u8], visitor: &mut impl Visitor<'a>) -> Option<Board> {
     let blob = blob.get(..length(blob)?)?;
     let structure = word(blob, 8)?;
     let strings = word(blob, 12)?;
@@ -144,16 +165,18 @@ pub fn identify(blob: &[u8]) -> Option<Board> {
                         b"psci" => Some(&mut devices.psci),
                         _ => None,
                     };
-                    if let Some(node) = &mut child {
-                        if node.replace(Node::default()).is_some() {
-                            return None;
-                        }
+                    if let Some(node) = &mut child
+                        && node.replace(Node::default()).is_some()
+                    {
+                        return None;
                     }
                 }
                 depth += 1;
+                visitor.begin(depth, name)?;
                 properties = true;
             }
             2 => {
+                visitor.end(depth)?;
                 depth = depth.checked_sub(1)?;
                 if depth < 2 {
                     child = None;
@@ -166,6 +189,7 @@ pub fn identify(blob: &[u8]) -> Option<Board> {
                 input = input.get(8..)?;
                 let value = input.get(..size)?;
                 input = input.get(size.next_multiple_of(4)..)?;
+                visitor.property(depth, name, value)?;
                 match depth {
                     1 => devices.root.field(name, value)?,
                     2 => {

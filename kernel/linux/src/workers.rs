@@ -5,12 +5,16 @@ use super::super::{
     Slice,
     handoff::{CPUS, Ticket},
 };
+#[cfg(keruba_xavier)]
+use super::runtime;
 #[cfg(feature = "bootstrap")]
 use super::switch_user;
 use super::{Registers, Table, ZERO, enable_mmu, nanos, run_user};
 #[cfg(not(feature = "bootstrap"))]
 use super::{clear, publish};
-use arch_aarch64::{cpu, psci, runtime};
+#[cfg(not(keruba_xavier))]
+use arch_aarch64::runtime;
+use arch_aarch64::{cpu, psci};
 use core::{
     arch::asm,
     ptr::addr_of_mut,

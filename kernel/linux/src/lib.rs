@@ -18,3 +18,5 @@ pub mod pvh;
 pub mod signal;
 pub mod tty;
 pub mod vfs;
+#[cfg(keruba_xavier)]
+pub mod xavier;

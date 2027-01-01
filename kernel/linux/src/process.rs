@@ -570,6 +570,11 @@ impl Kernel<'_> {
         }
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::shutdown(true);
+        #[cfg(all(keruba_xavier, not(test)))]
+        self.uart.write_args(format_args!(
+            "Keruba timer preemptions={}\n",
+            self.tick.preemptions()
+        ));
         self.uart.write_line("Keruba power down");
         memory::poweroff()
     }

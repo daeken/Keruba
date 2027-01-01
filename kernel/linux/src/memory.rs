@@ -69,6 +69,9 @@ mod text_leaf;
 #[cfg_attr(keruba_x86, path = "x86/user_leaf.rs")]
 #[cfg_attr(not(keruba_x86), path = "user_leaf.rs")]
 mod user_leaf;
+#[cfg(keruba_xavier)]
+#[path = "xavier/user_leaf.rs"]
+mod xavier_leaf;
 
 use crate::recipient::{Choice, Recipient};
 use authority::Authority;
@@ -83,7 +86,7 @@ pub(crate) use platform::with_timed_pair;
 #[cfg(not(test))]
 pub use platform::{Boot, realtime_seconds};
 use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
-#[cfg(any(test, keruba_x86))]
+#[cfg(any(test, keruba_x86, keruba_xavier))]
 pub use platform::{Tick, Uart};
 pub use platform::{counter_hz, nanos, poweroff};
 use range::LIMIT;

@@ -1,4 +1,4 @@
-// QEMU's arm64 Image entry. x0 is the physical FDT pointer. No ELF loader,
+// Arm64 Image entry. x0 is the physical FDT pointer. No ELF loader,
 // firmware or embedded initramfs. The size covers the zero-fill and stack.
 .section .linux.head, "ax"
 .global linux_start
@@ -14,6 +14,42 @@ linux_start:
 1:
     msr daifset, #15
     mrs x1, CurrentEL
+    .if {xavier}
+    // CBoot and the corresponding virt rehearsal both enter with the MMU
+    // off at EL2. No hypervisor remains. Preserve the firmware's x0.
+    cmp x1, #8
+    b.ne 9f
+    mrs x1, sctlr_el2
+    tbnz x1, #0, 9f
+    mov x1, #(1 << 31)          // HCR.RW = AArch64, no stage 2
+    msr hcr_el2, x1
+    isb
+    mov x1, #3                   // EL1 physical counter and timer
+    msr cnthctl_el2, x1
+    msr cntvoff_el2, xzr
+    msr cntp_ctl_el0, xzr
+    msr cntv_ctl_el0, xzr
+    msr cnthp_ctl_el2, xzr
+    mov x1, #0x33ff              // CPTR_EL2 RES1, FP/SIMD available
+    msr cptr_el2, x1
+    msr hstr_el2, xzr
+    msr mdcr_el2, xzr
+    mrs x1, midr_el1
+    msr vpidr_el2, x1
+    mrs x1, mpidr_el1
+    msr vmpidr_el2, x1
+    movz x1, #0x30d0, lsl #16
+    movk x1, #0x0800             // SCTLR_EL1 RES1, M/C/I clear
+    msr sctlr_el1, x1
+    mov x1, #0x3c5               // EL1h, DAIF masked
+    msr spsr_el2, x1
+    adr x1, .Lprimary_el1
+    msr elr_el2, x1
+    isb
+    eret
+.Lprimary_el1:
+    mrs x1, CurrentEL
+    .endif
     cmp x1, #4
     b.ne 9f
     mrs x1, mpidr_el1

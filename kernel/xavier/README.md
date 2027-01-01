@@ -46,3 +46,53 @@ An unexpected entry state or an unrecognized device tree parks the CPU.
 Be ready to reset the board. Use a separate boot menu entry and retain
 the working Linux option. Neither the build nor the smoke test writes
 to the board.
+
+## Linux userspace kernel
+
+The opt-in `xavier` feature builds the [Linux personality](../linux/src/main.rs)
+for the same kit. Use the [pinned BusyBox](../../compat/shell/README.md).
+The rehearsal needs QEMU 10 or newer and `fdtput` from the device tree
+compiler tools.
+
+```sh
+python3 -B scripts/xavier_linux.py --smoke --busybox /path/to/busybox
+cargo test -p keruba-linux --offline --locked --features xavier \
+    --target "$(rustc -vV | sed -n 's/^host: //p')"
+```
+
+The outputs are `target/xavier/linux/Image`, `keruba-linux.elf` and
+`initrd.cpio`. The test places the same Image at `0x80080000` in a
+QEMU virt machine with a Cortex-A72, GICv2, PL011 and PSCI via SMC.
+A three-instruction stub at the usual virt entry sets x0 to the
+device tree and branches to that Image. It tests EL2 entry, the
+EL1 MMU and timer, the EL0 init and shell, console input, memory
+drain and reset. The Tegra mailbox and firmware require the real kit.
+
+On this CBoot installation the separate, non-default stanza uses
+copies of the Image and the uncompressed newc archive under distinct
+names. Keep the existing Linux entry, kernel and initrd intact.
+
+```text
+LABEL kerubainit
+      MENU LABEL Keruba BusyBox
+      LINUX /boot/Keruba.Image
+      INITRD /boot/Keruba.cpio
+      APPEND ${cbootargs} rdinit=/init keruba.audit=memory
+```
+
+The handoff must describe one contiguous 512 MiB window from
+`0x80000000`, with no fixed firmware reservations between the image
+start and `0xa0000000`. The kernel checks the supplied device tree
+and initrd in the upper 384 MiB and lends only 64 MiB to private
+user frames. The early console uses the physical mailbox. Four
+EL1-only pages cover the console and GIC interfaces after MMU
+activation. Serial input is polled. The physical timer uses INTID 30.
+The existing tty name `ttyAMA0` is a userspace compatibility name.
+
+This first profile has one CPU, a memory filesystem and a monotonic
+clock. It has no RTC driver, persistent disk, network, GPU or video
+capture support. Wall time starts at the Unix epoch. Exiting the
+shell asks PSCI for a reset, returning control to firmware. The
+shared geometry checks still run in their original address range.
+The translation to board addresses, hardware setup and device
+drivers are outside the current formal proofs.

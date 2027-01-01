@@ -31,7 +31,8 @@ SECTIONS {
     ASSERT(__bootstrap_state_end <= 0x80000000, "bootstrap supervisor workspace exceeds reservation")
     ASSERT((SIZEOF(.bootstrap_state) != 0) == DEFINED(__bootstrap_profile),
            "bootstrap supervisor workspace does not match profile")
-    . = 0x40080000;
+    __ram_base = DEFINED(__xavier_profile) ? 0x80000000 : 0x40000000;
+    . = __ram_base + 0x80000;
     __image_start = .;
     .text : {
         KEEP(*(.linux.head))
@@ -65,10 +66,10 @@ SECTIONS {
     } :rw
     __image_size = __image_end - __image_start;
     /DISCARD/ : { *(.comment .note* .eh_frame* .ARM.exidx* .ARM.extab* .llvm_addrsig) }
-    ASSERT(linux_start == 0x40080000, "bad arm64 Image entry")
+    ASSERT(linux_start == __ram_base + 0x80000, "bad arm64 Image entry")
     /* Only small kernels use the last low block for anonymous aliases. */
     ASSERT(!DEFINED(__anonymous_start) || __image_end <= __anonymous_start,
            "kernel collides with anonymous shared frames")
-    ASSERT(__image_end <= 0x44000000, "kernel collides with user frame bank")
+    ASSERT(__image_end <= __ram_base + 0x4000000, "kernel collides with user frame bank")
     ASSERT((linux_vectors & 2047) == 0, "VBAR alignment")
 }

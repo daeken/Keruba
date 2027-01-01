@@ -1,7 +1,11 @@
 //! Trusted CPU boundary. All hardware table writes and user-pointer
 //! dereferences stay here. The Linux personality only receives checked copies.
 #![allow(unsafe_code)]
-use super::{Effect, Ledger, Memory, Perm, Registers, user_leaf};
+#[cfg(not(keruba_xavier))]
+use super::user_leaf;
+#[cfg(keruba_xavier)]
+use super::xavier_leaf as user_leaf;
+use super::{Effect, Ledger, Memory, Perm, Registers};
 #[path = "shared_leaf.rs"]
 mod shared_leaf;
 #[cfg(feature = "server-root")]
@@ -12,9 +16,14 @@ const _: () = {
     assert!(text_leaf::START as usize == layout::TEXT.start);
     assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
 };
+#[cfg(keruba_xavier)]
+#[path = "xavier/runtime.rs"]
+mod runtime;
+use arch_aarch64::cpu;
+#[cfg(not(keruba_xavier))]
 use arch_aarch64::{
     console::Uart,
-    cpu, emergency,
+    emergency,
     runtime::{self, Tick},
 };
 use core::{
@@ -22,12 +31,20 @@ use core::{
     panic::PanicInfo,
     ptr::{addr_of_mut, read_volatile, write_volatile},
 };
+#[cfg(keruba_xavier)]
+use keruba_linux::xavier::{
+    Board,
+    layout::{self, INPUTS, PAGE, POOL},
+};
+#[cfg(not(keruba_xavier))]
 use keruba_linux::{
     fdt,
     layout::{self, INPUTS, PAGE, POOL},
 };
+#[cfg(keruba_xavier)]
+pub use runtime::{Tick, Uart};
 
-global_asm!(include_str!("entry.S"));
+global_asm!(include_str!("entry.S"), xavier = const cfg!(keruba_xavier) as usize);
 
 #[path = "workers.rs"]
 mod workers;
@@ -62,6 +79,9 @@ fn panic(info: &PanicInfo<'_>) -> ! {
     if cpu::mpidr_aff0() != 0 {
         workers::fail()
     }
+    #[cfg(keruba_xavier)]
+    runtime::fatal(info);
+    #[cfg(not(keruba_xavier))]
     emergency::report("Keruba", info)
 }
 
@@ -72,6 +92,9 @@ extern "C" fn linux_fatal(slot: usize, esr: usize, pc: usize, far: usize) -> ! {
 
 pub fn poweroff() -> ! {
     cpu::full_barrier();
+    #[cfg(keruba_xavier)]
+    runtime::reset();
+    #[cfg(not(keruba_xavier))]
     arch_aarch64::psci::system_off()
 }
 
@@ -92,7 +115,7 @@ const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
 const KERNEL: u64 = ACCESS | PXN | UXN;
 const DEVICE: u64 = 0x405 | PXN | UXN;
-const SCRATCH: usize = 0x6000_0000;
+const SCRATCH: usize = layout::RAM.end;
 pub const SPACES: usize = if cfg!(feature = "server-root") {
     40
 } else {
@@ -123,6 +146,7 @@ impl Table {
         // SAFETY: as for set. Readback witnesses an actual descriptor.
         unsafe { read_volatile(&self.0[i]) }
     }
+    #[cfg(not(keruba_xavier))]
     fn devices(&mut self) {
         for base in [0x0800_0000usize, 0x0900_0000] {
             self.set(base / BLOCK, base as u64 | DEVICE);
@@ -284,7 +308,7 @@ impl BootTables {
 impl Tables {
     /// Run only before taking the RAM bank. The entire candidate pool stays
     /// unmapped. The upper, withheld input region is read-only and XN.
-    unsafe fn activate(&mut self) {
+    unsafe fn activate(&mut self, #[cfg(keruba_xavier)] board: Board) {
         map_image(&mut self.ram, &mut self.image);
         #[cfg(not(keruba_shared))]
         let end = (&raw const __image_end) as usize;
@@ -323,9 +347,20 @@ impl Tables {
         }
         self.ram
             .set((SCRATCH / BLOCK) % 512, self.scratch.descriptor());
-        self.idle.devices();
-        for user in &mut self.users {
-            user.l2.devices()
+        #[cfg(keruba_xavier)]
+        {
+            // Slot zero stays exclusively available for a temporary frame
+            // alias. Four privileged device pages live above all user VAs.
+            for (index, pa) in board.devices().into_iter().enumerate() {
+                self.scratch.set(index + 1, pa as u64 | DEVICE | 3);
+            }
+        }
+        #[cfg(not(keruba_xavier))]
+        {
+            self.idle.devices();
+            for user in &mut self.users {
+                user.l2.devices()
+            }
         }
         #[cfg(any(keruba_network, feature = "disk"))]
         {
@@ -344,7 +379,8 @@ impl Tables {
             }
         }
         self.root.set(0, self.idle.descriptor());
-        self.root.set(1, self.ram.descriptor());
+        self.root
+            .set(layout::RAM.start >> 30, self.ram.descriptor());
         #[cfg(feature = "bootstrap")]
         {
             map_supervisor(&mut self.ram, bootstrap_state());
@@ -417,12 +453,19 @@ unsafe fn enable_mmu(base: u64) {
 /// owner, which serializes access with execution and keeps its own effect log.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
+    #[cfg(keruba_xavier)]
+    // SAFETY: the sole entry has a firmware-supplied physical FDT. Check
+    // the device and RAM windows before activating any device mappings.
+    let (board, info, size) = unsafe { runtime::preflight(dtb) };
     #[cfg(not(feature = "bootstrap"))]
     // SAFETY: single boot entry after BSS initialization, no earlier reference.
     let tables = unsafe { &mut *addr_of_mut!(TABLES) };
     #[cfg(not(feature = "bootstrap"))]
     unsafe {
-        tables.activate()
+        tables.activate(
+            #[cfg(keruba_xavier)]
+            board,
+        )
     };
     #[cfg(feature = "bootstrap")]
     // SAFETY: the BSP alone owns the initialized low boot tables.
@@ -431,20 +474,29 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     unsafe {
         early.activate()
     };
+    #[cfg(not(keruba_xavier))]
     let (uart, tick) = unsafe { runtime::claim() }.expect("virt platform");
+    #[cfg(keruba_xavier)]
+    let (uart, tick) = unsafe { runtime::claim(board) };
     uart.write_args(format_args!("Keruba arm64 / FDT {dtb:#x}\n"));
     let image_end = (&raw const __image_end) as usize;
     let result = (|| {
-        #[cfg(feature = "bootstrap")]
-        let dtb_range = layout::arm_bootstrap_dtb_range;
-        #[cfg(not(feature = "bootstrap"))]
-        let dtb_range = layout::dtb_range;
-        dtb_range(dtb, 40).map_err(|_| "DTB placement")?;
-        // SAFETY: boot input range validated and mapped read-only above.
-        let size = unsafe { u32::from_be(read_volatile((dtb + 4) as *const u32)) } as usize;
-        dtb_range(dtb, size).map_err(|_| "DTB length")?;
-        let tree = unsafe { core::slice::from_raw_parts(dtb as *const u8, size) };
-        let (info, cpus) = fdt::parse_platform(tree).map_err(|_| "DTB or missing initrd")?;
+        #[cfg(keruba_xavier)]
+        let cpus = 1;
+        #[cfg(not(keruba_xavier))]
+        let (info, cpus, size) = {
+            #[cfg(feature = "bootstrap")]
+            let dtb_range = layout::arm_bootstrap_dtb_range;
+            #[cfg(not(feature = "bootstrap"))]
+            let dtb_range = layout::dtb_range;
+            dtb_range(dtb, 40).map_err(|_| "DTB placement")?;
+            // SAFETY: boot input range validated and mapped read-only above.
+            let size = unsafe { u32::from_be(read_volatile((dtb + 4) as *const u32)) } as usize;
+            dtb_range(dtb, size).map_err(|_| "DTB length")?;
+            let tree = unsafe { core::slice::from_raw_parts(dtb as *const u8, size) };
+            let (info, cpus) = fdt::parse_platform(tree).map_err(|_| "DTB or missing initrd")?;
+            (info, cpus, size)
+        };
         #[cfg(feature = "bootstrap")]
         let admit = layout::admit_arm_bootstrap;
         #[cfg(not(feature = "bootstrap"))]
@@ -589,6 +641,8 @@ fn switch_user(root: &mut Table, table: u64, idle: u64) {
 
 impl Mmu {
     pub(super) fn start_workers(&self, count: usize) {
+        #[cfg(keruba_xavier)]
+        assert_eq!(count, 1, "no secondary CPU support on Xavier");
         // SAFETY: boot CPU only, after one-time GIC setup and layout
         // validation. Both idle and worker_ram are immutable from here.
         unsafe {
@@ -634,7 +688,8 @@ impl Mmu {
     }
 }
 fn sync_code() {
-    // QEMU TCG has coherent RAM and no modeled dirty D-cache.
+    // The board cleans dirty code to PoU before withdrawing the scratch
+    // mapping. QEMU TCG has no modeled dirty D-cache.
     unsafe { asm!("dsb sy", "ic ialluis", "dsb sy", "isb", options(nostack)) };
 }
 
@@ -654,6 +709,13 @@ unsafe fn run_user(regs: &mut Registers) -> bool {
     irq != 0
 }
 
+#[cfg(keruba_xavier)]
+pub fn realtime_seconds() -> u64 {
+    // No RTC driver yet. Monotonic time uses the hardware counter.
+    0
+}
+
+#[cfg(not(keruba_xavier))]
 /// Whole seconds since the epoch from the virt board's PL031. Read at boot
 /// only, then interpolate using the monotonic counter. The device lives in
 /// the same privileged Device block as the UART.

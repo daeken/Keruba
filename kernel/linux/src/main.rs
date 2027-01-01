@@ -57,7 +57,7 @@ mod net {
     }
 }
 
-#[cfg(not(any(test, keruba_x86)))]
+#[cfg(not(any(test, keruba_x86, keruba_xavier)))]
 use arch_aarch64::{console::Uart, runtime::Tick};
 use keruba_linux::{
     fd::{Fds, Files, Target},
@@ -69,7 +69,7 @@ use keruba_linux::{
 #[cfg(test)]
 use memory::Registers;
 use memory::{Memory, ThreadContext};
-#[cfg(any(test, keruba_x86))]
+#[cfg(any(test, keruba_x86, keruba_xavier))]
 use memory::{Tick, Uart};
 
 const TASKS: usize = vfs::info::TASKS;

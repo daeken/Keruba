@@ -321,6 +321,10 @@ impl Mmu {
                 if !clean {
                     p[bytes.len()..].fill(0)
                 }
+                #[cfg(keruba_xavier)]
+                if e.text {
+                    runtime::clean_code(p);
+                }
             });
         }
         // A fork can copy temporarily hidden text. It may be executed later.
