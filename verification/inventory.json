@@ -409,7 +409,7 @@
       "use": "Arm checks the base 64 MiB pool inside a fixed 512 MiB layout. The proof starts after FDT parsing and excludes supplemental pools.",
       "scope": "kernel/linux/src/geometry.rs, fixed 512 MiB AArch64 profile",
       "status": "verified",
-      "claim": "For scalar inputs the executable plan checks bank, image, FDT and optional archive bounds and alignment, and returns the first specified error on rejection. Success yields the exact 64 MiB pool with page-disjoint input reservations. Disk root supplies no archive and receives an empty archive range. Parsing, profile selection and platform provenance are outside this proof.",
+      "claim": "For scalar inputs the executable plan checks bank, image, FDT and optional archive bounds and alignment, and returns the first specified error on rejection. Given the low-bank selector it also keeps the image out of the final 512 shared pages before the private pool. Success yields the exact 64 MiB pool with page-disjoint input reservations. Disk root supplies no archive and receives an empty archive range. Parsing, profile selection and platform provenance are outside this proof.",
       "check": "python3 -B verification/geometry/verify.py",
       "depends_on": [
         "TOOL-VERUS"

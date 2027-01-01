@@ -33,6 +33,7 @@ pub const SHARED: Range<usize> = anonymous::START..anonymous::END;
 #[cfg(not(keruba_shared))]
 const _: () = {
     assert!(IMAGE.end == SHARED.start && SHARED.end == POOL.start);
+    assert!(SHARED.start == geometry::LOW_SHARED_START);
     assert!(SHARED.start.is_multiple_of(2 * 1024 * 1024));
     assert!(SHARED.end - SHARED.start == 2 * 1024 * 1024);
     assert!(PAGE == anonymous::PAGE);
@@ -178,14 +179,11 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
     let disk_root = boot.disk_root().is_some();
     #[cfg(not(feature = "disk"))]
     let disk_root = false;
-    #[cfg(not(keruba_shared))]
-    if image_end > IMAGE.end {
-        return Err(Error::Image);
-    }
     let checked = geometry::admit(geometry::Candidate {
         ram_start: boot.ram_start,
         ram_size: boot.ram_size,
         image_end,
+        low_shared: !cfg!(keruba_shared),
         dtb,
         dtb_len: len,
         archive: (!disk_root).then_some(geometry::Extent {

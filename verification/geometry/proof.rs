@@ -40,9 +40,10 @@ mod checked {
         input.ram_start == RAM_START && input.ram_size as int == RAM_END as int - RAM_START as int
     }
 
-    spec fn image_ok(end: usize) -> bool {
-        &&& IMAGE_START < end <= IMAGE_END
-        &&& end as int % PAGE as int == 0
+    spec fn image_ok(input: Candidate) -> bool {
+        let limit = if input.low_shared { IMAGE_END as int - 2 * 1024 * 1024 } else { IMAGE_END as int };
+        &&& IMAGE_START < input.image_end <= limit
+        &&& input.image_end as int % PAGE as int == 0
     }
 
     spec fn dtb_ok(addr: usize, len: usize) -> bool {
@@ -67,7 +68,7 @@ mod checked {
     spec fn acceptance(input: Candidate) -> Result<Accepted, Error> {
         if !ram_ok(input) {
             Err(Error::Ram)
-        } else if !image_ok(input.image_end) {
+        } else if !image_ok(input) {
             Err(Error::Image)
         } else if !dtb_ok(input.dtb, input.dtb_len) {
             Err(Error::Dtb)
@@ -91,7 +92,7 @@ mod checked {
     spec fn reserved_geometry(input: Candidate, plan: Accepted) -> bool {
         let dtb_end = input.dtb as int + input.dtb_len as int;
         &&& ram_ok(input)
-        &&& image_ok(input.image_end)
+        &&& image_ok(input)
         &&& dtb_ok(input.dtb, input.dtb_len)
         &&& plan.pool.start == POOL_START
         &&& plan.pool.end == POOL_END
@@ -100,6 +101,11 @@ mod checked {
         &&& plan.pool.end as int % PAGE as int == 0
         &&& RAM_START <= IMAGE_START < input.image_end <= plan.pool.start < plan.pool.end <= RAM_END
         &&& exclusive_page(input.image_end as int) <= first_page(plan.pool.start as int)
+        &&& input.low_shared ==> {
+            &&& exclusive_page(input.image_end as int) <= first_page(LOW_SHARED_START as int)
+            &&& LOW_SHARED_START as int + 512 * PAGE as int == plan.pool.start as int
+            &&& LOW_SHARED_START as int % 0x20_0000 == 0
+        }
         &&& exclusive_page(plan.pool.end as int) <= first_page(input.dtb as int)
         &&& exclusive_page(dtb_end) <= first_page(RAM_END as int)
         &&& match input.archive {

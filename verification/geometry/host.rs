@@ -46,7 +46,15 @@ fn disjoint_byte_ranges_cannot_share_a_page() {
 fn the_inputs_can_end_at_ram_end_but_cannot_cross_it() {
     let archive = boot(INPUTS.end - PAGE, INPUTS.end);
     let dtb = archive.initrd_start - 40;
-    assert!(admit(&archive, IMAGE.end, dtb, 40).is_ok());
+    // Server reserves all but the final page of this high region for text.
+    // The archive fits on the last page. Its preceding DTB must move.
+    assert!(admit(&archive, IMAGE.end, INPUTS.start, 40).is_ok());
+    let adjacent = admit(&archive, IMAGE.end, dtb, 40);
+    if cfg!(feature = "server-root") {
+        assert_eq!(adjacent.unwrap_err(), Error::Dtb);
+    } else {
+        assert!(adjacent.is_ok());
+    }
     assert_eq!(
         admit(&archive, IMAGE.end, dtb, 48).unwrap_err(),
         Error::Conflict
@@ -75,6 +83,24 @@ fn errors_keep_the_original_early_rejection_order() {
         admit(&input, IMAGE.end, INPUTS.start, 40).unwrap_err(),
         Error::Initrd
     );
+}
+
+#[test]
+fn low_bank_is_reserved_only_in_small_images_and_ram_errors_still_win() {
+    let mut input = boot(INPUTS.start + PAGE, INPUTS.start + PAGE + 1);
+    let end = POOL.start - 2 * 1024 * 1024;
+    assert!(admit(&input, end, INPUTS.start, 40).is_ok());
+    for image in [end + PAGE, POOL.start] {
+        let plan = admit(&input, image, INPUTS.start, 40);
+        if cfg!(keruba_shared) {
+            assert_eq!(plan.unwrap().pool, POOL);
+        } else {
+            assert_eq!(plan.unwrap_err(), Error::Image);
+            assert_eq!(admit(&input, image, 0, 0).unwrap_err(), Error::Image);
+        }
+    }
+    input.ram_size -= PAGE;
+    assert_eq!(admit(&input, end + PAGE, 0, 0).unwrap_err(), Error::Ram);
 }
 
 // The former public rule is a regression oracle independent of the
@@ -127,6 +153,8 @@ fn disk_root_uses_the_common_geometry_and_requires_the_disk_feature() {
             IMAGE.start + PAGE,
             IMAGE.end - 1,
             IMAGE.end,
+            IMAGE.end + PAGE,
+            POOL.start,
             usize::MAX,
         ] {
             for addr in [

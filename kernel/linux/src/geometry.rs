@@ -11,6 +11,7 @@ macro_rules! geometry_source {
             pub(super) const RAM_END: usize = 0x6000_0000;
             pub(super) const IMAGE_START: usize = 0x4008_0000;
             pub(super) const IMAGE_END: usize = 0x4400_0000;
+            pub(super) const LOW_SHARED_START: usize = 0x43e0_0000;
             pub(super) const POOL_START: usize = IMAGE_END;
             pub(super) const POOL_END: usize = 0x4800_0000;
             pub(super) const INPUTS_START: usize = POOL_END;
@@ -36,6 +37,7 @@ macro_rules! geometry_source {
                 pub(super) ram_start: usize,
                 pub(super) ram_size: usize,
                 pub(super) image_end: usize,
+                pub(super) low_shared: bool,
                 pub(super) dtb: usize,
                 pub(super) dtb_len: usize,
                 pub(super) archive: Option<Extent>,
@@ -105,6 +107,7 @@ macro_rules! geometry_source {
                     return Err(Error::Ram);
                 }
                 if input.image_end <= IMAGE_START || input.image_end > IMAGE_END
+                    || (input.low_shared && input.image_end > LOW_SHARED_START)
                     || input.image_end % PAGE != 0
                 {
                     return Err(Error::Image);

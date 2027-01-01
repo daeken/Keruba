@@ -28,6 +28,18 @@ following revisions. Each linked suite can run several profiles.
 | [`71023b0`](../verification/results/71023b0.json) | 30 | 899 | 322 | 460 |
 | [`6b25df4`](../verification/results/6b25df4.json) | 30 | 965 | 396 | 477 |
 
+At `0b05d02` the full run stopped at a boot geometry host test. An
+early image-size check in the small kernel returned `Image` before
+`Ram` when both inputs were invalid. The incomplete log has SHA-256
+`77d31fae173f16e3039327c2d5487df2142b599c0d87c4883d88574d285ae96f`.
+The [geometry proof](../verification/geometry/README.md) now covers the
+small-image bound in the common admission function. Its focused run
+passed 27 Verus checks and 77 hosted tests across four builds. All 13
+altered implementations failed a contract. In the expanded Server test,
+the page before the final RAM page belongs to the text store. The test
+checks that an archive can end at RAM end with a separate DTB, and that
+the loader rejects a DTB in that text page.
+
 The earlier count of 302 at `71023b0` omitted 14 copy mutations and
 six leaf mutations. Both suites used different log wording. These
 totals include both. The second run includes the requeue proof.
