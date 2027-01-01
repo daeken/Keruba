@@ -432,6 +432,11 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(RUN_ERROR, "unexpected expectations"):
             classify({"expected_observation": current}, True)
 
+    def test_newc_keeps_file_ownership_separate_from_device_numbers(self):
+        archive = PACK([ENTRY("owned", 0o100640, uid=19, gid=42)])
+        self.assertEqual(archive[22:38], b"000000130000002a")
+        self.assertEqual(archive[78:94], b"0" * 16)
+
     def test_newc_is_deterministic_with_aligned_trailer(self):
         entries = [ENTRY("bin", 0o40755), ENTRY("bin/sh", 0o120777, b"busybox")]
         archive = PACK(entries)

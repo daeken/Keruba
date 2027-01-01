@@ -48,8 +48,8 @@ def header(image):
     check(words[4:] == (2, 0, 0, 0, 0x644d5241, 0), 'arm64 Image flags or magic')
 
 
-def check_smp(raw, cpus, *, physical):
-    """Validate board identity and the SMP contract without changing the recording."""
+def check_platform(raw, cpus, *, physical):
+    """Check the board, CPU identities and timer before comparing the workload."""
     check(cpus in (2, 4), 'expected 2 or 4 CPUs')
     if physical:
         name = b'Keruba / Jetson AGX Xavier / Tegra194'
@@ -69,6 +69,12 @@ def check_smp(raw, cpus, *, physical):
     expected = [f'Keruba CPU {i} affinity={affinities[i]:#x} timer=30'.encode()
                 for i in range(cpus)]
     check(lines[9:9 + cpus] == expected, 'CPU affinity or timer acknowledgement')
+    return lines
+
+
+def check_smp(raw, cpus, *, physical):
+    """Validate board identity and the SMP contract without changing the recording."""
+    lines = check_platform(raw, cpus, physical=physical)
     # The reference checker expects LF from the kernel and CRLF from
     # userspace. The board console supplies CRLF for both. Retain all
     # userspace lines, including any unexpected or failing test output.
@@ -98,7 +104,16 @@ def build(busybox, cpus):
     archive = initrd(binary)
     probes = smp_archive(binary, folder) if cpus > 1 else None
     features = 'xavier,paired' if cpus > 1 else 'xavier'
-    check(0 < len(archive) <= 16 << 20, 'initrd extent')
+    files = {'initrd.cpio': archive}
+    if probes:
+        files['smp.cpio'] = probes
+    return build_images(folder, features, files)
+
+
+def build_images(folder, features, archives):
+    for name, data in archives.items():
+        check(0 < len(data) <= 16 << 20, f'{name} extent')
+    folder.mkdir(parents=True, exist_ok=True)
     objcopy, error = llvm_tool('llvm-objcopy')
     check(objcopy, error)
     subprocess.run(['cargo', 'build', '--offline', '--locked', '--target', TARGET, '--release',
@@ -106,15 +121,12 @@ def build(busybox, cpus):
                     '--bin', 'keruba-linux'], check=True, cwd=ROOT)
     with tempfile.TemporaryDirectory(dir=folder) as work:
         temp = Path(work)
-        names = ['keruba-linux.elf', 'Image', 'initrd.cpio']
+        names = ['keruba-linux.elf', 'Image', *archives]
         shutil.copyfile(folder / TARGET / 'release/keruba-linux', temp / names[0])
         subprocess.run([objcopy, '-O', 'binary', temp / names[0], temp / 'Image'], check=True)
         header((temp / 'Image').read_bytes())
-        (temp / 'initrd.cpio').write_bytes(archive)
-        if probes:
-            check(len(probes) <= 16 << 20, 'SMP archive extent')
-            (temp / 'smp.cpio').write_bytes(probes)
-            names.append('smp.cpio')
+        for name, data in archives.items():
+            (temp / name).write_bytes(data)
         for name in names:
             path = folder / name
             os.replace(temp / name, path)
@@ -126,11 +138,8 @@ def load(path, addr):
     return ['-device', f'loader,file={str(path).replace(",", ",,")},addr={addr:#x},force-raw=on']
 
 
-def smoke(qemu, folder, cpus, *, probes=False):
-    """Enter the same Image at the same PA, on a GICv2 virt with PL011."""
-    archive = folder / ('smp.cpio' if probes else 'initrd.cpio')
-    stem = 'virt' if cpus == 1 else f'virt-{cpus}-' + ('probes' if probes else 'shell')
-    args = ARGS if cpus == 1 else f'{ARGS} keruba.cpus={cpus}'
+def rehearsal(qemu, folder, cpus, archive, stem, args):
+    """Prepare the device tree and return the EL2 rehearsal command."""
     base = [qemu, '-accel', 'tcg', '-cpu', 'cortex-a72', '-m', '2048M', '-smp', str(cpus),
             '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none',
             '-no-reboot', '-serial', 'stdio']
@@ -145,8 +154,16 @@ def smoke(qemu, folder, cpus, *, probes=False):
     jump = folder / (stem + '-entry.bin')
     jump.write_bytes(struct.pack('<III', 0xd2a00000 | ((FDT >> 16) << 5),
                                  0xd2a00001 | ((LOAD >> 16) << 5), 0xd61f0020))
-    cmd = (base + ['-machine', MACHINE, '-kernel', jump] + load(folder / 'Image', LOAD) +
-           load(tree, FDT) + load(archive, ARCHIVE))
+    return (base + ['-machine', MACHINE, '-kernel', jump] + load(folder / 'Image', LOAD) +
+            load(tree, FDT) + load(archive, ARCHIVE))
+
+
+def smoke(qemu, folder, cpus, *, probes=False):
+    """Enter the same Image at the same PA, on a GICv2 virt with PL011."""
+    archive = folder / ('smp.cpio' if probes else 'initrd.cpio')
+    stem = 'virt' if cpus == 1 else f'virt-{cpus}-' + ('probes' if probes else 'shell')
+    args = ARGS if cpus == 1 else f'{ARGS} keruba.cpus={cpus}'
+    cmd = rehearsal(qemu, folder, cpus, archive, stem, args)
     script = (b"echo xavier-serial-$((17+25))\n"
               b"i=0; while [ $i -lt 512 ]; do i=$((i+1)); done; echo loop-$i\n"
               b"exit\n")

@@ -150,6 +150,8 @@ class Entry:
     data: bytes = b""
     major: int = 0
     minor: int = 0
+    uid: int = 0
+    gid: int = 0
 
 
 def pad(buffer, alignment):
@@ -162,7 +164,7 @@ def pack_newc(entries):
         name = entry.name.encode("ascii") + b"\0"
         nlink = 2 if stat.S_ISDIR(entry.mode) else 1
         fields = (
-            inode, entry.mode, 0, 0, nlink, ARCHIVE_MTIME, len(entry.data),
+            inode, entry.mode, entry.uid, entry.gid, nlink, ARCHIVE_MTIME, len(entry.data),
             0, 0, entry.major, entry.minor, len(name), 0,
         )
         archive.extend(b"070701" + "".join(f"{field:08x}" for field in fields).encode("ascii"))

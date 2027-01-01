@@ -138,3 +138,11 @@ to the point of coherency. The workers then rely on coherent shared
 memory across the selected CPUs. The rehearsal cannot establish that
 hardware property. The [PSCI handoff](https://docs.kernel.org/arch/arm64/booting.html)
 and cache operations are outside the verified scheduler model.
+
+## Alpine minirootfs
+
+The [Alpine rehearsal](../../compat/alpine/ram/README.md) supplies the
+stock AArch64 minirootfs with a serial inittab and the native musl
+thread tests. Linux and Keruba boot the same archive. The test checks
+all four CPUs, tmpfs and proc, and an offline installation of four
+packages. The filesystem disappears on reset.
