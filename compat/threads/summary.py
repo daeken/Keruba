@@ -19,6 +19,7 @@ V5_SUITES = (*V4_SUITES, 'affinity')
 V6_SUITES = (*V5_SUITES, 'limits')
 V7_SUITES = (*V6_SUITES, 'release')
 V8_SUITES = (*V7_SUITES, 'files')
+V9_SUITES = (*V8_SUITES, 'tid')
 # Pin each generation's suite list, boot and case counts and timer setting.
 COVERAGE = {
     'keruba-thread-gate/3': (V3_SUITES, 32, 48, False),
@@ -27,6 +28,7 @@ COVERAGE = {
     'keruba-thread-gate/6': (V6_SUITES, 44, 65, True),
     'keruba-thread-gate/7': (V7_SUITES, 48, 69, True),
     'keruba-thread-gate/8': (V8_SUITES, 52, 75, True),
+    'keruba-thread-gate/9': (V9_SUITES, 56, 80, True),
 }
 SHA256 = re.compile(r'[0-9a-f]{64}')
 require = gate.require

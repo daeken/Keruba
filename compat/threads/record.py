@@ -341,8 +341,31 @@ FILES = Suite(
     binary='files1/pthread-{deb}', kernel='filesPin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+TID = Suite(
+    name='tid', result=HERE.parent / 'results/thread-tid-20270101',
+    revision='e740d5baa52eb04c7ddf8010f44be5d0ea05cccc',
+    cases=case_map('tid-fork', 'tid-exec', 'tid-clone', 'tid-set', 'tid-readonly'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'disk_sha256': '6803d4bd4bb2e24f25630444a7c31022d9c7403ab561102d128669fbf9c65899',
+            'pthread_sha256': '415a4848c98f47a3ef541b45042dc2c2d5f8381ff998e3350249937d3304647e',
+            'keruba_sha256': 'b9f013e44ab7253b0a2c131c31868a88d4afb5b617e7a5594562140e0f5c121b',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': '2f9b13fb50b87613f601029f3b5c7b7c65a7a97a219d1a702eca4818d7f22005',
+            'pthread_sha256': '348b6ca7c7f00eadfe7eb566c7e88600d89e06d9a78c9ac91ad23e0f6b828f30',
+            'keruba_sha256': 'd5d47c21469c6fea18fdec39a3d48397bd4c0ce00973545bae017a64f87def03',
+        },
+    }),
+    payload_sha='5a3465069e3c7606d4a2d5a25f4332d5a95546a821e943373673a8a76a59cf3f',
+    capture_prefix='tid1', capture_candidate='keruba', disk='tid1/{deb}/root.img',
+    binary='tid1/pthread-{deb}', kernel='tidPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 SUITES = MappingProxyType({
-    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES)
+    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES, TID)
 })
 
 

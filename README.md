@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 75 cases on 1 and 4 CPUs | 75 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 80 cases on 1 and 4 CPUs | 80 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -107,6 +107,8 @@ When a thread exits, the kernel checks whether anyone else still uses
 its address space before clearing its registered thread ID. A parent
 can share a page with a child after `fork` and still have its own address
 space. In that case the child leaves the parent's word alone.
+[Five tests](compat/thread-tid/README.md) also cover the case where
+the word is read-only. A waiting thread still wakes up.
 [A proof](verification/futex-wake/README.md#clearing-the-thread-id)
 checks when the kernel attempts the store and requests a wake.
 

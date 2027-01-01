@@ -1,0 +1,46 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready x86_64 01,02,03,04,05
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN tid-fork
+KERUBA-PTHREAD 01 STEP 01 fork child registered a marker and exited 74, parent saw the marker preserved
+KERUBA-PTHREAD 01 PASS tid-fork
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN tid-exec
+KERUBA-PTHREAD 02 STEP 01 fork child registered a marker and execed itself, parent saw exit 75 and the marker preserved
+KERUBA-PTHREAD 02 PASS tid-exec
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN tid-clone
+KERUBA-PTHREAD 03 STEP 01 CLONE_PARENT_SETTID published the live worker TID
+KERUBA-PTHREAD 03 STEP 02 CLONE_CHILD_CLEARTID cleared the word on worker exit
+KERUBA-PTHREAD 03 PASS tid-clone
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN tid-set
+KERUBA-PTHREAD 04 STEP 01 set_tid_address returned the worker TID and its exit cleared the word
+KERUBA-PTHREAD 04 PASS tid-set
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN tid-readonly
+KERUBA-PTHREAD 05 STEP 01 worker exit woke a requeued waiter and preserved the read-only shared word
+KERUBA-PTHREAD 05 PASS tid-readonly
+
+K-THREADS end 05 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1362 timer=14
+Keruba SMP cpu=1 runs=64 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=53 overlap_ns=889
+Keruba power down

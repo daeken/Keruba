@@ -242,6 +242,22 @@ passed, including requeue and a process-shared condition wait. The
 cover removing a waiter at exit, refilling the whole bank and using a
 recycled task slot with a fresh backing identity.
 
+## Thread IDs on exit and exec
+
+At `48db0b5`, a child using its own address space cleared a shared
+marker that Linux left intact. A worker whose thread ID was on a
+read-only shared page preserved the word, but a waiter timed out.
+[All four earlier runs](../compat/results/thread-tid-20270101/initial.json)
+show both differences. Each guest also passed the three control cases.
+
+At `e740d5b`, the [five exit checks](../compat/thread-tid/README.md)
+matched Linux at one and four CPUs on Arm and x86-64. The kernel now
+counts owners of the departing thread's VM after sibling cleanup and
+before waking a `vfork` parent. It can wake one waiter on a readable
+shared word even when the write fails. The [hosted tests](../kernel/linux/src/process/tests/anonymous.rs)
+also check a private waiter, a second shared waiter, leader exit before
+worker exit, and a `vfork` child on either exit or exec.
+
 ## File limits after a descriptor-table split
 
 Two new [hosted tests](../kernel/linux/src/process/tests/limits.rs)
