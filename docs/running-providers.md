@@ -104,10 +104,13 @@ obligations are tracked in `PO-M4-SPARSE`.
 
 The [process table](../kernel/linux/src/process/group.rs) records each live
 thread's slot. The [membership proof](../verification/thread-members/README.md)
-covers updates, the last member test, moving a survivor at exec and the
-comparison with a supplied list. It assumes that the caller identifies the
-group correctly and that the supplied list stays accurate while siblings
-retire. The actual cleanup loop and PID reservation remain open.
+covers updates, the last member test and moving a survivor at exec.
+The [two cleanup loops](../verification/thread-members/README.md#retiring-siblings)
+also run in both kernels. The first requests wait cancellation for
+every member before the second requests any sibling retirement.
+The proof assumes accurate slot identities and a stable projection.
+Clearing the actual wait, cleaning up resources and reserving the
+leader's slot are separate obligations.
 
 The [thread clone path](../kernel/linux/src/process/threads.rs) and
 [descriptor operations](../kernel/linux/src/system/local.rs) can create

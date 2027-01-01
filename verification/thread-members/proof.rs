@@ -26,12 +26,12 @@ macro_rules! checked_step {
 }
 
 macro_rules! checked_scan {
-    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+    ($vis:vis fn $name:ident $(<$op:ident : $bound:ident>)? ($($args:tt)*) -> ($out:ident : $ret:ty)
         [$($contract:tt)*] { $($init:tt)* }
         while [$($condition:tt)*] [$($invariants:tt)*] $body:block { $($finish:tt)* }) => {
         verus! {
             impl Members {
-                fn $name($($args)*) -> ($out: $ret) $($contract)* {
+                fn $name $(<$op: $bound>)? ($($args)*) -> ($out: $ret) $($contract)* {
                     $($init)*
                     while $($condition)* $($invariants)* $body
                     $($finish)*
@@ -59,6 +59,41 @@ impl Members {
         forall |n: usize| n < 32 ==> #[trigger] self.owns(n)
             == (n < active.len() && active[n as int])
     }
+}
+
+// Ghost bookkeeping for callbacks, independent of how the kernel
+// represents a pending futex or a reserved leader. Each flag records
+// one call and cannot be set twice. No removal may run while a wait
+// cancellation is outstanding, or receive the wrong post-removal word.
+trait SiblingOps {
+    spec fn remaining(&self) -> Seq<bool>;
+    spec fn canceled(&self) -> Seq<bool>;
+
+    fn cancel_wait(&mut self, slot: usize)
+        requires
+            slot < old(self).remaining().len(), old(self).remaining()[slot as int],
+            slot < old(self).canceled().len(), !old(self).canceled()[slot as int],
+        ensures
+            final(self).remaining() == old(self).remaining(),
+            final(self).canceled() == old(self).canceled().update(slot as int, true);
+
+    fn retire_sibling(&mut self, slot: usize, remaining: Members)
+        requires
+            slot < old(self).remaining().len(), old(self).remaining()[slot as int],
+            old(self).canceled().len() == old(self).remaining().len(),
+            forall |n: usize| n < old(self).remaining().len() && #[trigger] old(self).remaining()[n as int]
+                ==> old(self).canceled()[n as int],
+            remaining.accounts_for(old(self).remaining().update(slot as int, false)),
+            remaining.bits != 0,
+        ensures
+            final(self).remaining() == old(self).remaining().update(slot as int, false),
+            final(self).canceled() == old(self).canceled();
+}
+
+spec fn fresh<O: SiblingOps>(ops: &O, active: Seq<bool>) -> bool {
+    &&& ops.remaining() == active
+    &&& ops.canceled().len() == active.len()
+    &&& forall |n: usize| n < active.len() ==> !#[trigger] ops.canceled()[n as int]
 }
 
 // The equations below relate the executable word to the identity of
@@ -106,6 +141,21 @@ fn publish(members: Members, slot: usize, Ghost(active): Ghost<Seq<bool>>) -> (o
     out
 }
 
+proof fn checked_removal(before: Members, after: Members, active: Seq<bool>, slot: usize)
+    requires
+        before.accounts_for(active), slot < active.len(), active[slot as int],
+        after.bits == (before.bits & !(1u32 << slot)),
+    ensures
+        after.accounts_for(active.update(slot as int, false)),
+        forall |n: usize| n < 32 ==> #[trigger] after.owns(n)
+            == (n != slot && before.owns(n)),
+{
+    assert forall |n: usize| n < 32 implies #[trigger] after.owns(n)
+        == (n != slot && before.owns(n)) by {
+        remove_bit(before.bits, slot, n);
+    }
+}
+
 fn withdraw(members: Members, slot: usize, Ghost(active): Ghost<Seq<bool>>) -> (out: Members)
     requires
         members.accounts_for(active), slot < active.len(), active[slot as int],
@@ -115,12 +165,7 @@ fn withdraw(members: Members, slot: usize, Ghost(active): Ghost<Seq<bool>>) -> (
         forall |n: usize| n < 32 && n != slot ==> #[trigger] out.owns(n) == members.owns(n),
 {
     let out = members.retire(slot).unwrap();
-    proof {
-        assert forall |n: usize| n < 32 implies
-            #[trigger] out.owns(n) == (n != slot && members.owns(n)) by {
-            remove_bit(members.bits, slot, n);
-        }
-    }
+    proof { checked_removal(members, out, active, slot); }
     out
 }
 
@@ -296,43 +341,19 @@ fn first_member(leader: usize, Ghost(active): Ghost<Seq<bool>>) -> (out: Members
     out
 }
 
-// Compose the linked member operations over a stable projection of the
-// caller's group. Each sibling leaves once, the caller never leaves, and
-// the original leader slot is the only owner at exec commit.
-fn collapse(members: Members, survivor: usize, leader: usize, active: &[bool]) -> (out: Members)
+// Compose the production two-pass walk and exec promotion.
+fn collapse<O: SiblingOps>(ops: &mut O, members: Members, survivor: usize,
+                            leader: usize, active: &[bool]) -> (out: Members)
     requires
-        members.accounts_for(active@),
-        survivor < active.len(), leader < active.len(),
-        active@[survivor as int],
+        fresh(old(ops), active@), members.accounts_for(active@),
+        survivor < active.len(), leader < active.len(), active@[survivor as int],
     ensures
         out.owns(leader), out.bits == (1u32 << leader),
         forall |n: usize| n < 32 ==> #[trigger] out.owns(n) == (n == leader),
+        final(ops).canceled() == active@, only(final(ops).remaining(), survivor),
 {
-    let mut live = members;
-    let ghost mut owners = active@;
-    let mut i: usize = 0;
-    while i < active.len()
-        invariant
-            i <= active.len(), active.len() <= 32,
-            survivor < active.len(), leader < active.len(),
-            active@[survivor as int],
-            owners.len() == active.len(), live.accounts_for(owners),
-            forall |n: usize| n < active.len() ==> #[trigger] owners[n as int]
-                == (active@[n as int] && (n >= i || n == survivor)),
-        decreases active.len() - i,
-    {
-        if i != survivor && active[i] {
-            let step = leave(live, i, Ghost(owners));
-            proof {
-                assert(owners[survivor as int]);
-                assert(!step.1);
-                owners = owners.update(i as int, false);
-            }
-            live = step.0;
-        }
-        i += 1;
-    }
-    proof { assert(only(owners, survivor)); }
+    let live = members.retire_others(ops, active, survivor).unwrap();
+    let ghost owners = ops.remaining();
     let out = exec_survivor(live, survivor, leader, Ghost(owners)).unwrap();
     proof {
         let moved = owners.update(survivor as int, false).update(leader as int, true);

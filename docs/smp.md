@@ -252,8 +252,11 @@ checks process membership separately. [Thread teardown](../verification/resource
 checks the local context and matching root, then removes membership and
 both references together. It clears the pending call before disposing of
 any final objects. A private file table can close before process exit.
-A vfork child can keep the old address space live across exec. It withdraws worker proc entries before
-their leaders. The [resource proof](../verification/resource-lifetime/README.md)
+A vfork child can keep the old address space live across exec.
+During group exit or exec, the [membership walk](../verification/thread-members/README.md#retiring-siblings)
+checks the caller and slot snapshot before requesting wait cancellation
+for every live member. Only then does it retire siblings. Shutdown
+withdraws worker proc entries before their leaders. The [resource proof](../verification/resource-lifetime/README.md)
 covers the count and generation check on each supplied list and the
 effect of changing one owner. The connection to the real task table
 and the ordering with worker collection remain assumptions.

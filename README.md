@@ -429,7 +429,10 @@ A process tracks the exact slots occupied by its threads. When a worker
 replaces the program with `exec`, it takes the leader's slot and releases
 its old one. The [membership proof](verification/thread-members/README.md)
 checks this move and shows that only the last live thread can leave the
-group empty. At shutdown the kernel compares each set with the live task
+group empty. It checks that the kernel asks to cancel every futex wait
+in the group before retiring a sibling. A [test with a waiting child](kernel/linux/src/process/tests/siblings.rs)
+shows why this matters. The child receives a wakeup that a departing
+thread could have taken. At shutdown the kernel compares each set with the live task
 table, catching wrong slots even when the count is right.
 
 The kernel also counts which threads still hold

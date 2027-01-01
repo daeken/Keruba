@@ -265,22 +265,15 @@ impl Kernel<'_> {
     /// return synchronously, so no sibling can have an outstanding ticket.
     pub(super) fn retire_siblings(&mut self) {
         let group = self.task().group;
-        // No member of this group will resume a wait from the old image.
-        // An exiting sibling must not consume an external waiter's wake.
-        for task in &mut self.tasks {
-            if task.group == group {
-                task.pending.futex = None;
-            }
-        }
-        for i in 0..self.tasks.len() {
-            if i != self.current && self.tasks[i].group == group && self.tasks[i].active() {
-                self.retire_thread(i);
-                if i != group.slot {
-                    self.tasks[i] = Task::empty();
-                }
-            }
-        }
-        assert!(self.processes[group].members.sole(self.current));
+        let active: [bool; crate::TASKS] =
+            core::array::from_fn(|i| self.tasks[i].group == group && self.tasks[i].active());
+        let members = self.processes[group].members;
+        let survivor = self.current;
+        let remaining = members
+            .retire_others(self, &active, survivor)
+            .expect("wrong live thread slots");
+        assert_eq!(self.processes[group].members, remaining);
+        assert!(remaining.sole(self.current));
     }
 
     /// Commit only after loading and pinning the new image. A worker that
@@ -304,6 +297,23 @@ impl Kernel<'_> {
             self.tasks[group.slot] = survivor;
             self.current = group.slot;
             self.fs.set_caller(group.slot);
+        }
+    }
+}
+
+impl members::SiblingOps for Kernel<'_> {
+    fn cancel_wait(&mut self, slot: usize) {
+        self.tasks[slot].pending.futex = None;
+    }
+
+    fn retire_sibling(&mut self, slot: usize, remaining: Members) {
+        let group = self.task().group;
+        assert_ne!(slot, self.current);
+        assert_eq!(self.tasks[slot].group, group);
+        self.retire_thread(slot);
+        assert_eq!(self.processes[group].members, remaining);
+        if slot != group.slot {
+            self.tasks[slot] = Task::empty();
         }
     }
 }

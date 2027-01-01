@@ -832,13 +832,15 @@
         {"path": "kernel/linux/src/process/threads.rs", "anchor": "process.members.join(slot)"},
         {"path": "kernel/linux/src/process/threads.rs", "anchor": "self.process().members.sole(self.current)"},
         {"path": "kernel/linux/src/resources/detach.rs", "anchor": "members.retire(slot)"},
+        {"path": "kernel/linux/src/process/threads.rs", "anchor": ".retire_others(self, &active, survivor)"},
+        {"path": "kernel/linux/src/process/members.rs", "anchor": "ops.retire_sibling(i, live)"},
         {"path": "kernel/linux/src/process/threads.rs", "anchor": ".become_leader(self.current, group.slot)"},
         {"path": "kernel/linux/src/process/group.rs", "anchor": "process.members.matches(&active)"}
       ],
-      "use": "Publication, thread exit and exec update the set of live slots. The shutdown check compares it with the supplied group projection. Caller identity, projection and serialization are trusted.",
+      "use": "Publication, exit and exec update the live slots. Exec and group exit check the supplied membership, cancel group waits and retire the other members. Shutdown compares the same word against a fresh projection.",
       "scope": "kernel/linux/src/process/members.rs, membership updates and comparison against a supplied live task slice of at most 32 slots",
       "status": "verified",
-      "claim": "A fresh process starts with one owner. Joining or withdrawing one slot preserves every other owner. The last live thread is precisely the one whose withdrawal leaves the word empty. Moving a sole survivor to the original leader slot preserves exact ownership. The scan accepts exactly matching projections, rejecting stray high bits and oversized slices. A composition over a stable supplied projection retires all siblings without withdrawing the last member and ends with just the original leader slot occupied.",
+      "claim": "A fresh process starts with one owner. Joining or withdrawing one slot preserves every other owner. The last live thread is precisely the one whose withdrawal leaves the word empty. Moving a sole survivor to the original leader slot preserves exact ownership. The scan accepts exactly matching projections, rejecting stray high bits and oversized slices. The linked walk rejects an inconsistent projection or inactive caller before calling either adapter. Success requests cancellation exactly once per active slot before any retirement. It requests retirement once per active sibling with the precise nonempty remaining word. The survivor can then take the leader slot. Correct task projection, adapter effects and serialization are assumed.",
       "check": "python3 -B verification/thread-members/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -1353,7 +1355,7 @@
       "id": "PO-M4-THREADS",
       "state": "open",
       "scope": "kernel/linux/src/{process,process/threads,resources,scheduler,memory}.rs and compat/threads",
-      "detail": "Relate task, group, VM and descriptor ownership across clone, fork, vfork, exec, exit, wait and reuse. Show every key refers to the intended slot, every publication has an uninterrupted reservation and the supplied owner lists are complete and authoritative throughout the real transitions, including simultaneous slot changes at exec. Establish the owner and alias counts supplied to the worker reservation proof and show the scheduler and all mutation paths obey its return and access checks. Prove retirement after the last owner."
+      "detail": "Relate task, group, VM and descriptor ownership across clone, fork, vfork, exec, exit, wait and reuse. Show every key refers to the intended slot, every publication has an uninterrupted reservation and the supplied owner lists are complete and authoritative throughout the real transitions, including simultaneous slot changes at exec. Connect the two sibling callbacks to concrete wait removal and resource detach and show each callback preserves the caller and all unrelated slots. Establish the owner and alias counts supplied to the worker reservation proof and show the scheduler and all mutation paths obey its return and access checks. Prove retirement after the last owner."
     },
     {
       "id": "PO-M4-FUTEX",

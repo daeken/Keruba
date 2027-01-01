@@ -873,13 +873,13 @@ to match the checked model.
   restores the same execution identity and root with new registers.
   This assumes accurate field projections, root checks and trap registers.
 - The [thread membership suite](../verification/thread-members/README.md)
-  verified 40 items, rejected 16 altered implementations and passed 34
-  hosted process tests. It checks the exact live slots after publication,
-  withdrawal and promotion. A separate composition assumes a stable group
-  and shows that retiring every sibling preserves the caller until it
-  takes the leader's slot. Selecting the right live tasks in the kernel
-  remains open. The annotated code produced byte-identical RAM and Server
-  images to `43a679c` on both architectures.
+  verified 45 items, rejected 29 altered implementations and passed 58
+  hosted process tests. It now verifies the two loops used by `exec` and
+  group exit. The kernel checks the full membership before any changes.
+  It then requests wait cancellation once per member and retirement once
+  per sibling, in that order. The walk keeps the caller alive at every
+  step and checks the exact remaining word after each retirement. The
+  task projection and the effects of the callbacks remain open.
 - The [resource lifetime suite](../verification/resource-lifetime/README.md)
   checked 25 items at each table size, rejected 50 variants in total
   and passed 24 RAM and nine Server tests. Its detach step composes

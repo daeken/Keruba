@@ -5,6 +5,7 @@ mod anonymous;
 mod files;
 mod heap;
 mod limits;
+mod siblings;
 
 #[test]
 fn vfork_shares_memory_until_exit_but_uses_a_separate_fd_table_and_registers() {

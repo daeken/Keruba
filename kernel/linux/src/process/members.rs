@@ -3,6 +3,13 @@
 //! The set is local to one generation of the surrounding process slot.
 //! Verus expands the same methods and the same table comparison loop.
 
+/// CPU 0 pins the caller and its group for the duration of this walk.
+/// Each callback applies one decision to the real task table.
+pub(super) trait SiblingOps {
+    fn cancel_wait(&mut self, slot: usize);
+    fn retire_sibling(&mut self, slot: usize, remaining: Members);
+}
+
 macro_rules! members_source {
     ($items:ident, $step:ident, $scan:ident, $facts:ident) => {
         $items! {
@@ -123,6 +130,100 @@ macro_rules! members_source {
             }
             { true }
         }
+
+        // Cancel every group wait, including the caller's, before any
+        // robust-list or clear-child-TID wake can select a doomed sibling.
+        $scan! {
+            fn cancel_group<O: SiblingOps>(ops: &mut O, active: &[bool]) -> (out: ())
+            [
+                requires fresh(old(ops), active@), active.len() <= 32,
+                ensures final(ops).remaining() == active@,
+                        final(ops).canceled() == active@,
+            ]
+            {
+                let mut i: usize = 0;
+            }
+            while [i < active.len()]
+            [
+                invariant
+                    i <= active.len(), active.len() <= 32,
+                    ops.remaining() == active@,
+                    ops.canceled().len() == active.len(),
+                    forall |n: usize| n < active.len() ==> #[trigger] ops.canceled()[n as int]
+                        == (n < i && active@[n as int]),
+                decreases active.len() - i,
+            ]
+            {
+                if active[i] {
+                    ops.cancel_wait(i);
+                }
+                i += 1;
+            }
+            {
+                $facts! { assert(ops.canceled() =~= active@); }
+            }
+        }
+
+        // Check the whole projection before the first effect. Keep the
+        // original list stable even when releasing a vfork wakes a parent.
+        $scan! {
+            pub(super) fn retire_others<O: SiblingOps>(
+                self, ops: &mut O, active: &[bool], survivor: usize,
+            ) -> (out: Option<Self>)
+            [
+                requires fresh(old(ops), active@),
+                ensures
+                    out.is_some() == (survivor < active.len()
+                        && active@[survivor as int] && self.accounts_for(active@)),
+                    out.is_none() ==> *final(ops) == *old(ops),
+                    out.is_some() ==> final(ops).canceled() == active@,
+                    out.is_some() ==> only(final(ops).remaining(), survivor),
+                    out.is_some() ==> final(ops).remaining().len() == active.len(),
+                    out.is_some() ==> out.unwrap().accounts_for(final(ops).remaining()),
+                    out.is_some() ==> out.unwrap().bits == (1u32 << survivor),
+            ]
+            {
+                if survivor >= active.len() || !active[survivor] || !self.matches(active) {
+                    return None;
+                }
+                Self::cancel_group(ops, active);
+                let mut live = self;
+                let mut i: usize = 0;
+            }
+            while [i < active.len()]
+            [
+                invariant
+                    i <= active.len(), active.len() <= 32,
+                    survivor < active.len(), active@[survivor as int],
+                    self.accounts_for(active@),
+                    ops.canceled() == active@,
+                    ops.remaining().len() == active.len(), live.accounts_for(ops.remaining()),
+                    forall |n: usize| n < active.len() ==> #[trigger] ops.remaining()[n as int]
+                        == (active@[n as int] && (n >= i || n == survivor)),
+                decreases active.len() - i,
+            ]
+            {
+                if i != survivor && active[i] {
+                    let after = live.retire(i).unwrap();
+                    $facts! {
+                        checked_removal(live, after, ops.remaining(), i);
+                        assert(after.owns(survivor));
+                        assert(0u32 & (1u32 << survivor) == 0u32) by (bit_vector);
+                        assert(after.bits != 0);
+                    }
+                    live = after;
+                    ops.retire_sibling(i, live);
+                }
+                i += 1;
+            }
+            {
+                $facts! {
+                    assert(only(ops.remaining(), survivor));
+                    singleton(live, survivor, ops.remaining());
+                }
+                Some(live)
+            }
+        }
     };
 }
 
@@ -140,11 +241,11 @@ macro_rules! runtime_step {
 }
 
 macro_rules! runtime_scan {
-    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+    ($vis:vis fn $name:ident $(<$op:ident : $bound:ident>)? ($($args:tt)*) -> ($out:ident : $ret:ty)
         [$($contract:tt)*] { $($init:tt)* }
         while [$condition:expr] [$($invariant:tt)*] $body:block $finish:block) => {
         impl Members {
-            $vis fn $name($($args)*) -> $ret {
+            $vis fn $name $(<$op: $bound>)? ($($args)*) -> $ret {
                 $($init)*
                 while $condition $body
                 $finish
@@ -167,7 +268,72 @@ impl Members {
 
 #[cfg(test)]
 mod tests {
-    use super::Members;
+    use super::{Members, SiblingOps};
+
+    struct Recorder {
+        expected: Members,
+        canceled: Members,
+        remaining: Members,
+    }
+
+    impl SiblingOps for Recorder {
+        fn cancel_wait(&mut self, slot: usize) {
+            assert_eq!(self.expected, self.remaining);
+            self.canceled = self.canceled.join(slot).unwrap();
+        }
+
+        fn retire_sibling(&mut self, slot: usize, remaining: Members) {
+            assert_eq!(self.expected, self.canceled);
+            self.remaining = self.remaining.retire(slot).unwrap();
+            assert_eq!(self.remaining, remaining);
+        }
+    }
+
+    #[test]
+    fn both_walks_cover_sparse_and_full_groups_including_slot_31() {
+        for bits in [1u32, 1 << 31, 0xaaaa_aaaa, 0x81f0_8110, u32::MAX] {
+            let expected = Members { bits };
+            let active: [bool; 32] = core::array::from_fn(|i| bits & (1 << i) != 0);
+            for (slot, &present) in active.iter().enumerate() {
+                let mut log = Recorder {
+                    expected,
+                    canceled: Members::vacant(),
+                    remaining: expected,
+                };
+                let result = expected.retire_others(&mut log, &active, slot);
+                if present {
+                    assert_eq!(log.canceled, expected);
+                    assert!(log.remaining.sole(slot));
+                    assert_eq!(result, Some(log.remaining));
+                } else {
+                    assert_eq!(result, None);
+                    assert!(log.canceled.is_empty());
+                    assert_eq!(log.remaining, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_mismatched_projection_has_no_effect() {
+        let expected = Members::vacant().join(0).unwrap();
+        for (active, caller) in [
+            (&[true, false][..], usize::MAX),
+            (&[false, true][..], 1),
+            (&[true, true][..], 0),
+            (&[true; 33][..], 0),
+            (&[][..], 0),
+        ] {
+            let mut log = Recorder {
+                expected,
+                canceled: Members::vacant(),
+                remaining: expected,
+            };
+            assert_eq!(expected.retire_others(&mut log, active, caller), None);
+            assert!(log.canceled.is_empty());
+            assert_eq!(log.remaining, expected);
+        }
+    }
 
     #[test]
     fn publication_and_withdrawal_cover_every_pair_of_task_slots() {

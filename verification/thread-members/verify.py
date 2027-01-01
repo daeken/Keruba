@@ -29,8 +29,22 @@ MUTATIONS = (
     (SOURCE, "accept a mismatched owner", "if owned != (i < active.len() && active[i]) {",
      "if false {"),
     (SOURCE, "reject exact ownership", "{ true }", "{ false }"),
+    (SOURCE, "cancel an unrelated waiter", "if active[i] {", "if !active[i] {"),
+    (SOURCE, "cancel the first slot every time", "ops.cancel_wait(i);", "ops.cancel_wait(0);"),
+    (SOURCE, "omit one cancellation", "ops.cancel_wait(i);", "if i > 0 { ops.cancel_wait(i); }"),
+    (SOURCE, "cancel a slot twice", "ops.cancel_wait(i);", "ops.cancel_wait(i); ops.cancel_wait(i);"),
+    (SOURCE, "skip the initial owner check", " || !self.matches(active) {", " {"),
+    (SOURCE, "admit an inactive caller", " || !active[survivor] ||", " ||"),
+    (SOURCE, "retire before wait cancellation", "Self::cancel_group(ops, active);", ""),
+    (SOURCE, "retire the caller too", "if i != survivor && active[i] {", "if active[i] {"),
+    (SOURCE, "leave the old leader live", "if i != survivor && active[i] {",
+     "if i > 0 && i != survivor && active[i] {"),
+    (SOURCE, "retire the wrong slot", "ops.retire_sibling(i, live);", "ops.retire_sibling(survivor, live);"),
+    (SOURCE, "send the old member word", "ops.retire_sibling(i, live);", "ops.retire_sibling(i, self);"),
+    (SOURCE, "skip the actual cleanup call", "ops.retire_sibling(i, live);", ""),
+    (SOURCE, "return the original membership", "Some(live)", "Some(self)"),
 )
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "process::", 34)
+    verify(SOURCE, PROOF, MUTATIONS, "process::", 58)

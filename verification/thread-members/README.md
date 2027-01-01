@@ -29,21 +29,43 @@ promoting a survivor and comparing against a slice of live slots.
 - The comparison loop checks all 32 bits. A set bit beyond the end of the
   supplied slice is a mismatch. Slices longer than 32 are rejected.
 
-The composition checks relate the word to a sequence with one Boolean
-per task. Given a stable projection of one group and a live caller,
-`collapse` walks the slots in order. Each sibling withdrawal leaves at
-least the caller alive. At the end the caller can take the leader's slot,
-even when that leader had already exited.
+## Retiring siblings
+
+Group exit and `exec` use the same [two loops](../../kernel/linux/src/process/members.rs).
+The kernel takes a snapshot of which slots are live in the caller's
+group. The walk compares that projection against the entire member
+word and checks the caller before requesting any changes. An invalid
+projection or an absent caller leaves the adapter untouched.
+
+The first loop requests cancellation for every active slot exactly once,
+including the caller. This order matters when the kernel clears a thread
+ID or releases a robust mutex. A sibling that will never resume should
+not take the wake meant for a surviving waiter.
+
+The second loop requests retirement of each active sibling exactly once.
+It passes the precise membership expected after each removal. At least
+the caller is still present, even if the original leader exited earlier.
+The [kernel adapter](../../kernel/linux/src/process/threads.rs) compares
+the actual word after cleanup with that prediction. The `collapse`
+harness composes this walk with promotion into the reserved leader slot.
 
 ## Where the proof stops
 
-`collapse` is a proof harness. The real [sibling retirement loop](../../kernel/linux/src/process/threads.rs)
-also cancels waits, updates procfs and releases resources. Its choice of
-tasks, the PID and slot reservation, serialization, movement of the saved
-context and those cleanup effects still require integration proofs.
-The proof assumes an accurate, stable projection. It does not establish
-the scheduler's behavior, the population count reported through procfs
-or a correspondence between the guest binary and the Rust source.
+The verifier tracks two Boolean sequences for a fresh invocation. One
+marks slots awaiting retirement and the other records cancellation
+requests. The callback contracts permit only one cancellation per active
+slot and require all active slots to have been visited before any
+retirement. They describe the requests the kernel makes. They do not
+verify the code that clears the wait or disposes of a task. The snapshot,
+the group identity, the reservation of the leader slot, serialization and
+the physical move of a surviving context still require integration proofs.
+
+The [hosted tests](../../kernel/linux/src/process/tests/siblings.rs)
+cover sparse slots, a stopped thread, private and shared tables and a
+departed leader. One test leaves a `vfork` child waiting in a different
+group on the same word as the caller and one sibling. The child receives
+the wake when a different sibling clears its TID. Another swaps two
+membership bits and checks that even the caller's wait remains untouched.
 
 [Shutdown](../../kernel/linux/src/process.rs) compares the live task table
 with each occupied process and checks the [resource pools](../resource-lifetime/README.md)
@@ -62,6 +84,6 @@ python3 -B verification/thread-members/verify.py
 ```
 
 The runner checks the original code and requires a contract failure for
-each of 16 single changes to the implementation. It then runs the hosted
+each of 29 single changes to the implementation. It then runs the hosted
 process tests, including every ordered pair of slots, same-count mismatches
 and a worker replacing a departed leader while another group stays live.
