@@ -22,8 +22,9 @@ STAGES = {
     'first': ('76094375b2f23663a25338953780f8a75fa683a0', (4,)),
     'pilot': ('203fcd08a27adbc2cc986ff7a5cc0c08fa92cffc', (4,)),
     'weighted': ('203fcd08a27adbc2cc986ff7a5cc0c08fa92cffc', (1, 4)),
+    'worker': ('e7c85ad312f77df755de2da8be3e6cc91127acc8', (1, 4)),
 }
-INDEX = '21b1f2530b4af57a3c7eaf90b8998a6bb4373e2027e019e473ac2a86a6424fc9'
+INDEX = 'c8bce559aaae8b220f3034e08a02e5fb14d721e93e18c316cfcf3dbc4afb299f'
 
 
 def digest(data):
