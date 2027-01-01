@@ -10,7 +10,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from linked_checks import ROOT, verus_timeout
+
 CURSOR = Path("kernel/linux/src/virtqueue.rs")
 PROOF = Path("verification/virtqueue/proof.rs")
 MUTATIONS = (
@@ -59,7 +61,8 @@ def check_mutations(command, env, scratch):
             raise ValueError(f"mutation target must match exactly once: {name}")
         (scratch / CURSOR).write_text(source.replace(original, altered, 1))
         result = subprocess.run(
-            command, cwd=scratch, env=env, capture_output=True, text=True, timeout=30,
+            command, cwd=scratch, env=env, capture_output=True, text=True,
+            timeout=verus_timeout(env, default=30),
         )
         output = result.stdout + result.stderr
         if (
@@ -76,7 +79,7 @@ def main():
     verus = env.get("VERUS", "verus")
     host = version_details(env, verus)
     command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(PROOF)]
-    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=30)
+    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=verus_timeout(env, default=30))
     with TemporaryDirectory(prefix="keruba-virtqueue-") as directory:
         scratch = Path(directory)
         check_mutations(command, env, scratch)

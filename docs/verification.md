@@ -71,8 +71,11 @@ linked into images](../verification/verify.py), including their native
 tests and negative controls. The full command runs these first,
 then the standalone proofs and the compiler attribution tests.
 
-Some linked suites limit each Verus process to 60 seconds. For a slow
-VM, set `KERUBA_VERUS_TIMEOUT=300` to give these invocations five
+The [VirtIO queue suite](../verification/virtqueue/README.md) allows
+30 seconds per Verus process by default. Other timed linked proofs
+allow 60 seconds. Older checkouts of the queue suite used a fixed
+30 seconds even in slow guests. In current checkouts, set
+`KERUBA_VERUS_TIMEOUT=300` to give these invocations five
 minutes each. This changes only the runner's wall clock limit. The
 solver settings, proof inputs, expected contract failures and compiler
 timeouts stay the same. A timeout always fails the run.

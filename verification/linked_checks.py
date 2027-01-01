@@ -15,9 +15,9 @@ CONTRACT_FAILURE = re.compile(
 )
 
 
-def verus_timeout(env):
+def verus_timeout(env, *, default=60):
     """Bound elapsed time per verifier process independently of the solver budget."""
-    seconds = int(env.get("KERUBA_VERUS_TIMEOUT", "60"))
+    seconds = int(env.get("KERUBA_VERUS_TIMEOUT", default))
     if seconds <= 0:
         raise ValueError("KERUBA_VERUS_TIMEOUT must be a positive number of seconds")
     return seconds

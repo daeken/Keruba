@@ -445,6 +445,8 @@ class LinkedTests(unittest.TestCase):
 
     def test_slow_guest_timeout_is_explicit_and_bounded(self):
         self.assertEqual(linked_checks.verus_timeout({}), 60)
+        self.assertEqual(linked_checks.verus_timeout({}, default=30), 30)
+        self.assertEqual(linked_checks.verus_timeout({'KERUBA_VERUS_TIMEOUT': '300'}, default=30), 300)
         self.assertEqual(linked_checks.verus_timeout({'KERUBA_VERUS_TIMEOUT': '300'}), 300)
         suite = 'futex-wake'
         steps = linked.commands(suite, 'x86_64')
