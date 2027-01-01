@@ -113,6 +113,8 @@ class ArchivedReportTests(unittest.TestCase):
          '6699376180bacffa0bafbb2e22013c82b2cf3070ba7b711a56a9837d17d2c28a'),
         ('48db0b5', 8, 'x86_64',
          '6cd0b9ed3ecd4bf7ab6d8e69213944aa2a2c0de69a6c7b1c1958e7380fa3f63a'),
+        ('e740d5b', 9, 'aarch64',
+         'b9f013e44ab7253b0a2c131c31868a88d4afb5b617e7a5594562140e0f5c121b'),
         ('e740d5b', 9, 'x86_64',
          'd5d47c21469c6fea18fdec39a3d48397bd4c0ce00973545bae017a64f87def03'),
         ('5858c7a', 10, 'x86_64',
@@ -133,7 +135,9 @@ class ArchivedReportTests(unittest.TestCase):
                 self.assertEqual(report['schema'], schema)
                 self.assertEqual(report['inputs']['kernels']['keruba'], kernel)
                 _, native, glibc, _ = summary.COVERAGE[schema]
-                self.assertEqual(summary.validate(report), {
+                if version >= 13:
+                    self.assertTrue(report['build']['git_commit'].startswith(revision))
+                self.assertEqual(summary.validate(report, require_provenance=version >= 13), {
                     'arch': arch, 'native_boots': native, 'server_boots': 32,
                     'glibc_cases': glibc, 'musl_cases': 6,
                 })

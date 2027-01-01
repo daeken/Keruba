@@ -295,11 +295,12 @@ six [waitable shared VM cases](../thread-vm/README.md), for 86 glibc and
 six musl cases in each comparison. Replaying the 92 boots, including the
 disk checks and cross-kernel reboots, reproduced the report byte for byte.
 
-At `e740d5b` the [x86-64 run](thread-gate-e740d5b/x86_64.json)
-passed all 56 native and 32 offline Server boots on KVM. Version 9
+At `e740d5b` the [Arm run](thread-gate-e740d5b/aarch64.json) under TCG
+and the [x86-64 run](thread-gate-e740d5b/x86_64.json) under KVM
+each passed all 56 native and 32 offline Server boots. Version 9
 includes the five [thread ID cleanup cases](../thread-tid/README.md),
 bringing the totals to 80 glibc and six musl cases. Independent replay
-of the captured runs reproduced the report byte for byte.
+of the captured runs reproduced both reports byte for byte.
 
 At `48db0b5` the [x86-64 run](thread-gate-48db0b5/x86_64.json)
 passed 52 native and 32 offline Server boots under KVM. Version 8 adds
