@@ -212,16 +212,39 @@ impl Pipe {
     }
 }
 
+/// The process retains this value after its last descriptor table closes.
+/// Keep the packed representation and validation the same in either state.
+#[derive(Clone, Copy)]
+pub struct FileLimit([u16; 2]);
+
+impl FileLimit {
+    pub fn pair(self) -> (u64, u64) {
+        let [soft, hard] = self.0;
+        (u64::from(soft), u64::from(hard))
+    }
+
+    pub fn set(&mut self, soft: u64, hard: u64) -> Result<()> {
+        if soft > hard {
+            return Err(EINVAL);
+        }
+        if hard > MAX_FDS as u64 {
+            return Err(EPERM);
+        }
+        self.0 = [soft as u16, hard as u16];
+        Ok(())
+    }
+}
+
 pub struct Fds {
     entries: [Option<Descriptor>; MAX_FDS],
-    nofile: [u16; 2],
+    pub limit: FileLimit,
     record_owner: i32,
 }
 impl Fds {
     pub const fn new() -> Self {
         Self {
             entries: [None; MAX_FDS],
-            nofile: [MAX_FDS as u16; 2],
+            limit: FileLimit([MAX_FDS as u16; 2]),
             record_owner: 0,
         }
     }
@@ -237,23 +260,15 @@ impl Fds {
     }
 
     pub fn nofile(&self) -> (u64, u64) {
-        let [soft, hard] = self.nofile;
-        (u64::from(soft), u64::from(hard))
+        self.limit.pair()
     }
 
     pub fn set_nofile(&mut self, soft: u64, hard: u64) -> Result<()> {
-        if soft > hard {
-            return Err(EINVAL);
-        }
-        if hard > MAX_FDS as u64 {
-            return Err(EPERM);
-        }
-        self.nofile = [soft as u16, hard as u16];
-        Ok(())
+        self.limit.set(soft, hard)
     }
 
     fn allocation_end(&self) -> usize {
-        usize::from(self.nofile[0])
+        self.nofile().0 as usize
     }
 }
 impl Default for Fds {
@@ -603,7 +618,7 @@ impl Files {
         }
         Ok(Fds {
             entries: fds.entries,
-            nofile: fds.nofile,
+            limit: fds.limit,
             record_owner: 0,
         })
     }

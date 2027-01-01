@@ -67,6 +67,28 @@ impl Kernel<'_> {
         self.prlimit(0, resource, set, 0)
     }
 
+    // The original leader slot is reserved until wait. If that thread
+    // exited first, its siblings still share the one live descriptor table.
+    // On final exit the process keeps only the values, never a table key.
+    fn descriptor_limit(&mut self, target: usize) -> &mut keruba_linux::fd::FileLimit {
+        let task = &self.tasks[target];
+        let active = match task.state {
+            State::LeaderExited(_) => self
+                .tasks
+                .iter()
+                .find(|peer| peer.group == task.group && peer.active())
+                .expect("departed leader has a live peer"),
+            State::Zombie(_) => {
+                return self.processes[task.group]
+                    .exited_nofile
+                    .as_mut()
+                    .expect("zombie has released its last descriptor table");
+            }
+            _ => task,
+        };
+        &mut self.tables[active.fd_table].limit
+    }
+
     pub(super) fn prlimit(
         &mut self,
         pid: i32,
@@ -86,10 +108,7 @@ impl Kernel<'_> {
         let previous = if resource == RLIMIT_STACK {
             self.processes[group].stack_limit.pair()
         } else if resource == RLIMIT_NOFILE {
-            self.tables
-                .get(self.tasks[task].fd_table)
-                .ok_or(ESRCH)?
-                .nofile()
+            self.descriptor_limit(task).pair()
         } else {
             let fixed = fixed_limit(resource)?;
             (fixed, fixed)
@@ -111,7 +130,7 @@ impl Kernel<'_> {
                 if requested.1 > previous.1 {
                     self.task().caps.require(super::caps::SYS_RESOURCE)?;
                 }
-                self.tables[self.tasks[task].fd_table].set_nofile(requested.0, requested.1)?;
+                self.descriptor_limit(task).set(requested.0, requested.1)?;
             } else if requested != previous {
                 return Err(EPERM);
             }

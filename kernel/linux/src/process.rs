@@ -390,13 +390,14 @@ impl Kernel<'_> {
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::canceled(i);
         let task = &mut self.tasks[i];
+        let process = &mut self.processes[task.group];
         if let Some(mut fds) = self.tables.release(task.fd_table) {
+            assert!(process.exited_nofile.replace(fds.limit).is_none());
             self.files
                 .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
                 .unwrap();
         }
         task.fd_table = crate::resources::Key::NONE;
-        let process = &mut self.processes[task.group];
         process.departed.add(task.usage);
         process.members = process.members.retire(i).expect("slot owns a live thread");
         if process.members.is_empty() {

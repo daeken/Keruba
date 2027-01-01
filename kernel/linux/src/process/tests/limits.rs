@@ -161,3 +161,44 @@ fn worker_exec_sizes_only_the_next_stack_and_failed_load_preserves_siblings() {
         k.drain_tasks();
     }
 }
+
+#[test]
+fn nofile_survives_leader_exit_and_table_reuse_until_wait_reaps_the_process() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    fn nofile(k: &mut Kernel<'_>, pid: usize, set: usize) -> Result<(usize, usize)> {
+        syscall(k, (261, 302), [pid, 7, set, PAIR, 0, 0])?;
+        Ok(load(k, PAIR))
+    }
+    let initial = nofile(&mut k, 0, 0).unwrap();
+    assert_eq!(fork(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    let first = k.task().fd_table;
+    assert_eq!(spawn(&mut k), Ok(3));
+    k.exit_thread(0);
+    switch_to(&mut k, 2);
+    assert!(k.task().fd_table == first);
+    store(&mut k, 7, initial.1);
+    assert_eq!(nofile(&mut k, 2, PAIR), Ok(initial));
+    assert_eq!(nofile(&mut k, 3, 0), Ok((7, initial.1)));
+    assert_eq!(k.fds().nofile().0, 7);
+    k.exit_current(0);
+    switch_to(&mut k, 0);
+    assert!(k.tables.get(first).is_none());
+    k.assert_task_ownership();
+    assert_eq!(nofile(&mut k, 3, 0), Err(3));
+    assert_eq!(fork(&mut k), Ok(4));
+    let reused = k.tasks[2].fd_table;
+    assert_eq!(first.identity().0, reused.identity().0);
+    assert!(first != reused);
+    store(&mut k, 4, 5);
+    assert_eq!(nofile(&mut k, 2, PAIR), Ok((7, initial.1)));
+    assert_eq!(nofile(&mut k, 2, 0), Ok((4, 5)));
+    assert_eq!(nofile(&mut k, 4, 0), Ok(initial));
+    assert_eq!(nofile(&mut k, 0, 0), Ok(initial));
+    assert_eq!(wait4(&mut k, 2, USER, 0), Ok(2));
+    assert_eq!(nofile(&mut k, 2, 0), Err(3));
+    assert_eq!(fork(&mut k), Ok(5));
+    assert_eq!(nofile(&mut k, 5, 0), Ok(initial));
+    k.drain_tasks();
+}
