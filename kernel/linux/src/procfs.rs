@@ -379,6 +379,20 @@ impl Task {
     }
 }
 
+#[cfg(keruba_network)]
+fn net_dev(text: &mut Text, stats: Option<crate::net::LinkStats>) -> fmt::Result {
+    text.push(b"Inter-|   Receive                                                |  Transmit\n")?;
+    text.push(b" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n")?;
+    if let Some(stats) = stats {
+        writeln!(
+            text,
+            "  eth0: {:7} {:7} 0 0 0 0 0 0 {:7} {:7} {} 0 0 0 0 0",
+            stats.rx_bytes, stats.rx_packets, stats.tx_bytes, stats.tx_packets, stats.tx_errors
+        )?;
+    }
+    Ok(())
+}
+
 impl Kernel<'_> {
     fn terminal(&self, sid: i32) -> (usize, i32) {
         if sid > 0 && self.tty.session == sid {
@@ -394,6 +408,10 @@ impl Kernel<'_> {
         let mut text = Text::new();
         match info {
             Info::Process(_) | Info::Descriptors(_) | Info::Tasks => return Err(21),
+            #[cfg(keruba_network)]
+            Info::NetDirectory => return Err(21),
+            #[cfg(keruba_network)]
+            Info::NetDev => net_dev(&mut text, self.net.link_stats()),
             #[cfg(feature = "disk")]
             Info::Mounts => return mounts::read(&self.fs, &self.mounts, offset, out, false),
             #[cfg(feature = "large-root")]
@@ -492,6 +510,51 @@ impl Kernel<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(keruba_network)]
+    #[test]
+    fn proc_net_dev_uses_linux_columns_and_omits_absent_interfaces() {
+        let mut text = Text::new();
+        net_dev(&mut text, None).unwrap();
+        let headers = str::from_utf8(&text.bytes[..text.len]).unwrap();
+        assert_eq!(headers.lines().count(), 2);
+        assert!(headers.starts_with("Inter-|"));
+        assert!(!headers.contains("eth0"));
+
+        let mut text = Text::new();
+        net_dev(
+            &mut text,
+            Some(crate::net::LinkStats {
+                rx_bytes: u64::MAX,
+                rx_packets: 123,
+                tx_bytes: 456,
+                tx_packets: 7,
+                tx_errors: 1,
+            }),
+        )
+        .unwrap();
+        let mut chunk = [0; 13];
+        let mut data = std::vec::Vec::new();
+        loop {
+            let n = slice_at(&text.bytes[..text.len], data.len() as u64, &mut chunk);
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&chunk[..n]);
+        }
+        let output = str::from_utf8(&data).unwrap();
+        let (name, counters) = output.lines().nth(2).unwrap().split_once(':').unwrap();
+        assert_eq!(name.trim(), "eth0");
+        let counters: std::vec::Vec<u64> = counters
+            .split_ascii_whitespace()
+            .map(|field| field.parse().unwrap())
+            .collect();
+        assert_eq!(
+            counters,
+            [u64::MAX, 123, 0, 0, 0, 0, 0, 0, 456, 7, 1, 0, 0, 0, 0, 0]
+        );
+        assert!(output.ends_with('\n'));
+    }
 
     #[test]
     fn meminfo_uses_kib_and_can_be_read_in_chunks() {

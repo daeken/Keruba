@@ -19,8 +19,9 @@ impl Ethernet for Nic {
         true
     }
 
-    fn transmit(&mut self, frame: &[u8]) {
-        Nic::transmit(self, frame)
+    fn transmit(&mut self, frame: &[u8]) -> bool {
+        Nic::transmit(self, frame);
+        true
     }
 
     fn stop(&mut self) {

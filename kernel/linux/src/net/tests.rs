@@ -3,8 +3,10 @@
 
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
-use super::{link::Link, *};
-#[cfg(feature = "xavier-ethernet")]
+use super::{
+    link::{Driver, Link},
+    *,
+};
 use smoltcp::phy::{Device, RxToken, TxToken};
 
 const LOCAL_IP: [u8; 4] = [192, 0, 2, 15];
@@ -103,7 +105,7 @@ struct Peer<'a> {
 
 impl<'a> Peer<'a> {
     fn new(nic: Nic, storage: &'a mut [SocketStorage<'a>]) -> Self {
-        let mut nic = Link::Virtio(nic);
+        let mut nic = Link::new(Driver::Virtio(nic));
         let mac = EthernetAddress([0x02, 0, 0, 0, 0, 2]);
         let ticks = memory::nanos();
         let mut iface = Interface::new(Config::new(mac.into()), &mut nic, now(ticks));
@@ -185,7 +187,7 @@ fn bind_checks_local_addresses_port_collisions_and_transport_namespaces() {
     let seed = provider.seed().unwrap().unwrap();
     assert_eq!(seed, core::array::from_fn(|i| i as u8 + 8));
     provider.stop();
-    assert!(matches!(&provider.devices.link, Link::Virtio(nic) if nic.stopped));
+    assert!(matches!(&provider.devices.link.driver, Driver::Virtio(nic) if nic.stopped));
     assert_eq!(provider.entropy(&mut [0]), Err(19));
 }
 
@@ -410,12 +412,56 @@ mod client;
 #[path = "tests/datagram.rs"]
 mod datagram;
 
+#[test]
+fn ethernet_frame_counters_are_local_to_each_link() {
+    let (nic, peer) = Nic::pair();
+    let mut first = Link::new(Driver::Virtio(nic));
+    let mut second = Link::new(Driver::Virtio(peer));
+    let t = Instant::ZERO;
+    assert_eq!(first.stats(), Some(LinkStats::default()));
+    assert!(first.receive(t).is_none());
+
+    assert!(first.transmit(t).is_some());
+    assert_eq!(first.stats(), Some(LinkStats::default()));
+    first
+        .transmit(t)
+        .unwrap()
+        .consume(60, |frame| frame.fill(0x4a));
+    let (rx, tx) = second.receive(t).unwrap();
+    rx.consume(|frame| assert_eq!(frame, &[0x4a; 60]));
+    tx.consume(128, |frame| frame.fill(0xa4));
+    let (rx, _) = first.receive(t).unwrap();
+    rx.consume(|frame| assert_eq!(frame, &[0xa4; 128]));
+
+    assert_eq!(
+        first.stats(),
+        Some(LinkStats {
+            rx_packets: 1,
+            rx_bytes: 128,
+            tx_packets: 1,
+            tx_bytes: 60,
+            tx_errors: 0,
+        })
+    );
+    assert_eq!(
+        second.stats(),
+        Some(LinkStats {
+            rx_packets: 1,
+            rx_bytes: 60,
+            tx_packets: 1,
+            tx_bytes: 128,
+            tx_errors: 0,
+        })
+    );
+}
+
 #[cfg(feature = "xavier-ethernet")]
 #[test]
 fn physical_device_uses_its_mac_and_preserves_receive_while_tx_is_busy() {
     #[derive(Default)]
     struct State {
         busy: bool,
+        reject_transmit: bool,
         received: usize,
         sent: Vec<u8>,
         stopped: bool,
@@ -435,8 +481,13 @@ fn physical_device_uses_its_mac_and_preserves_receive_while_tx_is_busy() {
         fn can_transmit(&mut self) -> bool {
             !self.0.borrow().busy
         }
-        fn transmit(&mut self, frame: &[u8]) {
-            self.0.borrow_mut().sent.extend_from_slice(frame);
+        fn transmit(&mut self, frame: &[u8]) -> bool {
+            let mut state = self.0.borrow_mut();
+            if state.reject_transmit {
+                return false;
+            }
+            state.sent.extend_from_slice(frame);
+            true
         }
         fn stop(&mut self) {
             self.0.borrow_mut().stopped = true;
@@ -468,6 +519,19 @@ fn physical_device_uses_its_mac_and_preserves_receive_while_tx_is_busy() {
     tx.consume(64, |frame| frame.fill(0x64));
     assert_eq!(state.borrow().received, 1);
     assert_eq!(state.borrow().sent, &[0x64; 64]);
+    state.borrow_mut().reject_transmit = true;
+    nic.transmit(t).unwrap().consume(128, |_| ());
+    assert_eq!(state.borrow().sent, &[0x64; 64]);
+    assert_eq!(
+        net.link_stats(),
+        Some(LinkStats {
+            rx_packets: 1,
+            rx_bytes: 14,
+            tx_packets: 1,
+            tx_bytes: 64,
+            tx_errors: 1,
+        })
+    );
 
     net.stop();
     assert!(state.borrow().stopped);
@@ -480,6 +544,7 @@ fn missing_physical_device_leaves_network_down_without_requiring_entropy() {
     let mut storage = Box::new(Storage::empty());
     let mut net = Network::new(Devices::offline(), &mut storage);
     assert_eq!(net.mac(), Err(19));
+    assert_eq!(net.link_stats(), None);
     assert_eq!(net.configure(LOCAL_IP, MASK, true), Err(19));
     assert!(!net.up());
     assert_eq!(net.seed(), Ok(None));

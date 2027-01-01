@@ -7,9 +7,9 @@ mod client;
 #[cfg(keruba_net_client)]
 pub(crate) use client::ConnectWait;
 mod link;
-pub(crate) use link::Devices;
 #[cfg(feature = "xavier-ethernet")]
 pub(crate) use link::Ethernet;
+pub(crate) use link::{Devices, LinkStats};
 #[cfg(feature = "xavier-ethernet")]
 mod dhcp;
 #[cfg(test)]
@@ -226,7 +226,7 @@ impl<'a> Network<'a> {
     }
     #[cfg(feature = "xavier-ethernet")]
     pub fn physical(&self) -> bool {
-        matches!(self.devices.link, link::Link::Xavier(_))
+        matches!(self.devices.link.driver, link::Driver::Xavier(_))
     }
     pub fn entropy(&mut self, out: &mut [u8]) -> Result<()> {
         match &mut self.devices.rng {
@@ -251,6 +251,9 @@ impl<'a> Network<'a> {
     }
     pub fn mac(&self) -> Result<[u8; 6]> {
         self.devices.link.mac().ok_or(NO_DEVICE)
+    }
+    pub(crate) fn link_stats(&self) -> Option<LinkStats> {
+        self.devices.link.stats()
     }
     pub fn ip(&self) -> [u8; 4] {
         self.addr

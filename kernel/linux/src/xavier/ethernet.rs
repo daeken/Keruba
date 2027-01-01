@@ -76,10 +76,12 @@ impl Ethernet for Driver {
     fn can_transmit(&mut self) -> bool {
         self.0.can_transmit()
     }
-    fn transmit(&mut self, data: &[u8]) {
-        if !self.0.transmit(data) {
+    fn transmit(&mut self, data: &[u8]) -> bool {
+        let queued = self.0.transmit(data);
+        if !queued {
             self.0.counts.tx_errors += 1;
         }
+        queued
     }
     fn stop(&mut self) {
         let status = self.0.status();

@@ -21,13 +21,23 @@ pub(crate) trait Ethernet {
     fn receive(&mut self, out: &mut [u8; FRAME_BYTES]) -> Option<usize>;
     /// A true result guarantees the next transmit call can accept one frame.
     fn can_transmit(&mut self) -> bool;
-    /// Copy the supplied frame before returning. The driver owns DMA buffers.
-    fn transmit(&mut self, frame: &[u8]);
+    /// Copy the supplied frame before returning. Return whether it was queued.
+    /// The driver owns DMA buffers.
+    fn transmit(&mut self, frame: &[u8]) -> bool;
     /// Quiesce the controller and its DMA before the platform powers off.
     fn stop(&mut self);
 }
 
-pub(crate) enum Link {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LinkStats {
+    pub rx_packets: u64,
+    pub rx_bytes: u64,
+    pub tx_packets: u64,
+    pub tx_bytes: u64,
+    pub tx_errors: u64,
+}
+
+pub(super) enum Driver {
     Virtio(Nic),
     #[cfg(feature = "xavier-ethernet")]
     Xavier(&'static mut dyn Ethernet),
@@ -35,14 +45,34 @@ pub(crate) enum Link {
     Offline,
 }
 
+pub(crate) struct Link {
+    pub(super) driver: Driver,
+    stats: LinkStats,
+}
+
 impl Link {
+    pub(super) fn new(driver: Driver) -> Self {
+        Self {
+            driver,
+            stats: LinkStats::default(),
+        }
+    }
+
+    pub(super) fn stats(&self) -> Option<LinkStats> {
+        #[cfg(feature = "xavier-ethernet")]
+        if matches!(self.driver, Driver::Offline) {
+            return None;
+        }
+        Some(self.stats)
+    }
+
     pub(super) fn mac(&self) -> Option<[u8; 6]> {
-        match self {
-            Self::Virtio(_) => Some(VIRTIO_MAC),
+        match &self.driver {
+            Driver::Virtio(_) => Some(VIRTIO_MAC),
             #[cfg(feature = "xavier-ethernet")]
-            Self::Xavier(nic) => Some(nic.mac()),
+            Driver::Xavier(nic) => Some(nic.mac()),
             #[cfg(feature = "xavier-ethernet")]
-            Self::Offline => None,
+            Driver::Offline => None,
         }
     }
 
@@ -52,45 +82,60 @@ impl Link {
     }
 
     fn receive_frame(&mut self, out: &mut [u8; FRAME_BYTES]) -> Option<usize> {
-        match self {
-            Self::Virtio(nic) => nic.receive(out),
+        let len = match &mut self.driver {
+            Driver::Virtio(nic) => nic.receive(out),
             #[cfg(feature = "xavier-ethernet")]
-            Self::Xavier(nic) => nic.receive(out),
+            Driver::Xavier(nic) => nic.receive(out),
             #[cfg(feature = "xavier-ethernet")]
-            Self::Offline => None,
+            Driver::Offline => None,
+        }?;
+        if !(HEADER_BYTES..=out.len()).contains(&len) {
+            return None;
         }
+        self.stats.rx_packets = self.stats.rx_packets.saturating_add(1);
+        self.stats.rx_bytes = self.stats.rx_bytes.saturating_add(len as u64);
+        Some(len)
     }
 
     fn can_transmit(&mut self) -> bool {
-        match self {
-            Self::Virtio(_) => true,
+        match &mut self.driver {
+            Driver::Virtio(_) => true,
             #[cfg(feature = "xavier-ethernet")]
-            Self::Xavier(nic) => nic.can_transmit(),
+            Driver::Xavier(nic) => nic.can_transmit(),
             #[cfg(feature = "xavier-ethernet")]
-            Self::Offline => false,
+            Driver::Offline => false,
         }
     }
 
     fn transmit_frame(&mut self, frame: &[u8]) {
-        match self {
-            Self::Virtio(nic) => nic.transmit(frame),
+        let queued = match &mut self.driver {
+            Driver::Virtio(nic) => {
+                nic.transmit(frame);
+                true
+            }
             #[cfg(feature = "xavier-ethernet")]
-            Self::Xavier(nic) => nic.transmit(frame),
+            Driver::Xavier(nic) => nic.transmit(frame),
             #[cfg(feature = "xavier-ethernet")]
-            Self::Offline => unreachable!("offline link cannot issue a TX token"),
+            Driver::Offline => unreachable!("offline link cannot issue a TX token"),
+        };
+        if queued {
+            self.stats.tx_packets = self.stats.tx_packets.saturating_add(1);
+            self.stats.tx_bytes = self.stats.tx_bytes.saturating_add(frame.len() as u64);
+        } else {
+            self.stats.tx_errors = self.stats.tx_errors.saturating_add(1);
         }
     }
 
     fn stop(&mut self) {
-        match self {
-            Self::Virtio(nic) => nic.stop(),
+        match &mut self.driver {
+            Driver::Virtio(nic) => nic.stop(),
             #[cfg(feature = "xavier-ethernet")]
-            Self::Xavier(nic) => {
+            Driver::Xavier(nic) => {
                 nic.stop();
-                *self = Self::Offline;
+                self.driver = Driver::Offline;
             }
             #[cfg(feature = "xavier-ethernet")]
-            Self::Offline => (),
+            Driver::Offline => (),
         }
     }
 }
@@ -103,7 +148,7 @@ pub(crate) struct Devices {
 impl From<(Nic, Rng)> for Devices {
     fn from((nic, rng): (Nic, Rng)) -> Self {
         Self {
-            link: Link::Virtio(nic),
+            link: Link::new(Driver::Virtio(nic)),
             rng: Some(rng),
         }
     }
@@ -113,7 +158,7 @@ impl Devices {
     #[cfg(feature = "xavier-ethernet")]
     pub(crate) fn xavier(nic: &'static mut dyn Ethernet) -> Self {
         Self {
-            link: Link::Xavier(nic),
+            link: Link::new(Driver::Xavier(nic)),
             rng: None,
         }
     }
@@ -121,7 +166,7 @@ impl Devices {
     #[cfg(feature = "xavier-ethernet")]
     pub(crate) fn offline() -> Self {
         Self {
-            link: Link::Offline,
+            link: Link::new(Driver::Offline),
             rng: None,
         }
     }
@@ -162,9 +207,7 @@ impl Device for Link {
         }
         let mut frame = [0; FRAME_BYTES];
         let len = self.receive_frame(&mut frame)?;
-        (HEADER_BYTES..=FRAME_BYTES)
-            .contains(&len)
-            .then_some((Rx(frame, len), Tx(self)))
+        Some((Rx(frame, len), Tx(self)))
     }
 
     fn transmit(&mut self, _: Instant) -> Option<Tx<'_>> {

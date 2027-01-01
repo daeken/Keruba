@@ -74,7 +74,12 @@ const MEMINFO: usize = VERSION + 1;
 const THREAD_SELF: usize = MEMINFO + 1;
 const LISTS: usize = THREAD_SELF + 1;
 const MEMBERS: usize = LISTS + TASKS;
-pub(super) const SLOTS: usize = MEMBERS + WIDTH * TASKS;
+const TASK_END: usize = MEMBERS + WIDTH * TASKS;
+#[cfg(keruba_network)]
+const NET: usize = TASK_END;
+#[cfg(keruba_network)]
+const NET_DEV: usize = NET + 1;
+pub(super) const SLOTS: usize = TASK_END + 2 * cfg!(keruba_network) as usize;
 
 // Proc has a fixed, short vocabulary and decimal TIDs. It never needs
 // a mutable DirectoryEntry with a 255-byte name, link serial and two
@@ -115,6 +120,10 @@ pub enum Info {
     CpuStat,
     BootCommandLine,
     KernelVersion,
+    #[cfg(keruba_network)]
+    NetDirectory,
+    #[cfg(keruba_network)]
+    NetDev,
     Process(usize),
     Descriptors(usize),
     Tasks,
@@ -225,6 +234,10 @@ impl Vfs<'_> {
             CPUSTAT => Ok(Some(Info::CpuStat)),
             CMDLINE => Ok(Some(Info::BootCommandLine)),
             VERSION => Ok(Some(Info::KernelVersion)),
+            #[cfg(keruba_network)]
+            NET => Ok(Some(Info::NetDirectory)),
+            #[cfg(keruba_network)]
+            NET_DEV => Ok(Some(Info::NetDev)),
             #[cfg(feature = "disk")]
             MOUNTS => Ok(Some(Info::Mounts)),
             #[cfg(feature = "disk")]
@@ -359,6 +372,11 @@ impl Vfs<'_> {
         #[cfg(feature = "disk")]
         self.publish(FILESYSTEMS, 1, root, b"filesystems", S_IFREG | 0o444);
         self.publish_controls(root);
+        #[cfg(keruba_network)]
+        {
+            let net = self.publish(NET, 1, root, b"net", S_IFDIR | 0o555);
+            self.publish(NET_DEV, 1, net, b"dev", S_IFREG | 0o444);
+        }
         Ok(())
     }
 
@@ -619,6 +637,64 @@ mod tests {
         assert_eq!(cmd.line().last(), Some(&b'\n'));
     }
 
+    #[cfg(not(keruba_network))]
+    #[test]
+    fn proc_without_networking_has_no_network_directory() {
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+        fs.mount_proc(root).unwrap();
+        assert_eq!(fs.lookup(root, b"net", true), Err(ENOENT));
+    }
+
+    #[cfg(keruba_network)]
+    #[test]
+    fn proc_net_dev_is_a_read_only_regular_entry_with_a_stable_parent() {
+        let mut fs = Vfs::new(&mut []);
+        let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+        assert_eq!(fs.lookup(ROOT, b"/proc/net/dev", true), Err(ENOENT));
+        fs.mount_proc(root).unwrap();
+
+        let net = fs.lookup(ROOT, b"/proc/net", true).unwrap();
+        let dev = fs.lookup(ROOT, b"/proc/net/dev", true).unwrap();
+        assert_eq!(fs.info(net), Ok(Some(Info::NetDirectory)));
+        assert_eq!(fs.info(dev), Ok(Some(Info::NetDev)));
+        assert_eq!(fs.stat(net).unwrap().mode, S_IFDIR | 0o555);
+        assert_eq!(fs.stat(dev).unwrap().mode, S_IFREG | 0o444);
+        assert_eq!(fs.stat(dev).unwrap().size, 0);
+        assert!(fs.in_proc(dev));
+        assert_eq!(fs.lookup(net, b"..", true), Ok(root));
+        let entry = fs.next_dirent(net, 2).unwrap().unwrap();
+        assert_eq!((entry.name, entry.node), (b"dev".as_slice(), dev));
+        assert!(fs.next_dirent(net, entry.next).unwrap().is_none());
+
+        let read = OpenOptions {
+            read: true,
+            ..OpenOptions::default()
+        };
+        assert_eq!(fs.open(net, b"dev", read), Ok(dev));
+        fs.release(dev).unwrap();
+        assert_eq!(
+            fs.open(
+                net,
+                b"dev",
+                OpenOptions {
+                    write: true,
+                    ..read
+                }
+            ),
+            Err(30)
+        );
+
+        #[cfg(feature = "disk")]
+        {
+            fs.umount_proc(root).unwrap();
+            assert_eq!(fs.lookup(net, b"dev", true), Err(ENOENT));
+            fs.mount_proc(root).unwrap();
+            let new = fs.lookup(root, b"net/dev", true).unwrap();
+            assert_ne!(new, dev);
+        }
+    }
+
     #[test]
     fn thread_directories_have_independent_parents_and_invalidate_on_reuse() {
         let mut fs = Vfs::new(&mut []);
@@ -685,6 +761,7 @@ mod tests {
         let links = fs.stat(root).unwrap().nlink;
         for flags in [0, MS_RDONLY] {
             fs.mount_proc_flags(root, flags).unwrap();
+            let mounted_links = fs.stat(root).unwrap().nlink;
             fs.publish_task(2, 99);
             fs.publish_thread(1, 100, 2);
             fs.publish_thread(3, 101, 2);
@@ -697,7 +774,7 @@ mod tests {
             } else {
                 assert_eq!(fs.writable_proc_file(node), Ok(Some(Writable::Comm(3))));
             }
-            assert_eq!(fs.stat(root).unwrap().nlink, links + 2);
+            assert_eq!(fs.stat(root).unwrap().nlink, mounted_links + 1);
             fs.umount_proc(root).unwrap();
             assert_eq!(fs.stat(root).unwrap().nlink, links);
             old = Some(node);
