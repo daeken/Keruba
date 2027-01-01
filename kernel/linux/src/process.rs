@@ -181,6 +181,7 @@ impl Kernel<'_> {
             exe: process.exe,
             oom_score_adj: process.oom_score_adj,
             umask: process.umask,
+            stack_limit: process.stack_limit,
             dispositions: process.dispositions.fork(),
             ..Process::new(pid, process.pid)
         };
@@ -326,6 +327,7 @@ impl Kernel<'_> {
         } else {
             None
         };
+        let stack_limit = self.process().stack_limit;
         let image = exec::load_node(
             &mut self.memory,
             &mut self.fs,
@@ -335,6 +337,7 @@ impl Kernel<'_> {
                 file: entry.ok_or(13)?,
                 path: &path[..len],
                 empty_path,
+                stack_limit,
             },
             cwd,
             &args,

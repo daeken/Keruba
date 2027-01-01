@@ -29,6 +29,7 @@ pub(crate) mod caps;
 mod clock_tests;
 mod cpu_clock;
 mod limits;
+pub(crate) use limits::StackLimit;
 mod local;
 
 const NS_PER_SEC: u64 = 1_000_000_000;

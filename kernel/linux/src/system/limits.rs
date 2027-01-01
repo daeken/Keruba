@@ -1,11 +1,52 @@
-//! The guest's descriptor ceiling and fixed limits for bounded resources.
+//! Process limits shared by siblings and copied by fork and vfork.
+//! The loaded stack is an eager mapping. Updates affect the next exec
+//! without unmapping pages below the current userspace stack pointer.
 use super::{EINVAL, EOPNOTSUPP, EPERM, ESRCH, Kernel, State, read_u64};
 use crate::exec;
 #[cfg(not(feature = "disk"))]
 use keruba_linux::layout;
 
 const EFAULT: i32 = 14;
+const RLIMIT_STACK: u32 = 3;
 const RLIMIT_NOFILE: u32 = 7;
+
+#[derive(Clone, Copy)]
+pub(crate) struct StackLimit {
+    soft: usize,
+    hard: usize,
+}
+
+impl StackLimit {
+    pub const INITIAL: Self = Self {
+        soft: exec::STACK_SIZE,
+        hard: exec::STACK_SIZE,
+    };
+
+    pub fn bytes(self) -> usize {
+        self.soft
+    }
+
+    fn pair(self) -> (u64, u64) {
+        (self.soft as u64, self.hard as u64)
+    }
+
+    fn changed(self, soft: u64, hard: u64, caps: super::caps::Caps) -> Result<Self, i32> {
+        if soft > hard {
+            return Err(EINVAL);
+        }
+        if hard > exec::STACK_SIZE as u64 {
+            return Err(EPERM);
+        }
+        if hard > self.hard as u64 {
+            caps.require(super::caps::SYS_RESOURCE)?;
+        }
+        Ok(Self {
+            soft: soft as usize,
+            hard: hard as usize,
+        })
+    }
+}
+
 #[cfg(feature = "disk")]
 const FILE_SIZE_LIMIT: u64 = keruba_linux::ext4::MAX_FILE_BYTES;
 #[cfg(not(feature = "disk"))]
@@ -41,7 +82,10 @@ impl Kernel<'_> {
                 .position(|task| task.state != State::Free && task.tid == pid)
                 .ok_or(ESRCH)?
         };
-        let previous = if resource == RLIMIT_NOFILE {
+        let group = self.tasks[task].group;
+        let previous = if resource == RLIMIT_STACK {
+            self.processes[group].stack_limit.pair()
+        } else if resource == RLIMIT_NOFILE {
             self.tables
                 .get(self.tasks[task].fd_table)
                 .ok_or(ESRCH)?
@@ -57,7 +101,13 @@ impl Kernel<'_> {
             if requested.0 > requested.1 {
                 return Err(EINVAL);
             }
-            if resource == RLIMIT_NOFILE {
+            if resource == RLIMIT_STACK {
+                self.processes[group].stack_limit = self.processes[group].stack_limit.changed(
+                    requested.0,
+                    requested.1,
+                    self.task().caps,
+                )?;
+            } else if resource == RLIMIT_NOFILE {
                 if requested.1 > previous.1 {
                     self.task().caps.require(super::caps::SYS_RESOURCE)?;
                 }
@@ -78,11 +128,13 @@ impl Kernel<'_> {
 
 fn fixed_limit(resource: u32) -> Result<u64, i32> {
     match resource {
-        1 => Ok(FILE_SIZE_LIMIT),         // RLIMIT_FSIZE, fixed storage ceiling
-        3 => Ok(exec::STACK_SIZE as u64), // RLIMIT_STACK
-        4 => Ok(0),                       // RLIMIT_CORE, no core dump backend
-        6 => Ok(crate::TASKS as u64),     // RLIMIT_NPROC, single guest UID
-        8 => Ok(0),                       // RLIMIT_MEMLOCK, no mlock backend
+        1 => Ok(FILE_SIZE_LIMIT), // RLIMIT_FSIZE, fixed storage ceiling
+        // No separate data segment quota. The address space, heap
+        // layout and frame pool still constrain brk and mmap.
+        2 => Ok(u64::MAX),            // RLIMIT_DATA
+        4 => Ok(0),                   // RLIMIT_CORE, no core dump backend
+        6 => Ok(crate::TASKS as u64), // RLIMIT_NPROC, single guest UID
+        8 => Ok(0),                   // RLIMIT_MEMLOCK, no mlock backend
         // Sparse reservations consume virtual addresses without consuming
         // private frames. This ceiling is the end of the user VA window.
         9 => Ok(crate::memory::USER_LIMIT as u64), // RLIMIT_AS
@@ -99,7 +151,7 @@ mod tests {
 
     #[test]
     fn fixed_limits_report_supported_bounds_and_refuse_unenforced_limits() {
-        assert_eq!(fixed_limit(3), Ok(exec::STACK_SIZE as u64));
+        assert_eq!(fixed_limit(2), Ok(u64::MAX));
         assert_eq!(fixed_limit(4), Ok(0));
         assert_eq!(fixed_limit(8), Ok(0));
         assert_eq!(fixed_limit(1), Ok(FILE_SIZE_LIMIT));

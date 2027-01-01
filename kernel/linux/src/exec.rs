@@ -257,6 +257,7 @@ pub fn load(
             file,
             path,
             empty_path: false,
+            stack_limit: crate::system::StackLimit::INITIAL,
         },
         cwd,
         args,
@@ -270,6 +271,7 @@ pub struct Program<'a> {
     // Empty-path exec uses the file's directory entry for comm, while
     // AT_EXECFN and a script's interpreter argument keep /dev/fd/N.
     pub empty_path: bool,
+    pub stack_limit: crate::system::StackLimit,
 }
 
 pub fn load_node(
@@ -285,6 +287,7 @@ pub fn load_node(
         mut file,
         path,
         empty_path,
+        stack_limit,
     } = program;
     #[cfg(feature = "disk")]
     disk.cache(fs, file.node())?;
@@ -343,21 +346,25 @@ pub fn load_node(
         .map_or((plan.entry, 0), |(interp, _)| (interp.entry, interp.base));
     let mut tail = [0u8; STRINGS + 8192];
     let (sp, arg_start, auxv) = args.stack(&plan, interp_base, path, &mut tail, seed)?;
+    // Reject an oversized initial image before committing any changes.
+    // The byte limit determines what fits. The actual mapping rounds out
+    // to whole pages and can be shorter than the argument scratch buffer.
+    if STACK_TOP - sp > stack_limit.bytes() {
+        return Err(E2BIG);
+    }
+    let bottom = STACK_TOP - stack_limit.bytes().next_multiple_of(PAGE);
     let mut space = mem.space()?;
     let populate = (|| {
         map_segments(mem, &mut space, &plan, data)?;
         if let Some((interp, data)) = &interpreter {
             map_segments(mem, &mut space, interp, data)?;
         }
-        let tail_addr = STACK_TOP - tail.len();
-        mem.map(
-            &mut space,
-            STACK_TOP - STACK_SIZE,
-            tail_addr,
-            Perm::Write,
-            &[],
-        )?;
-        mem.map(&mut space, tail_addr, STACK_TOP, Perm::Write, &tail)?;
+        let tail_addr = (STACK_TOP - tail.len()).max(bottom);
+        if bottom < tail_addr {
+            mem.map(&mut space, bottom, tail_addr, Perm::Write, &[])?;
+        }
+        let init = &tail[tail.len() - (STACK_TOP - tail_addr)..];
+        mem.map(&mut space, tail_addr, STACK_TOP, Perm::Write, init)?;
         #[cfg(keruba_x86)]
         let restorer: &[u8] = &[0xb8, 15, 0, 0, 0, 0x0f, 0x05];
         #[cfg(not(keruba_x86))]

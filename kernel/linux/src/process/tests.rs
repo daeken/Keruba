@@ -1,6 +1,8 @@
 use super::*;
 use crate::test_support::{USER, kernel, syscall};
 
+mod limits;
+
 #[test]
 fn vfork_shares_memory_until_exit_but_uses_a_separate_fd_table_and_registers() {
     let mut arena = [0; 4096];
