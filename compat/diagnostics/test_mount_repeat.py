@@ -7,7 +7,9 @@ import json
 from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 M = runpy.run_path(str(Path(__file__).with_name('mount_repeat.py')))
 WORK, CHECK, ROOT = M['WORK'], M['CHECK'], M['RESULTS']
@@ -22,6 +24,18 @@ TIMINGS = {
     'aarch64-9facf89': 'f7e06b9c72b2a88aeb6f1e6aa7e4b5f8c74369225ef032a75708b9b1cea86597',
     'x86_64-203fcd0': '5ba227d6f3c68631f652daf9d7c57d027f9d92fb10ad52c37838385772647ac1',
     'x86_64-5bdd9ab': 'ada96abec4a6266fd2324a9d6dcad10ea61985576d9d73a04369c7641e31e242',
+}
+COPIES = {
+    '4-sync0': '8c06e85194c2b9898cb32e13ff8f77f3cf6f09bb6ff8acfe0e06a634523bc567',
+    '4-wait0': '7124f59519628647cfdfed6eeabc233e72b54d12901e78c310e56f5f64a5558d',
+    '4-wait1': '4067a419cd68911311b463da022d33104c991975f32d9aa86452b16d1988ddcf',
+    '4-sync1': '3d38a57e9d09222ec92aa8ea4e93be80848b3c0df159b4835471e5603449fc99',
+    '2-sync0': 'd225703eb794dae91029792851f141945710c5e2454f450cf4322d5a9280b842',
+    '2-wait0': '1016a80be14ccafd882c329d704aab3edb6daa1820d8cc54d2ccfbd7b600a37b',
+    '3-sync0': 'bd85ef494595f8d499c13ef581ba9269c934dc3ebf6ab7946ba5ca86b2a9ae8d',
+    '3-wait0': '67dcf55db64d30c688740373e88826e67c9a20505338696debf9fff0ebc4b0a2',
+    '1-sync0': '127ce54076e31419196e071117929a45627a530f786c2ee3a444451c66c25846',
+    '1-wait0': '0793bcdc100768eeb09f9a03dce69eed38e4f329e49efb28285ee425dc82857f',
 }
 
 
@@ -175,8 +189,45 @@ class MountRepeat(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(data).hexdigest(), hashes[name])
                     self.check_repeat(name, row, json.loads(data), group)
 
+    def test_prepared_copies_same_launch_with_sync_or_pause(self):
+        table = M['cases']()
+        folder = ROOT / 'copy'
+        self.assertEqual({p.name for p in folder.iterdir()}, {f'{key}.json.gz' for key in COPIES})
+        names = {'1': 'aarch64-5858c7a', '2': 'x86_64-5bdd9ab', '3': 'aarch64-9facf89', '4': 'x86_64-203fcd0'}
+        labels = ['under 1 ms', '1–10 ms', '10–100 ms', '100 ms–1 s', '1–2 s',
+                  '2–5 s', '5–15 s', '15–30 s', '30 s or more']
+        previous, sync = None, {}
+        docs = (ROOT / 'README.md').read_text()
+        for key, digest in COPIES.items():
+            with self.subTest(key=key):
+                data = gzip.decompress((folder / f'{key}.json.gz').read_bytes())
+                self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+                repeat = json.loads(data)
+                case, step = key.split('-')
+                name = names[case]
+                row = table[name]
+                self.check_repeat(name, row, repeat, 'copy')
+                report = repeat['report']
+                obs, host = report['copy'], report['host_io']
+                if step.startswith('sync'):
+                    request = {'mode': 'sync'}
+                    if step == 'sync0':
+                        sync[case] = (obs['elapsed_ns'] + 999_999) // 1_000_000
+                else:
+                    request = {'mode': 'wait', 'requested_ms': sync[case]}
+                self.assertEqual(obs, M['review_copy'](obs, request, row['disk_before_sha256'], host))
+                if previous:
+                    self.assertGreater(obs['start'], previous)
+                previous = host['end'][0]
+                stats = report['block_latency']['flush']
+                bins = stats['bins']
+                slowest = labels[max(i for i, count in enumerate(bins) if count)]
+                self.assertIn(f"(copy/{key}.json.gz) | {obs['elapsed_ns'] / 1e6:,.1f} ms | "
+                              f"{stats['operations']:,} | {sum(bins[4:])} | {slowest} |", docs)
+        self.assertEqual(set(sync), set(names))
+
     def check_repeat(self, name, row, repeat, group):
-        if group == 'latency':
+        if group in ('latency', 'copy'):
             self.assertEqual(repeat['schema'], 'keruba-mount-latency/1')
             fields = repeat['latency']
             expected = (11, 1, 4) if row['arch'] == 'aarch64' else (9, 2, 1)
@@ -211,7 +262,7 @@ class MountRepeat(unittest.TestCase):
         summary = f"| {measured['started_utc'][11:19]} | {elapsed:.2f} s | {busy:.2f}% |"
         if group == 'raid':
             self.assertIn(f"(raid/{name}.json.gz) " + summary, (ROOT / 'README.md').read_text())
-        else:
+        elif group == 'latency':
             labels = ['under 1 ms', '1–10 ms', '10–100 ms', '100 ms–1 s', '1–2 s',
                       '2–5 s', '5–15 s', '15–30 s', '30 s or more']
             message = f"(latency/{name}.json.gz) |"
@@ -256,6 +307,54 @@ class MountRepeat(unittest.TestCase):
         for arguments in [(changed, before, data), (argv, '0' * 64, data), (argv, before, data[:-1])]:
             with self.assertRaises(ValueError):
                 M['check_plan'](row, *arguments)
+
+    def test_sync_or_wait_uses_only_a_private_copy(self):
+        request = SimpleNamespace(sync_copy=False, wait_copy_ms=None)
+        self.assertIsNone(M['preparation'](request))
+        for invalid in (-1, 0, 60001):
+            request.wait_copy_ms = invalid
+            with self.assertRaisesRegex(ValueError, 'copy wait'):
+                M['preparation'](request)
+        with TemporaryDirectory() as tmp:
+            disk = Path(tmp) / 'root.img'
+            disk.write_bytes(b'copy contents')
+            before = M['sha'](disk)
+            for sync in (True, False):
+                request.sync_copy = sync
+                request.wait_copy_ms = None if sync else 2
+                plan = M['preparation'](request)
+                with patch('os.fsync') as flush, patch('time.sleep') as delay, \
+                        patch('time.monotonic_ns', side_effect=[100, 2000100]):
+                    result = M['prepare_copy'](disk, before, plan)
+                self.assertEqual(flush.call_count, int(sync))
+                self.assertEqual(delay.call_count, int(not sync))
+                if not sync:
+                    delay.assert_called_once_with(0.002)
+                self.assertEqual(M['sha'](disk), before)
+                after = dict(started_utc=result['started_utc'], start=[2000200, 0, 0, 0])
+                self.assertEqual(M['review_copy'](result, plan, before, after), result)
+                for changed in [dict(end=3000100), dict(elapsed_ns=True), dict(request={}),
+                                dict(disk_sha256='other'), dict(end=2000201, elapsed_ns=2000101)]:
+                    with self.assertRaises(ValueError):
+                        M['review_copy']({**result, **changed}, plan, before, after)
+                if not sync:
+                    with self.assertRaisesRegex(ValueError, 'short preboot wait'):
+                        M['review_copy'](dict(result, end=2000099, elapsed_ns=1999999), plan, before, after)
+
+    def test_sync_failure_stops_before_launch(self):
+        name, row = next(iter(M['cases']().items()))
+        command, data = plan(row, M['workload'](row))
+        record = M['Recorder'](row, 'backing', True, {'mode': 'sync'})
+        with TemporaryDirectory() as tmp:
+            case = Path(tmp)
+            disk = case / 'root.img'
+            disk.write_bytes(b'copy contents')
+            with patch.dict(M['prepare_copy'].__globals__, device_for=lambda *_: (None, 'ext4', 'raid10')), \
+                    patch('os.fsync', side_effect=OSError('copy could not be synced')), \
+                    patch.dict(CHECK, launch_case=lambda *_: self.fail('unexpected VM launch')):
+                with self.assertRaisesRegex(OSError, 'copy could not be synced'):
+                    record.launch(case, command, 30, [(b'', data)], row['disk_before_sha256'])
+            self.assertEqual(list(case.iterdir()), [disk])
 
     def test_aggregate_observation_is_bound_to_both_counter_samples(self):
         stats = M['measurement']('ext4', 'raid10', '2027-01-01T00:00:22+00:00',

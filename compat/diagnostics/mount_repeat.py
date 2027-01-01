@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -123,15 +124,56 @@ def review_counters(record):
     return record
 
 
+def preparation(args):
+    if args.wait_copy_ms is not None:
+        require(0 < args.wait_copy_ms <= 60000, 'copy wait must be 1 to 60000 ms')
+        return {'mode': 'wait', 'requested_ms': args.wait_copy_ms}
+    if args.sync_copy:
+        return {'mode': 'sync'}
+    return None
+
+
+def prepare_copy(disk, before, request):
+    """Handle only the private, hash-checked writable copy before VM launch."""
+    utc = datetime.now(timezone.utc).isoformat()
+    start = time.monotonic_ns()
+    if request['mode'] == 'sync':
+        with disk.open('r+b') as stream:
+            os.fsync(stream.fileno())
+    else:
+        time.sleep(request['requested_ms'] / 1000)
+    end = time.monotonic_ns()
+    return dict(request=request, disk_sha256=before, started_utc=utc,
+                start=start, end=end, elapsed_ns=end - start)
+
+
+def review_copy(record, request, before, counters):
+    after = datetime.fromisoformat(counters['started_utc'])
+    first = datetime.fromisoformat(record['started_utc'])
+    require(first.tzinfo == timezone.utc and first <= after, 'copy preparation after launch')
+    times = record['start'], record['end'], record['elapsed_ns']
+    require(all(type(n) is int and n > 0 for n in times)
+            and record['end'] <= counters['start'][0]
+            and record['elapsed_ns'] == record['end'] - record['start'], 'bad preparation times')
+    require(record['request'] == request and record['disk_sha256'] == before, 'different copy preparation')
+    if request['mode'] == 'wait':
+        require(record['elapsed_ns'] >= request['requested_ms'] * 1_000_000, 'short preboot wait')
+    return record
+
+
 class Recorder:
-    def __init__(self, row, device, profile):
+    def __init__(self, row, device, profile, prepare):
+        self.prepare = prepare
         self.row = row
         self.device = device
         self.profile = profile
 
     def launch(self, case, command, timeout, requests, before):
         check_plan(self.row, command, before, b''.join(data for _, data in requests))
-        stat, filesystem, kind = device_for(case / 'root.img', self.device)
+        disk = case / 'root.img'
+        stat, filesystem, kind = device_for(disk, self.device)
+        if self.prepare:
+            CHECK['write_json'](case / 'copy.json', prepare_copy(disk, before, self.prepare))
         utc = datetime.now(timezone.utc).isoformat()
         start = counters(stat)
         try:
@@ -148,6 +190,7 @@ class Recorder:
 
 def run(args):
     row = cases()[args.name]
+    prepare = preparation(args)
     task = workload(row)
     job, argument = task
     label = row.get('phase') or row['step']
@@ -163,7 +206,7 @@ def run(args):
     require(vm.report['arch'] == row['arch'], 'wrong guest architecture')
     boot, _ = vm.boot(label, 'keruba', job['drive'](argument),
                       source=args.writer_disk, before=row['disk_before_sha256'],
-                      recorder=Recorder(row, args.device, args.block_latency))
+                      recorder=Recorder(row, args.device, args.block_latency, prepare))
     case = out / label
     launch = read(case / 'launch.json')
     argv = launch['argv']
@@ -173,6 +216,9 @@ def run(args):
     check_plan(row, argv, launch['before'], (case / 'stdin.bin').read_bytes())
     observe(task, row, vm.serial, vm.reference, boot)
     vm.report['host_io'] = review_counters(read(case / 'host-io.json'))
+    require((case / 'copy.json').exists() == bool(prepare), 'missing or unexpected copy preparation')
+    if prepare:
+        vm.report['copy'] = review_copy(read(case / 'copy.json'), prepare, launch['before'], vm.report['host_io'])
     vm.finish(row['suite'], job['GUEST'])
 
 
@@ -186,6 +232,11 @@ def main():
     cli.add_argument('--device', help='backing kernel block device name for aggregate host counters')
     cli.add_argument('--block-latency', action='store_true',
                      help='separate QMP timing run with VM startup and shutdown paused')
+    extra = cli.add_mutually_exclusive_group()
+    extra.add_argument('--sync-copy', action='store_true',
+                       help='fsync the new private image once before starting QEMU')
+    extra.add_argument('--wait-copy-ms', type=int,
+                       help='wait 1 to 60000 ms instead of syncing the private image')
     cli.add_argument('--review', action='store_true')
     args = cli.parse_args()
     if not args.review and not args.device:
