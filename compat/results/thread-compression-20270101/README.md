@@ -32,15 +32,23 @@ It cannot quantify speedup.
 
 ## Full comparisons
 
-At `203fcd0`, each row below used Linux, the ordinary Server build
+Each row below used Linux, the ordinary Server build
 and a measured Server build. Each boot used a fresh disk copy.
 
-| Guest | CPUs | Slices for these two TIDs | Overlap inside both calls |
-| --- | ---: | ---: | ---: |
-| AArch64 TCG | 1 | 0 | 0 ns |
-| AArch64 TCG | 4 | 71 | 2,047,040 ns |
-| x86-64 KVM | 1 | 0 | 0 ns |
-| x86-64 KVM | 4 | 19 | 1,998,573 ns |
+| Revision | Guest | CPUs | Slices for these two TIDs | Overlap inside both calls |
+| --- | --- | ---: | ---: | ---: |
+| `203fcd0` | AArch64 TCG | 1 | 0 | 0 ns |
+| `203fcd0` | AArch64 TCG | 4 | 71 | 2,047,040 ns |
+| `203fcd0` | x86-64 KVM | 1 | 0 | 0 ns |
+| `203fcd0` | x86-64 KVM | 4 | 19 | 1,998,573 ns |
+| `e7c85ad` | AArch64 TCG | 1 | 0 | 0 ns |
+| `e7c85ad` | AArch64 TCG | 4 | 56 | 2,039,072 ns |
+| `e7c85ad` | x86-64 KVM | 1 | 0 | 0 ns |
+| `e7c85ad` | x86-64 KVM | 4 | 13 | 1,990,399 ns |
+
+The second revision checks the worker's active page table before
+entering user space, on return and after switching back to idle.
+All twelve boots completed and the disk reviewer accepted each one.
 
 The first measured x86-64 boot with one CPU stopped at a
 [flush timeout](../thread-mount-rejected-20270101/README.md#a-later-flush-timeout-on-one-cpu)

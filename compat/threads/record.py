@@ -732,6 +732,76 @@ FAULT = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+# Built by native Linux rustc. This is separate from the pinned GCC matrix.
+RUST = Suite(
+    name='rust', result=HERE.parent / 'results/thread-rust-20270101',
+    revision='4860947babcf47c978ee11b8b6990b7c6932802d',
+    cases=case_map('rust-scoped'),
+    inputs=input_map({
+        'aarch64': {
+            **FAULT.inputs['aarch64'],
+            'disk_sha256': '07df66a44d5ab0a8102b432a2d9a114ed218ec5ac44e10fac62f9c7978103f6c',
+            'pthread_sha256': '55a5f545248d267b18e9996b583fabbf6a19cac032b76a1ff14dc549a9d0f672',
+            'keruba_sha256': '03328d03423277e0e5575aa46f692930c237e56517d41bcfcdd2763c8e46e8e5',
+        },
+        'x86_64': {
+            **FAULT.inputs['x86_64'],
+            'disk_sha256': '486fd4545671457cbd10d5dea3c6d746e39ea16c2a81d042625e259a05da146e',
+            'pthread_sha256': 'a638f5c31ec3f929be785717078e4b4bd8c7bc045732f54ba75b6505e9adb486',
+            'keruba_sha256': 'bdb245ceab37d9f117394e484dd1465f4ab3bbe0bd78ce29a8394e515abe5d9e',
+        },
+    }),
+    payload_sha='d625cfad321ca8d21cbc042627392c7fad2d2d12810f3c100c8ae574adb3a115',
+    capture_prefix='rust1', capture_candidate='keruba', disk='rust1/{deb}/root.img',
+    binary='rust1/pthread-{deb}', kernel='trapPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
+FENV = Suite(
+    name='fenv', result=HERE.parent / 'results/thread-fenv-20270101',
+    revision=RUST.revision, cases=case_map('fenv'),
+    inputs=input_map({
+        'aarch64': {
+            **RUST.inputs['aarch64'],
+            'disk_sha256': 'bc0c64527dd9949132d99eadc12e8dc261bda0039cf06f7972ccd8614f6aee8c',
+            'pthread_sha256': '3ade2056d2f036b10fb294b811b1a9f4a1c15a95003078b6193144c7c970c5cf',
+        },
+        'x86_64': {
+            **RUST.inputs['x86_64'],
+            'disk_sha256': 'e6088197cdf21b33863c45000dd1bb9a10f78835c0f98d46e99953f4b42125e5',
+            'pthread_sha256': '248571ab1db9d3f2f2507121feb2d39db82fdaecbe26f11ca521afa6b1ff0d6a',
+        },
+    }),
+    payload_sha='0d835d7bc508f0252f1a78fa3ab98c91c987f31a38fc8b138d12ebac012c64e0',
+    capture_prefix='env1', capture_candidate='keruba', disk='env1/{deb}/root.img',
+    binary='env1/pthread-{deb}', kernel=RUST.kernel,
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
+WAKE_OP = Suite(
+    name='wake-op', result=HERE.parent / 'results/thread-wake-op-20270101',
+    revision='46aa634ba54e7c51e8b62651421089618e52a316',
+    cases=case_map('wake-op-arithmetic', 'wake-op-two-queues', 'wake-op-same-queue', 'wake-op-order'),
+    inputs=input_map({
+        'aarch64': {
+            **RUST.inputs['aarch64'],
+            'disk_sha256': 'f20608cc9f1ad280a9184c41843a8ff5b31e6c5e269ee3a78f58682b282d67ad',
+            'pthread_sha256': '08eec7bd6671d6c6532672598949131e7aecbff69289ce8b3b3afb27e8b565b2',
+            'keruba_sha256': 'f8c3bb2dc28abdee432813dcc1b4ad1f5f9eb942aa2a375f5e43188c970d96ab',
+        },
+        'x86_64': {
+            **RUST.inputs['x86_64'],
+            'disk_sha256': '8859dbecd7afb739dd176f5cca31a8518abc9afd4156b42ecbed0a09c7f3fdbd',
+            'pthread_sha256': '1aafffe5b11911441310dff7046c9d62c4ba8a4bd79e087ea9b29cce48e7a8fe',
+            'keruba_sha256': '0a884f09ddcdc740af4e34434e27ecfed9a155e7ee286002c57ee9f5d431c8b9',
+        },
+    }),
+    payload_sha='b411ae29e37a167a5f712f766cce8e90b59172add92512093e8bd9eb498be1a0',
+    capture_prefix='wop1', capture_candidate='keruba', disk='wop1/{deb}/root.img',
+    binary='wop1/pthread-{deb}', kernel='wopPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -832,6 +902,11 @@ def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE, init_ma
     expected = [f'KERUBA-PTHREAD {case} {event} {name}'.encode()
                 for case, name in suite.cases.items() for event in ('BEGIN', 'PASS')]
     require(markers == expected, 'wrong pthread case numbers or names')
+    if suite.name == 'fenv':
+        online = [line for line in lines if line.startswith(b'K-FENV ')]
+        require(online == [f'K-FENV online={cpus}'.encode()], 'unexpected floating-point CPU count')
+        require(lines.index(markers[0]) < lines.index(online[0]) < lines.index(markers[1]),
+                'CPU count outside the floating-point case')
     if suite.name == 'wake-placed':
         masks = [line for line in lines if line.startswith(b'K-WAKE ')]
         require(masks == [b'K-WAKE 04 caller=0 waiter=0', b'K-WAKE 05 caller=0 waiter=0'],
@@ -993,7 +1068,8 @@ def main(argv=None):
     make.add_argument('source', type=Path)
     make.add_argument('out', type=Path)
     make.add_argument('--x86-linux', type=Path, help='path to the pinned x86 Linux bzImage')
-    archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE}
+    archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE, RUST.name: RUST, FENV.name: FENV,
+                WAKE_OP.name: WAKE_OP}
     for parser in (check, make):
         parser.add_argument('--suite', choices=archives, default=NATIVE.name, help='baseline suite (default: native)')
     args = cli.parse_args(argv)
@@ -1005,7 +1081,8 @@ def main(argv=None):
         total = review(out, suite=suite)
     except (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         cli.exit(1, f'{suite.name} pthread baseline: {exc}\n')
-    print(f'Verified {total} boots of the {suite.name!r} suite, {len(suite.cases)} cases per boot')
+    unit = 'case' if len(suite.cases) == 1 else 'cases'
+    print(f'Verified {total} boots of the {suite.name!r} suite, {len(suite.cases)} {unit} per boot')
 
 
 if __name__ == '__main__':

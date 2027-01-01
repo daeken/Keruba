@@ -39,7 +39,8 @@ def checker(description, table, label):
                 payload(path.read_bytes(), args.cases)
             except (OSError, ValueError) as exc:
                 cli.exit(1, f'{path}: {exc}\n')
-            print(f'{path}: verified {len(args.cases)} {label} cases')
+            unit = 'case' if len(args.cases) == 1 else 'cases'
+            print(f'{path}: verified {len(args.cases)} {label} {unit}')
         return 0
 
     return payload, main

@@ -21,3 +21,23 @@ Build with the [pinned toolchains](../threads/README.md#run-the-ubuntu-base-comp
 Select `--probe wake-op` in `compat/threads/build.py`. Use one and four
 CPUs on both architectures. The caller and waiters use the same allowed
 CPU for the queue cases, including on a four-CPU machine.
+
+## First results
+
+All four cases [failed on the earlier Server candidate](../results/thread-wake-op-20270101/initial.json)
+at `4860947`. In the first three cases the system call returned
+`ENOSYS`. In the last case both unsupported selectors returned that
+error, but the second word was still 5 where the comparison required 8.
+
+[Eight matching boots](../results/thread-wake-op-20270101/wake-op.json)
+used the same fixture on Linux 6.12.121 and the
+[implementation at `46aa634`](https://github.com/daeken/Keruba/commit/46aa634ba54e7c51e8b62651421089618e52a316).
+The probes passed on Arm TCG and x86-64 KVM at one and four CPUs.
+The [linked proof](https://github.com/daeken/Keruba/blob/1b81ca5605b33fd6f0aa389e3e240ffa238ca3f0/verification/futex-wake/README.md#updating-a-word-and-waking-two-queues)
+checks the requested store and both wake batches. It assumes that no
+other CPU can access the word in the middle of the operation.
+
+```sh
+python3 -B compat/threads/record.py review --suite wake-op
+python3 -B -m unittest compat.threads.test_first_runs.InitialComparisonTests
+```

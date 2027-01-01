@@ -43,10 +43,35 @@ sample would have qualified. Each result describes one guest interval.
 It gives no speedup estimate or count of host instructions running at
 the same instant. QEMU schedules the virtual CPUs.
 
+## With pairing enabled by default on Server
+
+The [next 24 boots](../results/thread-phase-server-20270101/report.json)
+used the same program and input images. Linux, the ordinary Server
+candidate at `4860947` and a measured build from the same revision
+each ran once per CPU count. Every parent checked all 16,384 pixels.
+The ordinary Server build printed no timing records. Here are the
+intersections from the measured build, in guest nanoseconds.
+
+| CPUs | Worker CPUs | AArch64 TCG | x86-64 KVM |
+| ---: | --- | ---: | ---: |
+| 1 | 0 and 0 | No pairs | No pairs |
+| 2 | 0 and 1 | 2,024,320 | 2,003,028 |
+| 3 | 0 and 2 | 2,033,968 | 2,002,616 |
+| 4 | 0 and 3 | 2,047,840 | 2,006,187 |
+
+All three Arm boots with one CPU used `tcg,thread=single`. The nine
+Arm boots with two to four CPUs used `tcg,thread=multi`. All twelve
+x86-64 boots used KVM. These settings come from the launch arguments
+in the record above.
+
+The recorded intervals show that the two workers ran together in the
+instrumented guest. The ordinary build checks the result and lifecycle.
+
 ## Replay and reproduce
 
 ```sh
 python3 -B compat/thread-phase/archive.py
+python3 -B compat/thread-phase/archive.py --server
 python3 -B -m unittest discover -s compat/thread-phase
 ```
 

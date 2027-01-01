@@ -103,6 +103,58 @@
       "sha256": "24c3e1af125f882fe3ede75f34e806b9a503168a8aa99abfdf351380e974d678",
       "standard": "b44f7b6338539dc968b43ae1b5414d9203660dfa007331352aaf98b7e2827c23",
       "work_overlap_ns": 1998573
+    },
+    "worker-aarch64-1.json.gz": {
+      "boots": 3,
+      "disk": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+      "measured": "48107d9fef797a92d181a11bbbd0cbabacb38a760b98e4a087c1dfaffb7880b4",
+      "outcome": "pass",
+      "pair_runs": 0,
+      "qemu": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+      "revision": "e7c85ad312f77df755de2da8be3e6cc91127acc8",
+      "sha256": "69a4fa982f84410149168f9255dd9c7cb0283dd7286268d107c83e35df9c23b7",
+      "standard": "a6f23de196be1ca1db19f44fa7120946b8c9b4ba785f1002fccae96febd29d56",
+      "work_overlap_ns": 0
+    },
+    "worker-aarch64-4.json.gz": {
+      "boots": 3,
+      "disk": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+      "measured": "48107d9fef797a92d181a11bbbd0cbabacb38a760b98e4a087c1dfaffb7880b4",
+      "outcome": "pass",
+      "pair_runs": 169,
+      "qemu": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+      "revision": "e7c85ad312f77df755de2da8be3e6cc91127acc8",
+      "sha256": "c9532e9d79ae3611b674e8c467f0de4c5fe63c89ebcc43e63dd3c3ec771f18bc",
+      "standard": "a6f23de196be1ca1db19f44fa7120946b8c9b4ba785f1002fccae96febd29d56",
+      "work_overlap_ns": 2039072
+    },
+    "worker-x86_64-1.json.gz": {
+      "boots": 3,
+      "disk": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "measured": "198aee29d21e80c95c05d6c29de4953eed685585fbf0121119da3a64b60cb136",
+      "outcome": "pass",
+      "pair_runs": 0,
+      "qemu": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "revision": "e7c85ad312f77df755de2da8be3e6cc91127acc8",
+      "sha256": "5a1d0c9491d25b93c2ce41e29abbc77c53cd6113009f6ed95b97c90242ca355a",
+      "standard": "2746b4dba236cadd314fdf400213b5141a44ba20b2d423dc2b3899baacaa3092",
+      "work_overlap_ns": 0
+    },
+    "worker-x86_64-4.json.gz": {
+      "boots": 3,
+      "disk": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+      "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "measured": "198aee29d21e80c95c05d6c29de4953eed685585fbf0121119da3a64b60cb136",
+      "outcome": "pass",
+      "pair_runs": 122,
+      "qemu": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "revision": "e7c85ad312f77df755de2da8be3e6cc91127acc8",
+      "sha256": "5af802c608cf731ad14416dece5f1d58a9f719409ef9b80a87a8086486404fb7",
+      "standard": "2746b4dba236cadd314fdf400213b5141a44ba20b2d423dc2b3899baacaa3092",
+      "work_overlap_ns": 1990399
     }
   },
   "references_sha256": "b5bda51c8a46a8a6d31e1b376991e2a6ead8039535d6a766c4347c9cacf8ac8f"

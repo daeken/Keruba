@@ -303,15 +303,36 @@ CPUs on AArch64 TCG and x86-64 KVM. [The table and replay](../thread-pair/README
 use the two TIDs printed by each program and check both user intervals.
 Another [24 boots](thread-phase-20270101/report.json) add the
 [image filter's work windows](../thread-phase/README.md#what-we-measured)
-to those checks. Both experiments are separate from the standard
-comparison below.
+to those checks. The [Server candidate](thread-phase-server-20270101/report.json)
+repeated the filter with Linux and two Keruba builds from `4860947`.
+All [24 additional boots](../thread-phase/README.md#with-pairing-enabled-by-default-on-server)
+passed. These experiments are separate from the standard comparison below.
 
 [Python compression on Ubuntu Server](thread-compression-20270101/README.md)
 shows the first failure to overlap under weighted scheduling and the
-two successful pilots. Full comparisons at `203fcd0` then measured about
+two successful pilots. Full comparisons at `203fcd0` and `e7c85ad` measured about
 2 ms of overlap on four CPUs and none on one CPU on both architectures.
 The replay retains the two failures. The x86-64 one-CPU measurement is
 a repeat after the mount timeout described below.
+
+[Per-thread floating-point state](../thread-fenv/README.md) matched
+on [all eight boots](thread-fenv-20270101/fenv.json). Three rounding
+modes survived barrier waits, CPU changes and signal delivery.
+
+The [Rust standard library comparison](../thread-rust/README.md)
+runs a scoped worker pool with bounded channels and a reusable barrier.
+All [eight Ubuntu Base boots](thread-rust-20270101/rust.json) checked
+each output and all nine thread-local destructors. Rust is built
+separately from the GCC cases in the combined gate.
+
+### Wake and update in one futex call
+
+The [four wake-op cases](../thread-wake-op/README.md) exercise both
+private queues and shared aliases. The [old Server build](thread-wake-op-20270101/initial.json)
+failed all four, including the update before an unsupported comparison.
+At `46aa634`, [all eight boots](thread-wake-op-20270101/wake-op.json)
+matched Linux on both architectures with one and four CPUs. This is a
+separate comparison outside the combined gate.
 
 ## Combined thread comparisons
 
@@ -324,6 +345,16 @@ disk byte for byte. We verified journal recovery on a separate copy.
 [Repeating those three boots](thread-mount-rejected-20270101/README.md#separate-repeats-on-ram-backed-disks)
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
+
+The first Server candidate with paired user execution enabled by
+default at `f57ec50` passed the version 18 comparison on
+[AArch64 TCG](thread-gate-f57ec50/aarch64.json) and
+[x86-64 KVM](thread-gate-f57ec50/x86_64.json). Each run covered 100
+native and 32 offline Server boots. A separate review of the same
+captures produced identical reports. This candidate could pair
+siblings only when all tasks had ordinary scheduling weight. The
+[compression experiment](thread-compression-20270101/README.md)
+shows why correct results alone cannot establish simultaneous execution.
 
 Version 18 at `e849168` [passed on AArch64 under TCG](thread-gate-e849168/aarch64.json)
 with 100 native and 32 offline Server boots. The 145 glibc and six musl

@@ -12,13 +12,65 @@ def checker(suite):
     return runpy.run_path(str(record.HERE.parent / f'thread-{suite.name}/check.py'))
 
 
+class EnvironmentArchiveTests(unittest.TestCase):
+    def test_thread_environments(self):
+        suite = record.FENV
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        source = record.HERE.parent / 'thread-fenv/pthread.c'
+        self.assertEqual(record.sha(source.read_bytes()),
+                         '7928be8c866d5cfb85a8c78f6bb8f11fe5a7ea6c2d90ee67ab830e31866b7287')
+        self.assertEqual(record.sha((suite.result / 'fenv.json').read_bytes()),
+                         '054190102ce019a9869dbb5d8c0f0384a7da3e898114830eff8f3170aa6311aa')
+        check = checker(suite)
+        for key, arch, cpus, system in record.profiles():
+            with self.subTest(boot=key):
+                raw = (suite.result / suite.name / f'{key}.serial.bin').read_bytes()
+                check['payload'](raw, ['01'])
+                changed = raw.replace(f'K-FENV online={cpus}'.encode(), b'K-FENV online=2')
+                with self.assertRaisesRegex(ValueError, 'floating-point CPU count'):
+                    record.check_boot(changed, b'', 0, arch, cpus, system, suite=suite,
+                                      init_may_run=suite.init_may_run)
+
+
+class ScopedRustArchiveTests(unittest.TestCase):
+    def test_each_boot_matches_the_rust_reference_calculation(self):
+        suite = record.RUST
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        check = checker(suite)
+        folder = suite.result / suite.name
+        for key, *_ in record.profiles():
+            with self.subTest(boot=key):
+                check['payload']((folder / f'{key}.serial.bin').read_bytes(), ['01'])
+
+    def test_original_source_and_report(self):
+        suite = record.RUST
+        source = record.HERE.parent / 'thread-rust/guest.rs'
+        self.assertEqual(record.sha(source.read_bytes()),
+                         'c9ef2c9d1b29c089075ae7004f0098871f2fa26f1ff1778056061d5d578eac03')
+        self.assertEqual(record.sha((suite.result / 'rust.json').read_bytes()),
+                         '6d9805228e2f6f848a4def1ca0b43d15ffff1c24f4ff25426f0f2b1c870a40e0')
+
+
 class PairArchiveTests(unittest.TestCase):
     def test_filter_work_windows(self):
         reader = runpy.run_path(str(record.HERE.parent / 'thread-phase/archive.py'))
         folder = reader['RESULT']
         self.assertEqual(record.sha((folder / 'report.json').read_bytes()),
                          'f272ad6e5ab1cf680e1a3da0974e768c0c99d55caee2ab04f92d385d62ddbed0')
-        boots = reader['review'](folder)
+        self.check_windows(reader['review'](folder))
+
+    def test_server_filter_work_windows(self):
+        reader = runpy.run_path(str(record.HERE.parent / 'thread-phase/archive.py'))
+        dataset, folder = reader['SERVER'], reader['SERVER_RESULT']
+        self.assertEqual(record.sha((folder / 'report.json').read_bytes()),
+                         '582eb117657fdc3435adbdac43b2676ce93645d82834dacdd7ae1a62b794f591')
+        self.assertEqual(dataset.revisions, {'server': record.RUST.revision, 'paired': record.RUST.revision})
+        for arch, pins in dataset.inputs.items():
+            self.assertEqual(pins['server_sha256'], record.RUST.inputs[arch]['keruba_sha256'])
+            self.assertNotEqual(pins['paired_sha256'], pins['server_sha256'])
+        self.check_windows(dataset.review(folder, reader['check']))
+
+    def check_windows(self, boots):
         self.assertEqual(len(boots), 24)
         for key, boot in boots.items():
             with self.subTest(key=key):
@@ -139,6 +191,23 @@ class InitialComparisonTests(unittest.TestCase):
             '03': (0, 'line=190 result=-1 setitimer(ITIMER_VIRTUAL, &repeating, NULL)'),
         })
 
+    def test_wake_op_rejects_missing_and_repeated_updates(self):
+        suite = record.WAKE_OP
+        probe = checker(suite)['payload']
+        log = (suite.result / suite.name / 'keruba-a4.serial.bin').read_bytes()
+        seen = next(line for line in log.splitlines(keepends=True) if b'04 STEP 02' in line)
+        for update in (b'', seen + seen, seen.replace(b'visible', b'reverted')):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                probe(log.replace(seen, update), tuple(suite.cases))
+
+    def test_before_wake_op(self):
+        self.check_failures(record.WAKE_OP, record.RUST, {
+            '01': (0, 'line=98 result=-1 errno=38 wake_op(first, 0, second, 0, FUTEX_PRIVATE_FLAG, encoded)'),
+            '02': (0, 'line=184 result=-1 errno=38 wake_op(&first, 1, &second, 1, flags, operation)'),
+            '03': (0, 'line=227 result=-1 errno=38 wake_op(target, 1, alias, 1, flags, operation)'),
+            '04': (1, 'line=276 result=5 errno=0 atomic_load(&second)'),
+        })
+
     def test_before_arm_permission_classification(self):
         self.check_failures(record.FAULT, record.ITIMER, {
             case: (1, 'line=74 result=1 observed') for case in ('01', '02')
@@ -207,6 +276,7 @@ class InitialComparisonTests(unittest.TestCase):
             (record.CLONE3, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.ATFORK, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.CAPACITY, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
+            (record.WAKE_OP, '46aa634ba54e7c51e8b62651421089618e52a316'),
             (record.FAULT, 'af60b419038e2d29429b8b52102c8168fd760747'),
             (record.ITIMER, '3f5626e2749dce42b5b809f371406fa620746836'),
             (record.POLICY, '10aebf8692d440c9e692b5b1f1e2a59b0b092ac9'),
