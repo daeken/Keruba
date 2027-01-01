@@ -65,6 +65,20 @@ from the [kernel counters](../diagnostics/README.md) alone. A fifth
 clean case passed shutdown, filesystem and byte checks. A deliberate
 timeout and two reported I/O errors per machine are expected here.
 
+The [terminal comparison](diagnostics-terminal-20270101.json) preserves
+22 complete console streams, the diagnostic counters and the events for
+the relevant call in each pressure, timeout or deferred failure test.
+At `47bf33e`, both four-CPU guests recorded a shutdown error but ended
+with the normal poweroff marker after a final flush failed. The current
+reviewer rejects both recordings. At `e06053e` all 20 checks passed on
+one and four CPUs on both architectures. All eight injected flush errors
+ended with the specific failure and no clean marker. The four successful
+writes passed e2fsck and the 4,096-byte readback. The archive includes
+the e2fsck output and the hashes of the original diagnostic records.
+Run `python3 -B -m unittest compat.diagnostics.test_terminal` to check
+the consoles and counters offline. New runs use the
+[diagnostic fixtures](../diagnostics/README.md) to repeat the disk checks.
+
 ## Existing workloads after the thread changes
 
 At `cba3a93` Alpine started OpenRC, installed a package, verified it on

@@ -1,0 +1,4161 @@
+{
+  "schema": "keruba-diagnostic-terminal/1",
+  "before": "47bf33e628ce50ad5ab741ee0975d1b438b1cf1c",
+  "after": "e06053e1351fa1427b8d7738544546dc6ecb9870",
+  "profiles": {
+    "aarch64": {
+      "accel": "tcg",
+      "kernels": {
+        "before": "f9ab7d12e715c7ac6a4ce921126a2f0d59492e7e5fd3656cff3c3cc768a5bb88",
+        "after": "b7a91deb3c2723861277c684ec5d1f9b1d085aca4661a87913fc0a4caa41cdb8",
+        "ram": "acd6e363b12a85e99774788c208769f90f58e4342bf38768af7aa73cba711ea7"
+      },
+      "fixtures": {
+        "fd-limit": "c60bf545ee46ba780c82a4c9e911c6c7cf078e33e96ba9f44fc4fcef65740569",
+        "blocked-read": "c98ac950c186934ff5d4b5c9eb18f6de9353f7284af3c0d33eb9868ffc9d0729",
+        "shared-write": "deb35ec11083d64ddc9b69f7a38a4f49e572ff3f017e028d5115b0dd7f312c73"
+      },
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+    },
+    "x86_64": {
+      "accel": "kvm",
+      "kernels": {
+        "before": "7368d36981f172c5427cf8fdb76827569925add0dc290f94e4bf20ce71983e28",
+        "after": "bfe1fed27967f3ffd427199dd066bce3d88610679b80112f282bb818e74938f9",
+        "ram": "133714be2ac3597627f5c499b6c6b0a85a0d37aa2594486a9e27421bf0dfe352"
+      },
+      "fixtures": {
+        "fd-limit": "afe487b31090810a5e58e2ef27aa13f55125268ee663cb1b3ad13356ee1d1595",
+        "blocked-read": "851ce180127500b465356d2135ba6377a5acc0b20e928306d9803a3c669d589c",
+        "shared-write": "509fd835020c8eaa8fac1934f03454003e3bbddfe1aebcdd1d3b901b854a5c8f"
+      },
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+    }
+  },
+  "boots": [
+    {
+      "run": "before",
+      "case": "shutdown-failure",
+      "status": 0,
+      "serial": "Keruba arm64 / FDT 0x48000000\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba EL0 /sbin/init entry=0x201000 sp=0x3feffe70\nKeruba SMP online=4\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=10 timer=0\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba disk shutdown errno 5, offline check required\nKeruba power down\n",
+      "serial_sha256": "2a191cb67c2b7fa28358b037d7ec869ef2f71cb3c00c206e29cab7605dca8751",
+      "diagnostic_sha256": "70ce3d63eab65f692f84d4af67674973a9709f49c3b1eae0ae4af1347d62cfde",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 4,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 34925008,
+          "max_attempt_ns": 20297008,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 601298992,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 65038960,
+            "max_ns": 8676992,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 12122000,
+            "max_ns": 7424992,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 5102032,
+            "max_ns": 1913008,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 142,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 536672000,
+            "observed_ns": 536672000,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 536672000
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "aarch64",
+        "kernel_sha256": "f9ab7d12e715c7ac6a4ce921126a2f0d59492e7e5fd3656cff3c3cc768a5bb88"
+      }
+    },
+    {
+      "run": "after",
+      "case": "fd-limit",
+      "status": 0,
+      "serial": "Keruba arm64 / FDT 0x48200000\nKeruba initrd 0x48000000..0x48002600, 16384 frames\nKeruba EL0 /init entry=0x201000 sp=0x3feffea0\nDIAG fd-limit begin\r\nDIAG fd-limit emfile\r\nDIAG fd-limit recovered\r\nDIAG fd-limit shutdown\r\nKeruba power down\n",
+      "serial_sha256": "8c323690820320bbdb85a5fa8958d786185d6519702e6b5c6c75b17ccf9a3974",
+      "diagnostic_sha256": "a81ef0a4e8df442aea0d147b6e6e61be760225af2077a51aaa026858d522c2fd",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "powered-off",
+        "cpus": 1,
+        "slots": 16,
+        "counters": {
+          "events": 265,
+          "overwritten": 0,
+          "calls": 133,
+          "returned": 132,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 3156048,
+          "max_attempt_ns": 1500992,
+          "slowest_call": 1,
+          "slowest_operation": 64,
+          "serving": 133,
+          "last_event_ns": 91354000,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 1,
+          "limit_errors": 1,
+          "first_limit_errno": 24,
+          "first_limit_call": 64,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 64,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 3,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 16384,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 265,
+            "call": 133,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 142,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 73630000,
+            "observed_ns": 73630000,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 73630000
+          }
+        ],
+        "history": [
+          {
+            "sequence": 127,
+            "call": 64,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 23,
+            "operation": 23,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 70100000,
+            "observed_ns": 70100000,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 70100000
+          },
+          {
+            "sequence": 128,
+            "call": 64,
+            "phase": "return",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 23,
+            "operation": 23,
+            "category": "other",
+            "errno": 24,
+            "retries": 0,
+            "start_ns": 70100000,
+            "observed_ns": 70262000,
+            "elapsed_ns": 162000,
+            "service_ns": 162000,
+            "attempt_ns": 162000
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "aarch64",
+        "kernel_sha256": "acd6e363b12a85e99774788c208769f90f58e4342bf38768af7aa73cba711ea7"
+      }
+    },
+    {
+      "run": "after",
+      "case": "blocked-read",
+      "status": "timeout",
+      "serial": "Keruba arm64 / FDT 0x48200000\nKeruba initrd 0x48000000..0x48002600, 16384 frames\nKeruba EL0 /init entry=0x201000 sp=0x3feffea0\nDIAG blocked-read begin\r\nDIAG blocked-read ready\r\n",
+      "serial_sha256": "3f3a9634f8292ebc87340a0e6f554b7c4c870761d8be8642b98cce9a59762d0b",
+      "diagnostic_sha256": "583191a109b97c08c3527526e950cab6e38b9e3bb598038185ddb5d99c200256",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "running",
+        "cpus": 1,
+        "slots": 16,
+        "counters": {
+          "events": 8,
+          "overwritten": 0,
+          "calls": 4,
+          "returned": 3,
+          "blocked": 1,
+          "retries": 2399,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 123091056,
+          "max_attempt_ns": 3434992,
+          "slowest_call": 4,
+          "slowest_operation": 63,
+          "serving": 0,
+          "last_event_ns": 69826000,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 5,
+            "peak": 5,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 5,
+            "peak": 5,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 16384,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 8,
+            "call": 4,
+            "phase": "wait",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 63,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 2399,
+            "start_ns": 69392992,
+            "observed_ns": 7924040000,
+            "elapsed_ns": 7854647008,
+            "service_ns": 119546048,
+            "attempt_ns": 38000
+          }
+        ],
+        "history": [
+          {
+            "sequence": 7,
+            "call": 4,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 63,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 69392992,
+            "observed_ns": 69392992,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 69392992
+          },
+          {
+            "sequence": 8,
+            "call": 4,
+            "phase": "wait",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 63,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 69392992,
+            "observed_ns": 69826000,
+            "elapsed_ns": 433008,
+            "service_ns": 433008,
+            "attempt_ns": 433008
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "initial",
+        "arch": "aarch64",
+        "kernel_sha256": "acd6e363b12a85e99774788c208769f90f58e4342bf38768af7aa73cba711ea7"
+      }
+    },
+    {
+      "run": "after",
+      "case": "shared-write",
+      "status": 0,
+      "serial": "Keruba arm64 / FDT 0x48000000\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba EL0 /sbin/init entry=0x201000 sp=0x3feffe70\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba power down\n",
+      "serial_sha256": "c78ee15bebcadbffb0aa0749beddce1c47cce4a346ec701f61bf2cce857319d9",
+      "diagnostic_sha256": "3ea5cb8e91ecc2bd59314907b84a8d8786464085cc5761c3eb17c03e563dce3c",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "powered-off",
+        "cpus": 1,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 60942000,
+          "max_attempt_ns": 25511008,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 627938000,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 103354016,
+            "max_ns": 14382992,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 6864000,
+            "max_ns": 3622000,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 4225008,
+            "max_ns": 1427008,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 142,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 586860000,
+            "observed_ns": 586860000,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 586860000
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "aarch64",
+        "kernel_sha256": "b7a91deb3c2723861277c684ec5d1f9b1d085aca4661a87913fc0a4caa41cdb8"
+      },
+      "fsck": "e2fsck 1.47.0 (5-Feb-2023)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\n/tmp/image: 19/256 files (0.0% non-contiguous), 35/4096 blocks\n"
+    },
+    {
+      "run": "after",
+      "case": "deferred-failure",
+      "status": 0,
+      "serial": "Keruba arm64 / FDT 0x48000000\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba EL0 /sbin/init entry=0x201000 sp=0x3feffe70\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba disk shutdown errno 5, shared writeback failed, offline check required\n",
+      "serial_sha256": "645ea8d8af52899423fcbf2d111a1d419ce0772f45e1c2bbe23dad912f2aadf4",
+      "diagnostic_sha256": "b50407a3117c2cd3b89bde90a11265e05e91569f9d8b780b27447feebe0fe274",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 1,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 54049984,
+          "max_attempt_ns": 27600000,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 680238000,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 5,
+          "first_writeback_call": 7,
+          "first_writeback_ns": 662732992,
+          "writeback_errors": 5,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 115916976,
+            "max_ns": 15568000,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 3,
+            "total_ns": 10452992,
+            "max_ns": 5742000,
+            "bytes": 12288,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 2,
+            "total_ns": 11172992,
+            "max_ns": 10978992,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 142,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 664616000,
+            "observed_ns": 664616000,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 664616000
+          }
+        ],
+        "history": [
+          {
+            "sequence": 13,
+            "call": 7,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 215,
+            "operation": 215,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 635190000,
+            "observed_ns": 635190000,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 635190000
+          },
+          {
+            "sequence": 14,
+            "call": 7,
+            "phase": "return",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 215,
+            "operation": 215,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 635190000,
+            "observed_ns": 662790000,
+            "elapsed_ns": 27600000,
+            "service_ns": 27600000,
+            "attempt_ns": 27600000
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "before-drain",
+        "arch": "aarch64",
+        "kernel_sha256": "b7a91deb3c2723861277c684ec5d1f9b1d085aca4661a87913fc0a4caa41cdb8"
+      }
+    },
+    {
+      "run": "after",
+      "case": "shutdown-failure",
+      "status": 0,
+      "serial": "Keruba arm64 / FDT 0x48000000\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba EL0 /sbin/init entry=0x201000 sp=0x3feffe70\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba disk shutdown errno 5, offline check required\n",
+      "serial_sha256": "b97a66bc97bb7474391660063c5a1bff3d1b435adaa7459c857f2b1cc1d4b7a4",
+      "diagnostic_sha256": "4c05a60ad3257a4e4846583feb485cc0c3273ed29cb7d07e6751a268d8126477",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 1,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 49861984,
+          "max_attempt_ns": 25235008,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 574036992,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 84142000,
+            "max_ns": 14391008,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 14940000,
+            "max_ns": 6296000,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 23293008,
+            "max_ns": 12949008,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 142,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 506202992,
+            "observed_ns": 506202992,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 506202992
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "aarch64",
+        "kernel_sha256": "b7a91deb3c2723861277c684ec5d1f9b1d085aca4661a87913fc0a4caa41cdb8"
+      }
+    },
+    {
+      "run": "after",
+      "case": "fd-limit",
+      "status": 0,
+      "serial": "Keruba arm64 / FDT 0x48200000\nKeruba initrd 0x48000000..0x48002600, 16384 frames\nKeruba EL0 /init entry=0x201000 sp=0x3feffea0\nKeruba SMP online=4\nDIAG fd-limit begin\r\nDIAG fd-limit emfile\r\nDIAG fd-limit recovered\r\nDIAG fd-limit shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=133 timer=0\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba power down\n",
+      "serial_sha256": "daacf720a26bd57f08adfcc078b0406e8d9b4af4cd849337ccd1de461ac8b46c",
+      "diagnostic_sha256": "41bdbf069da2877daf0f26fd6a5f9f8221be973f7b7994a898d6fddd37c402d1",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "powered-off",
+        "cpus": 4,
+        "slots": 16,
+        "counters": {
+          "events": 265,
+          "overwritten": 0,
+          "calls": 133,
+          "returned": 132,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 2762960,
+          "max_attempt_ns": 1564000,
+          "slowest_call": 1,
+          "slowest_operation": 64,
+          "serving": 133,
+          "last_event_ns": 109512992,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 1,
+          "limit_errors": 1,
+          "first_limit_errno": 24,
+          "first_limit_call": 64,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 64,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 3,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 16384,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 265,
+            "call": 133,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 142,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 77658000,
+            "observed_ns": 77658000,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 77658000
+          }
+        ],
+        "history": [
+          {
+            "sequence": 127,
+            "call": 64,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 23,
+            "operation": 23,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 74708000,
+            "observed_ns": 74708000,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 74708000
+          },
+          {
+            "sequence": 128,
+            "call": 64,
+            "phase": "return",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 23,
+            "operation": 23,
+            "category": "other",
+            "errno": 24,
+            "retries": 0,
+            "start_ns": 74708000,
+            "observed_ns": 74778992,
+            "elapsed_ns": 70992,
+            "service_ns": 70992,
+            "attempt_ns": 70992
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "aarch64",
+        "kernel_sha256": "acd6e363b12a85e99774788c208769f90f58e4342bf38768af7aa73cba711ea7"
+      }
+    },
+    {
+      "run": "after",
+      "case": "blocked-read",
+      "status": "timeout",
+      "serial": "Keruba arm64 / FDT 0x48200000\nKeruba initrd 0x48000000..0x48002600, 16384 frames\nKeruba EL0 /init entry=0x201000 sp=0x3feffea0\nKeruba SMP online=4\nDIAG blocked-read begin\r\nDIAG blocked-read ready\r\n",
+      "serial_sha256": "d762168ddd359b925e65731541e943b33245ffc1c1e498180441236e1e03ea8f",
+      "diagnostic_sha256": "3282e47bc3852776dcc3ce93fc3ad0633231649ae99da2378b2b700f21efb33f",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "running",
+        "cpus": 4,
+        "slots": 16,
+        "counters": {
+          "events": 8,
+          "overwritten": 0,
+          "calls": 4,
+          "returned": 3,
+          "blocked": 1,
+          "retries": 1596,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 120546816,
+          "max_attempt_ns": 4054992,
+          "slowest_call": 4,
+          "slowest_operation": 63,
+          "serving": 0,
+          "last_event_ns": 106810000,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 5,
+            "peak": 5,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 5,
+            "peak": 5,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 16384,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 8,
+            "call": 4,
+            "phase": "wait",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 63,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 1596,
+            "start_ns": 106370992,
+            "observed_ns": 7919672000,
+            "elapsed_ns": 7813301008,
+            "service_ns": 115638832,
+            "attempt_ns": 115008
+          }
+        ],
+        "history": [
+          {
+            "sequence": 7,
+            "call": 4,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 63,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 106370992,
+            "observed_ns": 106370992,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 106370992
+          },
+          {
+            "sequence": 8,
+            "call": 4,
+            "phase": "wait",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 63,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 106370992,
+            "observed_ns": 106810000,
+            "elapsed_ns": 439008,
+            "service_ns": 439008,
+            "attempt_ns": 439008
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "initial",
+        "arch": "aarch64",
+        "kernel_sha256": "acd6e363b12a85e99774788c208769f90f58e4342bf38768af7aa73cba711ea7"
+      }
+    },
+    {
+      "run": "after",
+      "case": "shared-write",
+      "status": 0,
+      "serial": "Keruba arm64 / FDT 0x48000000\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba EL0 /sbin/init entry=0x201000 sp=0x3feffe70\nKeruba SMP online=4\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=10 timer=0\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba power down\n",
+      "serial_sha256": "1e64bf7c3feb3c8fcec6fa181b8a4404497787856bde9086f6999eb17fb13410",
+      "diagnostic_sha256": "4324bfc7cf0ae770f36b3e70d20cad9257f967ee001dd08bef5181fb9529952b",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "powered-off",
+        "cpus": 4,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 49041008,
+          "max_attempt_ns": 31602000,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 497242992,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 48584016,
+            "max_ns": 6876000,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 15638000,
+            "max_ns": 5676000,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 7905984,
+            "max_ns": 4172000,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 142,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 434460992,
+            "observed_ns": 434460992,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 434460992
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "aarch64",
+        "kernel_sha256": "b7a91deb3c2723861277c684ec5d1f9b1d085aca4661a87913fc0a4caa41cdb8"
+      },
+      "fsck": "e2fsck 1.47.0 (5-Feb-2023)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\n/tmp/image: 19/256 files (0.0% non-contiguous), 35/4096 blocks\n"
+    },
+    {
+      "run": "after",
+      "case": "deferred-failure",
+      "status": 0,
+      "serial": "Keruba arm64 / FDT 0x48000000\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba EL0 /sbin/init entry=0x201000 sp=0x3feffe70\nKeruba SMP online=4\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=10 timer=0\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba disk shutdown errno 5, shared writeback failed, offline check required\n",
+      "serial_sha256": "faf658c2eaf997b400a636d872ceceecdb099e8712c0139b0b6abc9828ea16b1",
+      "diagnostic_sha256": "2c68d18e6b9d799962836480e43f496041e73c896d935666e5792bec1e5cc48f",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 4,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 46338016,
+          "max_attempt_ns": 22117008,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 442842000,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 5,
+          "first_writeback_call": 7,
+          "first_writeback_ns": 418458992,
+          "writeback_errors": 5,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 27251008,
+            "max_ns": 4896992,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 3,
+            "total_ns": 2770000,
+            "max_ns": 1142000,
+            "bytes": 12288,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 2,
+            "total_ns": 771984,
+            "max_ns": 548992,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 142,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 420624992,
+            "observed_ns": 420624992,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 420624992
+          }
+        ],
+        "history": [
+          {
+            "sequence": 13,
+            "call": 7,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 215,
+            "operation": 215,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 396432992,
+            "observed_ns": 396432992,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 396432992
+          },
+          {
+            "sequence": 14,
+            "call": 7,
+            "phase": "return",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 215,
+            "operation": 215,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 396432992,
+            "observed_ns": 418550000,
+            "elapsed_ns": 22117008,
+            "service_ns": 22117008,
+            "attempt_ns": 22117008
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "before-drain",
+        "arch": "aarch64",
+        "kernel_sha256": "b7a91deb3c2723861277c684ec5d1f9b1d085aca4661a87913fc0a4caa41cdb8"
+      }
+    },
+    {
+      "run": "after",
+      "case": "shutdown-failure",
+      "status": 0,
+      "serial": "Keruba arm64 / FDT 0x48000000\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba EL0 /sbin/init entry=0x201000 sp=0x3feffe70\nKeruba SMP online=4\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=10 timer=0\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba disk shutdown errno 5, offline check required\n",
+      "serial_sha256": "bb48b894f0fe127c5465e0f4054b65d798599fb8e3735ebce5f25797bb988ce1",
+      "diagnostic_sha256": "20acef1f7ea3520a5dac9fe1b5d7f25f85b1470b330d103c0208cf270ff5e953",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 4,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 35583008,
+          "max_attempt_ns": 15864000,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 456980000,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 39446016,
+            "max_ns": 7918000,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 7900000,
+            "max_ns": 5465008,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 1830000,
+            "max_ns": 561008,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 142,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 419028000,
+            "observed_ns": 419028000,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 419028000
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "aarch64",
+        "kernel_sha256": "b7a91deb3c2723861277c684ec5d1f9b1d085aca4661a87913fc0a4caa41cdb8"
+      }
+    },
+    {
+      "run": "before",
+      "case": "shutdown-failure",
+      "status": 0,
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba CPL3 /sbin/init entry=0x401000 sp=0x3feffe70\nKeruba SMP online=4\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=13 timer=3\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba disk shutdown errno 5, offline check required\nKeruba power down\n",
+      "serial_sha256": "63b1dee10919288fa5a038a1609dfbdc19c1ba6b975fad6cdcfe3ed65ebfb828",
+      "diagnostic_sha256": "3a31c005c3eafd33d789369100660261a58fcd5148263307789c03289d151c3a",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 4,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 26425558,
+          "max_attempt_ns": 23201479,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 461116640,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 2608200,
+            "max_ns": 315159,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 606768,
+            "max_ns": 193986,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 136727713,
+            "max_ns": 115904086,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 169,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 450610330,
+            "observed_ns": 450610330,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 450610330
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "x86_64",
+        "kernel_sha256": "7368d36981f172c5427cf8fdb76827569925add0dc290f94e4bf20ce71983e28"
+      }
+    },
+    {
+      "run": "after",
+      "case": "fd-limit",
+      "status": 0,
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba initrd 0x5ffd5000..0x5ffd7600, 16384 frames\nKeruba CPL3 /init entry=0x401000 sp=0x3feffea0\nDIAG fd-limit begin\r\nDIAG fd-limit emfile\r\nDIAG fd-limit recovered\r\nDIAG fd-limit shutdown\r\nKeruba power down\n",
+      "serial_sha256": "19253acd1edf74af26a7fafaf8cb68dbda363b334ced9c871a2ebde62d06ab06",
+      "diagnostic_sha256": "e1f7efc1e25c7b9de32dab51e7c7b3e3ed8c5c606d7fd8fa890b3150a08e765d",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "powered-off",
+        "cpus": 1,
+        "slots": 16,
+        "counters": {
+          "events": 265,
+          "overwritten": 0,
+          "calls": 133,
+          "returned": 132,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 115279,
+          "max_attempt_ns": 30383,
+          "slowest_call": 1,
+          "slowest_operation": 64,
+          "serving": 133,
+          "last_event_ns": 19424306,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 1,
+          "limit_errors": 1,
+          "first_limit_errno": 24,
+          "first_limit_call": 64,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 64,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 3,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 16384,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 265,
+            "call": 133,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 169,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 18860367,
+            "observed_ns": 18860367,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 18860367
+          }
+        ],
+        "history": [
+          {
+            "sequence": 127,
+            "call": 64,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 32,
+            "operation": 23,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 17011059,
+            "observed_ns": 17011059,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 17011059
+          },
+          {
+            "sequence": 128,
+            "call": 64,
+            "phase": "return",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 32,
+            "operation": 23,
+            "category": "other",
+            "errno": 24,
+            "retries": 0,
+            "start_ns": 17011059,
+            "observed_ns": 17011638,
+            "elapsed_ns": 579,
+            "service_ns": 579,
+            "attempt_ns": 579
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "x86_64",
+        "kernel_sha256": "133714be2ac3597627f5c499b6c6b0a85a0d37aa2594486a9e27421bf0dfe352"
+      }
+    },
+    {
+      "run": "after",
+      "case": "blocked-read",
+      "status": "timeout",
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba initrd 0x5ffd5000..0x5ffd7600, 16384 frames\nKeruba CPL3 /init entry=0x401000 sp=0x3feffea0\nDIAG blocked-read begin\r\nDIAG blocked-read ready\r\n",
+      "serial_sha256": "afcdede35f865f4c8a0d1f190e7f2305b874e07fc540f97b106604d615129322",
+      "diagnostic_sha256": "669a4e80a3fd496b4bfa7cbe22b19ff2d62578af5f45d55f866a8c5f08d2ee9a",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "running",
+        "cpus": 1,
+        "slots": 16,
+        "counters": {
+          "events": 8,
+          "overwritten": 0,
+          "calls": 4,
+          "returned": 3,
+          "blocked": 1,
+          "retries": 3844,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 7145476,
+          "max_attempt_ns": 38104,
+          "slowest_call": 1,
+          "slowest_operation": 64,
+          "serving": 0,
+          "last_event_ns": 17838105,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 5,
+            "peak": 5,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 5,
+            "peak": 5,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 16384,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 8,
+            "call": 4,
+            "phase": "wait",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 0,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 3844,
+            "start_ns": 17835668,
+            "observed_ns": 7862574600,
+            "elapsed_ns": 7844738932,
+            "service_ns": 7103716,
+            "attempt_ns": 2098
+          }
+        ],
+        "history": [
+          {
+            "sequence": 7,
+            "call": 4,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 0,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 17835668,
+            "observed_ns": 17835668,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 17835668
+          },
+          {
+            "sequence": 8,
+            "call": 4,
+            "phase": "wait",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 0,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 17835668,
+            "observed_ns": 17838105,
+            "elapsed_ns": 2437,
+            "service_ns": 2437,
+            "attempt_ns": 2437
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "initial",
+        "arch": "x86_64",
+        "kernel_sha256": "133714be2ac3597627f5c499b6c6b0a85a0d37aa2594486a9e27421bf0dfe352"
+      }
+    },
+    {
+      "run": "after",
+      "case": "shared-write",
+      "status": 0,
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba CPL3 /sbin/init entry=0x401000 sp=0x3feffe70\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba power down\n",
+      "serial_sha256": "82b0971206131538ce4e2f9e5f026fb10249a43af761a29950101a7c949e6cb1",
+      "diagnostic_sha256": "53984e12bb0724330dbad180820d5f89e1ef5b2e6aee300be644b0fe9d77a19b",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "powered-off",
+        "cpus": 1,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 114119301,
+          "max_attempt_ns": 109926222,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 629637483,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 2275208,
+            "max_ns": 190031,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 636610,
+            "max_ns": 215803,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 295357815,
+            "max_ns": 162806180,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 169,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 595822226,
+            "observed_ns": 595822226,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 595822226
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "x86_64",
+        "kernel_sha256": "bfe1fed27967f3ffd427199dd066bce3d88610679b80112f282bb818e74938f9"
+      },
+      "fsck": "e2fsck 1.47.2 (1-Jan-2025)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\n./image: 19/256 files (0.0% non-contiguous), 35/4096 blocks\n"
+    },
+    {
+      "run": "after",
+      "case": "deferred-failure",
+      "status": 0,
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba CPL3 /sbin/init entry=0x401000 sp=0x3feffe70\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba disk shutdown errno 5, shared writeback failed, offline check required\n",
+      "serial_sha256": "623feca8b6ee2c0b503defbe0637cfa6846e7b657e910f13f3ef0a2a67ff3d64",
+      "diagnostic_sha256": "9350747507d48e944edac64d2954a32eb60c56f79b08245af7422e6a7db24163",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 1,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 12590810,
+          "max_attempt_ns": 8014781,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 475509769,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 5,
+          "first_writeback_call": 7,
+          "first_writeback_ns": 473606063,
+          "writeback_errors": 5,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 2589252,
+            "max_ns": 197391,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 3,
+            "total_ns": 46856531,
+            "max_ns": 46447903,
+            "bytes": 12288,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 2,
+            "total_ns": 135453074,
+            "max_ns": 135177715,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 169,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 475031525,
+            "observed_ns": 475031525,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 475031525
+          }
+        ],
+        "history": [
+          {
+            "sequence": 13,
+            "call": 7,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 11,
+            "operation": 215,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 465598234,
+            "observed_ns": 465598234,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 465598234
+          },
+          {
+            "sequence": 14,
+            "call": 7,
+            "phase": "return",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 11,
+            "operation": 215,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 465598234,
+            "observed_ns": 473613015,
+            "elapsed_ns": 8014781,
+            "service_ns": 8014781,
+            "attempt_ns": 8014781
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "before-drain",
+        "arch": "x86_64",
+        "kernel_sha256": "bfe1fed27967f3ffd427199dd066bce3d88610679b80112f282bb818e74938f9"
+      }
+    },
+    {
+      "run": "after",
+      "case": "shutdown-failure",
+      "status": 0,
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba CPL3 /sbin/init entry=0x401000 sp=0x3feffe70\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba disk shutdown errno 5, offline check required\n",
+      "serial_sha256": "a5845e3a75439a18f9bfa23d4e1cc7a4196d93141868ad355917ae087e9812ef",
+      "diagnostic_sha256": "8be074f37cb75de56b8bdeb3a41879a13bb89ff1f0cc2294c4f19274320168f5",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 1,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 33413548,
+          "max_attempt_ns": 30188728,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 421210374,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 2471269,
+            "max_ns": 214632,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 612646,
+            "max_ns": 219885,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 137245469,
+            "max_ns": 109026406,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 169,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 416299877,
+            "observed_ns": 416299877,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 416299877
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "x86_64",
+        "kernel_sha256": "bfe1fed27967f3ffd427199dd066bce3d88610679b80112f282bb818e74938f9"
+      }
+    },
+    {
+      "run": "after",
+      "case": "fd-limit",
+      "status": 0,
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba initrd 0x5ffd5000..0x5ffd7600, 16384 frames\nKeruba CPL3 /init entry=0x401000 sp=0x3feffea0\nKeruba SMP online=4\nDIAG fd-limit begin\r\nDIAG fd-limit emfile\r\nDIAG fd-limit recovered\r\nDIAG fd-limit shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=134 timer=1\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba power down\n",
+      "serial_sha256": "1dca4c8f0aec4defb2f918be70fc5a762b2575553f30939a1064e271d6aeeb5a",
+      "diagnostic_sha256": "c52c39ee356d9a01853d576fc59541263a6aca7393434c8dcda77b5eeba98cfe",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "powered-off",
+        "cpus": 4,
+        "slots": 16,
+        "counters": {
+          "events": 265,
+          "overwritten": 0,
+          "calls": 133,
+          "returned": 132,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 113557,
+          "max_attempt_ns": 31987,
+          "slowest_call": 1,
+          "slowest_operation": 64,
+          "serving": 133,
+          "last_event_ns": 55455318,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 1,
+          "limit_errors": 1,
+          "first_limit_errno": 24,
+          "first_limit_call": 64,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 64,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 3,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 16384,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 265,
+            "call": 133,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 169,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 51200173,
+            "observed_ns": 51200173,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 51200173
+          }
+        ],
+        "history": [
+          {
+            "sequence": 127,
+            "call": 64,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 32,
+            "operation": 23,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 49117008,
+            "observed_ns": 49117008,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 49117008
+          },
+          {
+            "sequence": 128,
+            "call": 64,
+            "phase": "return",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 32,
+            "operation": 23,
+            "category": "other",
+            "errno": 24,
+            "retries": 0,
+            "start_ns": 49117008,
+            "observed_ns": 49117488,
+            "elapsed_ns": 480,
+            "service_ns": 480,
+            "attempt_ns": 480
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "x86_64",
+        "kernel_sha256": "133714be2ac3597627f5c499b6c6b0a85a0d37aa2594486a9e27421bf0dfe352"
+      }
+    },
+    {
+      "run": "after",
+      "case": "blocked-read",
+      "status": "timeout",
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba initrd 0x5ffd5000..0x5ffd7600, 16384 frames\nKeruba CPL3 /init entry=0x401000 sp=0x3feffea0\nKeruba SMP online=4\nDIAG blocked-read begin\r\nDIAG blocked-read ready\r\n",
+      "serial_sha256": "21335651f96d6bb02efbb47978f13cc7e8363a48dd088fc45a73b7e2afd17148",
+      "diagnostic_sha256": "98d5c32703e1e89d2733c03f75c34c3538f6f64151b96c362a468ce8f99b3866",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "running",
+        "cpus": 4,
+        "slots": 16,
+        "counters": {
+          "events": 8,
+          "overwritten": 0,
+          "calls": 4,
+          "returned": 3,
+          "blocked": 1,
+          "retries": 3834,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 6115689,
+          "max_attempt_ns": 36584,
+          "slowest_call": 1,
+          "slowest_operation": 64,
+          "serving": 0,
+          "last_event_ns": 48737117,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 5,
+            "peak": 5,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 5,
+            "peak": 5,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 16384,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 0,
+            "total_ns": 0,
+            "max_ns": 0,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 8,
+            "call": 4,
+            "phase": "wait",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 0,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 3834,
+            "start_ns": 48734530,
+            "observed_ns": 7864621158,
+            "elapsed_ns": 7815886628,
+            "service_ns": 6075830,
+            "attempt_ns": 2037
+          }
+        ],
+        "history": [
+          {
+            "sequence": 7,
+            "call": 4,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 0,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 48734530,
+            "observed_ns": 48734530,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 48734530
+          },
+          {
+            "sequence": 8,
+            "call": 4,
+            "phase": "wait",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 0,
+            "operation": 63,
+            "category": "pipe-read",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 48734530,
+            "observed_ns": 48737117,
+            "elapsed_ns": 2587,
+            "service_ns": 2587,
+            "attempt_ns": 2587
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "initial",
+        "arch": "x86_64",
+        "kernel_sha256": "133714be2ac3597627f5c499b6c6b0a85a0d37aa2594486a9e27421bf0dfe352"
+      }
+    },
+    {
+      "run": "after",
+      "case": "shared-write",
+      "status": 0,
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba CPL3 /sbin/init entry=0x401000 sp=0x3feffe70\nKeruba SMP online=4\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=13 timer=3\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba power down\n",
+      "serial_sha256": "ab6777ea1ee899a07921a555716adb6f6fc2562a6bbfc6372caa8cef51f71ad9",
+      "diagnostic_sha256": "79e0565b0ebf1d07a88dc90ae28581619407ca93f972268f9e5d74ee268076d2",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "powered-off",
+        "cpus": 4,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 48129589,
+          "max_attempt_ns": 44721130,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 647935520,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 2340031,
+            "max_ns": 192686,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 578635,
+            "max_ns": 188901,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 268144761,
+            "max_ns": 182707459,
+            "bytes": 0,
+            "errors": 0,
+            "last_errno": 0
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 169,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 595372266,
+            "observed_ns": 595372266,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 595372266
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "x86_64",
+        "kernel_sha256": "bfe1fed27967f3ffd427199dd066bce3d88610679b80112f282bb818e74938f9"
+      },
+      "fsck": "e2fsck 1.47.2 (1-Jan-2025)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\n./image: 19/256 files (0.0% non-contiguous), 35/4096 blocks\n"
+    },
+    {
+      "run": "after",
+      "case": "deferred-failure",
+      "status": 0,
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba CPL3 /sbin/init entry=0x401000 sp=0x3feffe70\nKeruba SMP online=4\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=13 timer=3\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba disk shutdown errno 5, shared writeback failed, offline check required\n",
+      "serial_sha256": "d7549ebf92daa217f700b74dbd87caf002d00af17f14b89fe961d98830c4ddca",
+      "diagnostic_sha256": "86bf665e66c86f41ba45b09c03d16cb7935264575771b56356b46852acc75055",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 4,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 5352871,
+          "max_attempt_ns": 2710114,
+          "slowest_call": 3,
+          "slowest_operation": 18446744073709551615,
+          "serving": 10,
+          "last_event_ns": 469234801,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 5,
+          "first_writeback_call": 7,
+          "first_writeback_ns": 463855045,
+          "writeback_errors": 5,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 2769685,
+            "max_ns": 242200,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 3,
+            "total_ns": 536022,
+            "max_ns": 229333,
+            "bytes": 12288,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 2,
+            "total_ns": 144377769,
+            "max_ns": 144230908,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 169,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 465005076,
+            "observed_ns": 465005076,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 465005076
+          }
+        ],
+        "history": [
+          {
+            "sequence": 13,
+            "call": 7,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 11,
+            "operation": 215,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 461639453,
+            "observed_ns": 461639453,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 461639453
+          },
+          {
+            "sequence": 14,
+            "call": 7,
+            "phase": "return",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 11,
+            "operation": 215,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 461639453,
+            "observed_ns": 463857233,
+            "elapsed_ns": 2217780,
+            "service_ns": 2217780,
+            "attempt_ns": 2217780
+          }
+        ],
+        "incomplete": [],
+        "pool_stage": "before-drain",
+        "arch": "x86_64",
+        "kernel_sha256": "bfe1fed27967f3ffd427199dd066bce3d88610679b80112f282bb818e74938f9"
+      }
+    },
+    {
+      "run": "after",
+      "case": "shutdown-failure",
+      "status": 0,
+      "serial": "Keruba x86_64 / PVH 0x21e0\nKeruba root /dev/vda ext4 read_only=false, 65536 frames\nKeruba vda sectors=32768 read_only=false\nKeruba CPL3 /sbin/init entry=0x401000 sp=0x3feffe70\nKeruba SMP online=4\nDIAG shared-write begin\r\nDIAG shared-write mapped\r\nDIAG shared-write dirty\r\nDIAG shared-write unmapped\r\nDIAG shared-write shutdown\r\nKeruba SMP outstanding_at_stop=0\nKeruba SMP cpu=0 runs=13 timer=3\nKeruba SMP cpu=1 runs=0 timer=0\nKeruba SMP cpu=2 runs=0 timer=0\nKeruba SMP cpu=3 runs=0 timer=0\nKeruba SMP parked=3 migrations=0 overlap_ns=0\nKeruba disk shutdown errno 5, offline check required\n",
+      "serial_sha256": "cdba6b727c8dcb47cc937f40ab22839554c8d24a33972a2512e94d73b178c9d3",
+      "diagnostic_sha256": "c6a10cb7a07100b8c1fa71a829112a1d23146e2ecf90d56b41d60ebd318e1a96",
+      "diagnostic": {
+        "schema": "keruba-diagnostics/1",
+        "state": "shutdown-error",
+        "cpus": 4,
+        "slots": 32,
+        "counters": {
+          "events": 19,
+          "overwritten": 0,
+          "calls": 10,
+          "returned": 9,
+          "blocked": 0,
+          "retries": 0,
+          "interrupted": 0,
+          "canceled": 0,
+          "service_ns": 54075433,
+          "max_attempt_ns": 50468286,
+          "slowest_call": 7,
+          "slowest_operation": 215,
+          "serving": 10,
+          "last_event_ns": 658011071,
+          "outstanding": 0,
+          "max_outstanding": 0,
+          "issued": 0,
+          "collected": 0,
+          "worker_roundtrip_ns": 0,
+          "max_worker_roundtrip_ns": 0,
+          "serial_waits": 0,
+          "serial_wait_ns": 0,
+          "max_serial_wait_ns": 0,
+          "worker_idle_wait_ns": 0,
+          "fd_limit_errors": 0,
+          "limit_errors": 0,
+          "first_limit_errno": 0,
+          "first_limit_call": 0,
+          "first_writeback_errno": 0,
+          "first_writeback_call": 0,
+          "first_writeback_ns": 0,
+          "writeback_errors": 0,
+          "device_timeouts": 0,
+          "collection_lag_ns": 0,
+          "max_collection_lag_ns": 0
+        },
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 1024,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 64,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 131,
+            "peak": 131,
+            "capacity": 65536,
+            "initial": 131
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 32,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 32,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 11776,
+            "initial": 0
+          }
+        },
+        "tickets": [],
+        "devices": {
+          "read": {
+            "requests": 19,
+            "total_ns": 2046556,
+            "max_ns": 179303,
+            "bytes": 86016,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "write": {
+            "requests": 4,
+            "total_ns": 579895,
+            "max_ns": 180711,
+            "bytes": 16384,
+            "errors": 0,
+            "last_errno": 0
+          },
+          "flush": {
+            "requests": 5,
+            "total_ns": 345627726,
+            "max_ns": 297648953,
+            "bytes": 0,
+            "errors": 1,
+            "last_errno": 5
+          }
+        },
+        "active": [
+          {
+            "sequence": 19,
+            "call": 10,
+            "phase": "dispatch",
+            "slot": 0,
+            "tid": 1,
+            "principal": 2,
+            "cpu": 0,
+            "native": 169,
+            "operation": 142,
+            "category": "other",
+            "errno": 0,
+            "retries": 0,
+            "start_ns": 648884529,
+            "observed_ns": 648884529,
+            "elapsed_ns": 0,
+            "service_ns": 0,
+            "attempt_started_ns": 648884529
+          }
+        ],
+        "history": [],
+        "incomplete": [],
+        "pool_stage": "drained",
+        "arch": "x86_64",
+        "kernel_sha256": "bfe1fed27967f3ffd427199dd066bce3d88610679b80112f282bb818e74938f9"
+      }
+    }
+  ]
+}
