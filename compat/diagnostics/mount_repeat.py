@@ -162,7 +162,8 @@ def review_copy(record, request, before, counters):
 
 
 class Recorder:
-    def __init__(self, row, device, profile, prepare):
+    def __init__(self, row, device, profile, prepare, first_flush=False):
+        self.first_flush = first_flush
         self.prepare = prepare
         self.row = row
         self.device = device
@@ -177,7 +178,8 @@ class Recorder:
         utc = datetime.now(timezone.utc).isoformat()
         start = counters(stat)
         try:
-            capture = LATENCY['recording'](case, timeout) if self.profile else nullcontext([])
+            capture = (LATENCY['recording'](case, timeout, first_flush=self.first_flush)
+                       if self.profile else nullcontext([]))
             with capture as options:
                 CHECK['launch_case'](case, command + options, timeout, requests, before)
         finally:
@@ -206,17 +208,21 @@ def run(args):
     require(vm.report['arch'] == row['arch'], 'wrong guest architecture')
     boot, _ = vm.boot(label, 'keruba', job['drive'](argument),
                       source=args.writer_disk, before=row['disk_before_sha256'],
-                      recorder=Recorder(row, args.device, args.block_latency, prepare))
+                      recorder=Recorder(row, args.device, args.block_latency, prepare, args.first_flush))
     case = out / label
     launch = read(case / 'launch.json')
     argv = launch['argv']
     if args.block_latency:
         argv = LATENCY['original'](argv)
-        vm.report['block_latency'] = LATENCY['review'](read(case / 'latency.json'), sha(case / 'launch.json'))
+        vm.report['block_latency'] = LATENCY['review'](
+            read(case / 'latency.json'), sha(case / 'launch.json'), first_flush=args.first_flush)
     check_plan(row, argv, launch['before'], (case / 'stdin.bin').read_bytes())
     observe(task, row, vm.serial, vm.reference, boot)
     vm.report['host_io'] = review_counters(read(case / 'host-io.json'))
     require((case / 'copy.json').exists() == bool(prepare), 'missing or unexpected copy preparation')
+    if args.first_flush:
+        require(vm.report['block_latency']['first_flush']['after_ns'] <= vm.report['host_io']['elapsed_ns'],
+                'first flush sample taken outside boot')
     if prepare:
         vm.report['copy'] = review_copy(read(case / 'copy.json'), prepare, launch['before'], vm.report['host_io'])
     vm.finish(row['suite'], job['GUEST'])
@@ -232,6 +238,8 @@ def main():
     cli.add_argument('--device', help='backing kernel block device name for aggregate host counters')
     cli.add_argument('--block-latency', action='store_true',
                      help='separate QMP timing run with VM startup and shutdown paused')
+    cli.add_argument('--first-flush', action='store_true',
+                     help='also observe the first group of flush completions after resume')
     extra = cli.add_mutually_exclusive_group()
     extra.add_argument('--sync-copy', action='store_true',
                        help='fsync the new private image once before starting QEMU')
@@ -239,6 +247,8 @@ def main():
                        help='wait 1 to 60000 ms instead of syncing the private image')
     cli.add_argument('--review', action='store_true')
     args = cli.parse_args()
+    if args.first_flush and not args.block_latency:
+        cli.error('--first-flush needs --block-latency')
     if not args.review and not args.device:
         cli.error('choose a backing --device when collecting a new run')
     try:

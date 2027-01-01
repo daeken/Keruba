@@ -8,6 +8,7 @@ import runpy
 import socket
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 B = runpy.run_path(str(Path(__file__).with_name('block_latency.py')))
 BOUNDS = B['BOUNDS']
@@ -84,6 +85,59 @@ class BlockLatency(unittest.TestCase):
             data['final']['stats']['rd_latency_histogram'][key] = value
             with self.assertRaises(ValueError):
                 B['review'](data, LAUNCH)
+
+    def test_collect_first_flush_from_running_totals(self):
+        control = sample()
+        full, empty = control['final'], control['start']
+        device = full['qdev']
+        # If two flushes finish between polls, report their combined time.
+        batch = copy.deepcopy(full)
+        stats = batch['stats']
+        stats['flush_latency_histogram']['bins'][0] += 1
+        stats['flush_operations'] = 2
+        stats['flush_total_time_ns'] = 1250000
+        calls = iter([empty, batch])
+        observe = B['Monitor'].first_flush
+        proxy = type('Fixture', (), dict(events=[], disk=lambda _: next(calls)))()
+        times = iter([200, 500])
+        with patch.object(B['time'], 'sleep'), patch.object(B['time'], 'monotonic_ns', lambda: next(times)):
+            samples = observe(proxy, empty, 100)
+        data = dict(control, first_flush=samples, final=batch)
+        result = B['review'](data, LAUNCH, first_flush=True)['first_flush']
+        self.assertEqual((result['before_ns'], result['after_ns']), (100, 400))
+        self.assertEqual(result['flush']['operations'], 2)
+        self.assertEqual(result['flush']['total_ns'], 1250000)
+        self.assertEqual(result['flush']['bins'][0], 2)
+        self.assertEqual(device, samples['after']['disk']['qdev'])
+        with self.assertRaisesRegex(ValueError, 'unexpected first flush'):
+            B['review'](data, LAUNCH)
+        with self.assertRaisesRegex(ValueError, 'missing or unexpected'):
+            B['review'](control, LAUNCH, first_flush=True)
+
+    def test_first_flush_matches_device_and_remaining_histogram(self):
+        control = sample()
+        data = dict(control, first_flush={
+            'before': dict(at_ns=5, disk=disk(False)), 'after': dict(at_ns=8, disk=disk(True)),
+        })
+        B['review'](data, LAUNCH, first_flush=True)
+        for keys, value in [
+            (('before', 'at_ns'), True), (('after', 'at_ns'), 5),
+            (('before', 'disk'), disk(True)), (('after', 'disk'), disk(False)),
+            (('after', 'disk', 'qdev'), '/other'), (('after', 'disk', 'stats', 'account_invalid'), False),
+            (('after', 'disk', 'stats', 'flush_total_time_ns'), 712345),
+        ]:
+            value_copy = copy.deepcopy(data)
+            current = value_copy['first_flush']
+            for key in keys[:-1]:
+                current = current[key]
+            current[keys[-1]] = value
+            with self.subTest(keys=keys), self.assertRaises(ValueError):
+                B['review'](value_copy, LAUNCH, first_flush=True)
+        # One intermediate read cannot subsequently disappear.
+        data['final']['stats']['rd_latency_histogram']['bins'][:2] = [0, 1]
+        data['final']['stats']['rd_total_time_ns'] = 2_000_000
+        with self.assertRaisesRegex(ValueError, 'exceeds final'):
+            B['review'](data, LAUNCH, first_flush=True)
 
     def test_private_monitor_negotiates_latency_before_resume(self):
         # Reply to the real local listener without starting a guest.
