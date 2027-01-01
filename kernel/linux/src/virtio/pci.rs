@@ -17,13 +17,15 @@ use core::{
     ptr::{read_volatile, write_volatile},
 };
 
-#[cfg(feature = "bootstrap")]
+#[cfg(keruba_high_pci)]
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
-#[cfg(feature = "bootstrap")]
-use keruba_linux::layout::BOOTSTRAP_PCI;
+#[cfg(all(keruba_high_pci, feature = "bootstrap"))]
+use keruba_linux::layout::BOOTSTRAP_PCI as PCI_WINDOW;
+#[cfg(all(keruba_high_pci, keruba_runtime))]
+use keruba_linux::layout::RUNTIME_PCI as PCI_WINDOW;
 
-#[cfg(feature = "bootstrap")]
-static BOOTSTRAP_APERTURE: AtomicU64 = AtomicU64::new(0);
+#[cfg(keruba_high_pci)]
+static HIGH_APERTURE: AtomicU64 = AtomicU64::new(0);
 
 const BAR_COUNT: usize = 6;
 const MMIO_START: u64 = 0xc000_0000;
@@ -47,19 +49,19 @@ impl Window {
         let address = if MMIO_START <= base && end <= MMIO_END {
             base as usize
         } else {
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_high_pci)]
             {
-                let aperture = BOOTSTRAP_APERTURE.load(Relaxed);
+                let aperture = HIGH_APERTURE.load(Relaxed);
                 if !wide
                     || aperture == 0
                     || base < aperture
-                    || end > aperture + BOOTSTRAP_PCI.len() as u64
+                    || end > aperture + PCI_WINDOW.len() as u64
                 {
                     return Err(EIO);
                 }
-                BOOTSTRAP_PCI.start + (base - aperture) as usize
+                PCI_WINDOW.start + (base - aperture) as usize
             }
-            #[cfg(not(feature = "bootstrap"))]
+            #[cfg(not(keruba_high_pci))]
             return Err(EIO);
         };
         Ok(Self {
@@ -426,11 +428,12 @@ pub(super) fn discover() -> Result<Devices, i32> {
 
 /// Observe the SeaBIOS assignments before enabling any kernel-owned queue.
 /// The fixed q35 topology places the modern configuration BARs together.
-#[cfg(all(feature = "bootstrap", not(test)))]
-pub(crate) fn bootstrap_aperture() -> Result<Option<core::ops::Range<usize>>, i32> {
+#[cfg(all(keruba_high_pci, not(test)))]
+pub(crate) fn high_aperture() -> Result<Option<core::ops::Range<usize>>, i32> {
     let found = discover()?;
     let mut aperture = None;
     for endpoint in [
+        #[cfg(feature = "disk")]
         found.block,
         #[cfg(keruba_network)]
         found.net,
@@ -454,9 +457,13 @@ pub(crate) fn bootstrap_aperture() -> Result<Option<core::ops::Range<usize>>, i3
                 let high = function.read(offset + 4);
                 if caps.uses_bar(index) && high != 0 {
                     let base = (high as usize) << 32 | (low & !0xf) as usize;
-                    let start = base & !(BOOTSTRAP_PCI.len() - 1);
-                    let end = start.checked_add(BOOTSTRAP_PCI.len()).ok_or(EIO)?;
-                    if start < keruba_linux::layout::BOOTSTRAP_POOLS[1].end
+                    let start = base & !(PCI_WINDOW.len() - 1);
+                    let end = start.checked_add(PCI_WINDOW.len()).ok_or(EIO)?;
+                    #[cfg(feature = "bootstrap")]
+                    let min = keruba_linux::layout::BOOTSTRAP_POOLS[1].end;
+                    #[cfg(keruba_runtime)]
+                    let min = 1usize << 32;
+                    if start < min
                         || end > 1 << 52
                         || aperture
                             .as_ref()
@@ -474,10 +481,10 @@ pub(crate) fn bootstrap_aperture() -> Result<Option<core::ops::Range<usize>>, i3
 }
 
 /// Publish the translation after installing the admitted MMIO mapping.
-#[cfg(all(feature = "bootstrap", not(test)))]
-pub(crate) fn bind_bootstrap_aperture(physical: usize) {
+#[cfg(all(keruba_high_pci, not(test)))]
+pub(crate) fn bind_high_aperture(physical: usize) {
     assert!(
-        BOOTSTRAP_APERTURE
+        HIGH_APERTURE
             .compare_exchange(0, physical as u64, Relaxed, Relaxed)
             .is_ok()
     );

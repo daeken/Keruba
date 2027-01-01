@@ -55,6 +55,11 @@ const RUNTIME_WINDOW: usize = RUNTIME_PML4 * 512 * OFFSET;
 const HEAP: usize = RUNTIME_WINDOW + 256 * OFFSET;
 #[cfg(keruba_runtime)]
 const _: () = {
+    #[cfg(keruba_high_pci)]
+    {
+        assert!(layout::RUNTIME_PCI.start == HEAP - OFFSET);
+        assert!(layout::RUNTIME_PCI.end == layout::RUNTIME_PCI.start + BLOCK);
+    }
     assert!(super::USER_LIMIT.is_multiple_of(OFFSET));
     assert!(HIGH_USER_PDP.start >= 4 && HIGH_USER_PDP.end <= 512);
 };
@@ -186,7 +191,7 @@ struct Tables {
     #[cfg(feature = "bootstrap")]
     remap: Table,
     pci: Table,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_high_pci)]
     pci_high: Table,
     image: [Table; 32],
     scratch: Table,
@@ -213,7 +218,7 @@ static mut TABLES: Tables = Tables {
     #[cfg(feature = "bootstrap")]
     remap: ZERO,
     pci: ZERO,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_high_pci)]
     pci_high: ZERO,
     image: [ZERO; 32],
     scratch: ZERO,
@@ -299,7 +304,7 @@ impl Root {
 impl Tables {
     unsafe fn activate(
         &mut self,
-        #[cfg(feature = "bootstrap")] high_mmio: Option<usize>,
+        #[cfg(keruba_high_pci)] high_mmio: Option<usize>,
         #[cfg(keruba_runtime)] archive: core::ops::Range<usize>,
     ) {
         let start = (&raw const __image_start) as usize;
@@ -388,9 +393,17 @@ impl Tables {
             self.pci
                 .set(i, (PCI_BASE + i * BLOCK) as u64 | KERNEL | HUGE | 0x18);
         }
-        #[cfg(feature = "bootstrap")]
+        #[cfg(keruba_high_pci)]
         if let Some(pa) = high_mmio {
             self.pci_high.set(0, pa as u64 | KERNEL | HUGE | 0x18);
+            #[cfg(keruba_runtime)]
+            {
+                // Share the uncached supervisor mapping across CPU 0's roots.
+                // The worker roots never reference this directory.
+                let slot = (layout::RUNTIME_PCI.start - RUNTIME_WINDOW) / OFFSET;
+                assert_eq!(self.cpu0_high.get(slot), 0);
+                self.cpu0_high.set(slot, self.pci_high.supervisor());
+            }
         }
         self.idle.build(&self.ram, &self.pci);
         #[cfg(keruba_runtime)]
@@ -439,9 +452,9 @@ impl Tables {
             }
         }
         switch_root(self.idle.pml4.physical());
-        #[cfg(feature = "bootstrap")]
+        #[cfg(keruba_high_pci)]
         if let Some(pa) = high_mmio {
-            crate::virtio::bind_bootstrap_aperture(pa);
+            crate::virtio::bind_high_aperture(pa);
         }
     }
 }
@@ -564,14 +577,12 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
         // SAFETY: admission limits each byte to the temporary 512 MiB map.
         unsafe { read_volatile((pa + OFFSET) as *const u8) }
     };
-    #[cfg(feature = "bootstrap")]
-    let high_mmio = crate::virtio::bootstrap_aperture().unwrap_or_else(|errno| {
-        cpu::emergency(format_args!(
-            "Keruba boot refused bootstrap PCI BARs errno {errno}\n"
-        ))
+    #[cfg(keruba_high_pci)]
+    let high_mmio = crate::virtio::high_aperture().unwrap_or_else(|errno| {
+        cpu::emergency(format_args!("Keruba boot refused PCI BARs errno {errno}\n"))
     });
-    #[cfg(not(any(feature = "bootstrap", keruba_runtime)))]
-    let high_mmio = None;
+    #[cfg(not(keruba_high_pci))]
+    let high_mmio: Option<core::ops::Range<usize>> = None;
     #[cfg(not(keruba_pvh_ram))]
     let admission = pvh::admit_with_mmio(info, byte, high_mmio.clone());
     #[cfg(all(keruba_pvh_ram, not(keruba_runtime)))]
@@ -601,7 +612,13 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
     #[cfg(keruba_runtime)]
     let admission = {
         let image = 0x10_0000..(&raw const __image_end) as usize - OFFSET;
-        pvh::admit_runtime(info, byte, image, &[PCI_BASE..PCI_BASE + OFFSET])
+        pvh::admit_runtime(
+            info,
+            byte,
+            image,
+            &[PCI_BASE..PCI_BASE + OFFSET],
+            high_mmio.as_ref(),
+        )
     };
     let plan = match admission {
         Ok(plan) => plan,
@@ -610,7 +627,7 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
     #[cfg(keruba_pvh_ram)]
     let (plan, pvh_ram) = plan;
     #[cfg(keruba_runtime)]
-    if !boot_memory::supports_ram(&pvh_ram, &plan.archive) {
+    if !boot_memory::supports_ram(&pvh_ram, &plan.archive, high_mmio.as_ref()) {
         cpu::emergency(format_args!("Keruba boot refused PVH physical width\n"));
     }
     #[cfg(keruba_runtime)]
@@ -641,7 +658,7 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
     let tables = unsafe { &mut *addr_of_mut!(TABLES) };
     unsafe {
         tables.activate(
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_high_pci)]
             high_mmio.map(|range| range.start),
             #[cfg(keruba_runtime)]
             plan.archive.clone(),

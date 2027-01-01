@@ -63,6 +63,23 @@ Exiting asks systemd to power down. The launcher checks the disk after
 shutdown. For the Linux reference use `--linux-image /path/to/bzImage`
 in place of `--kernel`.
 
+## Use the firmware RAM map
+
+The dynamic kernel booted the same four-CPU cloud disk with 2 GiB
+and 4 GiB on q35. At 4 GiB it used RAM from both sides of the PCI
+hole. It mapped the high VirtIO registers in a separate supervisor
+window. Fresh Linux and Keruba boots and both disk handoffs passed.
+The checker verifies the requested memory size and the RAM accounting
+in each dynamic Keruba boot. The default launch still uses 512 MiB.
+
+```sh
+runtime=$(bash scripts/linux_build.sh --x86_64 --network --dynamic-disk --server-root)
+python3 -B "$u/boot.py" cloud "$work/cloud.img" --kernel "$runtime" --cpus 4 --ram-mib 4096 --disposable
+python3 -B "$u/cloud_check.py" "$work/cloud-4g" --kernel "$runtime" --ram-mib 4096 \
+  --disk "$work/cloud.img" --cpus 4
+python3 -B "$u/cloud_check.py" "$work/cloud-4g" --review
+```
+
 ## Smaller images
 
 All three use the large-root network kernel and 256 MiB raw disks.

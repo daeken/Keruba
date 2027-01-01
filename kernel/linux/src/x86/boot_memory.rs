@@ -12,12 +12,17 @@ const _: () = {
     assert!(ARCHIVE + INPUT_TABLES * BLOCK <= super::SCRATCH);
 };
 
-pub(super) fn supports_ram(map: &MemoryMap, archive: &Range<usize>) -> bool {
+pub(super) fn supports_ram(
+    map: &MemoryMap,
+    archive: &Range<usize>,
+    high_mmio: Option<&Range<usize>>,
+) -> bool {
     let end = map
         .ranges()
         .last()
         .map_or(0, |bank| bank.end)
-        .max(archive.end);
+        .max(archive.end)
+        .max(high_mmio.map_or(0, |window| window.end));
     let bits = usize::BITS - (end - 1).leading_zeros();
     __cpuid(0x8000_0000).eax >= 0x8000_0008 && __cpuid(0x8000_0008).eax & 0xff >= bits
 }

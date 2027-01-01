@@ -129,6 +129,9 @@ pub const REMAP_SCRATCH: Range<usize> = 0x8000_0000..0x9000_0000;
 /// Supervisor alias for the high prefetchable BARs assigned by SeaBIOS.
 #[cfg(all(keruba_x86, feature = "bootstrap"))]
 pub const BOOTSTRAP_PCI: Range<usize> = 0x2_0000_0000..0x2_0020_0000;
+// CPU 0's supervisor-only directory, immediately before the heap.
+#[cfg(all(keruba_runtime, keruba_high_pci))]
+pub const RUNTIME_PCI: Range<usize> = (767 << 30)..(767 << 30) + (2 << 20);
 /// Physical banks. q35 splits 3 GiB into 2 GiB low RAM and 1 GiB above 4 GiB.
 /// Keep 64 MiB at the end of low RAM outside the required firmware span.
 #[cfg(all(keruba_x86, feature = "bootstrap"))]

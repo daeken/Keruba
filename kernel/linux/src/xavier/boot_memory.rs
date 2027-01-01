@@ -43,6 +43,8 @@ const TABLE_FLAGS: u64 = PRESENT | RW;
 const _: () = {
     assert!(BLOCK == runtime_plan::BLOCK);
     assert!(META + MAX_METADATA_DIRS * ROOT_SPAN <= HEAP);
+    #[cfg(keruba_high_pci)]
+    assert!(META + MAX_METADATA_DIRS * ROOT_SPAN <= keruba_linux::layout::RUNTIME_PCI.start);
     #[cfg(keruba_xavier)]
     assert!(layout::INPUTS.start.is_multiple_of(BLOCK));
 };

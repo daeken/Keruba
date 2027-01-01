@@ -41,6 +41,28 @@ class NativeServer(unittest.TestCase):
             self.assertIn('restrict=on', command[command.index('-netdev') + 1])
             self.assertFalse(any('hostfwd=' in arg for arg in command))
 
+    def test_high_ram_q35_launch_and_accounting(self):
+        common = ('cloud', 'qemu', 'kernel', Path('root.img'), 4)
+        default = BOOT['command'](*common)
+        altered = BOOT['command'](*common, ram_mib=4096)
+        pos = default.index('-m') + 1
+        self.assertEqual(default[pos], '512M')
+        self.assertEqual(altered[pos], '4096M')
+        altered[pos] = '512M'
+        self.assertEqual(default, altered)
+        for bad in [511, '4096M', True]:
+            with self.assertRaises(ValueError):
+                BOOT['command'](*common, ram_mib=bad)
+        report = ('Keruba RAM total=4294426624 reserved=46096384 metadata=218103808 '
+                  'managed=4030226432 ranges=2 first=0x10d000000')
+        X['check_ram']([report], 4096)
+        for lines in [[], [report, report], [report.replace('0x10d000000', '0xd000000')],
+                      [report.replace('46096384', '0')]]:
+            with self.assertRaises(ValueError):
+                X['check_ram'](lines, 4096)
+        with self.assertRaises(ValueError):
+            X['check_ram']([report], 2048)
+
     def test_pinned_amd64_observations(self):
         raw = transcript('keruba', 4, True)
         check = CHECK['check_serial']

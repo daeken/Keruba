@@ -88,7 +88,7 @@ pub fn memory_map(
 ) -> Result<MemoryMap> {
     let reader = Reader(byte);
     let header = reader.header(base)?;
-    discover(&reader, header, inherited, None, [])
+    discover(&reader, header, inherited, None, [], None)
 }
 
 /// Admit a raw ext4 root or an initrd on any RAM page represented by the frame map.
@@ -99,6 +99,7 @@ pub fn admit_runtime(
     byte: impl Fn(usize) -> u8,
     image: Range<usize>,
     inherited: &[Range<usize>],
+    high_mmio: Option<&Range<usize>>,
 ) -> Result<(Plan, MemoryMap)> {
     let reader = Reader(byte);
     let header = reader.header(base)?;
@@ -128,7 +129,7 @@ pub fn admit_runtime(
     if modules == 0 {
         let root = crate::fdt::disk_args(bootargs).ok_or("disk root")?;
         let required = [0x8000..0x9000, image.clone()];
-        let ram = discover(&reader, header, inherited, Some(image), required)?;
+        let ram = discover(&reader, header, inherited, Some(image), required, high_mmio)?;
         return Ok((
             Plan {
                 cmdline: crate::vfs::info::CommandLine::new(bootargs),
@@ -161,7 +162,7 @@ pub fn admit_runtime(
         return Err("initrd placement");
     }
     let required = [0x8000..0x9000, image.clone(), archive_pages];
-    let ram = discover(&reader, header, inherited, Some(image), required)?;
+    let ram = discover(&reader, header, inherited, Some(image), required, high_mmio)?;
     Ok((
         Plan {
             cmdline: crate::vfs::info::CommandLine::new(bootargs),
@@ -179,6 +180,7 @@ fn discover<const N: usize>(
     inherited: &[Range<usize>],
     image: Option<Range<usize>>,
     required: [Range<usize>; N],
+    high_mmio: Option<&Range<usize>>,
 ) -> Result<MemoryMap> {
     let base = header.start;
     let mut inventory = Inventory::new();
@@ -196,6 +198,13 @@ fn discover<const N: usize>(
     for entry in mmap.clone().step_by(MAP_ENTRY_BYTES) {
         let physical = extent(reader.field(entry, 8)?, reader.field(entry + 8, 8)?)?;
         if reader.field(entry + 16, 4)? == 1 {
+            // Check raw E820 RAM before normalization. A reservation must
+            // never make a cacheable RAM page safe for an uncached alias.
+            if !physical.is_empty()
+                && high_mmio.is_some_and(|window| ranges::intersects(window, &physical))
+            {
+                return Err("PVH PCI overlaps RAM");
+            }
             inventory.ram(physical)?;
         } else {
             inventory.reserve_firmware(physical)?;
@@ -656,6 +665,7 @@ mod tests {
                 |pa| image.bytes[pa - image.base],
                 kernel.clone(),
                 &[],
+                None,
             )
         };
         image.put(
@@ -664,6 +674,20 @@ mod tests {
         );
         let (plan, ram) = admit(&image).unwrap();
         assert_eq!(plan.root, Some(false));
+        let aperture = |window| {
+            admit_runtime(
+                header,
+                |pa| image.bytes[pa - image.base],
+                kernel.clone(),
+                &[HIGH..HIGH + 8 * PAGE],
+                Some(&window),
+            )
+        };
+        assert_eq!(
+            aperture(HIGH..HIGH + (2 << 20)),
+            Err("PVH PCI overlaps RAM"),
+        );
+        assert!(aperture(HIGH + (2 << 20)..HIGH + (4 << 20)).is_ok());
         assert!(plan.archive.is_empty() && plan.audit);
         assert_eq!(
             ram.ranges(),
@@ -712,6 +736,7 @@ mod tests {
                 |pa| image.bytes[pa - image.base],
                 kernel.clone(),
                 &[],
+                None,
             )
         };
         let (plan, ram) = admit(&image).unwrap();
@@ -737,6 +762,7 @@ mod tests {
                 |pa| image.bytes[pa - image.base],
                 kernel,
                 &[payload.start..payload.start + PAGE],
+                None,
             ),
             Err("initrd placement"),
         );

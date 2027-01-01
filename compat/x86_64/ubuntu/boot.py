@@ -17,11 +17,13 @@ OPTIONS = CLOUD['SYSTEMD_CONSOLE']
 require, sha = BASE['require'], BASE['sha']
 
 
-def command(profile, qemu, kernel, disk, cpus, *, accel='kvm'):
+def command(profile, qemu, kernel, disk, cpus, *, accel='kvm', ram_mib=512):
     # In all four profiles Ubuntu's own /sbin/init is on the root disk.
     # VirtIO RNG and network match the network build. No port is forwarded.
     argv = X86['qemu_command'](qemu, kernel, None, cpus=cpus, accel=accel, network=True,
                                disk=disk, root=True)
+    require(type(ram_mib) is int and ram_mib >= 512, 'invalid guest RAM')
+    argv[argv.index('-m') + 1] = f'{ram_mib}M'
     index = argv.index('-append') + 1
     argv[index] = argv[index].replace(' quiet ', ' ')
     if profile != 'base':
@@ -48,10 +50,15 @@ def main(argv=None):
     kernels.add_argument('--kernel', type=Path, help='Keruba network PVH ELF for this profile')
     kernels.add_argument('--linux-image', type=Path, help='use the pinned Linux distro reference')
     cli.add_argument('--cpus', type=int, choices=range(1, 5), default=4)
+    cli.add_argument('--ram-mib', type=int, default=512, help='guest RAM in MiB (default 512)')
     cli.add_argument('--accel', choices=('kvm', 'tcg'), default=X86['DEFAULT_ACCEL'])
     cli.add_argument('--qemu', default=X86['DEFAULT_QEMU'])
     cli.add_argument('--disposable', action='store_true', help='run on a fresh copy of a pinned pristine disk')
     args = cli.parse_args(argv)
+    if args.ram_mib < 512:
+        cli.error('expected at least 512 MiB')
+    if args.ram_mib != 512 and not (args.kernel or args.linux_image):
+        cli.error('choose a dynamic disk kernel or Linux for a larger guest')
     try:
         source = args.disk.expanduser().resolve(strict=True)
         require(source.is_file(), 'expected a local raw image')
@@ -68,7 +75,8 @@ def main(argv=None):
                 IMAGES['prepare_disk'](args.profile, disk, source)
             else:
                 IMAGES['check'](args.profile, disk)
-            cmd = command(args.profile, qemu, kernel, disk, args.cpus, accel=args.accel)
+            cmd = command(args.profile, qemu, kernel, disk, args.cpus,
+                          accel=args.accel, ram_mib=args.ram_mib)
             if args.profile == 'server':
                 status = subprocess.call(cmd, stdin=subprocess.DEVNULL)
             else:

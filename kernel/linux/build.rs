@@ -32,6 +32,13 @@ fn main() {
         println!("cargo:rustc-cfg=keruba_pvh_ram");
     }
     let disk = std::env::var_os("CARGO_FEATURE_DISK").is_some();
+    println!("cargo:rustc-check-cfg=cfg(keruba_high_pci)");
+    if x86
+        && (std::env::var_os("CARGO_FEATURE_BOOTSTRAP").is_some()
+            || (guest && dynamic && (disk || env!("CARGO_PKG_NAME") == "keruba-network")))
+    {
+        println!("cargo:rustc-cfg=keruba_high_pci");
+    }
     let large_initrd = std::env::var_os("CARGO_FEATURE_LARGE_INITRD").is_some();
     let dynamic_disk = std::env::var_os("CARGO_FEATURE_DYNAMIC_DISK").is_some();
     println!("cargo:rustc-check-cfg=cfg(keruba_dynamic_ram)");

@@ -4,6 +4,7 @@
 import argparse
 from functools import partial
 import json
+import re
 from pathlib import Path
 import runpy
 import shutil
@@ -53,9 +54,25 @@ def preflight(args, out):
     for system, source in [('linux', linux), ('keruba', kernel)]:
         shutil.copyfile(source, out / BASE['KERNELS'][system])
     write_json(out / 'machine.json', {
+        'ram_mib': getattr(args, 'ram_mib', None) or 512,
         'schema': SCHEMA, 'profile': args.profile, 'cpus': [args.cpus] if args.cpus else list(COUNTS),
         'qemu': qemu, 'qemu_sha256': sha(Path(qemu)), 'version': BASE['qemu_version'](qemu), 'accel': 'kvm',
     })
+
+
+def check_ram(boot, memory):
+    """A completed shell alone cannot show the kernel used the requested RAM."""
+    maps = [line for line in boot if line.startswith('Keruba RAM ')]
+    require(len(maps) == 1, 'missing or repeated runtime memory inventory')
+    match = re.fullmatch(r'Keruba RAM total=(\d+) reserved=(\d+) metadata=(\d+) managed=(\d+) '
+                         r'ranges=(\d+) first=(0x[0-9a-f]+)', maps[0])
+    require(match, 'invalid runtime memory inventory')
+    total, reserved, metadata, managed, ranges, first = (int(v, 0) for v in match.groups())
+    expected = memory << 20
+    require(expected - (2 << 20) < total < expected and 1 <= ranges <= 64 and
+            reserved + metadata + managed == total and
+            all(v > 0 and v % 4096 == 0 for v in (reserved, metadata, managed, first)) and
+            (memory < 4096 or first >= 1 << 32), 'wrong runtime memory inventory')
 
 
 def exercise(out, machine, cpus, system, source, digest, timeout, *, review, previous=None):
@@ -63,7 +80,8 @@ def exercise(out, machine, cpus, system, source, digest, timeout, *, review, pre
     case = out / (f'{cpus}cpu-{previous}-to-{system}' if previous else f'{cpus}cpu-{system}')
     disk = case / 'root.img'
     kernel = out / BASE['KERNELS'][system]
-    command = BOOT['command'](profile, machine['qemu'], kernel, disk, cpus)
+    memory = machine.get('ram_mib', 512)
+    command = BOOT['command'](profile, machine['qemu'], kernel, disk, cpus, ram_mib=memory)
     check_disk = partial(IMAGES['check'], profile)
     print(f'Checking {profile} {case.name}', flush=True)
     if profile == 'server':
@@ -92,6 +110,8 @@ def exercise(out, machine, cpus, system, source, digest, timeout, *, review, pre
         boot = CHECK['serial_lines']((case / 'serial.bin').read_bytes())
         require(sum(line.startswith('Keruba x86_64 / PVH 0x') for line in boot) == 1,
                 f'expected one native PVH boot in {case.name}')
+        if memory > 512 or any(line.startswith('Keruba RAM ') for line in boot):
+            check_ram(boot, memory)
     require(not source.samefile(disk) and result['after'] != digest, f'no separate updated disk in {case.name}')
     return result
 
@@ -168,7 +188,12 @@ def main(argv=None):
     cli.add_argument('--timeout', type=int, default=300, help='seconds per boot')
     cli.add_argument('--cpus', type=int, choices=COUNTS, help='partial run at this CPU count')
     cli.add_argument('--review', action='store_true', help='recheck the recorded profile without booting')
+    cli.add_argument('--ram-mib', type=int, help='guest memory for a new run (default: 512 MiB)')
     args = cli.parse_args(argv)
+    if args.ram_mib is not None and (args.ram_mib < 512 or args.review):
+        cli.error('--ram-mib requires a new run with at least 512 MiB')
+    if args.ram_mib and args.ram_mib > 512 and not args.kernel:
+        cli.error('choose a dynamic disk kernel for a larger guest')
     if not 1 <= args.timeout <= 3600:
         cli.error('--timeout must be 1..3600')
     out = args.out.expanduser().resolve()

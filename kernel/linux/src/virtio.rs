@@ -34,8 +34,8 @@ use mmio as transport;
 mod pci;
 #[cfg(all(keruba_x86, not(test)))]
 use pci as transport;
-#[cfg(all(keruba_x86, feature = "bootstrap", not(test)))]
-pub(crate) use pci::{bind_bootstrap_aperture, bootstrap_aperture};
+#[cfg(all(keruba_high_pci, not(test)))]
+pub(crate) use pci::{bind_high_aperture, high_aperture};
 
 #[cfg(keruba_network)]
 const NET: u32 = 1;
