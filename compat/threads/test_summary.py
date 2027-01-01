@@ -179,7 +179,7 @@ class SummaryTests(unittest.TestCase):
 
     def test_newer_reports_require_each_added_suite_and_the_offline_timer_mask(self):
         probes = ('cpu', 'affinity', 'limits', 'release', 'files', 'tid', 'vm', 'robust', 'wake', 'failed', 'interrupt', 'arguments',
-                  'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy', 'itimer', 'fault')
+                  'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy', 'itimer', 'fault', 'fenv', 'wake-op')
         for arch in ('aarch64', 'x86_64'):
             for version, last, boots, glibc in ((7, 'release', 48, 69),
                                                  (8, 'files', 52, 75),
@@ -196,7 +196,8 @@ class SummaryTests(unittest.TestCase):
                                                  (19, 'nice', 104, 146),
                                                  (20, 'policy', 108, 148),
                                                  (21, 'itimer', 112, 151),
-                                                 (22, 'fault', 116, 153)):
+                                                 (22, 'fault', 116, 153),
+                                                 (23, 'wake-op', 124, 158)):
                 with self.subTest(arch=arch, version=version):
                     report = make_report(arch)
                     report['schema'] = f'keruba-thread-gate/{version}'
@@ -236,6 +237,14 @@ class SummaryTests(unittest.TestCase):
                     report['schema'] = f'keruba-thread-gate/{version - 1}'
                     with self.assertRaises(ValueError):
                         summary.validate(report)
+
+    def test_current_gate_covers_both_new_thread_probes(self):
+        from compat.threads import fixtures
+        self.assertEqual(tuple(gate.SUITES), summary.V23_SUITES)
+        self.assertEqual(tuple(fixtures.GLIBC), summary.V23_SUITES)
+        self.assertIs(gate.SUITES['fenv'], gate.REC['FENV'])
+        self.assertIs(gate.SUITES['wake-op'], gate.REC['WAKE_OP'])
+        self.assertEqual(sum(len(s.cases) for s in gate.SUITES.values()), 158)
 
     def test_complete_report_with_build_provenance(self):
         report = make_report('aarch64')

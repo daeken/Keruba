@@ -40,14 +40,15 @@ The output contains `native.img`, `exit.img`, `sync.img`, `process.img`,
 `requeue.img`, `procfs.img`, `ioprio.img`, `cpu.img`, `affinity.img`, `limits.img`,
 `release.img`, `files.img`, `tid.img`, `vm.img`, `robust.img`, `wake.img`,
 `failed.img`, `interrupt.img`, `arguments.img`, `fdshare.img`, `locks.img`, `clone3.img`,
-`atfork.img`, `capacity.img`, `nice.img`, `policy.img`, `itimer.img`, `fault.img` and `musl.img`. Each is read-only.
-The command prints its SHA-256 hash when all twenty-nine builds succeed. A builder
+`atfork.img`, `capacity.img`, `nice.img`, `policy.img`, `itimer.img`, `fault.img`,
+`fenv.img`, `wake-op.img` and `musl.img`. Each is read-only.
+The command prints its SHA-256 hash when all thirty-one builds succeed. A builder
 failure stops the sequence and leaves the output directory empty. Use a
 new destination on retry.
 
 ## Transfer to the QEMU host
 
-Create a new destination directory on the QEMU host. Copy all twenty-nine
+Create a new destination directory on the QEMU host. Copy all thirty-one
 images together, keeping their names and read-only modes. For example,
 set `QEMU_HOST` and `QEMU_FIXTURES` to that host and directory.
 
@@ -58,4 +59,4 @@ rsync -aS "$fixtures/" "$QEMU_HOST:$QEMU_FIXTURES/"
 On the QEMU host, run `(cd "$QEMU_FIXTURES" && sha256sum *.img)` and
 compare each digest to the preparation output. Pass that directory as
 `--fixtures` to [the thread gate](gate.py) for the same architecture. Use
-`--part native` to run the twenty-nine fixture suites independently.
+`--part native` to run the thirty-one fixture suites independently.
