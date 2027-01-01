@@ -1,6 +1,6 @@
 # Thread compatibility
 
-The thirty native suites cover 158 cases on glibc. This page describes the
+The 31 native suites cover 164 cases on glibc. This page describes the
 first 13. The others check [cancellation and robust mutexes](../thread-exit/README.md),
 [synchronization](../thread-sync/README.md), [process and signal behavior](../thread-process/README.md),
 [direct futex requeue and shared memfd operations](../thread-requeue/README.md),
@@ -27,13 +27,14 @@ first 13. The others check [cancellation and robust mutexes](../thread-exit/READ
 [normal scheduling policy](../thread-policy/README.md),
 [process CPU timers](../thread-itimer/README.md),
 [synchronous signals after mprotect](../thread-fault/README.md),
-[per-thread rounding across migration and signal delivery](../thread-fenv/README.md)
-and [futex word updates with two wake queues](../thread-wake-op/README.md).
+[per-thread rounding across migration and signal delivery](../thread-fenv/README.md),
+[futex word updates with two wake queues](../thread-wake-op/README.md)
+and [typed futex waits, wakes and requeue](../thread-futex2/README.md).
 Each has a separate [paired boot record](../results/README.md#threads-on-ubuntu).
-Replay all thirty archives from the repository root with Python 3.11 or newer.
+Replay all 31 archives from the repository root with Python 3.11 or newer.
 
 ```sh
-for suite in native exit sync process requeue procfs ioprio cpu affinity limits release files tid vm robust wake failed interrupt arguments fdshare locks clone3 atfork capacity nice policy itimer fault fenv wake-op; do
+for suite in native exit sync process requeue procfs ioprio cpu affinity limits release files tid vm robust wake failed interrupt arguments fdshare locks clone3 atfork capacity nice policy itimer fault fenv wake-op futex2; do
     python3 -B compat/threads/record.py review --suite "$suite" || exit 1
 done
 ```
@@ -67,12 +68,12 @@ commands below for a new build.
 
 [The runner](gate.py) compares a single Server kernel with Linux
 6.12.121 at **one and four CPUs on the same architecture**. Run it once
-on AArch64 TCG and once on x86-64 KVM. It runs all thirty glibc suites
+on AArch64 TCG and once on x86-64 KVM. It runs all 31 glibc suites
 and [Alpine musl](../alpine/threads/README.md). On Ubuntu Server it
 checks Python threads, a threaded SQLite service, [service recovery](../ubuntu/service.md),
 [SQLite recovery after a worker exits the process](#recover-a-sqlite-log-after-the-writer-exits)
 and two starts of [systemd-tmpfiles-clean](../ubuntu/cleanup_check.py).
-Each complete run boots **124 native and 32 Server guests per architecture**.
+Each complete run boots **128 native and 32 Server guests per architecture**.
 The two services that write application data and the SQLite recovery
 test each reboot their private disks under the opposite kernel.
 
@@ -82,7 +83,7 @@ offline Server boots on both kernels. It checks the timer state inside
 each guest, including the reboots. Versions 3 through 5 ran with the
 usual timer settings and their saved reports must match that setup.
 
-1. [Build the thirty-one fixtures](fixtures.md) and transfer them to the
+1. [Build the 32 fixtures](fixtures.md) and transfer them to the
    QEMU host. Leave the originals read-only.
 2. Retain a [paired Ubuntu Server cloud run](../ubuntu/cloud.md) including
    its pristine disk, exact Linux image and QEMU executable. Use those
@@ -188,6 +189,8 @@ Version 22 adds four boots for fault codes on shared mappings.
 Version 23 adds four boots for floating-point state and four for
 `FUTEX_WAKE_OP`. Regenerate the fixtures to add `fenv.img` and
 `wake-op.img` when upgrading from version 22.
+Version 24 adds four boots of [six single-word futex cases](../thread-futex2/README.md)
+and requires `futex2.img`.
 The current gate also requires both [protected requeue cases](../thread-wake/README.md#requeue-and-cpu-placement)
 to verify that the caller and waiter share CPU 0. Rebuild `wake.img` if
 your fixtures predate this check. Use the matching

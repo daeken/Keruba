@@ -249,8 +249,8 @@ For the [legacy futex syscall](../compat/thread-interrupt/README.md),
 only an untimed wait can restart after a caught signal. A wait with a
 deadline returns `EINTR`, even with `SA_RESTART`. The [newer
 `futex_wait` syscall](../compat/thread-futex2/README.md) rechecks the
-word in both cases under `SA_RESTART`. Its waiters and the older
-syscall's waiters can wake each other and move between the same queues.
+word in both cases under `SA_RESTART`. Both interfaces use the same 32-bit
+queues. Either can wake or requeue a waiter registered by the other.
 
 [Six more cases](../compat/thread-arguments/README.md) check which error
 the caller gets when several arguments are invalid. A wait checks the

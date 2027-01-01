@@ -42,6 +42,7 @@ GLIBC = {
     'fault': 'threads',
     'fenv': 'threads',
     'wake-op': 'threads',
+    'futex2': 'threads',
 }
 
 
