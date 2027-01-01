@@ -28,6 +28,7 @@ def check(here=HERE):
     require(digest(control) == CONTROL, 'Linux proof control changed')
     expected = proof_results(control.read_text(), 'all')
     print('Linux control,', len(expected), 'proof configurations,', sum(expected.values()), 'verified')
+    first_ext4 = None
     for arch, (kernel, passed) in MACHINES.items():
         machine = here / arch
         source = review(machine / 'cycle', COMMIT, TREE, kernel, expected_arch=arch,
@@ -40,11 +41,17 @@ def check(here=HERE):
         print(arch, source['bytes'], 'bytes, two matching generations, proofs match,',
               passed, 'tests passed, 15 ignored, both executables match')
 
+        names, images = ext4_cases.check(machine / 'ext4', source, tests['lib'])
+        print(arch, len(names), 'additional ext4 tests,', passed + len(names), 'distinct tests passed')
+        if first_ext4 is None:
+            first_ext4 = names, images
+        else:
+            require(first_ext4 == (names, images), 'ext4 cases or images differ between architectures')
+            print(len(images), 'identical ext4 outputs across both architectures and Linux controls')
+
         if arch == 'x86_64':
-            names, images = ext4_cases.check(machine / 'ext4', source, tests['lib'])
             count = ext4_cases.check_recovery(machine / 'recovery', source, images)
-            print(len(names), 'additional ext4 tests passed,', len(images),
-                  'matching output images,', count, 'clean recovery boots')
+            print(count, 'clean x86-64 recovery boots')
             folder = machine / 'memory'
             control_path = folder / 'linux.json'
             require(digest(control_path) == MEMORY, 'Linux memory suite control changed')

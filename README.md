@@ -83,10 +83,10 @@ disk, fetched the same revision and built it again. Both generations
 matched a native Linux build byte for byte. We booted each second
 generation offline and used it to compile and run a new Rust program.
 
-| [Rebuilds at `4f701da`](compat/results/bootstrap-20270101/README.md) | Matching release bytes | Proofs matched Linux | Default tests passed |
+| [Rebuilds at `4f701da`](compat/results/bootstrap-20270101/README.md) | Matching release bytes | Proofs matched Linux | Rust tests passed |
 | --- | ---: | ---: | ---: |
-| [AArch64 on Apple silicon](compat/results/bootstrap-20270101/aarch64/cycle/boot.serial.txt) | 1,011,712 | 51 / 51 | [560](compat/results/bootstrap-20270101/aarch64/native/README.md) |
-| [x86-64 on KVM](compat/results/bootstrap-20270101/x86_64/cycle/boot.serial.txt) | 1,235,432 | 51 / 51 | [568](compat/results/bootstrap-20270101/x86_64/native/README.md) |
+| [AArch64 on Apple silicon](compat/results/bootstrap-20270101/aarch64/cycle/boot.serial.txt) | 1,011,712 | 51 / 51 | [575 / 575](compat/results/bootstrap-20270101/aarch64/ext4/README.md) |
+| [x86-64 on KVM](compat/results/bootstrap-20270101/x86_64/cycle/boot.serial.txt) | 1,235,432 | 51 / 51 | [583 / 583](compat/results/bootstrap-20270101/x86_64/ext4/README.md) |
 
 Both kernels ran the pinned Verus verifier and Z3 solver offline on the
 checkout used for the build. All 51 positive runs agreed with Linux,
@@ -95,11 +95,13 @@ including the counts for every configuration. They check individual
 the toolchain has a correctness proof.
 
 Each kernel also compiled its own library and kernel test executables.
-They matched Linux byte for byte. Both default runs skipped the same
-15 ext4 tests that need separate disk images. With those fixtures
-attached, [all 15 passed on x86-64](compat/results/bootstrap-20270101/x86_64/ext4/README.md).
-We booted the interrupted filesystems produced by those tests.
-[All 14 recovery boots passed](compat/results/bootstrap-20270101/x86_64/recovery/README.md).
+They matched Linux byte for byte. The default runs passed 560 tests
+on Arm and 568 on x86-64. With ten disk images supplied separately,
+the same test programs passed the remaining 15 ext4 cases. All eleven
+output images matched across both kernels and architectures.
+The [14 recovery boots](compat/results/bootstrap-20270101/x86_64/recovery/README.md)
+used x86-64 Linux and the kernel built inside Keruba.
+
 [Check the records offline](compat/results/bootstrap-20270101/README.md#check-the-evidence-offline)
 or read the [first runs](compat/results/bootstrap-20270101/README.md#earlier-runs).
 

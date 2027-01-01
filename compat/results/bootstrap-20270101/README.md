@@ -34,11 +34,13 @@ matched their architecture's Linux controls byte for byte. The default
 test runs passed [560 on AArch64](aarch64/native/README.md) and
 [568 on x86-64](x86_64/native/README.md), with 15 ignored on each.
 
-With [separate filesystem fixtures](x86_64/ext4/README.md), all 15
-additional x86-64 tests passed. Both guests produced identical images.
-Linux and Keruba then booted the six interrupted filesystems from
-these tests. Including a separate handoff, the recovery comparison
-passed [all 14 boots](x86_64/recovery/README.md).
+With the missing filesystem fixtures, the same binaries passed all
+15 additional tests. This brings the totals to [575 on Arm](aarch64/ext4/README.md)
+and [583 on x86-64](x86_64/ext4/README.md). Every one of the eleven
+output images matched byte for byte across both architectures and
+both kernels. On x86-64, Linux and Keruba each booted a copy of the
+six interrupted filesystems. Including a separate handoff, the
+recovery comparison passed [all 14 boots](x86_64/recovery/README.md).
 
 The [five memory suites](x86_64/memory/README.md) then exercised the
 same test cases as Linux on separate copies of the checkout. They
@@ -63,8 +65,8 @@ lists the guest files, symlinks and tool hashes.
 The [Arm record](aarch64/cycle/record.json) also includes the hash
 before removing a trailing space from the Linux boot log. The
 [Arm manifest](aarch64/cycle/tools.json) lists tool and package versions.
-The Arm builds used Apple hardware virtualization. Only the additional
-test-binary comparison used Arm software emulation.
+The Arm builds used Apple hardware virtualization. The additional Arm
+test runs used software emulation.
 
 The records contain text and checksums. The original VM disks and
 binaries are outside Git. The checker cannot authenticate the original

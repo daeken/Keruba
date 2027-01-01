@@ -111,6 +111,12 @@ by the developer profile. The [recovery runner](../compat/bootstrap/EXT4.md)
 now provides the NIC and entropy source while keeping QEMU's outbound
 network restricted. All 14 comparison boots passed.
 
+The [Arm follow-up](../compat/results/bootstrap-20270101/aarch64/ext4/README.md)
+passed the same 15 fixture cases. Its library test binary ran 302
+default tests and all 15 opt-in tests. Adding 258 kernel tests gives
+575 distinct passes. We compared all eleven output files with those
+from the x86-64 run and found them byte-identical.
+
 ### Proofs for the larger guest
 
 The [x86 bank proof](../verification/x86-banks/README.md) now checks the
