@@ -1,6 +1,6 @@
-//! Fork creates a private root. Vfork borrows the caller's address space
-//! with a separate continuation until exec or exit. PIDs increase
-//! monotonically across slot reuse.
+//! Fork creates a private root. CLONE_VM gives a separate process a
+//! continuation on the same root. Only vfork suspends the parent until
+//! exec or exit. PIDs increase monotonically across slot reuse.
 
 use crate::{Kernel, RESUME, RETRY, State, Task, exec, memory};
 use keruba_linux::{
@@ -56,8 +56,10 @@ impl Kernel<'_> {
         {
             return Err(22);
         }
-        let vfork = flags & (VM | VFORK) == VM | VFORK;
-        if !vfork && flags & (VM | VFORK) != 0 {
+        // VM ownership is independent of both parent suspension and PID.
+        let share_vm = flags & VM != 0;
+        let vfork = flags & VFORK != 0;
+        if vfork && !share_vm {
             return Err(22);
         }
         #[cfg(keruba_x86)]
@@ -83,7 +85,7 @@ impl Kernel<'_> {
         let (pid, next) = self.reserve_tid()?;
         let p = self.current;
         let parent = &mut self.tasks[p];
-        let (new_mm, shared_context) = if vfork {
+        let (new_mm, shared_context) = if share_vm {
             (
                 None,
                 Some(
@@ -106,7 +108,7 @@ impl Kernel<'_> {
         };
         // Create the process description after copying the descriptor table.
         // A process must not inherit the handle its parent gets for it.
-        let duplicate = if vfork {
+        let duplicate = if share_vm {
             None
         } else {
             match self.memory.duplicate(self.spaces[parent.mm].space()) {
@@ -147,7 +149,9 @@ impl Kernel<'_> {
             let vm = self.spaces[parent.mm].fork(space);
             (self.spaces.put(new_mm.unwrap(), vm), ctx)
         } else {
-            parent.state = State::Vfork;
+            if vfork {
+                parent.state = State::Vfork;
+            }
             (self.spaces.share(parent.mm), shared_context.unwrap())
         };
         self.fs
@@ -202,7 +206,11 @@ impl Kernel<'_> {
             usage: crate::procfs::Usage::new(),
             groups: parent.groups,
             caps: parent.caps,
-            signals: parent.signals.fork(),
+            signals: if share_vm && !vfork {
+                parent.signals.shared_vm_child()
+            } else {
+                parent.signals.fork()
+            },
             clear_tid: if flags & CHILD_CLEARTID != 0 { ctid } else { 0 },
             vfork_parent: vfork.then_some((p, parent.tid)),
             ..Task::empty()

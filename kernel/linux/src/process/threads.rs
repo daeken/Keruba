@@ -118,9 +118,6 @@ impl Kernel<'_> {
         if flags & CHILD_SETTID != 0 {
             self.memory.write(space, ctid, &tid.to_le_bytes()).unwrap();
         }
-        let mut signals = parent.signals.fork();
-        // CLONE_VM without CLONE_VFORK starts with the alternate stack disabled.
-        signals.exec();
         self.tasks[slot] = Task {
             group,
             tid,
@@ -135,7 +132,7 @@ impl Kernel<'_> {
             usage: Usage::new(),
             groups: parent.groups,
             caps: parent.caps,
-            signals,
+            signals: parent.signals.shared_vm_child(),
             clear_tid: if flags & CHILD_CLEARTID != 0 { ctid } else { 0 },
             ..Task::empty()
         };

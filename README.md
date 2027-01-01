@@ -81,6 +81,13 @@ Keruba still caps the initial stack at 512 KiB.
 checks that the initial data fits the byte limit before the kernel
 rounds the mapping to whole pages.
 
+A program can also use `clone(CLONE_VM | SIGCHLD)` to start a child
+with its own PID and a copy of the parent's file table. They take
+turns in the same memory. The parent can keep working and use
+`waitpid` to collect the child. A child that calls `exec` switches
+to a new address space. This is the legacy `clone` interface.
+`clone3` still supports thread creation only.
+
 [Four pipe tests](compat/thread-release/README.md) show when the last
 writer closes on exit and `exec`. A thread can start with a private
 [descriptor table](compat/thread-files/README.md) or split off later

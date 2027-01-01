@@ -279,6 +279,24 @@ publishing a copy. A full pool leaves owner counts and TID outputs
 unchanged. Other forms of `unshare` remain unsupported except for
 the no-op `unshare(0)`.
 
+## A waitable child in a shared address space
+
+Legacy `clone(CLONE_VM | SIGCHLD)` now copies the process and descriptor
+table while retaining the VM. The parent stays runnable. Both the child
+and a new thread inherit the signal mask with an empty pending set and
+a disabled alternate signal stack. A `vfork` child keeps the old stack
+registration while the parent is suspended.
+
+[Hosted syscall tests](../kernel/linux/src/process/tests/shared_vm.rs)
+exercise a private futex shared across two process IDs, independent
+wait status, signal stacks and a worker replacing the child process
+with `exec` while its parent keeps the old VM. The
+[worker test](../kernel/linux/src/scheduler/worker_tests.rs)
+checks that both process IDs serialize on their common root and the
+last process regains independent scheduling. Both ABI configurations
+passed. Cross-process sharing of signal dispositions and file tables
+is outside this change.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution

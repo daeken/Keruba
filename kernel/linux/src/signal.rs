@@ -331,6 +331,14 @@ impl Signals {
             alternate_stack: self.alternate_stack,
         }
     }
+    /// CLONE_VM without CLONE_VFORK leaves the parent runnable. The new
+    /// task inherits its mask and must register its own alternate stack.
+    pub fn shared_vm_child(&self) -> Self {
+        Self {
+            mask: self.mask,
+            ..Self::new()
+        }
+    }
     pub fn exec(&mut self) {
         self.alternate_stack = SignalStack::DISABLED;
     }

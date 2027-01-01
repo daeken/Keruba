@@ -106,6 +106,37 @@ fn siblings_borrow_one_root_and_return_to_their_own_tls() {
 }
 
 #[test]
+fn distinct_processes_serialize_until_only_one_owns_the_root() {
+    use crate::test_support::{USER, kernel};
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    k.cpus = 4;
+    k.memory.start_workers(4);
+    k.tasks[0].affinity = 0b1111;
+    assert_eq!(
+        k.process_call(220, [0x100 | 17, USER + 4096, 0, 0, 0, 0]),
+        Ok(2)
+    );
+    assert_ne!(k.tasks[0].group.pid, k.tasks[1].group.pid);
+    assert!(k.tasks[0].mm == k.tasks[1].mm);
+    for slot in 0..2 {
+        let cpu = 1 + slot;
+        assert!(send(&mut k, slot, cpu));
+        assert_eq!(k.spaces.users(&k.tasks, 1 - slot), 2);
+        assert_eq!(k.collect(cpu).unwrap().0, slot);
+        k.memory.activate(k.spaces[k.tasks[slot].mm].space());
+    }
+    k.current = 1;
+    k.exit_current(0);
+    k.current = 0;
+    assert!(!send(&mut k, 0, 3));
+    k.drain_workers();
+    k.drain_tasks();
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
 fn forked_roots_with_anonymous_aliases_run_serially_until_unmap() {
     use crate::test_support::kernel;
     let mut arena = [0; 4096];

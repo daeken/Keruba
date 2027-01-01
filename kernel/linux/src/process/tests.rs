@@ -5,6 +5,7 @@ mod anonymous;
 mod files;
 mod heap;
 mod limits;
+mod shared_vm;
 mod siblings;
 
 #[test]
