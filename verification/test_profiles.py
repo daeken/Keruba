@@ -39,7 +39,8 @@ class ProfileTests(unittest.TestCase):
                     self.assertEqual('M4-NET-PROFILE' in names, net)
                     self.assertEqual('M4-VIRTQUEUE-CURSOR' in names, net or root != 'initramfs')
                     self.assertEqual('M4-JOURNAL-ORDER' in names, root != 'initramfs')
-                    self.assertEqual('M4-SHARED-BUDGET' in names, root in ('large-root', 'server-root'))
+                    self.assertIn('M4-SHARED-BUDGET', names)
+                    self.assertEqual('M4-ANONYMOUS-WINDOW' in names, root in ('initramfs', 'disk'))
                     self.assertEqual('M4-SHARED-CACHE' in names, root in ('large-root', 'server-root'))
 
     def test_selects_the_actual_leaf_providers(self):

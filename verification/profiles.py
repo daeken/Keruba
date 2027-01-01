@@ -21,6 +21,7 @@ NON_LINUX = {
 LINUX = {
     'linux': 'All Linux images',
     'disk': 'Disk',
+    'small': 'Initramfs and ordinary disk',
     'shared': 'Large and Server',
     'server-root': 'Server',
     'network': 'Network',
@@ -42,6 +43,8 @@ def selected(arch, root, network):
         tags.add('disk')
     if root in ('large-root', 'server-root'):
         tags.add('shared')
+    else:
+        tags.add('small')
     if root == 'server-root':
         tags.add('server-root')
     if network:
@@ -90,7 +93,8 @@ def render(claims, arch=None, root='initramfs', network=False):
         'These links identify uses of the [recorded claims](inventory.json). '
         'A status applies to the named contract. Callers and the whole image '
         'can have additional assumptions and open obligations.', '',
-        'Disk includes large-root and server-root. Both can use shared mappings. '
+        'All Linux images can share anonymous pages through fork. Disk '
+        'includes large-root and server-root, which also support shared files. '
         'Server also has immutable text. Network is an independent option. '
         'Multiple profile labels indicate alternative uses. Host programs, '
         'boot probes and standalone contracts have their own entries.', '',

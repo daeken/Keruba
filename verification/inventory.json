@@ -577,6 +577,22 @@
       ]
     },
     {
+      "id": "M4-ANONYMOUS-WINDOW",
+      "profiles": ["small"],
+      "call_sites": [
+        {"path": "kernel/linux/src/layout.rs", "anchor": "anonymous::address(index)"},
+        {"path": "kernel/linux/src/shared_leaf.rs", "anchor": "layout::shared_cache_address(index)"},
+        {"path": "kernel/linux/src/platform.rs", "anchor": "assert!(end <= layout::SHARED.start)"},
+        {"path": "kernel/linux/src/x86/platform.rs", "anchor": "assert!(end <= layout::SHARED.start)"}
+      ],
+      "use": "The ordinary initramfs and disk kernels reserve the last 2 MiB below the private pool for shared anonymous pages. Both platforms check the linked image bound. Actual mappings and x86-64 address translation are separate.",
+      "scope": "kernel/linux/src/anonymous_geometry.rs, shared anonymous frame addresses for small images on both ABIs",
+      "status": "verified",
+      "claim": "Exactly indices 0 through 511 select aligned, pairwise disjoint pages in 0x43e00000..0x44000000. Every byte is outside the image, private pool and loader inputs given the stated endpoint ordering. This proves address arithmetic. Linking, frame lifetime, MMU installation and hardware ordering require separate evidence.",
+      "check": "python3 -B verification/shared-cache/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-SHARED-CACHE",
       "profiles": ["shared"],
       "call_sites": [
@@ -594,11 +610,12 @@
     },
     {
       "id": "M4-SHARED-BUDGET",
-      "profiles": ["shared"],
+      "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/shared.rs", "anchor": "if !budget::admits("}
+        {"path": "kernel/linux/src/shared.rs", "anchor": "if !budget::admits("},
+        {"path": "kernel/linux/src/shared.rs", "anchor": "self.shared.assign(&mut plan, count, false)"}
       ],
-      "use": "Shared mapping admission checks cache and per-file budgets. It assumes accurate alias counts.",
+      "use": "Every profile checks free capacity for new shared anonymous pages. File-backed aliases on large-root and Server also require a per-file budget. Both rely on accurate counts.",
       "scope": "kernel/linux/src/shared_budget.rs, shared mapping admission on both architectures before any leaf changes",
       "status": "verified",
       "claim": "The decision compares both sums exactly for all machine-sized inputs. Given accurate counts and initially bounded resident reservations, file mapping admission accounts for existing anonymous pages and overlapping file aliases. It accepts exactly when the resulting pool and all file reservations fit. Fresh anonymous pages require their full size in free slots and leave every file reservation unchanged. Computing the counts, mapping installation, writeback and physical I/O are outside the proof.",

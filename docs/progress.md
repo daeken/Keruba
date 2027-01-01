@@ -755,7 +755,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **39 verified claims,
+The [inventory](../verification/inventory.json) has **40 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
@@ -834,13 +834,14 @@ to match the checked model.
   They verified 11 items, rejected 14 altered versions and passed seven
   native queue tests on each of Arm disk, Arm Server and x86-64 disk.
   Bounds on sector ranges do not establish that DMA or storage completed.
-- The [Arm shared file cache proof](../verification/shared-cache/README.md)
-  covers the extra 30 MiB used for large Ubuntu libraries. Verus verified
-  16 items and rejected nine altered implementations. The hosted tests
-  enumerate all 11,776 page addresses. Each page fits in one bank, and
-  different indices select disjoint pages. The boot check excludes every
-  byte of the supplied device tree and initrd from the optional bank.
-  Using that decision and installing the mappings remain separate work.
+- The [shared page proofs](../verification/shared-cache/README.md) cover
+  the small kernels' 512 anonymous slots and the large kernels' 4,096
+  base and 7,680 optional slots. Verus verified 26 items. The tests reject
+  15 changed implementations and enumerate all addresses for each root
+  profile. The low bank stays between the image and the private pool
+  given the stated endpoints. The optional file cache excludes every
+  byte of the supplied device tree and initrd. Using those decisions
+  and installing the mappings remain separate work.
 - The [Arm text snapshot check](../verification/text-leaf/README.md)
   verified 34 items and rejected seven altered encoders. Its host test
   covered each of 4,095 frame indices with all four permissions. It
