@@ -26,6 +26,9 @@ The kernel that runs Linux applications has a different entry point,
 memory layout and device requirements. This run does not test those
 paths, the other seven cores, video, networking or filesystem drivers.
 
+Sixteen minutes later the [full kernel reached a BusyBox shell](kernel/README.md)
+on its first attempt. That boot has its own recording and checker mode.
+
 ## How to check the capture
 
 The [boot excerpt](first-attempt.txt) includes the menu, load path,

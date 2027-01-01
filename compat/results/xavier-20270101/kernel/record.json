@@ -1,0 +1,68 @@
+{
+  "schema": 2,
+  "source": "07b5e16b7530459f96db6e9467eb970ae1f6984f",
+  "selected_utc": "2027-01-01T20:18:39Z",
+  "board": "Jetson AGX Xavier (Tegra194)",
+  "image": {
+    "bytes": 483328,
+    "sha256": "213559521541df80632d81f97102e7cfd17dd7d104b98559627e0423ec989367"
+  },
+  "elf": {
+    "bytes": 598264,
+    "sha256": "0a0a2bbafa37547c643da1a16f52bda54453258365ce1812da9c8a1640975098"
+  },
+  "initrd": {
+    "bytes": 1324032,
+    "sha256": "2f71de93d72f26caf6c259e6085de85a3d41e491b0fdd4b3677456db08253733"
+  },
+  "raw": {
+    "bytes": 83685,
+    "sha256": "a55846a8a1694e310989a9e8b44b5366e1165cc4691f9c15d8be301c1bc78d65"
+  },
+  "output": {
+    "bytes": 1359,
+    "sha256": "93c0dcf62b07aedd0a92326c8ea825a5d805999d33212c3179fceb5d1c5f7f33",
+    "start": 44511,
+    "end": 45870
+  },
+  "prompt": {
+    "bytes": 542,
+    "sha256": "dc29f3373e05fbf4f49e9742b51b67d3798ed59e38d8692d9b84338a84b66309",
+    "start": 44511,
+    "end": 45053
+  },
+  "input": {
+    "bytes": 223,
+    "sha256": "5d4d2d57bdf3a46b852c6df9c26cf1dc5971881111071755ad5ba97c70b40d4b"
+  },
+  "excerpt": {
+    "bytes": 2251,
+    "sha256": "41cc7873f3d6370b400d9b35c8ae9cc9a9825d10844e92e6385e9bdd4741858c",
+    "ranges": [
+      [
+        37747,
+        38098
+      ],
+      [
+        39527,
+        39685
+      ],
+      [
+        44408,
+        45870
+      ],
+      [
+        45874,
+        45924
+      ],
+      [
+        53333,
+        53365
+      ],
+      [
+        83515,
+        83685
+      ]
+    ]
+  }
+}

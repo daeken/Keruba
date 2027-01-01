@@ -1,0 +1,40 @@
+
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 512 MiB / 1 CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba initrd 0x93000000..0x93143400, 16384 frames
+Keruba MMU A=0 B=1 reissued=0 stale=denied zero=4096
+Keruba EL0 /init entry=0x4044c4 sp=0x3feffea0
+
+Keruba / BusyBox on AArch64
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+uid=0(root) gid=0(root)
+Type exit to return to the boot menu.
+keruba$ uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+keruba$ cat /proc/version
+Linux version 6.12.121-keruba Keruba Linux personality
+keruba$ ps
+PID   USER     TIME  COMMAND
+    1 root      0:00 init
+    3 root      0:00 -/bin/sh
+    8 root      0:00 ps
+keruba$ ls /
+bin   dev   etc   init  proc  root  tmp
+keruba$ echo "Hello from Keruba on Xavier!" > /tmp/hello
+keruba$ cat /tmp/hello | tr a-z A-Z
+HELLO FROM KERUBA ON XAVIER!
+keruba$ sleep 1; cat /proc/uptime
+60.69 28.71
+keruba$ i=0; while [ $i -lt 4096 ]; do i=$((i+1)); done; echo $i
+4096
+keruba$ nproc; cat /proc/stat
+1
+cpu  7 0 3214 4317 0 0 0 0 0 0
+cpu0 7 0 3214 4317 0 0 0 0 0 0
+keruba$ exit
+Keruba MMU drained=12799 frame=887 old=25664 new=25668 zero=4096
+Keruba timer preemptions=79
+Keruba power down

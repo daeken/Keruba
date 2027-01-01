@@ -1,5 +1,11 @@
 # Reading the Linux observations
 
+## Physical hardware
+
+The Jetson AGX Xavier [serial probe](xavier-20270101/README.md)
+and the [first BusyBox boot](xavier-20270101/kernel/README.md)
+have separate transcripts, original serial bytes and image digests.
+
 ## Building the kernel
 
 [Two clean rebuilds](bootstrap-20270101/README.md) start with a public

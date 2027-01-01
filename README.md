@@ -8,11 +8,14 @@ and gives you a local Bash prompt with Python 3.14.4. Alpine starts
 OpenRC, lets you log in over SSH and installs packages with `apk`.
 Both distributions boot from writable ext4 disks.
 
-**Keruba has run on a physical [Jetson AGX Xavier](compat/results/xavier-20270101/README.md).**
-Our first [8 KiB hardware probe](kernel/xavier/README.md) started
-directly on the CPU, printed its registers over serial and reset the
-board. [Read the first boot](compat/results/xavier-20270101/first-attempt.txt).
-The distribution boots and self-builds described here use QEMU.
+**Keruba booted to a BusyBox shell on a physical Jetson AGX Xavier.**
+On the [first kernel boot](compat/results/xavier-20270101/kernel/README.md),
+we typed `uname -a`, ran a pipeline, and exited back to the boot menu.
+The [serial transcript](compat/results/xavier-20270101/kernel/first-attempt.txt)
+includes the entire session. We also saved the [first bytes from the
+earlier serial probe](compat/results/xavier-20270101/README.md).
+The [board build](kernel/xavier/README.md#linux-userspace-kernel) uses
+one CPU and an initrd. The distribution boots and self-builds use QEMU.
 
 **[Keruba can build itself](#building-inside-keruba)** on both architectures.
 It fetches its source from GitHub, builds the kernel with Rust, and boots
@@ -216,7 +219,7 @@ turns. The timing checks establish overlap. They do not measure speedup.
 
 ## Storage and service limits
 
-Booting directly on physical hardware is untested. A
+The disk and service tests below run in QEMU. A
 [Python service under systemd](compat/ubuntu/service.md) runs five
 times per boot. It handles a signal during a pipe read, recovers from
 running out of file descriptors and saves a row to SQLite on each start.

@@ -34,11 +34,19 @@ caught an incorrect test expectation before we changed Keruba.
 
 ## Physical hardware
 
-On the [first attempt](../compat/results/xavier-20270101/README.md),
-CBoot started an 8 KiB standalone Keruba image on a Jetson AGX
-Xavier at EL2. The boot CPU used the Tegra194 serial mailbox and
-called PSCI to restart the board. The Linux-compatible kernel runs
-in the separate QEMU tests below.
+The [first serial probe](../compat/results/xavier-20270101/README.md)
+ran at EL2 on a Jetson AGX Xavier. Sixteen minutes later, the
+[first full kernel attempt](../compat/results/xavier-20270101/kernel/README.md)
+reached an interactive BusyBox shell. The Tegra194 used its serial
+mailbox in both directions, the physical timer interrupted EL0, and
+PSCI returned the board to CBoot. We verified the entire session
+against two matching copies of the serial recording.
+
+The [Xavier build](../kernel/xavier/README.md#linux-userspace-kernel)
+uses one CPU and 512 MiB of memory, with a 64 MiB private frame pool.
+CBoot loads the kernel and archive from eMMC. Keruba uses a RAM
+filesystem. The storage, network, SMP and distribution results below
+are still virtual-machine tests.
 
 ## Building inside Keruba
 
@@ -1056,7 +1064,7 @@ rotation. A Python service also ran after a systemd daemon reload.
 
 These runs use QEMU 9.2.1 with KVM on a Ryzen 7 3700X. Ubuntu uses the
 local console with cloud-init and SSH disabled. These captures preceded
-shared-address-space threading. Native hardware boot remains open.
+shared-address-space threading. Physical x86-64 boot remains open.
 
 ### Earlier x86-64 checks
 
