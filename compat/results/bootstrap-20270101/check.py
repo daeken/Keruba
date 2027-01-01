@@ -92,6 +92,8 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
     full = None
     if commit == '3f38da8568300604958ed229bc2b85a72cde12af':
         full = linux_suites(directory, commit, '674a1a674986ed4f2a112d5dc213b497e0b3410e7cef96a959e7f6dc9e44ea52')
+    elif commit == 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3':
+        full = linux_suites(directory, commit, '4ffa9e98c1f7d5fd29f2e5458b93a980536355e04fb1622f66a25911b424819d')
     coverage = {}
     disks = None
     for arch, (kernel, cycle_digest) in machines.items():

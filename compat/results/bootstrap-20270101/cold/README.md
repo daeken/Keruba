@@ -90,6 +90,17 @@ Both original kernels booted with a clean checkout.
 The [full-history follow-up](../history/README.md) also ran the
 repository's Git checker inside a newly built kernel.
 
+## Linux comparison
+
+Both rebuilt kernels matched the positive Verus counts from the
+[full Linux run](../../../../verification/results/e98c618.json).
+The [individual cases](linux.json) include 951 passing host tests and
+1,399 rejected changes across 38 linked suites. Linux also checked the
+standalone contracts and their tools. The offline comparison binds
+each list to its source and run summary. It compares the positive
+proof counts on both guests. Comparing the full lists of test names
+and rejected changes inside each guest is separate work.
+
 ## Reproduce the comparison
 
 Use the current [runner](../../../bootstrap/README.md#start-with-an-empty-cargo-home)

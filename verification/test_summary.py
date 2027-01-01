@@ -66,7 +66,7 @@ test result: ok. 4 passed; 0 failed; 0 ignored;
             '4b8342e', 'e849168', 'dd8b091', 'c5cb096', '48ce6e6', 'e7c85ad',
             '845e1d8', '4860947', 'bee1222', 'b216ca6',
         }
-        bootstraps = {'4f701da', '3f38da8', 'd2cdfb4'}
+        bootstraps = {'4f701da', '3f38da8', 'd2cdfb4', 'e98c618'}
         published = {p.stem: p for p in root.glob('*.json')}
         self.assertFalse((baseline | bootstraps) - published.keys(), 'missing a published verification run')
         for name, path in sorted(published.items()):
