@@ -21,11 +21,15 @@ RESULT = re.compile(
     r'0 filtered out; finished in [0-9.]+s$', re.M)
 
 
-def commands(arch, *, named=True):
+def commands(arch, *, named=True, explicit_format=False):
     # The large fixtures need a larger test thread stack. Reserving the same
     # stack for every compiler thread can exhaust guest RAM during linking.
     cargo = (f'cargo test --offline --locked --target {arch}-unknown-linux-gnu '
              '--features bootstrap --lib --bin keruba-linux')
+    # The fixture uses a 160-column terminal. Bash horizontally scrolls
+    # long inputs, hiding the start of the command from serial review.
+    # Rust already defaults to pretty output. Keep old echoes reviewable.
+    display = ('--format pretty ' if explicit_format else '') + '--color never'
     return [
         'uname -a',
         "cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'",
@@ -37,7 +41,7 @@ def commands(arch, *, named=True):
         'cd kernel/linux-net',
         cargo + ' --no-run',
         'export RUST_MIN_STACK=100663296',
-        cargo + ' -- --test-threads=1 ' + ('--format pretty --color never' if named else '--quiet'),
+        cargo + ' -- --test-threads=1 ' + (display if named else '--quiet'),
         'changes=$(git status --porcelain) && echo "$changes" && test -z "$changes"',
     ]
 
@@ -62,10 +66,10 @@ def identities(output, passed, ignored):
                 ignored_names=sorted(skipped))
 
 
-def check_log(text, role, source, *, named=True):
+def check_log(text, role, source, *, named=True, explicit_format=False):
     arch = source['arch']
     linux = role == 'linux'
-    steps = commands(arch, named=named)
+    steps = commands(arch, named=named, explicit_format=explicit_format)
     check_exit(text, steps, linux, arch)
     lines = text.splitlines()
     blocks = outputs(text, steps)
@@ -151,6 +155,7 @@ def checked_run(folder, source, *, require_names=False, require_disks=False):
     record = json.loads((folder / 'record.json').read_text())
     arch = source['arch']
     named = record['schema'] in (2, 3)
+    options = dict(named=named, explicit_format=record['schema'] == 2)
     require(type(record['schema']) is int and (named or (record['schema'] == 1 and not require_names)),
             'expected named test evidence')
     require(not require_disks or record['schema'] == 3, 'missing stopped test disk hashes')
@@ -168,12 +173,12 @@ def checked_run(folder, source, *, require_names=False, require_disks=False):
                     row['disk_after'] != row['disk'], 'invalid stopped test disk')
         expected = machine(f'qemu-system-{arch}', '/boot/kernel', Path('/root.img'), False,
                            arch, record['accel'])
-        require(row['launch'] == dict(argv=expected, lines=dialogue(commands(arch, named=named))),
+        require(row['launch'] == dict(argv=expected, lines=dialogue(commands(arch, **options))),
                 'unexpected machine or commands')
         for name in ('serial', 'e2fsck'):
             require(digest(folder / f'{role}.{name}.txt') == row[name], 'changed ' + name)
         require(clean_fs((folder / f'{role}.e2fsck.txt').read_text()), 'dirty test disk')
-        tests = check_log((folder / f'{role}.serial.txt').read_text(), role, source, named=named)
+        tests = check_log((folder / f'{role}.serial.txt').read_text(), role, source, **options)
         require(set(row['tests']) == set(tests), 'unexpected suite list')
         for name, info in tests.items():
             saved = row['tests'][name]

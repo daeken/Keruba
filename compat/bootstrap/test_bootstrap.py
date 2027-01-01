@@ -516,7 +516,7 @@ class NativeTests(unittest.TestCase):
         self.record['schema'] = 2
         for role, row in self.record['runs'].items():
             file = self.folder / f'{role}.serial.txt'
-            row['launch']['lines'] = run.dialogue(native.commands('x86_64'))
+            row['launch']['lines'] = run.dialogue(native.commands('x86_64', explicit_format=True))
             text = file.read_text().replace('--test-threads=1 --quiet',
                                             '--test-threads=1 --format pretty --color never')
             for suite, data in row['tests'].items():
@@ -537,6 +537,10 @@ class NativeTests(unittest.TestCase):
         self.record['schema'] = 3
         for role, row in self.record['runs'].items():
             row['disk_after'] = row['disk']
+            row['launch']['lines'] = run.dialogue(native.commands('x86_64'))
+            file = self.folder / f'{role}.serial.txt'
+            file.write_text(file.read_text().replace('--format pretty --color never', '--color never'))
+            row['serial'] = fixture.digest(file)
         with self.assertRaisesRegex(ValueError, 'invalid stopped test disk'):
             self.check(self.record)
         for role, row in self.record['runs'].items():
@@ -570,6 +574,14 @@ class NativeTests(unittest.TestCase):
                 row['tests']['main'][change] += 1
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.check(record)
+
+    def test_native_command_echo_fits_the_builder_terminal(self):
+        for arch in run.ARCHES:
+            steps = native.commands(arch)
+            for step in steps:
+                self.assertLess(len(run.PROMPT) + len(step.encode()), 160)
+            self.assertTrue(steps[9].endswith('--test-threads=1 --color never'))
+            self.assertIn('--format pretty', native.commands(arch, explicit_format=True)[9])
 
     def test_cargo_must_report_the_build_before_execution(self):
         path = self.folder / 'second.serial.txt'
