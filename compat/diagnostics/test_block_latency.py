@@ -5,6 +5,7 @@ import copy
 import json
 from pathlib import Path
 import runpy
+import select
 import socket
 from tempfile import TemporaryDirectory
 import unittest
@@ -47,6 +48,7 @@ class BlockLatency(unittest.TestCase):
         for keys, value in [
             (('launch_sha256',), 'e' * 64), (('status', 'running'), True),
             (('final', 'node-name'), 'other'), (('final', 'qdev'), '/machine/other'),
+            (('quit_acknowledged',), False), (('quit_acknowledged',), 1),
             (('events',), events()[:-1]), (('events', 1, 'data', 'guest'), False),
             (('start',), disk(True)), (('final',), disk(False)),
             (('final', 'stats', 'account_failed'), False),
@@ -170,7 +172,16 @@ class BlockLatency(unittest.TestCase):
                             if call == 'cont':
                                 for event in events()[1:]:
                                     send(event)
-                        self.assertEqual(json.loads(io.readline()), {'execute': 'quit'})
+                        request = json.loads(io.readline())
+                        self.assertEqual(request, {'execute': 'quit', 'arguments': {}, 'id': 'quit'})
+                        # A slow monitor still has an open connection: no EOF,
+                        # extra command or accepted report before the reply.
+                        self.assertEqual(select.select([client], [], [], .04)[0], [])
+                        self.assertFalse((case / 'latency.json').exists())
+                        send({'event': 'SHUTDOWN', 'data': {'guest': False, 'reason': 'host-qmp-quit'}})
+                        send({'id': 'quit', 'return': {}})
             self.assertFalse(address.exists())
             report = json.loads((case / 'latency.json').read_bytes())
+            self.assertIs(report['quit_acknowledged'], True)
+            self.assertEqual(report['events'], events())
             self.assertEqual(B['review'](report, report['launch_sha256'])['read']['operations'], 1)
