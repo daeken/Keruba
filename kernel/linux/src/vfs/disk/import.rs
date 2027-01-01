@@ -148,7 +148,7 @@ impl Vfs<'_> {
         };
         let parent = self.dir(root)?.parent;
         self.import_inode::<DEMAND>(&mut import, ROOT_INO, root, parent)?;
-        #[cfg(feature = "large-root")]
+        #[cfg(all(feature = "large-root", not(keruba_dynamic_ram)))]
         let mut numbers = [0u16; ext4::MAX_INODES as usize];
         #[cfg(keruba_dynamic_disk)]
         let (mut directories, mut links) = {
@@ -174,7 +174,7 @@ impl Vfs<'_> {
         #[cfg(not(keruba_dynamic_disk))]
         let (mut next_inode, mut next_entry) = (0, 0);
         let mut reachable = 0;
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         let mut names = [0u16; MAX_DIRENTS];
         while scanned < pending {
             let index = usize::from(directories[scanned]);
@@ -214,11 +214,11 @@ impl Vfs<'_> {
                     if id < FIRST_INO
                         || id > vol.inodes()
                         || matches!(name, b"." | b"..")
-                        || (!cfg!(feature = "server-root") && self.child(current, name).is_some())
+                        || (!cfg!(keruba_fixed_server) && self.child(current, name).is_some())
                     {
                         return Err(EIO);
                     }
-                    #[cfg(feature = "large-root")]
+                    #[cfg(all(feature = "large-root", not(keruba_dynamic_ram)))]
                     let known = numbers[id as usize - 1].checked_sub(1).map(usize::from);
                     #[cfg(keruba_dynamic_disk)]
                     let known = numbers.lookup(id);
@@ -246,7 +246,7 @@ impl Vfs<'_> {
                             Node::new(i as InodeIndex, self.inodes[i].generation + 1)
                         };
                         self.import_inode::<DEMAND>(&mut import, id, new, current)?;
-                        #[cfg(feature = "large-root")]
+                        #[cfg(all(feature = "large-root", not(keruba_dynamic_ram)))]
                         {
                             numbers[id as usize - 1] = new.index + 1;
                         }
@@ -312,7 +312,7 @@ impl Vfs<'_> {
                     return Err(EIO);
                 }
             }
-            #[cfg(feature = "server-root")]
+            #[cfg(keruba_fixed_server)]
             self.check_imported_names(current, &mut names)?;
         }
         for (index, inode) in self.ordinary_inodes() {
@@ -333,7 +333,7 @@ impl Vfs<'_> {
 
     /// Validate names before publishing the mount. Sort slot IDs for each
     /// directory so a wide directory does not require one scan per entry.
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     fn check_imported_names(&self, parent: Node, scratch: &mut [u16; MAX_DIRENTS]) -> Result<()> {
         let mut count = 0;
         for slot in self.regular_entry_slots_from(parent, 0) {
@@ -485,7 +485,7 @@ impl Vfs<'_> {
     }
 }
 
-#[cfg(all(test, feature = "server-root"))]
+#[cfg(all(test, keruba_fixed_server))]
 mod tests {
     use super::*;
     use std::format;

@@ -1,4 +1,9 @@
 //! Pseudo-filesystems, ext4 and volatile tmpfs.
+#[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+extern crate alloc;
+#[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+use alloc::vec::Vec;
+
 use crate::{Kernel, State, Task};
 use keruba_linux::{
     fd::Target,
@@ -20,8 +25,10 @@ pub(crate) struct Mounts {
     #[cfg(feature = "large-root")]
     pub boot_id: Option<[u8; 16]>,
     // Root, data disk, proc, devpts and each visible tmpfs-family mount.
-    #[cfg(feature = "large-root")]
+    #[cfg(all(feature = "large-root", not(keruba_dynamic_disk)))]
     shared: [u64; vfs::tmpfs::SLOTS + 4],
+    #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+    shared: Vec<u64>,
 }
 #[cfg(not(test))]
 impl Mounts {
@@ -34,8 +41,10 @@ impl Mounts {
             epoch: 0,
             #[cfg(feature = "large-root")]
             boot_id: None,
-            #[cfg(feature = "large-root")]
+            #[cfg(all(feature = "large-root", not(keruba_dynamic_disk)))]
             shared: [0; vfs::tmpfs::SLOTS + 4],
+            #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+            shared: Vec::new(),
         }
     }
 }
@@ -128,8 +137,16 @@ impl Kernel<'_> {
             0
         };
         let options = &data[..len];
-        if !matches!(&kind[..k], b"tmpfs" | b"sysfs") && self.fs.next_dirent(root, 2)?.is_some() {
+        let can_cover_contents = matches!(&kind[..k], b"tmpfs" | b"sysfs");
+        #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+        let can_cover_contents =
+            can_cover_contents || (&kind[..k] == b"proc" && self.fs.proc_tmpfs_subdirectory(root));
+        if !can_cover_contents && self.fs.next_dirent(root, 2)?.is_some() {
             return Err(BUSY);
+        }
+        #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+        if shared {
+            self.mounts.reserve_shared(1)?;
         }
         match &kind[..k] {
             #[cfg(feature = "disk")]
@@ -259,6 +276,8 @@ impl Kernel<'_> {
         #[cfg(feature = "large-root")]
         if shared {
             let mounted = self.fs.tmpfs_covering(root).map_or(root, |m| m.root);
+            #[cfg(keruba_dynamic_disk)]
+            let mounted = self.fs.proc_covering(root).unwrap_or(mounted);
             let id = self.fs.mount_identity(mounted, self.mounts.pts).id;
             self.mounts.set_shared(id, true);
         }
@@ -310,8 +329,6 @@ impl Kernel<'_> {
             .fs
             .lookup(self.process().cwd, &name[..n], a[1] & UMOUNT_NOFOLLOW == 0)?;
         #[cfg(feature = "large-root")]
-        let id = self.fs.mount_identity(root, self.mounts.pts).id;
-        #[cfg(feature = "large-root")]
         if a[1] & MNT_DETACH != 0 {
             if self
                 .mounts
@@ -320,11 +337,11 @@ impl Kernel<'_> {
             {
                 return Err(BUSY);
             }
-            self.fs.detach_tmpfs(root)?;
-            self.mounts.set_shared(id, false);
-            self.mounts.changed();
+            self.mounts.detach_tmpfs(&mut self.fs, root)?;
             return Ok(0);
         }
+        #[cfg(feature = "large-root")]
+        let id = self.fs.mount_identity(root, self.mounts.pts).id;
         if self.fs.tmpfs_for(root).is_some_and(|m| m.root == root) {
             if self
                 .mounts

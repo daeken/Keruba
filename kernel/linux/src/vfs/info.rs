@@ -278,6 +278,21 @@ impl Vfs<'_> {
         self.proc_flags & MS_RDONLY != 0
     }
 
+    #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+    pub fn proc_tmpfs_subdirectory(&self, node: Node) -> bool {
+        self.tmpfs_for(node)
+            .is_some_and(|mount| mount.kind == tmpfs::Kind::Tmpfs && mount.root != node)
+    }
+
+    #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+    pub fn proc_covering(&self, node: Node) -> Option<Node> {
+        if self.proc_covered == Some(node) {
+            self.proc_root
+        } else {
+            None
+        }
+    }
+
     pub fn mount_proc(&mut self, root: Node) -> Result<()> {
         self.mount_proc_flags(root, 0)
     }
@@ -286,14 +301,49 @@ impl Vfs<'_> {
         if flags & !(MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC) != 0 {
             return Err(95);
         }
+        #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+        let nested = self.proc_tmpfs_subdirectory(root);
+        #[cfg(not(all(feature = "large-root", keruba_dynamic_disk)))]
+        let nested = false;
         #[cfg(feature = "disk")]
-        if self.on_tmpfs(root) {
+        if self.on_tmpfs(root) && !nested {
             return Err(EBUSY);
         }
         self.dir(root)?;
-        if self.proc_root.is_some() || self.has_children(root) || root.special() {
+        if self.proc_root.is_some() || (!nested && self.has_children(root)) || root.special() {
             return Err(EBUSY);
         }
+        #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+        let root = if nested {
+            if self.tmpfs_has_submounts(root) {
+                return Err(EBUSY);
+            }
+            let parent = self.dir(root)?.parent;
+            let (index, mounted) = self.vacant_inode()?;
+            // The covered tmpfs directory remains usable through any
+            // existing handles. Proc owns its mount root and device.
+            self.publish_inode(
+                index,
+                Inode {
+                    generation: mounted.generation.get(),
+                    metadata: Stat {
+                        ino: 1,
+                        mode: S_IFDIR | 0o555,
+                        nlink: 2,
+                        atime: self.now,
+                        ctime: self.now,
+                        mtime: self.now,
+                        ..Stat::default()
+                    },
+                    parent,
+                    ..Inode::EMPTY
+                },
+            );
+            self.proc_covered = Some(root);
+            mounted
+        } else {
+            root
+        };
         self.proc_root = Some(root);
         self.proc_flags = flags;
         self.publish(SELF, 1, root, b"self", S_IFLNK | 0o777);
@@ -348,6 +398,12 @@ impl Vfs<'_> {
         self.proc_caller = None;
         self.proc_root = None;
         self.proc_flags = 0;
+        #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+        if self.proc_covered.take().is_some() {
+            let index = self.inode_index(root).expect("mounted proc root");
+            self.inodes[index].metadata.nlink = 0;
+            self.reclaim(index);
+        }
         Ok(())
     }
 
@@ -794,5 +850,96 @@ mod tests {
             fs.unpublish_task(slot);
         }
         assert_eq!(fs.stat(root).unwrap().nlink, baseline_links);
+    }
+    #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+    #[test]
+    fn proc_on_tmpfs_subdirectory_has_its_own_root_and_preserves_covered_handles() {
+        let mut fs = Vfs::new_disk_heap(|| (64 << 20, 64 << 20));
+        let cover_run = fs.mkdir(ROOT, b"run", 0o755, 0).unwrap();
+        fs.mount_tmpfs(
+            cover_run,
+            b"tmpfs",
+            0,
+            tmpfs::Options::parse(b"nr_inodes=4").unwrap(),
+        )
+        .unwrap();
+        let run = fs.chdir(ROOT, b"run").unwrap();
+        assert_eq!(fs.mount_proc(run), Err(EBUSY));
+        let covered = fs.mkdir(run, b"proc", 0o700, 0).unwrap();
+        let hidden = fs.mkdir(covered, b"underlying", 0o755, 0).unwrap();
+        fs.retain(covered).unwrap();
+        let tmpfs_id = fs.mount_identity(covered, None);
+        let underlying_stat = fs.stat(covered).unwrap();
+        let quota = fs.statfs(run).unwrap();
+        fs.mount_proc(covered).unwrap();
+
+        let mounted = fs.proc_root().unwrap();
+        assert_ne!(mounted, covered);
+        assert_eq!(fs.chdir(ROOT, b"/run/proc"), Ok(mounted));
+        assert_eq!(fs.chdir(mounted, b".."), Ok(run));
+        let stat = fs.stat(mounted).unwrap();
+        assert_eq!((stat.ino, stat.mode), (1, S_IFDIR | 0o555));
+        let device = fs.mount_identity(mounted, None);
+        assert_eq!((device.major, device.minor), (0, 2));
+        assert_ne!(device.id, tmpfs_id.id);
+        assert_eq!(fs.statfs(mounted).unwrap().magic, 0x9fa0);
+        assert_eq!(fs.statfs(run), Ok(quota));
+        assert_eq!(fs.stat(covered), Ok(underlying_stat));
+        assert_eq!(fs.mount_identity(covered, None), tmpfs_id);
+        assert_eq!(fs.lookup(covered, b"underlying", false), Ok(hidden));
+        assert_eq!(fs.lookup(mounted, b"underlying", false), Err(ENOENT));
+        let created_through_handle = fs.mkdir(covered, b"created", 0o755, 0).unwrap();
+        assert_eq!(fs.lookup(mounted, b"created", false), Err(ENOENT));
+
+        fs.publish_task(0, 42);
+        fs.set_caller(0);
+        let self_dir = fs.chdir(ROOT, b"/run/proc/self").unwrap();
+        assert_eq!(fs.chdir(mounted, b"42"), Ok(self_dir));
+        let status = fs.lookup(self_dir, b"status", false).unwrap();
+        assert_eq!(
+            (
+                fs.mount_identity(status, None).major,
+                fs.mount_identity(status, None).minor
+            ),
+            (0, 2)
+        );
+        let mut path = [0; 64];
+        let len = fs.getcwd(self_dir, &mut path).unwrap();
+        assert_eq!(&path[..len], b"/run/proc/42\0");
+        assert_eq!(fs.next_dirent(mounted, 0).unwrap().unwrap().ino, stat.ino);
+        let no_xdev = resolve::Resolve::new(1, None).unwrap();
+        assert!(matches!(
+            fs.lookup_named_resolved(run, b"proc", true, no_xdev),
+            Err(18)
+        ));
+
+        assert_eq!(fs.umount_tmpfs(run), Err(EBUSY));
+        assert_eq!(fs.detach_tmpfs(run), Err(EBUSY));
+        assert_eq!(fs.unlink(run, b"proc", true), Err(EBUSY));
+        assert_eq!(fs.rename(run, b"proc", run, b"moved"), Err(EBUSY));
+        assert_eq!(
+            fs.mount_tmpfs(covered, b"other", 0, tmpfs::Options::default()),
+            Err(EBUSY)
+        );
+        fs.retain(mounted).unwrap();
+        assert_eq!(fs.umount_proc(mounted), Err(EBUSY));
+        fs.release(mounted).unwrap();
+        fs.umount_proc(mounted).unwrap();
+
+        assert_eq!(fs.stat(mounted), Err(ENOENT));
+        assert_eq!(fs.stat(status), Err(ENOENT));
+        assert_eq!(fs.chdir(ROOT, b"/run/proc"), Ok(covered));
+        assert_eq!(fs.lookup(run, b"proc/underlying", false), Ok(hidden));
+        assert_eq!(
+            fs.lookup(run, b"proc/created", false),
+            Ok(created_through_handle)
+        );
+        fs.mount_proc(covered).unwrap();
+        let replacement = fs.proc_root().unwrap();
+        assert_ne!(replacement, mounted);
+        assert_eq!(fs.stat(replacement).unwrap().ino, 1);
+        fs.umount_proc(replacement).unwrap();
+        fs.release(covered).unwrap();
+        fs.umount_tmpfs(run).unwrap();
     }
 }

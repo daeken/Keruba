@@ -20,7 +20,7 @@ use keruba_linux::{
 
 #[path = "../shared_leaf.rs"]
 mod shared_leaf;
-#[cfg(feature = "server-root")]
+#[cfg(keruba_fixed_server)]
 use super::text_leaf;
 
 #[path = "cpu.rs"]
@@ -97,7 +97,7 @@ const _: () = {
     #[cfg(feature = "bootstrap")]
     let banks = banks + layout::BOOTSTRAP_POOL_BYTES / (user_leaf::FRAME_COUNT * PAGE);
     assert!(FRAMES == user_leaf::FRAME_COUNT * banks);
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
     assert!(layout::INPUTS.start == POOL.end);
     assert!(layout::INPUTS.end == OFFSET + pvh::RAM_END);
@@ -361,7 +361,7 @@ impl Tables {
                 self.ram.set(pa / BLOCK, pa as u64 | KERNEL | HUGE);
             }
         }
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         for va in layout::TEXT.step_by(BLOCK) {
             let index = (va - layout::TEXT.start) / PAGE;
             let pa = text_leaf::encode(index, Perm::None).expect("snapshot mapping");
@@ -654,7 +654,7 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
     let pages = unsafe { dynamic::initialize(tables, &uart, pvh_ram) }
         .unwrap_or_else(|| cpu::emergency(format_args!("Keruba boot refused RAM workspace\n")));
     let inputs = Inputs {
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         extra_shared: true,
         cmdline: plan.cmdline,
         cpus,

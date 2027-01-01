@@ -22,7 +22,7 @@ pub mod memfd;
 #[path = "vfs/pages.rs"]
 mod pages;
 mod publish;
-#[cfg(feature = "server-root")]
+#[cfg(keruba_fixed_server)]
 mod resident;
 pub mod resolve;
 #[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
@@ -137,7 +137,7 @@ type InodeGeneration = u64;
 type InodeRefs = u16;
 #[cfg(keruba_dynamic_ram)]
 type InodeRefs = usize;
-#[cfg(feature = "large-root")]
+#[cfg(all(feature = "large-root", not(keruba_dynamic_ram)))]
 #[path = "vfs/namespace.rs"]
 mod namespace;
 
@@ -406,7 +406,7 @@ pub struct Vfs<'a> {
     #[cfg(keruba_dynamic_ram)]
     heap_memory: Option<fn() -> (u64, u64)>,
     pages: Pages,
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     resident: resident::Extents,
     #[cfg(keruba_shared)]
     pinned: [u16; MAX_INODES],
@@ -418,7 +418,7 @@ pub struct Vfs<'a> {
     entries: tables::Entries<'a>,
     #[cfg(keruba_dynamic_ram)]
     entries: Entries,
-    #[cfg(feature = "large-root")]
+    #[cfg(all(feature = "large-root", not(keruba_dynamic_ram)))]
     directory_slots: tables::DirectorySlots<'a>,
     // Only removed directories with outstanding references need a name.
     // Never charge them against the live directory entry quota.
@@ -429,6 +429,8 @@ pub struct Vfs<'a> {
     last_inode_generation: u64,
     now: Timespec,
     proc_root: Option<Node>,
+    #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+    proc_covered: Option<Node>,
     proc_flags: usize,
     #[cfg(not(keruba_dynamic_ram))]
     proc_names: tables::ProcNames<'a>,
@@ -489,7 +491,7 @@ impl<'a> Vfs<'a> {
             detached,
             #[cfg(feature = "disk")]
             disk_attrs,
-            #[cfg(feature = "large-root")]
+            #[cfg(all(feature = "large-root", not(keruba_dynamic_ram)))]
             directory_slots,
             #[cfg(feature = "disk")]
             notifications,
@@ -518,7 +520,11 @@ impl<'a> Vfs<'a> {
             [info::ProcName::EMPTY; info::SLOTS],
         );
         let capacity = ram.len().min(crate::layout::FILE_ARENA);
-        #[cfg(all(feature = "large-root", not(target_os = "none")))]
+        #[cfg(all(
+            feature = "large-root",
+            not(keruba_dynamic_ram),
+            not(target_os = "none")
+        ))]
         let directory_slots = tables::filled(namespace::SlotLinks::EMPTY);
         // tmpfs defaults until an explicit archive entry for "." or an
         // ext4 root supplies its actual metadata.
@@ -531,13 +537,13 @@ impl<'a> Vfs<'a> {
             #[cfg(keruba_dynamic_ram)]
             heap_memory: None,
             pages: Pages::EMPTY,
-            #[cfg(feature = "server-root")]
+            #[cfg(keruba_fixed_server)]
             resident: resident::Extents::EMPTY,
             #[cfg(keruba_shared)]
             pinned: [0; MAX_INODES],
             inodes,
             entries,
-            #[cfg(feature = "large-root")]
+            #[cfg(all(feature = "large-root", not(keruba_dynamic_ram)))]
             directory_slots,
             #[cfg(not(keruba_dynamic_ram))]
             detached,
@@ -546,6 +552,8 @@ impl<'a> Vfs<'a> {
             last_inode_generation: 1,
             now: Timespec::ZERO,
             proc_root: None,
+            #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+            proc_covered: None,
             proc_flags: 0,
             proc_names,
             proc_alias: [0; 26],
@@ -607,7 +615,7 @@ impl<'a> Vfs<'a> {
 
     #[cfg(not(keruba_dynamic_ram))]
     fn set_inode(&mut self, index: usize, inode: Inode) {
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         self.resident.set(index, inode.data.capacity != 0);
         self.inodes[index] = inode;
     }
@@ -641,7 +649,7 @@ impl<'a> Vfs<'a> {
                 ..self.inodes[index]
             },
         );
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         self.resident.set(index, extent.capacity != 0);
         #[cfg(not(keruba_dynamic_ram))]
         {
@@ -796,7 +804,7 @@ impl<'a> Vfs<'a> {
                 .as_ref()
                 .is_some_and(|e| e.parent == parent)
         });
-        #[cfg(feature = "large-root")]
+        #[cfg(all(feature = "large-root", not(keruba_dynamic_ram)))]
         let slots = self.indexed_entry_slots_from(parent, from);
         slots
     }
@@ -912,6 +920,10 @@ impl<'a> Vfs<'a> {
                 b".." => Some(resolve.parent(base, current, parent.parent)?),
                 _ => self.named_child(current, component).map(|(node, entry)| {
                     dirent = entry;
+                    #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+                    if let Some(proc) = self.proc_covering(node) {
+                        return proc;
+                    }
                     #[cfg(feature = "disk")]
                     if let Some(mount) = self.tmpfs_covering(node) {
                         return mount.root;
@@ -1854,6 +1866,12 @@ impl<'a> Vfs<'a> {
             buf[index] = b'/';
         }
         while node != ROOT {
+            #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+            if self.proc_root == Some(node)
+                && let Some(covered) = self.proc_covered
+            {
+                node = covered;
+            }
             #[cfg(feature = "disk")]
             if let Some(mount) = self.tmpfs_for(node).filter(|m| m.root == node) {
                 node = mount.covered.ok_or(ENOENT)?;

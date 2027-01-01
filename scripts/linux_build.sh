@@ -6,6 +6,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 profile=image
 target=aarch64-unknown-none-softfloat
 disk=
+dynamic=
 large=
 server=
 bootstrap=
@@ -15,7 +16,7 @@ paired=
 provenance=
 objcopy=
 usage() {
-    echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root | --bootstrap] [--trace] [--diagnostics] [--paired] [--provenance FILE]" >&2
+    echo "usage: $0 [--x86_64] [--network] [--disk] [--dynamic-ram | --dynamic-disk] [--large-root | --server-root | --bootstrap] [--trace] [--diagnostics] [--paired] [--provenance FILE]" >&2
     exit 2
 }
 while [[ $# -gt 0 ]]; do
@@ -23,6 +24,8 @@ while [[ $# -gt 0 ]]; do
         --network) profile=network ;;
         --x86_64) target=x86_64-unknown-none ;;
         --disk) disk=,disk ;;
+        --dynamic-ram) dynamic=,dynamic-ram ;;
+        --dynamic-disk) disk=,disk; dynamic=,dynamic-disk ;;
         --large-root) disk=,disk; large=,large-root ;;
         --server-root) disk=,disk; large=,large-root; server=,server-root ;;
         --bootstrap) profile=network; disk=,disk; large=,large-root; server=,server-root; bootstrap=,bootstrap ;;
@@ -37,7 +40,12 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
-if [[ -n $provenance && ( $profile != network || -z $server || -n $bootstrap || -n $trace || -n $diagnostics || -n $paired ) ]]; then
+if [[ -n $dynamic && -n $bootstrap ]]; then
+    echo '--bootstrap uses its own memory banks' >&2
+    exit 2
+fi
+if [[ -n $dynamic && -n $disk ]]; then dynamic=,dynamic-disk; fi
+if [[ -n $provenance && ( -n $dynamic || $profile != network || -z $server || -n $bootstrap || -n $trace || -n $diagnostics || -n $paired ) ]]; then
     echo '--provenance requires the standard --network --server-root build' >&2
     exit 2
 fi
@@ -51,7 +59,7 @@ print(tool)
 PY
 )"
 fi
-dest="$PWD/target/linux/$profile$disk$large$server$bootstrap$trace$diagnostics$paired"
+dest="$PWD/target/linux/$profile$disk$dynamic$large$server$bootstrap$trace$diagnostics$paired"
 if [[ $target == x86_64-unknown-none ]]; then dest="$dest/x86_64"; fi
 if [[ -n $provenance ]]; then
     metadata=(python3 -B scripts/linux_build_provenance.py "${target%%-*}" "$provenance")
@@ -84,11 +92,12 @@ PY
     if [[ -n $diagnostics ]]; then build+=(--features diagnostics); fi
     if [[ -n $paired ]]; then build+=(--features pair-stats); fi
     if [[ -n $disk ]]; then build+=(--features disk); fi
+    if [[ -n $dynamic ]]; then build+=(--features "${dynamic#,}"); fi
     if [[ -n $large ]]; then build+=(--features large-root); fi
     if [[ -n $server ]]; then build+=(--features server-root); fi
     if [[ -n $bootstrap ]]; then build+=(--features bootstrap); fi
 else
-    build=(-p keruba-linux --features "image$disk$large$server$trace$diagnostics$paired")
+    build=(-p keruba-linux --features "image$disk$dynamic$large$server$trace$diagnostics$paired")
 fi
 CARGO_TARGET_DIR="$dest" cargo build --offline --locked --release --target "$target" --bin keruba-linux "${build[@]}"
 elf="$dest/$target/release/keruba-linux"

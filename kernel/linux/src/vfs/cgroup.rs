@@ -123,7 +123,7 @@ impl Vfs<'_> {
             let slot = self
                 .entry_index(parent, name.bytes())
                 .expect("created group");
-            let entry = self.entries[slot].expect("created group entry");
+            let entry = self.entry(slot).copied().expect("created group entry");
             self.remove_entry(slot, entry, true);
             self.inodes[usize::from(parent.index)] = before;
             self.last_entry = serial;
@@ -156,14 +156,16 @@ impl Vfs<'_> {
 
     pub(super) fn group_has_children(&self, group: Node) -> bool {
         self.regular_entry_slots_from(group, 0).any(|slot| {
-            self.entries[slot].is_some_and(|entry| self.cgroup_file(entry.node).is_none())
+            self.entry(slot)
+                .copied()
+                .is_some_and(|entry| self.cgroup_file(entry.node).is_none())
         })
     }
 
     pub(super) fn remove_cgroup_files(&mut self, group: Node) {
         for field in FIELDS {
             if let Some(slot) = self.entry_index(group, field.name())
-                && let Some(entry) = self.entries[slot]
+                && let Some(entry) = self.entry(slot).copied()
                 && self.cgroup_file(entry.node) == Some((group, field))
             {
                 self.remove_entry(slot, entry, false);

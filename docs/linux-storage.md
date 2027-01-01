@@ -8,7 +8,7 @@ own optional inode and byte quotas. Unmount returns the device minor and
 slot for reuse. The next mount gets a new identity. A hosted test keeps
 260 mounts live at once and checks that their limits remain independent.
 The device format reserves 20 bits for the minor number.
-The Arm Ubuntu builds support up to 16 mounts backed by the tmpfs tables,
+The fixed Arm Ubuntu builds support up to 16 mounts backed by the tmpfs tables,
 including the small sysfs and cgroup views used at boot.
 It can also boot from RAM and mount ext4 as a separate data disk. Files
 on that disk survive shutdown. Use one trusted, disposable raw image
@@ -19,11 +19,15 @@ The AArch64 examples use MMIO. Add `--x86_64` to the shell, disk, SSH
 and installer launchers for the [q35 PCI profile](x86-linux.md). For
 durable storage, boot through the disk launcher or the SSH disk option.
 
-The Arm `--large-root` and `--server-root` profiles support shared and
+The `--large-root` and `--server-root` profiles support shared and
 private mounts in one namespace. A shared mount has its own peer group,
 which appears as `shared:N` in `/proc/self/mountinfo`. Both `mount` and
 `mount_setattr` can change propagation recursively. There are no bind
 replicas or separate mount namespaces to propagate changes between.
+With `--dynamic-disk`, the peer group table grows before a recursive
+change is applied. Proc can cover a subdirectory of an ordinary tmpfs.
+Handles opened before mounting still refer to the underlying directory.
+An active nested mount keeps its parent filesystem busy.
 
 On both Server builds, VirtIO can read or write up to 64 KiB per request.
 Sequential reads skip holes and split around cache hits. Shared-file sync

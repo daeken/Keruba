@@ -4,15 +4,15 @@
 use super::arm_bootstrap_leaf::{
     address as frame_address, decode as decode_leaf, encode as encode_leaf,
 };
-#[cfg(all(keruba_x86, feature = "large-root"))]
+#[cfg(all(keruba_x86, keruba_shared))]
 use super::banks::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
-#[cfg(all(not(keruba_x86), feature = "server-root", not(feature = "bootstrap")))]
+#[cfg(all(not(keruba_x86), keruba_fixed_server, not(feature = "bootstrap")))]
 use super::server_leaf::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
 #[cfg(keruba_runtime)]
 use dynamic::{decode_leaf, encode_leaf, frame_address};
-#[cfg(not(any(feature = "large-root", keruba_runtime)))]
+#[cfg(not(any(keruba_shared, keruba_runtime)))]
 use user_leaf::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
-#[cfg(all(feature = "large-root", not(keruba_x86), not(feature = "server-root")))]
+#[cfg(all(keruba_shared, not(keruba_x86), not(keruba_fixed_server)))]
 use user_leaf::{
     profile_address as frame_address, profile_decode as decode_leaf, profile_encode as encode_leaf,
 };
@@ -25,18 +25,19 @@ static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
 #[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
 #[cfg(not(keruba_runtime))]
 static mut RESERVATIONS: super::ReservationTable = [super::Reservations::EMPTY; SPACES];
-// Except in bootstrap, the linker includes the writeback arena in kernel BSS.
-#[cfg(all(feature = "disk", not(feature = "bootstrap")))]
-#[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_staging"))]
+// Fixed images include writeback staging in BSS. Runtime disks charge it
+// to the physical page allocator once the boot map has been inventoried.
+#[cfg(all(feature = "disk", not(any(feature = "bootstrap", keruba_runtime))))]
+#[cfg_attr(keruba_fixed_server, unsafe(link_section = ".bss.keruba_staging"))]
 static mut STAGING: [keruba_linux::ext4::Block; keruba_linux::vfs::disk::STAGE_BLOCKS] =
     [[0; keruba_linux::ext4::BLOCK_SIZE]; keruba_linux::vfs::disk::STAGE_BLOCKS];
 #[cfg(keruba_separate_tables)]
-#[cfg_attr(feature = "server-root", unsafe(link_section = ".bss.keruba_server"))]
+#[cfg_attr(keruba_fixed_server, unsafe(link_section = ".bss.keruba_server"))]
 static mut VFS_TABLES: keruba_linux::vfs::KernelTables = keruba_linux::vfs::KernelTables::EMPTY;
 #[cfg(keruba_shared)]
 static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::empty();
 #[cfg_attr(
-    all(feature = "server-root", not(feature = "bootstrap")),
+    all(keruba_fixed_server, not(feature = "bootstrap")),
     unsafe(link_section = ".bss.keruba_server")
 )]
 #[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
@@ -77,7 +78,7 @@ struct Inputs {
     cpus: usize,
     audit: bool,
     root: Option<bool>,
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     extra_shared: bool,
     archive: core::ops::Range<usize>,
     #[cfg(all(keruba_pvh_ram, not(keruba_runtime)))]
@@ -98,7 +99,7 @@ unsafe fn start_personality(
         cpus,
         audit,
         root,
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         extra_shared,
         archive,
         #[cfg(all(keruba_pvh_ram, not(keruba_runtime)))]
@@ -130,7 +131,7 @@ unsafe fn start_personality(
     // section outside the low Image on server builds. Boot admission has
     // excluded the loader inputs and verified the linker bounds. Only the
     // bootstrap CPU maps these pages, and no references exist yet.
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     unsafe {
         // The developer profile already cleared FILES with its other
         // bootstrap state before installing the final page tables.
@@ -167,9 +168,9 @@ unsafe fn start_personality(
         reservations,
         shared,
     );
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     let mut memory = memory;
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     if extra_shared {
         memory.enable_extra_shared();
     }
@@ -192,9 +193,24 @@ unsafe fn start_personality(
     // SAFETY: distinct bootstrap claims for the NIC and entropy device.
     #[cfg(keruba_network)]
     let devices = unsafe { crate::virtio::claim() };
-    #[cfg(all(feature = "disk", not(feature = "bootstrap")))]
+    #[cfg(all(feature = "disk", not(any(feature = "bootstrap", keruba_runtime))))]
     // SAFETY: the unique mutable borrow lasts for this boot.
     let staging = unsafe { &mut *addr_of_mut!(STAGING) };
+    #[cfg(all(feature = "disk", keruba_runtime))]
+    let staging = {
+        extern crate alloc;
+        use alloc::vec::Vec;
+        use keruba_linux::{ext4::BLOCK_SIZE, vfs::disk::STAGE_BLOCKS};
+
+        let mut staging = Vec::new();
+        if staging.try_reserve_exact(STAGE_BLOCKS).is_err() {
+            uart.write_args(format_args!("Keruba boot refused disk staging allocation\n"));
+            poweroff()
+        }
+        staging.resize(STAGE_BLOCKS, [0u8; BLOCK_SIZE]);
+        // The block driver owns the buffer for the lifetime of this boot.
+        staging.leak()
+    };
     #[cfg(feature = "bootstrap")]
     let staging = {
         let area = layout::REMAP_SCRATCH;

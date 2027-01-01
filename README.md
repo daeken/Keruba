@@ -33,8 +33,10 @@ configured in QEMU and reported about 132.7 GiB available after
 reservations. Those boots checked discovery and accounting. The Xavier
 test above touched every page of its 24 GiB allocation.
 
-The older fixed images and distribution fixtures keep
-their previous limits. We test them separately.
+Use [`--dynamic-ram` or `--dynamic-disk`](compat/alpine/ram/README.md#distribution-builds)
+to select this allocator. The network and Server builds can use it too.
+The original distribution commands still select the fixed builds.
+The self-hosting profile uses its own reserved memory banks.
 
 **[Keruba can build itself](#building-inside-keruba)** on both architectures.
 It fetches its source from GitHub, builds the kernel with Rust, and boots

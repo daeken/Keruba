@@ -178,6 +178,10 @@ impl Vfs<'_> {
         if self.cgroup_file(e.node).is_some() {
             return Err(EPERM);
         }
+        #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+        if self.proc_covering(e.node).is_some() {
+            return Err(EBUSY);
+        }
         if self.ext4_root() == Some(e.node)
             || self.tmpfs_covering(e.node).is_some()
             || self.on_ext4(e.parent) != self.on_ext4(e.node)

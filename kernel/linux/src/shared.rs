@@ -20,7 +20,7 @@ mod disk;
 mod writeback;
 #[cfg(keruba_shared)]
 use writeback::FileBacking;
-#[cfg(feature = "server-root")]
+#[cfg(keruba_fixed_server)]
 #[path = "text_snapshot.rs"]
 mod text;
 use keruba_linux::layout::SHARED;
@@ -38,17 +38,17 @@ pub(super) const SLOTS: usize = BASE_SLOTS + (SHARED_EXTRA.end - SHARED_EXTRA.st
 const PAGES: usize = REGION / PAGE;
 // The small profile fits in a 16-bit entry. Server has two disjoint
 // file-cache windows plus the immutable text store.
-#[cfg(not(feature = "server-root"))]
+#[cfg(not(keruba_fixed_server))]
 type Tag = u16;
-#[cfg(feature = "server-root")]
+#[cfg(keruba_fixed_server)]
 type Tag = u32;
 const WRITE_ALLOWED: Tag = 1 << (Tag::BITS - 3);
 const READ: Tag = WRITE_ALLOWED << 1;
 const WRITE: Tag = READ << 1;
 const EXEC: Tag = READ | WRITE;
-#[cfg(not(feature = "server-root"))]
+#[cfg(not(keruba_fixed_server))]
 const TEXT_SLOTS: usize = 0;
-#[cfg(feature = "server-root")]
+#[cfg(keruba_fixed_server)]
 const TEXT_SLOTS: usize =
     (keruba_linux::layout::TEXT.end - keruba_linux::layout::TEXT.start) / PAGE;
 const _: () = assert!(SLOTS + TEXT_SLOTS < WRITE_ALLOWED as usize);
@@ -192,7 +192,7 @@ pub(super) struct Tables {
     #[cfg(keruba_runtime)]
     entries: [super::platform::dynamic::RegionPages<[Entry; PAGES]>; SPACES],
     pages: [Page; SLOTS],
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     snapshots: text::Store,
     used: usize,
     // Exclusive upper bound on live slots. Keep small maps cheap.
@@ -208,7 +208,7 @@ impl Tables {
         #[cfg(keruba_runtime)]
         entries: [const { super::platform::dynamic::RegionPages::EMPTY }; SPACES],
         pages: [Page::EMPTY; SLOTS],
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         snapshots: text::Store::EMPTY,
         used: 0,
         upper: 0,
@@ -301,7 +301,7 @@ impl Tables {
         assert_eq!(self.write_reserved, 0);
         assert_eq!(self.upper, 0);
         assert_eq!(self.used, 0);
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         self.snapshots.assert_drained();
         #[cfg(keruba_runtime)]
         assert!(self.entries.iter().all(|row| row.empty()));
@@ -322,7 +322,7 @@ impl Tables {
 }
 
 impl Memory {
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     pub(super) fn enable_extra_shared(&mut self) {
         assert!(self.shared.used == 0 && !self.shared.extra);
         self.shared.extra = true;
@@ -370,7 +370,7 @@ impl Memory {
         }
         assert!(super::authority::owns_effects(self.live[s.key.slot], s.key));
         let kind = if let Some(_i) = e.text_index() {
-            #[cfg(feature = "server-root")]
+            #[cfg(keruba_fixed_server)]
             self.shared.snapshots.assert_live(_i);
             AliasKind::Text
         } else {
@@ -392,7 +392,7 @@ impl Memory {
         let target = &mut self.shared.entries[s.key.slot][r][va / PAGE % PAGES];
         assert_eq!(*target, Entry::EMPTY);
         if let Some(_i) = e.text_index() {
-            #[cfg(feature = "server-root")]
+            #[cfg(keruba_fixed_server)]
             {
                 self.shared.snapshots.retain(_i);
                 s.snapshots += 1;
@@ -420,7 +420,7 @@ impl Memory {
         self.shared.entries[s.key.slot][r][va / PAGE % PAGES] = Entry::EMPTY;
         s.shared -= 1;
         if let Some(_i) = e.text_index() {
-            #[cfg(feature = "server-root")]
+            #[cfg(keruba_fixed_server)]
             {
                 s.snapshots -= 1;
                 self.shared.snapshots.release(_i, &mut self.mmu);

@@ -281,6 +281,8 @@ mod tests {
     fn singleton_peer_groups_only_appear_in_mountinfo() {
         let fs = Vfs::new(&mut []);
         let mut mounts = Mounts::default();
+        #[cfg(keruba_dynamic_disk)]
+        mounts.reserve_shared(1).unwrap();
         mounts.set_shared(1, true);
         let mut buf = [0; 256];
         let n = read(&fs, &mounts, 0, &mut buf, true).unwrap();
@@ -290,6 +292,33 @@ mod tests {
         mounts.set_shared(1, false);
         let n = read(&fs, &mounts, 0, &mut buf, true).unwrap();
         assert_eq!(&buf[..n], b"1 0 0:1 / / rw - tmpfs rootfs rw\n");
+    }
+
+    #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+    #[test]
+    fn proc_on_tmpfs_reports_its_parent_and_escaped_path() {
+        let mut fs = Vfs::new_disk_heap(|| (64 << 20, 64 << 20));
+        let cover = fs.mkdir(ROOT, b"run", 0o755, 0).unwrap();
+        fs.mount_tmpfs(cover, b"tmpfs", 0, tmpfs::Options::default())
+            .unwrap();
+        let run = fs.chdir(ROOT, b"run").unwrap();
+        let proc = fs.mkdir(run, b"inner proc", 0o755, 0).unwrap();
+        fs.mount_proc_flags(proc, MS_NOEXEC).unwrap();
+
+        let mut bytes = [0; 1024];
+        let mounts = Mounts::default();
+        let n = read(&fs, &mounts, 0, &mut bytes, true).unwrap();
+        assert!(
+            bytes[..n]
+                .split(|&byte| byte == b'\n')
+                .any(|line| line == b"3 20 0:2 / /run/inner\\040proc rw,noexec - proc proc rw")
+        );
+        let n = read(&fs, &mounts, 0, &mut bytes, false).unwrap();
+        assert!(
+            bytes[..n]
+                .split(|&byte| byte == b'\n')
+                .any(|line| line == b"proc /run/inner\\040proc proc rw,noexec 0 0")
+        );
     }
 
     #[test]

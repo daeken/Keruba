@@ -20,10 +20,10 @@ pub(super) mod dynamic;
 use super::{Effect, Ledger, Memory, Perm, Registers};
 #[path = "shared_leaf.rs"]
 mod shared_leaf;
-#[cfg(feature = "server-root")]
+#[cfg(keruba_fixed_server)]
 #[path = "text_leaf.rs"]
 mod text_leaf;
-#[cfg(feature = "server-root")]
+#[cfg(keruba_fixed_server)]
 const _: () = {
     assert!(text_leaf::START as usize == layout::TEXT.start);
     assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
@@ -74,13 +74,13 @@ unsafe extern "C" {
     static __bootstrap_state_end: u8;
     static __ro_start: u8;
     static __rw_start: u8;
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     static __server_start: u8;
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     static __server_end: u8;
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     static __staging_start: u8;
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     static __staging_end: u8;
     static __stack_bottom: u8;
     static __secondary_stacks: u8;
@@ -465,7 +465,7 @@ impl Tables {
         }
     }
 
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     fn enable_extra_shared_cache(&mut self) {
         // Boot admission has excluded both loader inputs from this region.
         // CPU 0 is still on the bootstrap root and no workers have started.
@@ -591,7 +591,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         if plan.extra_pool != layout::POOL_EXTRA {
             return Err("supplemental pool mismatch");
         }
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         if (&raw const __server_start) as usize != layout::WORKSPACE.start
             || (&raw const __server_end) as usize > layout::WORKSPACE.end
             || (&raw const __staging_start) as usize != layout::WRITEBACK.start
@@ -632,7 +632,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         tables.activate();
         tables
     };
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     if plan.extra_shared {
         tables.enable_extra_shared_cache();
     }
@@ -652,7 +652,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
                 cpus,
                 audit,
                 root,
-                #[cfg(feature = "server-root")]
+                #[cfg(keruba_fixed_server)]
                 extra_shared: plan.extra_shared,
                 archive: plan.archive,
                 #[cfg(keruba_runtime)]
@@ -687,7 +687,7 @@ const _: () = {
     }
     #[cfg(not(feature = "large-root"))]
     assert!(FRAMES == user_leaf::FRAME_COUNT);
-    #[cfg(feature = "server-root")]
+    #[cfg(keruba_fixed_server)]
     {
         assert!(layout::SHARED_EXTRA.start.is_multiple_of(BLOCK));
         assert!(layout::SHARED_EXTRA.end.is_multiple_of(BLOCK));

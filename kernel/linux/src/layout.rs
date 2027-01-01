@@ -6,21 +6,21 @@
 use crate::fdt::Boot;
 use core::ops::Range;
 
-#[cfg(not(keruba_shared))]
+#[cfg(not(feature = "large-root"))]
 #[path = "anonymous_geometry.rs"]
 mod anonymous;
 #[path = "geometry.rs"]
 mod geometry;
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 #[path = "shared_cache_geometry.rs"]
 mod shared_cache;
 
 pub use geometry::{Error, MAX_ARCHIVE, MAX_DTB, PAGE};
 
 pub const RAM: Range<usize> = geometry::RAM_START..geometry::RAM_END;
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 pub const IMAGE: Range<usize> = geometry::IMAGE_START..geometry::IMAGE_END;
-#[cfg(not(keruba_shared))]
+#[cfg(not(feature = "large-root"))]
 pub const IMAGE: Range<usize> = geometry::IMAGE_START..anonymous::START;
 pub const POOL: Range<usize> = geometry::POOL_START..geometry::POOL_END;
 pub const INPUTS: Range<usize> = geometry::INPUTS_START..geometry::INPUTS_END;
@@ -28,9 +28,9 @@ pub const INPUTS: Range<usize> = geometry::INPUTS_START..geometry::INPUTS_END;
 pub const POOL_EXTRA: Range<usize> = 0x4a00_0000..0x4e00_0000;
 // Small kernels have no high file cache. Withhold the final block of
 // the kernel reservation without moving the private bank or the inputs.
-#[cfg(not(keruba_shared))]
+#[cfg(not(feature = "large-root"))]
 pub const SHARED: Range<usize> = anonymous::START..anonymous::END;
-#[cfg(not(keruba_shared))]
+#[cfg(not(feature = "large-root"))]
 const _: () = {
     assert!(IMAGE.end == SHARED.start && SHARED.end == POOL.start);
     assert!(SHARED.start == geometry::LOW_SHARED_START);
@@ -38,24 +38,24 @@ const _: () = {
     assert!(SHARED.end - SHARED.start == 2 * 1024 * 1024);
     assert!(PAGE == anonymous::PAGE);
 };
-#[cfg(not(keruba_shared))]
+#[cfg(not(feature = "large-root"))]
 pub fn shared_cache_address(index: usize) -> Option<usize> {
     anonymous::address(index)
 }
 
 /// File cache frames are distinct from private leases and the linked image.
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 pub const SHARED: Range<usize> = POOL_EXTRA.end..0x4f00_0000;
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 const _: () = assert!(SHARED.start < SHARED.end && SHARED.end <= RAM.end);
 /// Server can lend this region to the file cache after checking the loader inputs.
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 pub const SHARED_EXTRA: Range<usize> = if cfg!(feature = "server-root") {
     0x4820_0000..0x4a00_0000
 } else {
     POOL_EXTRA.start..POOL_EXTRA.start
 };
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 const _: () = {
     assert!(INPUTS.start + MAX_DTB <= SHARED_EXTRA.start);
     assert!(SHARED_EXTRA.start <= SHARED_EXTRA.end);
@@ -73,51 +73,51 @@ const _: () = {
 
 /// Physical page for a cache index. The caller must enable the optional bank
 /// before using indices beyond the ordinary cache.
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 pub fn shared_cache_address(index: usize) -> Option<usize> {
     shared_cache::address(index, cfg!(feature = "server-root"))
 }
 
 /// Optional supervisor-only VFS tables and staging arena. Contiguous with
 /// the shared pool so both loader inputs can be checked against one span.
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 pub const WORKSPACE: Range<usize> = if cfg!(feature = "server-root") {
     SHARED.end..0x55c0_0000
 } else {
     SHARED.end..SHARED.end
 };
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 const _: () = assert!(WORKSPACE.start <= WORKSPACE.end && WORKSPACE.end <= RAM.end);
 /// Two more private 64 MiB banks above the CPU 0 workspace on Server.
 /// They are never identity mapped in a supervisor page table.
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 pub const SERVER_POOL: Range<usize> = if cfg!(feature = "server-root") {
     WORKSPACE.end..WORKSPACE.end + 128 * 1024 * 1024
 } else {
     WORKSPACE.end..WORKSPACE.end
 };
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 const _: () = assert!(SERVER_POOL.end <= RAM.end);
 /// Put the Server writeback staging area above the private banks. The
 /// file arena can then hold shared-library contents across process starts
 /// without moving the private banks or changing loader archive limits.
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 pub const WRITEBACK: Range<usize> = if cfg!(feature = "server-root") {
     SERVER_POOL.end..SERVER_POOL.end + 20 * 1024 * 1024
 } else {
     SERVER_POOL.end..SERVER_POOL.end
 };
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 const _: () = assert!(WRITEBACK.end <= RAM.end);
 /// Immutable file-text snapshots. Keep the last page outside the store
 /// so the tagged 13-bit index can also represent an empty entry.
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 pub const TEXT: Range<usize> = if cfg!(feature = "server-root") {
     WRITEBACK.end..RAM.end - PAGE
 } else {
     WRITEBACK.end..WRITEBACK.end
 };
-#[cfg(keruba_shared)]
+#[cfg(feature = "large-root")]
 const _: () = assert!(TEXT.start <= TEXT.end && TEXT.end <= RAM.end);
 
 /// Virtual extent reserved for linked bootstrap page tables and accounting.
@@ -228,7 +228,7 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
         ram_start: boot.ram_start,
         ram_size: boot.ram_size,
         image_end,
-        low_shared: !cfg!(keruba_shared),
+        low_shared: !cfg!(feature = "large-root"),
         dtb,
         dtb_len: len,
         archive: (!disk_root).then_some(geometry::Extent {
@@ -330,7 +330,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(keruba_shared))]
+    #[cfg(not(feature = "large-root"))]
     #[test]
     fn low_shared_frames_fill_one_block_and_cannot_overlap_the_image_or_private_pool() {
         assert_eq!(SHARED, 0x43e0_0000..0x4400_0000);
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(dtb_range(SHARED.start, 40), Err(Error::Dtb));
     }
 
-    #[cfg(keruba_shared)]
+    #[cfg(feature = "large-root")]
     #[test]
     fn cache_indices_end_at_each_banks_last_page() {
         #[cfg(feature = "server-root")]

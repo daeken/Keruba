@@ -24,7 +24,7 @@ impl Mmu {
     #[cfg(not(any(keruba_x86, keruba_runtime)))]
     fn location(&self, index: usize) -> usize {
         let pa = layout::shared_cache_address(index).expect("shared cache index");
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         if layout::SHARED_EXTRA.contains(&pa) {
             // Optional cache pages may be used only after CPU 0 has promoted
             // the containing block from read-only loader input.
@@ -65,7 +65,7 @@ impl Mmu {
 
     #[cfg(not(keruba_runtime))]
     fn shared_descriptor(&self, entry: Entry) -> u64 {
-        #[cfg(feature = "server-root")]
+        #[cfg(keruba_fixed_server)]
         if let Some(index) = entry.text_index() {
             return super::text_leaf::encode(index, entry.perm()).expect("immutable snapshot");
         }
@@ -177,7 +177,7 @@ impl Mmu {
     }
 }
 
-#[cfg(feature = "server-root")]
+#[cfg(keruba_fixed_server)]
 impl Mmu {
     pub(in super::super) fn same_text(&self, index: usize, data: &[u8]) -> bool {
         assert!(index < layout::TEXT.len() / PAGE);

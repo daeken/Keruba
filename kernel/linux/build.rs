@@ -41,8 +41,8 @@ fn main() {
         assert!(
             disk == dynamic_disk
                 && !large_initrd
-                && std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_none(),
-            "select dynamic-ram or dynamic-disk without the fixed-size profiles"
+                && std::env::var_os("CARGO_FEATURE_BOOTSTRAP").is_none(),
+            "select dynamic-ram or dynamic-disk without large-initrd or the fixed bootstrap profile"
         );
         println!("cargo:rustc-cfg=keruba_dynamic_ram");
         if dynamic_disk {
@@ -60,7 +60,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(keruba_shared)");
     // File aliases and writeback use the large-root cache. Anonymous
     // aliases use the same machinery with a smaller pool in other builds.
-    let file_cache = std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_some();
+    let file_cache = !dynamic && std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_some();
+    println!("cargo:rustc-check-cfg=cfg(keruba_fixed_server)");
+    if file_cache && std::env::var_os("CARGO_FEATURE_SERVER_ROOT").is_some() {
+        println!("cargo:rustc-cfg=keruba_fixed_server");
+    }
     if file_cache {
         println!("cargo:rustc-cfg=keruba_shared");
     }

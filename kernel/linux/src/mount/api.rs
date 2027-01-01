@@ -1,4 +1,4 @@
-//! Linux mount API for bounded, detached tmpfs filesystems.
+//! Linux mount API for detached tmpfs filesystems.
 use super::{BUSY, Kernel, Result, Target, vfs};
 use crate::{sysfs::O_PATH, system::caps::SYS_ADMIN};
 use keruba_linux::{fd::mount_context::Phase, vfs::tmpfs};
@@ -250,13 +250,7 @@ impl Kernel<'_> {
         {
             return Err(BUSY);
         }
-        let parent = self.fs.mount_identity(covered, self.mounts.pts()).id;
-        self.fs.attach_tmpfs(root, covered)?;
-        if self.mounts.is_shared(parent) {
-            self.mounts
-                .set_shared(self.fs.mount_identity(root, self.mounts.pts()).id, true);
-        }
-        self.mounts.changed();
+        self.mounts.attach_tmpfs(&mut self.fs, root, covered)?;
         Ok(0)
     }
 

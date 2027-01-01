@@ -71,7 +71,7 @@ mod shared;
 #[cfg(keruba_file_alias)]
 pub(crate) use shared::Mapping;
 pub(crate) use shared::SharedWord;
-#[cfg(all(keruba_x86, feature = "large-root"))]
+#[cfg(all(keruba_x86, feature = "large-root", not(keruba_runtime)))]
 #[path = "x86/banks.rs"]
 mod banks;
 #[path = "range.rs"]
@@ -86,10 +86,10 @@ use sparse::Reservations;
 #[cfg(all(not(keruba_x86), feature = "bootstrap"))]
 #[path = "arm_bootstrap_leaf.rs"]
 mod arm_bootstrap_leaf;
-#[cfg(all(not(keruba_x86), feature = "server-root"))]
+#[cfg(all(not(keruba_x86), keruba_fixed_server))]
 #[path = "server_leaf.rs"]
 mod server_leaf;
-#[cfg(all(keruba_x86, feature = "server-root"))]
+#[cfg(all(keruba_x86, keruba_fixed_server))]
 #[path = "x86/text_leaf.rs"]
 mod text_leaf;
 #[cfg_attr(keruba_x86, path = "x86/user_leaf.rs")]

@@ -102,7 +102,7 @@ macro_rules! no_leaf_facts {
 
 user_leaf_source!(leaf_data, leaf_step, no_leaf_facts);
 
-#[cfg_attr(not(feature = "large-root"), allow(unused_macros))]
+#[cfg_attr(any(not(feature = "large-root"), keruba_runtime), allow(unused_macros))]
 macro_rules! profile_user_leaf_source {
     ($data:ident, $step:ident, $facts:ident) => {
         $data! {
@@ -175,12 +175,12 @@ macro_rules! profile_user_leaf_source {
     };
 }
 
-#[cfg(feature = "large-root")]
+#[cfg(all(feature = "large-root", not(keruba_runtime)))]
 profile_user_leaf_source!(leaf_data, leaf_step, no_leaf_facts);
 
-#[cfg(feature = "large-root")]
+#[cfg(all(feature = "large-root", not(keruba_runtime)))]
 use keruba_linux::layout::POOL_EXTRA;
-#[cfg(feature = "large-root")]
+#[cfg(all(feature = "large-root", not(keruba_runtime)))]
 const _: () = {
     assert!(POOL_EXTRA.start as u64 == EXTRA_BASE && POOL_EXTRA.end as u64 == EXTRA_END);
     assert!(EXTRA_FRAMES <= FRAME_COUNT && EXTRA_DELTA.is_multiple_of(PAGE_BYTES));
@@ -257,7 +257,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "large-root")]
+    #[cfg(all(feature = "large-root", not(keruba_runtime)))]
     #[test]
     fn profile_frames_round_trip_in_both_banks_only() {
         let count = FRAME_COUNT + EXTRA_FRAMES;

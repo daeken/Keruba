@@ -176,6 +176,25 @@ the ext4 formats Keruba understands, the file cache and the journal
 batch size all still matter. The fixed Server and bootstrap profiles
 are separate builds.
 
+## Distribution builds
+
+Use the same launcher as the fixed images. The following commands print
+the path to the built kernel. The third and fourth commands combine
+the Server userspace support with the runtime allocator.
+
+```sh
+bash scripts/linux_build.sh --dynamic-ram
+bash scripts/linux_build.sh --dynamic-disk
+bash scripts/linux_build.sh --network --dynamic-disk --server-root
+bash scripts/linux_build.sh --x86_64 --network --dynamic-disk --server-root
+```
+
+A disk build adds a 20 MiB staging buffer from the managed page pool.
+Dynamic builds allocate filesystem tables and mapped file pages as needed.
+The `--large-root` and `--server-root` options also enable the mount APIs
+used by systemd. The `--bootstrap` profile keeps its separate memory banks.
+The fixed build commands and their provenance records stay unchanged.
+
 ## x86-64 guests
 
 The q35 guest uses the same dynamic builds with `--target x86_64-unknown-none`.

@@ -276,6 +276,10 @@ impl Vfs<'_> {
 
     fn tmpfs_mount_parent(&self, covered: Node) -> Result<Node> {
         let dir = self.dir(covered)?;
+        #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+        if self.proc_covering(covered).is_some() {
+            return Err(EBUSY);
+        }
         if covered == ROOT
             || covered.special()
             || self.on_detached_tmpfs(covered)
@@ -504,6 +508,13 @@ impl Vfs<'_> {
             .filter(|m| m.root == root)
             .ok_or(EINVAL)?;
         let slot = mount.slot;
+        #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+        if self
+            .proc_root
+            .is_some_and(|node| self.directory_within(node, root))
+        {
+            return Err(EBUSY);
+        }
         if self
             .ordinary_inodes()
             .any(|(_, i)| i.tmpfs == Some(slot) && i.refs != 0)
@@ -839,6 +850,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(keruba_dynamic_disk))]
     fn bounded_slots_recycle_without_reusing_a_mount_identity() {
         let mut fs = Vfs::new(&mut []);
         let mountpoints: Vec<_> = (0..=SLOTS)
@@ -912,6 +924,38 @@ mod dynamic_tests {
                 ..OpenOptions::default()
             },
         )
+    }
+
+    #[cfg(feature = "large-root")]
+    #[test]
+    fn tmpfs_unmount_waits_for_nested_mounts_and_shared_aliases() {
+        let mut fs = Vfs::new_disk_heap(|| (64 << 20, 64 << 20));
+        let covered = fs.mkdir(ROOT, b"run", 0o755, 0).unwrap();
+        fs.mount_tmpfs(covered, b"tmpfs", 0, Options::default())
+            .unwrap();
+        let run = fs.chdir(ROOT, b"run").unwrap();
+        let nested_cover = fs.mkdir(run, b"nested", 0o755, 0).unwrap();
+        fs.mount_tmpfs(nested_cover, b"nested", 0, Options::default())
+            .unwrap();
+        let nested = fs.chdir(run, b"nested").unwrap();
+        assert_eq!(fs.umount_tmpfs(run), Err(EBUSY));
+        assert_eq!(fs.detach_tmpfs(run), Err(EBUSY));
+        assert_ne!(nested, nested_cover);
+        fs.umount_tmpfs(nested).unwrap();
+
+        let file = create(&mut fs, run, b"mapped").unwrap();
+        fs.write(file, 0, b"bytes", false).unwrap();
+        fs.pin_shared(file, 1).unwrap();
+        fs.release(file).unwrap();
+        assert_eq!(fs.reconfigure_tmpfs(run, true), Err(EBUSY));
+        assert_eq!(fs.set_tmpfs_flags(run, MS_RDONLY, 0), Err(EBUSY));
+        assert_eq!(fs.umount_tmpfs(run), Err(EBUSY));
+        fs.unpin_shared(file);
+        fs.reconfigure_tmpfs(run, true).unwrap();
+        assert!(fs.statfs(run).unwrap().readonly);
+        assert_eq!(fs.write(file, 0, b"bytes", false), Err(30));
+        fs.umount_tmpfs(run).unwrap();
+        assert_eq!(fs.chdir(ROOT, b"run"), Ok(covered));
     }
 
     #[test]

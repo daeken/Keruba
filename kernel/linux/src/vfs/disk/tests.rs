@@ -103,7 +103,7 @@ fn server_root_preserves_foreign_metadata_during_guest_edits() {
     raw[12] = 20;
     raw[20..30].copy_from_slice(b"capability");
     raw[79] = 2;
-    vfs.disk_attrs[usize::from(file.index)] = Some(ext4::Attributes::decode(&raw).unwrap());
+    *vfs.disk_attr_mut(usize::from(file.index)) = Some(ext4::Attributes::decode(&raw).unwrap());
     assert!(vfs.readonly_ext4(file));
     assert_eq!(vfs.write(file, 0, b"other", false), Err(EROFS));
     assert_eq!(vfs.truncate(file, 0), Err(EROFS));
@@ -116,19 +116,18 @@ fn server_root_preserves_foreign_metadata_during_guest_edits() {
     raw[12] = 16;
     raw[80..].copy_from_slice(&[1, 0, 0, 0, 1, 0, 7, 0, 4, 0, 5, 0, 32, 0, 5, 0]);
     let acl = ext4::Attributes::decode(&raw).unwrap();
-    vfs.disk_attrs[usize::from(file.index)] = Some(acl);
+    *vfs.disk_attr_mut(usize::from(file.index)) = Some(acl);
     assert_eq!(vfs.chmod(file, 0o600), Err(95));
     vfs.chmod(file, 0o644).unwrap();
     vfs.write(file, 0, b"replaced", false).unwrap();
     assert_eq!(vfs.regular(file), Ok(b"replaced".as_slice()));
     let mut kept = [0; 96];
-    vfs.disk_attrs[usize::from(file.index)]
-        .as_ref()
+    vfs.disk_attr(usize::from(file.index))
         .unwrap()
         .encode(&mut kept)
         .unwrap();
     assert_eq!(kept, raw);
-    vfs.disk_attrs[usize::from(dir.index)] = Some(acl);
+    *vfs.disk_attr_mut(usize::from(dir.index)) = Some(acl);
     assert!(!vfs.readonly_ext4(dir));
     assert_eq!(vfs.chmod(dir, 0o700), Err(95));
     assert_eq!(vfs.chmod(dir, 0o2755), Ok(()));
@@ -1377,9 +1376,10 @@ fn tmpfs_heap_exceeds_the_legacy_arena_and_releases_its_bytes() {
     let mut disk = image(256);
     let mut fs = Vfs::new_disk_heap(test_heap_bytes);
     let root = mounted(&mut fs, &mut disk);
-    let tmp = heap_tmpfs(&mut fs, root, b"size=32m");
+    // Cover both the 16 MiB disk arena and the 44 MiB fixed Server arena.
+    let tmp = heap_tmpfs(&mut fs, root, b"size=64m");
     let empty = fs.statfs(tmp).unwrap();
-    assert_eq!(empty.blocks as usize * PAGE, 32 << 20);
+    assert_eq!(empty.blocks as usize * PAGE, 64 << 20);
 
     let file = create(&mut fs, tmp, b"wide").unwrap();
     let block = [0xab; PAGE];
