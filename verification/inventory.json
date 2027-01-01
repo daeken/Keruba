@@ -783,6 +783,22 @@
       "depends_on": ["TOOL-VERUS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
     },
     {
+      "id": "M4-SCHEDULER-PRIORITY",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/priority.rs", "anchor": "weighted_turn(tasks, blocked, free).commit(tasks)"},
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "crate::priority::charge("},
+        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "priority::weighted_turn("},
+        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "priority::commit_winner("}
+      ],
+      "use": "A live niced task enables weighted selection. A second turn reuses the first turn's updated balances and commits only on admission. Server and optional paired images can use the second turn.",
+      "scope": "kernel/linux/src/priority/weights.rs, eligibility, credit updates and one winner debit on the 16- and 32-slot task tables",
+      "status": "verified",
+      "claim": "Only eligible slots earn 20 minus nice. All and only slots with the highest resulting eligible balance remain eligible. An accepted slot pays the sum of eligible weights once, with separate saturation on earning and charging. A masked or out-of-range slot cannot commit any balances. The transition preserves every other projected task field and conserves the sum of balances when no clipping is necessary. The proof starts from current task observations and a proposed slot. It excludes the syscall that sets nice, dispatcher ordering and long-run CPU-time fairness.",
+      "check": "python3 -B verification/priority/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-SCHEDULER-SELECTION",
       "profiles": ["linux"],
       "call_sites": [

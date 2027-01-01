@@ -229,7 +229,7 @@ the second selection and its CPU constraints, including a signal
 that must be delivered first.
 
 If every live task has nice zero, the scheduler takes turns in table
-order. Otherwise it uses [smooth weighted round robin](../kernel/linux/src/priority.rs).
+order. Otherwise it uses [smooth weighted round robin](../verification/priority/README.md).
 Each eligible slot earns `20 - nice` credits. The highest balance wins,
 ties follow the cursor and the winner pays the sum of the weights.
 A pending syscall retry can win a service turn. The second decision
@@ -279,7 +279,7 @@ identity read from the winning slot. Signal delivery can stop or retire a
 thread, or install a handler in place of a pending retry. CPU 0 checks the
 current thread, group, VM, execution principal and translation key again.
 It uses a fresh free mask for handler placement. A pending syscall takes
-only a service turn. If a slot stays eligible and
+only a service turn. If a slot stays eligible after priority filtering and
 the dispatcher carries the cursor forward, it wins within 16 decisions
 on the default build or 32 on the Server build.
 These decisions may see different task tables and CPU masks. The proof

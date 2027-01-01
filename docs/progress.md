@@ -1045,12 +1045,17 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **50 verified claims,
+The [inventory](../verification/inventory.json) has **51 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- [Weighted turns](../verification/priority/README.md) check credit
+  accumulation and the debit for a single dispatch at both task limits.
+  When neither operation saturates, the sum of all credits is unchanged.
+  A masked or out-of-range second choice leaves the whole table alone.
+  This does not give a bound on elapsed time or long-run CPU shares.
 - [Descriptor table splits](../verification/resource-lifetime/README.md#splitting-a-shared-descriptor-table)
   share the owner-count proof used for VM replacement. A successful split
   transfers an unbound copy to just the caller, with a new record lock

@@ -76,8 +76,11 @@ impl Kernel<'_> {
         let mm = self.tasks[w].mm;
         let owners = self.spaces.users(&self.tasks, w);
         if let Some(turn) = turn {
-            let (_, cost) = turn.commit(&mut self.tasks);
-            priority::charge(&mut self.tasks[second.owner.task], cost);
+            assert!(priority::commit_winner(
+                turn,
+                &mut self.tasks,
+                second.owner.task,
+            ));
         }
         self.stats
             .enter(&mut self.tasks[second.owner.task], second.owner.cpu);
