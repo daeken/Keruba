@@ -23,6 +23,13 @@ def serial(system, arch, cases=('01', '03')):
 
 
 class BaseTests(unittest.TestCase):
+    def test_runner_accepts_each_supported_cpu_count(self):
+        with patch.object(base, 'boot', return_value=True) as boot:
+            for n in range(1, 5):
+                self.assertEqual(base.main(['run', 'aarch64', 'keruba', 'root.img', 'out',
+                                            '--cpus', str(n), '--cases', '01']), 0)
+                self.assertEqual(boot.call_args.args[0].cpus, n)
+
     def test_selection_preserves_order_and_rejects_invalid_lists(self):
         self.assertEqual(base.select(('13', '01')), ('13', '01'))
         for cases in ((), ('00',), ('14',), ('01', '01')):
@@ -31,7 +38,7 @@ class BaseTests(unittest.TestCase):
 
     def test_qemu_profiles_boot_selected_cases_from_the_private_root(self):
         for arch in base.ARCHES:
-            for cpus in (1, 4):
+            for cpus in (1, 2, 3, 4):
                 with self.subTest(arch=arch, cpus=cpus):
                     cmd = base.command(arch, 'qemu', '/test/kernel', '/test/root.img', cpus, ('13', '03'),
                                        'kvm' if arch == 'x86_64' else None)

@@ -226,7 +226,7 @@ def main(argv=None):
     run.add_argument('--kernel', type=Path, help='custom kernel or Keruba image')
     run.add_argument('--qemu', help='QEMU binary or local launcher')
     run.add_argument('--accel', choices=('kvm', 'tcg'), help='x86-64 accelerator')
-    run.add_argument('--cpus', type=int, choices=(1, 4), default=1)
+    run.add_argument('--cpus', type=int, choices=(1, 2, 3, 4), default=1)
     run.add_argument('--cases', nargs='+', choices=CASES, default=CASES)
     run.add_argument('--timeout', type=int, default=120, help='wall-clock seconds per boot')
     args = cli.parse_args(argv)
