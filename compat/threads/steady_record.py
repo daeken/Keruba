@@ -134,6 +134,8 @@ RUNS = {
     'raid-timed-x4': '6d1138ce11f646639f34ba5d7605434f18292a2582cea3de10d695b2826af0ce',
     'raid-timed-x1': '0dfd10389c0f31063c0dd3d30bd14fc942705982766a431cfb4db8e6fba96961',
     'raid-plain-x1': '10a810dd5da7be49caea4b2ec167ff31736ca26da6a8183ed9dbe85ecc72f990',
+    'raid-plain-a1': 'db7c968a59078da122aad005b2ac959e96cf18a0a33ccad1825be4893ca3df2e',
+    'raid-timed-a1': '00f1263d8079f2d18e8aebc758eccee2a747469d54e75747232acaccb2afd405',
 }
 
 
