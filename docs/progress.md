@@ -528,6 +528,13 @@ one measured entry on each CPU overlapped **inside both work windows**
 for about 2 ms. The one-CPU runs recorded no pairs. These are guest
 intervals. No speedup or physical CPU throughput follows from them.
 
+After changes to the Server dispatcher, `4860947` passed the ordinary
+[Arm](../compat/results/thread-regression-4860947/arm64.json) and
+[x86-64](../compat/results/thread-regression-4860947/x86_64.json)
+comparisons. In the [x86-64 storage checks](../compat/results/thread-regression-4860947/x86_64-ext4.json)
+all 39 suites kept their expected effects on one through four CPUs.
+The separate Ubuntu Server thread gate checks the paired path.
+
 The [placement proof](../verification/selection/README.md#choosing-a-sibling)
 at `85dbf31` checks the second round-robin choice, the CPU left for it
 and the exact identity check after servicing the other trap. With 16

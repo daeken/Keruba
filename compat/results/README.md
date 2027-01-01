@@ -143,6 +143,23 @@ passed at every CPU count in that run. The [offline replay](../test_x86_immediat
 reconstructs the 1,000 console responses from the ordered byte runs.
 The original boot and shutdown streams stay in the local evidence.
 
+At `4860947babcf47c978ee11b8b6990b7c6932802d` we checked that the
+Server scheduling work left the ordinary profiles working. The
+[Arm comparison](thread-regression-4860947/arm64.json) passed 45 checks.
+A [second Arm run](thread-regression-4860947/arm64-smp.json) repeated
+12 multicore boots. The [x86-64 comparison](thread-regression-4860947/x86_64.json)
+passed 32 checks under KVM. Both architectures matched the 21 BusyBox
+cases, the complete 258-byte interactive transcript and the SSH checks.
+The extra 500-interrupt stress test was outside these runs.
+
+The [32 x86-64 context boots](thread-regression-4860947/x86_64-context.json)
+used the same serial and network kernels as the comparison. The
+[776 x86-64 storage boots](thread-regression-4860947/x86_64-ext4.json)
+used its disk kernel. All 39 suites matched at each of one through
+four CPUs. The reviewer ran twice and found the expected 16 volumes
+requiring recovery and 760 clean volumes. These are separate from
+the [Server mount timeouts](thread-mount-rejected-20270101/README.md).
+
 The [first rejected four-CPU AArch64 musl control](thread-musl-rejected-20270101/README.md)
 records the `48db0b5` thread gate. Both one-CPU captures passed strict
 review. Four-CPU Linux reported six passing pthread cases and a clean
