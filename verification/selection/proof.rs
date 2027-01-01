@@ -61,6 +61,7 @@ macro_rules! facts {
 
 selection_source!(checked_scan, facts);
 placement_source!(checked_step);
+peer_source!(checked_step, facts);
 
 verus! {
 
@@ -83,6 +84,28 @@ struct Task {
     context: Option<Choice>,
     pending: Option<()>,
     affinity: usize,
+    signals: Signals,
+}
+
+// Project the two thread-local observations used by the peer check.
+// The caller separately supplies a snapshot of process-pending bits.
+struct Signals {
+    pending: u64,
+    mask: u64,
+}
+
+impl Signals {
+    fn pending(&self) -> (out: u64)
+        ensures out == self.pending,
+    {
+        self.pending
+    }
+
+    fn mask(&self) -> (out: u64)
+        ensures out == self.mask,
+    {
+        self.mask
+    }
 }
 
 // The real Task::choice reads these fields from Task, its two keys and
@@ -241,6 +264,53 @@ spec fn placement(tasks: &[Task; TASKS], selected: usize, free: usize, cpu: Opti
                 (!local || peer) && !has_worker(mask, free, n as int)
             }
         },
+    }
+}
+
+spec fn complement(lead: Choice, free: usize) -> usize {
+    if lead.owner.cpu == 0 { free & !1usize } else { free & 1usize }
+}
+
+spec fn partners(tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize, shared: u64) -> bool {
+    let a = lead.owner;
+    let b = winner.owner;
+    let signals = tasks@[b.task as int].signals;
+    &&& ready(tasks, lead) && ready(tasks, winner) && a.task != b.task
+    &&& a.leader == b.leader && a.pid == b.pid
+    &&& a.vm == b.vm && a.generation == b.generation
+    &&& a.cpu < MAX_CPUS && allowed(tasks@[a.task as int].affinity, free, a.cpu as int)
+    &&& (signals.pending | shared) & !signals.mask == 0
+}
+
+spec fn admitted_peer(tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize,
+                      shared: u64, peer: Choice) -> bool {
+    let n = peer.owner.cpu;
+    &&& partners(tasks, lead, winner, free, shared)
+    &&& peer == Choice { owner: Recipient { cpu: n, ..winner.owner }, ..winner }
+    &&& placement(tasks, winner.owner.task, complement(lead, free), Some(n))
+    &&& allowed(tasks@[winner.owner.task as int].affinity, free, n as int)
+    &&& (lead.owner.cpu == 0) != (n == 0)
+    &&& n != lead.owner.cpu
+}
+
+spec fn refused_peer(tasks: &[Task; TASKS], blocked: &[bool; TASKS], start: usize,
+                     free: usize, lead: Choice, shared: u64, next: usize, winner: Choice) -> bool {
+    &&& first(tasks, blocked, free, start, next, Some(winner.owner.task))
+    &&& present(tasks, winner)
+    &&& !partners(tasks, lead, winner, free, shared)
+        || placement(tasks, winner.owner.task, complement(lead, free), None)
+}
+
+proof fn split_placement(mask: usize, free: usize, lead: Choice, n: usize)
+    requires n < MAX_CPUS, allowed(mask, complement(lead, free), n as int),
+    ensures allowed(mask, free, n as int), (lead.owner.cpu == 0) != (n == 0),
+{
+    if lead.owner.cpu == 0 {
+        assert(n != 0 && free & (1usize << n) != 0) by (bit_vector)
+            requires n < 4usize, (free & !1usize) & (1usize << n) != 0;
+    } else {
+        assert(n == 0 && free & (1usize << n) != 0) by (bit_vector)
+            requires n < 4usize, (free & 1usize) & (1usize << n) != 0;
     }
 }
 

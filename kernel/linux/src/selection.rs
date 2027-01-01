@@ -167,6 +167,104 @@ macro_rules! placement_source {
     };
 }
 
+// The first turn completed service and placement. Try only the next
+// ordinary winner. Return the original cursor on every refusal, even if
+// some later thread would fit. The process supplies the shared signal
+// bits once, only after checking that the group is still alive.
+#[allow(unused_macros)]
+macro_rules! peer_source {
+    ($step:ident, $proof:ident) => {
+        $step! {
+            fn place_peer(
+                tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize, shared: u64,
+            ) -> (out: Option<Choice>)
+            [
+                ensures
+                    match out {
+                        None => !partners(tasks, lead, winner, free, shared)
+                            || placement(tasks, winner.owner.task, complement(lead, free), None),
+                        Some(peer) => admitted_peer(tasks, lead, winner, free, shared, peer),
+                    },
+            ]
+            {
+                let a = lead.owner;
+                let b = winner.owner;
+                if a.task >= TASKS || b.task >= TASKS || a.task == b.task
+                    || a.leader != b.leader || a.pid != b.pid
+                    || a.vm != b.vm || a.generation != b.generation
+                    || a.cpu >= MAX_CPUS || tasks[a.task].pending.is_some()
+                    || lead.admit(tasks[a.task].choice(a.task), a.cpu).is_none()
+                {
+                    return None;
+                }
+                let bit = 1usize << a.cpu;
+                if tasks[a.task].affinity & bit == 0 || free & bit == 0 {
+                    return None;
+                }
+                let signals = &tasks[b.task].signals;
+                if (signals.pending() | shared) & !signals.mask() != 0 {
+                    return None;
+                }
+                let remaining = if a.cpu == 0 { free & !1usize } else { free & 1usize };
+                let peer = place(tasks, winner, remaining)?;
+                $proof! {
+                    split_placement(tasks@[b.task as int].affinity, free, lead, peer.owner.cpu);
+                }
+                Some(peer)
+            }
+        }
+
+        $step! {
+            pub(super) fn pick_peer(
+                tasks: &[Task; TASKS], blocked: &[bool; TASKS], start: usize,
+                free: usize, lead: Choice, shared: u64,
+            ) -> (out: (usize, Option<Choice>))
+            [
+                requires start < TASKS,
+                ensures
+                    out.0 < TASKS,
+                    match out.1 {
+                        None => {
+                            &&& out.0 == start
+                            &&& first(tasks, blocked, free, start, start, None)
+                                || exists |n: usize, w: Choice| #[trigger]
+                                    refused_peer(tasks, blocked, start, free, lead, shared, n, w)
+                        },
+                        Some(peer) => {
+                            &&& first(tasks, blocked, free, start, out.0, Some(peer.owner.task))
+                            &&& advances(tasks, blocked, free, start, out.0, Some(peer.owner.task))
+                            &&& exists |winner: Choice| #[trigger]
+                                admitted_peer(tasks, lead, winner, free, shared, peer)
+                        }
+                    },
+            ]
+            {
+                let (next, selected) = pick(tasks, blocked, start, free);
+                let Some(winner) = selected else { return (start, None); };
+                let Some(peer) = place_peer(tasks, lead, winner, free, shared) else {
+                    $proof! {
+                        assert(refused_peer(tasks, blocked, start, free, lead, shared, next, winner));
+                    }
+                    return (start, None);
+                };
+                $proof! { assert(admitted_peer(tasks, lead, winner, free, shared, peer)); }
+                (next, Some(peer))
+            }
+        }
+
+        // After one trap has been dispatched, the second thread might
+        // have gone away. A different image can occupy the same slot.
+        $step! {
+            pub(super) fn pending_return(tasks: &[Task; TASKS], expected: Choice) -> (out: bool)
+            [ensures out == present(tasks, expected),]
+            {
+                let i = expected.owner.task;
+                i < TASKS && expected.admit(tasks[i].choice(i), expected.owner.cpu).is_some()
+            }
+        }
+    };
+}
+
 macro_rules! native_step {
     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
         [$($contract:tt)*] $body:block) => {
@@ -194,6 +292,8 @@ use super::{Choice, MAX_CPUS, State, TASKS, Task};
 const _: () = assert!(matches!(TASKS, 16 | 32) && MAX_CPUS == 4);
 selection_source!(native_scan, native_proof);
 placement_source!(native_step);
+#[cfg(any(test, feature = "paired"))]
+peer_source!(native_step, native_proof);
 
 #[cfg(test)]
 #[path = "selection_tests.rs"]

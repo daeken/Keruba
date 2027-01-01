@@ -164,3 +164,101 @@ fn a_changed_winner_never_inherits_an_earlier_placement() {
         assert_eq!(place(tasks, saved, 13), saved.admit(Some(saved), 3));
     });
 }
+
+// Supply two live siblings on one root, with independent saved registers.
+fn with_siblings(test: impl FnOnce(&mut [Task; TASKS])) {
+    use crate::{GroupId, resources::Pool, vm::Vm};
+    let mut bank = memory::test_bank();
+    let mut spaces = Pool::new();
+    let mut tasks: Vec<_> = (0..TASKS).map(|_| Task::empty()).collect();
+    let space = bank.space().unwrap();
+    let peer = bank.thread(&space, Registers::default()).unwrap();
+    let (lead, root) = bank.bind(space, Registers::default()).split();
+    let mm = spaces.put(spaces.vacant().unwrap(), Vm::new(root, 0));
+    spaces.share(mm);
+    for (i, ctx) in [(0, lead), (TASKS - 1, peer)] {
+        tasks[i].state = State::Live;
+        tasks[i].tid = i as i32 + 1;
+        tasks[i].group = GroupId { slot: 0, pid: 1 };
+        tasks[i].context = Some(ctx);
+        tasks[i].mm = mm;
+        tasks[i].affinity = 15;
+    }
+    test(tasks.as_mut_slice().try_into().unwrap());
+    assert!(spaces.release(mm).is_none());
+    bank.destroy(spaces.release(mm).unwrap().space.unwrap());
+    bank.assert_drained();
+}
+
+#[test]
+fn pair_selection_intersects_both_affinities_and_preserves_cursor_on_refusal() {
+    with_siblings(|tasks| {
+        let blocked = [false; TASKS];
+        let j = TASKS - 1;
+        for cpu in 0..4 {
+            tasks[0].last_cpu = cpu;
+            let lead = tasks[0].choice(0).unwrap();
+            for free in 0..16 {
+                for affinity in 0..16 {
+                    tasks[j].affinity = affinity;
+                    let options = if cpu == 0 { 14 } else { 1 };
+                    let available = free & affinity & options;
+                    let (next, choice) = pick_peer(tasks, &blocked, 1, free, lead, 0);
+                    if available == 0 || free & (1 << cpu) == 0 {
+                        assert_eq!((next, choice), (1, None));
+                    } else {
+                        let actual = choice.unwrap();
+                        assert_eq!(next, 0);
+                        assert_eq!(actual.owner.task, j);
+                        assert_eq!(actual.owner.cpu, available.trailing_zeros() as usize);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn an_urgent_service_turn_or_changed_identity_prevents_paired_entry() {
+    use keruba_linux::signal::{Dispositions, SIG_BLOCK, SIG_UNBLOCK, SignalInfo};
+    with_siblings(|tasks| {
+        let j = TASKS - 1;
+        let mut blocked = [false; TASKS];
+        let lead = tasks[0].choice(0).unwrap();
+        let signal = 1u64 << 9;
+        let none = (1, None);
+        assert_eq!(pick_peer(tasks, &blocked, 1, 15, lead, signal), none);
+        tasks[j].signals.set_mask(SIG_BLOCK, signal).unwrap();
+        tasks[j]
+            .signals
+            .queue(&Dispositions::new(), SignalInfo::new(10, 0))
+            .unwrap();
+        assert!(pick_peer(tasks, &blocked, 1, 15, lead, signal).1.is_some());
+        tasks[j].signals.set_mask(SIG_UNBLOCK, signal).unwrap();
+        assert_eq!(pick_peer(tasks, &blocked, 1, 15, lead, 0), none);
+        tasks[j]
+            .signals
+            .take_matching(&mut Dispositions::new().shared, signal)
+            .unwrap();
+
+        let old = tasks[j].choice(j).unwrap();
+        assert!(pending_return(tasks, old));
+        tasks[j].tid += 1;
+        assert!(!pending_return(tasks, old));
+        tasks[j].tid -= 1;
+        tasks[j].group.pid += 1;
+        assert_eq!(pick_peer(tasks, &blocked, 1, 15, lead, 0), none);
+        tasks[j].group.pid -= 1;
+        tasks[j].pending.park(RETRY);
+        assert_eq!(pick_peer(tasks, &blocked, 1, 15, lead, 0), none);
+        tasks[j].pending.take();
+        blocked[j] = true;
+        assert_eq!(pick_peer(tasks, &blocked, 1, 15, lead, 0), none);
+        blocked[j] = false;
+        tasks[0].last_cpu = 3;
+        assert_eq!(pick_peer(tasks, &blocked, 1, 15, lead, 0), none);
+        let relocated = tasks[0].choice(0).unwrap();
+        tasks[0].affinity = 7;
+        assert_eq!(pick_peer(tasks, &blocked, 1, 15, relocated, 0), none);
+    });
+}

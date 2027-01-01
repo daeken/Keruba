@@ -565,8 +565,8 @@ mod paired {
             k.tasks[local].affinity = 1;
             k.tasks[1 - local].affinity = 8;
             for first in [0, 1] {
-                for i in 0..2 {
-                    load(&mut k.tasks[i], (178, 186), 99);
+                for task in &mut k.tasks[..2] {
+                    load(task, (178, 186), 99);
                 }
                 run(&mut k, first);
                 assert_eq!(k.tasks[local].last_cpu, 0);

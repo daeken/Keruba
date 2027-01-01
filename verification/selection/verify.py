@@ -37,11 +37,41 @@ MUTATIONS = (
     (SOURCE, "ignore worker affinity", "mask & bit != 0 && free & bit != 0", "free & bit != 0"),
     (SOURCE, "skip the last worker", "while [n < MAX_CPUS]", "while [n + 1 < MAX_CPUS]"),
     (SOURCE, "drop the local fallback", "if local { Some(0) } else { None }", "None"),
+    *((SOURCE, f"ignore peer {label}", value, "false")
+      for label, value in (
+          ("self selection", "a.task == b.task"),
+          ("leader", "a.leader != b.leader"),
+          ("PID", "a.pid != b.pid"),
+          ("VM slot", "a.vm != b.vm"),
+          ("VM generation", "a.generation != b.generation"),
+          ("first pending call", "tasks[a.task].pending.is_some()"),
+          ("first affinity", "tasks[a.task].affinity & bit == 0"),
+          ("first CPU availability", "free & bit == 0"),
+      )),
+    (SOURCE, "keep a stale first winner", "lead.admit(tasks[a.task].choice(a.task), a.cpu)",
+     "lead.admit(Some(lead), a.cpu)"),
+    (SOURCE, "ignore peer thread pending bits", "(signals.pending() | shared)", "shared"),
+    (SOURCE, "ignore peer shared pending bits", "(signals.pending() | shared)", "signals.pending()"),
+    (SOURCE, "forget peer mask", " & !signals.mask()", ""),
+    (SOURCE, "pair CPU zero twice", "free & !1usize", "free"),
+    (SOURCE, "pair two workers", "free & 1usize", "free"),
+    (SOURCE, "place peer on CPU zero when unavailable", "free & 1usize", "1usize"),
+    (SOURCE, "place a different peer", "place(tasks, winner, remaining)?", "place(tasks, lead, remaining)?"),
+    (SOURCE, "ignore the second placement", "Some(peer)\n            }", "Some(winner)\n            }"),
+    (SOURCE, "skip the next winning peer", "pick(tasks, blocked, start, free)", "pick(tasks, blocked, 0, free)"),
+    (SOURCE, "advance after refusing the next peer", "return (start, None);\n                };",
+     "return (next, None);\n                };"),
+    (SOURCE, "drop an admitted peer turn", "(next, Some(peer))", "(start, None)"),
+    (SOURCE, "lose the second cursor update", "(next, Some(peer))", "(start, Some(peer))"),
+    (SOURCE, "serve an old trap after exec", "expected.admit(tasks[i].choice(i), expected.owner.cpu)",
+     "expected.admit(Some(expected), expected.owner.cpu)"),
+    (SOURCE, "take the wrong task after exit", "expected.admit(tasks[i].choice(i), expected.owner.cpu)",
+     "expected.admit(tasks[0].choice(i), expected.owner.cpu)"),
 )
 
 
 if __name__ == "__main__":
     tests = "scheduler::selection::tests::"
-    verify(SOURCE, PROOF, MUTATIONS, tests, 5, extra_sources=(RECIPIENT,))
-    verify(SOURCE, PROOF, MUTATIONS, tests, 5, cfg="server_root", extra_sources=(RECIPIENT,),
+    verify(SOURCE, PROOF, MUTATIONS, tests, 7, extra_sources=(RECIPIENT,))
+    verify(SOURCE, PROOF, MUTATIONS, tests, 7, cfg="server_root", extra_sources=(RECIPIENT,),
            profile=("--features", "image,server-root", "--bin", "keruba-linux"))

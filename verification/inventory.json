@@ -787,12 +787,14 @@
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::pick(&self.tasks"},
-        {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::place(&self.tasks"}
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::place(&self.tasks"},
+        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "selection::pick_peer("},
+        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "selection::pending_return("}
       ],
-      "use": "The scheduler picks among eligible slots after priority filtering. Selection bounds count choices, without bounding syscall time.",
+      "use": "The scheduler picks among eligible slots after priority filtering. Selection bounds count choices, without bounding syscall time. Paired entry checks the next choice and the second trap.",
       "scope": "kernel/linux/src/selection.rs and recipient.rs, selection and revalidation over the projected task fields, blocked flags, cursor and free masks",
       "status": "verified",
-      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16 or 32) using each previous result's cursor, every continuously eligible slot wins. The winner carries the selected slot identity from the same snapshot. Placement requires a matching live identity, a local context and no pending call. It applies the local peer preference and first permitted free worker policy to the later affinity and free mask. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. The bound counts decisions, without any time or whole-scheduler progress claim.",
+      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16 or 32) using each previous result's cursor, every continuously eligible slot wins. The winner carries the selected slot identity from the same snapshot. Placement requires a matching live identity, a local context and no pending call. It applies the local peer preference and first permitted free worker policy to the later affinity and free mask. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. In paired mode the second choice must be the next cyclic winner. It requires distinct slots, matching group and VM identifiers, current saved continuations, no pending calls, one allowed free worker and one allowed local CPU, and no unmasked signal in the supplied peer observations. Refusal preserves the input cursor. The second trap passes only on exact identity after the first service turn. The bound counts decisions, without any time or whole-scheduler progress claim.",
       "check": "python3 -B verification/selection/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },

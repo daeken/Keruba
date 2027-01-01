@@ -21,34 +21,26 @@ impl Kernel<'_> {
             return None;
         }
         let free = self.memory.free_cpus();
-        if free != (1 << self.cpus) - 1 {
+        if free != (1 << self.cpus) - 1 || self.process().killed {
             return None;
         }
-        let (next, winner) = selection::pick(&self.tasks, blocked, cursor, free);
-        let winner = winner?;
-        let j = winner.owner.task;
-        let t = &self.tasks[j];
-        if j == first.owner.task
-            || t.group != self.task().group
-            || t.mm != self.task().mm
-            || t.pending.is_some()
-            || self.process().killed
-            || (t.signals.pending() | self.process().dispositions.shared.pending())
-                & !t.signals.mask()
-                != 0
-        {
-            return None;
-        }
+        let (next, peer) = selection::pick_peer(
+            &self.tasks,
+            blocked,
+            cursor,
+            free,
+            first,
+            self.process().dispositions.shared.pending(),
+        );
+        let peer = peer?;
         let pair = if first.owner.cpu == 0 {
-            let worker = selection::place(&self.tasks, winner, free & !1)?;
             Pair {
                 local: first,
-                worker,
+                worker: peer,
             }
         } else {
-            let local = selection::place(&self.tasks, winner, 1)?;
             Pair {
-                local,
+                local: peer,
                 worker: first,
             }
         };
@@ -130,7 +122,7 @@ impl Kernel<'_> {
         self.current = a.0.owner.task;
         self.finish_trap(a.1, blocked);
         let j = b.0.owner.task;
-        if self.tasks[j].choice(j) == Some(b.0) {
+        if selection::pending_return(&self.tasks, b.0) {
             self.current = j;
             self.memory.activate(self.spaces[mm].space());
             self.finish_trap(b.1, blocked);

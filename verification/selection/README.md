@@ -56,7 +56,33 @@ regardless of user affinity.
   separate proof relates each worker bit to the issue decision on the
   same snapshot, given the other requirements for issuing a ticket.
 
-For each table size the runner requires 23 changes to the executable
+## Choosing a sibling
+
+The [paired path](../../kernel/linux/src/scheduler/paired.rs) tries the
+next cyclic winner on the original free mask. On refusal it leaves the
+input cursor alone. It cannot advance past a different process, a pending
+retry or an incompatible CPU assignment to pick a later sibling.
+
+The two placements agree on process and VM keys and name distinct
+live slots. The linked check revalidates the first choice, including
+its assigned CPU. It combines the second thread's pending signals with
+the supplied group signals and excludes an unmasked delivery. A worker
+needs an eligible CPU 0 peer. A local first choice needs an eligible
+worker. The proof checks that both placements satisfy the initial free
+mask and their own affinity masks. The separate [reservation check](../handoff/README.md#withdrawing-two-attachments)
+requires matching root generations, distinct TIDs and principals and
+a vacant worker table.
+
+After the first service turn, `pending_return` accepts the other trap
+exactly when its full saved identity remains in the live slot. This
+includes the translation generation, which can change across exec even
+when the group, task slot and VM object survive.
+
+The signal projections, group state, ordering of the two traps and
+their effects are outside this proof. Its cursor result assumes the
+caller uses it only after the joint reservation succeeds.
+
+For each table size the runner requires 46 changes to the executable
 code to produce contract failures. [Host tests](../../kernel/linux/src/selection_tests.rs)
 use the full task and context types. They compare the winner at every
 cursor against a rotated bit mask. The 16-slot tests cover all 65,536

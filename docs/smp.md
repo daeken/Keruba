@@ -206,7 +206,10 @@ free worker. All other workers must be idle. The second thread must
 have no pending syscall or deliverable signal. The first turn already
 checked the process alarm. A retry, conflicting affinity, weighted
 scheduling or an unrelated next choice keeps the normal single-turn
-path. Two successful choices advance the cursor twice.
+path. Two successful choices advance the cursor twice. The [selection
+proof](../verification/selection/README.md#choosing-a-sibling) checks
+the second selection and its CPU constraints, including a signal
+that must be delivered first.
 
 [One reservation](../kernel/linux/src/paired.rs) holds the worker
 continuation and the only right to edit the address space. CPU 0
