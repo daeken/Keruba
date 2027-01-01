@@ -90,6 +90,13 @@ separate from the passing run.
 
 ## Combined thread comparisons
 
+The [x86-64 membership run](thread-gate-43a679c/x86_64.json) at
+`43a679c` adds five glibc CPU clock cases. Its 36 native boots and 32
+Ubuntu Server boots passed. A separate review of all 68 captures
+produced the same report byte for byte. This version 4 gate predates
+the CPU affinity tests. Those tests found a problem when a busy
+worker and a busy sibling were pinned to different CPUs.
+
 The [x86-64 report](thread-gate-ca2ee8d/x86_64.json) uses the Server
 kernel built from `ca2ee8d6c2ceff4589fc4174bc2294229fca0e8f` and Linux
 6.12.121 on KVM. One and four CPUs each ran 48 glibc cases and six
