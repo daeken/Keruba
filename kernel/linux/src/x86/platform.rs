@@ -35,6 +35,12 @@ const OFFSET: usize = 1 << 30;
 const BLOCK: usize = 1 << 21;
 #[cfg(feature = "bootstrap")]
 const HIGH_USER_PDP: core::ops::Range<usize> = 4..8;
+#[cfg(feature = "bootstrap")]
+const _: () = {
+    assert!(HIGH_USER_PDP.start * OFFSET == crate::vm::START);
+    assert!(HIGH_USER_PDP.end * OFFSET == crate::vm::END);
+    assert!(crate::vm::END == layout::BOOTSTRAP_PCI.start);
+};
 const SCRATCH: usize = 0x6000_0000;
 const NX: u64 = 1 << 63;
 const PRESENT: u64 = 1 | 0x20;

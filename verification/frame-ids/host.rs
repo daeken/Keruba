@@ -118,3 +118,36 @@ fn reprotect_keeps_the_frame_charged_to_the_original_lease() {
     assert_eq!(replacement.frame, a.frame);
     assert_ne!(replacement.lease, changed.lease);
 }
+
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[test]
+fn recycle_keeps_the_full_bootstrap_frame_index() {
+    const COUNT: usize = u16::MAX as usize + 2;
+    // Place the records in static storage, outside the native test stack.
+    static POOL: std::sync::Mutex<FrameIds<COUNT>> = std::sync::Mutex::new(FrameIds::EMPTY);
+    let mut pool = POOL.lock().unwrap();
+    let (low, false) = issue(&mut pool, 1).unwrap() else {
+        panic!("first issue reused a frame")
+    };
+    let mut high = low;
+    for frame in 1..COUNT {
+        let (next, false) = issue(&mut pool, frame as u64 + 1).unwrap() else {
+            panic!("first issue reused a frame")
+        };
+        assert_eq!(next.frame, frame);
+        high = next;
+    }
+    assert_eq!(high.frame, 65_536);
+    assert_eq!(pool.available(), 0);
+    for effect in [low, high] {
+        withdraw(&mut pool, effect);
+        assert!(pool.retire_frame(effect));
+    }
+    for (i, expected) in [high.frame, low.frame].into_iter().enumerate() {
+        let (effect, true) = issue(&mut pool, (COUNT + i + 1) as u64).unwrap() else {
+            panic!("lost recycled frame")
+        };
+        assert_eq!(effect.frame, expected);
+    }
+    assert_eq!(pool.available(), 0);
+}

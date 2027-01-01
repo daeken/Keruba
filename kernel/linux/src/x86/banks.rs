@@ -11,6 +11,14 @@ macro_rules! x86_banks_source {
             const SERVER_LOW: u64 = 0x15c0_0000;
             const SERVER_HIGH: u64 = 0x19c0_0000;
             const SERVER: bool = cfg!(feature = "server-root");
+            const BOOTSTRAP: bool = cfg!(feature = "bootstrap");
+            const BOOTSTRAP_LOW: u64 = 0x5000_0000;
+            const BOOTSTRAP_LOW_END: u64 = 0x7c00_0000;
+            const BOOTSTRAP_HIGH: u64 = 0x1_0000_0000;
+            const BOOTSTRAP_HIGH_END: u64 = 0x1_4000_0000;
+            const LEGACY_BANKS: usize = 4;
+            const BOOTSTRAP_SPLIT: usize = LEGACY_BANKS + ((BOOTSTRAP_LOW_END - BOOTSTRAP_LOW) / SIZE) as usize;
+            const BOOTSTRAP_END: usize = BOOTSTRAP_SPLIT + ((BOOTSTRAP_HIGH_END - BOOTSTRAP_HIGH) / SIZE) as usize;
         }
 
         $step! {
@@ -22,6 +30,12 @@ macro_rules! x86_banks_source {
                     1 => Some(EXTRA),
                     2 if SERVER => Some(SERVER_LOW),
                     3 if SERVER => Some(SERVER_HIGH),
+                    _ if BOOTSTRAP && LEGACY_BANKS <= bank && bank < BOOTSTRAP_SPLIT => {
+                        Some(BOOTSTRAP_LOW + (bank - LEGACY_BANKS) as u64 * SIZE)
+                    }
+                    _ if BOOTSTRAP && BOOTSTRAP_SPLIT <= bank && bank < BOOTSTRAP_END => {
+                        Some(BOOTSTRAP_HIGH + (bank - BOOTSTRAP_SPLIT) as u64 * SIZE)
+                    }
                     _ => None,
                 }
             }
@@ -39,6 +53,12 @@ macro_rules! x86_banks_source {
                     Some((2, SERVER_LOW))
                 } else if SERVER && SERVER_HIGH <= pa && pa < SERVER_HIGH + SIZE {
                     Some((3, SERVER_HIGH))
+                } else if BOOTSTRAP && BOOTSTRAP_LOW <= pa && pa < BOOTSTRAP_LOW_END {
+                    let offset = (pa - BOOTSTRAP_LOW) / SIZE;
+                    Some((LEGACY_BANKS + offset as usize, BOOTSTRAP_LOW + offset * SIZE))
+                } else if BOOTSTRAP && BOOTSTRAP_HIGH <= pa && pa < BOOTSTRAP_HIGH_END {
+                    let offset = (pa - BOOTSTRAP_HIGH) / SIZE;
+                    Some((BOOTSTRAP_SPLIT + offset as usize, BOOTSTRAP_HIGH + offset * SIZE))
                 } else {
                     None
                 }
@@ -57,7 +77,10 @@ macro_rules! x86_banks_source {
             pub(super) fn encode(frame: usize, perm: Perm) -> (out: Option<u64>)
             [ensures out == private_word(frame, perm),]
             {
-                let delta = start(frame / FRAME_COUNT)? - BASE;
+                let bank = frame / FRAME_COUNT;
+                let start = start(bank)?;
+                $facts! { bank_bounds(bank, start); }
+                let delta = start - BASE;
                 Some(user_leaf::encode(frame % FRAME_COUNT, perm)? + delta)
             }
         }
@@ -72,7 +95,10 @@ macro_rules! x86_banks_source {
                 let pa = word & 0x000f_ffff_ffff_f000;
                 let (bank, start) = locate(pa).ok_or(())?;
                 // Keep all bits, including reserved bits, for exact tag validation.
-                $facts! { address_at_most_word(word); }
+                $facts! {
+                    address_at_most_word(word);
+                    located_bank(pa, bank, start);
+                }
                 let adjusted = word - (start - BASE);
                 let (offset, perm) = user_leaf::decode(adjusted)?.ok_or(())?;
                 $facts! { classified_offset(adjusted, offset, perm); }
@@ -99,73 +125,20 @@ macro_rules! native_facts {
 
 x86_banks_source!(native_data, native_step, native_facts);
 
-#[cfg(feature = "bootstrap")]
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
 use keruba_linux::layout::BOOTSTRAP_POOLS;
 
-#[cfg(feature = "bootstrap")]
-const LEGACY_FRAMES: usize = 4 * FRAME_COUNT;
-
-#[cfg(feature = "bootstrap")]
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
 const _: () = {
-    let bank = SIZE as usize;
-    assert!(BOOTSTRAP_POOLS[0].start.is_multiple_of(bank));
-    assert!(BOOTSTRAP_POOLS[0].end.is_multiple_of(bank));
-    assert!(BOOTSTRAP_POOLS[1].start.is_multiple_of(bank));
-    assert!(BOOTSTRAP_POOLS[1].end.is_multiple_of(bank));
-    assert!(BOOTSTRAP_POOLS[0].start < BOOTSTRAP_POOLS[0].end);
-    assert!(BOOTSTRAP_POOLS[0].end < BOOTSTRAP_POOLS[1].start);
-    assert!(BOOTSTRAP_POOLS[1].start < BOOTSTRAP_POOLS[1].end);
-    assert!(BOOTSTRAP_POOLS[1].end <= 1 << 52); // Physical address bits in a PTE.
+    assert!(BOOTSTRAP_LOW as usize == BOOTSTRAP_POOLS[0].start);
+    assert!(BOOTSTRAP_LOW_END as usize == BOOTSTRAP_POOLS[0].end);
+    assert!(BOOTSTRAP_HIGH as usize == BOOTSTRAP_POOLS[1].start);
+    assert!(BOOTSTRAP_HIGH_END as usize == BOOTSTRAP_POOLS[1].end);
 };
-
-#[cfg(feature = "bootstrap")]
-pub(super) fn bootstrap_address(frame: usize) -> Option<u64> {
-    if frame < LEGACY_FRAMES {
-        address(frame)
-    } else {
-        bootstrap_encode(frame, Perm::None)
-    }
-}
-
-#[cfg(feature = "bootstrap")]
-pub(super) fn bootstrap_encode(frame: usize, perm: Perm) -> Option<u64> {
-    let Some(mut bank) = (frame / FRAME_COUNT).checked_sub(LEGACY_FRAMES / FRAME_COUNT) else {
-        return encode(frame, perm);
-    };
-    for pool in BOOTSTRAP_POOLS {
-        let banks = pool.len() / SIZE as usize;
-        if bank < banks {
-            let start = pool.start as u64 + bank as u64 * SIZE;
-            return Some(start - BASE + user_leaf::encode(frame % FRAME_COUNT, perm)?);
-        }
-        bank -= banks;
-    }
-    None
-}
-
-#[cfg(feature = "bootstrap")]
-pub(super) fn bootstrap_decode(word: u64) -> Result<Option<(usize, Perm)>, ()> {
-    let pa = (word & 0x000f_ffff_ffff_f000) as usize;
-    let mut first_frame = LEGACY_FRAMES;
-    for pool in BOOTSTRAP_POOLS {
-        if pool.contains(&pa) {
-            let bank = (pa - pool.start) / SIZE as usize;
-            let start = pool.start as u64 + bank as u64 * SIZE;
-            let (frame, perm) = user_leaf::decode(word - (start - BASE))?.ok_or(())?;
-            return Ok(Some((first_frame + bank * FRAME_COUNT + frame, perm)));
-        }
-        first_frame += pool.len() / PAGE_BYTES as usize;
-    }
-    decode(word)
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "bootstrap")]
-    use super::{
-        bootstrap_address as address, bootstrap_decode as decode, bootstrap_encode as encode,
-    };
     use keruba_linux::layout::{PAGE, POOL, POOL_EXTRA, SERVER_POOL, user_pool_bytes};
 
     #[test]

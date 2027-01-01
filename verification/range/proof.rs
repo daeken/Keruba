@@ -36,7 +36,7 @@ mod checked {
     fn exhaust(addr: usize, len: usize) -> (count: usize)
         requires
             len > 0,
-            addr as int + len as int <= LIMIT as int,
+            valid_span(addr as int, addr as int + len as int),
         ensures
             count > 0,
             count as int == ((addr as int + len as int + PAGE_SIZE as int - 1)
@@ -69,8 +69,13 @@ mod checked {
     /// The positions of that walk are exactly the aligned page bases whose
     /// half-open pages intersect the original byte extent.
     proof fn coverage(start: int, end: int, base: int)
-        requires 0 <= start < end <= LIMIT as int,
+        requires valid_span(start, end),
         ensures
+            (0 <= base
+                && base % PAGE_SIZE as int == 0
+                && base < end
+                && start < base + PAGE_SIZE as int)
+                ==> (base < LOW_END as int || HIGH_START as int <= base),
             (0 <= base
                 && base % PAGE_SIZE as int == 0
                 && base < end

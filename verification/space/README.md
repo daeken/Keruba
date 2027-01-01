@@ -12,8 +12,10 @@ The runner verifies the executable bodies from
 [`retirement.rs`](../../kernel/linux/src/retirement.rs),
 [`range.rs`](../../kernel/linux/src/range.rs) and
 [`access.rs`](../../kernel/linux/src/access.rs) together using
-`--no-cheating`. The proof and kernel expand the same source. The host
-checks run the linked memory-service functions against the software table
+`--no-cheating` for the default layout and with
+`--cfg keruba_x86 --cfg 'feature="bootstrap"'` for the x86-64 bootstrap
+layout. The proof and kernel expand the same source. The host checks
+run the linked memory-service functions against the software table
 backend in an isolated build directory.
 
 A slot is unused, vacant with a retained generation, live or draining. Only
@@ -39,8 +41,9 @@ failed duplicate leaves the active CPU root alone.
 [`Memory::check`](../../kernel/linux/src/memory.rs) calls `permits` before
 the transfer. [The specification](copy.rs) characterizes both acceptance
 and rejection. An empty request succeeds at any address without querying
-the root or pages. A nonempty request must end at or below 1 GiB and name
-the exact live generation of the active slot. Every intersecting 4 KiB
+the root or pages. A nonempty request must lie wholly in `[0, 1 GiB)`
+or, under x86-64 bootstrap, wholly in `[4 GiB, 8 GiB)`. It must name the
+exact live generation of the active slot. Every intersecting 4 KiB
 page must have an observation for that address and space. Private frame
 observations must select an active record containing the exact effect.
 An immutable text alias admits reads with read or execute permission.
@@ -52,7 +55,9 @@ the condition for all pages preceding the cursor. A failed page witnesses
 rejection. Reaching the end establishes coverage of the whole request.
 The runner requires proof failures for fourteen changes to the executable
 logic, including accepting a stale alias generation, testing writes as
-reads, and stopping after one page. Hosted tests exercise mixed copies,
+reads, and stopping after one page. In the bootstrap proof it also
+rejects three planner changes that would admit the supervisor gap or
+refuse one of its adjacent user bytes. Hosted tests exercise mixed copies,
 permission changes, rejection at the final page, fork, and last alias
 removal. A recorded view checks which pages the walk queries.
 

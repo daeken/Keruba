@@ -49,9 +49,9 @@ impl Vm {
 // The developer guest leaves the low ELF/interpreter and stack addresses
 // alone. Skip the entire supervisor window when allocating mmap regions.
 #[cfg(all(keruba_x86, feature = "bootstrap"))]
-pub(crate) const START: usize = 0x1_0000_0000;
+pub(crate) const START: usize = crate::memory::HIGH_USER_START;
 #[cfg(all(keruba_x86, feature = "bootstrap"))]
-pub(crate) const END: usize = 0x2_0000_0000;
+pub(crate) const END: usize = crate::memory::USER_LIMIT;
 #[cfg(not(all(keruba_x86, feature = "bootstrap")))]
 pub(crate) const START: usize = INTERP_END;
 #[cfg(not(all(keruba_x86, feature = "bootstrap")))]

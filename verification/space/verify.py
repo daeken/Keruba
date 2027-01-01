@@ -14,6 +14,8 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 PROOF = Path("verification/space/proof.rs")
 ACCESS = Path("kernel/linux/src/access.rs")
+RANGE = Path("kernel/linux/src/range.rs")
+BOOTSTRAP = ("--cfg", "keruba_x86", "--cfg", 'feature="bootstrap"')
 MUTATIONS = (
     ("empty request refused", "Plan::Empty => return true", "Plan::Empty => return false"),
     ("invalid range accepted", "Plan::Invalid => return false", "Plan::Invalid => return true"),
@@ -36,23 +38,33 @@ MUTATIONS = (
 )
 
 
-def check_mutations(command, env):
+RANGE_MUTATIONS = (
+    ("supervisor gap admitted", "if addr < HIGH_START && LOW_END < end {",
+     "if false && addr < HIGH_START && LOW_END < end {"),
+    ("last low byte refused", "if addr < HIGH_START && LOW_END < end {",
+     "if addr < HIGH_START && LOW_END <= end {"),
+    ("first high byte refused", "if addr < HIGH_START && LOW_END < end {",
+     "if addr <= HIGH_START && LOW_END < end {"),
+)
+
+
+def check_mutations(command, env, source_path, mutations):
     """Change only the executable step. A compile error is not a proof rejection."""
     with TemporaryDirectory(prefix="keruba-copy-contract-") as temp:
         root = Path(temp)
         for name in (PROOF, "verification/space/copy.rs", "verification/range/contract.rs",
-                     "kernel/linux/src/authority.rs", "kernel/linux/src/range.rs",
+                     "kernel/linux/src/authority.rs", RANGE, ACCESS,
                      "kernel/linux/src/retirement.rs"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, root / name)
-        source = (ROOT / ACCESS).read_text()
-        for title, before, after in MUTATIONS:
+        source = (ROOT / source_path).read_text()
+        for title, before, after in mutations:
             if source.count(before) != 1:
                 raise ValueError(f"expected one mutation site for {title}")
-            (root / ACCESS).write_text(source.replace(before, after))
+            (root / source_path).write_text(source.replace(before, after))
             result = subprocess.run(command, cwd=root, env=env, text=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            if (result.returncode != 1 or "access.rs" not in result.stdout
+            if (result.returncode != 1 or source_path.name not in result.stdout
                     or not re.search(r"verification results:: \d+ verified, [1-9]\d* errors", result.stdout)
                     or not re.search(r"error: (postcondition|invariant|assertion)", result.stdout)):
                 raise ValueError(f"unexpected verification result for {title}\n{result.stdout[-1400:]}")
@@ -82,9 +94,13 @@ def main():
     if rust["release"] != pin["rust"]:
         raise ValueError(f"need Rust {pin['rust']} for the host tests")
 
-    command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(PROOF)]
-    run(*command)
-    check_mutations(command, env)
+    command = (verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent")
+    normal = (*command, str(PROOF))
+    bootstrap = (*command, *BOOTSTRAP, str(PROOF))
+    run(*normal)
+    run(*bootstrap)
+    check_mutations(normal, env, ACCESS, MUTATIONS)
+    check_mutations(bootstrap, env, RANGE, RANGE_MUTATIONS)
     with TemporaryDirectory(prefix="keruba-space-host-") as directory:
         env["CARGO_TARGET_DIR"] = directory
         run(

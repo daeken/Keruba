@@ -85,6 +85,12 @@ pub use platform::{Tick, Uart};
 pub use platform::{counter_hz, nanos, poweroff};
 use range::LIMIT;
 pub(crate) const USER_LIMIT: usize = LIMIT;
+#[cfg(all(keruba_x86, feature = "bootstrap"))]
+pub(crate) const HIGH_USER_START: usize = range::HIGH_START;
+#[cfg(keruba_x86)]
+pub(crate) fn user_byte_address(addr: usize) -> bool {
+    matches!(range::plan(addr, 1), range::Plan::Pages(_))
+}
 pub use registers::Registers;
 pub(crate) use retirement::Perm;
 use retirement::{Effect, SpaceKey};
@@ -672,8 +678,7 @@ impl Memory {
     fn valid(start: usize, end: usize) -> bool {
         start >= 0x10000
             && start < end
-            && end <= LIMIT
-            && (end <= 0x4000_0000 || start >= 0x1_0000_0000)
+            && matches!(range::plan(start, end - start), range::Plan::Pages(_))
             && start.is_multiple_of(PAGE)
             && end.is_multiple_of(PAGE)
             && (end <= 0x0800_0000 || start >= INTERP_BASE)

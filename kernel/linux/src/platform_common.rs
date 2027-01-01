@@ -1,12 +1,7 @@
 // Shared boot resources and leaf life cycle. Each platform supplies its
 // own root switch, leaf encoding, withdrawal barrier and entry assembly.
-#[cfg(all(keruba_x86, feature = "large-root", not(feature = "bootstrap")))]
+#[cfg(all(keruba_x86, feature = "large-root"))]
 use super::banks::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
-use super::banks::{
-    bootstrap_address as frame_address, bootstrap_decode as decode_leaf,
-    bootstrap_encode as encode_leaf,
-};
 #[cfg(all(not(keruba_x86), feature = "server-root"))]
 use super::server_leaf::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
 #[cfg(not(feature = "large-root"))]
@@ -125,6 +120,9 @@ unsafe fn start_personality(
     // bootstrap CPU maps these pages, and no references exist yet.
     #[cfg(feature = "server-root")]
     unsafe {
+        // The developer profile already cleared FILES with its other
+        // bootstrap state before installing the final page tables.
+        #[cfg(not(all(keruba_x86, feature = "bootstrap")))]
         core::ptr::write_bytes(addr_of_mut!(FILES), 0, 1);
         #[cfg(not(all(keruba_x86, feature = "bootstrap")))]
         core::ptr::write_bytes(addr_of_mut!(STAGING), 0, 1);

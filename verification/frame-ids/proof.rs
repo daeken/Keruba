@@ -37,6 +37,7 @@ mod checked_retirement {
 
     mod frames {
         use super::{self as retirement, Effect, Perm, Record, SpaceKey, State};
+        use crate::production_frame_ids::FrameIndex;
         use vstd::prelude::*;
         use vstd::set_lib::{set_int_range, lemma_int_range};
 
@@ -45,7 +46,7 @@ mod checked_retirement {
                 ::vstd::prelude::verus! {
                     impl<const N: usize> FrameIds<N> {
                         fn empty() -> (out: Self)
-                            requires N <= 65536,
+                            requires N <= index_capacity(),
                             ensures out.valid(), out.next == 0, out.count == 0,
                         { $value }
                     }
@@ -72,11 +73,23 @@ mod checked_retirement {
             };
         }
 
-        frame_ids_source!(checked_data, checked_frame_step, checked_frame_proof);
+        frame_ids_source!(checked_data, checked_frame_step, checked_frame_proof; FrameIndex);
 
         verus! {
 
-        proof fn pop_lifo(before: Seq<u16>, after: Seq<u16>, frame: u16)
+        spec fn index_capacity() -> int {
+            FrameIndex::MAX as int + 1
+        }
+
+        proof fn profile_capacity()
+            ensures index_capacity() == if cfg!(all(keruba_x86, feature = "bootstrap")) {
+                4_294_967_296int
+            } else {
+                65_536int
+            },
+        {}
+
+        proof fn pop_lifo(before: Seq<FrameIndex>, after: Seq<FrameIndex>, frame: FrameIndex)
             requires
                 before.len() > 0,
                 before.no_duplicates(),
@@ -85,11 +98,11 @@ mod checked_retirement {
             ensures
                 after.no_duplicates(),
                 forall |i: int| 0 <= i < after.len() ==> #[trigger] after[i] == before[i],
-                forall |value: u16| #[trigger] after.contains(value) <==>
+                forall |value: FrameIndex| #[trigger] after.contains(value) <==>
                     before.contains(value) && value != frame,
         {
             assert(after.no_duplicates());
-            assert forall |value: u16| #[trigger] after.contains(value) <==>
+            assert forall |value: FrameIndex| #[trigger] after.contains(value) <==>
                 before.contains(value) && value != frame by {
                 if after.contains(value) {
                     let i = choose |i: int| 0 <= i < after.len() && after[i] == value;
@@ -105,7 +118,7 @@ mod checked_retirement {
             }
         }
 
-        proof fn push_lifo(before: Seq<u16>, after: Seq<u16>, frame: u16)
+        proof fn push_lifo(before: Seq<FrameIndex>, after: Seq<FrameIndex>, frame: FrameIndex)
             requires
                 before.no_duplicates(),
                 !before.contains(frame),
@@ -113,7 +126,7 @@ mod checked_retirement {
             ensures
                 after.no_duplicates(),
                 forall |i: int| 0 <= i < before.len() ==> #[trigger] after[i] == before[i],
-                forall |value: u16| #[trigger] after.contains(value) <==>
+                forall |value: FrameIndex| #[trigger] after.contains(value) <==>
                     before.contains(value) || value == frame,
         {
             assert forall |i: int, j: int|
@@ -122,7 +135,7 @@ mod checked_retirement {
                     assert(before.contains(after[i]));
                 }
             }
-            assert forall |value: u16| #[trigger] after.contains(value) <==>
+            assert forall |value: FrameIndex| #[trigger] after.contains(value) <==>
                 before.contains(value) || value == frame by {
                 if after.contains(value) {
                     let i = choose |i: int| 0 <= i < after.len() && after[i] == value;
@@ -143,12 +156,12 @@ mod checked_retirement {
         }
 
         impl<const N: usize> FrameIds<N> {
-            spec fn queued(&self) -> Seq<u16> {
+            spec fn queued(&self) -> Seq<FrameIndex> {
                 self.stack@.take(self.count as int)
             }
 
             spec fn resident(&self, frame: int) -> bool {
-                0 <= frame < self.next && !self.queued().contains(frame as u16)
+                0 <= frame < self.next && !self.queued().contains(frame as FrameIndex)
             }
 
             spec fn available_count(&self) -> int {
@@ -176,7 +189,7 @@ mod checked_retirement {
                 ensures self.count < self.next,
             {
                 let ids = self.queued();
-                let ints = ids.map(|i: int, id: u16| id as int);
+                let ints = ids.map(|i: int, id: FrameIndex| id as int);
                 assert forall |i: int, j: int| 0 <= i < j < ints.len()
                     implies #[trigger] ints[i] != #[trigger] ints[j] by {
                     assert(ids[i] != ids[j]);
@@ -193,8 +206,8 @@ mod checked_retirement {
                 assert(!ints.to_set().contains(frame as int)) by {
                     if ints.contains(frame as int) {
                         let i = choose |i: int| 0 <= i < ints.len() && ints[i] == frame;
-                        assert(ids[i] == frame as u16);
-                        assert(ids.contains(frame as u16));
+                        assert(ids[i] == frame as FrameIndex);
+                        assert(ids.contains(frame as FrameIndex));
                     }
                 }
                 ints.to_set().lemma_subset_not_in_lt(all, frame as int);
@@ -224,8 +237,8 @@ mod checked_retirement {
                 let new_queue = after.queued();
                 if recycled {
                     assert(new_queue =~= old_queue.drop_last());
-                    pop_lifo(old_queue, new_queue, effect.frame as u16);
-                    assert(old_queue.contains(effect.frame as u16));
+                    pop_lifo(old_queue, new_queue, effect.frame as FrameIndex);
+                    assert(old_queue.contains(effect.frame as FrameIndex));
                 } else {
                     assert(new_queue =~= old_queue);
                 }
@@ -237,13 +250,13 @@ mod checked_retirement {
                     Self::valid_record(#[trigger] after.records@[i], i, after.next, new_queue) by {
                     if i == frame {
                         assert(after.records@[i] == Record(State::Reserved(effect)));
-                        assert(!new_queue.contains(i as u16));
+                        assert(!new_queue.contains(i as FrameIndex));
                         if recycled {
                             assert(old_queue[old_queue.len() - 1] < before.next);
                         }
                     } else {
                         assert(after.records@[i] == before.records@[i]);
-                        assert(old_queue.contains(i as u16) == new_queue.contains(i as u16));
+                        assert(old_queue.contains(i as FrameIndex) == new_queue.contains(i as FrameIndex));
                     }
                 }
             }
@@ -254,7 +267,7 @@ mod checked_retirement {
                     receipt.frame < before.next,
                     before.records@[receipt.frame as int] == Record(State::Withdrawn(receipt)),
                     after.records@ == before.records@.update(receipt.frame as int, Record(State::Free(receipt))),
-                    after.stack@ == before.stack@.update(before.count as int, receipt.frame as u16),
+                    after.stack@ == before.stack@.update(before.count as int, receipt.frame as FrameIndex),
                     after.count == before.count + 1,
                     after.count <= after.next,
                     after.next == before.next,
@@ -262,14 +275,14 @@ mod checked_retirement {
                     after.valid(),
                     before.resident(receipt.frame as int),
                     !after.resident(receipt.frame as int),
-                    after.queued() =~= before.queued().push(receipt.frame as u16),
+                    after.queued() =~= before.queued().push(receipt.frame as FrameIndex),
             {
                 let frame = receipt.frame as int;
                 let old_queue = before.queued();
                 let new_queue = after.queued();
-                assert(new_queue =~= old_queue.push(receipt.frame as u16));
-                assert(!old_queue.contains(receipt.frame as u16));
-                push_lifo(old_queue, new_queue, receipt.frame as u16);
+                assert(new_queue =~= old_queue.push(receipt.frame as FrameIndex));
+                assert(!old_queue.contains(receipt.frame as FrameIndex));
+                push_lifo(old_queue, new_queue, receipt.frame as FrameIndex);
                 assert forall |i: int| 0 <= i < after.count implies
                     #[trigger] new_queue[i] < after.next by {
                     if i < before.count {
@@ -282,10 +295,10 @@ mod checked_retirement {
                     Self::valid_record(#[trigger] after.records@[i], i, after.next, new_queue) by {
                     if i == frame {
                         assert(after.records@[i] == Record(State::Free(receipt)));
-                        assert(new_queue.contains(i as u16));
+                        assert(new_queue.contains(i as FrameIndex));
                     } else {
                         assert(after.records@[i] == before.records@[i]);
-                        assert(old_queue.contains(i as u16) == new_queue.contains(i as u16));
+                        assert(old_queue.contains(i as FrameIndex) == new_queue.contains(i as FrameIndex));
                     }
                 }
             }
@@ -345,17 +358,17 @@ mod checked_retirement {
                 }
             }
 
-            spec fn valid_record(record: Record, i: int, next: usize, queue: Seq<u16>) -> bool {
+            spec fn valid_record(record: Record, i: int, next: usize, queue: Seq<FrameIndex>) -> bool {
                 match record.0 {
                     State::Unused => i >= next,
-                    State::Free(e) => i < next && e.frame == i && queue.contains(i as u16),
+                    State::Free(e) => i < next && e.frame == i && queue.contains(i as FrameIndex),
                     State::Reserved(e) | State::Active(e) | State::Cut(e) | State::Withdrawn(e) =>
-                        i < next && e.frame == i && !queue.contains(i as u16),
+                        i < next && e.frame == i && !queue.contains(i as FrameIndex),
                 }
             }
 
             spec fn valid(&self) -> bool {
-                &&& N <= 65536
+                &&& N <= index_capacity()
                 &&& self.count <= self.next <= N
                 &&& self.queued().no_duplicates()
                 &&& forall |i: int| 0 <= i < self.count ==> self.queued()[i] < self.next

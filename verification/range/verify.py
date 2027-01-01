@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = "verification/range"
+BOOTSTRAP = ("--cfg", "keruba_x86", "--cfg", 'feature="bootstrap"')
 
 
 def main():
@@ -34,11 +35,16 @@ def main():
     if rust["release"] != pin["rust"]:
         raise ValueError(f"need Rust {pin['rust']} for the host tests")
 
-    run(verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", f"{SUITE}/proof.rs")
+    command = (verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent")
+    for cfg in ((), BOOTSTRAP):
+        run(*command, *cfg, f"{SUITE}/proof.rs")
+
     with TemporaryDirectory(prefix="keruba-range-") as directory:
         host_test = str(Path(directory) / "host")
-        run("rustc", "--edition=2024", "--test", "-D", "warnings", f"{SUITE}/host.rs", "-o", host_test)
-        run(host_test)
+        for cfg in ((), BOOTSTRAP):
+            run("rustc", "--edition=2024", "--test", "-D", "warnings", *cfg,
+                f"{SUITE}/host.rs", "-o", host_test)
+            run(host_test)
         env["CARGO_TARGET_DIR"] = str(Path(directory) / "target")
         run(
             "cargo", "test", "--locked", "--offline", "-p", "keruba-linux",

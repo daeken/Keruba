@@ -464,8 +464,8 @@
         {"path": "kernel/linux/src/platform_common.rs", "anchor": "decode_leaf(word)"},
         {"path": "kernel/linux/src/platform_common.rs", "anchor": "self.scratch_frame(frame_address(e.frame)"}
       ],
-      "use": "Private leaves use two banks on large-root and four on Server. RAM admission and hardware table updates remain separate.",
-      "scope": "kernel/linux/src/x86/banks.rs and verification/x86-banks/proof.rs, the two ordinary and four Server q35 private banks",
+      "use": "Private leaves use two banks on large-root, four on Server and 31 on the x86-64 developer kernel. RAM admission and hardware table updates remain separate.",
+      "scope": "kernel/linux/src/x86/banks.rs and verification/x86-banks/proof.rs, q35 configurations with two, four or 31 private banks",
       "status": "verified",
       "claim": "The configured physical windows determine exactly which frames and complete permission words are admitted. Every encoded word decodes to its frame and permission, and encoding every occupied decode recovers the original word. Only zero means vacancy.",
       "check": "python3 -B verification/x86-banks/verify.py",
@@ -665,7 +665,7 @@
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.ledger.retire_frame(e)"}
       ],
       "use": "The ledger leases and recycles private frame indices. The caller establishes exclusive access, withdrawal and physical zeroing.",
-      "scope": "kernel/linux/src/frame_ids.rs with the software retirement records",
+      "scope": "kernel/linux/src/frame_ids.rs with the software retirement records for 16-bit and 32-bit indices",
       "status": "verified",
       "claim": "The unused suffix, duplicate-free recycled stack and charged leases partition the pool. Issue selects the top recycled index or advances the cursor. An exact withdrawn record and reported scrub are required to return an index. Each accepted local transition changes only the selected record, preserving its charge. The caller owns the records exclusively and is responsible for completing physical withdrawal and scrub.",
       "check": "python3 -B verification/frame-ids/verify.py",
@@ -707,7 +707,7 @@
       "use": "The copy loop plans each intersecting 4 KiB page. Lookup and data transfer remain outside the arithmetic proof.",
       "scope": "kernel/linux/src/range.rs, numeric planning and page iteration",
       "status": "verified",
-      "claim": "Every empty request yields no pages. A nonempty request is accepted exactly when its mathematical exclusive end is at most 1 GiB. Iteration terminates after visiting exactly the intersecting 4 KiB pages in ascending order. The proof excludes lookup, authority selection, active roots and copy effects.",
+      "claim": "Every empty request yields no pages. A nonempty request must fit wholly in the first GiB or, on the x86-64 developer kernel, wholly in [4 GiB, 8 GiB). Those are exactly the admitted spans. Iteration terminates after visiting exactly the intersecting 4 KiB pages in ascending order. The proof excludes lookup, authority selection, active roots and copy effects.",
       "check": "python3 -B verification/range/verify.py",
       "depends_on": [
         "TOOL-VERUS"

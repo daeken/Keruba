@@ -10,7 +10,7 @@ trait PageSource {
         ensures yes == self.is_active(slot);
 
     fn lookup(&self, page: usize) -> (out: Option<Observation>)
-        requires page < LIMIT, page % PAGE_SIZE == 0,
+        requires user_page(page),
         ensures out == self.observed(page);
 }
 
@@ -52,14 +52,15 @@ spec fn intersects(addr: usize, len: usize, page: usize) -> bool {
 
 spec fn prefix<S: PageSource>(pages: &S, slots: &[Authority], records: &[Record], key: SpaceKey,
                              addr: usize, len: usize, write: bool, stop: usize) -> bool {
-    forall |page: usize| page < stop && intersects(addr, len, page)
+    &&& valid_span(addr as int, addr as int + len as int)
+    &&& forall |page: usize| page < stop && intersects(addr, len, page)
         ==> #[trigger] page_ok(pages, slots, records, key, write, page)
 }
 
 spec fn exact_range<S: PageSource>(pages: &S, slots: &[Authority], records: &[Record], key: SpaceKey,
                                   addr: usize, len: usize, write: bool) -> bool {
     len == 0 || {
-        &&& addr as int + len as int <= LIMIT as int
+        &&& valid_span(addr as int, addr as int + len as int)
         &&& key.slot < slots.len()
         &&& slots@[key.slot as int] == Authority(Slot::Live(key))
         &&& pages.is_active(key.slot)

@@ -9,9 +9,6 @@ pub(super) type FrameIndex = u32;
 pub(super) type FrameIndex = u16;
 
 macro_rules! frame_ids_source {
-    ($data:ident, $step:ident, $proof:ident) => {
-        frame_ids_source!($data, $step, $proof; u16);
-    };
     ($data:ident, $step:ident, $proof:ident; $index:ty) => {
         $data! {
             pub(super) struct FrameIds<const N: usize> {

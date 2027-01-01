@@ -57,6 +57,21 @@ library loading. A version query that timed out after 50 seconds took
 about two seconds with batched reads on the same smaller test guest.
 The standard profiles keep their RAM and networking limits.
 
+### Proofs for the larger guest
+
+The [x86 bank proof](../verification/x86-banks/README.md) now checks the
+31-bank configuration as well as two and four banks. The [recycling
+proof](../verification/frame-ids/README.md) and host tests cover the
+wider indices. The [range](../verification/range/README.md) and
+[copy](../verification/space/README.md) proofs cover the high mapping
+area and supervisor gap. The hardware mapping, withdrawal acknowledgments
+and accuracy of the page observations are separate obligations.
+
+[The guest verifier runner](../compat/bootstrap/prove.py) invokes the
+Linux verifier and solver with one worker. Its default is the four new
+configurations. `--full` also runs the other positive proof cases.
+The full host gate still runs the native tests and mutation checks.
+
 ## A longer threaded service on 1 January
 
 The [SQLite comparison](../compat/results/thread-steady-20270101/README.md)

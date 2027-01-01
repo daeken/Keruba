@@ -27,6 +27,16 @@ MUTATIONS = (
 )
 
 
+BOOTSTRAP_MUTATIONS = (
+    (BANKS, 'shift the first bootstrap bank', 'BOOTSTRAP_LOW: u64 = 0x5000_0000',
+     'BOOTSTRAP_LOW: u64 = 0x5400_0000'),
+    (BANKS, 'accept the bootstrap low boundary as a private page',
+     'pa < BOOTSTRAP_LOW_END', 'pa <= BOOTSTRAP_LOW_END'),
+    (BANKS, 'misnumber the banks above four GiB', 'BOOTSTRAP_SPLIT + offset as usize,',
+     'BOOTSTRAP_SPLIT + offset as usize + 1,'),
+)
+
+
 def host_test(env, host, features, module):
     command = ['cargo', 'test', '--locked', '--offline', '-p', 'keruba-linux', '--bin', 'keruba-linux',
                '--features', features, '--target', host, module]
@@ -40,15 +50,18 @@ def main():
     verus, host, env = pinned()
     command = [verus, '--no-cheating', '--crate-type=lib', '--triggers-mode', 'silent', str(INPUTS[-1])]
     server = [*command, '--cfg', 'feature="server-root"']
-    for invocation in (command, server):
+    bootstrap = [*server, '--cfg', 'feature="bootstrap"']
+    for invocation in (command, server, bootstrap):
         subprocess.run(invocation, cwd=ROOT, env=env, check=True, timeout=60)
     inputs = {file: (ROOT / file).read_text() for file in INPUTS}
     with TemporaryDirectory(prefix='keruba-x86-banks-') as directory:
         check_mutations(server, env, Path(directory), inputs, MUTATIONS)
+        check_mutations(bootstrap, env, Path(directory), inputs, BOOTSTRAP_MUTATIONS)
         env.update(CARGO_TARGET_DIR=directory, KERUBA_X86_TEST='1')
         host_test(env, host, 'image,large-root', 'memory::banks::tests')
         host_test(env, host, 'image,server-root', 'memory::banks::tests')
         host_test(env, host, 'image,server-root', 'memory::text_leaf::tests')
+        host_test(env, host, 'image,bootstrap', 'memory::banks::tests')
 
 
 if __name__ == '__main__':

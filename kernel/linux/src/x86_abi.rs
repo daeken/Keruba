@@ -306,7 +306,7 @@ impl Kernel<'_> {
 }
 
 pub(crate) fn validate_tls_base(base: usize) -> Result<()> {
-    if base >= memory::USER_LIMIT || (0x4000_0000..0x1_0000_0000).contains(&base) {
+    if !memory::user_byte_address(base) {
         return Err(1); // EPERM, matching the architecture's task-size check.
     }
     Ok(())

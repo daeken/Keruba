@@ -103,7 +103,7 @@ the same Rust bodies as the corresponding images.
 | [Arm immutable text snapshots](../verification/text-leaf/README.md) | Exact physical frame, no writable encoding, bounds and unique recovery for all 4,095 Server text slots |
 | [Shared page addresses](../verification/shared-cache/README.md) | Exact, aligned, disjoint pages in the 512-slot anonymous window on small kernels or the 4,096 base and 7,680 optional slots on larger kernels. The optional bank also excludes supplied boot data. |
 | [Shared mapping limits](../verification/shared-budget/README.md) | Exact pool and writeback limits for fresh anonymous mappings and overlapping file aliases, given the page counts |
-| [x86-64 large roots](../verification/x86-banks/README.md) | Private page words in two or four banks and immutable text below q35 firmware memory |
+| [x86-64 large roots](../verification/x86-banks/README.md) | Private page words in two, four or 31 banks and immutable text below q35 firmware memory |
 | [x86-64 user leaves](../verification/x86-leaf/README.md) | Exact 64-bit word classification, physical and permission fields, round trips and uniqueness in the x86-64 frame bank |
 | [Heap ranges](../verification/heap/README.md) | Exact byte rounding, overflow and page containment for fixed anonymous replacement and unmap |
 | [Stack limits and exec](../verification/exec-stack/README.md) | Limit updates, exact byte admission, page rounding and the source offset of every staged byte |
@@ -113,7 +113,7 @@ the same Rust bodies as the corresponding images.
 | [Frame indices](../verification/frame-ids/README.md) | Partition of unused, recycled and leased indices, exact accounting, issue order, local updates and release after reported scrub |
 | [Space authority](../verification/space/README.md) | Per-slot generation and cut, composition with a selected frame record and checked identity batch arithmetic |
 | [Boot geometry](../verification/geometry/README.md) | The 512 MiB profile's accepted scalar inputs, exact pool and page-rounded disjointness of the input reservations |
-| [User ranges](../verification/range/README.md) | Overflow-safe admission and exact page coverage of the 1 GiB user address range, including empty and unaligned requests |
+| [User ranges](../verification/range/README.md) | Overflow-safe admission and exact page coverage of the low and split user address ranges, including empty and unaligned requests |
 | [User copies](../verification/space/README.md#user-copies) | Exact acceptance and rejection across private, text, shared anonymous and shared file pages, conditional on stable active-root and page observations from the memory service |
 | [VirtIO cursor](../verification/virtqueue/README.md) | Outstanding ring capacity, distinct heads, 16-bit index wrap, FIFO completion identity and counter exhaustion |
 | [VirtIO block ranges](../verification/block-range/README.md) | Sector capacity, whole transfer admission, exact chunk progress and preservation of the exclusive sector end for 4 KiB or 64 KiB reads and writes |
