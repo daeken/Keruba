@@ -80,8 +80,11 @@ def observations(lines, previous=None):
 
 class Timings:
     def launch(self, case, command, timeout, requests, before):
+        # Start the monitor's connection timer only after host I/O finishes.
+        check = WORK['CHECK']
+        check['sync_copy'](case / 'root.img')
         with LATENCY['recording'](case, timeout) as options:
-            WORK['CHECK']['launch_case'](case, command + options, timeout, requests, before)
+            check['launch_case'](case, command + options, timeout, requests, before, sync=False)
 
     def replay(self, case, command):
         return command + LATENCY['OPTIONS']

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Exercise repeated SQLite workers and validate the saved service dialogue."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import runpy
@@ -28,6 +28,41 @@ def console(handoff=False):
     end = ['journal=0', 'read=256 integrity=ok', 'reader=0', 'system=running']
     return ['CLOUD-CHECK shared=ok', *('KERUBA-STEADY ' + s for s in start + journal + end),
             'CLOUD-CHECK END']
+
+
+class MonitorTests(unittest.TestCase):
+    def test_slow_copy_cannot_consume_the_monitor_connection_timeout(self):
+        events = []
+        case = Path('private')
+
+        @contextmanager
+        def monitor(directory, timeout):
+            events.append(('monitor', directory, timeout))
+            yield ['-qmp', 'unix:monitor']
+
+        def launch(directory, command, timeout, requests, before, *, sync=True):
+            events.append(('launch', directory, command, timeout, requests, before, sync))
+
+        def flush(path):
+            events.append(('sync', path))
+
+        def run():
+            C['Timings']().launch(case, ['qemu'], 120, [b'input'], 'original')
+
+        with patch.dict(C['LATENCY'], recording=monitor), \
+                patch.dict(C['WORK']['CHECK'], sync_copy=flush, launch_case=launch):
+            run()
+            self.assertEqual(events, [
+                ('sync', case / 'root.img'), ('monitor', case, 120),
+                ('launch', case, ['qemu', '-qmp', 'unix:monitor'], 120, [b'input'], 'original', False)])
+            events.clear()
+
+            def fail(path):
+                raise OSError('host disk')
+
+            with patch.dict(C['WORK']['CHECK'], sync_copy=fail), self.assertRaisesRegex(OSError, 'host disk'):
+                run()
+            self.assertEqual(events, [])
 
 
 class ConsoleTests(unittest.TestCase):

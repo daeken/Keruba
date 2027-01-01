@@ -45,6 +45,9 @@ python3 -B -m unittest compat.threads.test_steady
 ```
 
 For a separate timing run add `--block-latency` to both commands.
+In both modes the host calls `fsync` on the verified private copy
+before boot. The monitor starts after this step, so time spent writing
+the copy does not consume its connection timeout.
 [The QEMU observer](../diagnostics/block_latency.py) pauses the guest
 before its first instruction and collects per-device read, write and
 flush histograms at shutdown. These cover the entire boot. They do
