@@ -173,4 +173,86 @@ spec fn retained(before: Seq<Option<Ofd>>, after: Seq<Option<Ofd>>, fds: &Fds) -
         raised(before[id], #[trigger] after[id], total(fds, id))
 }
 
+spec fn has_source(slot: Option<Ofd>, extra: nat) -> bool {
+    extra == 0 || (slot.is_some() && slot.unwrap().refs > extra)
+}
+
+spec fn spare(pool: Seq<Option<Ofd>>, fds: &Fds, n: nat) -> bool {
+    forall|id: int| 0 <= id < n ==> has_source(#[trigger] pool[id], total(fds, id))
+}
+
+spec fn cancellable(copy: &Fds, pool: Seq<Option<Ofd>>) -> bool {
+    &&& copy.record_owner.is_none()
+    &&& valid_indices(copy, MAX_FDS as nat)
+    &&& spare(pool, copy, MAX_OFD as nat)
+}
+
+// Entry values alone determine multiplicity. In particular, the private
+// copy does not need the parent's record-lock identity for this count.
+proof fn same_count(a: &Fds, b: &Fds, id: int, n: nat)
+    requires a.entries == b.entries, n <= MAX_FDS,
+    ensures count(a, id, n) == count(b, id, n),
+    decreases n,
+{
+    if n > 0 {
+        same_count(a, b, id, (n - 1) as nat);
+    }
+}
+
+proof fn may_cancel(parent: &Fds, copy: &Fds, before: Seq<Option<Ofd>>, after: Seq<Option<Ofd>>)
+    requires
+        admissible(parent, before),
+        parent.entries == copy.entries,
+        copy.record_owner.is_none(),
+        retained(before, after, parent),
+    ensures cancellable(copy, after),
+{
+    assert forall|id: int| 0 <= id < MAX_OFD implies
+        has_source(#[trigger] after[id], total(copy, id)) by {
+        same_count(parent, copy, id, MAX_FDS as nat);
+        assert(fits(before[id], total(parent, id)));
+        assert(raised(before[id], after[id], total(parent, id)));
+    }
+}
+
+proof fn exact_inverse(
+    parent: &Fds, copy: &Fds, before: Seq<Option<Ofd>>, middle: Seq<Option<Ofd>>, after: Seq<Option<Ofd>>,
+)
+    requires
+        parent.entries == copy.entries,
+        before.len() == MAX_OFD,
+        after.len() == MAX_OFD,
+        retained(before, middle, parent),
+        retained(after, middle, copy),
+    ensures after == before,
+{
+    assert forall|id: int| 0 <= id < MAX_OFD implies #[trigger] after[id] == before[id] by {
+        same_count(parent, copy, id, MAX_FDS as nat);
+        assert(raised(before[id], middle[id], total(parent, id)));
+        assert(raised(after[id], middle[id], total(copy, id)));
+    }
+    assert(after =~= before);
+}
+
+// Compose the two linked functions. No changes to the open descriptions
+// or the unbound copy are allowed between acquisition and cancellation.
+fn copy_then_cancel(parent: &Fds, ofds: &mut [Option<Ofd>; MAX_OFD]) -> (acquired: bool)
+    ensures
+        acquired == admissible(parent, old(ofds)@),
+        *final(ofds) == *old(ofds),
+{
+    let ghost original = ofds@;
+    match copy_table(parent, ofds) {
+        Err(_) => false,
+        Ok(copy) => {
+            let ghost prepared = ofds@;
+            proof { may_cancel(parent, &copy, original, prepared); }
+            let ok = cancel_table(&copy, ofds);
+            assert(ok);
+            proof { exact_inverse(parent, &copy, original, prepared, ofds@); }
+            true
+        }
+    }
+}
+
 } // verus!

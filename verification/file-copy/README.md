@@ -32,6 +32,28 @@ represented by one opaque value.
    [publication proof](../resource-lifetime/README.md#splitting-a-shared-descriptor-table)
    checks when a shared-table caller may bind its new identity.
 
+## Cancelling an unpublished copy
+
+A fork can still fail when duplicating the address space or allocating a
+pidfd. The [fork path](../../kernel/linux/src/process.rs) keeps the copy in
+a `PendingFiles` value while doing that work. This type exposes no
+descriptors for mutation. The caller consumes it to publish the table or
+cancel the preparation. It cannot take both paths.
+
+Cancellation first checks the lock owner, descriptor indices and counts.
+Every referenced description must keep at least one reference after
+subtracting all the aliases. If any check fails, all counts stay
+unchanged and the caller reports an internal invariant failure. Otherwise
+cancellation returns the exact increments. No final-close hook runs.
+A [hosted pidfd test](../../kernel/linux/src/process/tests/shared_files.rs)
+checks that a pipe remains writable through its last parent alias, then
+reaches EOF.
+
+The `copy_then_cancel` proof composes both production functions. A failed
+copy always preserves the original pool. After success, cancelling that
+exact unmodified table against the resulting pool always succeeds and
+restores the original pool, including all untouched descriptions.
+
 This is a local change to the current counts. It does not establish
 that the initial counts cover every table or queued message, that
 callers publish or unwind every prepared copy, or that the last close
@@ -46,7 +68,8 @@ python3 -B verification/file-copy/verify.py
 ```
 
 [Verus](proof.rs) checks both sizes with cheating disabled. At each
-size the [runner](verify.py) requires 17 individual changes to fail
-verification and runs four [host tests](../../kernel/linux/src/fd/copy_tests.rs).
+size the [runner](verify.py) requires 27 individual changes to fail
+verification and runs seven [host tests](../../kernel/linux/src/fd/copy_tests.rs).
 They include a full table of aliases, a late missing entry, an addition
-that fits exactly, and the first increment beyond it.
+that fits exactly, the first increment beyond it, two copies cancelled
+independently, rejected cancellations and publication.

@@ -818,7 +818,7 @@
       "id": "M4-FILE-COPY",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/process.rs", "anchor": "self.files.fork(&self.tables[parent.fd_table])?"},
+        {"path": "kernel/linux/src/process.rs", "anchor": "self.files.prepare_fork(&self.tables[parent.fd_table])?"},
         {"path": "kernel/linux/src/system/local.rs", "anchor": "let mut prepared = Some(self.files.fork(&self.tables[old])?)"},
         {"path": "kernel/linux/src/fd.rs", "anchor": "copy_table(fds, &mut self.ofds)"},
         {"path": "kernel/linux/src/fd/copy.rs", "anchor": "ofds[i].as_mut().unwrap().refs += extra;"}
@@ -829,6 +829,21 @@
       "claim": "The copy succeeds exactly when all occupied descriptor indices are in bounds and all referenced descriptions are present, live and able to take their full multiplicity. On success it preserves descriptor entries, returns an unbound table and increments only the selected counts by their exact multiplicities. Index or liveness errors return EBADF and overflow returns ENFILE before any mutation. The proof covers the change to the counts, excluding global accounting, publication, later rollback and last close.",
       "check": "python3 -B verification/file-copy/verify.py",
       "depends_on": ["TOOL-VERUS"]
+    },
+    {
+      "id": "M4-FORK-CANCEL",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/process.rs", "anchor": "self.files.cancel_fork(pending);"},
+        {"path": "kernel/linux/src/fd.rs", "anchor": "assert!(cancel_table(&pending.0, &mut self.ofds));"},
+        {"path": "kernel/linux/src/fd/copy.rs", "anchor": "ofds[released].as_mut().unwrap().refs -= extra;"}
+      ],
+      "use": "A failed child preparation can undo every acquired file reference without closing a parent file or releasing its locks.",
+      "scope": "kernel/linux/src/fd/copy.rs cancellation and composition with copy_table at both descriptor and open file limits",
+      "status": "verified",
+      "claim": "Cancellation accepts exactly an unbound table with valid indices and enough references to leave each touched description live. Rejection preserves the pool. Success subtracts each descriptor multiplicity, preserving every other field. Copy followed by cancellation with no intervening changes leaves the original pool exactly unchanged. Selecting the failure path, cleanup of address spaces and publication are outside this proof.",
+      "check": "python3 -B verification/file-copy/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-FILE-COPY"]
     },
     {
       "id": "M4-PRIVATE-FILES",

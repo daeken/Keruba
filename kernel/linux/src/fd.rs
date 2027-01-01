@@ -115,6 +115,18 @@ macro_rules! copy_facts {
 }
 copy_table_source!(copy_step, copy_scan, copy_facts);
 
+/// A private copy whose caller still has fallible work before publication.
+/// No descriptor can be changed or closed through this value. Cancellation
+/// must finish while the source table still owns the same descriptions.
+#[must_use = "publish the table or return the acquired references"]
+pub struct PendingFiles(Fds);
+
+impl PendingFiles {
+    pub fn into_table(self) -> Fds {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Pipe {
     used: bool,
@@ -641,6 +653,15 @@ impl Files {
     pub fn fork(&mut self, fds: &Fds) -> Result<Fds> {
         copy_table(fds, &mut self.ofds)
     }
+
+    pub fn prepare_fork(&mut self, fds: &Fds) -> Result<PendingFiles> {
+        self.fork(fds).map(PendingFiles)
+    }
+
+    pub fn cancel_fork(&mut self, pending: PendingFiles) {
+        assert!(cancel_table(&pending.0, &mut self.ofds));
+    }
+
     pub fn close(
         &mut self,
         fds: &mut Fds,

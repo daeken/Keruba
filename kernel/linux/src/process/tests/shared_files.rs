@@ -87,6 +87,42 @@ fn pidfd_failure_never_publishes_a_child_or_closes_the_parent_table() {
 }
 
 #[test]
+fn pidfd_refusal_preserves_duplicate_pipe_writers_until_the_last_parent_close() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let table = k.task().fd_table;
+    let (r, w) = k
+        .files
+        .pipe2(&mut k.tables[table], FileLimit::INITIAL, 0)
+        .unwrap();
+    let alias = k
+        .files
+        .dup(&mut k.tables[table], FileLimit::INITIAL, w)
+        .unwrap();
+    assert_eq!((r, w, alias), (0, 1, 2));
+    k.process_mut().nofile.set(3, MAX_FDS as u64).unwrap();
+    let mut byte = [0];
+    for mode in [0, VM, VM | VFORK] {
+        assert_eq!(child(&mut k, mode | PIDFD), Err(24));
+        assert_eq!(k.task().state, State::Live);
+        assert_eq!(k.next_pid, 2);
+        assert_eq!(k.files.pipe_read(&k.tables[table], r, &mut byte), Err(11));
+        k.assert_task_ownership();
+    }
+    assert_eq!(syscall(&mut k, (57, 3), [w as usize, 0, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(k.files.pipe_write(&k.tables[table], alias, b"x"), Ok(1));
+    assert_eq!(k.files.pipe_read(&k.tables[table], r, &mut byte), Ok(1));
+    assert_eq!(byte, *b"x");
+    assert_eq!(k.files.pipe_read(&k.tables[table], r, &mut byte), Err(11));
+    assert_eq!(
+        syscall(&mut k, (57, 3), [alias as usize, 0, 0, 0, 0, 0]),
+        Ok(0)
+    );
+    assert_eq!(k.files.pipe_read(&k.tables[table], r, &mut byte), Ok(0));
+    end(&mut k);
+}
+
+#[test]
 fn shared_table_allocations_use_each_callers_own_limit_including_remote_prlimit() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);

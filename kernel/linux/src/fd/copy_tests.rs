@@ -80,3 +80,59 @@ fn the_widest_table_can_alias_one_description() {
     assert!(child.entries.iter().all(|d| d.unwrap().ofd == i));
     assert_eq!(files.ofds[i].unwrap().refs, 2 * MAX_FDS as u32);
 }
+
+#[test]
+fn cancelling_one_of_two_preparations_releases_only_its_own_aliases() {
+    let mut files = Files::new();
+    let mut parent = Fds::new();
+    parent.bind_record_owner((4, 6));
+    let i = install(&mut files, &mut parent);
+    let j = install(&mut files, &mut parent);
+    files.dup(&mut parent, FileLimit::INITIAL, 0).unwrap();
+    let one = files.prepare_fork(&parent).unwrap();
+    let two = files.prepare_fork(&parent).unwrap();
+    assert_eq!(files.ofds[i].unwrap().refs, 6);
+    files.cancel_fork(one);
+    assert_eq!(files.ofds[i].unwrap().refs, 4);
+    assert_eq!(files.ofds[j].unwrap().refs, 2);
+    files.cancel_fork(two);
+    assert_eq!(files.ofds[i].unwrap().refs, 2);
+    assert_eq!(files.ofds[j].unwrap().refs, 1);
+    assert!(parent.record_owner_is((4, 6)));
+}
+
+#[test]
+fn cancellation_refuses_bound_or_stale_input_before_changing_a_single_count() {
+    let mut files = Files::new();
+    let mut parent = Fds::new();
+    let i = install(&mut files, &mut parent);
+    let j = install(&mut files, &mut parent);
+    let mut copy = files.fork(&parent).unwrap();
+    copy.bind_record_owner((3, 7));
+    assert!(!cancel_table(&copy, &mut files.ofds));
+    assert_eq!(files.ofds[i].unwrap().refs, 2);
+    copy.record_owner = None;
+    files.ofds[j].as_mut().unwrap().refs = 1;
+    assert!(!cancel_table(&copy, &mut files.ofds));
+    assert_eq!(files.ofds[i].unwrap().refs, 2);
+    assert_eq!(files.ofds[j].unwrap().refs, 1);
+    files.ofds[j] = None;
+    assert!(!cancel_table(&copy, &mut files.ofds));
+    assert_eq!(files.ofds[i].unwrap().refs, 2);
+}
+
+#[test]
+fn publication_preserves_the_prepared_counts_and_flags() {
+    let mut files = Files::new();
+    let mut parent = Fds::new();
+    let i = install(&mut files, &mut parent);
+    files
+        .dup_min(&mut parent, FileLimit::INITIAL, 0, 3, true)
+        .unwrap();
+    let pending = files.prepare_fork(&parent).unwrap();
+    let mut child = pending.into_table();
+    child.bind_record_owner((6, 99));
+    assert!(child.record_owner_is((6, 99)));
+    assert_eq!(files.getfd(&child, 3), Ok(FD_CLOEXEC));
+    assert_eq!(files.ofds[i].unwrap().refs, 4);
+}

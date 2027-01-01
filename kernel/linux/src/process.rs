@@ -102,7 +102,7 @@ impl Kernel<'_> {
         let mut duplicate = None;
         let prepared = (|| {
             if let Some(key) = new_table {
-                copy = Some((key, self.files.fork(&self.tables[parent.fd_table])?));
+                copy = Some((key, self.files.prepare_fork(&self.tables[parent.fd_table])?));
             }
             if !share_vm {
                 duplicate = Some(self.memory.duplicate(self.spaces[parent.mm].space())?);
@@ -121,10 +121,10 @@ impl Kernel<'_> {
                 if let Some(space) = duplicate {
                     self.memory.destroy(space);
                 }
-                if let Some((_, mut fds)) = copy {
-                    self.files
-                        .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
-                        .unwrap();
+                if let Some((_, pending)) = copy {
+                    // The original table is still in place. Give back the
+                    // exact increments without running final-close hooks.
+                    self.files.cancel_fork(pending);
                 }
                 self.fs.release(cwd).unwrap();
                 return Err(error);
@@ -208,7 +208,7 @@ impl Kernel<'_> {
             priority: parent.priority.inherited(),
             last_cpu: parent.last_cpu,
             fd_table: match copy {
-                Some((key, fds)) => self.tables.put_files(key, fds),
+                Some((key, pending)) => self.tables.put_files(key, pending.into_table()),
                 None => self.tables.share(parent.fd_table),
             },
             command: parent.command,
