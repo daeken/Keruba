@@ -25,10 +25,11 @@ bench = false
 [features]
 diagnostics = []
 paired = []
+pair-stats = ["paired"]
 trace = []
 disk = []
 large-root = ["disk"]
-server-root = ["large-root"]
+server-root = ["large-root", "paired"]
 
 [dependencies]
 smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp"] }

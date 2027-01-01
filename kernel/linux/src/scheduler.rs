@@ -11,6 +11,10 @@ use keruba_linux::signal::SignalInfo;
 #[path = "selection.rs"]
 mod selection;
 
+#[cfg(any(test, feature = "pair-stats"))]
+#[path = "scheduler/pair_stats.rs"]
+mod pair_stats;
+
 #[cfg(any(test, feature = "paired"))]
 #[path = "scheduler/paired.rs"]
 mod paired;
@@ -49,8 +53,8 @@ pub(super) struct Stats {
     workers_online: u64,
     migrations: u64,
     overlap_ns: u64,
-    #[cfg(any(test, feature = "paired"))]
-    pairs: paired::Measurements,
+    #[cfg(any(test, feature = "pair-stats"))]
+    pairs: pair_stats::Measurements,
 }
 
 impl Stats {
@@ -304,7 +308,7 @@ impl Kernel<'_> {
                 self.stats.overlap_ns
             ));
         }
-        #[cfg(any(test, feature = "paired"))]
+        #[cfg(any(test, feature = "pair-stats"))]
         self.stats.pairs.write(&mut self.uart);
     }
 

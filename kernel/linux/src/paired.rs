@@ -12,6 +12,7 @@ pub(crate) struct Pair {
 pub(crate) struct ReturnedPair {
     pub context: Context,
     pub sent: u64,
+    #[cfg(any(test, feature = "pair-stats"))]
     pub epoch: u64,
     pub worker: Slice,
     pub local: Slice,
@@ -101,6 +102,7 @@ impl Memory {
         ReturnedPair {
             context,
             sent,
+            #[cfg(any(test, feature = "pair-stats"))]
             epoch: remote.epoch,
             worker,
             local: Slice {

@@ -39,7 +39,7 @@ All four-CPU Keruba runs parked three workers with no outstanding
 contexts. Siblings share memory and can run on different CPUs over time.
 That build ran one thread per address space at a time. A separate
 [paired-entry comparison](../thread-pair/README.md) measures two
-siblings running together in an experimental build.
+siblings running together before this mode was enabled for Server.
 
 Replay the eight stored boots without booting a VM.
 
