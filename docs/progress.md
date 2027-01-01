@@ -584,7 +584,8 @@ The [threaded kernel run](../compat/results/ltp-20260930/README.md#threaded-kern
 at `09fd064` and the [membership run](../compat/results/ltp-20260930/README.md#thread-membership-regression)
 at `43a679c` matched again with 328 new Linux and Keruba boots each.
 The [Server comparison](../compat/results/ltp-20260930/README.md#paired-server-revision)
-at `4860947` also matched all 163 comparable results with the original
+at `4860947` and the [typed futex run](../compat/results/ltp-20260930/README.md#typed-futex-regression)
+at `bee1222` also matched all 163 comparable results with the original
 one-CPU settings. The first run stays unchanged.
 
 We repeated the original test with [rebuilt pre-fix kernels](../compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels).

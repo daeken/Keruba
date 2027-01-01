@@ -53,7 +53,8 @@ class History(unittest.TestCase):
         revisions = {'threads': '09fd0646430d6cd5c80319e08faba055bdd44765',
                      'membership': '43a679c9db6ae870fc474aa3a1721d82cb7ab752',
                      'heap': 'cba3a93f975fdd7baa93929e38b53fe5f0c29d40',
-                     'paired': '4860947babcf47c978ee11b8b6990b7c6932802d'}
+                     'paired': '4860947babcf47c978ee11b8b6990b7c6932802d',
+                     'typed': 'bee1222bdc0f81fa169a4288b6f8584f135b2d58'}
         runs = {'first': H['inputs'](FIRST)}
         for phase, revision in revisions.items():
             runs[phase] = H['inputs'](FIRST.parent / phase)
@@ -77,6 +78,14 @@ class History(unittest.TestCase):
                 self.assertEqual(kernel['kernel_sha256'], control['standard'])
         self.assertEqual((FIRST.parent / 'paired/cases.csv').read_bytes(),
                          (FIRST.parent / 'repeat/cases.csv').read_bytes())
+        self.assertEqual((FIRST.parent / 'typed/cases.csv').read_bytes(),
+                         (FIRST.parent / 'paired/cases.csv').read_bytes())
+        for arch, digest in (
+                ('aarch64', 'bd97e2598530e4fa439c74eb54e8d391bce222e6469a8c68641aec3b13b54c68'),
+                ('x86_64', '3be0dd5e73723bdf206997e386507829b58da3654d623667c64f67359e377c5b')):
+            kernel = runs['typed'][0][arch]['kernels']['keruba']
+            self.assertEqual(kernel['cpus'], 1)
+            self.assertEqual(kernel['kernel_sha256'], digest)
         # These are fresh runs of the same profile on different Keruba builds.
         for before, after in zip(runs, tuple(runs)[1:]):
             for pair in H['SLOTS']:

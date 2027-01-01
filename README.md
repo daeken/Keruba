@@ -147,10 +147,11 @@ or [inspect the original logs](compat/results/ltp-20260930/README.md).
 We also [rebuilt the original kernels](compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels)
 and reproduced the first results, including the setup errors.
 The [thread membership](compat/results/ltp-20260930/README.md#thread-membership-regression),
-[heap mapping](compat/results/ltp-20260930/README.md#heap-mapping-regression)
-and [paired Server](compat/results/ltp-20260930/README.md#paired-server-revision)
-revisions still matched Linux on every comparable command. These numbers describe
-the selected commands only.
+[heap mapping](compat/results/ltp-20260930/README.md#heap-mapping-regression),
+[paired Server](compat/results/ltp-20260930/README.md#paired-server-revision)
+and [typed futex](compat/results/ltp-20260930/README.md#typed-futex-regression)
+revisions still matched Linux on every comparable command. These numbers
+cover only the selected commands on one CPU.
 
 ## Boot Alpine Linux on AArch64
 
