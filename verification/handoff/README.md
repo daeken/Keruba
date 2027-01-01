@@ -17,7 +17,7 @@ The proof and the image expand the same executable bodies. All four array
 scans share their initialization, loop condition, body, increment and
 result. The proof expansion adds contracts and loop invariants. The runner
 uses `--no-cheating`, checks the Verus and Rust versions, challenges the
-contracts with 105 changes in private copies and runs the hosted memory,
+contracts with 117 changes in private copies and runs the hosted memory,
 recipient and worker scheduling tests.
 
 ## What the contracts establish
@@ -86,8 +86,7 @@ all accesses through the guard and hardware progress remain separate.
 
 ## Withdrawing two attachments
 
-The paired reservation is an opt-in addition to the state machine.
-It starts only with an empty worker table and at least two VM owners.
+A paired reservation starts only with an empty worker table and at least two VM owners.
 Two choices must agree on the leader, PID, VM key and translation
 generation and slot. They must differ in CPU, task slot, positive TID
 and nonzero principal. Ordinary admission still checks the worker CPU,
@@ -108,6 +107,29 @@ Issuing the local acknowledgement only after switching to idle and
 acquiring a worker reply only after its invalidation are platform
 obligations. The proof does not model instruction execution, timestamps,
 TLB behavior or the worker transport.
+
+## Installing the returned registers
+
+[Memory::collect](../../kernel/linux/src/memory.rs) calls the linked
+`recover` method for both ordinary and paired dispatch. Before releasing
+a slot, it compares the saved CPU and task, execution principal, binding
+slot and generation, and the owned root's slot and generation with the
+receipt. The resulting check uses the stored reservation, the saved
+context and the platform reply. Even if one saved value disagrees with
+the others, refusal preserves the entire table, including the previous
+registers. The kernel treats a completed but mismatched reply as fatal.
+
+Success additionally requires the exact ticket at the source CPU and
+any local withdrawal. Only the register frame is replaced. The recipient,
+principal, binding and complete address space come from the same saved
+entry. The [paired recovery check](proof.rs) tries one frame too early,
+withdraws the matching local ticket, applies another frame, then tries
+a duplicate. Only the second frame comes back with the original root.
+
+The model projects the fields read from the context and represents the
+register file and other space contents by opaque values. It assumes the
+projection is accurate. It cannot tell whether a CPU saved every SIMD
+register or loaded the page tables named by the software binding.
 
 ## Returning to a live thread
 
