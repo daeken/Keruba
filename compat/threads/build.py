@@ -91,7 +91,7 @@ def main():
     parser.add_argument('--out', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--probe', choices=('native', 'ioprio', 'cpu', 'affinity', 'limits', 'release',
                                             'files', 'tid', 'vm', 'robust', 'wake', 'failed', 'interrupt',
-                                            'arguments', 'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy', 'itimer',
+                                            'arguments', 'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy', 'itimer', 'fault',
                                             'pair', 'phase'), default='native')
     args = parser.parse_args()
     try:
