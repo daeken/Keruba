@@ -77,6 +77,9 @@ checks that a new thread inherits its creator's priority.
 Threads can query and explicitly request the
 [normal scheduling policy](compat/thread-policy/README.md) through
 glibc. The policy priority stays at zero when the nice value changes.
+A thread can set a [CPU timer](compat/thread-itimer/README.md) for
+the whole process. The other threads can spend that budget and
+handle the signal. A forked child starts with its own timers off.
 [Six placement cases](compat/thread-affinity/README.md) move threads
 between CPUs during condition waits, signal delivery and `exec`.
 Two busy pthreads exposed a timer problem on x86. CPU 0 could lose
