@@ -41,16 +41,46 @@ every reference count to be zero and every value to be absent.
 [Diagnostic builds](../../kernel/linux/src/diagnostics.rs) also check the
 lists after selected process operations.
 
-The proof assumes the correct slot, an available reference for sharing,
-live keys for release and uninterrupted preflight through publication.
-The task projection, process-group accounting, transitions that change
-several slots, CPU 0 serialization and the actual disposal of returned
-objects remain outside this proof. A check at a stable point cannot
-establish that every earlier transient state was correct.
+## Detaching a thread
 
-The runner uses the [pinned toolchain](../../docs/verification.md). It runs
-Verus with `--no-cheating`, requires 14 edits in private copies of the
-linked source to fail verification and runs seven hosted pool tests.
+The [exit path](../../kernel/linux/src/process.rs) checks that the thread
+has its local context and matching live translation root. It then passes
+the actual membership word, saved context, VM key, file-table key and
+both pools to [`detach`](../../kernel/linux/src/resources/detach.rs).
+Sibling retirement during exec and final shutdown use the same step.
+
+The proof covers both the 16- and 32-entry pools. It checks the whole
+operation, including both array indices. The kernel and verifier expand
+the same membership removal, generation checks, releases, vacant key
+and payload transfers. The verifier uses `PhantomData<T>` for the type
+marker. The kernel uses `PhantomData<fn() -> T>`. Neither stores a value
+or a function pointer.
+
+- A refused detach preserves the member word, context, both keys and both
+  arrays, including when only the second key is stale.
+- Success requires a member within the active table size, a local context
+  and two live keys. It clears that member bit, the context and both keys.
+- Each selected count falls by one. Unrelated entries are unchanged.
+  Each payload comes back exactly on its last reference. The member word
+  independently determines whether the process lost its final thread.
+
+These decisions can differ. A thread may close its own table after
+`close_range(CLOSE_RANGE_UNSHARE)` while a sibling keeps running.
+A vfork child can retain its parent's VM across process groups.
+
+The entry proof assumes uninterrupted publication. The detach proof
+assumes two initially valid pools and that the caller supplies the
+correct task fields, process membership and resident root. It leaves
+CPU 0 serialization, cancellation, file closure, executable release and
+physical page reclamation to other checks. A stable owner count cannot
+establish every earlier transient state.
+
+The [pinned runner](../../docs/verification.md) uses `--no-cheating`.
+It checks 14 changes to the generic entry operations and 18 more changes
+to detach at each table width. [Hosted tests](../../kernel/linux/src/resources.rs)
+exercise stale keys, an absent context, all eight combinations of final
+owners, payload identity and slot reuse. The RAM profile also runs
+process-limit and worker tests.
 
 ```sh
 VERUS=/absolute/path/to/verus python3 -B verification/resource-lifetime/verify.py

@@ -848,18 +848,20 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **42 verified claims,
+The [inventory](../verification/inventory.json) has **43 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
-- The [handoff suite](../verification/handoff/README.md#returning-to-a-live-thread)
-  checked 50 items, rejected 57 altered variants and passed 54 hosted
-  tests. For a matching return, a thread keeps its execution identity
-  and root and receives the new registers. If its identity has changed
-  or either slot is occupied, neither slot is overwritten. This assumes
-  the caller supplies the right identity, ticket and returned registers.
+- At `4ff867b`, selection binds the winning slot to its recipient and
+  translation root. The [selection checks](../verification/selection/README.md)
+  verified 34 items and rejected 23 edits for each task-table size.
+  The [handoff suite](../verification/handoff/README.md#returning-to-a-live-thread)
+  verified 57 items and rejected 75 variants. A changed identity or a
+  missing half of the context prevents withdrawal. A matching receipt
+  restores the same execution identity and root with new registers.
+  This assumes accurate field projections, root checks and trap registers.
 - The [thread membership suite](../verification/thread-members/README.md)
   verified 40 items, rejected 16 altered implementations and passed 34
   hosted process tests. It checks the exact live slots after publication,
@@ -869,12 +871,12 @@ to match the checked model.
   remains open. The annotated code produced byte-identical RAM and Server
   images to `43a679c` on both architectures.
 - The [resource lifetime suite](../verification/resource-lifetime/README.md)
-  verified 16 items, rejected 14 altered implementations and ran seven
-  hosted pool tests. For each slot, the proof checks that adding the
-  first owner, sharing a key and removing any owner preserve agreement
-  with the given list. Shutdown checks the live task lists before release
-  and verifies the pools are empty afterwards. Showing that all kernel
-  paths always supply the right lists is still open.
+  checked 25 items at each table size, rejected 50 variants in total
+  and passed 24 RAM and nine Server tests. Its detach step composes
+  both array operations with thread membership removal. It checks that
+  only the last owner receives each payload and a rejected detach leaves
+  both pools and all supplied fields unchanged. The actual file close
+  and page-table destruction remain outside this result.
 - The [futex suite](../verification/futex-wake/README.md) checked
   enrollment, expiration, selection, cancellation, resumption and
   requeue at both task limits. It also checks TID reservation and

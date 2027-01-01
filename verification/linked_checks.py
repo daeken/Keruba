@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_FAILURE = re.compile(
     r"error: (?:(?:precondition|postcondition|invariant) not satisfied"
+    r"|precondition not met: index in bounds for this access(?:\r?\n|$)"
     r"|assertion failed|cannot show invariant holds at end of block)"
 )
 

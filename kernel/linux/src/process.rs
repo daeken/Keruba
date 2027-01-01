@@ -12,6 +12,7 @@ use keruba_linux::{
 
 mod group;
 mod members;
+pub(crate) use members::Members;
 mod threads;
 pub(crate) use group::{GroupId, Process, Processes};
 mod wait;
@@ -392,27 +393,42 @@ impl Kernel<'_> {
         crate::diagnostics::canceled(i);
         let task = &mut self.tasks[i];
         let process = &mut self.processes[task.group];
-        if let Some(mut fds) = self.tables.release(task.fd_table) {
+        // A sibling can be resident while a worker holds the group's root.
+        // Every local release requires the root back, even before its last use.
+        let root = self.spaces[task.mm]
+            .space
+            .as_ref()
+            .expect("retiring remote root");
+        self.memory.check_release(task.ctx(), root);
+        let detached = crate::resources::detach(
+            i,
+            &mut process.members,
+            &mut task.context,
+            &mut task.mm,
+            &mut task.fd_table,
+            &mut self.spaces,
+            &mut self.tables,
+        )
+        .expect("retiring an unowned thread");
+        task.pending = crate::blocking::Pending::EMPTY;
+        process.departed.add(task.usage);
+
+        if let Some(mut fds) = detached.files {
             assert_eq!(fds.limit, process.nofile);
             self.files
                 .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
                 .unwrap();
         }
-        task.fd_table = crate::resources::Key::NONE;
-        process.departed.add(task.usage);
-        process.members = process.members.retire(i).expect("slot owns a live thread");
-        if process.members.is_empty() {
+        if detached.last_thread {
             self.fs.release(process.cwd).unwrap();
             self.fs
                 .release_executable(&process.exe.take().expect("live executable"))
                 .unwrap();
         }
-        assert!(task.context.take().is_some());
-        if let Some(vm) = self.spaces.release(task.mm) {
-            self.memory.destroy(vm.space.expect("retiring remote root"))
+        if let Some(vm) = detached.vm {
+            self.memory
+                .destroy(vm.space.expect("checked resident root"))
         }
-        task.mm = crate::resources::Key::NONE;
-        task.pending = crate::blocking::Pending::EMPTY;
         #[cfg(keruba_shared)]
         let _ = self.memory.reap_shared(&mut self.fs, &mut self.disk);
         #[cfg(keruba_network)]

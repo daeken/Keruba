@@ -6,28 +6,35 @@ use core::{
     ops::{Index, IndexMut},
 };
 
-use crate::TASKS;
+use crate::{TASKS, process::Members};
+
+#[macro_use]
+mod detach;
 
 mod lifetime;
 use lifetime::Entry;
 
-pub(crate) struct Key<T> {
-    slot: usize,
-    generation: u64,
-    kind: PhantomData<fn() -> T>,
+// A key identifies the payload type without owning a T.
+type Marker<T> = fn() -> T;
+
+macro_rules! data {
+    ($($item:item)*) => { $($item)* };
 }
+macro_rules! step {
+    ($vis:vis fn $name:ident<$($type:ident),+> ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        $vis fn $name<$($type),+>($($args)*) -> $ret $body
+    };
+}
+
+detach_source!(data, step, [pub(crate)]);
+
 impl<T> Key<T> {
     /// The scheduler records this pair across selection and worker handoff.
     /// There is no conversion from a recorded identity back into a key.
     pub fn identity(self) -> (usize, u64) {
         (self.slot, self.generation)
     }
-
-    pub const NONE: Self = Self {
-        slot: TASKS,
-        generation: 0,
-        kind: PhantomData,
-    };
 }
 impl<T> Clone for Key<T> {
     fn clone(&self) -> Self {
@@ -42,9 +49,6 @@ impl<T> PartialEq for Key<T> {
 }
 impl<T> Eq for Key<T> {}
 
-pub(crate) struct Pool<T> {
-    entries: [Entry<T, TASKS>; TASKS],
-}
 impl<T> Pool<T> {
     pub const fn new() -> Self {
         Self {
@@ -147,6 +151,115 @@ impl<T> IndexMut<Key<T>> for Pool<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retirement_keeps_the_three_last_owner_decisions_independent() {
+        let slot = TASKS - 1;
+        for (keep_vm, keep_files, keep_group) in
+            (0..8).map(|i| (i & 1 != 0, i & 2 != 0, i & 4 != 0))
+        {
+            let mut spaces = Pool::new();
+            let mut tables = Pool::new();
+            let other = tables.put(tables.vacant().unwrap(), String::from("unrelated"));
+            let vm = spaces.put(spaces.vacant().unwrap(), String::from("root"));
+            let table = tables.put(tables.vacant().unwrap(), String::from("files"));
+            assert_ne!(vm.slot, table.slot);
+            let mut members = Members::vacant().join(slot).unwrap();
+            if keep_group {
+                members = members.join(0).unwrap();
+            }
+            if keep_vm {
+                spaces.share(vm);
+            }
+            if keep_files {
+                tables.share(table);
+            }
+            let mut ctx = Some(String::from("registers"));
+            let (mut mm, mut files) = (vm, table);
+            let released = detach(
+                slot,
+                &mut members,
+                &mut ctx,
+                &mut mm,
+                &mut files,
+                &mut spaces,
+                &mut tables,
+            )
+            .unwrap();
+            assert!(ctx.is_none() && mm == Key::NONE && files == Key::NONE);
+            assert_eq!(released.last_thread, !keep_group);
+            assert_eq!(members.count(), usize::from(keep_group));
+            assert_eq!(members.sole(0), keep_group);
+            assert_eq!(released.vm.as_deref(), (!keep_vm).then_some("root"));
+            assert_eq!(released.files.as_deref(), (!keep_files).then_some("files"));
+            assert_eq!(
+                spaces.get(vm).map(String::as_str),
+                keep_vm.then_some("root")
+            );
+            assert_eq!(
+                tables.get(table).map(String::as_str),
+                keep_files.then_some("files")
+            );
+            if keep_vm {
+                assert_eq!(spaces.release(vm).as_deref(), Some("root"));
+            }
+            if keep_files {
+                assert_eq!(tables.release(table).as_deref(), Some("files"));
+            }
+            assert_eq!(tables.release(other).as_deref(), Some("unrelated"));
+            spaces.assert_drained();
+            tables.assert_drained();
+        }
+    }
+
+    #[test]
+    fn invalid_retirement_cannot_release_either_half() {
+        let mut spaces = Pool::new();
+        let mut tables = Pool::new();
+        let first_vm = spaces.put(spaces.vacant().unwrap(), 7u64);
+        let first_file = tables.put(tables.vacant().unwrap(), 19u32);
+        assert_eq!(spaces.release(first_vm), Some(7));
+        assert_eq!(tables.release(first_file), Some(19));
+        let vm = spaces.put(spaces.vacant().unwrap(), 17u64);
+        let table = tables.put(tables.vacant().unwrap(), 29u32);
+        let active = Members::vacant().join(2).unwrap();
+        for (slot, selected, present, mm, files) in [
+            (2, active, true, first_vm, table),
+            (2, active, true, vm, first_file),
+            (2, active, true, Key::NONE, table),
+            (2, active, true, vm, Key::NONE),
+            (2, active, false, vm, table),
+            (1, active, true, vm, table),
+            (2, Members::vacant(), true, vm, table),
+            (TASKS, active, true, vm, table),
+            (usize::MAX, active, true, vm, table),
+        ] {
+            let mut group = selected;
+            let mut ctx = present.then_some(23);
+            let (mut m, mut f) = (mm, files);
+            assert!(
+                detach(
+                    slot,
+                    &mut group,
+                    &mut ctx,
+                    &mut m,
+                    &mut f,
+                    &mut spaces,
+                    &mut tables
+                )
+                .is_none()
+            );
+            assert_eq!(ctx, present.then_some(23));
+            assert!(m == mm && f == files);
+            assert_eq!(group, selected);
+            assert_eq!((spaces.refs(vm), tables.refs(table)), (1, 1));
+            assert_eq!((spaces[vm], tables[table]), (17, 29));
+        }
+        assert_eq!(spaces.release(vm), Some(17));
+        assert_eq!(tables.release(table), Some(29));
+        spaces.assert_drained();
+        tables.assert_drained();
+    }
 
     #[test]
     fn owner_scan_rejects_stale_extra_missing_and_retired_keys() {

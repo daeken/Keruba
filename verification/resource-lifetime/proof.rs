@@ -6,8 +6,17 @@
 #[path = "../../kernel/linux/src/resources/lifetime.rs"]
 mod production;
 
+#[macro_use]
+#[path = "../../kernel/linux/src/process/members.rs"]
+mod membership;
+
+#[macro_use]
+#[path = "../../kernel/linux/src/resources/detach.rs"]
+mod retirement;
+
 mod checked {
     use vstd::prelude::*;
+    use core::marker::PhantomData;
 
     macro_rules! checked_data {
         ($item:item) => {
@@ -44,7 +53,87 @@ mod checked {
 
     resource_entry_source!(checked_data, checked_step, checked_scan);
 
+    // Expand the same membership primitives used by exit. The other
+    // operations and the full table scan are checked in thread-members.
+    macro_rules! member_step {
+        ([] $vis:vis fn retire ($($args:tt)*) -> ($out:ident : $ret:ty)
+            [$($contract:tt)*] $body:block) => {
+            verus! { impl Members {
+                fn retire($($args)*) -> ($out: $ret) $($contract)* $body
+            } }
+        };
+        ([] $vis:vis fn is_empty ($($args:tt)*) -> ($out:ident : $ret:ty)
+            [$($contract:tt)*] $body:block) => {
+            verus! { impl Members {
+                fn is_empty($($args)*) -> ($out: $ret) $($contract)* $body
+            } }
+        };
+        ($($other:tt)*) => {};
+    }
+
+    macro_rules! items {
+        ($($item:tt)*) => { verus! { $($item)* } };
+    }
+
+    macro_rules! checked_detach {
+        ($vis:vis fn $name:ident<$($ty:ident),+> ($($args:tt)*) -> ($out:ident : $ret:ty)
+            [$($contract:tt)*] $body:block) => {
+            verus! { fn $name<$($ty),+>($($args)*) -> ($out: $ret) $($contract)* $body }
+        };
+    }
+
+    members_source!(items, member_step, member_step, member_step);
+    detach_source!(items, checked_detach, []);
+
     verus! {
+
+    #[cfg(not(server_root))]
+    const TASKS: usize = 16;
+    #[cfg(server_root)]
+    const TASKS: usize = 32;
+
+    // The runtime marker is fn() -> T, which has no value in the key.
+    // Only PhantomData<T> is needed to separate payload types here.
+    type Marker<T> = T;
+
+    impl Members {
+        spec fn owns(self, slot: usize) -> bool {
+            self.bits & (1u32 << slot) != 0
+        }
+    }
+
+    impl<T> Key<T> {
+        spec fn vacant(self) -> bool {
+            self.slot == TASKS && self.generation == 0
+        }
+    }
+
+    impl<T> Pool<T> {
+        spec fn valid(&self) -> bool {
+            forall |i: int| 0 <= i < TASKS ==> #[trigger] self.entries@[i].valid()
+        }
+
+        spec fn holds(&self, key: Key<T>) -> bool {
+            key.slot < TASKS && self.entries@[key.slot as int].contains_key(key.generation)
+        }
+
+        spec fn withdrew(&self, key: Key<T>, after: Pool<T>, released: Option<T>) -> bool {
+            let i = key.slot as int;
+            let before = self.entries@[i];
+            let next = after.entries@[i];
+            &&& self.holds(key)
+            &&& after.valid()
+            &&& after.entries@ == self.entries@.update(i, next)
+            &&& next.generation == before.generation
+            &&& next.refs as int == before.refs as int - 1
+            &&& released.is_some() == (before.refs == 1)
+            &&& if before.refs == 1 {
+                released == before.value && next.value.is_none()
+            } else {
+                next.value == before.value
+            }
+        }
+    }
 
     spec fn owner_count(owners: Seq<(usize, u64)>, slot: usize, end: int) -> nat
         decreases end,

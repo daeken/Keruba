@@ -810,13 +810,28 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-THREAD-DETACH",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/process.rs", "anchor": "let detached = crate::resources::detach("},
+        {"path": "kernel/linux/src/resources/detach.rs", "anchor": "tables.entries[fds.slot].release(fds.generation)"},
+        {"path": "kernel/linux/src/resources/detach.rs", "anchor": "spaces.entries[mm.slot].release(mm.generation)"}
+      ],
+      "use": "Thread exit, sibling retirement at exec and shutdown use one dispatcher step to remove the local context and both table references. The caller checks that the bound root is resident first.",
+      "scope": "kernel/linux/src/resources/detach.rs, retirement of a supplied member with two valid 16- or 32-entry pools",
+      "status": "verified",
+      "claim": "Detach succeeds exactly with an in-range member, a local context and two live generation-matched keys. Refusal preserves every input. Success removes the context, clears both keys, removes only the named membership bit, preserves unrelated entries, and decreases both selected reference counts once. Each payload is returned intact exactly on its own last reference. Group cleanup is requested exactly when membership becomes empty. The caller supplies the task fields, membership and live root. Wakeups, object disposal, MMU effects and dispatcher serialization are outside the claim.",
+      "check": "python3 -B verification/resource-lifetime/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-RESOURCE-LIFETIME", "M4-THREAD-MEMBERS"]
+    },
+    {
       "id": "M4-THREAD-MEMBERS",
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/process/group.rs", "anchor": "process.members.join(slot)"},
         {"path": "kernel/linux/src/process/threads.rs", "anchor": "process.members.join(slot)"},
         {"path": "kernel/linux/src/process/threads.rs", "anchor": "self.process().members.sole(self.current)"},
-        {"path": "kernel/linux/src/process.rs", "anchor": "process.members.retire(i)"},
+        {"path": "kernel/linux/src/resources/detach.rs", "anchor": "members.retire(slot)"},
         {"path": "kernel/linux/src/process/threads.rs", "anchor": ".become_leader(self.current, group.slot)"},
         {"path": "kernel/linux/src/process/group.rs", "anchor": "process.members.matches(&active)"}
       ],
@@ -908,6 +923,7 @@
         "M4-SCHEDULER-SELECTION",
         "M4-RESOURCE-LIFETIME",
         "M4-THREAD-MEMBERS",
+        "M4-THREAD-DETACH",
         "M4-ELF-LOAD",
         "M4-EXEC-STACK",
         "M4-HEAP-RANGE",

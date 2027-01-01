@@ -114,7 +114,12 @@ Both architectures and all image profiles use the same entry operations in
 descriptor tables. The [entry proof](../verification/resource-lifetime/README.md)
 covers publication, generation checks, sharing and final release for a
 single slot. It also verifies the count and generation comparison against a
-supplied list and the effect of adding or removing one owner.
+supplied list and the effect of adding or removing one owner. The
+[detach proof](../verification/resource-lifetime/README.md#detaching-a-thread)
+checks both arrays, context withdrawal and membership in the same step.
+It distinguishes a final table close, a final VM release and a final
+thread exit. The caller checks that the root is resident. Disposal of
+the returned objects remains outside this proof.
 [Shutdown](../kernel/linux/src/process.rs) checks the owner lists after
 worker collection. It drains waits, file tables and address spaces, then
 withdraws worker proc entries before their leaders. The

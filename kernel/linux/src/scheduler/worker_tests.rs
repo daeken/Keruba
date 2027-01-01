@@ -136,6 +136,8 @@ fn shutdown_rejects_an_outstanding_worker_before_releasing_any_keys() {
     k.tasks[0].affinity = 3;
     let mm = k.task().mm;
     let fds = k.task().fd_table;
+    let before = k.task().choice(0).unwrap();
+    let placed = before.admit(Some(before), 1).unwrap();
     assert!(!send(&mut k, 0, 1));
     assert!(catch_unwind(AssertUnwindSafe(|| k.drain_tasks())).is_err());
     assert!(k.memory.busy(1));
@@ -143,7 +145,16 @@ fn shutdown_rejects_an_outstanding_worker_before_releasing_any_keys() {
     assert_eq!(k.tables.refs(fds), 1);
     k.assert_task_ownership();
     k.drain_workers();
+    assert_eq!(k.task().choice(0), Some(placed));
+    assert!(k.task().mm == mm && k.task().fd_table == fds);
+    assert!(k.memory.resident(placed, k.spaces[mm].space()));
     k.drain_tasks();
+    assert!(k.spaces.get(mm).is_none() && k.tables.get(fds).is_none());
+    let next_mm = k.spaces.vacant().unwrap().identity();
+    let next_fds = k.tables.vacant().unwrap().identity();
+    assert_eq!(next_mm.0, mm.identity().0);
+    assert_eq!(next_fds.0, fds.identity().0);
+    assert!(next_mm.1 > mm.identity().1 && next_fds.1 > fds.identity().1);
     k.memory.assert_drained();
     k.fs.assert_drained();
 }

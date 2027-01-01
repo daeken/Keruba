@@ -248,8 +248,11 @@ slices before checking each address-space and file-table count against
 the task keys. Stopped tasks and suspended vfork parents still own their
 keys. A departed leader may retain its PID and task directory while a
 sibling continues, but has already surrendered both keys. The kernel
-checks process membership separately, cancels blocked waits and releases
-the remaining live references. It withdraws worker proc entries before
+checks process membership separately. [Thread teardown](../verification/resource-lifetime/README.md#detaching-a-thread)
+checks the local context and matching root, then removes membership and
+both references together. It clears the pending call before disposing of
+any final objects. A private file table can close before process exit.
+A vfork child can keep the old address space live across exec. It withdraws worker proc entries before
 their leaders. The [resource proof](../verification/resource-lifetime/README.md)
 covers the count and generation check on each supplied list and the
 effect of changing one owner. The connection to the real task table

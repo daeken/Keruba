@@ -7,7 +7,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linked_checks import verify
 
 SOURCE = Path("kernel/linux/src/resources/lifetime.rs")
+DETACH = Path("kernel/linux/src/resources/detach.rs")
+MEMBERS = Path("kernel/linux/src/process/members.rs")
 PROOF = Path("verification/resource-lifetime/proof.rs")
+DETACH_MUTATIONS = (
+    (DETACH, "accept a remote thread", " || context.is_none()", ""),
+    (DETACH, "skip the VM slot bound", "mm.slot >= TASKS || ", ""),
+    (DETACH, "skip the descriptor slot bound", " || fds.slot >= TASKS", ""),
+    (DETACH, "ignore a stale VM key", "|| !spaces.entries[mm.slot].live_key(mm.generation)", ""),
+    (DETACH, "ignore a stale file table", "|| !tables.entries[fds.slot].live_key(fds.generation)", ""),
+    (DETACH, "retire the leader instead", "members.retire(slot)?", "members.retire(0)?"),
+    (DETACH, "release the wrong VM slot", "spaces.entries[mm.slot].release", "spaces.entries[0].release"),
+    (DETACH, "release the wrong file slot", "tables.entries[fds.slot].release", "tables.entries[0].release"),
+    (DETACH, "forget to clear the registers", "*context = None;", ""),
+    (DETACH, "clear a refused thread", "return None;", "*context = None; return None;"),
+    (DETACH, "forget the membership change", "*members = remaining;", ""),
+    (DETACH, "keep the old VM key", "*mm = Key::NONE;", ""),
+    (DETACH, "keep the old descriptor key", "*fds = Key::NONE;", ""),
+    (DETACH, "use another vacant index", "slot: TASKS,", "slot: 0,"),
+    (DETACH, "lose a final VM", "Detached { vm, files,", "Detached { vm: None, files,"),
+    (DETACH, "lose a final file table", "Detached { vm, files,", "Detached { vm, files: None,"),
+    (DETACH, "confuse a process with a file table",
+     "Some(Detached { vm, files, last_thread: remaining.is_empty() })",
+     "Some(Detached { last_thread: files.is_some(), vm, files })"),
+    (DETACH, "confuse a process with a VM", "Some(Detached { vm, files, last_thread: remaining.is_empty() })",
+     "Some(Detached { last_thread: vm.is_some(), vm, files })"),
+)
+
 MUTATIONS = (
     (SOURCE, "reuse a slot with one reference", "if self.refs != 0", "if self.refs > 1"),
     (SOURCE, "wrap the generation", "self.generation.checked_add(1)",
@@ -32,4 +58,12 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "resources::tests::", 7)
+    check = "resources::tests::"
+    extras = (DETACH, MEMBERS)
+    verify(SOURCE, PROOF, MUTATIONS + DETACH_MUTATIONS, check, 9, extra_sources=extras,
+           extra_filters=("process::tests::limits::", "scheduler::worker_tests::"))
+    # The entry theorems are generic over the slot count. The composition
+    # indexes the actual fixed-size pools, so exercise both table widths.
+    verify(SOURCE, PROOF, DETACH_MUTATIONS, check, 9, cfg="server_root",
+           profile=("--features", "image,server-root", "--bin", "keruba-linux"),
+           extra_sources=extras)

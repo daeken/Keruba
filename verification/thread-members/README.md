@@ -47,7 +47,9 @@ or a correspondence between the guest binary and the Rust source.
 
 [Shutdown](../../kernel/linux/src/process.rs) compares the live task table
 with each occupied process and checks the [resource pools](../resource-lifetime/README.md)
-separately. These checks can detect disagreement at the observation point.
+separately. [Detaching a thread](../resource-lifetime/README.md#detaching-a-thread)
+composes this membership removal with the actual context and both keys.
+The caller still supplies the task fields and the correct process.
 The end-to-end lifetime obligation remains open under `PO-M4-THREADS`.
 
 ## Reproduce

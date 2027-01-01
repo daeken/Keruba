@@ -363,6 +363,13 @@ impl Memory {
             "stale address space"
         );
     }
+    /// Stopped threads and vfork parents also retire during shutdown.
+    /// They must have their registers and live root back, just like runners.
+    pub fn check_release(&self, thread: &ThreadContext, space: &Space) {
+        assert_eq!(thread.binding, space.key);
+        self.authorize(space);
+    }
+
     pub fn bind(&mut self, space: Space, regs: Registers) -> Context {
         self.authorize(&space);
         Context {
