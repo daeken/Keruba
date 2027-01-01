@@ -47,6 +47,7 @@ following revisions. Each linked suite can run several profiles.
 | [`6b25df4`](../verification/results/6b25df4.json) | 30 | 965 | 396 | 477 |
 | [`a62c714`](../verification/results/a62c714.json) | 31 | 1,038 | 463 | 524 |
 | [`e740d5b`](../verification/results/e740d5b.json) | 33 | 1,152 | 623 | 694 |
+| [`9e1ddfb`](../verification/results/9e1ddfb.json) | 33 | 1,160 | 645 | 715 |
 
 At `0b05d02` the full run stopped at a boot geometry host test. An
 early image-size check in the small kernel returned `Image` before
