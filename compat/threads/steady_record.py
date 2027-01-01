@@ -130,6 +130,8 @@ def collect(directory, build):
 # the storage host have separate records and device measurements.
 RUNS = {
     'ram-plain-x4': 'b21de3331263dd157cff62678af9a4fc1a080916487a372e5e0508459a68c3ba',
+    'raid-plain-x4': '18e7bbbb60b86921d4b8f00dd92fc620695e90290b85222d30880a60b69e8bc4',
+    'raid-timed-x4': '6d1138ce11f646639f34ba5d7605434f18292a2582cea3de10d695b2826af0ce',
 }
 
 
