@@ -153,6 +153,18 @@ class Reclamation(unittest.TestCase):
                     '0ae735504379663544bd104c3fd0db00e1f172472efd7f3b947ab12006008415',
                 ),
             },
+            '6760b70': {
+                'aarch64': (
+                    '62d448eea748f329f0644aa3a8428e3abe1a060e3ef529fafe1546410ea1f07d',
+                    '8be909fe251ee7088ef987e24251f446607616aa6dfdba4097c6fa60635527c3',
+                    '4bc7f9721acf6be6feaedc9a2e5c7e8e1d5d62a47f388b52b3a9049b1f041900',
+                ),
+                'x86_64': (
+                    'f2213c26d37436f336c13598bebe759a50d62f6054a080d02da1c2afb737e093',
+                    '6202eb09746294610e3330d411a07992415c93e5b322f49ddc29df4b2319b6df',
+                    '1acd2fa864ab12ae799bec1c6efbffe7229dd382def1484b2c2f4d47dd595583',
+                ),
+            },
         }
         for revision, pins in revisions.items():
             for arch, pin in pins.items():

@@ -226,9 +226,9 @@ live sample matched the zero-batch control in all ten pools, with 303
 private frames on Arm and 304 on x86-64. All 12 diagnostic boots recorded
 zero limit errors.
 
-[Four later revisions](../diagnostics/README.md#reclaiming-resources-after-thread-batches)
-passed another 144 boots and independent replay, through the robust list
-change at `51754dc`. The 48 diagnostic boots kept the same final counts,
+[Five later revisions](../diagnostics/README.md#reclaiming-resources-after-thread-batches)
+passed another 180 boots and independent replay, through the futex
+change at `6760b70`. The 60 diagnostic boots kept the same final counts,
 including the two private frames already present in each empty control.
 The test reads the final counts before the kernel drains user resources.
 

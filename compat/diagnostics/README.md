@@ -140,8 +140,8 @@ Private frames went from 301 to 303 on Arm and from 302 to 304 on
 x86-64 in the zero-, one- and 32-batch boots. All 24 diagnostic boots
 recorded zero resource-limit errors.
 
-We repeated those 72 boots after changes to shared exec and robust
-mutex cleanup. All 72 passed again, including replay of the raw logs.
+We repeated the tests after changes to shared exec, robust mutex cleanup
+and futex restart. All 108 boots passed, including replay of the raw logs.
 The twelve diagnostic boots per revision matched the same control
 counts in all ten pools and recorded no resource-limit errors.
 
@@ -149,6 +149,7 @@ counts in all ten pools and recorded no resource-limit errors.
 | --- | --- | --- |
 | Shared exec at `e025172` | [18 boots](../results/thread-reclamation-e025172/aarch64.json) | [18 boots](../results/thread-reclamation-e025172/x86_64.json) |
 | Robust list at `51754dc` | [18 boots](../results/thread-reclamation-51754dc/aarch64.json) | [18 boots](../results/thread-reclamation-51754dc/x86_64.json) |
+| Futex restart at `6760b70` | [18 boots](../results/thread-reclamation-6760b70/aarch64.json) | [18 boots](../results/thread-reclamation-6760b70/x86_64.json) |
 
 ## What the record means
 
