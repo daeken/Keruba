@@ -370,7 +370,6 @@ spec fn enrollment(last: u64, request: Request, observed: u32, now: Clock)
             bits: request.bits,
             sequence: next,
             deadline: end,
-            restartable: !(request.timeout.is_some() && !request.absolute),
             result: None,
         }), next, Err(RETRY))
     }

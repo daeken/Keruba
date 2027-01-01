@@ -96,8 +96,9 @@ impl Kernel<'_> {
         wait.result.is_some()
     }
 
-    /// A caught signal removes the enrollment. Untimed waits and waits with
-    /// an absolute deadline may re-enter at the original syscall instruction.
+    /// A caught signal removes the enrollment. With SA_RESTART only an
+    /// untimed wait may re-enter at the original syscall instruction.
+    /// Both relative and absolute timed waits return EINTR to the caller.
     pub(crate) fn cancel_futex(&mut self) -> bool {
         enrollment::cancel(&mut self.task_mut().pending.futex)
     }

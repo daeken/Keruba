@@ -66,7 +66,6 @@ mod tests {
             sequence,
             deadline: None,
             result: None,
-            restartable: true,
         });
     }
 
@@ -115,12 +114,13 @@ mod tests {
                 nanos: 17 + index as u64,
                 realtime: true,
             });
-            wait.restartable = false;
         }
         assert_eq!(transfer(&mut tasks, &mut last, FROM, TO, 0, 10, NOW), Ok(2));
         assert_eq!(get(&tasks, 1).result, Some(Err(TIMEOUT)));
         assert_eq!(get(&tasks, 2).result, None);
-        assert!(!get(&tasks, 2).restartable);
+        let mut moved = Some(get(&tasks, 2));
+        assert!(!super::super::enrollment::cancel(&mut moved));
+        assert!(moved.is_none());
         assert_eq!(last, 5);
         let later = Clock {
             monotonic: 15,

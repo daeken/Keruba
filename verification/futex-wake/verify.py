@@ -126,8 +126,8 @@ MUTATIONS = (
     (TRANSFER, 'reuse the old source sequence', 'wait.sequence = *last;', ''),
     (TRANSFER, 'reset the deadline', 'wait.sequence = *last;', 'wait.sequence = *last; wait.deadline = None;'),
     (TRANSFER, 'lose the wake mask', 'wait.sequence = *last;', 'wait.sequence = *last; wait.bits = 0;'),
-    (TRANSFER, 'restart a moved relative wait', 'wait.sequence = *last;',
-     'wait.sequence = *last; wait.restartable = true;'),
+    (TRANSFER, 'complete a moved wait', 'wait.sequence = *last;',
+     'wait.sequence = *last; wait.result = Some(Ok(0));'),
     (TRANSFER, 'skip expiration before counting', 'expire_all(tasks, now);', ''),
     (TRANSFER, 'include woken slots in the move count', 'waiting - wake', 'waiting'),
     (TRANSFER, 'ignore move limit', 'remaining < move_limit', 'true'),
@@ -141,7 +141,7 @@ MUTATIONS = (
     (ENROLL, 'enroll despite a changed word', 'if observed != request.expected', 'if false'),
     (ENROLL, 'repeat a sequence number', 'last.checked_add(1)', 'last.checked_add(0)'),
     (ENROLL, 'ignore relative start', 'now.monotonic.saturating_add(nanos)', 'nanos'),
-    (ENROLL, 'restart a relative timeout', 'request.timeout.is_none() || request.absolute', 'true'),
+    (ENROLL, 'restart a timed wait', 'Some(wait) => wait.deadline.is_none(),', 'Some(wait) => true,'),
     (ENROLL, 'drop the waiter bitset', 'bits: request.bits,', 'bits: 0,'),
     (ENROLL, 'park an expired wait', 'expire(&mut wait, now);\n                if let Some(done) = wait.result {\n                    return done;',
      'if let Some(done) = wait.result {\n                    return done;'),
@@ -149,7 +149,7 @@ MUTATIONS = (
     (ENROLL, 'omit sequence advance', '*last = sequence;', '*last = *last;'),
     (ENROLL, 'return a stale completion', '*slot = None;', '*slot = Some(wait);'),
     (ENROLL, 'leave a canceled wait enrolled', 'match slot.take()', 'match *slot'),
-    (ENROLL, 'discard the restart policy', 'Some(wait) => wait.restartable,', 'Some(wait) => false,'),
+    (ENROLL, 'lose an untimed restart', 'Some(wait) => wait.deadline.is_none(),', 'Some(wait) => false,'),
     (SOURCE, 'wake only once even for a larger limit', 'while [delivered < limit]',
      'while [delivered < limit && delivered == 0]'),
     (SOURCE, 'lose a partial wake count', 'return delivered;', 'return 0;'),
@@ -173,7 +173,7 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 35, extra_sources=(ENROLL, TRANSFER, OWNER, LIST),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 36, extra_sources=(ENROLL, TRANSFER, OWNER, LIST),
            extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_'))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 19, cfg='server_root', extra_sources=(ENROLL, TRANSFER, OWNER, LIST),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 20, cfg='server_root', extra_sources=(ENROLL, TRANSFER, OWNER, LIST),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))

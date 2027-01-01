@@ -875,7 +875,7 @@
       "use": "The wait path works from a copied word and clock samples. The caller controls copying, signal delivery and serialization.",
       "scope": "kernel/linux/src/futex/enrollment.rs, the copied futex word, clock sample, sequence counter and one task's wait slot",
       "status": "verified",
-      "claim": "A mismatched word, exhausted counter or expired deadline leaves an empty slot and consumes no sequence. Successful enrollment increments the sequence without wrapping and publishes a pending wait with its exact identity, mask, deadline and restart flag. Retry preserves an unfinished wait or consumes its first result. Cancellation clears the slot and returns its restart flag. The caller supplies the snapshot and excludes intervening access.",
+      "claim": "A mismatched word, exhausted counter or expired deadline leaves an empty slot and consumes no sequence. Successful enrollment increments the sequence without wrapping and publishes a pending wait with its exact identity, mask and deadline. Retry preserves an unfinished wait or consumes its first result. Cancellation clears the slot and permits restart exactly when it held an untimed wait. The caller supplies the snapshot and excludes intervening access.",
       "check": "python3 -B verification/futex-wake/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },

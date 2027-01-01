@@ -15,8 +15,11 @@ monotonic time plus the supplied offset. Retrying a pending wait leaves
 it unchanged until its deadline. A recorded success or timeout takes
 precedence over all later clock samples. Retry consumes the result and
 clears the slot. Cancellation clears the slot and reports whether the
-original wait was untimed or absolute. The signal path decides whether
-to restart the syscall.
+wait had no deadline. The signal path can restart an untimed wait
+when the handler requests `SA_RESTART`. After a caught signal, a wait
+with either kind of timeout must return `EINTR`. This result follows
+from the saved deadline, so there is no separate flag that could fall
+out of sync when the kernel moves a waiter.
 
 ## Selecting a waiter
 
@@ -62,7 +65,7 @@ decoded limits and one clock sample.
   or changing the waiter.
 - For distinct keys, change only the destination identity and sequence.
   The proof compares entire projected tasks, including the deadline,
-  restart flag, bitset and pending result. Each moved waiter gets a
+  bitset and pending result. Each moved waiter gets a
   distinct sequence greater than the incoming counter. Given that the
   caller's counter covers all previous enrollments, existing destination
   waiters therefore keep their places ahead of the moved waiters.

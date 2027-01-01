@@ -22,7 +22,6 @@ macro_rules! wait_source {
                 sequence: u64,
                 bits: u32,
                 deadline: Option<Deadline>,
-                restartable: bool,
                 result: Option<Result<usize, i32>>,
             }
         }
@@ -77,7 +76,6 @@ macro_rules! wait_source {
                     sequence,
                     bits: request.bits,
                     deadline,
-                    restartable: request.timeout.is_none() || request.absolute,
                     result: None,
                 };
                 expire(&mut wait, now);
@@ -113,12 +111,12 @@ macro_rules! wait_source {
             pub(super) fn cancel(slot: &mut Option<Wait>) -> (out: bool)
             [
                 ensures final(slot).is_none(),
-                    out == (old(slot).is_some() && old(slot).unwrap().restartable),
+                    out == (old(slot).is_some() && old(slot).unwrap().deadline.is_none()),
             ]
             {
                 match slot.take() {
                     None => false,
-                    Some(wait) => wait.restartable,
+                    Some(wait) => wait.deadline.is_none(),
                 }
             }
         }
@@ -216,6 +214,26 @@ mod tests {
     }
 
     #[test]
+    fn only_an_untimed_wait_can_restart_after_a_caught_signal() {
+        let mut slot = None;
+        let mut last = 0;
+        for (absolute, realtime) in [(false, false), (true, false), (true, true)] {
+            for timeout in [None, Some(99)] {
+                let mut req = request(timeout);
+                req.absolute = absolute;
+                req.realtime = realtime;
+                assert_eq!(
+                    enroll(&mut slot, &mut last, req, 19, clock(1, 7)),
+                    Err(RETRY)
+                );
+                assert_eq!(cancel(&mut slot), timeout.is_none());
+                assert!(slot.is_none());
+                assert!(!cancel(&mut slot));
+            }
+        }
+    }
+
+    #[test]
     fn a_result_already_published_wins_even_if_the_clock_changes_before_resume() {
         let mut slot = None;
         let mut last = 0;
@@ -228,7 +246,7 @@ mod tests {
                 Err(RETRY)
             );
             let wait = slot.as_mut().unwrap();
-            assert!(wait.restartable);
+            assert!(wait.deadline.is_some());
             wait.result = result;
             let later = clock(1, u64::MAX);
             expire(wait, later);

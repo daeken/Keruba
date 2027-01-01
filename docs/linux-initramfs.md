@@ -439,8 +439,12 @@ each user entry starts a fresh quantum of about 2 ms.
 [Deferred calls](../kernel/linux/src/blocking.rs) retain their native
 number and scalar arguments together with the decoded operation,
 deadline, temporary signal mask and futex enrollment as needed.
-Both ABIs use the same restart policy. Only a call with no completed
-transfer can be deferred. Retries
+Both ABIs use the same restart policy. If a signal handler interrupts
+a futex wait, `SA_RESTART` lets an untimed wait re-enter the original
+call and compare the word again. An interrupted wait with a relative or
+absolute deadline returns `EINTR` even with `SA_RESTART`. A blocked call
+retried by the scheduler keeps its original deadline.
+Only a call with no completed transfer can be deferred. Retries
 that use descriptors or buffers resolve and check them again. After a
 full pass with all live calls blocked, the scheduler waits for a short
 timer tick, polling serial and optional devices again about 2 ms later.

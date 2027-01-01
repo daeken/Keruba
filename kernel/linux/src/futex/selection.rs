@@ -191,7 +191,6 @@ mod tests {
                 sequence,
                 bits,
                 deadline: None,
-                restartable: true,
                 result,
             });
         };
@@ -272,7 +271,6 @@ mod tests {
                 sequence,
                 bits,
                 deadline,
-                restartable: true,
                 result: None,
             });
         }
