@@ -276,7 +276,7 @@ fn tmpfs_enforces_file_data_and_inode_limits() {
 }
 
 #[test]
-#[cfg(not(feature = "large-root"))]
+#[cfg(not(any(feature = "large-root", keruba_dynamic_disk)))]
 fn default_disk_profile_keeps_one_tmpfs_mount_slot() {
     let mut disk = image(256);
     let mut fs = Vfs::new(&mut []);

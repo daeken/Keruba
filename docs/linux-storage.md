@@ -2,7 +2,12 @@
 
 Keruba can boot an unmodified static BusyBox from a writable ext4 root.
 The AArch64 build also boots [Alpine with OpenRC](../compat/alpine/README.md).
-The default build can mount one tmpfs over a directory on the disk.
+The fixed disk build can mount one tmpfs over a directory on the disk.
+The `dynamic-disk` build grows the table as mounts arrive. Each has its
+own optional inode and byte quotas. Unmount returns the device minor and
+slot for reuse. The next mount gets a new identity. A hosted test keeps
+260 mounts live at once and checks that their limits remain independent.
+The device format reserves 20 bits for the minor number.
 The Arm Ubuntu builds support up to 16 mounts backed by the tmpfs tables,
 including the small sysfs and cgroup views used at boot.
 It can also boot from RAM and mount ext4 as a separate data disk. Files

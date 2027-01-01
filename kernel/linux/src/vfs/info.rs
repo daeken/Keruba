@@ -138,6 +138,9 @@ pub enum Writable {
     Comm(usize),
 }
 
+#[cfg(feature = "disk")]
+pub(super) const TMPFS_MOUNT_ID_BASE: u64 = 16;
+
 /// Namespace-local identity shared by stat, statx and proc mountinfo.
 #[cfg(feature = "disk")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,7 +164,12 @@ impl Vfs<'_> {
         } else if self.in_devpts(node, pts) {
             (5, pts == Some(node), 0, 3)
         } else if let Some(m) = self.tmpfs_for(node) {
-            (16 + u64::from(m.id()), m.root == node, 0, m.id())
+            (
+                TMPFS_MOUNT_ID_BASE + u64::from(m.id()),
+                m.root == node,
+                0,
+                m.minor(),
+            )
         } else if self.on_ext4(node) {
             (2, self.ext4_root() == Some(node), disk::VDA_MAJOR, 0)
         } else {

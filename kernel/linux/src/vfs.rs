@@ -439,9 +439,9 @@ pub struct Vfs<'a> {
     proc_alias: [u8; 26],
     proc_caller: Option<Node>,
     #[cfg(feature = "disk")]
-    tmpfs: [Option<tmpfs::Mount>; tmpfs::SLOTS],
+    tmpfs: tmpfs::Mounts,
     #[cfg(feature = "disk")]
-    next_tmpfs_id: u32,
+    next_tmpfs_id: tmpfs::MountId,
     #[cfg(feature = "disk")]
     disk: Option<disk::Mount>,
     // One slot per live inode, shared by all hard links. Proc entries
@@ -551,7 +551,7 @@ impl<'a> Vfs<'a> {
             proc_alias: [0; 26],
             proc_caller: None,
             #[cfg(feature = "disk")]
-            tmpfs: [const { None }; tmpfs::SLOTS],
+            tmpfs: tmpfs::EMPTY_MOUNTS,
             #[cfg(feature = "disk")]
             next_tmpfs_id: tmpfs::FIRST_ID,
             #[cfg(feature = "disk")]

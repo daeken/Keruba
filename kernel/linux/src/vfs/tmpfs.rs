@@ -4,6 +4,10 @@ use super::*;
 use crate::layout::{PAGE, RAM};
 
 mod allocate;
+#[cfg(keruba_dynamic_disk)]
+mod mounts;
+#[cfg(keruba_dynamic_disk)]
+pub(super) use mounts::Mounts;
 
 pub const S_IFSOCK: u32 = 0o140000;
 pub const MS_NOATIME: usize = 1 << 10;
@@ -20,12 +24,37 @@ pub const FLAGS: usize = MS_NOSUID
     } else {
         0
     };
+#[cfg(not(keruba_dynamic_disk))]
 pub const SLOTS: usize = if cfg!(feature = "large-root") { 16 } else { 1 };
+#[cfg(not(keruba_dynamic_disk))]
 const _: () = assert!(SLOTS <= u8::MAX as usize);
+#[cfg(not(keruba_dynamic_disk))]
 pub(super) type Slot = core::num::NonZeroU8;
+#[cfg(keruba_dynamic_disk)]
+pub(super) type Slot = core::num::NonZeroU32;
+#[cfg(not(keruba_dynamic_disk))]
+pub(super) type MountId = u32;
+#[cfg(keruba_dynamic_disk)]
+pub(super) type MountId = u64;
+#[cfg(not(keruba_dynamic_disk))]
+pub(super) type Mounts = [Option<Mount>; SLOTS];
+#[cfg(not(keruba_dynamic_disk))]
+pub(super) const EMPTY_MOUNTS: Mounts = [const { None }; SLOTS];
+#[cfg(keruba_dynamic_disk)]
+pub(super) const EMPTY_MOUNTS: Mounts = Mounts::EMPTY;
+
 // Anonymous minors 1 through 3 belong to the RAM root, proc and devpts.
-pub(super) const FIRST_ID: u32 = 4;
-const MAX_ID: u32 = (1 << 20) - 1;
+const FIRST_MINOR: u32 = 4;
+const MAX_MINOR: u32 = (1 << 20) - 1;
+pub(super) const FIRST_ID: MountId = FIRST_MINOR as MountId;
+#[cfg(not(keruba_dynamic_disk))]
+const MAX_ID: MountId = MAX_MINOR;
+#[cfg(keruba_dynamic_disk)]
+const MAX_ID: MountId = MountId::MAX - info::TMPFS_MOUNT_ID_BASE;
+
+fn slot_index(slot: Slot) -> usize {
+    slot.get() as usize - 1
+}
 const EOPNOTSUPP: i32 = 95;
 
 #[derive(Clone, Copy, Default)]
@@ -125,7 +154,7 @@ pub struct Mount {
     pub mode: u32,
     pub(super) covered: Option<Node>,
     pub(super) slot: Slot,
-    id: u32,
+    id: MountId,
     readonly: bool,
     label: Name,
 }
@@ -136,8 +165,14 @@ impl Mount {
     }
 
     /// Stable for the life of this mount, including across slot reuse.
-    /// Also serves as the anonymous device minor.
-    pub fn id(&self) -> u32 {
+    pub fn id(&self) -> MountId {
+        self.id
+    }
+
+    pub(super) fn minor(&self) -> u32 {
+        #[cfg(keruba_dynamic_disk)]
+        return self.slot.get() + FIRST_MINOR - 1;
+        #[cfg(not(keruba_dynamic_disk))]
         self.id
     }
 
@@ -169,15 +204,30 @@ impl Vfs<'_> {
     }
 
     pub fn tmpfs_mounts(&self) -> impl Iterator<Item = &Mount> {
-        self.tmpfs
-            .iter()
-            .flatten()
-            .filter(|mount| mount.covered.is_some())
+        #[cfg(keruba_dynamic_disk)]
+        let mounts = self.tmpfs.iter();
+        #[cfg(not(keruba_dynamic_disk))]
+        let mounts = self.tmpfs.iter().flatten();
+        mounts.filter(|mount| mount.covered.is_some())
     }
 
     pub fn tmpfs_for(&self, node: Node) -> Option<&Mount> {
         let slot = self.inode(node).ok()?.tmpfs?;
-        self.tmpfs[usize::from(slot.get()) - 1].as_ref()
+        self.tmpfs_at_slot(slot)
+    }
+
+    fn tmpfs_at_slot(&self, slot: Slot) -> Option<&Mount> {
+        #[cfg(keruba_dynamic_disk)]
+        return self.tmpfs.get(slot);
+        #[cfg(not(keruba_dynamic_disk))]
+        self.tmpfs[slot_index(slot)].as_ref()
+    }
+
+    fn tmpfs_at_slot_mut(&mut self, slot: Slot) -> Option<&mut Mount> {
+        #[cfg(keruba_dynamic_disk)]
+        return self.tmpfs.get_mut(slot);
+        #[cfg(not(keruba_dynamic_disk))]
+        self.tmpfs[slot_index(slot)].as_mut()
     }
 
     pub fn tmpfs_covering(&self, node: Node) -> Option<&Mount> {
@@ -255,6 +305,7 @@ impl Vfs<'_> {
         flags: usize,
         options: Options,
     ) -> Result<Node> {
+        #[cfg(not(keruba_dynamic_disk))]
         let mount_index = self.tmpfs.iter().position(Option::is_none).ok_or(EBUSY)?;
         if label.contains(&0) {
             return Err(EINVAL);
@@ -281,11 +332,14 @@ impl Vfs<'_> {
             .min(MAX_INODES);
         #[cfg(keruba_dynamic_disk)]
         let inodes = options.inodes.unwrap_or(0);
+        #[cfg(keruba_dynamic_disk)]
+        let slot = self.tmpfs.reserve_slot()?;
         let (index, root) = self.vacant_inode()?;
         let id = self.next_tmpfs_id;
         if id > MAX_ID {
             return Err(EOVERFLOW);
         }
+        #[cfg(not(keruba_dynamic_disk))]
         let slot = Slot::new((mount_index + 1) as u8).expect("bounded tmpfs slot");
         self.publish_inode(
             index,
@@ -305,7 +359,7 @@ impl Vfs<'_> {
                 ..Inode::EMPTY
             },
         );
-        self.tmpfs[mount_index] = Some(Mount {
+        let mount = Mount {
             root,
             kind: Kind::Tmpfs,
             covered: attachment.map(|(covered, _)| covered),
@@ -321,7 +375,13 @@ impl Vfs<'_> {
             slot,
             id,
             readonly: false,
-        });
+        };
+        #[cfg(keruba_dynamic_disk)]
+        self.tmpfs.insert(mount);
+        #[cfg(not(keruba_dynamic_disk))]
+        {
+            self.tmpfs[mount_index] = Some(mount);
+        }
         self.next_tmpfs_id = id + 1;
         Ok(root)
     }
@@ -435,8 +495,7 @@ impl Vfs<'_> {
             .tmpfs_for(root)
             .filter(|m| m.root == root)
             .ok_or(EINVAL)?;
-        let index = usize::from(mount.slot.get()) - 1;
-        self.tmpfs[index].as_mut().ok_or(EINVAL)
+        self.tmpfs_at_slot_mut(mount.slot).ok_or(EINVAL)
     }
 
     pub fn umount_tmpfs(&mut self, root: Node) -> Result<()> {
@@ -496,7 +555,12 @@ impl Vfs<'_> {
                 };
             }
         }
-        self.tmpfs[usize::from(slot.get()) - 1] = None;
+        #[cfg(keruba_dynamic_disk)]
+        self.tmpfs.remove(slot);
+        #[cfg(not(keruba_dynamic_disk))]
+        {
+            self.tmpfs[slot_index(slot)] = None;
+        }
     }
 
     #[cfg(keruba_dynamic_disk)]
@@ -508,8 +572,7 @@ impl Vfs<'_> {
     ) {
         // The unmounted root is published before its mount record is
         // installed. Initial counters include the new root directly.
-        if let Some(mount) = slot.and_then(|slot| self.tmpfs[usize::from(slot.get()) - 1].as_mut())
-        {
+        if let Some(mount) = slot.and_then(|slot| self.tmpfs_at_slot_mut(slot)) {
             mount.used_inodes = mount.used_inodes - before.0 + after.0;
             mount.used_pages = mount.used_pages - before.1.div_ceil(PAGE) + after.1.div_ceil(PAGE);
         }
@@ -517,9 +580,7 @@ impl Vfs<'_> {
 
     #[cfg(keruba_dynamic_disk)]
     fn tmpfs_used(&self, slot: Slot, except: Option<usize>) -> (usize, usize) {
-        let mount = self.tmpfs[usize::from(slot.get()) - 1]
-            .as_ref()
-            .expect("live tmpfs mount");
+        let mount = self.tmpfs_at_slot(slot).expect("live tmpfs mount");
         if let Some(inode) = except
             .and_then(|i| self.inodes.get(i))
             .filter(|i| i.tmpfs == Some(slot))
@@ -575,9 +636,7 @@ impl Vfs<'_> {
 
     #[cfg(keruba_dynamic_disk)]
     pub(super) fn check_tmpfs_new_link(&self, slot: Slot) -> Result<()> {
-        let mount = self.tmpfs[usize::from(slot.get()) - 1]
-            .as_ref()
-            .expect("live mount");
+        let mount = self.tmpfs_at_slot(slot).expect("live mount");
         // Shmem accounts the inode once and each additional hard link as
         // an inode allocation. The initial link of a tmpfile is included.
         if mount.inodes != 0 && mount.used_inodes >= mount.inodes {
@@ -601,9 +660,7 @@ impl Vfs<'_> {
     }
 
     pub(super) fn tmpfs_data_limit(&self, slot: Slot, index: usize) -> usize {
-        let m = self.tmpfs[usize::from(slot.get()) - 1]
-            .as_ref()
-            .expect("live mount");
+        let m = self.tmpfs_at_slot(slot).expect("live mount");
         let (_, used_pages) = self.tmpfs_used(slot, Some(index));
         (m.pages - used_pages) * PAGE
     }
@@ -855,6 +912,114 @@ mod dynamic_tests {
                 ..OpenOptions::default()
             },
         )
+    }
+
+    #[test]
+    fn many_tmpfs_mounts_keep_their_paths_and_reuse_device_slots() {
+        const COUNT: usize = 260;
+        let mut fs = Vfs::new_disk_heap(|| (64 << 20, 64 << 20));
+        let mut disk = crate::ext4::tests::image(1024);
+        let root = fs.mkdir(ROOT, b"disk", 0o755, 0).unwrap();
+        fs.mount_ext4(root, &mut disk, false).unwrap();
+        fs.next_tmpfs_id = u64::from(MAX_MINOR) - 2;
+        let quota = Options::parse(b"nr_inodes=4,size=4k").unwrap();
+        let mut mounts = std::vec::Vec::new();
+        let mut minors = std::collections::BTreeSet::new();
+        for n in 0..COUNT {
+            let name = std::format!("m{n}");
+            let covered = fs.mkdir(root, name.as_bytes(), 0o755, 0).unwrap();
+            if n == 1 {
+                let original = create(&mut fs, covered, b"original").unwrap();
+                fs.release(original).unwrap();
+            }
+            fs.mount_tmpfs(covered, name.as_bytes(), 0, quota).unwrap();
+            let node = fs.chdir(root, name.as_bytes()).unwrap();
+            let identity = fs.mount_identity(node, None);
+            assert!(minors.insert(identity.minor));
+            assert_eq!(fs.statfs(node).unwrap().free_files, 3);
+            assert_eq!(fs.chdir(node, b".."), Ok(root));
+            mounts.push((name, covered, node, identity));
+        }
+        assert_eq!(fs.tmpfs_mounts().count(), COUNT);
+        assert_eq!(fs.umount_ext4(root, &mut disk, &mut []), Err(EBUSY));
+        let (_, covered, middle, old_id) = &mounts[1];
+        let (_, _, last, last_id) = mounts.last().unwrap();
+        assert!(last_id.minor > u32::from(u8::MAX));
+        assert!(last_id.id > u64::from(MAX_MINOR));
+
+        let inside = fs.mkdir(*middle, b"inside", 0o755, 0).unwrap();
+        let file = create(&mut fs, inside, b"held").unwrap();
+        fs.write(file, 0, b"data", false).unwrap();
+        assert_eq!(fs.statfs(*middle).unwrap().free, 0);
+        assert_eq!(fs.statfs(*last).unwrap().free, 1);
+        assert_eq!(fs.link(file, *last, b"foreign"), Err(18));
+        assert_eq!(fs.lookup(ROOT, b"disk/m1/inside/held", false), Ok(file));
+        let mut path = [0; 64];
+        let len = fs.getcwd(inside, &mut path).unwrap();
+        assert_eq!(&path[..len], b"/disk/m1/inside\0");
+        assert_eq!(fs.umount_tmpfs(*middle), Err(EBUSY));
+        fs.release(file).unwrap();
+        fs.umount_tmpfs(*middle).unwrap();
+        assert_eq!(fs.stat(*middle), Err(ENOENT));
+        assert_eq!(fs.stat(file), Err(ENOENT));
+        assert_eq!(fs.chdir(root, b"m1"), Ok(*covered));
+        assert!(fs.lookup(root, b"m1/original", false).is_ok());
+
+        fs.mount_tmpfs(*covered, b"replacement", 0, quota).unwrap();
+        let replacement = fs.chdir(root, b"m1").unwrap();
+        let replacement_id = fs.mount_identity(replacement, None);
+        assert_ne!(replacement, *middle);
+        assert_eq!(replacement_id.minor, old_id.minor);
+        assert!(replacement_id.id > last_id.id);
+        assert_eq!(fs.statfs(replacement).unwrap().free_files, 3);
+        assert_eq!(fs.statfs(replacement).unwrap().free, 1);
+        assert_eq!(fs.tmpfs_mounts().count(), COUNT);
+
+        for (n, (name, _, node, identity)) in mounts.iter().enumerate() {
+            if n != 1 {
+                assert_eq!(fs.chdir(root, name.as_bytes()), Ok(*node));
+                assert_eq!(fs.mount_identity(*node, None), *identity);
+                fs.umount_tmpfs(*node).unwrap();
+            }
+        }
+        fs.umount_tmpfs(replacement).unwrap();
+        assert_eq!(fs.tmpfs_mounts().count(), 0);
+        assert!(fs.on_ext4(root));
+    }
+
+    #[test]
+    fn failed_mount_reservations_leave_the_cover_and_id_available() {
+        let mut fs = Vfs::new_disk_heap(|| (64 << 20, 64 << 20));
+        let mut disk = crate::ext4::tests::image(256);
+        let root = fs.mkdir(ROOT, b"disk", 0o755, 0).unwrap();
+        fs.mount_ext4(root, &mut disk, false).unwrap();
+        let covered = fs.mkdir(root, b"covered", 0o755, 0).unwrap();
+        let id = fs.next_tmpfs_id;
+        for reservations in [0, 1] {
+            dynamic::fail_after(reservations);
+            assert_eq!(
+                fs.mount_tmpfs(covered, b"test", 0, Options::default()),
+                Err(ENOSPC)
+            );
+            assert_eq!(fs.tmpfs_mounts().count(), 0);
+            assert_eq!(fs.chdir(root, b"covered"), Ok(covered));
+            assert_eq!(fs.next_tmpfs_id, id);
+        }
+        let generation = fs.last_inode_generation;
+        fs.last_inode_generation = PROC_STAT_INODE_BASE - 1;
+        assert_eq!(
+            fs.mount_tmpfs(covered, b"test", 0, Options::default()),
+            Err(EOVERFLOW)
+        );
+        assert_eq!(fs.chdir(root, b"covered"), Ok(covered));
+        assert_eq!(fs.next_tmpfs_id, id);
+        fs.last_inode_generation = generation;
+
+        fs.mount_tmpfs(covered, b"test", 0, Options::default())
+            .unwrap();
+        let node = fs.chdir(root, b"covered").unwrap();
+        assert_eq!(fs.tmpfs_for(node).unwrap().id(), id);
+        assert_eq!(fs.tmpfs_for(node).unwrap().minor(), FIRST_MINOR);
     }
 
     #[test]
