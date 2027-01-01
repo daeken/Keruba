@@ -1,121 +1,20 @@
 //! Single-word Linux futex calls (454–456) share the original queues.
 //! Translate only the 32-bit ABI. A typed wake with a zero limit checks
 //! its arguments but must not inherit the older wake-at-least-one rule.
-use super::arguments::{CMP_REQUEUE, PRIVATE, REALTIME, WAIT_BITSET, WAKE_BITSET};
-use super::{Kernel, Result, memory, prepare};
-
-const SIZE_U32: u32 = 2;
-const EINVAL: i32 = 22;
-
-fn scope(flags: u32) -> Result<u32> {
-    if flags & !PRIVATE != SIZE_U32 {
-        return Err(EINVAL);
-    }
-    Ok(flags & PRIVATE)
-}
-
-fn single(num: usize, a: [usize; 6]) -> Result<[usize; 6]> {
-    let private = scope(a[3] as u32)?;
-    // The second argument is a mask for wake and the expected value
-    // for wait. Both are unsigned long, but must fit the selected word.
-    if a[1] > u32::MAX as usize {
-        return Err(EINVAL);
-    }
-    if num == 454 {
-        let [address, mask, count, _, _, _] = a;
-        return Ok([address, (WAKE_BITSET | private) as usize, count, 0, 0, mask]);
-    }
-    let [address, value, mask, _, timeout, clock] = a;
-    if mask > u32::MAX as usize {
-        return Err(EINVAL);
-    }
-    let clock_flag = if timeout == 0 {
-        0
-    } else {
-        match clock as i32 {
-            0 => REALTIME,
-            1 => 0,
-            _ => return Err(EINVAL),
-        }
-    };
-    Ok([
-        address,
-        (WAIT_BITSET | private | clock_flag) as usize,
-        value,
-        timeout,
-        0,
-        mask,
-    ])
-}
-
-// The supported native ABIs both use 24-byte little-endian futex_waitv
-// descriptors. Requeue compares the first value. Both must fit the word.
-struct Word {
-    address: usize,
-    value: u32,
-    private: u32,
-}
-
-impl Word {
-    fn read(k: &Kernel<'_>, pointer: usize) -> Result<Self> {
-        let mut bytes = [0; 24];
-        k.copyin(pointer, &mut bytes)?;
-        let value = u64::from_le_bytes(bytes[..8].try_into().unwrap());
-        let address = u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize;
-        let flags = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
-        if value > u32::MAX as u64 || bytes[20..] != [0; 4] {
-            return Err(EINVAL);
-        }
-        Ok(Self {
-            address,
-            value: value as u32,
-            private: scope(flags)?,
-        })
-    }
-}
-
-fn requeue(k: &Kernel<'_>, a: [usize; 6]) -> Result<[usize; 6]> {
-    if a[1] as u32 != 0 {
-        return Err(EINVAL);
-    }
-    let src = Word::read(k, a[0])?;
-    let dst = Word::read(k, a[0].checked_add(24).ok_or(14)?)?;
-    if src.private != dst.private {
-        return Err(EINVAL);
-    }
-    Ok([
-        src.address,
-        (CMP_REQUEUE | src.private) as usize,
-        a[2],
-        a[3],
-        dst.address,
-        src.value as usize,
-    ])
-}
+use super::{Kernel, Result, enter_typed, memory};
 
 impl Kernel<'_> {
     pub(crate) fn typed_futex(&mut self, num: usize, a: [usize; 6]) -> Result<usize> {
-        // A parked wait already owns this turn, including a timeout or
-        // a completed wake. Do not reacquire descriptors on its behalf.
-        if self.task().pending.futex.is_some() {
-            return self.futex(a);
-        }
-        let request = match num {
-            454 | 455 => single(num, a)?,
-            456 => requeue(self, a)?,
-            _ => return Err(38),
-        };
-        if num == 454 && a[2] as u32 == 0 {
-            prepare(self, request, memory::USER_LIMIT)?;
-            return Ok(0);
-        }
-        self.futex(request)
+        enter_typed(self, num, a, memory::USER_LIMIT)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::futex::arguments::{
+        PRIVATE, REALTIME, SIZE_U32, WAIT_BITSET, WAKE_BITSET, scope, single,
+    };
+    const EINVAL: i32 = 22;
     const WORD: usize = (SIZE_U32 | PRIVATE) as usize;
 
     #[test]

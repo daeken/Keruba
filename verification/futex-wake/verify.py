@@ -9,6 +9,8 @@ from linked_checks import verify
 UPDATE = Path('kernel/linux/src/futex/wake_op.rs')
 SPEC = Path('verification/futex-wake/operation.rs')
 ENTRY = Path('kernel/linux/src/futex/entry.rs')
+TYPED = Path('kernel/linux/src/futex/typed_map.rs')
+TYPED_SPEC = Path('verification/futex-wake/typed.rs')
 ARGS = Path('kernel/linux/src/futex/arguments.rs')
 SOURCE = Path('kernel/linux/src/futex/selection.rs')
 ENROLL = Path('kernel/linux/src/futex/enrollment.rs')
@@ -35,6 +37,30 @@ READ = 'let request = prepare($reader!(k), a, limit);'
 SAMPLE = 'let now = k.futex_clock();'
 FRESH = READ + '\n                ' + SAMPLE
 MUTATIONS = (
+    (TYPED, 'accept a different futex width', 'if flags == SIZE_U32 {', 'if flags <= SIZE_U32 {'),
+    (TYPED, 'treat a private word as shared', 'Ok(PRIVATE)', 'Ok(0)'),
+    (TYPED, 'truncate a wide wake mask or wait value', 'a[1] > u32::MAX as usize', 'false'),
+    (TYPED, 'truncate a wide wait mask', 'a[2] > u32::MAX as usize', 'false'),
+    (TYPED, 'reverse the wake limit and mask', 'op, a[2], 0, 0, a[1]', 'op, a[1], 0, 0, a[2]'),
+    (TYPED, 'wait on the wake opcode', 'WAIT_BITSET | private | clock_flag', 'WAKE_BITSET | private | clock_flag'),
+    (TYPED, 'drop the absolute deadline', 'a[1], timeout, 0, a[2]', 'a[1], 0, 0, a[2]'),
+    (TYPED, 'read the clock selector for an untimed call', 'if timeout == 0 {', 'if false {'),
+    (TYPED, 'use monotonic for a realtime wait', '0 => REALTIME,', '0 => 0,'),
+    (TYPED, 'ignore a reserved field', 'word.reserved != 0', 'false'),
+    (TYPED, 'allow a wide requeue value', 'word.value > u32::MAX as u64', 'false'),
+    (TYPED, 'fetch the wrong descriptor', 'ops.descriptor(p)?', 'ops.descriptor(0)?'),
+    (TYPED, 'read a requeue descriptor despite call flags', 'if a[1] as u32 != 0 {', 'if false {'),
+    (TYPED, 'place the second descriptor at a different stride', 'checked_add(24)', 'checked_add(16)'),
+    (TYPED, 'return EINVAL on descriptor address overflow', 'None => return Err(14)', 'None => return Err(22)'),
+    (TYPED, 'allow mixed queue scopes', 'if private != other {', 'if false {'),
+    (TYPED, 'requeue unconditionally', 'CMP_REQUEUE | private', 'REQUEUE | private'),
+    (TYPED, 'switch the requeue counts', 'op, a[2], a[3], to', 'op, a[3], a[2], to'),
+    (TYPED, 'compare a constant instead of the source', 'to, expected as usize', 'to, 0'),
+    (ENTRY, 'read descriptors on a typed retry', 'if k.tasks[k.current].pending.futex.is_some()', 'if false'),
+    (ENTRY, 'lose the typed syscall number', 'typed_request($reader!(k), num, a)', 'typed_request($reader!(k), 455, a)'),
+    (ENTRY, 'wake a waiter with a zero typed count', 'if num == 454 && a[2] as u32 == 0', 'if false'),
+    (ENTRY, 'skip pointer and mask checks for a zero wake', 'prepare($reader!(k), mapped, limit)?;', ''),
+    (ENTRY, 'forward untranslated registers', 'enter(k, mapped, limit)', 'enter(k, a, limit)'),
     (RESTART, 'ignore the restart action flag', 'flags & SA_RESTART == 0', 'flags & SA_RESTART != 0'),
     (RESTART, 'treat any flag as restart', 'flags & SA_RESTART == 0', 'flags == 0'),
     (RESTART, 'restart an unrelated x86 operation', 'None => return false,', 'None => return true,'),
@@ -279,7 +305,7 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    sources = (ENTRY, ARGS, UPDATE, SPEC, ENROLL, RESTART, TRANSFER, OWNER, LIST)
+    sources = (ENTRY, TYPED, TYPED_SPEC, ARGS, UPDATE, SPEC, ENROLL, RESTART, TRANSFER, OWNER, LIST)
     verify(SOURCE, PROOF, MUTATIONS, 'futex::', 51, extra_sources=sources,
            extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_', 'blocking::tests::'))
     verify(SOURCE, PROOF, MUTATIONS, 'futex::', 28, cfg='server_root', extra_sources=sources,

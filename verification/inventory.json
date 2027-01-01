@@ -1045,15 +1045,17 @@
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/futex.rs", "anchor": "enter(self, a, memory::USER_LIMIT)"},
+        {"path": "kernel/linux/src/futex/typed.rs", "anchor": "enter_typed(self, num, a, memory::USER_LIMIT)"},
+        {"path": "kernel/linux/src/futex/entry.rs", "anchor": "let mapped = typed_request("},
         {"path": "kernel/linux/src/futex/entry.rs", "anchor": "let request = prepare("},
         {"path": "kernel/linux/src/futex/entry.rs", "anchor": "apply(&mut k.tasks"},
         {"path": "kernel/linux/src/futex/arguments.rs", "anchor": "wake_op_queues(tasks, one, two"},
         {"path": "kernel/linux/src/futex/wake_op.rs", "anchor": "ops.store(second, next)?"}
       ],
       "use": "CPU 0 resumes a saved wait before inspecting a fresh request. The observed slot and counter belong to the same turn as the preparation and update.",
-      "scope": "kernel/linux/src/futex/{entry,arguments,wake_op}.rs for both task limits with an exclusive turn, input snapshot, store adapter and supplied clock",
+      "scope": "kernel/linux/src/futex/{entry,arguments,typed_map,wake_op}.rs for both task limits with an exclusive turn, input snapshot, store adapter and supplied clock",
       "status": "verified",
-      "claim": "For all six registers and any in-bounds current slot, a saved wait resumes without fetching user data, changing other slots or advancing the sequence. A fresh request performs the prescribed reads and store requests in order, including failures. One clock sample follows them. A wake-op requests the exact update before comparing the old signed word and completing disjoint ordered batches even on the same queue. Their count equals the number of newly completed slots. The result, table and counter obey the retry rule or the application of that exact preparation, including masks, signed counts, queue identities, comparisons and error precedence. The reader, store, key and clock adapters must implement the modeled observations and preserve the rest of the kernel.",
+      "claim": "For all six registers and any in-bounds current slot, a saved wait resumes without fetching user data, changing other slots or advancing the sequence. Fresh single-word futex2 calls check widths, clock selection, scope and both requeue descriptors in order. Translation failures and zero-count wakes preserve the table, sequence and sample log. Zero-count wakes still validate the request. Each call that reaches the common path performs the prescribed reads and store requests in order, including failures, followed by one clock sample. A wake-op requests the exact update before comparing the old signed word and completing disjoint ordered batches even on the same queue. Their count equals the number of newly completed slots. The result, table and counter obey the retry rule or the application of that exact preparation, including masks, signed counts, queue identities, comparisons and error precedence. The descriptor, word, store, key and clock adapters must implement the modeled observations and preserve the rest of the kernel.",
       "check": "python3 -B verification/futex-wake/verify.py",
       "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAIT", "M4-FUTEX-WAKE", "M4-FUTEX-REQUEUE"]
     },

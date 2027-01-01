@@ -3,14 +3,14 @@
 ## Preparing and applying a request
 
 The [syscall handler](../../kernel/linux/src/futex.rs) supplies the
-registers and address limit to [one shared entry function](../../kernel/linux/src/futex/entry.rs).
+registers and address limit to the [entry code](../../kernel/linux/src/futex/entry.rs).
 The kernel and Verus expand the same control flow. If the current
 thread has a saved wait, it takes precedence even if the registers
 would otherwise wake a different thread. This path samples the clock
 once, does no user reads and leaves every other slot and the sequence
 counter alone. The current slot and result obey the retry rule below.
 
-With no saved wait, the entry function calls
+With no saved wait, the legacy entry function calls
 [prepare and apply](../../kernel/linux/src/futex/arguments.rs) in one
 turn. The proof records the user access log at every clock sample. On
 return, the old sample history must have grown by exactly one entry
@@ -51,6 +51,33 @@ still need independent checks.
 
 [Six native argument cases](../../compat/thread-arguments/README.md)
 exercise this order through the real VM and both syscall ABIs.
+
+## Typed waits, wakes and requeue
+
+The [single-word entry](../../kernel/linux/src/futex/typed.rs) first
+checks for a saved wait. A retry cannot read new descriptors, even when
+the new register values look like a requeue. For a fresh call the
+[executable translation](../../kernel/linux/src/futex/typed_map.rs)
+and the [contract](typed.rs) check the following.
+
+- For a 32-bit word, preserve scope, mask, expected value and deadline.
+  Ignore the clock selector without a deadline. A timed wait accepts
+  only the monotonic or realtime clock.
+- For requeue, check the call flags first. Fetch and validate each
+  descriptor in order, 24 bytes apart. Stop at the first error, including
+  address overflow. Both values must fit, both scopes must agree and
+  only the first value supplies the comparison.
+- Translation errors and zero-count wakes leave the table, counter and
+  sample history unchanged. A zero-count wake still performs normal
+  validation. Every other accepted request goes through the existing
+  entry contract with the translated registers and ordered read log.
+
+The VM adapter supplies the little-endian descriptor fields or a read
+error. The proof assumes that this copy reflects user memory and that
+the syscall dispatcher supplies the native register values. The
+[six guest cases](../../compat/thread-futex2/README.md) exercise the
+two ABIs and the shared queue with the original futex interface. They
+do not cover vector waits.
 
 ## Updating a word and waking two queues
 
@@ -275,8 +302,8 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits, requires 194 executable mutations to
-violate the contracts in each limit, and runs the native futex tests for both
+The runner checks both task limits, requires 230 executable mutations to
+violate the contracts in each limit, and runs the native futex and signal tests for both
 profiles. The default native suite exercises enrollment and wake through the
 kernel, including timeout, masked FIFO, retry and thread-exit wake. Both
 profiles exercise the production step on the real task array and check

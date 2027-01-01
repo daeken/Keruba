@@ -7,6 +7,7 @@ use super::{AGAIN, Clock, Identity, Request, enroll, transfer, wake};
 use crate::{TASKS, Task};
 
 pub(super) trait Inputs {
+    fn descriptor(&mut self, address: usize) -> Result<Descriptor, i32>;
     fn word(&mut self, address: usize) -> Result<u32, i32>;
     fn store(&mut self, address: usize, value: u32) -> Result<(), i32>;
     fn timespec(&mut self, address: usize) -> Result<u64, i32>;
@@ -204,6 +205,7 @@ macro_rules! native_facts {
 
 argument_source!(pub(super) native_items, native_step, native_facts);
 wake_op_source!(native_step, native_facts);
+typed_source!(pub(super) native_items, native_step, native_facts);
 
 #[cfg(test)]
 mod tests {
@@ -223,6 +225,10 @@ mod tests {
     }
 
     impl Inputs for Input {
+        fn descriptor(&mut self, _: usize) -> Result<Descriptor, i32> {
+            panic!("unexpected requeue descriptor in a legacy operation")
+        }
+
         fn word(&mut self, address: usize) -> Result<u32, i32> {
             self.reads.push(address);
             match address {

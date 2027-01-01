@@ -2,10 +2,12 @@
 //! on thread exit. A worker executing a sibling or writable alias must have
 //! returned before either operation. No user pointer is borrowed on retry.
 use crate::{Kernel, RETRY, memory, resources, vm::Vm};
-use arguments::{apply, prepare};
+use arguments::{apply, prepare, typed_request};
 use enrollment::resume;
 use keruba_linux::vfs::Result;
 
+#[macro_use]
+mod typed_map;
 #[macro_use]
 mod wake_op;
 mod arguments;
@@ -59,6 +61,18 @@ impl arguments::Inputs for Kernel<'_> {
 
     fn timespec(&mut self, address: usize) -> Result<u64> {
         self.read_timespec(address)
+    }
+
+    // Both supported ABIs use little-endian 24-byte futex_waitv records.
+    fn descriptor(&mut self, address: usize) -> Result<arguments::Descriptor> {
+        let mut bytes = [0; 24];
+        self.copyin(address, &mut bytes)?;
+        Ok(arguments::Descriptor {
+            value: u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+            address: u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize,
+            flags: u32::from_le_bytes(bytes[16..20].try_into().unwrap()),
+            reserved: u32::from_le_bytes(bytes[20..].try_into().unwrap()),
+        })
     }
 
     fn key(&self, address: usize, private: bool) -> Identity {

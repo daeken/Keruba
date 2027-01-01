@@ -9,6 +9,10 @@ use vstd::set_lib::set_int_range;
 mod arithmetic;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/futex/typed_map.rs"]
+mod typed_mapping;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/arguments.rs"]
 mod syscall;
 
@@ -95,6 +99,8 @@ entry_source!(checked_entry, reader);
 argument_source!(checked_items, checked_step, facts);
 wake_op_source!(checked_step, facts);
 include!("operation.rs");
+typed_source!(checked_items, checked_step, facts);
+include!("typed.rs");
 owner_source!(checked_items, checked_step, facts);
 list_source!(checked_items, checked_step, checked_scan, facts);
 wait_source!(checked_data, checked_step);
@@ -133,12 +139,14 @@ spec fn restart_spec(number: Option<usize>, flags: u64, untimed: bool) -> bool {
 // timespec decoding and key construction are supplied by the VM adapter.
 // Reads are observable even when they fail or their value is discarded.
 enum Fetch {
+    Descriptor(usize),
     Word(usize),
     Time(usize),
     Store(usize, u32),
 }
 
 struct UserInput {
+    descriptors: spec_fn(usize) -> Result<Descriptor, i32>,
     words: spec_fn(usize) -> Result<u32, i32>,
     stores: spec_fn(usize, u32) -> Result<(), i32>,
     times: spec_fn(usize) -> Result<u64, i32>,
@@ -148,6 +156,12 @@ struct UserInput {
 trait Inputs {
     spec fn input(&self) -> UserInput;
     spec fn reads(&self) -> Seq<Fetch>;
+
+    fn descriptor(&mut self, address: usize) -> (v: Result<Descriptor, i32>)
+        ensures
+            v == (old(self).input().descriptors)(address),
+            final(self).input() == old(self).input(),
+            final(self).reads() == old(self).reads().push(Fetch::Descriptor(address));
 
     fn word(&mut self, address: usize) -> (v: Result<u32, i32>)
         ensures
