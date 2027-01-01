@@ -57,9 +57,9 @@ put that directory on `PATH` or set `VERUS` to its `verus` executable:
 VERUS=/absolute/path/to/verus python3 verification/verify.py
 ```
 
-For kernel development, add `--linked` to run only the 34 suites for
-code linked into images, including their native tests and negative
-controls. The full command runs these first, then the standalone proofs
+For kernel development, add `--linked` to run the [suites for code
+linked into images](../verification/verify.py), including their native
+tests and negative controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
 
 To save a compact [record](../verification/results/e849168.json) for a

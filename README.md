@@ -56,250 +56,42 @@ the kernel handles either system call. In the [first 24 boots](compat/thread-pai
 both architectures showed overlapping user intervals for the two
 pthreads at two, three and four CPUs. The one-CPU controls showed none.
 
-In [another 24 boots](compat/thread-phase/README.md), two pthreads
-filtered separate halves of an image. Their execution overlapped for
-about 2 ms during the calculation on both architectures. The parent
-checked every pixel against an independent result. The clocks measure
-overlap in the guest. They do not measure speedup.
+## What works with threads
 
-[The scheduler](docs/smp.md#ownership-and-ordering) checks the thread,
-process and page tables before handing over the registers and again on
-return. Before sending a worker, the kernel [counts the tasks using
-its address space](verification/resource-lifetime/README.md#counting-owners-before-a-handoff).
-A sleeping parent still counts. A main thread that has already exited
-no longer counts, even while its process is alive.
-A stop signal cancels the turn before user code runs. A blocked read
-can be retried on CPU 0, but its signal handler must wait for a CPU the
-thread is allowed to use.
-[The niceness comparison](compat/thread-nice/README.md) changes one
-worker's CPU priority, checks that the other threads keep theirs and
-checks that a new thread inherits its creator's priority.
-Threads can query and explicitly request the
-[normal scheduling policy](compat/thread-policy/README.md) through
-glibc. The policy priority stays at zero when the nice value changes.
-A thread can set a [CPU timer](compat/thread-itimer/README.md) for
-the whole process. The other threads can spend that budget and
-handle the signal. A forked child starts with its own timers off.
-The [timer proof](verification/cpu-timers/README.md) checks the
-deadline arithmetic. Guest comparisons check the signal delivery.
-[Six placement cases](compat/thread-affinity/README.md) move threads
-between CPUs during condition waits, signal delivery and `exec`.
-Two busy pthreads exposed a timer problem on x86. CPU 0 could lose
-its turn while waiting for another CPU. It now pauses its own timer
-during that wait.
-Booting directly on physical hardware is untested.
+- [Ubuntu and Alpine](compat/threads/README.md) run native pthread
+  programs. Workers can join, block, time out, handle signals and
+  create child processes. A worker can also replace the program
+  with `exec`, which retires its siblings.
+- A [Rust program](compat/thread-rust/README.md) sent jobs through
+  bounded channels and checked all 2,304 results. Each of its nine
+  workers ran its thread-local destructor exactly once.
+- [Python on Ubuntu Server](compat/threads/README.md#ubuntu-server-python)
+  started four workers at a time for eight batches. All ten measured
+  resource counts matched the control boot before teardown.
+- [SQLite](compat/threads/README.md#threaded-sqlite-service) ran with
+  four connections. In a separate recovery test the other kernel read
+  all four committed rows and none of the 32 pending rows after the
+  writer process exited.
 
-The first [13 pthread tests](compat/threads/README.md) use Ubuntu's own glibc.
-They cover thread-local storage, shared descriptors, mutexes, condition
-variables, timeouts, signals, and starting a new program from a worker.
-One case creates and joins 128 workers in groups of four. Another has
-the main thread exit while a worker stays alive.
+How do we know two threads actually ran together? In the
+[image filter](compat/thread-phase/README.md), the recorded CPU intervals
+for the two worker IDs overlapped by about 2 ms inside the calculation.
+The [Python compression test](compat/results/thread-compression-20270101/README.md)
+caught a case where both workers returned correct data while taking
+turns. The timing checks establish overlap. They do not measure speedup.
 
-In a [floating-point test](compat/thread-fenv/README.md), the parent
-rounded toward zero while its two workers rounded up and down. The
-workers kept their own results across CPU changes and signal delivery.
+[Threading guide](docs/threading.md) ·
+[Run the tests](compat/threads/README.md) ·
+[Recorded comparisons and failures](compat/results/README.md#combined-thread-comparisons)
 
-A [Rust program](compat/thread-rust/README.md) also runs on both
-architectures. It starts three workers at a time, passes jobs through
-bounded channels and checks every answer. After each group joins,
-the parent checks that each worker cleaned up its thread-local data.
-All [eight boots](compat/results/thread-rust-20270101/rust.json)
-matched the expected 2,304 results and nine destructor calls.
+## Storage and service limits
 
-[Six process-limit tests](compat/thread-limits/README.md) follow what
-happens when a worker changes the stack limit, starts another program
-or outlives the main thread. Ubuntu's glibc picked up the requested
-192 KiB default in the new program and used it for a real worker.
-Keruba still caps the initial stack at 512 KiB.
-[A Verus proof](verification/exec-stack/README.md)
-checks that the initial data fits the byte limit before the kernel
-rounds the mapping to whole pages.
-
-A program can also use `clone(CLONE_VM | SIGCHLD)` to start a child
-with its own PID and a copy of the parent's file table. They take
-turns in the same memory. The parent can keep working and use
-`waitpid` to collect the child. A child that calls `exec` switches
-to a new address space. [Six glibc tests](compat/thread-vm/README.md)
-matched Linux on both architectures, including a child waking its
-parent on a private futex.
-
-[Five glibc fork cases](compat/thread-atfork/README.md) run while another
-thread is still alive. One worker forks and runs a new program. The
-child sees the worker's thread-local value at fork, then a fresh value
-after `exec`. Other cases check callback order, a mutex handoff, shared
-file writes and which signals the child inherits.
-
-The newer `clone3` interface can also create a [child the parent can wait
-for](compat/thread-clone3/README.md). It can return both a PID and a file descriptor that refers to the
-child. The child can share memory or open descriptors independently,
-and can reset caught signal handlers while keeping ignored signals.
-[Supported flags and limits](docs/linux-initramfs.md#threads-and-scheduling)
-cover both interfaces.
-
-When one process calls `exec`, a [Verus proof](verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec)
-checks the step that gives it new registers and a new address space.
-Every other user keeps the old memory. Preparing the image and switching
-the hardware page tables are separate steps.
-
-[Four pipe tests](compat/thread-release/README.md) show when the last
-writer closes on exit and `exec`. A thread can start with a private
-[descriptor table](compat/thread-files/README.md) or split off later
-with `unshare(CLONE_FILES)` or `close_range`. The copy shares file offsets
-with the original. Each thread can then close its own descriptors.
-The limit on open files belongs to the process, even after the main thread exits.
-
-The reverse works too. A [waitable child](compat/thread-fdshare/README.md)
-can share a descriptor table with its parent, with or without shared memory.
-Closing a file in the child closes it in the parent. A successful `exec`
-splits the table before closing marked files. A failed `exec` leaves it shared.
-[A Verus proof](verification/resource-lifetime/README.md#splitting-a-shared-descriptor-table)
-checks that only the caller moves to the new table, with its own record
-lock identity. [A second proof](verification/file-copy/README.md)
-checks the copy itself. If two descriptors point to the same open file,
-copying the table adds two references. If any addition would overflow,
-the kernel leaves every count unchanged. If a later step fails, such
-as opening a pidfd at the descriptor limit, [cancelling the copy](verification/file-copy/README.md#cancelling-an-unpublished-copy)
-restores the original counts without closing a parent file.
-[Four tests](compat/thread-capacity/README.md) fill a 12-descriptor
-table and retry with one free slot. A worker repeats the cycle eight
-times, reaping every child.
-[Six lock tests](compat/thread-locks/README.md) show why the distinction
-matters. Two threads in one process can block each other when they have
-separate tables, while two processes sharing a table can unlock each
-other's byte ranges.
-[The teardown proof](verification/resource-lifetime/README.md#detaching-a-thread)
-checks when the kernel can release a file table, an address space and
-the last thread in a process. Each can happen at a different time.
-
-Forked processes can now [share anonymous memory](compat/known-differences/README.md)
-on the small kernel too. The small builds have a separate 2 MiB pool.
-The kernel keeps processes with shared writable pages from running at
-the same time. Shared files still need a large-root build.
-A [musl program booted straight from the initramfs](compat/shared-anon/README.md)
-used a shared mutex and condition variable to pass a counter between
-parent and child 16 times. It then created and joined 16 threads.
-All 16 boots passed on Linux and Keruba across the two architectures.
-
-[Nine more glibc cases](compat/thread-exit/README.md)
-also passed on Linux and Keruba on both architectures at one and four CPUs.
-They cancel a blocked worker, run its cleanup handler, and exercise robust
-mutexes. If an owner exits or replaces its program while holding a robust
-mutex, a waiter can detect the loss and repair the protected state.
-[Six native tests](compat/thread-robust/README.md) check the lock words
-themselves. In one, the parent checks its child's old mutex while the new
-program is still alive. Another checks all 2,049 entries of a list. Both
-kernels stop at 2,048 and still handle the pending lock.
-Priority-inheritance futexes are still unsupported.
-
-When a thread exits, the kernel checks whether anyone else still uses
-its address space before clearing its registered thread ID. A parent
-can share a page with a child after `fork` and still have its own address
-space. In that case the child leaves the parent's word alone.
-[Five tests](compat/thread-tid/README.md) also cover the case where
-the word is read-only. A waiting thread still wakes up.
-[A proof](verification/futex-wake/README.md#clearing-the-thread-id)
-checks when the kernel attempts the store and requests a wake.
-
-[Seven synchronization cases](compat/thread-sync/README.md)
-cover one-time initialization, reusable barriers,
-read/write locks, timed semaphores, condition broadcasts and signals
-directed to individual threads. In the last case, a parent and child use
-a mutex and semaphores in shared memory to exchange a value across `fork`.
-
-[Five process and signal cases](compat/thread-process/README.md)
-exercise interactions between workers. In one, a worker forks a child and exits.
-A second worker waits for that child and receives its exit status.
-In another check, eight workers start and join twelve times. The count
-in `/proc/self/status` goes from one thread to nine and back every time.
-
-A [failed exec](compat/thread-failed/README.md) leaves the process
-intact. In one test a worker tries to run a missing program while its
-leader sleeps on a futex. The worker can still wake the leader. Another
-test retries with a valid program and checks which pipe ends it inherits.
-
-[Five requeue cases](compat/thread-requeue/README.md) check how the kernel
-moves waiting threads between futex queues. The original timeout and
-wake mask follow each waiter. Two mappings of the same `memfd` can now
-share a queue. Programs can also write through one mapping and read the
-same bytes through the other mapping or the file descriptor.
-
-A private futex wake can reach a waiter even when the program has
-temporarily disabled access to the page. The wake uses the address.
-A wait still has to read the word. [Six cases](compat/thread-wake/README.md)
-cover both operations and moving a waiter to a protected page.
-The two cases that check the exact destination queue keep both threads
-on [one CPU](compat/thread-wake/README.md#requeue-and-cpu-placement).
-In [seven signal cases](compat/thread-interrupt/README.md), only
-an untimed wait can restart after a caught signal. A wait with a deadline returns `EINTR`, even with
-`SA_RESTART`.
-
-[Six more cases](compat/thread-arguments/README.md) check which error
-the caller gets when several arguments are invalid. A wait checks the
-timeout first. A wake ignores that argument.
-
-[Five procfs cases](compat/thread-proc/README.md) let a program see its
-own threads. A worker can look up its name and open descriptors through
-`/proc/thread-self`. A sibling can rename it. Eight detached workers
-each run their TLS destructor and disappear from `/proc/self/task` on exit.
-
-[I/O priorities](compat/thread-ioprio/README.md) follow individual
-threads through creation, fork and exec. This lets systemd request the
-idle I/O class for its temporary file cleanup job. That job previously
-exited with `211/IOPRIO`. [Two starts per boot](compat/ubuntu/service.md#temporary-file-cleanup)
-now pass on both architectures. Disk operations are still synchronous,
-so priority has no effect on disk request ordering.
-
-A program can [measure another thread's CPU time](compat/thread-cpu/README.md).
-The process total still includes a worker after it joins. In one test a
-worker spins without making any system calls. Its sibling wakes three
-times and checks that the worker has done more work each time, even
-on a single CPU.
-
-Alpine's musl uses a different way to wake several threads waiting on
-a condition variable. It asks the kernel to move waiters to the mutex
-queue. After adding that operation, all three waiters observed each of
-three broadcasts. The [Alpine thread tests](compat/alpine/threads/README.md)
-also check TLS, a single waiter, timeouts, fork and 128 create/join cycles.
-
-We also checked what stays allocated after the workers exit. A
-[small musl program](compat/diagnostics/README.md#reclaiming-resources-after-thread-batches)
-created and joined 128 threads and reaped 32 child processes. Before
-shutdown it held the same resources as a copy that ran no batches.
-On both architectures only the original process and its three console
-descriptors remained. The pipes, waits and shared pages were gone.
-
-On Ubuntu Server, Python 3.14.4 can start a thread, append a value to a
-list and join the thread. A second check starts four workers together,
-gives each one a private value and sets its CPU affinity. After eight
-batches, both Python and `/proc/self/status` report one thread again.
-[All eight boots](compat/results/threads-20261231/python.json) passed
-on the paired Linux and Keruba machines at one and four CPUs.
-
-We also [measured the full Ubuntu boot](compat/results/README.md#ubuntu-server-thread-resources)
-with and without those 32 workers. Just before teardown, all ten
-resource counts matched the single-thread control on each machine.
-Only PID 1 remained, with four descriptors and two open files.
-No blocked tasks, pipes or shared pages remained.
-
-A [threaded SQLite service](compat/threads/README.md#threaded-sqlite-service)
-used four connections to one database. Writers took turns while readers
-kept their old snapshots. All 16 boots passed, including reading the 12
-committed rows and the previous journal after switching kernels.
-
-In a [separate recovery test](compat/threads/README.md#recover-a-sqlite-log-after-the-writer-exits),
-a worker ended the process while a second thread had a read transaction
-open. The other kernel recovered the four committed rows and none of
-the 32 pending rows. All 16 boots passed. The filesystem shut down
-cleanly, so this tests losing a process while SQLite is busy.
-
-We also ran a [Python service under systemd](compat/ubuntu/service.md)
-five times per boot. It handles a signal during a pipe read, recovers from
-running out of file descriptors and commits a row to SQLite on each start.
-After a clean shutdown, Linux and Keruba could each read the other's five
-rows and previous boot journal on both architectures.
-A [separate check](compat/ubuntu/service.md#watching-the-timezone-file)
-confirmed that systemd noticed both the switch to Chicago time and the
-return to UTC. It recalculated the same 12 timers each time.
+Booting directly on physical hardware is untested. A
+[Python service under systemd](compat/ubuntu/service.md) runs five
+times per boot. It handles a signal during a pipe read, recovers from
+running out of file descriptors and saves a row to SQLite on each start.
+Linux and Keruba each read the other's five rows and previous journal
+after a clean shutdown.
 
 [A disk handoff test](compat/results/ext4-shared-2ed9379/README.md)
 caught a stack overflow while saving a directory. Keruba now writes
