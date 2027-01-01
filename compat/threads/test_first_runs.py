@@ -57,7 +57,20 @@ class PairArchiveTests(unittest.TestCase):
         folder = reader['RESULT']
         self.assertEqual(record.sha((folder / 'report.json').read_bytes()),
                          'f272ad6e5ab1cf680e1a3da0974e768c0c99d55caee2ab04f92d385d62ddbed0')
-        boots = reader['review'](folder)
+        self.check_windows(reader['review'](folder))
+
+    def test_server_filter_work_windows(self):
+        reader = runpy.run_path(str(record.HERE.parent / 'thread-phase/archive.py'))
+        dataset, folder = reader['SERVER'], reader['SERVER_RESULT']
+        self.assertEqual(record.sha((folder / 'report.json').read_bytes()),
+                         '582eb117657fdc3435adbdac43b2676ce93645d82834dacdd7ae1a62b794f591')
+        self.assertEqual(dataset.revisions, {'server': record.RUST.revision, 'paired': record.RUST.revision})
+        for arch, pins in dataset.inputs.items():
+            self.assertEqual(pins['server_sha256'], record.RUST.inputs[arch]['keruba_sha256'])
+            self.assertNotEqual(pins['paired_sha256'], pins['server_sha256'])
+        self.check_windows(dataset.review(folder, reader['check']))
+
+    def check_windows(self, boots):
         self.assertEqual(len(boots), 24)
         for key, boot in boots.items():
             with self.subTest(key=key):

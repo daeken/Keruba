@@ -40,6 +40,9 @@ filtered separate halves of an image. Their execution overlapped for
 about 2 ms during the calculation on both architectures. The parent
 checked every pixel against an independent result. The clocks measure
 overlap in the guest. They do not measure speedup.
+[Another 24 boots](../compat/thread-phase/README.md#with-pairing-enabled-by-default-on-server)
+compared Linux with the ordinary and measured Server images built
+from the same Keruba revision.
 
 The [Ubuntu compression comparison](../compat/results/thread-compression-20270101/README.md)
 shows why we check actual execution intervals. Two Python threads

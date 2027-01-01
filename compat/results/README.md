@@ -303,8 +303,10 @@ CPUs on AArch64 TCG and x86-64 KVM. [The table and replay](../thread-pair/README
 use the two TIDs printed by each program and check both user intervals.
 Another [24 boots](thread-phase-20270101/report.json) add the
 [image filter's work windows](../thread-phase/README.md#what-we-measured)
-to those checks. Both experiments are separate from the standard
-comparison below.
+to those checks. The [Server candidate](thread-phase-server-20270101/report.json)
+repeated the filter with Linux and two Keruba builds from `4860947`.
+All [24 additional boots](../thread-phase/README.md#with-pairing-enabled-by-default-on-server)
+passed. These experiments are separate from the standard comparison below.
 
 [Python compression on Ubuntu Server](thread-compression-20270101/README.md)
 shows the first failure to overlap under weighted scheduling and the
