@@ -146,6 +146,12 @@ Both Keruba disks passed a filesystem check after journal recovery
 on private copies. The Linux disk needed further repair on a copy.
 All three interrupted runs remain excluded.
 
+[Repeating the three workloads on the internal SSD](compat/results/thread-mount-rejected-20270101/README.md#repeating-the-workloads-on-the-internal-ssd)
+produced no disk errors. Linux and one Keruba build passed on the
+first try. The other Keruba build completed the Python checks, then
+a cleanup service failed at shutdown. We kept that rejection alongside
+a successful repeat of the same boot.
+
 [![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 
 [See the SSH session and package install](docs/images/alpine-aarch64-ssh.png)

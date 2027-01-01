@@ -8,10 +8,18 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1] / 'results/thread-mount-rejected-20270101'
 INDEX = '050af15efb3766ffc2bc08f33e457b2491c726fe5800020f89e79026ec54a5f4'
+TRIALS = {
+    'g11-a.json.gz': 'afae514ab874243ebfb1da74aff390ec1d70027d0270030c51f6e218ac0350c2',
+    'g8b-a-retry.json.gz': '87d88aa3d6f452108755bc26f94594b5ce2fccca1e01e75b7b5ad9b7539b598b',
+    'g8b-a.json.gz': '2863a1234b4c7235b5334270ba22f046726ecf5bc707a78cf60cfa36f9ce0d28',
+    'g9-a.json.gz': '80ee73283ade436b40e036c8238518eeff80021f22b12ef6f936b2fbd280b6cc',
+    'warnings.json.gz': '2a118d5078423703e512877f8075e1096c5b69272d7efee4193e194789619691',
+}
 
 
 class InterruptedDisks(unittest.TestCase):
@@ -139,3 +147,103 @@ class InterruptedDisks(unittest.TestCase):
             tuple(boot['evidence'][f]['sha256'] for f in ('launch.json', 'serial.bin', 'qemu-stderr.bin'))
             for boot in self.runs.values()
         })
+
+    def test_workloads_from_the_same_starting_bytes_on_the_internal_disk(self):
+        m = runpy.run_path(str(Path(__file__).with_name('mount_repeat.py')))
+        tools = ROOT.parents[1]
+        rec = runpy.run_path(str(tools / 'threads/record.py'))
+        check, work = m['CHECK'], m['WORK']
+        pool = runpy.run_path(str(tools / 'threads/pool.py'))
+        service = pool['SERVICE']
+        kernels = {
+            'g11-a': rec['INPUTS']['aarch64']['linux_sha256'],
+            'g8b-a': rec['AFFINITY'].inputs['aarch64']['keruba_sha256'],
+            'g9-a': '3a59d57666084a3d72e80d7d56992baf6c04f7835d237b943ee19ae515b78d53',
+        }
+
+        def read(name):
+            raw = gzip.decompress((ROOT / 'internal' / name).read_bytes())
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), TRIALS[name])
+            return json.loads(raw)
+
+        reference = read('warnings.json.gz')
+        fixtures = {name.removesuffix('.json.gz') for name in TRIALS if name != 'warnings.json.gz'}
+        self.assertEqual(fixtures, {'g11-a', 'g8b-a', 'g9-a', 'g8b-a-retry'})
+        self.assertEqual(set(p.name for p in (ROOT / 'internal').glob('*.json.gz')), set(TRIALS))
+        for case in sorted(fixtures):
+            with self.subTest(case=case):
+                key = case.removesuffix('-retry')
+                original = self.runs[key]
+                run = read(case + '.json.gz')
+                self.assertEqual(run['schema'], 'keruba-external-repeat/1')
+                self.assertEqual((run['run'], run['host_storage']), (key, 'internal'))
+                self.assertEqual(run['original_sha256'], original['evidence']['launch.json']['sha256'])
+                self.assertLess(datetime.fromisoformat(run['span']['start']),
+                                datetime.fromisoformat(run['span']['stop']))
+                self.assertEqual(run['kernel_sha256'], kernels[key])
+                self.assertEqual(run['qemu_sha256'], rec['INPUTS']['aarch64']['qemu_executable_sha256'])
+                self.assertEqual(run['qemu_status'], 0)
+                self.assertEqual(run['stderr_sha256'], hashlib.sha256(b'').hexdigest())
+                cpus, system = original['cpus'], original['system']
+                argv = check['SYSTEMD_CONSOLE']['command']('$QEMU', Path('kernel'), Path('disk'), cpus, cloud=True)
+                prelude = work['timer_request'](argv) if key != 'g8b-a' else []
+                command = m['portable'](list(map(str, argv)))
+                self.assertEqual(command, original['argv'])
+                self.assertEqual(run['launch'], dict(argv=command, before=original['before']))
+                job = pool if key == 'g11-a' else service
+                self.assertEqual(run['guest_sha256'], m['sha'](job['GUEST']))
+                steps = job['drive'](False) if key == 'g11-a' else job['drive'](5, False)
+                standard = check['drive'](True, platform=check['ARM'])
+                script = b''.join(d for _, d in standard[:-2] + prelude + steps + standard[-2:])
+                self.assertEqual(run['command_sha256'], original['evidence']['stdin.bin']['sha256'])
+                self.assertEqual(hashlib.sha256(script).hexdigest(), run['command_sha256'])
+                boot = run['record']
+                raw = run['serial'].encode()
+                if system == 'linux':
+                    self.assertEqual([b[1] for b in rec['BANNER'].findall(raw)], [rec['REDACTION']])
+                else:
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), boot['serial_sha256'])
+                fields = check['check_serial'](raw, system, cpus, True, platform=check['ARM'])
+                lines = check['serial_lines'](raw)
+                fields.update(system=system, case=system, before=original['before'], cpus=cpus)
+                if prelude:
+                    fields['masked_timer'] = work['timer_observation'](lines)
+                self.assertNotRegex(run['serial'], r'Input/output error|I/O error, dev vda|disk shutdown errno')
+                if run['outcome'] == 'rejected':
+                    self.assertIs(job, service)
+                    message = "unit or generator failure: systemd-tmpfiles-clean.service: Failed with result 'signal'."
+                    with self.assertRaises(ValueError) as exc:
+                        job['observations'](lines, 5)
+                    self.assertEqual(str(exc.exception), message)
+                    end = lines.index('CLOUD-CHECK END')
+                    self.assertLess(lines.index('KERUBA-SERVICE system=running'), end)
+                    stopped = 'systemd-tmpfiles-clean.service: Main process exited, code=killed, status=15/TERM'
+                    self.assertGreater(lines.index(stopped), end)
+                    # This measures the application before shutdown. The full
+                    # console above must continue to fail strict review.
+                    fields['before_shutdown'] = job['observations'](lines[:end + 1], 5)
+                    fields['rejection'] = message
+                else:
+                    self.assertEqual(run['outcome'], 'passed')
+                    fields['measurements'] = (job['observations'](lines) if key == 'g11-a'
+                                              else job['observations'](lines, 5))
+                    fields['warning_changes'] = service['warnings'](
+                        fields, reference, cpus, guest=job['GUEST'], target=job['TARGET'], raw=raw)
+                if system == 'keruba':
+                    journal = boot['guest_journal']
+                    self.assertRegex(journal['sha256'], r'^[0-9a-f]{64}$')
+                    self.assertIs(journal['journal_verified'], True)
+                    self.assertEqual(journal['cleanup_unit_messages'], 0)
+                    self.assertEqual([line.split(': ', 1)[1] for line in journal['passes']],
+                                     [line for line in lines if line.startswith('KERUBA-SERVICE PASS ')])
+                    self.assertRegex(journal['stopped'], r'systemd-journald\[\d+\]: Journal stopped$')
+                    fields['guest_journal'] = journal
+                    self.assertEqual((journal['acl_messages'], journal['sysfs_messages']), (4, 2))
+                    times = [float(row[1:row.index(']')]) for row in [*journal['passes'], journal['stopped']]]
+                    self.assertEqual(len(times), 6)
+                    self.assertTrue(all(a < b for a, b in zip(times, times[1:])))
+                self.assertRegex(boot['after'], r'^[0-9a-f]{64}$')
+                self.assertNotEqual(boot['after'], original['before'])
+                self.assertRegex(boot['e2fsck'], r'^cloudimg-rootfs: \d+/65536 files .* \d+/524288 blocks$')
+                fields.update(after=boot['after'], e2fsck=boot['e2fsck'], serial_sha256=boot['serial_sha256'])
+                self.assertEqual(fields, boot)

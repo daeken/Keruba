@@ -121,6 +121,65 @@ what interrupted the connection. All three runs remain excluded.
 Recheck the records with
 `python3 -B -m unittest compat.diagnostics.test_interrupted_disks`.
 
+### Repeating the workloads on the internal SSD
+
+We repeated the three interrupted launches on the laptop, one at a
+time. Each started with a private copy of the original Ubuntu Server
+fixture on the internal SSD. The starting SHA-256, guest kernel, QEMU
+executable, virtual CPU count, launch options and console input match
+the corresponding original. File paths changed, and so did host load
+and timing. Only the Linux and `d6b2b82` launches mask the firmware
+refresh timer. None masks the cleanup timer. All original runs remain
+excluded.
+
+| Repeat | What the guest did | Full result |
+| --- | --- | --- |
+| [Linux, one CPU](internal/g11-a.json.gz) | Four SQLite connections worked through three batches. A separate reader verified all 12 rows. | Passed |
+| [Keruba, four CPUs, `5e3a5b3`](internal/g8b-a.json.gz) | All five Python service starts passed. A reader found the five rows. A cleanup unit failed at shutdown. | Rejected |
+| [Keruba, four CPUs, `d6b2b82`](internal/g9-a.json.gz) | All five service starts passed. The reader found all five rows. | Passed |
+| [Keruba, `5e3a5b3` again](internal/g8b-a-retry.json.gz) | The same service and five-row check passed. Shutdown completed. | Passed |
+
+All four new disks passed the five read-only filesystem checks. QEMU
+returned zero with empty stderr. None of the repeats logged a disk
+error. These are separate results for the same initial data.
+They do not establish what the interrupted boots would have done.
+
+#### A service failure after the application finished
+
+In the first `5e3a5b3` repeat, the console reported `system=running`
+and reached `CLOUD-CHECK END`. While the guest was stopping services,
+systemd reported that the main process of `systemd-tmpfiles-clean.service`
+ended with `status=15/TERM`. The next line marked that unit failed.
+The [ordinary comparator](../../ubuntu/service_check.py) rejected
+the complete boot. Running the application checks on the earlier part
+of the transcript lets us describe what completed before the failure.
+
+The installed timer specifies `OnBootSec=15min`. We extracted
+`system.journal` read-only from the stopped private copy. It passed
+`journalctl --verify`. The fifth application success appears at
+878.698 seconds on the guest clock. The timer's 900-second mark fell
+before the journal stopped at 936.160 seconds. There was no separate
+entry for the cleanup service in the stored journal, so its actual
+start time and the sender of SIGTERM are unknown. This differs from
+the earlier [I/O priority error](../../ubuntu/service.md#temporary-file-cleanup).
+
+The successful retry of that same kernel finished earlier. The
+journal stopped at 849.455 seconds, before the timer's 900-second
+mark. The console shows the timer stopping. We have no evidence that
+the cleanup service itself ran in that retry. The successful `d6b2b82`
+boot ran longer. Its journal stopped at 934.572 seconds. Crossing 900 seconds alone does not predict the
+outcome. All three Keruba journals passed verification. Each contained
+four messages about ACL operations and two about the missing
+`/sys/dev/block` directory.
+
+The [offline test](../../diagnostics/test_interrupted_disks.py)
+checks the original input hashes, launch settings and guest consoles
+against the [reference warnings](internal/warnings.json.gz). It
+requires the same rejection for the failed boot. The Linux console
+uses the same build-host redaction as the thread comparisons.
+Rechecking the guest journal and disk contents needs the retained files.
+
+
 ### Mount timeouts on the server
 
 The [host activity samples](host-samples.json) cover the same four

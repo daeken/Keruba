@@ -61,6 +61,13 @@ discrepancies and exited zero. A [regression test](../compat/ubuntu/test_cloud.p
 feeds that actual output through both host modes of the Ubuntu checker.
 Both reject it. A separate repaired copy passed a fresh read-only check.
 
+On [four fresh internal SSD copies](../compat/results/thread-mount-rejected-20270101/README.md#repeating-the-workloads-on-the-internal-ssd),
+the laptop ran the original workloads without another disk error. Each
+new disk passed the read-only check. One older Keruba boot remained
+a failure because systemd reported that its cleanup service received
+SIGTERM during shutdown. Repeating that same boot passed. The saved
+evidence keeps both results.
+
 ## Rerunning the review checks
 
 At `e740d5b` the combined Arm network and SMP run passed 43
