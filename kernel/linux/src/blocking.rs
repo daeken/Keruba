@@ -3,7 +3,11 @@
 //! RETRY is only legal before any externally visible progress. In
 //! particular a short transfer is a completed call, never a saved prefix.
 use crate::{Call, Kernel, Task, futex};
-use keruba_linux::signal::{self, Action};
+use futex::{Wait, cancel};
+use keruba_linux::signal::{self, Action, SA_RESTART};
+
+mod restart;
+const _: () = assert!(SA_RESTART == 0x1000_0000);
 
 const EINTR: i32 = 4;
 
@@ -70,18 +74,11 @@ impl Call {
 }
 
 impl Operation {
-    fn restart(self, action: Action, futex_restart: bool) -> bool {
-        if action.flags & signal::SA_RESTART == 0 {
-            return false;
-        }
+    fn linux_number(self) -> Option<usize> {
         match self {
-            // File locks, transfers, child waits, socket operations without
-            // timeouts. Multiplexers, sleeps and signal waits return EINTR.
-            Self::Linux(25 | 32 | 63..=71 | 95 | 202 | 203 | 206 | 207 | 211 | 212 | 242 | 260) => {
-                true
-            }
-            Self::Linux(98) => futex_restart,
-            _ => false,
+            Self::Linux(num) => Some(num),
+            #[cfg(keruba_x86)]
+            _ => None,
         }
     }
 
@@ -178,7 +175,11 @@ impl Kernel<'_> {
         let Some(Blocked { native, operation }) = self.task_mut().pending.blocked.take() else {
             return Ok(());
         };
-        let restart = operation.restart(action, self.cancel_futex());
+        let restart = restart::interrupt(
+            &mut self.task_mut().pending.futex,
+            operation.linux_number(),
+            action.flags,
+        );
         let errno = if restart {
             None
         } else {

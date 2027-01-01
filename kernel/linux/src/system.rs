@@ -106,6 +106,7 @@ impl Kernel<'_> {
             90 | 91 => self.capability_call(num, a),
             97 => self.unshare(a[0]),
             98 => self.futex(a),
+            454..=456 => self.typed_futex(num, a),
             99 => self.set_robust_list(a[0], a[1]),
             100 => self.get_robust_list(a[0] as i32, a[1], a[2]),
             101 => self.nanosleep(CLOCK_MONOTONIC, 0, a[0]),

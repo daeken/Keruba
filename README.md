@@ -36,7 +36,7 @@ tests at 09:02 UTC. It compares the main branch with the Server candidate.
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 158 cases on 1 and 4 CPUs | 158 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 164 cases on 1 and 4 CPUs | 164 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -63,10 +63,14 @@ pthreads at two, three and four CPUs. The one-CPU controls showed none.
 
 ## What works with threads
 
-The [312-boot comparison](compat/results/README.md#combined-thread-comparisons)
-at `276814f` added checks that threads keep their own floating-point
-settings and that a single futex operation can update a value and wake
-waiters on two queues. It passed on Arm and x86-64.
+The [320-boot comparison](compat/results/README.md#combined-thread-comparisons)
+at `bee1222` passed on Arm and x86-64. Each architecture ran 164 glibc
+cases and six musl cases on one and four CPUs, plus 32 Server boots.
+The latest tests caught a difference in how Linux handles a signal
+while one thread waits for another. With a deadline and `SA_RESTART`,
+the [older wait](compat/thread-interrupt/README.md) returns `EINTR`.
+The [newer wait](compat/thread-futex2/README.md) checks the value again.
+Keruba now matches both behaviors.
 
 - [Ubuntu and Alpine](compat/threads/README.md) run native pthread
   programs. Workers can join, block, time out, handle signals and

@@ -445,6 +445,13 @@ waiter at most once and leaves its place unchanged. Keruba uses this
 path for Alpine musl condition broadcasts. Priority inheritance remains
 unsupported. See the [paired musl cases](../compat/alpine/threads/README.md).
 
+The [single-word futex2 calls](../compat/thread-futex2/README.md)
+`futex_wake`, `futex_wait` and `futex_requeue` use these same queues.
+They support 32-bit words, private or shared, on both native ABIs.
+Timed waits take absolute monotonic or real-time deadlines. A zero
+wake limit leaves all waiters queued. Vector waits (`futex_waitv`)
+and NUMA placement hints are unsupported.
+
 [`FUTEX_WAKE_OP`](../compat/thread-wake-op/README.md) can update a
 second word and wake threads on two queues in one call. The comparison
 uses the old signed value. The second wake runs only when the comparison
@@ -464,10 +471,11 @@ each user entry starts a fresh quantum of about 2 ms.
 [Deferred calls](../kernel/linux/src/blocking.rs) retain their native
 number and scalar arguments together with the decoded operation,
 deadline, temporary signal mask and futex enrollment as needed.
-Both ABIs use the same restart policy. If a signal handler interrupts
-a futex wait, `SA_RESTART` lets an untimed wait re-enter the original
-call and compare the word again. An interrupted wait with a relative or
-absolute deadline returns `EINTR` even with `SA_RESTART`. A blocked call
+Both architectures use the same restart policy. Without `SA_RESTART`,
+a caught signal interrupts a futex wait with `EINTR`. With `SA_RESTART`
+the legacy `futex` call can re-enter only for an untimed wait. The newer
+`futex_wait` syscall can re-enter with or without an absolute deadline.
+Both restart paths check the original word again. A blocked call
 retried by the scheduler keeps its original deadline.
 Only a call with no completed transfer can be deferred. Retries
 that use descriptors or buffers resolve and check them again. After a

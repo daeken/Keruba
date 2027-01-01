@@ -9,6 +9,10 @@ use vstd::set_lib::set_int_range;
 mod arithmetic;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/futex/typed_map.rs"]
+mod typed_mapping;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/arguments.rs"]
 mod syscall;
 
@@ -23,6 +27,10 @@ mod owner;
 #[macro_use]
 #[path = "../../kernel/linux/src/futex/enrollment.rs"]
 mod registration;
+
+#[macro_use]
+#[path = "../../kernel/linux/src/blocking/restart.rs"]
+mod signals;
 
 #[macro_use]
 #[path = "../../kernel/linux/src/futex/transfer.rs"]
@@ -91,9 +99,12 @@ entry_source!(checked_entry, reader);
 argument_source!(checked_items, checked_step, facts);
 wake_op_source!(checked_step, facts);
 include!("operation.rs");
+typed_source!(checked_items, checked_step, facts);
+include!("typed.rs");
 owner_source!(checked_items, checked_step, facts);
 list_source!(checked_items, checked_step, checked_scan, facts);
 wait_source!(checked_data, checked_step);
+restart_source!(checked_step);
 wake_source!(checked_step, checked_scan, facts);
 transfer_source!(checked_step, checked_scan, facts);
 
@@ -110,17 +121,32 @@ type Identity = u64;
 const AGAIN: i32 = 11;
 const RETRY: i32 = -1;
 const TIMEOUT: i32 = 110;
+const SA_RESTART: u64 = 0x1000_0000;
+
+// File/record locks, read/write/sendfile, waitid/wait4, accept/connect
+// and the send/receive family use the common decoded syscall numbers.
+// A non-Linux operation (e.g. x86 poll) supplies None.
+spec fn restart_spec(number: Option<usize>, flags: u64, untimed: bool) -> bool {
+    let n = number.unwrap();
+    number.is_some() && flags & 0x1000_0000u64 != 0 && (
+        (n == 98 && untimed) || n == 455 ||
+        n == 25 || n == 32 || 63 <= n <= 71 || n == 95 || n == 260 ||
+        202 <= n <= 203 || 206 <= n <= 207 || 211 <= n <= 212 || n == 242
+    )
+}
 
 // A fixed input snapshot for this CPU 0 turn. Projection of user pages,
 // timespec decoding and key construction are supplied by the VM adapter.
 // Reads are observable even when they fail or their value is discarded.
 enum Fetch {
+    Descriptor(usize),
     Word(usize),
     Time(usize),
     Store(usize, u32),
 }
 
 struct UserInput {
+    descriptors: spec_fn(usize) -> Result<Descriptor, i32>,
     words: spec_fn(usize) -> Result<u32, i32>,
     stores: spec_fn(usize, u32) -> Result<(), i32>,
     times: spec_fn(usize) -> Result<u64, i32>,
@@ -130,6 +156,12 @@ struct UserInput {
 trait Inputs {
     spec fn input(&self) -> UserInput;
     spec fn reads(&self) -> Seq<Fetch>;
+
+    fn descriptor(&mut self, address: usize) -> (v: Result<Descriptor, i32>)
+        ensures
+            v == (old(self).input().descriptors)(address),
+            final(self).input() == old(self).input(),
+            final(self).reads() == old(self).reads().push(Fetch::Descriptor(address));
 
     fn word(&mut self, address: usize) -> (v: Result<u32, i32>)
         ensures

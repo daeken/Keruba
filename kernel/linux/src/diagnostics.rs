@@ -170,7 +170,7 @@ fn category(k: &Kernel<'_>, call: Call) -> u64 {
             Ok(Target::Event(_)) => 5,
             _ => 6,
         },
-        Operation::Linux(98) => 7,
+        Operation::Linux(98 | 455) => 7,
         Operation::Linux(95 | 260) => 8,
         Operation::Linux(72 | 73 | 22 | 441) => 9,
         Operation::Linux(101 | 115) => 10,

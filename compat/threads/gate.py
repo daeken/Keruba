@@ -17,7 +17,7 @@ check_build = runpy.run_path(str(HERE.parents[1] / 'scripts/linux_build_provenan
 MUSL = runpy.run_path(str(ALPINE / 'record.py'))
 REC = MUSL['SHARED']
 SUITES = {**REC['SUITES'], 'wake': REC['PLACED_WAKE'],
-          'fenv': REC['FENV'], 'wake-op': REC['WAKE_OP']}
+          'fenv': REC['FENV'], 'wake-op': REC['WAKE_OP'], 'futex2': REC['FUTEX2']}
 CPUS = (1, 4)
 SYSTEMS = ('linux', 'keruba')
 SERVER = {
@@ -225,7 +225,7 @@ def main(argv=None):
         require(qemu := shutil.which(name), f'QEMU not found: {name}')
         args.qemu = Path(qemu).absolute()
         inputs = inputs_for(args)
-        report = {'schema': 'keruba-thread-gate/23', 'inputs': inputs}
+        report = {'schema': 'keruba-thread-gate/24', 'inputs': inputs}
         build = build_for(args.kernel_provenance, inputs)
         if build is not None:
             report['build'] = build

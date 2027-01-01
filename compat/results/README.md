@@ -348,8 +348,8 @@ The [four wake-op cases](../thread-wake-op/README.md) exercise both
 private queues and shared aliases. The [old Server build](thread-wake-op-20270101/initial.json)
 failed all four, including the update before an unsupported comparison.
 At `46aa634`, [all eight boots](thread-wake-op-20270101/wake-op.json)
-matched Linux on both architectures with one and four CPUs. This is a
-separate comparison outside the combined gate.
+matched Linux on both architectures with one and four CPUs. This separate archive
+predates version 23 of the combined gate, which includes all four cases.
 
 ### Typed futex calls
 
@@ -387,6 +387,15 @@ the guest's 30-second deadline. The earlier cause remains open.
 compared syncing the new disk with waiting before launch.
 [Eight further boots](thread-mount-rejected-20270101/README.md#measuring-the-first-flush)
 isolated the time spent in the first flush on each workload.
+
+At `bee1222`, version 24 added [six single-word futex cases](../thread-futex2/README.md).
+The [Arm](thread-gate-bee1222/aarch64.json) and
+[x86-64](thread-gate-bee1222/x86_64.json) runs each passed 128 native
+boots and 32 Server boots. The native tests cover 164 cases in 31 glibc
+suites and six musl cases on Alpine. Both reports matched a second
+review of the saved boots byte for byte. The
+[LTP comparison](ltp-20260930/README.md#typed-futex-regression) used
+the same Keruba kernel binaries in its 328 separate boots.
 
 At `276814f`, version 23 added [floating-point state](../thread-fenv/README.md)
 and [futex wake operations](../thread-wake-op/README.md). The

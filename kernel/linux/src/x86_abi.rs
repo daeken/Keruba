@@ -194,6 +194,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         439 => n,  // faccessat2
         441 => n,  // epoll_pwait2
         452 => n,  // fchmodat2
+        454..=456 => n, // futex_wake, futex_wait, futex_requeue
         _ => return None,
     })
 }

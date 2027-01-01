@@ -170,7 +170,7 @@ fn clear_tid_keeps_a_shared_word_and_waiter_when_the_child_owns_its_vm_alone() {
         switch_to(&mut k, 0);
         assert_eq!(word(&k, addr), 77);
         assert_eq!(k.futex(wait), Err(RETRY));
-        assert!(k.cancel_futex());
+        assert!(crate::futex::cancel(&mut k.task_mut().pending.futex));
         assert_eq!(wait4(&mut k, 2, USER, 0), Ok(2));
         assert_eq!(word(&k, USER), 74 << 8);
         k.drain_tasks();

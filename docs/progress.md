@@ -11,9 +11,12 @@ space](smp.md#paired-user-entry) can also run together. Both stop before
 either enters a system service. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
-The [comparison at `276814f`](../compat/results/README.md#combined-thread-comparisons)
-passed 312 guest boots on Arm and x86-64 with one and four CPUs.
-It added tests of per-thread floating-point state and `FUTEX_WAKE_OP`.
+The [comparison at `bee1222`](../compat/results/README.md#combined-thread-comparisons)
+passed 320 guest boots on Arm and x86-64 with one and four CPUs. It
+added [six futex cases](../compat/thread-futex2/README.md). With a
+restartable signal handler, the newer timed wait checks the value
+again where the older interface returns `EINTR`. The Linux controls
+caught an incorrect test expectation before we changed Keruba.
 
 ## Host storage on 1 January
 

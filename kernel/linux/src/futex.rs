@@ -2,10 +2,12 @@
 //! on thread exit. A worker executing a sibling or writable alias must have
 //! returned before either operation. No user pointer is borrowed on retry.
 use crate::{Kernel, RETRY, memory, resources, vm::Vm};
-use arguments::{apply, prepare};
+use arguments::{apply, prepare, typed_request};
 use enrollment::resume;
 use keruba_linux::vfs::Result;
 
+#[macro_use]
+mod typed_map;
 #[macro_use]
 mod wake_op;
 mod arguments;
@@ -19,9 +21,10 @@ mod robust;
 #[macro_use]
 mod transfer;
 mod selection;
+mod typed;
 
-pub(crate) use enrollment::Wait;
 use enrollment::{Clock, Request, enroll, expire};
+pub(crate) use enrollment::{Wait, cancel};
 pub(crate) use owner::reserve_tid;
 use selection::{transfer, wake};
 
@@ -58,6 +61,18 @@ impl arguments::Inputs for Kernel<'_> {
 
     fn timespec(&mut self, address: usize) -> Result<u64> {
         self.read_timespec(address)
+    }
+
+    // Both supported ABIs use little-endian 24-byte futex_waitv records.
+    fn descriptor(&mut self, address: usize) -> Result<arguments::Descriptor> {
+        let mut bytes = [0; 24];
+        self.copyin(address, &mut bytes)?;
+        Ok(arguments::Descriptor {
+            value: u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+            address: u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize,
+            flags: u32::from_le_bytes(bytes[16..20].try_into().unwrap()),
+            reserved: u32::from_le_bytes(bytes[20..].try_into().unwrap()),
+        })
     }
 
     fn key(&self, address: usize, private: bool) -> Identity {
@@ -117,13 +132,6 @@ impl Kernel<'_> {
         };
         expire(wait, Clock::sample(self.realtime_offset));
         wait.result.is_some()
-    }
-
-    /// A caught signal removes the enrollment. With SA_RESTART only an
-    /// untimed wait may re-enter at the original syscall instruction.
-    /// Both relative and absolute timed waits return EINTR to the caller.
-    pub(crate) fn cancel_futex(&mut self) -> bool {
-        enrollment::cancel(&mut self.task_mut().pending.futex)
     }
 
     pub(crate) fn clear_child_tid(&mut self, i: usize) {
@@ -367,7 +375,7 @@ mod tests {
         assert_eq!(k.futex(args), Err(TIMEOUT));
         assert!(k.task().pending.futex.is_none());
         assert_eq!(k.futex([USER, WAIT as usize, 0, 0, 0, 0]), Err(RETRY));
-        assert!(k.cancel_futex());
+        assert!(cancel(&mut k.task_mut().pending.futex));
         k.current = 1;
         assert_eq!(k.futex(wake), Ok(0));
     }

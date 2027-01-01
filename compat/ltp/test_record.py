@@ -71,6 +71,12 @@ class History(unittest.TestCase):
         index = FIRST.parent.parent / 'thread-compression-20270101/index.json'
         comparisons = json.loads(index.read_bytes())['comparisons']
         for arch in ('aarch64', 'x86_64'):
+            typed = runs['typed'][0][arch]['kernels']['keruba']
+            report = json.loads((FIRST.parent.parent / f'thread-gate-bee1222/{arch}.json').read_bytes())
+            self.assertEqual(typed['cpus'], 1)
+            self.assertEqual(typed['revision'], report['build']['git_commit'])
+            self.assertEqual(typed['kernel_sha256'], report['build']['kernel_sha256'])
+            self.assertEqual(typed['kernel_sha256'], report['inputs']['kernels']['keruba'])
             kernel = runs['paired'][0][arch]['kernels']['keruba']
             self.assertEqual(kernel['cpus'], 1)
             for cpus in (1, 4):
