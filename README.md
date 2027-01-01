@@ -161,6 +161,8 @@ A private futex wake can reach a waiter even when the program has
 temporarily disabled access to the page. The wake uses the address.
 A wait still has to read the word. [Six cases](compat/thread-wake/README.md)
 cover both operations and moving a waiter to a protected page.
+The two cases that check the exact destination queue keep both threads
+on [one CPU](compat/thread-wake/README.md#requeue-and-cpu-placement).
 In [seven signal cases](compat/thread-interrupt/README.md), only
 an untimed wait can restart after a caught signal. A wait with a deadline returns `EINTR`, even with
 `SA_RESTART`.

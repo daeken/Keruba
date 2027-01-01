@@ -38,6 +38,7 @@ class Suite:
     binary: str
     kernel: str
     linux_x86: str | None = None
+    init_may_run: bool = False
 
     def capture_name(self, key):
         system, profile = key.split('-', 1)
@@ -487,6 +488,28 @@ INTERRUPT = Suite(
     binary='irq1/pthread-{deb}', kernel='intrPin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+# Keep the original unbound suite independently replayable. The same six
+# cases now check the actor masks around the two protected requeues.
+PLACED_WAKE = Suite(
+    name='wake-placed', result=HERE.parent / 'results/thread-wake-placement-20270101',
+    revision=INTERRUPT.revision, cases=WAKE.cases,
+    inputs=input_map({
+        'aarch64': {
+            **INTERRUPT.inputs['aarch64'],
+            'disk_sha256': '75c4a9344f921d0c0587a2993afa9100548396352ce97fae57b52ba7a010d8c7',
+            'pthread_sha256': 'f12064543a345fd900076fa61f36f8acc04aefe1b6a339a065669c235f5b4db9',
+        },
+        'x86_64': {
+            **INTERRUPT.inputs['x86_64'],
+            'disk_sha256': '4f0c1bf4cd7b8c54e56c97bd0558a51d97e13a14af879138cad388e54a1f3f78',
+            'pthread_sha256': '1f9eab35b9f9f86251b646774fd0bdd86d591f922094a41891a61e79b4f89c30',
+        },
+    }),
+    payload_sha=WAKE.payload_sha,
+    capture_prefix='wkp2', capture_candidate='keruba', disk='wkp2/{deb}/root.img',
+    binary='wkp2/pthread-{deb}', kernel='intrPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
@@ -565,6 +588,15 @@ def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE, init_ma
     expected = [f'KERUBA-PTHREAD {case} {event} {name}'.encode()
                 for case, name in suite.cases.items() for event in ('BEGIN', 'PASS')]
     require(markers == expected, 'wrong pthread case numbers or names')
+    if suite.name == 'wake-placed':
+        masks = [line for line in lines if line.startswith(b'K-WAKE ')]
+        require(masks == [b'K-WAKE 04 caller=0 waiter=0', b'K-WAKE 05 caller=0 waiter=0'],
+                'missing or incorrect requeue CPU masks')
+        for case, line in zip((b'04', b'05'), masks, strict=True):
+            i = lines.index(line)
+            start = b'KERUBA-PTHREAD ' + case + b' STEP '
+            require(0 < i < len(lines) - 1 and lines[i - 1].startswith(start) and lines[i + 1].startswith(start),
+                    'requeue CPU check outside its case')
     if suite.name == 'affinity':
         seen = [line for line in lines if line.startswith(b'K-AFFINITY ')]
         require(seen == [f'K-AFFINITY {case} online={cpus}'.encode() for case in suite.cases],
@@ -606,12 +638,16 @@ def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE, init_ma
 
 def observation(raw, stderr, original, launch, status, *, suite=NATIVE):
     arch, cpus, system = (launch[key] for key in ('arch', 'cpus', 'system'))
-    counters = check_boot(raw, stderr, status, arch, cpus, system, suite=suite)
+    # Use the gate's explicit PID 1 receipt rule for new records. The
+    # original captures still require zero workers in flight at stop.
+    counters = check_boot(raw, stderr, status, arch, cpus, system, suite=suite,
+                          init_may_run=suite.init_may_run)
     parked = counters['parked'] if counters is not None else None
     retained = sha(raw)
     require(re.fullmatch('[0-9a-f]{64}', original) and ((retained == original) == (system == 'keruba')),
             'wrong original serial digest or redaction status')
-    return {'qemu_status': status, 'kernel_sha256': launch['kernel_sha256'],
+    return {**({'smp': counters} if suite.init_may_run and cpus == 4 and counters else {}),
+            'qemu_status': status, 'kernel_sha256': launch['kernel_sha256'],
             'disk_sha256': launch['disk_sha256'], 'qemu_sha256': launch['qemu_sha256'],
             'serial_original_sha256': original, 'serial_retained_sha256': retained,
             'stderr_sha256': sha(stderr), 'parked_workers': parked}
@@ -713,10 +749,11 @@ def main(argv=None):
     make.add_argument('source', type=Path)
     make.add_argument('out', type=Path)
     make.add_argument('--x86-linux', type=Path, help='path to the pinned x86 Linux bzImage')
+    archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE}
     for parser in (check, make):
-        parser.add_argument('--suite', choices=SUITES, default=NATIVE.name, help='baseline suite (default: native)')
+        parser.add_argument('--suite', choices=archives, default=NATIVE.name, help='baseline suite (default: native)')
     args = cli.parse_args(argv)
-    suite = SUITES[args.suite]
+    suite = archives[args.suite]
     out = args.out or suite.result
     try:
         if args.action == 'capture':

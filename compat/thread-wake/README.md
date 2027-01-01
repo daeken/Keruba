@@ -31,6 +31,32 @@ CPUs. The probe, root disk and QEMU settings are unchanged for each pair.
 Recheck the original failures and the eight matching boots with
 `python3 -B -m unittest compat.threads.test_wake`.
 
+## Requeue and CPU placement
+
+In one four-CPU x86-64 KVM comparison Linux passed the move and the
+disjoint wake in case 05, then returned zero to the matching wake.
+In three more Linux boots we repeated case 05 with and without logging
+inside the wait interval. The matching wake missed 217 times in 3,000
+unrestricted trials. In each miss a wake instead found the waiter on the
+original word. More than five seconds remained on the timeout. Both
+logging schedules exhibited this behavior. The original run did not
+record the waiter's final location, so its cause remains uncertain.
+
+In 3,000 more trials with both participants on CPU 0 the destination wake
+always returned one. The current test uses this placement for cases 04
+and 05 only. It checks the caller and waiter masks, the empty source
+queue, both mask results in 05, the exact wake count, join and final
+empty queue. The guests still boot with one and four CPUs. The separate
+[affinity tests](../thread-affinity/README.md) exercise migration.
+
+All eight [new boots](../results/thread-wake-placement-20270101/wake-placed.json)
+matched at `6760b70`. One four-CPU Keruba boot collected PID 1 while
+its BusyBox child powered off. The [shutdown check](../threads/README.md#checking-shutdown)
+requires the returning thread ID and all three parked workers.
+Run `python3 -B compat/threads/record.py review --suite wake-placed`
+to recheck the captures and placement. The earlier unbound run is
+still available as `--suite wake`.
+
 ## Build and run
 
 Use the [cached native toolchains and disk inputs](../threads/fixtures.md).

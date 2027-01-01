@@ -29,7 +29,7 @@ class GateTests(unittest.TestCase):
         return gate.glibc_capture(self.folder, self.suite, self.inputs, 4, 'keruba', self.disk)
 
     def load_glibc(self):
-        path = self.suite.result / 'procfs/keruba-a4.serial.bin'
+        path = self.suite.result / self.suite.name / 'keruba-a4.serial.bin'
         (self.folder / 'serial.bin').write_bytes(path.read_bytes())
         (self.folder / 'stderr.bin').touch()
         launch = {'arch': 'aarch64', 'cpus': 4, 'system': 'keruba', 'cases': list(self.suite.cases),
@@ -47,6 +47,26 @@ class GateTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'launch changed'):
                 self.write('launch', dict(launch, **{key: value}))
                 self.glibc()
+
+    def test_protected_requeue_requires_both_actors_on_one_cpu(self):
+        self.suite = gate.SUITES['wake']
+        self.assertEqual(self.suite.name, 'wake-placed')
+        pins = self.suite.inputs['aarch64']
+        self.inputs['kernels']['keruba'] = pins['keruba_sha256']
+        self.inputs['qemu_sha256'] = pins['qemu_executable_sha256']
+        self.disk = pins['disk_sha256']
+        self.load_glibc()
+        path = self.folder / 'serial.bin'
+        raw = path.read_bytes()
+        self.assertEqual(self.glibc()['workers_parked'], 3)
+        marker = b'K-WAKE 05 caller=0 waiter=0'
+        for change in [b'', marker + b'\n' + marker, marker.replace(b'waiter=0', b'waiter=1')]:
+            path.write_bytes(raw.replace(marker, change))
+            with self.subTest(marker=change), self.assertRaisesRegex(ValueError, 'CPU masks'):
+                self.glibc()
+        path.write_bytes(raw.replace(marker, b'') + marker + b'\n')
+        with self.assertRaisesRegex(ValueError, 'outside its case'):
+            self.glibc()
 
     def test_poweroff_may_collect_only_an_identified_init(self):
         self.load_glibc()

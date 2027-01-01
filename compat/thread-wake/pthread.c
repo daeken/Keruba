@@ -192,13 +192,30 @@ static void transfer_waiter(futex_word *source, futex_word *destination, struct 
     }
 }
 
+static void check_cpu(pthread_t who, const cpu_set_t *expected)
+{
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    EXPECT(pthread_getaffinity_np(who, sizeof(set), &set), 0);
+    CHECK(CPU_EQUAL(&set, expected));
+}
+
 static void wake_requeued(int operation)
 {
+    // The test needs the waiter to have yielded its CPU before the move.
+    // With unrestricted affinity Linux sometimes waits on the source
+    // again after a successful move. Other cases keep their usual mask.
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(0, &set);
+    EXPECT(pthread_setaffinity_np(pthread_self(), sizeof(set), &set), 0);
+    check_cpu(pthread_self(), &set);
     futex_word *source = map_word(MAP_PRIVATE);
     futex_word *destination = map_word(MAP_PRIVATE);
     protect(destination);
     struct waiter waiter;
     pthread_t thread = launch(&waiter, source, 1);
+    check_cpu(thread, &set);
 
     transfer_waiter(source, destination, waiter.limit);
     EXPECT(wake(source, FUTEX_WAKE_PRIVATE, 0), 0);
@@ -210,6 +227,7 @@ static void wake_requeued(int operation)
     }
     EXPECT(wake(destination, operation, 1), 1);
     joined(thread, &waiter);
+    CHECK(printf("K-WAKE %02u caller=0 waiter=0\n", case_id) > 0);
     EXPECT(wake(destination, operation, 1), 0);
     step(operation == FUTEX_WAKE_BITSET_PRIVATE ? 3 : 2,
          "private wake released the moved waiter and the destination became empty");

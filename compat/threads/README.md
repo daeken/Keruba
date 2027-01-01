@@ -161,7 +161,10 @@ children. Version 11 adds four for robust lists at exit and exec.
 Version 12 adds four for private wakes on protected pages. It also
 checks for new console warnings in the Python boots, which brings all
 five Server workloads under the same warning policy. Version 13 adds
-four boots each for failed exec and interrupted futex waits. Use the matching
+four boots each for failed exec and interrupted futex waits. The current
+gate also requires both [protected requeue cases](../thread-wake/README.md#requeue-and-cpu-placement)
+to verify that the caller and waiter share CPU 0. Rebuild `wake.img` if
+your fixtures predate this check. Use the matching
 harness revision to replay older raw guest directories. The summary
 checker continues to check each version's own case list, warning fields
 and firmware timer setting.
