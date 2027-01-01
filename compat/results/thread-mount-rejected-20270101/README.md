@@ -22,9 +22,29 @@ in Chicago. Each reported signal 15.
 | `g9-a` | Keruba, four CPUs | Programs failed with I/O errors, including systemctl during shutdown. |
 | `g11-a` | Linux, one CPU | The virtual disk reported 11 read and 12 write errors. QEMU could not flush the image at close. |
 
-In the Linux run, QEMU said `Device not configured`. A lost drive
-connection could explain the errors. The logs cannot identify a
-particular cable or distinguish other causes of disconnection.
+### When the volume disappeared
+
+At **02:57:51 UTC** (20:57:51 in Chicago), macOS reported that the
+external USB volume disappeared. All three guests were running.
+The [host log extract](host-removal.json) records two events.
+
+| UTC time | Observation |
+| --- | --- |
+| 02:54:20.392 | The [runner](../../ubuntu/cloud_check.py) saved the Linux control’s launch record just before starting QEMU. |
+| 02:57:51.485 | macOS reported the disappearance of the volume path containing all three writable images. |
+| 02:57:51.715 | The storage service registered a mounted APFS disk as missing. Its UUID matched the external volume when we checked it again. |
+| 03:00:01.200–03:00:01.433 | The three QEMU diagnostic files were written. The Linux one says the final flush failed with `Device not configured`. |
+
+The first disk error in Linux appeared 210.391 seconds after the guest
+clock started. The path disappeared 211.093 seconds after the host
+wrote the launch record. These clocks have different origins. The
+timing and the host messages strongly implicate the loss of the drive.
+They cannot identify the physical cause or tell which writes survived.
+
+The extract omits host paths, process IDs and disk identifiers. Its
+[offline check](../../diagnostics/test_interrupted_disks.py) matches
+all three launch digests and checks the timing against the consoles.
+Verifying the volume identity separately requires the original host logs.
 
 All three QEMU processes returned status zero. The Server checker rejected
 each run because QEMU also wrote diagnostics. We kept the original

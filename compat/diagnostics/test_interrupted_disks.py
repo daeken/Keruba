@@ -77,3 +77,33 @@ class InterruptedDisks(unittest.TestCase):
         blocks = stats['Block count'] - stats['Free blocks']
         self.assertIn(f'{files}/65536 files', second['verify']['output'])
         self.assertIn(f'{blocks}/524288 blocks', second['verify']['output'])
+
+    def test_host_volume_disappeared_during_three_boots(self):
+        raw = (ROOT / 'host-removal.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         '990bc90f99a8fd06a5e1de476d24337d2342adc2277abb0dcb49a2e4f90e162b')
+        host = json.loads(raw)
+        self.assertEqual(host['schema'], 'keruba-external-removal/1')
+        self.assertEqual(host['interrupted_sha256'],
+                         hashlib.sha256((ROOT / 'interrupted.json').read_bytes()).hexdigest())
+        self.assertEqual(host['transport'], 'USB')
+        path, volume = host['path_event'], host['volume_event']
+        self.assertIn('Disk disappeared at $VOLUME', path['message'])
+        self.assertEqual(volume['event'], 'addDisappearedDisk')
+        self.assertIs(volume['mounted'], True)
+        self.assertIs(volume['apfs_uuid_match'], True)
+        start = datetime.fromisoformat(path['time_utc'])
+        later = datetime.fromisoformat(volume['time_utc'])
+        self.assertLess(start, later)
+        self.assertLess((later - start).total_seconds(), 1)
+        self.assertEqual(set(host['links']), set(self.runs))
+        for key, boot in self.runs.items():
+            with self.subTest(key=key):
+                files = boot['evidence']
+                self.assertEqual(host['links'][key], files['launch.json']['sha256'])
+                self.assertLess(datetime.fromisoformat(files['stdin.bin']['mtime_utc']), start)
+                self.assertGreater(datetime.fromisoformat(files['serial.bin']['mtime_utc']), later)
+        linux = self.runs['g11-a']
+        before = datetime.fromisoformat(linux['evidence']['launch.json']['mtime_utc'])
+        self.assertAlmostEqual((start - before).total_seconds(), 211.093, places=3)
+        self.assertTrue(linux['serial_io_lines'][0].startswith('[  210.391101] I/O error, dev vda'))

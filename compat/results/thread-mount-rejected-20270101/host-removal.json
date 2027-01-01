@@ -1,0 +1,23 @@
+{
+  "interrupted_sha256": "be3866be9c7657b03c202bfb28637bb092b20755aeb9c513375ca04137d5dff8",
+  "links": {
+    "g11-a": "8369f54f89d18ba83e3deef6455841e06cddf2f3df13b0dd0a8cffb040f0c7fc",
+    "g8b-a": "7d84c7e1a5261e2bd278688bbae5906c39612fc93bda221f3f7c0e8a8c1f4a09",
+    "g9-a": "dc7e22e91bf2a8e4acf45a4f5ce6d42da374ee93c9c41c812c4e0e69958b1c36"
+  },
+  "path_event": {
+    "message": "Disk disappeared at $VOLUME, unloading any liblaunch instances",
+    "process": "SimLaunchHost.arm64",
+    "time_utc": "2027-01-01T02:57:51.485Z"
+  },
+  "schema": "keruba-external-removal/1",
+  "source": "macOS unified log",
+  "transport": "USB",
+  "volume_event": {
+    "apfs_uuid_match": true,
+    "event": "addDisappearedDisk",
+    "mounted": true,
+    "process": "storagekitd",
+    "time_utc": "2027-01-01T02:57:51.715Z"
+  }
+}

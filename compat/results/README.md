@@ -364,8 +364,9 @@ on Linux and Keruba at both CPU counts on both architectures.
 ## Combined thread comparisons
 
 Three [interrupted Arm runs](thread-mount-rejected-20270101/README.md#interruptions-on-the-external-drive)
-on a laptop's external drive recorded I/O errors in Linux and Keruba.
-They are excluded from the comparisons. The mount timeouts below all
+recorded I/O errors in Linux and Keruba. The laptop
+[logged the loss of the volume](thread-mount-rejected-20270101/host-removal.json)
+during all three boots. We excluded these runs. The mount timeouts below all
 used the test server's local array.
 
 [Three four-CPU Server boots](thread-mount-rejected-20270101/README.md)
