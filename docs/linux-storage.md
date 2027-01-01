@@ -144,7 +144,8 @@ volume formatted by a different tool can carry unsupported features.
    the wait after notification, including time the guest spends off
    CPU if its clock keeps advancing. They cannot identify why the
    device missed its deadline. A timed-out disk cannot report a clean
-   shutdown.
+   shutdown. See the [paired delay tests](../compat/diagnostics/block_wait.md)
+   on both architectures.
 
 ## Visibility and recovery
 

@@ -79,6 +79,13 @@ Run `python3 -B -m unittest compat.diagnostics.test_terminal` to check
 the consoles and counters offline. New runs use the
 [diagnostic fixtures](../diagnostics/README.md) to repeat the disk checks.
 
+The [block timeout tests](../diagnostics/block_wait.md) retain
+[20 ordinary Ubuntu Base consoles](diagnostics-block-wait-20270101.json).
+At `368ce14` four read delays stopped the mount and four write delays
+caused an I/O error after the program had passed. Each recorded the
+operation and elapsed wait. The four controls powered off cleanly.
+The other eight recordings show the earlier behavior at `e106a85`.
+
 ## Existing workloads after the thread changes
 
 At `cba3a93` Alpine started OpenRC, installed a package, verified it on
