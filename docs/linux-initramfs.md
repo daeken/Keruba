@@ -445,6 +445,13 @@ waiter at most once and leaves its place unchanged. Keruba uses this
 path for Alpine musl condition broadcasts. Priority inheritance remains
 unsupported. See the [paired musl cases](../compat/alpine/threads/README.md).
 
+The [single-word futex2 calls](../compat/thread-futex2/README.md)
+`futex_wake`, `futex_wait` and `futex_requeue` use these same queues.
+They support 32-bit words, private or shared, on both native ABIs.
+Timed waits take absolute monotonic or real-time deadlines. A zero
+wake limit leaves all waiters queued. Vector waits (`futex_waitv`)
+and NUMA placement hints are unsupported.
+
 [`FUTEX_WAKE_OP`](../compat/thread-wake-op/README.md) can update a
 second word and wake threads on two queues in one call. The comparison
 uses the old signed value. The second wake runs only when the comparison

@@ -61,9 +61,11 @@ fn restart_policy_uses_the_decoded_operation_for_every_transfer_and_wait() {
     for num in [7, 23, 34] {
         assert!(!native(0, num, 0).operation().restart(action(), true));
     }
-    let futex = native(98, 202, 0).operation();
-    assert!(!futex.restart(action(), false));
-    assert!(futex.restart(action(), true));
+    for (arm, x86) in [(98, 202), (455, 455)] {
+        let futex = native(arm, x86, 0).operation();
+        assert!(!futex.restart(action(), false));
+        assert!(futex.restart(action(), true));
+    }
 }
 
 #[test]

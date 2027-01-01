@@ -19,6 +19,7 @@ mod robust;
 #[macro_use]
 mod transfer;
 mod selection;
+mod typed;
 
 pub(crate) use enrollment::Wait;
 use enrollment::{Clock, Request, enroll, expire};

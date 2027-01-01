@@ -80,7 +80,7 @@ impl Operation {
             Self::Linux(25 | 32 | 63..=71 | 95 | 202 | 203 | 206 | 207 | 211 | 212 | 242 | 260) => {
                 true
             }
-            Self::Linux(98) => futex_restart,
+            Self::Linux(98 | 455) => futex_restart,
             _ => false,
         }
     }
