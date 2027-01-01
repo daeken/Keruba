@@ -137,6 +137,17 @@ same. Both [Arm](thread-reclamation-cba3a93/aarch64.json) and
 [x86-64](thread-reclamation-cba3a93/x86_64.json) passed raw capture
 review.
 
+At `b5a1833` all 36 [Arm](thread-reclamation-b5a1833/aarch64.json) and
+[x86-64](thread-reclamation-b5a1833/x86_64.json) boots passed full replay.
+Both architectures matched the previous initial and final counts in all
+ten pools and recorded no new limit errors. Two builds of each updated
+initramfs were byte-identical. PID 1 now prints the result after the
+workload and drains the terminal before shutdown.
+[Two earlier Arm Linux captures](thread-reclamation-b5a1833/rejected-linux.json)
+retain the serial output from the first marker through poweroff. One had
+a timer notice between markers. One ended mid-report. The checker
+still rejects both.
+
 The first attempt at a zero-batch control on each architecture
 failed a rule intended for the threaded workload. PID 1 finished
 on CPU 0 without sending work to the other CPUs. The

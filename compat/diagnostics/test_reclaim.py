@@ -2,6 +2,7 @@
 """Check both saved controls and reject incorrect lifetime claims."""
 
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
 import json
 import runpy
@@ -59,6 +60,53 @@ class Reclamation(unittest.TestCase):
                     if boot['guest'] == 'diagnostic':
                         self.assertEqual(boot['resources']['limits'], dict(
                             first_limit_call=0, first_limit_errno=0, limit_errors=0))
+
+    def test_drained_protocol_reaches_the_same_resource_counts(self):
+        root = REPORTS.parent / 'thread-reclamation-b5a1833'
+        pins = {
+            'aarch64': ('deafd5521dd3042ebf2e3e3aa03b04e384691b50686691fb1bfaed6a6b34b3cb',
+                        'a65d318094b75e764f70388b88ab9bf398280c4ef55f8b9a78bf3ba59d2a7c13'),
+            'x86_64': ('f1a9fb70232ba95190460b20fe960aff2cef5e07f1b333b8394f231f39abead3',
+                       '02002d1fbdbfcd9f15b4f4766a6ca3769b932839e5d9bb3d020dfdcccbd9bd6c'),
+        }
+        for arch, pair in pins.items():
+            with self.subTest(arch=arch):
+                current = json.loads((root / f'{arch}.json').read_bytes())
+                prior = json.loads((REPORTS.parent / 'thread-reclamation-cba3a93' / f'{arch}.json').read_bytes())
+                self.assertEqual(CHECK['validate'](current), CHECK['validate'](prior))
+                inputs = current['inputs']
+                self.assertEqual(inputs['source_sha256'],
+                                 'dc2a4952ae7a4f896f12d741967a35686a006be8ad8de5b37eaef6cc3004deb2')
+                self.assertEqual(tuple(inputs['sha256'][name] for name in ('keruba', 'diagnostic')), pair)
+                for name in ('linux', 'qemu'):
+                    self.assertEqual(inputs['sha256'][name], prior['inputs']['sha256'][name])
+                for name in ('runner_sha256', 'decoder_sha256', 'loader_sha256'):
+                    self.assertEqual(inputs[name], prior['inputs'][name])
+                for old, new in zip(prior['boots'], current['boots'], strict=True):
+                    if new['guest'] == 'diagnostic':
+                        self.assertEqual(new['resources']['limits'], old['resources']['limits'])
+                        for pool in CHECK['CAPACITY']:
+                            for when in ('initial', 'last'):
+                                self.assertEqual(new['resources']['pools'][pool][when],
+                                                 old['resources']['pools'][pool][when])
+
+    def test_interleaved_and_incomplete_linux_reports_stay_rejected(self):
+        path = REPORTS.parent / 'thread-reclamation-b5a1833/rejected-linux.json'
+        failed = json.loads(path.read_bytes())
+        prior = report()['inputs']
+        self.assertEqual(failed['source_sha256'], prior['source_sha256'])
+        self.assertEqual(failed['linux_sha256'], prior['sha256']['linux'])
+        self.assertEqual(failed['qemu_sha256'], prior['sha256']['qemu'])
+        self.assertEqual([(a['cpus'], a['cycles']) for a in failed['attempts']], [(1, 32), (4, 0)])
+        for attempt in failed['attempts']:
+            self.assertEqual(attempt['qemu_status'], 0)
+            self.assertEqual(attempt['fixture_sha256'], prior['payloads'][str(attempt['cycles'])])
+            self.assertEqual(attempt['error'], 'missing or noncontiguous probe protocol')
+            raw = attempt['serial_suffix'].encode('ascii')
+            self.assertEqual(sha256(raw).hexdigest(), attempt['suffix_sha256'])
+            probe = CHECK['suite'](attempt['cpus'], attempt['cycles'])
+            with self.assertRaisesRegex(ValueError, attempt['error']):
+                CHECK['PAIR']['parse_serial'](raw, 'linux', suite=probe)
 
     def test_growth_in_any_pool_fails_even_with_successful_powerdown(self):
         for name in CHECK['CAPACITY']:

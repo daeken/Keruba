@@ -1,0 +1,36 @@
+{
+  "schema": "keruba-reclamation-controls/1",
+  "arch": "aarch64",
+  "system": "linux",
+  "linux_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+  "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+  "source_sha256": "f95b3662cb759186cc2932d8cc9ce92e16ee949703c7d5c3b0083c897f0b73e5",
+  "attempts": [
+    {
+      "cpus": 1,
+      "cycles": 32,
+      "qemu_status": 0,
+      "logs": {
+        "serial.log": "4c703fd44c0901ca176cf3bd42a431e8265f29644170b92b088eb955d9272300",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "error": "missing or noncontiguous probe protocol",
+      "fixture_sha256": "8beb13fda66f46c90efd3bd7853b3d156e55d7f65e4e9104a93f8686c8313601",
+      "suffix_sha256": "5786a9aab40f256a4950127ff6a46b88122133abcac648ea27d0777533c7a0d6",
+      "serial_suffix": "RECLAIM v1 BEGIN\r\nRECLAIM v1 CASE cpus 1\r\n[    3.985408] hrtimer: interrupt took 13813008 ns\r\nRECLAIM v1 CASE forks 32\r\nRECLAIM v1 CASE joins 128\r\nRECLAIM v1 END\r\n[    4.584782] Flash device refused suspend due to active operation (state 20)\r\n[    4.611763] Flash device refused suspend due to active operation (state 20)\r\n[    4.612959] reboot: Power down\r\n"
+    },
+    {
+      "cpus": 4,
+      "cycles": 0,
+      "qemu_status": 0,
+      "logs": {
+        "serial.log": "c01cae0576ec70b97b67061e528b46dd5d2f7c5913707437cc8002b6ccf6f27a",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "error": "missing or noncontiguous probe protocol",
+      "fixture_sha256": "af2add2c11489427a12c6dd24c972b46eb4c6ae3f7f39103477b7abd28faa32e",
+      "suffix_sha256": "7e58f0e3ca60f74e5c6eebb3d0fab60999ecad45ed8a43f33828c17dcfb93bbf",
+      "serial_suffix": "RECLAIM v1 BEGIN[    3.149098] Flash device refused suspend due to active operation (state 20)\r\n[    3.149854] Flash device refused suspend due to active operation (state 20)\r\n[    3.163912] reboot: Power down\r\n"
+    }
+  ]
+}

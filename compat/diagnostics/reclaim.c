@@ -9,6 +9,7 @@
 #include <sys/mman.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 extern int __libc_start_main(int (*)(int, char **, char **), int, char **,
@@ -91,20 +92,29 @@ static int main_probe(int argc, char **argv, char **envp)
 {
     (void)argc; (void)argv; (void)envp;
     CHECK(getpid() == 1);
-    dprintf(1, PREFIX "BEGIN\n");
     cpu_set_t allowed;
     CPU_ZERO(&allowed);
     CHECK(sched_getaffinity(0, sizeof(allowed), &allowed) == 0);
-    dprintf(1, PREFIX "CASE cpus %d\n", CPU_COUNT(&allowed));
     int fd = open("/cycles", O_RDONLY);
     unsigned char rounds, extra;
     CHECK(fd == 3 && read(fd, &rounds, 1) == 1 && read(fd, &extra, 1) == 0);
     CHECK(close(fd) == 0 && (rounds == 0 || rounds == 1 || rounds == 32));
     cookie = 42;
     for (int i = 0; i < rounds; ++i) batch(i);
-    dprintf(1, PREFIX "CASE forks %u\n", (unsigned)rounds);
-    dprintf(1, PREFIX "CASE joins %d\n", rounds * WORKERS);
-    dprintf(1, PREFIX "END\n");
+    // Keep the protocol together even if the reference kernel logs a
+    // timer notice during the workload. Wait for console output to drain
+    // before rebooting, reapplying the terminal's existing settings.
+    struct termios settings;
+    CHECK(tcgetattr(1, &settings) == 0);
+    char result[192];
+    int n = snprintf(result, sizeof(result),
+                     PREFIX "BEGIN\n" PREFIX "CASE cpus %d\n"
+                     PREFIX "CASE forks %u\n" PREFIX "CASE joins %d\n"
+                     PREFIX "END\n", CPU_COUNT(&allowed), (unsigned)rounds,
+                     rounds * WORKERS);
+    CHECK(n > 0 && (size_t)n < sizeof(result));
+    CHECK(write(1, result, (size_t)n) == n);
+    CHECK(tcsetattr(1, TCSADRAIN, &settings) == 0);
     finish();
 }
 

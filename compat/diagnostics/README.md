@@ -65,6 +65,13 @@ one distinct word and returns its argument. The parent joins every
 worker, checks the words and its own TLS, closes both pipes and
 unmaps the page.
 
+PID 1 reads the console settings, writes all five result lines at once
+and uses `tcsetattr(TCSADRAIN)` with the same settings to wait for the
+terminal before poweroff. [Two rejected Linux controls](../results/thread-reclamation-b5a1833/rejected-linux.json)
+illustrate why the protocol stays together. The checker rejects a timer
+message between markers or an incomplete report even after a clean
+poweroff. The older runs used the earlier probe in their named revisions.
+
 Linux, standard Keruba and diagnostic Keruba boot each input with one
 and four CPUs. That makes 18 boots per architecture. The host checks
 the exit status, serial stream, CPU count, case results and poweroff.
