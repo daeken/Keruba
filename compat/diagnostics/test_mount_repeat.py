@@ -7,7 +7,9 @@ import json
 from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 M = runpy.run_path(str(Path(__file__).with_name('mount_repeat.py')))
 WORK, CHECK, ROOT = M['WORK'], M['CHECK'], M['RESULTS']
@@ -256,6 +258,54 @@ class MountRepeat(unittest.TestCase):
         for arguments in [(changed, before, data), (argv, '0' * 64, data), (argv, before, data[:-1])]:
             with self.assertRaises(ValueError):
                 M['check_plan'](row, *arguments)
+
+    def test_sync_or_wait_uses_only_a_private_copy(self):
+        request = SimpleNamespace(sync_copy=False, wait_copy_ms=None)
+        self.assertIsNone(M['preparation'](request))
+        for invalid in (-1, 0, 60001):
+            request.wait_copy_ms = invalid
+            with self.assertRaisesRegex(ValueError, 'copy wait'):
+                M['preparation'](request)
+        with TemporaryDirectory() as tmp:
+            disk = Path(tmp) / 'root.img'
+            disk.write_bytes(b'copy contents')
+            before = M['sha'](disk)
+            for sync in (True, False):
+                request.sync_copy = sync
+                request.wait_copy_ms = None if sync else 2
+                plan = M['preparation'](request)
+                with patch('os.fsync') as flush, patch('time.sleep') as delay, \
+                        patch('time.monotonic_ns', side_effect=[100, 2000100]):
+                    result = M['prepare_copy'](disk, before, plan)
+                self.assertEqual(flush.call_count, int(sync))
+                self.assertEqual(delay.call_count, int(not sync))
+                if not sync:
+                    delay.assert_called_once_with(0.002)
+                self.assertEqual(M['sha'](disk), before)
+                after = dict(started_utc=result['started_utc'], start=[2000200, 0, 0, 0])
+                self.assertEqual(M['review_copy'](result, plan, before, after), result)
+                for changed in [dict(end=3000100), dict(elapsed_ns=True), dict(request={}),
+                                dict(disk_sha256='other'), dict(end=2000201, elapsed_ns=2000101)]:
+                    with self.assertRaises(ValueError):
+                        M['review_copy']({**result, **changed}, plan, before, after)
+                if not sync:
+                    with self.assertRaisesRegex(ValueError, 'short preboot wait'):
+                        M['review_copy'](dict(result, end=2000099, elapsed_ns=1999999), plan, before, after)
+
+    def test_sync_failure_stops_before_launch(self):
+        name, row = next(iter(M['cases']().items()))
+        command, data = plan(row, M['workload'](row))
+        record = M['Recorder'](row, 'backing', True, {'mode': 'sync'})
+        with TemporaryDirectory() as tmp:
+            case = Path(tmp)
+            disk = case / 'root.img'
+            disk.write_bytes(b'copy contents')
+            with patch.dict(M['prepare_copy'].__globals__, device_for=lambda *_: (None, 'ext4', 'raid10')), \
+                    patch('os.fsync', side_effect=OSError('copy could not be synced')), \
+                    patch.dict(CHECK, launch_case=lambda *_: self.fail('unexpected VM launch')):
+                with self.assertRaisesRegex(OSError, 'copy could not be synced'):
+                    record.launch(case, command, 30, [(b'', data)], row['disk_before_sha256'])
+            self.assertEqual(list(case.iterdir()), [disk])
 
     def test_aggregate_observation_is_bound_to_both_counter_samples(self):
         stats = M['measurement']('ext4', 'raid10', '2027-01-01T00:00:22+00:00',
