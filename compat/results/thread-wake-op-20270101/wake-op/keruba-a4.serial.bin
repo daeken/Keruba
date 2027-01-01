@@ -1,0 +1,46 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02,03,04
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN wake-op-arithmetic
+KERUBA-PTHREAD 01 STEP 01 SET and ADD accepted signed operands and arithmetic wrapped at 32 bits
+KERUBA-PTHREAD 01 STEP 02 OR AND-NOT and XOR updated the second word
+KERUBA-PTHREAD 01 STEP 03 the shifted operand selected bit nine and the first word was unchanged
+KERUBA-PTHREAD 01 PASS wake-op-arithmetic
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN wake-op-two-queues
+KERUBA-PTHREAD 02 STEP 01 a false comparison woke the first queue and left the second waiter queued
+KERUBA-PTHREAD 02 STEP 02 a true comparison used the old signed word and woke both queues
+KERUBA-PTHREAD 02 STEP 03 a negative comparison operand was sign-extended
+KERUBA-PTHREAD 02 PASS wake-op-two-queues
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN wake-op-same-queue
+KERUBA-PTHREAD 03 STEP 01 private wake-op counted two waiters on one address
+KERUBA-PTHREAD 03 STEP 02 shared wake-op counted two waiters through aliases of one offset
+KERUBA-PTHREAD 03 PASS wake-op-same-queue
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN wake-op-order
+KERUBA-PTHREAD 04 STEP 01 an unknown arithmetic operation left the second word intact
+KERUBA-PTHREAD 04 STEP 02 an unknown comparison left the completed update visible
+KERUBA-PTHREAD 04 STEP 03 both waiters remained for a successful wake with zero limits
+KERUBA-PTHREAD 04 PASS wake-op-order
+
+K-THREADS end 04 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1566 timer=21
+Keruba SMP cpu=1 runs=39 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=39 overlap_ns=172816
+Keruba power down

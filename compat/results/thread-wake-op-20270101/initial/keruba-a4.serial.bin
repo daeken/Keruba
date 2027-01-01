@@ -1,0 +1,36 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02,03,04
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN wake-op-arithmetic
+KERUBA-PTHREAD 01 FAIL line=98 result=-1 errno=38 wake_op(first, 0, second, 0, FUTEX_PRIVATE_FLAG, encoded)
+
+K-THREADS end 01 1
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN wake-op-two-queues
+KERUBA-PTHREAD 02 FAIL line=184 result=-1 errno=38 wake_op(&first, 1, &second, 1, flags, operation)
+
+K-THREADS end 02 1
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN wake-op-same-queue
+KERUBA-PTHREAD 03 FAIL line=227 result=-1 errno=38 wake_op(target, 1, alias, 1, flags, operation)
+
+K-THREADS end 03 1
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN wake-op-order
+KERUBA-PTHREAD 04 STEP 01 an unknown arithmetic operation left the second word intact
+KERUBA-PTHREAD 04 FAIL line=276 result=5 errno=0 atomic_load(&second)
+
+K-THREADS end 04 1
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1373 timer=26
+Keruba SMP cpu=1 runs=38 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=37 overlap_ns=663904
+Keruba power down

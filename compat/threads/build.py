@@ -101,7 +101,7 @@ def main():
     parser.add_argument('--probe', choices=('native', 'ioprio', 'cpu', 'affinity', 'limits', 'release',
                                             'files', 'tid', 'vm', 'robust', 'wake', 'failed', 'interrupt',
                                             'arguments', 'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy', 'itimer', 'fault',
-                                            'pair', 'phase', 'fenv'), default='native')
+                                            'pair', 'phase', 'fenv', 'wake-op'), default='native')
     args = parser.parse_args()
     try:
         output = args.out.expanduser().resolve()

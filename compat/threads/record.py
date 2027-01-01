@@ -778,6 +778,30 @@ FENV = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+WAKE_OP = Suite(
+    name='wake-op', result=HERE.parent / 'results/thread-wake-op-20270101',
+    revision='46aa634ba54e7c51e8b62651421089618e52a316',
+    cases=case_map('wake-op-arithmetic', 'wake-op-two-queues', 'wake-op-same-queue', 'wake-op-order'),
+    inputs=input_map({
+        'aarch64': {
+            **RUST.inputs['aarch64'],
+            'disk_sha256': 'f20608cc9f1ad280a9184c41843a8ff5b31e6c5e269ee3a78f58682b282d67ad',
+            'pthread_sha256': '08eec7bd6671d6c6532672598949131e7aecbff69289ce8b3b3afb27e8b565b2',
+            'keruba_sha256': 'f8c3bb2dc28abdee432813dcc1b4ad1f5f9eb942aa2a375f5e43188c970d96ab',
+        },
+        'x86_64': {
+            **RUST.inputs['x86_64'],
+            'disk_sha256': '8859dbecd7afb739dd176f5cca31a8518abc9afd4156b42ecbed0a09c7f3fdbd',
+            'pthread_sha256': '1aafffe5b11911441310dff7046c9d62c4ba8a4bd79e087ea9b29cce48e7a8fe',
+            'keruba_sha256': '0a884f09ddcdc740af4e34434e27ecfed9a155e7ee286002c57ee9f5d431c8b9',
+        },
+    }),
+    payload_sha='b411ae29e37a167a5f712f766cce8e90b59172add92512093e8bd9eb498be1a0',
+    capture_prefix='wop1', capture_candidate='keruba', disk='wop1/{deb}/root.img',
+    binary='wop1/pthread-{deb}', kernel='wopPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -1044,7 +1068,8 @@ def main(argv=None):
     make.add_argument('source', type=Path)
     make.add_argument('out', type=Path)
     make.add_argument('--x86-linux', type=Path, help='path to the pinned x86 Linux bzImage')
-    archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE, RUST.name: RUST, FENV.name: FENV}
+    archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE, RUST.name: RUST, FENV.name: FENV,
+                WAKE_OP.name: WAKE_OP}
     for parser in (check, make):
         parser.add_argument('--suite', choices=archives, default=NATIVE.name, help='baseline suite (default: native)')
     args = cli.parse_args(argv)

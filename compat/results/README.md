@@ -325,6 +325,15 @@ All [eight Ubuntu Base boots](thread-rust-20270101/rust.json) checked
 each output and all nine thread-local destructors. Rust is built
 separately from the GCC cases in the combined gate.
 
+### Wake and update in one futex call
+
+The [four wake-op cases](../thread-wake-op/README.md) exercise both
+private queues and shared aliases. The [old Server build](thread-wake-op-20270101/initial.json)
+failed all four, including the update before an unsupported comparison.
+At `46aa634`, [all eight boots](thread-wake-op-20270101/wake-op.json)
+matched Linux on both architectures with one and four CPUs. This is a
+separate comparison outside the combined gate.
+
 ## Combined thread comparisons
 
 [Three four-CPU Server boots](thread-mount-rejected-20270101/README.md)
