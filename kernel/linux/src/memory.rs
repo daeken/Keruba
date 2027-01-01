@@ -13,6 +13,14 @@ mod authority;
 mod file_tail;
 #[path = "frame_ids.rs"]
 mod frame_ids;
+#[cfg(test)]
+#[path = "runtime_frames.rs"]
+mod runtime_frames;
+#[cfg(test)]
+use runtime_frames::tests::with_test_pool as with_pool;
+#[cfg(test)]
+#[path = "virtual_buddy.rs"]
+mod virtual_buddy;
 #[cfg(any(test, feature = "paired"))]
 #[macro_use]
 #[path = "local_cycle.rs"]
