@@ -9,6 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 STORAGE_RECORDS = {
+    'alpine-drives': '8342d3e482015a7cac9ce7339c4492227b7d4224887c22bc888f53355b230268',
     'partition-tables': '07a6fe9b318a7883f1783223d91f2f2426c325259f657e4ecf6d6a3fdb41010f',
     'emmc-handoff': '23ecb83dee74980d7215c2538224c769712f8e7dc35d96695b0c21670c1b5c76',
     'first-disk-read': 'b662069788b2f14b03786f712e895358a52de5a7ebc8f255bd0ad009cd316570',
@@ -52,10 +53,12 @@ def check_repeats(folder, record, output, repeat_raw):
 
 def check(raw=None, image=None, *, kernel=False, smp=False, alpine=False, memory=False, initrd=None,
           elf=None, repeat_raw=None, storage=None):
-    if alpine or memory:
+    if alpine or memory or storage == 'alpine-drives':
         sys.path.insert(0, str(HERE))
         import alpine_check
         mode, pin = ('alpine', ALPINE_RECORD) if alpine else ('memory', MEMORY_RECORD)
+        if storage:
+            mode, pin = storage, STORAGE_RECORDS[storage]
         return alpine_check.check(mode, pin, checked, require, raw=raw,
                                   image=image, initrd=initrd, elf=elf)
     folder, pinned = HERE, RECORD
@@ -123,7 +126,7 @@ if __name__ == '__main__':
     parser.add_argument('--initrd', type=Path, help='initrd archive for the selected boot')
     parser.add_argument('--elf', type=Path, help='kernel ELF with symbols')
     args = parser.parse_args()
-    if args.storage and args.initrd:
+    if args.storage and args.storage != 'alpine-drives' and args.initrd:
         parser.error('the standalone storage Image has no initrd')
     if (args.initrd or args.elf) and not (
             args.kernel or args.smp or args.alpine or args.memory or args.storage):

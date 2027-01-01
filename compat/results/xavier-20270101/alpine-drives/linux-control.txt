@@ -1,0 +1,9 @@
+storage-read55: OK
+mmcblk0
+block read_only=0/0 sector_bytes=512
+storage ok bytes=31272730624/30064771072 ext4=4096x7340032 inodes=1835008
+crc32 lba0=dfe7f585 gpt=81513737/0112072f entries=1b20bf05 ext4=a0f0361e window=f889ab31 eof=6b87b1ec/6b87b1ec
+nvme0n1
+block read_only=0/0 sector_bytes=512
+storage ok bytes=512110190592/512108789760 ext4=4096x125026560 inodes=31260672
+crc32 lba0=2e9eb2be gpt=519e9eb9/49da26ca entries=2e35f9ac ext4=52352b7c window=f889ab31 eof=6b87b1ec/6b87b1ec

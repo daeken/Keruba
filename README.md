@@ -15,12 +15,15 @@ in one process. Each unmap restored the exact free-memory count.
 On that boot, [one directory held a million live files](compat/results/xavier-20270101/memory/README.md).
 We replaced half of them and checked all million again. Parent and
 child also shared a 2 GiB mapping in both directions.
-The board uses a [RAM root](compat/alpine/ram/README.md). Its firmware
-loads the files from eMMC. Keruba has also [read both drives on the Xavier](compat/results/xavier-20270101/partition-tables/README.md).
-It brought up PCIe Gen 3 ×4, read the 512 GB NVMe SSD and took
-over the 29.1 GiB eMMC user area. A standalone Image validated
-both GPTs and read the two ext4 superblocks. All ten sampled
-sector checksums matched Linux. Alpine still uses the RAM root.
+The board boots from a [RAM root](compat/alpine/ram/README.md)
+loaded by the firmware from eMMC. **Alpine can read the real eMMC
+and the 512 GB NVMe SSD through Keruba.** Keruba trained the
+PCIe Gen 3 ×4 link and exposed all 43 partitions as read-only
+block devices. [The same program on Ubuntu and Keruba](compat/results/xavier-20270101/alpine-drives/README.md)
+verified both copies of each partition table and read both ext4
+superblocks. All five sampled SHA-256 digests matched, including
+a read 384 GiB into the SSD partition. Booting from those disks
+and writing to them on the board are still ahead.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),

@@ -249,3 +249,8 @@ device and partition views of the ext4 superblock, and checks reads,
 seeks and short reads at EOF. The first number on the size line
 is the drive capacity in bytes and the second is the partition
 capacity. These nodes do not provide writes or a disk root.
+
+On the [first physical run](../../compat/results/xavier-20270101/alpine-drives/README.md)
+all 42 eMMC partitions and the single NVMe partition appeared. Both
+invocations passed. The board rebooted to Ubuntu, where the same five
+sample reads matched Keruba byte for byte by SHA-256.

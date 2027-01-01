@@ -1,0 +1,125 @@
+
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 40-bit PA / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba RAM total=34099691520 reserved=757022720 metadata=824180736 managed=32518488064 ranges=10 first=0x131200000
+Keruba initrd 0x93000000..0x938c2800, 7939084 frames
+Keruba MMU A=2336 B=2337 reissued=2336 stale=denied zero=4096
+Keruba EL0 /init entry=0xc069ddc sp=0x3feffea0
+Keruba CPU 0 affinity=0x0 timer=30
+Keruba CPU 1 affinity=0x1 timer=30
+Keruba CPU 2 affinity=0x100 timer=30
+Keruba CPU 3 affinity=0x101 timer=30
+Keruba SMP online=4
+Keruba eMMC USER clock=102000000 Hz
+Keruba PCIe C0 Gen3 x4
+Keruba NVMe 1d97:5216 namespace=1
+Keruba mmcblk0 sectors=61079552 partitions=42 read_only=true
+Keruba nvme0n1 sectors=1000215216 partitions=1 read_only=true
+
+MUSL-THREADS ready aarch64 01,02,03,04,05,06
+MUSL-THREADS start 01
+MUSL-THREAD 01 BEGIN create-join-tls
+MUSL-THREAD 01 STEP 01 two live workers had distinct initialized TLS and errno storage
+MUSL-THREAD 01 STEP 02 both joins returned their own token and kept the leader TLS
+MUSL-THREAD 01 PASS create-join-tls
+
+MUSL-THREADS end 01 0
+MUSL-THREADS start 02
+MUSL-THREAD 02 BEGIN condition-handoff
+MUSL-THREAD 02 STEP 01 condition waiter released its mutex before the leader published
+MUSL-THREAD 02 STEP 02 condition signal delivered the value and waiter acknowledged under the mutex
+MUSL-THREAD 02 PASS condition-handoff
+
+MUSL-THREADS end 02 0
+MUSL-THREADS start 03
+MUSL-THREAD 03 BEGIN condition-broadcast
+MUSL-THREAD 03 STEP 01 three condition waiters released the shared mutex
+MUSL-THREAD 03 STEP 02 every waiter observed all three broadcast generations
+MUSL-THREAD 03 PASS condition-broadcast
+
+MUSL-THREADS end 03 0
+MUSL-THREADS start 04
+MUSL-THREAD 04 BEGIN condition-timeout
+MUSL-THREAD 04 STEP 01 empty condition wait began with an absolute monotonic deadline
+MUSL-THREAD 04 STEP 02 wait returned ETIMEDOUT after the deadline with its mutex reacquired
+MUSL-THREAD 04 PASS condition-timeout
+
+MUSL-THREADS end 04 0
+MUSL-THREADS start 05
+MUSL-THREAD 05 BEGIN worker-fork
+MUSL-THREAD 05 STEP 01 musl worker forked with the original leader still live
+MUSL-THREAD 05 STEP 02 worker reaped its child and joined with the leader TLS intact
+MUSL-THREAD 05 PASS worker-fork
+
+MUSL-THREADS end 05 0
+MUSL-THREADS start 06
+MUSL-THREAD 06 BEGIN repeat-join
+MUSL-THREAD 06 STEP 01 start 128 create and join iterations with fresh TLS
+MUSL-THREAD 06 STEP 02 all natural returns and explicit pthread_exit values reached the joiner
+MUSL-THREAD 06 PASS repeat-join
+
+MUSL-THREADS end 06 0
+MUSL-THREADS done
+
+Alpine Linux 3.25.1 / aarch64
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux
+Type exit to shut down.
+keruba-alpine$ [6nls -l /dev/mmcblk0 /dev/mmcblk0p1 /dev/mmcblk0p42 /dev/nvme0n1 /d
+ev/nvme0n1p1
+brw-------    1 root     root      179,   0 Jan  1 00:00 /dev/mmcblk0
+brw-------    1 root     root      179,   1 Jan  1 00:00 /dev/mmcblk0p1
+brw-------    1 root     root      259,  10 Jan  1 00:00 /dev/mmcblk0p42
+brw-------    1 root     root      259,  11 Jan  1 00:00 /dev/nvme0n1
+brw-------    1 root     root      259,  12 Jan  1 00:00 /dev/nvme0n1p1
+keruba-alpine$ [6n/usr/local/bin/storage-read /dev/nvme0n1 /dev/nvme0n1p1
+block read_only=1/1 sector_bytes=512
+storage ok bytes=512110190592/512108789760 ext4=4096x125026560 inodes=31260672
+crc32 lba0=2e9eb2be gpt=519e9eb9/49da26ca entries=2e35f9ac ext4=f2ab801f window=f889ab31 eof=6b87b1ec/6b87b1ec
+keruba-alpine$ [6n/usr/local/bin/storage-read /dev/mmcblk0 /dev/mmcblk0p1
+block read_only=1/1 sector_bytes=512
+storage ok bytes=31272730624/30064771072 ext4=4096x7340032 inodes=1835008
+crc32 lba0=dfe7f585 gpt=81513737/0112072f entries=1b20bf05 ext4=5f5cd356 window=f889ab31 eof=6b87b1ec/6b87b1ec
+keruba-alpine$ [6nuname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux
+keruba-alpine$ [6ndd if=/dev/mmcblk0 bs=512 skip=1 count=33 | sha256sum
+db042a72d53a1589373fd84b7462e30bff1b7603b777816d07dc36c6dc879a5d  -
+33+0 records in
+33+0 records out
+16896 bytes (16.5KB) copied, 0.009629 seconds, 1.7MB/s
+keruba-alpine$ [6ndd if=/dev/nvme0n1 bs=512 skip=1 count=33 | sha256sum
+b61a94115f91c83e42f6d50f43729252e02d092cff0adda7de812e7706a399c1  -
+33+0 records in
+33+0 records out
+16896 bytes (16.5KB) copied, 0.005767 seconds, 2.8MB/s
+keruba-alpine$ [6ndd if=/dev/nvme0n1p1 bs=4096 skip=20480 count=1024 | sha256sum
+b6089ba1bd052080a623a0210f5f8856b4fa22f82eac679690c9c26e384708f0  -
+1024+0 records in
+1024+0 records out
+4194304 bytes (4.0MB) copied, 0.213858 seconds, 18.7MB/s
+keruba-alpine$ [6ndd if=/dev/mmcblk0p1 bs=4096 skip=20480 count=1024 | sha256sum
+b7b8d7f6f71e93a4b2250748a33b0ba42a78b46ba4b3087c41a5cded5226a9a4  -
+1024+0 records in
+1024+0 records out
+4194304 bytes (4.0MB) copied, 1.383126 seconds, 2.9MB/s
+keruba-alpine$ [6ndd if=/dev/nvme0n1p1 bs=4096 skip=100663296 count=1024 | sha256su
+m
+3de225bd6c5b356105c3582b3c93f40ac4b6144148b5546289e262cfb4e82956  -
+1024+0 records in
+1024+0 records out
+4194304 bytes (4.0MB) copied, 0.203579 seconds, 19.6MB/s
+keruba-alpine$ [6nls -1 /dev/mmcblk0p* | wc -l
+42
+keruba-alpine$ [6ntest ! -w /dev/mmcblk0 && test ! -w /dev/nvme0n1 && echo read-onl
+y
+keruba-alpine$ [6nexit
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=13462 timer=0
+Keruba SMP cpu=1 runs=3862 timer=0
+Keruba SMP cpu=2 runs=29 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=6800 overlap_ns=143936
+Keruba MMU drained=26802 frame=2887 old=53971 new=53986 zero=4096
+Keruba power down
