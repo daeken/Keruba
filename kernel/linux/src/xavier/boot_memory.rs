@@ -192,9 +192,9 @@ pub(in crate::memory::platform) unsafe fn initialize(
         "Keruba RAM total={total} reserved={reserved} metadata={} managed={} ranges={} first={:#x}\n",
         plan.bytes, frames.len() * PAGE, map.ranges().len(), frames.address(0)?,
     ));
-    // The runtime table holds only integer bitmap words and
-    // Option<NonNull<T>> entries (null means None). These are all
-    // zero-valid. Keep the large bitmap out of the bootstrap stack.
+    // The runtime reservation bank holds only file-tail directories.
+    // Their Option<NonNull<T>> entries are zero-valid (null means None).
+    // Keep the directory bank out of the bootstrap stack.
     const {
         assert!(align_of::<ReservationTable>() <= PAGE);
     }

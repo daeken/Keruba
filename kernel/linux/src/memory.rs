@@ -88,6 +88,8 @@ mod retirement;
 #[path = "sparse.rs"]
 mod sparse;
 use sparse::Reservations;
+#[cfg(keruba_runtime)]
+use sparse::RuntimeReservations;
 #[cfg(all(not(keruba_x86), feature = "bootstrap"))]
 #[path = "arm_bootstrap_leaf.rs"]
 mod arm_bootstrap_leaf;
@@ -359,6 +361,8 @@ pub struct Memory {
     #[cfg(keruba_runtime)]
     spare: [Option<&'static mut [Region]>; SPACES],
     reservations: &'static mut ReservationTable,
+    #[cfg(keruba_runtime)]
+    guards: [RuntimeReservations; SPACES],
     shared: &'static mut shared::Tables,
     serial: u64,
     live: [Authority; SPACES],
@@ -419,6 +423,8 @@ impl Memory {
             #[cfg(keruba_runtime)]
             spare: core::array::from_fn(|_| rows.next()),
             reservations,
+            #[cfg(keruba_runtime)]
+            guards: [const { RuntimeReservations::EMPTY }; SPACES],
             shared,
             serial: 0,
             live: [Authority::EMPTY; SPACES],
@@ -457,6 +463,8 @@ impl Memory {
         };
         let reserved_principal = ids.take();
         debug_assert!(self.reservations[slot].empty());
+        #[cfg(keruba_runtime)]
+        debug_assert!(self.guards[slot].empty());
         self.live[slot] = authority::issue(self.live[slot], key).expect("fresh space authority");
         Space {
             key,
@@ -691,7 +699,21 @@ impl Memory {
             || self.sparse(s, addr)
     }
     fn sparse(&self, s: &Space, addr: usize) -> bool {
-        s.sparse != 0 && self.reservations[s.key.slot].contains(addr)
+        #[cfg(not(keruba_runtime))]
+        let bitmap = &self.reservations[s.key.slot];
+        #[cfg(keruba_runtime)]
+        let bitmap = &self.guards[s.key.slot];
+        s.sparse != 0 && bitmap.contains(addr)
+    }
+
+    fn remove_sparse(&mut self, s: &mut Space, addr: usize) -> bool {
+        #[cfg(not(keruba_runtime))]
+        let bitmap = &mut self.reservations[s.key.slot];
+        #[cfg(keruba_runtime)]
+        let bitmap = &mut self.guards[s.key.slot];
+        let removed = s.sparse != 0 && bitmap.remove(addr);
+        s.sparse -= usize::from(removed);
+        removed
     }
     fn reservation(&self, s: &Space, addr: usize) -> Option<Perm> {
         self.reservations[s.key.slot].files[s.region(addr)?].get(addr)
@@ -867,18 +889,40 @@ impl Memory {
         if !Self::valid(start, end) || !crate::vm::mmap_span(start, end) {
             return Err(22);
         }
-        if replace {
-            self.unmap(s, start, end)?;
-        } else if (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
+        if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
         }
-        // Each page in the arena has a dedicated bit. There are no table,
-        // frame, split or identity allocations after a fixed replacement.
-        let reservations = &mut self.reservations[s.key.slot];
-        for va in (start..end).step_by(PAGE) {
-            reservations.insert(va);
+        #[cfg(keruba_runtime)]
+        {
+            let slot = s.key.slot;
+            self.guards[slot].prepare(start..end)?;
+            if replace {
+                // Existing guard bits already represent the replacement.
+                // Keeping them set also retains their prepared chunks.
+                for base in (start & !(REGION - 1)..end).step_by(REGION) {
+                    if s.region(base).is_none() {
+                        continue;
+                    }
+                    for va in (start.max(base)..end.min(base + REGION)).step_by(PAGE) {
+                        if !self.sparse(s, va) {
+                            self.unmap_page(s, va);
+                        }
+                    }
+                }
+            }
+            s.sparse += self.guards[slot].insert_range(start..end);
         }
-        s.sparse += (end - start) / PAGE;
+        #[cfg(not(keruba_runtime))]
+        {
+            if replace {
+                self.unmap(s, start, end)?;
+            }
+            let reservations = &mut self.reservations[s.key.slot];
+            for va in (start..end).step_by(PAGE) {
+                reservations.insert(va);
+            }
+            s.sparse += (end - start) / PAGE;
+        }
         Ok(())
     }
     /// Replace the overlapping private pages only after validating capacity
@@ -1002,8 +1046,7 @@ impl Memory {
         Ok(())
     }
     fn unmap_page(&mut self, s: &mut Space, va: usize) {
-        if s.sparse != 0 && self.reservations[s.key.slot].remove(va) {
-            s.sparse -= 1;
+        if self.remove_sparse(s, va) {
             return;
         }
         if let Some(r) = s.region(va) {
@@ -1072,8 +1115,7 @@ impl Memory {
         for va in (start..end).step_by(PAGE) {
             if self.sparse(s, va) {
                 if perm != Perm::None {
-                    assert!(self.reservations[s.key.slot].remove(va));
-                    s.sparse -= 1;
+                    assert!(self.remove_sparse(s, va));
                     self.install(s, va, perm, false, &[], &mut ids);
                 }
                 continue;
@@ -1114,6 +1156,10 @@ impl Memory {
     }
     pub fn duplicate(&mut self, s: &Space) -> Result<Space> {
         self.authorize(s);
+        // This can allocate heap pages. Charge those before preflighting
+        // the child's resident frames and issuing its address space.
+        #[cfg(keruba_runtime)]
+        let guards = self.guards[s.key.slot].try_duplicate()?;
         #[cfg(keruba_runtime)]
         let tables = s
             .regions
@@ -1133,11 +1179,18 @@ impl Memory {
         let mut ids = self.reserve_ids(needed)?;
         let mut child = self.open_space(slot, &mut ids);
         if s.sparse != 0 {
-            let [source, dest] = self
-                .reservations
-                .get_disjoint_mut([s.key.slot, slot])
-                .unwrap();
-            dest.inherit(source);
+            #[cfg(keruba_runtime)]
+            {
+                self.guards[slot] = guards;
+            }
+            #[cfg(not(keruba_runtime))]
+            {
+                let [source, dest] = self
+                    .reservations
+                    .get_disjoint_mut([s.key.slot, slot])
+                    .unwrap();
+                dest.inherit(source);
+            }
             child.sparse = s.sparse;
         }
         self.activate(s);
@@ -1203,9 +1256,14 @@ impl Memory {
         assert_eq!(s.resident(), 0);
         assert_eq!(s.file_tails, 0);
         if s.sparse != 0 {
+            #[cfg(not(keruba_runtime))]
             self.reservations[key.slot].clear_anonymous();
+            #[cfg(keruba_runtime)]
+            self.guards[key.slot].clear();
         }
         assert!(self.reservations[key.slot].empty());
+        #[cfg(keruba_runtime)]
+        assert!(self.guards[key.slot].empty());
         #[cfg(keruba_runtime)]
         assert!(self.spare[key.slot].replace(s.regions).is_none());
         let slot = &mut self.live[key.slot];
@@ -1242,6 +1300,7 @@ impl Memory {
         {
             assert_eq!(self.ledger.leased(), 0);
             assert!(self.spare.iter().all(Option::is_some));
+            assert!(self.guards.iter().all(RuntimeReservations::empty));
         }
     }
 }

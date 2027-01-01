@@ -1,7 +1,6 @@
 //! Untouched anonymous PROT_NONE pages have no leaf and no frame.
-//! The fixed bitmap covers the permitted mmap arenas. Splits, removals and
-//! partial replacements are infallible after argument validation. The map
-//! lives in the CPU 0 reservation bank, never in a worker packet.
+//! The bitmap covers the permitted mmap arenas. The runtime image allocates
+//! only occupied chunks. The fixed image keeps its original bitmap bank.
 #[cfg(not(keruba_runtime))]
 use super::REGIONS;
 use super::{PAGE, ReservedPages};
@@ -10,7 +9,15 @@ use crate::vm::{END, LOW_MMAP_BYTES, MAP32_END, MAP32_START, START};
 #[path = "sparse/bitmap.rs"]
 mod bitmap;
 
+#[cfg(any(keruba_runtime, test))]
+#[path = "sparse/runtime.rs"]
+mod runtime;
+#[cfg(keruba_runtime)]
+pub(super) use runtime::RuntimeReservations;
+
+#[cfg(not(keruba_runtime))]
 const BITMAP_END: usize = END + LOW_MMAP_BYTES;
+#[cfg(not(keruba_runtime))]
 const WORDS: usize = (BITMAP_END - START) / (64 * PAGE);
 const _: () = assert!(
     PAGE == bitmap::PAGE_BYTES
@@ -39,6 +46,7 @@ pub(super) struct Reservations {
     pub files: [ReservedPages; REGIONS],
     #[cfg(keruba_runtime)]
     pub files: super::platform::dynamic::RegionPages<ReservedPages>,
+    #[cfg(not(keruba_runtime))]
     anonymous: [u64; WORDS],
 }
 
@@ -49,35 +57,42 @@ impl Reservations {
         anonymous: [0; WORDS],
     };
 
+    #[cfg(keruba_runtime)]
     pub fn empty(&self) -> bool {
-        #[cfg(keruba_runtime)]
-        let empty = self.files.empty();
-        #[cfg(not(keruba_runtime))]
-        let empty = self.files.iter().all(ReservedPages::empty);
-        empty && self.anonymous.iter().all(|&word| word == 0)
+        self.files.empty()
     }
 
+    #[cfg(not(keruba_runtime))]
+    pub fn empty(&self) -> bool {
+        self.files.iter().all(ReservedPages::empty) && self.anonymous.iter().all(|&word| word == 0)
+    }
+
+    #[cfg(not(keruba_runtime))]
     pub fn contains(&self, va: usize) -> bool {
         bitmap_address(va).is_some_and(|address| {
             bitmap::contains::<WORDS, START, BITMAP_END>(&self.anonymous, address)
         })
     }
 
+    #[cfg(not(keruba_runtime))]
     pub fn insert(&mut self, va: usize) {
         let address = bitmap_address(va).expect("anonymous reservation arena");
         bitmap::insert::<WORDS, START, BITMAP_END>(&mut self.anonymous, address);
     }
 
+    #[cfg(not(keruba_runtime))]
     pub fn remove(&mut self, va: usize) -> bool {
         bitmap_address(va).is_some_and(|address| {
             bitmap::remove::<WORDS, START, BITMAP_END>(&mut self.anonymous, address)
         })
     }
 
+    #[cfg(not(keruba_runtime))]
     pub fn inherit(&mut self, source: &Self) {
         self.anonymous.copy_from_slice(&source.anonymous);
     }
 
+    #[cfg(not(keruba_runtime))]
     pub fn clear_anonymous(&mut self) {
         self.anonymous.fill(0);
     }
