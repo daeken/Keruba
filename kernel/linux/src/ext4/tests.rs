@@ -1075,6 +1075,9 @@ pub(crate) mod wide_namespace {
             .replace(&mut disk, last, meta(S_IFREG | 0o600, 4, 1), b"last")
             .unwrap();
         volume.finish(&mut disk).unwrap();
+        let lazy_start = 49 * BITMAP_BITS;
+        assert!(!disk.contents.contains_key(&(lazy_start + 3)));
+        assert!(!disk.contents.contains_key(&(lazy_start + 4)));
         let reopened = Volume::open(&mut disk).unwrap();
         let mut bytes = [0; 4];
         assert_eq!(reopened.read(&mut disk, last, 0, &mut bytes), Ok(4));
@@ -1091,6 +1094,28 @@ pub(crate) mod wide_namespace {
         put32(sb, 0x10, inodes - 11);
         assert!(Checksums::seal_super(sb));
         assert_eq!(Volume::open(&mut disk).err(), Some(EIO));
+    }
+
+    #[test]
+    fn persists_only_the_changed_map_in_a_lazy_group() {
+        let mut disk = groups_image(64, BITMAP_BITS);
+        let mut volume = Volume::open(&mut disk).unwrap();
+        let base = 49 * BITMAP_BITS;
+        let ino = base + 1;
+        volume.begin(&mut disk).unwrap();
+        disk.writes = 0;
+        volume
+            .create_at(&mut disk, ino, meta(S_IFREG | 0o600, 0, 1), b"")
+            .unwrap();
+        volume.sync(&mut disk).unwrap();
+        // Inode slot, inode bitmap, primary descriptor table and superblock.
+        assert_eq!(disk.writes, 4);
+        assert!(disk.contents.contains_key(&(base + 4)));
+        assert!(!disk.contents.contains_key(&(base + 3)));
+        assert_eq!(get16(&disk.contents[&1][49 * 64..], 18), 6);
+        volume.remove(&mut disk, ino).unwrap();
+        volume.finish(&mut disk).unwrap();
+        assert!(!Volume::open(&mut disk).unwrap().inode_allocated(ino));
     }
 
     #[test]

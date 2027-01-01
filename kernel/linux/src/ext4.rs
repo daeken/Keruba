@@ -919,6 +919,8 @@ impl Volume {
         self.install(dev, ino, inode, payload, &Map::new(), |logical, _| {
             is_initialized(logical)
         })?;
+        #[cfg(keruba_dynamic_disk)]
+        self.groups.mark_inode_changed(ino)?;
         set_bit(&mut self.inode_bitmap, ino - 1, true);
         self.free_inodes -= 1;
         if meta.mode & S_IFMT == S_IFDIR {
@@ -1077,6 +1079,9 @@ impl Volume {
         }
         self.write_inode(dev, ino, inode)?;
         if self.block_bitmap != bitmap {
+            #[cfg(keruba_dynamic_disk)]
+            self.groups
+                .mark_block_bitmap_changes(&self.block_bitmap, &bitmap);
             self.free_blocks = count_free(&bitmap, self.blocks);
             self.block_bitmap = bitmap;
             self.updated = true;
@@ -1098,6 +1103,8 @@ impl Volume {
         self.state = State::Failed;
         self.write_inode(dev, ino, &deleted)?;
         map.visit_blocks(|block| {
+            #[cfg(keruba_dynamic_disk)]
+            self.groups.mark_block_changed(block);
             set_bit(&mut self.block_bitmap, block, false);
             Ok(())
         })?;
@@ -1106,6 +1113,8 @@ impl Volume {
         if meta.mode & S_IFMT == S_IFDIR {
             *self.groups.dirs_mut(ino)? -= 1;
         }
+        #[cfg(keruba_dynamic_disk)]
+        self.groups.mark_inode_changed(ino)?;
         set_bit(&mut self.inode_bitmap, ino - 1, false);
         self.state = State::Dirty;
         self.updated = true;
@@ -1155,6 +1164,8 @@ impl Volume {
             self.write_maps(dev)?;
             self.write_super(dev, false)?;
             dev.flush()?;
+            #[cfg(keruba_dynamic_disk)]
+            self.groups.clear_dirty_maps();
             self.updated = false;
         }
         self.state = State::Dirty;

@@ -8,13 +8,15 @@ use crate::ext4::{
 
 mod locations;
 mod orphan;
+#[cfg(keruba_dynamic_disk)]
+mod sparse;
+#[cfg(keruba_dynamic_disk)]
+use sparse::Locations;
 
 // Journal block zero never holds a payload. The upper bit is available
 // because the log's offsets are strictly below 32,768 independent of home
 // block count. The table index is the full home block number.
 const _: () = assert!(MAX_LOG_BLOCKS <= locations::ESCAPED as u32);
-#[cfg(keruba_dynamic_disk)]
-type Locations = [u16];
 #[cfg(not(keruba_dynamic_disk))]
 type Locations = [u16; MAX_BLOCKS as usize];
 
@@ -54,6 +56,13 @@ impl Reader<'_> {
         Ok(block as usize)
     }
 
+    fn pending(&mut self, home: usize) -> Result<&mut u16, i32> {
+        #[cfg(keruba_dynamic_disk)]
+        return self.pending.pending(home);
+        #[cfg(not(keruba_dynamic_disk))]
+        Ok(&mut self.pending[home])
+    }
+
     fn descriptor(&mut self, desc: &Block) -> Result<(), i32> {
         let limit = BLOCK_SIZE - 4;
         if checksum(self.seed, desc, limit) != be(desc, limit) {
@@ -89,7 +98,7 @@ impl Reader<'_> {
             if escaped && be(&payload, 0) != 0 {
                 return Err(EIO);
             }
-            locations::stage(&mut self.pending[home], logical, escaped);
+            locations::stage(self.pending(home)?, logical, escaped);
             if flags & LAST != 0 {
                 return Ok(());
             }
@@ -111,7 +120,7 @@ impl Reader<'_> {
                 return Err(EOPNOTSUPP);
             }
             let home = self.target(be(item, 4))?;
-            locations::revoke(&mut self.pending[home]);
+            locations::revoke(self.pending(home)?);
         }
         Ok(())
     }
@@ -139,6 +148,9 @@ impl Reader<'_> {
                     if be(&buf, 12) != 0 || checksum(self.seed, &buf, 16) != be(&buf, 16) {
                         return Err(EIO);
                     }
+                    #[cfg(keruba_dynamic_disk)]
+                    committed.commit(self.pending)?;
+                    #[cfg(not(keruba_dynamic_disk))]
                     for (slot, pending) in committed
                         .iter_mut()
                         .zip(self.pending.iter_mut())
@@ -202,7 +214,7 @@ impl<'a> Overlay<'a> {
                 return Err(EOPNOTSUPP);
             }
             #[cfg(keruba_dynamic_disk)]
-            let mut pending = crate::ext4::heap_filled(blocks as usize, 0u16)?;
+            let mut pending = Locations::new(blocks as usize)?;
             #[cfg(not(keruba_dynamic_disk))]
             let mut pending = [0; MAX_BLOCKS as usize];
             let mut scan = Reader {
@@ -244,7 +256,11 @@ impl<'a> Overlay<'a> {
         if home >= self.blocks {
             return Err(EIO);
         }
-        let Some((logical, escaped)) = locations::decode(self.locations[home as usize]) else {
+        #[cfg(keruba_dynamic_disk)]
+        let location = self.locations.get(home as usize);
+        #[cfg(not(keruba_dynamic_disk))]
+        let location = self.locations[home as usize];
+        let Some((logical, escaped)) = locations::decode(location) else {
             return self.device.read(home, dst);
         };
         self.device.read(self.log.block(u32::from(logical))?, dst)?;
@@ -256,6 +272,16 @@ impl<'a> Overlay<'a> {
 
     fn checkpoint(&mut self) -> Result<(), i32> {
         let mut buf = [0; BLOCK_SIZE];
+        #[cfg(keruba_dynamic_disk)]
+        {
+            let mut start = 1;
+            while let Some(home) = self.locations.next_home(start) {
+                self.materialize(home, &mut buf)?;
+                self.device.write(home, &buf)?;
+                start = home + 1;
+            }
+        }
+        #[cfg(not(keruba_dynamic_disk))]
         for home in 1..self.blocks {
             if self.locations[home as usize] != 0 {
                 self.materialize(home, &mut buf)?;
@@ -338,7 +364,7 @@ impl Volume {
         #[cfg(keruba_dynamic_disk)]
         let mut committed = {
             let (_, blocks) = geometry(sb, device.blocks())?;
-            crate::ext4::heap_filled(blocks as usize, 0u16)?
+            Locations::new(blocks as usize)?
         };
         #[cfg(not(keruba_dynamic_disk))]
         let mut committed = [0; MAX_BLOCKS as usize];
@@ -362,6 +388,13 @@ mod tests {
     use super::*;
     use crate::ext4::AllocationMap;
 
+    fn at(locations: &Locations, home: u32) -> u16 {
+        #[cfg(keruba_dynamic_disk)]
+        return locations.get(home as usize);
+        #[cfg(not(keruba_dynamic_disk))]
+        locations[home as usize]
+    }
+
     #[test]
     fn published_redo_retains_home_blocks_above_the_u16_range() {
         let (mut device, sb) = fixture(1024);
@@ -379,11 +412,11 @@ mod tests {
         // The synchronous writer leaves its completed records in the ring.
         // Scan them from slot 1 to exercise the same home indexing as replay.
         #[cfg(keruba_dynamic_disk)]
-        let mut committed = crate::ext4::heap_filled(MAX_BLOCKS as usize, 0).unwrap();
+        let mut committed = Locations::new(MAX_BLOCKS as usize).unwrap();
         #[cfg(not(keruba_dynamic_disk))]
         let mut committed = [0; MAX_BLOCKS as usize];
         #[cfg(keruba_dynamic_disk)]
-        let mut pending = crate::ext4::heap_filled(MAX_BLOCKS as usize, 0).unwrap();
+        let mut pending = Locations::new(MAX_BLOCKS as usize).unwrap();
         #[cfg(not(keruba_dynamic_disk))]
         let mut pending = [0; MAX_BLOCKS as usize];
         {
@@ -399,8 +432,8 @@ mod tests {
             };
             assert_eq!(reader.scan(&mut committed), Ok(sequence.wrapping_add(1)));
         }
-        assert_eq!(committed[home as usize], locations::ESCAPED | 2);
-        assert_eq!(committed[low_word as usize], 0);
+        assert_eq!(at(&committed, home), locations::ESCAPED | 2);
+        assert_eq!(at(&committed, low_word), 0);
         let mut actual = [0; BLOCK_SIZE];
         device.read(home, &mut actual).unwrap();
         assert_eq!(actual, payload);
@@ -470,11 +503,11 @@ mod tests {
         append(3, DESCRIPTOR, rewritten); // No commit for the suffix.
 
         #[cfg(keruba_dynamic_disk)]
-        let mut committed = crate::ext4::heap_filled(MAX_BLOCKS as usize, 0).unwrap();
+        let mut committed = Locations::new(MAX_BLOCKS as usize).unwrap();
         #[cfg(not(keruba_dynamic_disk))]
         let mut committed = [0; MAX_BLOCKS as usize];
         #[cfg(keruba_dynamic_disk)]
-        let mut pending = crate::ext4::heap_filled(MAX_BLOCKS as usize, 0).unwrap();
+        let mut pending = Locations::new(MAX_BLOCKS as usize).unwrap();
         #[cfg(not(keruba_dynamic_disk))]
         let mut pending = [0; MAX_BLOCKS as usize];
         let mut reader = Reader {
@@ -488,8 +521,8 @@ mod tests {
             pending: &mut pending,
         };
         assert_eq!(reader.scan(&mut committed), Ok(sequence.wrapping_add(4)));
-        assert_eq!(committed[rewritten as usize], later);
-        assert_eq!(committed[erased as usize], 0);
-        assert_eq!(committed[retained as usize], earlier);
+        assert_eq!(at(&committed, rewritten), later);
+        assert_eq!(at(&committed, erased), 0);
+        assert_eq!(at(&committed, retained), earlier);
     }
 }

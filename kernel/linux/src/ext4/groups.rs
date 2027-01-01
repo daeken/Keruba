@@ -18,6 +18,18 @@ struct Group {
     inode_map: u32,
     table: u32,
     dirs: u16,
+    // A changed bitmap clears the corresponding lazy-init flag when written.
+    #[cfg(keruba_dynamic_disk)]
+    dirty_maps: u16,
+}
+
+impl Group {
+    fn dirty_maps(self) -> u16 {
+        #[cfg(keruba_dynamic_disk)]
+        return self.dirty_maps;
+        #[cfg(not(keruba_dynamic_disk))]
+        UNINIT
+    }
 }
 
 // sparse_super places copies in group 1 and powers of 3, 5 and 7.
@@ -86,6 +98,8 @@ impl Groups {
                 inode_map: get32(desc, 4),
                 table: get32(desc, 8),
                 dirs: get16(desc, 16),
+                #[cfg(keruba_dynamic_disk)]
+                dirty_maps: 0,
             };
         }
         Ok(groups)
@@ -135,6 +149,40 @@ impl Groups {
     pub(super) fn data_hint(&self, ino: u32) -> Result<u32, i32> {
         let n = self.inode_group(ino)?;
         Ok(self.shape.block_range(n).ok_or(EIO)?.start.max(2))
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn mark_inode_changed(&mut self, ino: u32) -> Result<(), i32> {
+        let group = self.inode_group(ino)?;
+        self.entries[group].dirty_maps |= INODE_UNINIT;
+        Ok(())
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn mark_block_changed(&mut self, block: u32) {
+        let group = block / self.shape.per_group();
+        self.entries[group as usize].dirty_maps |= BLOCK_UNINIT;
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn mark_block_bitmap_changes(&mut self, previous: &[u8], next: &[u8]) {
+        let bytes = self.shape.per_group() as usize / 8;
+        for ((old, new), group) in previous
+            .chunks_exact(bytes)
+            .zip(next.chunks_exact(bytes))
+            .zip(self.entries.iter_mut())
+        {
+            if old != new {
+                group.dirty_maps |= BLOCK_UNINIT;
+            }
+        }
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn clear_dirty_maps(&mut self) {
+        for group in &mut self.entries {
+            group.dirty_maps = 0;
+        }
     }
 
     pub(super) fn dirs_mut(&mut self, ino: u32) -> Result<&mut u16, i32> {
@@ -292,43 +340,79 @@ impl Volume {
 
     pub(super) fn write_maps(&self, dev: &mut dyn Device) -> Result<(), i32> {
         let mut table = [0; BLOCK_SIZE];
-        dev.read(1, &mut table)?;
         let groups = &self.groups;
+        let mut changed = false;
+        dev.read(1, &mut table)?;
         let mut total = (0, 0);
         for n in 0..groups.shape.count() {
-            let g = groups.entries[n];
-            let desc: &mut [u8] = &mut table.as_chunks_mut::<DESC_BYTES>().0[n];
+            let desc = &mut table.as_chunks_mut::<DESC_BYTES>().0[n];
+            changed |= self.write_group_maps(dev, n, desc)?;
+            total.0 += u32::from(get16(desc, 12));
+            total.1 += u32::from(get16(desc, 14));
+        }
+        if total != (self.free_blocks, self.free_inodes) {
+            return Err(EIO);
+        }
+        if changed {
+            dev.write(1, &table)?;
+        }
+        Ok(())
+    }
+
+    fn write_group_maps(
+        &self,
+        dev: &mut dyn Device,
+        n: usize,
+        desc: &mut [u8; DESC_BYTES],
+    ) -> Result<bool, i32> {
+        let groups = &self.groups;
+        let g = groups.entries[n];
+        let dirty = g.dirty_maps();
+        if dirty == 0 {
+            return Ok(false);
+        }
+        if dirty & BLOCK_UNINIT != 0 {
             let blocks = padded(&self.block_bitmap, groups.shape.block_slot(n).ok_or(EIO)?);
+            let free = count_free(&blocks, groups.block_count(n)?);
+            put16(desc, 12, free as u16);
+            if self
+                .format
+                .checksums
+                .is_some_and(|cs| !cs.seal_block_bitmap(desc, &blocks))
+            {
+                return Err(EIO);
+            }
+            dev.write(g.block_map, &blocks)?;
+        }
+        if dirty & INODE_UNINIT != 0 {
             let inodes = padded(&self.inode_bitmap, groups.shape.inode_slot(n).ok_or(EIO)?);
-            let free_blocks = count_free(&blocks, groups.block_count(n)?);
-            let free_inodes = count_free(&inodes, groups.shape.ipg());
-            total.0 += free_blocks;
-            total.1 += free_inodes;
-            put16(desc, 12, free_blocks as u16);
-            put16(desc, 14, free_inodes as u16);
+            let free = count_free(&inodes, groups.shape.ipg());
+            put16(desc, 14, free as u16);
             put16(desc, 16, g.dirs);
-            // Publish initialized bitmaps and their flags together in this
-            // batch. Preserve the kernel's inode-table zeroing state.
-            put16(desc, 18, get16(desc, 18) & !UNINIT);
             if let Some(cs) = self.format.checksums {
                 let unused = (0..groups.shape.ipg())
                     .rev()
                     .take_while(|&i| !bit_set(&inodes, i))
                     .count() as u16;
-                put16(desc, 28, unused.min(get16(desc, 28)));
-                if !cs.seal_block_bitmap(desc, &blocks)
-                    || !cs.seal_inode_bitmap(desc, &inodes)
-                    || !cs.seal_group(n as u32, desc)
-                {
+                let previous_unused = get16(desc, 28);
+                put16(desc, 28, unused.min(previous_unused));
+                if !cs.seal_inode_bitmap(desc, &inodes) {
                     return Err(EIO);
                 }
             }
-            dev.write(g.block_map, &blocks)?;
             dev.write(g.inode_map, &inodes)?;
         }
-        if total != (self.free_blocks, self.free_inodes) {
+        // Publish each bitmap and its lazy-init flag together. Preserve
+        // the other bitmap's state and the inode-table zeroing flag.
+        let flags = get16(desc, 18);
+        put16(desc, 18, flags & !dirty);
+        if self
+            .format
+            .checksums
+            .is_some_and(|cs| !cs.seal_group(n as u32, desc))
+        {
             return Err(EIO);
         }
-        dev.write(1, &table)
+        Ok(true)
     }
 }
