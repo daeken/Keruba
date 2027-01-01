@@ -10,7 +10,7 @@ from arm_image import RUST_COMPONENTS
 from fixture import HERE, PIN, digest
 from image import TARGET
 from prove import RESULT, cases
-from run import ACCELS, check_exit, clean_fs, dialogue, machine
+from run import ACCELS, check_exit, clean_fs, dialogue, machine, outputs
 
 COMMIT = re.compile(r'[0-9a-f]{40}')
 HASH = re.compile(r'[0-9a-f]{64}')
@@ -84,8 +84,7 @@ def check_serial(text, stage, commit, tree, kernel, proofs, arch):
     steps = commands(stage, commit, proofs)
     check_exit(text, steps, linux, arch)
     lines = text.splitlines()
-    echoed = [s.removeprefix('builder# ') for s in lines if s.startswith('builder# ')]
-    require(echoed == dialogue(steps), 'guest commands differ from the launch record')
+    blocks = outputs(text, steps)
     if linux:
         require(any(re.fullmatch(rf'Linux \S+ 6\.12\.121 .* {arch} GNU/Linux', s)
                     for s in lines), 'unexpected Linux control')
@@ -97,17 +96,24 @@ def check_serial(text, stage, commit, tree, kernel, proofs, arch):
     require(any(line.startswith('git version ') for line in lines), 'missing Git')
     require(any(line.startswith('rustc 1.100.1 ') for line in lines), 'wrong compiler')
     if stage == 'boot':
-        require(f'Hello from Rust on {arch}!' in lines, 'compiled program did not run')
-        return proof_results(text, proofs)
+        require(blocks[0] == GUEST_RELEASE.format(arch), 'unexpected uname')
+        require(blocks[5] == f'Hello from Rust on {arch}!', 'compiled program did not run')
+        require(blocks[6].splitlines() == [commit, tree], 'unexpected Git output')
+        require(not blocks[-1], 'unexpected output from clean-tree check')
+        results = proof_results(text, proofs)
+        if proofs != 'none':
+            require(proof_results(blocks[7], proofs) == results, 'proof output outside verifier')
+        return results
     require(any(line.startswith('cargo 1.100.1 ') for line in lines), 'wrong Cargo')
     require(f'host: {arch}-unknown-linux-gnu' in lines, 'wrong target host')
     marks = [
         '== fresh checkout ==', REMOTE, commit, tree, '== building Keruba ==',
         '   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)',
-        kernel + '  /work/kernel', '== clean build complete ==', 'Guest status 0',
+        kernel + '  /work/kernel', '== clean build complete ==',
     ]
-    require([line for line in lines if line in marks] == marks, 'missing or reordered build evidence')
-    require(any('Finished ' in line and 'release' in line and '[optimized]' in line for line in lines),
+    require([line for line in blocks[0].splitlines() if line in marks] == marks,
+            'missing or reordered build evidence')
+    require(any('Finished ' in s and 'release' in s and '[optimized]' in s for s in blocks[0].splitlines()),
             'no release build')
     return {}
 

@@ -11,7 +11,7 @@ import re
 from cycle import debugfs
 from fixture import digest
 from review import GUEST_RELEASE, normalize, require, review
-from run import boot, check_exit, clean_fs, dialogue, machine, transcript
+from run import boot, check_exit, clean_fs, dialogue, machine, outputs, transcript
 
 ROLES = ('linux', 'second')
 SUITES = ('lib', 'main')
@@ -47,8 +47,9 @@ def check_log(text, role, source):
     steps = commands(arch)
     check_exit(text, steps, linux, arch)
     lines = text.splitlines()
-    require([line.removeprefix('builder# ') for line in lines if line.startswith('builder# ')] == dialogue(steps),
-            'unexpected test commands')
+    blocks = outputs(text, steps)
+    require(blocks[1].splitlines() == [source['commit'], source['tree']], 'unexpected Git output')
+    require(not blocks[-1].strip(), 'uncommitted changes after tests')
     if linux:
         require(any(re.fullmatch(rf'Linux \S+ 6\.12\.121 .* {arch} GNU/Linux', s)
                     for s in lines), 'unexpected Linux control')
@@ -64,11 +65,12 @@ def check_log(text, role, source):
     root = '/work/Keruba/target/developer-tests/' + arch + '-unknown-linux-gnu/debug/build/'
     pattern = (r'^ +Running unittests \.\./linux/src/(lib|main)\.rs \((' + re.escape(root)
                + r'keruba-network/([0-9a-f]{16})/out/keruba_linux-\3)\)$')
-    compiled = re.findall(pattern.replace('Running', 'Executable'), text, re.M)
-    executables = re.findall(pattern, text, re.M)
+    built, ran = blocks[7], blocks[9]
+    compiled = re.findall(pattern.replace('Running', 'Executable'), built, re.M)
+    executables = re.findall(pattern, ran, re.M)
     require(compiled == executables, 'ran different test executables from those built')
-    counts = RESULT.findall(text)
-    started = re.findall(r'^running (\d+) tests$', text, re.M)
+    counts = RESULT.findall(ran)
+    started = re.findall(r'^running (\d+) tests$', ran, re.M)
     require(tuple(e[0] for e in executables) == SUITES and len(counts) == len(started) == 2,
             'expected both unfiltered test suites')
     results = {}

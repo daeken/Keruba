@@ -57,6 +57,19 @@ class TranscriptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'compiled program'):
             check_arm('boot', text.replace('Hello from Rust on aarch64!\n', ''))
 
+    def test_each_command_must_own_its_status_and_output(self):
+        text = (ARM / 'boot.serial.txt').read_text()
+        hello = 'Hello from Rust on aarch64!\n'
+        relocated = text.replace(hello, '').replace('builder# cat /proc/version',
+                                                    hello + 'builder# cat /proc/version')
+        with self.assertRaises(ValueError):
+            check_arm('boot', relocated)
+        status = 'Guest status 0\n'
+        relocated = text.replace(status, '', 1).replace(status, status * 2, 1)
+        self.assertEqual(text.count(status), relocated.count(status))
+        with self.assertRaisesRegex(ValueError, 'command status'):
+            check_arm('boot', relocated)
+
     def test_fsck_needs_all_five_passes_without_repairs(self):
         text = (ARM / 'boot.e2fsck.txt').read_text()
         self.assertFalse(run.clean_fs(text.replace('Pass 3:', 'Pass 2:')))
@@ -204,6 +217,19 @@ class NativeTests(unittest.TestCase):
                 row['tests']['main'][change] += 1
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.check(record)
+
+    def test_cargo_must_report_the_build_before_execution(self):
+        path = self.folder / 'second.serial.txt'
+        lines = path.read_text().splitlines(keepends=True)
+        compiled = [line for line in lines if 'Executable unittests' in line]
+        self.assertEqual(len(compiled), 2)
+        lines = [line for line in lines if line not in compiled]
+        run_at = next(i for i, line in enumerate(lines) if 'Running unittests' in line)
+        lines[run_at:run_at] = compiled
+        path.write_text(''.join(lines))
+        self.record['runs']['second']['serial'] = fixture.digest(path)
+        with self.assertRaisesRegex(ValueError, 'different test executables'):
+            self.check(self.record)
 
     def test_rehashing_a_bad_transcript_does_not_make_it_pass(self):
         path = self.folder / 'second.serial.txt'

@@ -111,6 +111,20 @@ def transcript(path):
     return '\n'.join(s.rstrip() for s in raw.splitlines()) + '\n'
 
 
+def outputs(serial, commands):
+    """Return one output per command, tied to its own status and next prompt."""
+    lines = serial.splitlines()
+    prompts = [i for i, line in enumerate(lines) if line.startswith('builder# ')]
+    if [lines[i].removeprefix('builder# ') for i in prompts] != dialogue(commands):
+        raise ValueError('unexpected or missing guest command')
+    blocks = []
+    for start, status, end in zip(prompts[0:-1:2], prompts[1::2], prompts[2::2], strict=True):
+        if lines[status + 1:end] != ['', 'Guest status 0']:
+            raise ValueError(f'missing command status after {lines[start]}')
+        blocks.append('\n'.join(lines[start + 1:status]))
+    return blocks
+
+
 def check_exit(serial, commands, linux, arch='x86_64'):
     statuses = [line for line in serial.splitlines() if line.startswith('Guest status ')]
     if statuses != ['Guest status 0'] * len(commands):
