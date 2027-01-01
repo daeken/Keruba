@@ -14,6 +14,8 @@ we typed `uname -a`, ran a pipeline, and exited back to the boot menu.
 The [serial transcript](compat/results/xavier-20270101/kernel/first-attempt.txt)
 includes the entire session. We also saved the [first bytes from the
 earlier serial probe](compat/results/xavier-20270101/README.md).
+The [three-page PDF](output/pdf/keruba-xavier-first-boot-2027-01-01.pdf) includes
+the original serial text as attachments.
 The [board build](kernel/xavier/README.md#linux-userspace-kernel) uses
 one CPU and an initrd. The distribution boots and self-builds use QEMU.
 

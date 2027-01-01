@@ -51,6 +51,10 @@ capture, graphics or running a distribution on the board.
 
 ## Preserve and check the evidence
 
+The [printable record](../../../../output/pdf/keruba-xavier-first-boot-2027-01-01.pdf)
+includes the exact serial probe, first prompt and interactive session as
+three plain-text attachments.
+
 * The [1,359 serial bytes](first-serial.bin) contain the complete
   Keruba session including CRLFs and command echoes. The initial
   prompt ends after the first 542 bytes, including its trailing space.
