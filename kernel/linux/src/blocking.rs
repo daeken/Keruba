@@ -54,23 +54,6 @@ impl Call {
         };
         Operation::Linux(transfer_number(number, self.args[3]))
     }
-
-    fn rewind(self, task: &mut Task) -> Result<(), i32> {
-        let regs = &mut task.ctx_mut().regs;
-        #[cfg(keruba_x86)]
-        {
-            regs.pc = regs.pc.checked_sub(2).ok_or(14)?;
-            regs.x[0] = self.num;
-            regs.x[1..7].copy_from_slice(&self.args);
-        }
-        #[cfg(not(keruba_x86))]
-        {
-            regs.pc = regs.pc.checked_sub(4).ok_or(14)?;
-            regs.x[8] = self.num;
-            regs.x[..6].copy_from_slice(&self.args);
-        }
-        Ok(())
-    }
 }
 
 impl Operation {
@@ -199,12 +182,15 @@ impl Kernel<'_> {
             // the old mask must instead be restored by the signal frame.
             task.restore_wait_mask();
         }
-        if let Some(errno) = errno {
-            task.ctx_mut().regs.x[0] = (-(errno as isize)) as usize;
-            Ok(())
-        } else {
-            native.rewind(task)
-        }
+        let regs = &mut task.ctx_mut().regs;
+        restart::restore_interrupted(
+            &mut regs.pc,
+            &mut regs.x,
+            cfg!(keruba_x86),
+            native.num,
+            native.args,
+            errno,
+        )
     }
 }
 

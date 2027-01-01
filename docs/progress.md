@@ -11,6 +11,13 @@ space](smp.md#paired-user-entry) can also run together. Both stop before
 either enters a system service. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+The [comparison at `b216ca6`](../compat/results/README.md#combined-thread-comparisons)
+passed all 320 boots on both architectures after the change to
+[interrupted calls](../verification/futex-wake/README.md#restoring-registers-on-interruption).
+In [eight extra boots](../compat/thread-interrupt/README.md#timed-waits-with-an-ordinary-signal-handler)
+the signal handler ran without `SA_RESTART`. Linux and Keruba returned
+`EINTR` for three timed waits in each boot.
+
 The [comparison at `bee1222`](../compat/results/README.md#combined-thread-comparisons)
 passed 320 guest boots on Arm and x86-64 with one and four CPUs. It
 added [six futex cases](../compat/thread-futex2/README.md). With a
@@ -651,7 +658,9 @@ at `43a679c` matched again with 328 new Linux and Keruba boots each.
 The [Server comparison](../compat/results/ltp-20260930/README.md#paired-server-revision)
 at `4860947` and the [typed futex run](../compat/results/ltp-20260930/README.md#typed-futex-regression)
 at `bee1222` also matched all 163 comparable results with the original
-one-CPU settings. The first run stays unchanged.
+one-CPU settings. The [interrupted call comparison](../compat/results/ltp-20260930/README.md#interrupted-calls-regression)
+at `b216ca6` matched the previous table byte for byte in 328 fresh
+boots. The first run stays unchanged.
 
 We repeated the original test with [rebuilt pre-fix kernels](../compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels).
 The first and rebuilt tables are byte-identical. This adds 164
@@ -1184,13 +1193,18 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **52 verified claims,
+The [inventory](../verification/inventory.json) has **53 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model. Both CPUs depend on faithful timer, frame
 and page-table observations.
 
+- [Interrupted calls](../verification/futex-wake/README.md#restoring-registers-on-interruption)
+  restore the saved native number and all six arguments on restart.
+  The same step returns a negative error in slot zero on interruption
+  and leaves every register intact if the PC is too small to rewind.
+  The ABI, inputs and restart decision are supplied to this step.
 - [Serving the two traps](../verification/selection/README.md#serving-the-two-traps)
   checks that both time charges precede either handler. A sibling
   fault takes priority over a syscall. After an arbitrary first

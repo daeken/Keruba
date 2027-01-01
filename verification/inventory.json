@@ -993,7 +993,20 @@
       "use": "The wait path works from a copied word and clock samples. The caller controls copying, signal delivery and serialization.",
       "scope": "kernel/linux/src/futex/enrollment.rs and kernel/linux/src/blocking/restart.rs on a copied futex word, clock, counter, wait slot, common syscall number and signal flags",
       "status": "verified",
-      "claim": "A mismatched word, exhausted counter or expired deadline leaves an empty slot and consumes no sequence. Successful enrollment increments the sequence without wrapping and publishes a pending wait with its exact identity, mask and deadline. Retry preserves an unfinished wait or consumes its first result. Cancellation clears the slot. The restart decision matches the eligible common calls and requires SA_RESTART. The legacy futex requires an untimed enrollment while futex_wait permits a deadline. Decoding, signal delivery and register rewind are outside the claim. The caller supplies the snapshot and excludes intervening access.",
+      "claim": "A mismatched word, exhausted counter or expired deadline leaves an empty slot and consumes no sequence. Successful enrollment increments the sequence without wrapping and publishes a pending wait with its exact identity, mask and deadline. Retry preserves an unfinished wait or consumes its first result. Cancellation clears the slot. The restart decision matches the eligible common calls and requires SA_RESTART. The legacy futex requires an untimed enrollment while futex_wait permits a deadline. Decoding and signal delivery are outside the claim. M4-INTERRUPTED-REGISTERS covers the separate register update. The caller supplies the snapshot and excludes intervening access.",
+      "check": "python3 -B verification/futex-wake/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
+      "id": "M4-INTERRUPTED-REGISTERS",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/blocking.rs", "anchor": "restart::restore_interrupted("}
+      ],
+      "use": "Before building the signal frame, the caller supplies the saved native number and arguments, the ABI, and either an error or a restart decision.",
+      "scope": "kernel/linux/src/blocking/restart.rs on the supplied program counter and 31 saved register words",
+      "status": "verified",
+      "claim": "An interrupted result writes the machine-word negation of the supplied error into slot zero, preserving the PC and all other words. A restart rewinds the PC by two bytes on x86-64 or four on AArch64 and restores the saved syscall number and six arguments in exactly the native slots. Insufficient PC returns EFAULT without changing the PC or any word. The claim starts after call capture and the restart decision. It assumes the supplied ABI and register layout are accurate and excludes signal frame construction, return and actual re-entry.",
       "check": "python3 -B verification/futex-wake/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -1557,7 +1570,7 @@
       "id": "PO-M4-CONTEXT",
       "state": "open",
       "scope": "kernel/linux/src/{entry.S,main.rs,scheduler.rs,process.rs,syssignal.rs} and the architecture timer runtime",
-      "detail": "Relate the stopped principal, live bindings, register frame, handler stack, return masks, scheduler retry and vfork transfer to every actual entry. Prove preemption progress, bounded stack use, retirement on exit and absence of subsequent execution."
+      "detail": "Connect the saved native number, arguments and blocked-call decision to the verified interrupted register update. Relate its result to the signal frame, sigreturn and any retry. Relate the stopped principal, live bindings, register frame, handler stack, return masks, scheduler retry and vfork transfer to every actual entry. Prove preemption progress, bounded stack use, retirement on exit and absence of subsequent execution."
     },
     {
       "id": "PO-M4-THREADS",

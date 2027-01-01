@@ -1,0 +1,36 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready x86_64 01,02,03
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN relative-plain
+KERUBA-PTHREAD 01 STEP 01 one waiter moved off its original word before the signal
+KERUBA-PTHREAD 01 STEP 02 the handler ran and the wait returned EINTR without another comparison
+KERUBA-PTHREAD 01 PASS relative-plain
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN monotonic-plain
+KERUBA-PTHREAD 02 STEP 01 one waiter moved off its original word before the signal
+KERUBA-PTHREAD 02 STEP 02 the handler ran and the wait returned EINTR without another comparison
+KERUBA-PTHREAD 02 PASS monotonic-plain
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN realtime-plain
+KERUBA-PTHREAD 03 STEP 01 one waiter moved off its original word before the signal
+KERUBA-PTHREAD 03 STEP 02 the handler ran and the wait returned EINTR without another comparison
+KERUBA-PTHREAD 03 PASS realtime-plain
+
+K-THREADS end 03 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1276 timer=14
+Keruba SMP cpu=1 runs=58 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=55 overlap_ns=1549
+Keruba power down

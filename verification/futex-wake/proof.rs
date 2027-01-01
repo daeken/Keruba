@@ -104,7 +104,7 @@ include!("typed.rs");
 owner_source!(checked_items, checked_step, facts);
 list_source!(checked_items, checked_step, checked_scan, facts);
 wait_source!(checked_data, checked_step);
-restart_source!(checked_step);
+restart_source!(checked_step, facts);
 wake_source!(checked_step, checked_scan, facts);
 transfer_source!(checked_step, checked_scan, facts);
 
@@ -133,6 +133,47 @@ spec fn restart_spec(number: Option<usize>, flags: u64, untimed: bool) -> bool {
         n == 25 || n == 32 || 63 <= n <= 71 || n == 95 || n == 260 ||
         202 <= n <= 203 || 206 <= n <= 207 || 211 <= n <= 212 || n == 242
     )
+}
+
+// Both ABIs store a negative errno as one machine word. Prove the
+// wrap for either usize width without assuming a target size.
+proof fn negated_word(error: i32)
+    ensures (-(error as i64)) as usize as int ==
+        (if error > 0 { usize::MAX as int + 1 - error } else { -(error as int) }),
+{
+    let max = usize::MAX;
+    assert((!0usize) as u64 == 0xffff_ffffu64
+        || (!0usize) as u64 == 0xffff_ffff_ffff_ffffu64) by (bit_vector);
+    assert(!0usize == 0xffff_ffff_ffff_ffffu64 as usize) by (bit_vector);
+    assert(max == !0usize);
+    assert(error > 0 && max == !0usize ==>
+        (-(error as i64)) as usize == (max - (error as usize - 1)) as usize) by (bit_vector);
+}
+
+// The two ABIs share slot zero for the return value. At a restart
+// use the saved native number, before any common syscall decoding.
+spec fn register_update(pc: usize, words: Seq<usize>, next_pc: usize, next: Seq<usize>,
+                        x86: bool, number: usize, args: [usize; 6], errno: Option<i32>,
+                        out: Result<(), i32>) -> bool {
+    let width: int = if x86 { 2 } else { 4 };
+    if let Some(error) = errno {
+        &&& out == Ok(())
+        &&& next_pc == pc
+        &&& next[0] as int == (if error > 0 { usize::MAX as int + 1 - error } else { -(error as int) })
+        &&& forall|i: int| 1 <= i < 31 ==> #[trigger] next[i] == words[i]
+    } else if pc < width {
+        &&& out == Err(14)
+        &&& next_pc == pc
+        &&& next == words
+    } else {
+        &&& out == Ok(())
+        &&& next_pc as int + width == pc
+        &&& forall|i: int| 0 <= i < 31 ==> #[trigger] next[i] == if x86 {
+            if i == 0 { number } else if i <= 6 { args[i-1] } else { words[i] }
+        } else {
+            if i < 6 { args[i] } else if i == 8 { number } else { words[i] }
+        }
+    }
 }
 
 // A fixed input snapshot for this CPU 0 turn. Projection of user pages,

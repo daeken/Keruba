@@ -390,6 +390,17 @@ isolated the time spent in the first flush on each workload.
 We then [delayed individual replies](thread-mount-rejected-20270101/delay/README.md)
 to distinguish write and flush timeouts on a private test disk.
 
+At `b216ca6`, the [Arm](thread-gate-b216ca6/aarch64.json) and
+[x86-64](thread-gate-b216ca6/x86_64.json) reports each cover 128 native
+and 32 Server boots on one and four CPUs. Version 24 still runs 164
+glibc cases and six musl cases. Both reports matched independent review
+byte for byte after the kernel changed how it
+[restores interrupted calls](../../verification/futex-wake/README.md#restoring-registers-on-interruption).
+The [eight additional boots](thread-interrupt-20270101/interrupt-plain.json)
+check three timed waits without `SA_RESTART` separately. The
+[328 LTP boots](ltp-20260930/README.md#interrupted-calls-regression)
+used the same Server kernel binaries.
+
 At `bee1222`, version 24 added [six single-word futex cases](../thread-futex2/README.md).
 The [Arm](thread-gate-bee1222/aarch64.json) and
 [x86-64](thread-gate-bee1222/x86_64.json) runs each passed 128 native

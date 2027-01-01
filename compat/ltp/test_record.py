@@ -54,7 +54,8 @@ class History(unittest.TestCase):
                      'membership': '43a679c9db6ae870fc474aa3a1721d82cb7ab752',
                      'heap': 'cba3a93f975fdd7baa93929e38b53fe5f0c29d40',
                      'paired': '4860947babcf47c978ee11b8b6990b7c6932802d',
-                     'typed': 'bee1222bdc0f81fa169a4288b6f8584f135b2d58'}
+                     'typed': 'bee1222bdc0f81fa169a4288b6f8584f135b2d58',
+                     'interrupt': 'b216ca653d723b669ceb95b967569652843e1aa5'}
         runs = {'first': H['inputs'](FIRST)}
         for phase, revision in revisions.items():
             runs[phase] = H['inputs'](FIRST.parent / phase)
@@ -71,12 +72,14 @@ class History(unittest.TestCase):
         index = FIRST.parent.parent / 'thread-compression-20270101/index.json'
         comparisons = json.loads(index.read_bytes())['comparisons']
         for arch in ('aarch64', 'x86_64'):
-            typed = runs['typed'][0][arch]['kernels']['keruba']
-            report = json.loads((FIRST.parent.parent / f'thread-gate-bee1222/{arch}.json').read_bytes())
-            self.assertEqual(typed['cpus'], 1)
-            self.assertEqual(typed['revision'], report['build']['git_commit'])
-            self.assertEqual(typed['kernel_sha256'], report['build']['kernel_sha256'])
-            self.assertEqual(typed['kernel_sha256'], report['inputs']['kernels']['keruba'])
+            for phase in ('typed', 'interrupt'):
+                kernel = runs[phase][0][arch]['kernels']['keruba']
+                path = FIRST.parent.parent / f'thread-gate-{revisions[phase][:7]}/{arch}.json'
+                report = json.loads(path.read_bytes())
+                self.assertEqual(kernel['cpus'], 1)
+                self.assertEqual(kernel['revision'], report['build']['git_commit'])
+                self.assertEqual(kernel['kernel_sha256'], report['build']['kernel_sha256'])
+                self.assertEqual(kernel['kernel_sha256'], report['inputs']['kernels']['keruba'])
             kernel = runs['paired'][0][arch]['kernels']['keruba']
             self.assertEqual(kernel['cpus'], 1)
             for cpus in (1, 4):
@@ -86,6 +89,8 @@ class History(unittest.TestCase):
                          (FIRST.parent / 'repeat/cases.csv').read_bytes())
         self.assertEqual((FIRST.parent / 'typed/cases.csv').read_bytes(),
                          (FIRST.parent / 'paired/cases.csv').read_bytes())
+        self.assertEqual((FIRST.parent / 'interrupt/cases.csv').read_bytes(),
+                         (FIRST.parent / 'typed/cases.csv').read_bytes())
         for arch, digest in (
                 ('aarch64', 'bd97e2598530e4fa439c74eb54e8d391bce222e6469a8c68641aec3b13b54c68'),
                 ('x86_64', '3be0dd5e73723bdf206997e386507829b58da3654d623667c64f67359e377c5b')):

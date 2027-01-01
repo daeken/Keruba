@@ -1,7 +1,7 @@
 //! A caught signal consumes the saved enrollment on both paths. The
 //! native call number has already been decoded into the common ABI.
 macro_rules! restart_source {
-    ($step:ident) => {
+    ($step:ident, $facts:ident) => {
         $step! {
             pub(super) fn allowed(number: Option<usize>, flags: u64, untimed: bool) -> (out: bool)
             [ensures out == restart_spec(number, flags, untimed),]
@@ -38,6 +38,36 @@ macro_rules! restart_source {
                 allowed(number, flags, untimed)
             }
         }
+
+        // The saved number is the native syscall number, even if decoding
+        // chose a different common operation for the restart decision.
+        $step! {
+            pub(super) fn restore_interrupted(
+                pc: &mut usize, x: &mut [usize; 31], x86: bool, number: usize,
+                args: [usize; 6], errno: Option<i32>,
+            ) -> (out: Result<(), i32>)
+            [
+                ensures register_update(*old(pc), old(x)@, *final(pc), final(x)@,
+                                        x86, number, args, errno, out),
+            ]
+            {
+                if let Some(error) = errno {
+                    $facts! { negated_word(error); }
+                    x[0] = (-(error as i64)) as usize;
+                    return Ok(());
+                }
+                if x86 {
+                    *pc = pc.checked_sub(2).ok_or(14)?;
+                    x[0] = number;
+                    x[1..7].copy_from_slice(&args);
+                } else {
+                    *pc = pc.checked_sub(4).ok_or(14)?;
+                    x[8] = number;
+                    x[..6].copy_from_slice(&args);
+                }
+                Ok(())
+            }
+        }
     };
 }
 
@@ -48,5 +78,9 @@ macro_rules! native_step {
     };
 }
 
+macro_rules! no_facts {
+    ($($proof:tt)*) => {};
+}
+
 use super::{SA_RESTART, Wait, cancel};
-restart_source!(native_step);
+restart_source!(native_step, no_facts);

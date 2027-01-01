@@ -192,3 +192,89 @@ fn signal_consumes_each_real_wait_before_return_or_native_restart() {
         }
     }
 }
+
+#[cfg(not(any(feature = "disk", keruba_network)))]
+#[test]
+fn signal_restarts_at_zero_but_never_wraps_the_program_counter() {
+    let mut arena = [0; 4096];
+    let mut k = crate::test_support::kernel(&mut arena);
+    let call = native(286, 327, usize::MAX);
+    let length = if cfg!(keruba_x86) { 2 } else { 4 };
+    let sentinels = core::array::from_fn(|i| usize::MAX - i);
+    for pc in 0..=length {
+        for restart in [false, true] {
+            let task = k.task_mut();
+            task.pending.park(call);
+            task.pending.deadline = Some(23);
+            let regs = &mut task.ctx_mut().regs;
+            regs.pc = pc;
+            regs.x = sentinels;
+            let result = k.interrupt_pending(if restart { action() } else { Action::default() });
+            let task = k.task();
+            assert!(task.pending.is_none());
+            assert_eq!(task.pending.deadline, None);
+            let regs = &task.ctx().regs;
+            let mut expected = sentinels;
+            if !restart {
+                assert_eq!(result, Ok(()));
+                expected[0] = (-4isize) as usize;
+                assert_eq!(regs.pc, pc);
+            } else if pc < length {
+                assert_eq!(result, Err(14));
+                assert_eq!(regs.pc, pc);
+            } else {
+                assert_eq!(result, Ok(()));
+                assert_eq!(regs.pc, 0);
+                if cfg!(keruba_x86) {
+                    expected[0] = call.num;
+                    expected[1..7].copy_from_slice(&call.args);
+                } else {
+                    expected[8] = call.num;
+                    expected[..6].copy_from_slice(&call.args);
+                }
+            }
+            assert_eq!(regs.x, expected);
+        }
+    }
+}
+
+#[test]
+fn interrupted_result_preserves_pc_and_every_non_result_slot_on_both_abis() {
+    let sentinels = core::array::from_fn(|i| 0x5555_aaa0 + i);
+    for x86 in [false, true] {
+        for error in [4, 14, i32::MAX, i32::MIN] {
+            let mut pc = 1;
+            let mut words = sentinels;
+            let mut expected = sentinels;
+            expected[0] = 0usize.wrapping_sub(error as usize);
+            let result =
+                restart::restore_interrupted(&mut pc, &mut words, x86, 455, [17; 6], Some(error));
+            assert_eq!(result, Ok(()));
+            assert_eq!(pc, 1);
+            assert_eq!(words, expected);
+        }
+    }
+}
+
+#[test]
+fn restart_preserves_every_unrelated_word_on_both_abis() {
+    let sentinels = core::array::from_fn(|i| 0x5555_aaa0 + i);
+    let args = [3, 97, 0, usize::MAX, 11, 64];
+    for (x86, width, num, first) in [(false, 4, 8, 0), (true, 2, 0, 1)] {
+        for initial in [0, width - 1, width, usize::MAX] {
+            let mut pc = initial;
+            let mut words = sentinels;
+            let result = restart::restore_interrupted(&mut pc, &mut words, x86, 455, args, None);
+            if initial < width {
+                assert_eq!(result, Err(14));
+                assert_eq!((pc, words), (initial, sentinels));
+            } else {
+                let mut expected = sentinels;
+                expected[num] = 455;
+                expected[first..first + 6].copy_from_slice(&args);
+                assert_eq!(result, Ok(()));
+                assert_eq!((pc, words), (initial - width, expected));
+            }
+        }
+    }
+}

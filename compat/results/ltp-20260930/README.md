@@ -243,6 +243,30 @@ python3 -B compat/ltp/record.py "$run" --review
 python3 -B compat/ltp/history.py --check "$run"
 ```
 
+## Interrupted calls regression
+
+[Per-command results](interrupt/cases.csv) · [Inputs and counts](interrupt/manifest.json)
+
+At [`b216ca6`](https://github.com/daeken/Keruba/commit/b216ca653d723b669ceb95b967569652843e1aa5)
+we repeated the one-CPU profile in 328 new boots after the change to
+[register restoration](../../../verification/futex-wake/README.md#restoring-registers-on-interruption).
+Linux and Keruba passed 81 commands on Arm and skipped `futimesat01`.
+Both passed all 82 on x86-64. The table matches the previous
+[typed futex run](typed/cases.csv) byte for byte. The original
+[first run](first/cases.csv) remains unchanged.
+
+The Keruba kernel hashes match the [Arm](../thread-gate-b216ca6/aarch64.json)
+and [x86-64](../thread-gate-b216ca6/x86_64.json) thread comparisons.
+These 82 commands check for regressions. The
+[signal tests](../../thread-interrupt/README.md#timed-waits-with-an-ordinary-signal-handler)
+exercise the three interrupted waits separately.
+
+```sh
+run=compat/results/ltp-20260930/interrupt
+python3 -B compat/ltp/record.py "$run" --review
+python3 -B compat/ltp/history.py --check "$run"
+```
+
 ## Replay the original boots
 
 From the repository root, use Python 3.11 or later. The first command

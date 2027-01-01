@@ -64,13 +64,15 @@ pthreads at two, three and four CPUs. The one-CPU controls showed none.
 ## What works with threads
 
 The [320-boot comparison](compat/results/README.md#combined-thread-comparisons)
-at `bee1222` passed on Arm and x86-64. Each architecture ran 164 glibc
+at `b216ca6` passed on Arm and x86-64. Each architecture ran 164 glibc
 cases and six musl cases on one and four CPUs, plus 32 Server boots.
 The latest tests caught a difference in how Linux handles a signal
 while one thread waits for another. With a deadline and `SA_RESTART`,
 the [older wait](compat/thread-interrupt/README.md) returns `EINTR`.
 The [newer wait](compat/thread-futex2/README.md) checks the value again.
-Keruba now matches both behaviors.
+Keruba now matches both behaviors. We also checked all three timed
+waits [without the restart flag](compat/thread-interrupt/README.md#timed-waits-with-an-ordinary-signal-handler)
+in eight extra boots. Both kernels returned `EINTR` each time.
 
 - [Ubuntu and Alpine](compat/threads/README.md) run native pthread
   programs. Workers can join, block, time out, handle signals and
@@ -197,8 +199,9 @@ We also [rebuilt the original kernels](compat/results/ltp-20260930/README.md#reb
 and reproduced the first results, including the setup errors.
 The [thread membership](compat/results/ltp-20260930/README.md#thread-membership-regression),
 [heap mapping](compat/results/ltp-20260930/README.md#heap-mapping-regression),
-[paired Server](compat/results/ltp-20260930/README.md#paired-server-revision)
-and [typed futex](compat/results/ltp-20260930/README.md#typed-futex-regression)
+[paired Server](compat/results/ltp-20260930/README.md#paired-server-revision),
+[typed futex](compat/results/ltp-20260930/README.md#typed-futex-regression),
+and [interrupted call](compat/results/ltp-20260930/README.md#interrupted-calls-regression)
 revisions still matched Linux on every comparable command. These numbers
 cover only the selected commands on one CPU.
 
@@ -388,11 +391,16 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **52 verified
+The [proof inventory](docs/progress.md#proof-status) records **53 verified
 claims, 6 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
 or follow the [verification guide](docs/verification.md) to rerun the proofs.
+When a caught signal interrupts a blocked call, the
+[register check](verification/futex-wake/README.md#restoring-registers-on-interruption)
+covers exactly which saved words change on each architecture. Building
+a signal frame and returning from it still need separate proofs.
+
 For example, the [futex proof](verification/futex-wake/README.md) checks
 which arguments the kernel reads and in what order. A failed request
 check leaves the queue and counter alone. Retrying a wait cannot
