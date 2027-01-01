@@ -123,6 +123,8 @@ class ArchivedReportTests(unittest.TestCase):
          '81861cb457192ed2795b9d2253bb02e7009726b5a4052ccd9e2aae433383c4a7'),
         ('e025172', 11, 'x86_64',
          '8a5909c2945615f3a71ad59a3a36d38a837e54738c5a2f77402f2e2e4cabe5d3'),
+        ('51754dc', 12, 'aarch64',
+         '9d9fd2ce9fa76521b6c2ddd87373d5ca9be711056dada4631cfdfb93c04a7d70'),
         ('51754dc', 12, 'x86_64',
          '670e3acc54fbdf0d150738c16e473dcedd165ab60e1841f57c5227a3c2f81e2f'),
         ('9facf89', 14, 'x86_64',

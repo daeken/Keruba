@@ -310,11 +310,12 @@ covered 116 glibc and six musl cases, including [six checks of futex
 timeout arguments](../thread-arguments/README.md). The offline review
 checked the kernel build record and reproduced the report byte for byte.
 
-At `51754dc` the [x86-64 run](thread-gate-51754dc/x86_64.json)
-passed 68 native and 32 offline Server boots under KVM. Version 12
+At `51754dc` [AArch64 under TCG](thread-gate-51754dc/aarch64.json)
+and [x86-64 under KVM](thread-gate-51754dc/x86_64.json) each passed
+68 native and 32 offline Server boots. Version 12
 added [six futex wake cases](../thread-wake/README.md), bringing the
 total to 98 glibc and six musl cases. Independent review reproduced
-the same report. The [earlier Linux requeue observation](thread-wake-placement-20270101/reference/README.md)
+both reports byte for byte. The [earlier Linux requeue observation](thread-wake-placement-20270101/reference/README.md)
 remains separate.
 
 At `e025172` both [AArch64 TCG](thread-gate-e025172/aarch64.json) and
