@@ -1,0 +1,4 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba boot refused ext4 errno 110

@@ -283,6 +283,10 @@ new threads. Run `python3 -B compat/shared-anon/record.py review` to
 
 ## Combined thread comparisons
 
+[Three Server boots](thread-mount-rejected-20270101/README.md)
+stopped at ext4 mount before any workload started. Their serial logs
+and offline disk checks are kept separately from completed comparisons.
+
 At `e025172` the [x86-64 comparison](thread-gate-e025172/x86_64.json)
 passed 64 native and 32 offline Server boots on KVM. Version 11 added
 the six [robust list cases](../thread-robust/README.md), for 92 glibc
