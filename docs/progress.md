@@ -56,6 +56,12 @@ line 330 and matched all 21 cases and the interactive bytes against
 boot 1. That replay leaves the original failed run and its skipped
 Keruba pair out of the pass count.
 
+The subsequent [Arm and x86-64 comparisons](../compat/results/README.md#existing-workloads-after-the-thread-changes)
+at `f0e96a6` passed fresh execution and review. All 21 BusyBox cases,
+the interactive exchange and the SSH streams still match the original
+reports. The x86-64 run also preserved the outcomes of all 39 ext4
+suites at one, two, three and four CPUs.
+
 ## Keeping the selected guest build
 
 An x86-64 run intended for `43a679c` started with a copy made before

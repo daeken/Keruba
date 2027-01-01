@@ -100,6 +100,57 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(ssh[key], other[key], key)
         self.assertEqual(other["consecutive_logins"], 25)
 
+    def test_thread_build_preserves_both_userland_comparisons(self):
+        prefix = "thread-regression-f0e96a6/"
+        arm = result(prefix + "arm64")
+        x86 = result(prefix + "x86_64")
+        for arch, current in (("arm64", arm), ("x86_64", x86)):
+            original = result(arch + "-2026-12-31")
+            for key in ("matched_cases", "interactive"):
+                self.assertEqual(current["corpus"][key], original["corpus"][key], (arch, key))
+            for key in ("boots_per_kernel", "matched_streams", "statuses", "pty_transcript"):
+                self.assertEqual(current["ssh"][key], original["ssh"][key], (arch, key))
+        self.assertEqual(arm["corpus"]["cpu_counts"], [1, 2, 3, 4])
+        self.assertEqual(arm["corpus"]["boots_per_kernel"], 2)
+        self.assertEqual(len(arm["corpus"]["matched_cases"]), 21)
+        self.assertEqual(arm["smp"]["boots"].keys(), {
+            f"{system}{profile}-{cpus}" for cpus in range(2, 5)
+            for profile in ("", "-network") for system in ("linux", "keruba")
+        })
+        self.assertEqual(x86["checks"], 34)
+        self.assertEqual(x86["immediate_interrupts_per_kernel"], 500)
+        self.assertEqual(x86["profiles"].keys(), {"serial", "network"})
+        for profile in x86["profiles"].values():
+            self.assertEqual(profile.keys(), set("1234"))
+            for n, run in profile.items():
+                self.assertEqual(run["paired_boots_per_kernel"], 2)
+                if n != "1":
+                    self.assertEqual(run["smp"]["online"], int(n))
+                    self.assertEqual(run["smp"]["parked"], int(n) - 1)
+                    self.assertGreater(run["smp"]["overlap_ns"], 0)
+
+    def test_thread_build_context_and_storage_match_the_same_x86_image(self):
+        prefix = "thread-regression-f0e96a6/"
+        context = result(prefix + "x86_64-context")
+        comparison = HERE / "results" / prefix / "x86_64.json"
+        self.assertEqual(context["comparison_sha256"], sha256(comparison.read_bytes()).hexdigest())
+        self.assertEqual(context["boots"].keys(), {
+            f"{profile}-{n}-{system}-{rep}" for profile in ("serial", "network")
+            for n in range(1, 5) for system in ("linux", "keruba") for rep in (1, 2)
+        })
+        self.assertEqual(context["expected_hex"], result("x86_64-context-2026-12-31")["expected_hex"])
+        storage = result(prefix + "x86_64-ext4")
+        original = result("x86_64-ext4-2026-12-31")
+        self.assertEqual(storage["kernel_sha256"], read(comparison)["kernels"]["disk.Image"])
+        self.assertEqual(storage["profiles"].keys(), set("1234"))
+        self.assertEqual(storage["totals"], {"clean": 760, "recovery_required": 16,
+                                             "keruba": 400, "linux": 376})
+        for n, profile in storage["profiles"].items():
+            before = original["profiles"][n]
+            self.assertEqual(profile["boots"], before["boots"])
+            self.assertEqual(len(profile["suites"]), 39)
+            self.assertEqual(effects(profile["suites"]), effects(before["suites"]), n)
+
     def test_alpine_disk_and_programs(self):
         root = result('arm64-alpine-2026-12-31')
         apps = result('arm64-alpine-programs-2026-12-31')

@@ -65,6 +65,29 @@ from the [kernel counters](../diagnostics/README.md) alone. A fifth
 clean case passed shutdown, filesystem and byte checks. A deliberate
 timeout and two reported I/O errors per machine are expected here.
 
+## Existing workloads after the thread changes
+
+At `f0e96a6`, the [Arm comparison](thread-regression-f0e96a6/arm64.json)
+passed all 45 network and SMP checks. The [x86-64 comparison](thread-regression-f0e96a6/x86_64.json)
+passed all 34 checks under KVM, including 500 immediate interrupts per
+kernel. The 21 BusyBox observations, interactive bytes and SSH command
+outcomes on each architecture match the corresponding 31 December
+results. These are independent processes. A single address space still
+runs on one CPU at a time.
+
+The [32 x86-64 context boots](thread-regression-f0e96a6/x86_64-context.json)
+used both serial and network builds, one to four CPUs, two kernels and
+two repetitions. The [ext4 comparison](thread-regression-f0e96a6/x86_64-ext4.json)
+used the same disk image kernel as the general comparison. All 39 suites
+agreed with the earlier effects at each CPU count. Of 776 boots, 760
+ended cleanly and 16 interrupted transactions required recovery as expected.
+
+Run `python3 -B -m unittest compat.test_linux_matrix` to compare the
+archived results and check the x86-64 report links. Replaying raw guest
+captures requires the local run directories. The earlier interrupted
+[Arm comparison](../../docs/progress.md#rerunning-the-review-checks) stays
+separate from the passing run.
+
 ## Combined thread comparisons
 
 The [x86-64 report](thread-gate-ca2ee8d/x86_64.json) uses the Server

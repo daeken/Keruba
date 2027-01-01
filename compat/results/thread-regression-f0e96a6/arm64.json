@@ -1,0 +1,679 @@
+{
+  "schema": "keruba-arm64-observations/1",
+  "local_run": "netgate5.evidence",
+  "manifests_sha256": {
+    "manifest.json": "84e37481397efdaf5a52be76d0b635ff441b2e7109ea7495d661faef089bb4c5",
+    "archive/archive.json": "8401a277cdfda959f09baf75877b0df2165d14a2e00959bc7bf75aa86eaf8c90",
+    "linux/manifest.json": "81090e0ed45f267cbccd01d075d9ce2469ffba5c8d0e3afe7826fba276a31c49",
+    "paired/manifest.json": "2c2c90c3a11087ec331c78a40affaf1fd16860b7a40ddd3e39e5323779b624ae",
+    "guest/results.json": "d679ee658eae4bdc6a4147ecb9e05f3ea96cb9322984c37375f1f325e17438fa",
+    "network-guest/results.json": "b120d9b4b20bf11560c85abf2509a0a2ede5e39bf8b74423cf41b104cec31b20",
+    "system-cpio/manifest.json": "a4b12b89d7c1661b7f77c8648792ba90427984b9f23925d4eff03962e3671a06",
+    "busybox-init/manifest.json": "3264016607bad7ac45caef23d4f96a3e875d7760c97d28503b2770cebe9f47aa",
+    "task-names/manifest.json": "c7e8eadebb484db9c6e63da5f6ba6ef53a3b8983535203b4e6c41eeb6ac0aef8",
+    "concurrent-linux/manifest.json": "706a6fd4369a89b0cae634c70b0325f86c34c9b138008c447771be8173cdff2a",
+    "concurrent-keruba/manifest.json": "55a8fc84af9a340ae68a359816954b70fbaee9bbfd5601f114fa58b39ad4c981",
+    "shell-metadata/manifest.json": "cb89623ed22e6db9a0626fe9afda3e60c203b86d56290f9a706206768606c0b1",
+    "ssh/manifest.json": "c19a234f2cb00d1b5a334fc78a7c914b68b0f223af1a085b9e257f385d4fd224",
+    "guest-4cpu/results.json": "b161d2522a27a5df240d41e1e8f4d6ace9666087978866432bba059ab4ea450e",
+    "network-guest-4cpu/results.json": "80b9724ae51ce52a23008da669480bc2ac3778781060ea4f10f32d887785eb74",
+    "smp/results.json": "8f821a559de75e53d354739edbf9f5d0837fd650c2f52337f6030259bb30349e",
+    "concurrent-smp-linux/manifest.json": "66c0443c3cbf8f4d7dad5de121f3b44a06156797ebe2800bea05a89d3cb7c1e0",
+    "concurrent-smp-keruba/manifest.json": "5c5b4351d069bd65af885c17a6f1cc39c11eb67eabec0561e12984ec8fc188b3",
+    "linux-2cpu/manifest.json": "32c43b9a40ebb698ff6148bf64e370ec912abc9e77d1055d0da099e90dd648dc",
+    "paired-2cpu/manifest.json": "6b361efd1b5c13b04e3e925dec96da70b76e3f539c1dce34afe02c3de8eff7a0",
+    "linux-3cpu/manifest.json": "f004d65f61063b7f202244c9b1ed6edaf548a144e9a552e58e4b20e63a12580c",
+    "paired-3cpu/manifest.json": "f870f4de92f133e7f1d571296dfecb565561c27d773965a8705e162340b581ff",
+    "linux-4cpu/manifest.json": "bcede0a884a845835b72ac3186b19bff79eb0bd71aa16793b2bcdba5b4e4c78c",
+    "paired-4cpu/manifest.json": "6e481513a98c6470fa48de0a9c5300e04eb76f5509a31679ccd59dd419e79e0d"
+  },
+  "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "inputs_sha256": "a9067d4935df0f7860c805871d56e17ba1fc5252424ff67e8973e765e3912984",
+  "kernels": {
+    "image.Image": "64a6464531e138a9c12250329ed4a233e0afab15b68b402f85d235ea2f001ed7",
+    "network.Image": "7d54c33410dec6a6a1a4d2f9456a53c96ebae4ea949fab61093843519192ee93"
+  },
+  "corpus": {
+    "linux": {
+      "release": "6.12.121",
+      "commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
+      "image_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+      "config_sha256": "5829d0ac95989bfdd7850b9d77cabc2f80e23b0ec710bc8f19a7c6f910c32c85"
+    },
+    "qemu": {
+      "version": "QEMU emulator version 11.1.4",
+      "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+    },
+    "boots_per_kernel": 2,
+    "archive": {
+      "bytes": 1342464,
+      "sha256": "f6abcc3dc6269c92adf03026dd194238d1f52fe1415688e00fe9cd5a3e275a3b"
+    },
+    "busybox": {
+      "version": "1.37.0",
+      "config_sha256": "010fd8684baa74f5d917ab21070208c956346f12c6210c26996a3027236f9ea3",
+      "source_sha256": "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4"
+    },
+    "binaries": {
+      "init": "f23ab8baf8913063848981110937491af26d14b9df5aa569da5c863449d709ca",
+      "bin/busybox": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+      "m3/abi-probe": "556f3660f63c47f5d4e554d3bcf63f9f9499ccb7feb5c19b9ae15c6c7a61c197",
+      "m3/fixture": "cd0543b5fcd847bbcb43e55d06c679898c3003b40b05d7680f28418ca677ca34"
+    },
+    "tools": {
+      "clang": "Homebrew clang version 21.1.6",
+      "linker": "LLD 23.1.5 (https://github.com/rust-lang/llvm-project.git 0a5579eb649d3634a9c30ac873300cc2944fa070) (compatible with GNU linkers)"
+    },
+    "seeds": [
+      17,
+      93,
+      513
+    ],
+    "runner_sha256": "93e85d4b1c97b7cb9570a7cfd4ee57aa8b122e6d17bbc58154a6a10d3b7560d2",
+    "interrupt_pause_ns": 100000000,
+    "matched_cases": {
+      "busybox-true": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "busybox-false": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          1
+        ],
+        "effects": {}
+      },
+      "busybox-echo": {
+        "stdout_hex": "4b65727562612042757379426f780a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "m3-static-entry": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "m3-write-exit": {
+        "stdout_hex": "4b4552554241204d33000a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          42
+        ],
+        "effects": {}
+      },
+      "m3-bad-fd": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "m3-bad-range": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "m3-unknown-number": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "m3-deferred-call": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "busybox-files": {
+        "stdout_hex": "4100420a7375622f7061796c6f61640a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {
+          "/tmp/m4": {
+            "mode": 16877,
+            "data_hex": ""
+          },
+          "/tmp/m4/sub": {
+            "mode": 16877,
+            "data_hex": ""
+          },
+          "/tmp/m4/sub/payload": {
+            "mode": 33184,
+            "data_hex": "4100420a"
+          },
+          "/tmp/m4/link": {
+            "mode": 41471,
+            "data_hex": "7375622f7061796c6f6164"
+          },
+          "/tmp/m4/missing": null
+        }
+      },
+      "busybox-missing": {
+        "stdout_hex": "",
+        "stderr_hex": "6361743a2063616e2774206f70656e20272f746d702f6d342f6d697373696e67273a204e6f20737563682066696c65206f72206469726563746f72790a",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          1
+        ],
+        "effects": {}
+      },
+      "busybox-pipeline": {
+        "stdout_hex": "35303030300a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "busybox-descriptors": {
+        "stdout_hex": "696e686572697465640a",
+        "stderr_hex": "6368696c64207374646572720a",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {
+          "/tmp/m4-fd": {
+            "mode": 33188,
+            "data_hex": "696e686572697465640a"
+          }
+        }
+      },
+      "busybox-shebang": {
+        "stdout_hex": "74776f20776f7264730a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "busybox-signal": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "signal",
+          15,
+          "no-core"
+        ],
+        "effects": {}
+      },
+      "upstream-pipefail": {
+        "stdout_hex": "44656661756c743a0a74727565207c20747275653a0a300a310a74727565207c2066616c73653a0a310a300a66616c7365207c20747275653a0a300a310a657869742032207c20657869742033207c206578697420343a0a340a300a506970656661696c206f6e3a0a74727565207c20747275653a0a300a310a74727565207c2066616c73653a0a310a300a66616c7365207c20747275653a0a310a300a657869742032207c20657869742033207c206578697420343a0a340a300a506970656661696c206f66663a0a74727565207c20747275653a0a300a310a74727565207c2066616c73653a0a310a300a66616c7365207c20747275653a0a300a310a657869742032207c20657869742033207c206578697420343a0a340a300a446f6e650a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "upstream-if-status": {
+        "stdout_hex": "4f6b3a300a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "upstream-background-pipe": {
+        "stdout_hex": "4261636b67726f756e646564207069706573207368616c6c206861766520746865697220737464696e207265646972656374656420746f202f6465762f6e756c6c0a5a65726f3a300a5a65726f3a300a446f6e650a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "generated-17": {
+        "stdout_hex": "74776f203135390a6362630a64630a63616a0a74776f203135300a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "generated-93": {
+        "stdout_hex": "6363650a64660a74776f2037380a74776f203132330a796573203136330a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      },
+      "generated-513": {
+        "stdout_hex": "74776f203132390a7965732038350a6266660a6363620a74776f203135330a",
+        "stderr_hex": "",
+        "stdout_eof": true,
+        "stderr_eof": true,
+        "status": [
+          "exit",
+          0
+        ],
+        "effects": {}
+      }
+    },
+    "policy": {},
+    "interactive": {
+      "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a5e430d0a6b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+      "status": [
+        "exit",
+        7
+      ]
+    },
+    "cpu_counts": [
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "system_cpio": {
+    "boots_per_kernel": 2,
+    "archive_sha256": "854bdf071b443660fe3384fd0dbe9593176c943aa28fe146185159556b7ab9b4",
+    "init_sha256": "1b03abab79455a1855f1902e747371e05580d477fcfad7dd019a92ba48887e59",
+    "packer": "bsdcpio 3.5.3 - libarchive 3.7.4 zlib/1.2.12 liblzma/5.4.3 bz2lib/1.0.8 ",
+    "script_output_hex": "53544152545f4153480d0a31303030300d0a4c4153545f4153480d0a"
+  },
+  "busybox_init": {
+    "boots_per_kernel": 2,
+    "archive_sha256": "fa436bcdfc4f21df4a513703fdd8189281572309a770a3f8bd74a285ccd30112",
+    "inittab_sha256": "ebce60aee4a78060503c09ed640beb8f58f38fd42e2bddab323b05d25e6965b1",
+    "profile_sha256": "f0add46e63e3389542492bd1e307dcf0585aaca4ce1e16cd4044c1fe248fd232",
+    "output_hex": "0d0a696e69740d0a696e697400000d0a2f62696e2f62757379626f780d0a2f6465762f747479414d41300d0a2d2f62696e2f73680d0a",
+    "command_hex": "6364202f70726f632f313b63617420636f6d6d20636d646c696e653b6563686f3b726561646c696e6b206578653b7474793b6563686f2024303b657869740a"
+  },
+  "task_names": {
+    "boots_per_kernel": 2,
+    "archive_sha256": "7df59074b8a2e27fa266240cf5769eb3bfab39b1370114d950f92dbab08d8f05",
+    "init_sha256": "d175e2f115febb225e02c10ea169fad035836358f57395028a47bff0bff64674",
+    "programs": {
+      "task-name": "ea1a0fafa007685e62703bdd4beeff033ffb3fd1c7be77cccdd4c8d0cb3b6a0a",
+      "execat-groups": "2e0771c00e96c7bb9b0d0c5a13dc7a04dddd073f3fe62f136ba64e3a59f5e94d",
+      "execat-helper": "bb8660cfb5caf164ad4863c0459b0cc46b5a6a00c2c8e4a7377d7720c232d8ae"
+    },
+    "output_hex": "5441534b5f424547494e0d0a7461736b2d6e616d652d6f6b0d0a6e616d653d300d0a6578656361742d67726f7570732d6f6b0d0a657865633d300d0a5441534b5f454e440d0a"
+  },
+  "shell_metadata": {
+    "boots_per_kernel": 2,
+    "archive_sha256": "fa436bcdfc4f21df4a513703fdd8189281572309a770a3f8bd74a285ccd30112",
+    "inittab_sha256": "ebce60aee4a78060503c09ed640beb8f58f38fd42e2bddab323b05d25e6965b1",
+    "profile_sha256": "f0add46e63e3389542492bd1e307dcf0585aaca4ce1e16cd4044c1fe248fd232",
+    "output_hex": "4d4554415f424547494e0d0a37353520343020302035313220320d0a3735352031323020302035313220320d0a363434203120382035313220320d0a363434203120382035313220320d0a373737203120302035313220310d0a363434203020302035313220310d0a363434203430393720302035313220310d0a3735352031363020302035313220340d0a37353520343020302035313220320d0a3735352031343020302035313220330d0a37353520343020302035313220320d0a34092e0d0a3136203531320d0a31323720300d0a31323820380d0a2f746d702f776f726b2f686172640d0a2f746d702f776f726b2f662f72656e616d65642d616c6961732d6f7665722d6669667465656e0d0a2f746d702f776f726b2f662f72656e616d65642d616c6961732d6f7665722d6669667465656e0d0a2f746d702f776f726b2f662f72656e616d65642d616c6961732d6f7665722d6669667465656e202864656c65746564290d0a2f746d702f776f726b2f662f72656e616d65642d616c6961732d6f7665722d6669667465656e202864656c65746564290d0a780d0a780d0a780d0a780d0a6e65770d0a2f746d702f776f726b2f662f72656e616d65642d616c6961732d6f7665722d6669667465656e202864656c65746564290d0a2f746d702f776f726b2f6f6c642d6469722f72656e616d65642d616c6961732d6f7665722d6669667465656e202864656c65746564290d0a2f746d702f776f726b2f6f6c642d6469722f72656e616d65642d616c6961732d6f7665722d6669667465656e202864656c65746564290d0a780d0a6e65770d0a2f746d702f776f726b2f6f6c642d6469722f726561646c696e6b0d0a2f746d702f776f726b2f6f6c642d6469722f726561646c696e6b0d0a2f62696e2f62757379626f780d0a2f62696e2f62757379626f780d0a2f746d702f776f726b2f6f6c642d6469722f73680d0a2f746d702f776f726b2f6f6c642d6469722f6d6f7665642d73680d0a2f746d702f776f726b2f6f6c642d6469722f6d6f7665642d7368202864656c65746564290d0a7265706c6163656d656e740d0a4d4554415f454e440d0a",
+    "commands_sha256": "7e6823305f6c45cce8a6ffa209ac980aaacb2c24411b9d3fcde6e21e4b6e683a",
+    "exit_status": 0
+  },
+  "ssh": {
+    "boots_per_kernel": 2,
+    "archive": {
+      "sha256": "db3f793be76007e2c11bc1b6140bd5d07578b253fad5daf096bca6e2745f4414",
+      "bytes": 1713664
+    },
+    "binaries": {
+      "busybox": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+      "dropbear": "933b06f114c5af4b3e73916f2b2760bf9f753f412d0cf18aec7cf543685b12cf",
+      "dropbearkey": "032e62518901c666d65fbfce907b4fc986e5b96eb764df51d9a58089ce269999"
+    },
+    "client": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+    "statuses": {
+      "unauthorized": 255,
+      "command": 37,
+      "bulk": 0,
+      "pty": 23
+    },
+    "matched_streams": {
+      "ssh-unauthorized-stdout.bin": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ssh-unauthorized-stderr.bin": {
+        "bytes": 48,
+        "sha256": "48a1ee5cd2e0f3a376b03624364e39fb7b186088de9640d11eb656bf7de03b73"
+      },
+      "ssh-stdout.bin": {
+        "bytes": 41,
+        "sha256": "94e88ff1cf9c1ae3336a3c1cc663c9f6547adc2dae9f49824c7cac18ab2efc06"
+      },
+      "ssh-stderr.bin": {
+        "bytes": 18,
+        "sha256": "f42e9bcc502890114e9e923a334f36091a31f2ce24cf73559c01317b34b9f342"
+      },
+      "ssh-bulk-stdout.bin": {
+        "bytes": 139264,
+        "sha256": "0d392a37ca031c3c72d9cc2fcfbdaec0c56cbb828015e77971544b07e5eb0e33"
+      },
+      "ssh-bulk-stderr.bin": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ssh-pty-transcript.bin": {
+        "bytes": 397,
+        "sha256": "e9ecf44d0ba9b652acffd01703be3158a06c72abffbd7737e20198fa460c67ce"
+      },
+      "ssh-pty-stderr.bin": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "pty_transcript": "keruba-ssh$ /bin/busybox stty rows 24 cols 80; /bin/busybox stty size\r\n24 80\r\nkeruba-ssh$ /bin/busybox tty\r\n/dev/pts/0\r\nkeruba-ssh$ /bin/busybox cat /proc/1/comm /proc/$PPID/comm\r\ndropbear\r\ndropbear\r\nkeruba-ssh$ /bin/busybox readlink /proc/1/exe\r\n/sbin/dropbear\r\nkeruba-ssh$ /bin/busybox readlink /proc/$PPID/exe\r\n/sbin/dropbear\r\nkeruba-ssh$ /bin/busybox echo PTY_OK\r\nPTY_OK\r\nkeruba-ssh$ exit 23\r\n",
+    "consecutive_logins": null,
+    "consecutive_login_cpus": null,
+    "concurrent_sessions": {
+      "cpus": 1,
+      "command_exit": 37,
+      "pty_exit": 23
+    },
+    "concurrent_smp": {
+      "cpus": 4,
+      "command_exit": 37,
+      "pty_exit": 23
+    }
+  },
+  "smp": {
+    "archive_sha256": "37a69137a992b8b347bb3f54f963bd8a7c605100d75c89a3a6f46ecf188af3ab",
+    "probes": {
+      "smp": "8db53f83dea2d0ae613cdf84e1b2a3c529c82ffeca279c59c43d063207653237",
+      "smp-context": "3c72358d17efc7a17d085aedba4219e911c32598b543d6ecc62ef4ad2bacf2a1",
+      "smp-lifetime": "5546233c65c536da83d28f040ce7e0a676b7c521c6fd3f1bf687c21703d40328",
+      "smp-job-control": "3ff79824ba6ef4221fbf6c55c15d4e51a43cc5d5b0d1ecd2bea45b30cecbc175",
+      "smp-times": "5fe0cb74b87cc3bfd21d96697cec823938f29271785fff8b36a44352e54319f4",
+      "smp-stop": "f7abb9ee70415d5d8172fd7b966ce568df8ead08a13169a789475059fb285bb8"
+    },
+    "boots": {
+      "linux-2": {
+        "online": 2
+      },
+      "linux-3": {
+        "online": 3
+      },
+      "linux-4": {
+        "online": 4
+      },
+      "keruba-2": {
+        "online": 2,
+        "per_cpu": [
+          {
+            "runs": 809,
+            "timer": 127
+          },
+          {
+            "runs": 304,
+            "timer": 60,
+            "drained_tid": 31
+          }
+        ],
+        "parked": 1,
+        "outstanding_at_stop": 1,
+        "migrations": 107,
+        "overlap_ns": 3242992,
+        "retired": 7167,
+        "frame": 825,
+        "old_lease": 14447,
+        "fresh_lease": 14451
+      },
+      "keruba-3": {
+        "online": 3,
+        "per_cpu": [
+          {
+            "runs": 1437,
+            "timer": 110
+          },
+          {
+            "runs": 279,
+            "timer": 68,
+            "drained_tid": 35
+          },
+          {
+            "runs": 191,
+            "timer": 59,
+            "drained_tid": 36
+          }
+        ],
+        "parked": 2,
+        "outstanding_at_stop": 2,
+        "migrations": 116,
+        "overlap_ns": 5094000,
+        "retired": 7827,
+        "frame": 693,
+        "old_lease": 15777,
+        "fresh_lease": 15781
+      },
+      "keruba-4": {
+        "online": 4,
+        "per_cpu": [
+          {
+            "runs": 1070,
+            "timer": 91
+          },
+          {
+            "runs": 241,
+            "timer": 57,
+            "drained_tid": 39
+          },
+          {
+            "runs": 169,
+            "timer": 46,
+            "drained_tid": 40
+          },
+          {
+            "runs": 169,
+            "timer": 47,
+            "drained_tid": 41
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 3,
+        "migrations": 143,
+        "overlap_ns": 7722000,
+        "retired": 8487,
+        "frame": 1583,
+        "old_lease": 17107,
+        "fresh_lease": 17111
+      },
+      "linux-network-2": {
+        "online": 2
+      },
+      "linux-network-3": {
+        "online": 3
+      },
+      "linux-network-4": {
+        "online": 4
+      },
+      "keruba-network-2": {
+        "online": 2,
+        "per_cpu": [
+          {
+            "runs": 714,
+            "timer": 83
+          },
+          {
+            "runs": 289,
+            "timer": 46,
+            "drained_tid": 31
+          }
+        ],
+        "parked": 1,
+        "outstanding_at_stop": 1,
+        "migrations": 101,
+        "overlap_ns": 3222000,
+        "retired": 7167,
+        "frame": 561,
+        "old_lease": 14447,
+        "fresh_lease": 14451
+      },
+      "keruba-network-3": {
+        "online": 3,
+        "per_cpu": [
+          {
+            "runs": 925,
+            "timer": 86
+          },
+          {
+            "runs": 241,
+            "timer": 44,
+            "drained_tid": 35
+          },
+          {
+            "runs": 169,
+            "timer": 40,
+            "drained_tid": 36
+          }
+        ],
+        "parked": 2,
+        "outstanding_at_stop": 2,
+        "migrations": 116,
+        "overlap_ns": 8862000,
+        "retired": 7827,
+        "frame": 693,
+        "old_lease": 15777,
+        "fresh_lease": 15781
+      },
+      "keruba-network-4": {
+        "online": 4,
+        "per_cpu": [
+          {
+            "runs": 1301,
+            "timer": 80
+          },
+          {
+            "runs": 234,
+            "timer": 47,
+            "drained_tid": 39
+          },
+          {
+            "runs": 180,
+            "timer": 54,
+            "drained_tid": 40
+          },
+          {
+            "runs": 164,
+            "timer": 44,
+            "drained_tid": 41
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 3,
+        "migrations": 144,
+        "overlap_ns": 7488000,
+        "retired": 8487,
+        "frame": 1583,
+        "old_lease": 17107,
+        "fresh_lease": 17111
+      }
+    },
+    "interactive_cpus": 4
+  },
+  "additional_checks": {
+    "guest_probes_on_both_profiles": [
+      "fixture",
+      "memory-reuse",
+      "pipe",
+      "range",
+      "signal",
+      "clock",
+      "vm",
+      "guard",
+      "tty",
+      "tty-input",
+      "exec",
+      "preempt",
+      "pty-guest",
+      "execat-groups",
+      "file-io",
+      "exec-rollback",
+      "task-name",
+      "missing-init",
+      "malformed-newc",
+      "bad-newc-magic",
+      "traversal-newc",
+      "newc-trailing-data",
+      "wrong-elf",
+      "write-execute",
+      "missing-initrd",
+      "wrong-ram"
+    ],
+    "guest_probe_cpu_counts": [
+      1,
+      4
+    ],
+    "shell_archive_sha256": "fa436bcdfc4f21df4a513703fdd8189281572309a770a3f8bd74a285ccd30112",
+    "metadata_transcript_sha256": "1f6ae620b117de196cdb01618d15f38c87bc74775f8c1cd80a7a7500647f220d",
+    "immediate_interrupts_per_kernel": null,
+    "immediate_interrupt_cpus": null
+  }
+}
