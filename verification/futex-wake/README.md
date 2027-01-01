@@ -72,6 +72,11 @@ and the [contract](typed.rs) check the following.
   validation. Every other accepted request goes through the existing
   entry contract with the translated registers and ordered read log.
 
+A [hosted kernel test](../../kernel/linux/src/futex/typed.rs) places
+the first record at the end of a mapped page. A valid first record
+allows the second read to return `EFAULT`. A nonzero reserved field in
+the first record returns `EINVAL` before the second read.
+
 The VM adapter supplies the little-endian descriptor fields or a read
 error. The proof assumes that this copy reflects user memory and that
 the syscall dispatcher supplies the native register values. The

@@ -77,6 +77,26 @@ mod tests {
 
     #[cfg(not(any(feature = "disk", keruba_network)))]
     #[test]
+    fn requeue_reports_the_first_descriptor_error_before_reading_the_second() {
+        use crate::test_support::{USER, kernel};
+        use keruba_linux::layout::PAGE;
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        // The fixture maps exactly one page. Only the source record fits.
+        let first = USER + PAGE - 24;
+        let args = [first, 0, 0, 1, 0, 0];
+        k.copyout(first + 8, &USER.to_le_bytes()).unwrap();
+        k.copyout(first + 16, &WORD.to_le_bytes()).unwrap();
+        assert_eq!(k.typed_futex(456, args), Err(14));
+        // A nonzero reserved field fails during source validation.
+        k.copyout(first + 20, &1u32.to_le_bytes()).unwrap();
+        assert_eq!(k.typed_futex(456, args), Err(EINVAL));
+        assert_eq!(k.futex_seq, 0);
+        assert!(k.task().pending.futex.is_none());
+    }
+
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
     fn requeue_checks_both_descriptors_and_compares_only_the_source() {
         use crate::test_support::{USER, kernel};
         let mut arena = [0; 4096];

@@ -306,7 +306,7 @@ MUTATIONS = (
 
 if __name__ == '__main__':
     sources = (ENTRY, TYPED, TYPED_SPEC, ARGS, UPDATE, SPEC, ENROLL, RESTART, TRANSFER, OWNER, LIST)
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 51, extra_sources=sources,
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 52, extra_sources=sources,
            extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_', 'blocking::tests::'))
     verify(SOURCE, PROOF, MUTATIONS, 'futex::', 28, cfg='server_root', extra_sources=sources,
            extra_filters=('blocking::tests::',),
