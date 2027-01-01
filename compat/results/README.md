@@ -359,6 +359,13 @@ four-CPU x86-64 alarm. Run
 `python3 -B -m unittest compat.threads.test_affinity` to check both the
 failures and the eight passing boots.
 
+The [robust list archive](thread-robust-20270101/robust.json) records
+[six cases](../thread-robust/README.md) at `e025172`. Both architectures
+matched Linux in all eight boots at one and four CPUs. The parent checked
+the lock words after child exit, and during `exec` while the replacement
+program was still alive. Run
+`python3 -B compat/threads/record.py review --suite robust` to replay them.
+
 The [shared VM archive](thread-vm-20270101/vm.json) preserves the
 eight paired boots at `5858c7a` for [six waitable process cases](../thread-vm/README.md).
 Recheck them with `python3 -B compat/threads/record.py review --suite vm`.

@@ -272,5 +272,24 @@ class VmRecordTests(unittest.TestCase):
                         record.check_boot(changed, b'', 0, arch, 4, 'keruba', suite=suite)
 
 
+class RobustRecordTests(unittest.TestCase):
+    def test_every_list_observation_is_part_of_the_record(self):
+        suite = record.ROBUST
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        self.assertEqual(suite.revision, 'e02517254fb9c3016187d38ab5b93516000ffc58')
+        self.assertEqual(len(suite.cases), 6)
+        for short, arch in record.ARCHES.items():
+            raw = (suite.result / f'robust/keruba-{short}4.serial.bin').read_bytes()
+            steps = [line for line in raw.splitlines() if line.startswith(b'KERUBA-PTHREAD ')
+                     and b' STEP ' in line]
+            self.assertEqual(len(steps), 10)
+            for step in steps:
+                with self.subTest(arch=arch, step=step):
+                    self.assertEqual(raw.count(step), 1)
+                    changed = raw.replace(step, step + b' changed', 1)
+                    with self.assertRaisesRegex(ValueError, 'payload changed'):
+                        record.check_boot(changed, b'', 0, arch, 4, 'keruba', suite=suite)
+
+
 if __name__ == '__main__':
     unittest.main()

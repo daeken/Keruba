@@ -26,6 +26,7 @@ GLIBC = {
     'files': 'threads',
     'tid': 'threads',
     'vm': 'threads',
+    'robust': 'threads',
 }
 
 

@@ -389,9 +389,35 @@ VM = Suite(
     binary='vm2/pthread-{deb}', kernel='vmPin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+ROBUST = Suite(
+    name='robust', result=HERE.parent / 'results/thread-robust-20270101',
+    revision='e02517254fb9c3016187d38ab5b93516000ffc58',
+    cases=case_map('robust-positive', 'robust-negative', 'robust-owner-filter',
+                   'robust-pending', 'robust-limit', 'robust-exec'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'qemu_executable_sha256': '69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37',
+            'disk_sha256': 'ff80b02cbebaeb1cf02dc86cb7cecb2479dab0fd22805bc136809fa52aaaa83c',
+            'pthread_sha256': 'f8b1ecc71a664d716ff9219386aaf4142e1ee4fc1850703414b3cda5fb854edf',
+            'keruba_sha256': '81861cb457192ed2795b9d2253bb02e7009726b5a4052ccd9e2aae433383c4a7',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': 'c6ac520bdfd4820f4fbfdb2802ac117936a54deb9dce4289938c9a379e68f26e',
+            'pthread_sha256': 'a3abae21730f60ed1cc79ab8300a33bebc2f03285fcba5183ed293ef56d7ba95',
+            'keruba_sha256': '8a5909c2945615f3a71ad59a3a36d38a837e54738c5a2f77402f2e2e4cabe5d3',
+        },
+    }),
+    payload_sha='f13275f7dbb301920b0133536741c9ccbeb33df9392c57b32394721670a2104c',
+    capture_prefix='rob1', capture_candidate='keruba', disk='rob1/{deb}/root.img',
+    binary='rob1/pthread-{deb}', kernel='splitPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
-        NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES, TID, VM,
+        NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
+        TID, VM, ROBUST,
     )
 })
 

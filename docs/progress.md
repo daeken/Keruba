@@ -321,6 +321,17 @@ waiting. It completed 500 iterations without a timeout. The revised
 case keeps the actual requeue, wake, cleared word and exit status
 checks. The reason for the original timeout remains open.
 
+## Robust mutexes on exit and exec
+
+At `e025172` all six [native list tests](../compat/thread-robust/README.md)
+matched Linux on both architectures at one and four CPUs. A child registered
+a list with the lock either before or after its link. The parent checked that
+its own lock was untouched, that a waiter bit survived owner death and that
+the pending operation ran even after 2,048 list entries. A pipe kept the
+replacement program alive while its parent checked the old lock after
+`exec`. The [eight captures](../compat/results/thread-robust-20270101/robust.json)
+include ten observations per boot. Thread gate version 11 adds the suite.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution
