@@ -93,6 +93,12 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
                     passed + len(names) == count, 'unexpected test coverage')
             if disks is not None:
                 require(disks == (names, images), 'ext4 outputs differ between architectures')
+            if arch == 'x86_64' and commit == 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3':
+                recovery = machine / 'recovery'
+                require(digest(recovery / 'record.json') == '7855140ff646c8a2924b7b98682cc90a519d0f9a464790f98a63b6eaf97ea76c',
+                        'changed recovery record')
+                boots = ext4_cases.check_recovery(recovery, source, images)
+                print(arch, boots, 'recovery boots using the self-built kernel and Linux')
             disks = names, images
             serial = (machine / 'native/second.serial.txt').read_text()
             passing = set(re.findall(r'^test ([\w:]+)(?: - should panic)? \.\.\. ok$', serial, re.M))

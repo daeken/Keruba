@@ -1,0 +1,256 @@
+{
+  "argv": [
+    "qemu-system-x86_64",
+    "-machine",
+    "pc-q35-9.2",
+    "-accel",
+    "kvm",
+    "-cpu",
+    "host,-x2apic",
+    "-smp",
+    "1",
+    "-m",
+    "3072M",
+    "-no-user-config",
+    "-nodefaults",
+    "-display",
+    "none",
+    "-monitor",
+    "none",
+    "-serial",
+    "stdio",
+    "-no-reboot",
+    "-kernel",
+    "/boot/kernel",
+    "-netdev",
+    "user,id=net0,restrict=on,ipv6=off",
+    "-device",
+    "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+    "-object",
+    "rng-random,filename=/dev/urandom,id=rng0",
+    "-device",
+    "virtio-rng-pci,disable-legacy=on,rng=rng0",
+    "-blockdev",
+    "{\"driver\": \"raw\", \"node-name\": \"rootfs\", \"read-only\": false, \"file\": {\"driver\": \"file\", \"filename\": \"/root.img\", \"read-only\": false}}",
+    "-device",
+    "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+    "-append",
+    "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1",
+    "-rtc",
+    "base=2025-01-01T00:00:00,clock=vm"
+  ],
+  "commit": "e98c618c523ce6a0142e4c22cc13b94c0eefd1c3",
+  "runs": {
+    "cross-guest": {
+      "disk_after": "21b5ae32e38d363a24246eb12a876f4ceda329ad4c4c7c7e09db3de268d8a22b",
+      "disk_before": "74991eaf398100297504d94e15a87d6e6248d986d01cf03b2a48d9e0304c415c",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 103/4096 files (1.0% non-contiguous), 1615/4096 blocks"
+      ],
+      "kernel": "a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2",
+      "serial": "5161c2936ad922b9e2779390f6a1dae6d2df6a833dc265d789cd974f494593ab"
+    },
+    "cross-linux-readback": {
+      "disk_after": "0074fd35dde4a575e5f67ee2916993b794ae0a6b951ac287f8fe00b9107bd632",
+      "disk_before": "21b5ae32e38d363a24246eb12a876f4ceda329ad4c4c7c7e09db3de268d8a22b",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 103/4096 files (1.0% non-contiguous), 1615/4096 blocks"
+      ],
+      "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "serial": "11b9b5233b1b3f5083ba323da2606a65030350a86eb7f927d1a2f25c29954321"
+    },
+    "keruba-after-commit": {
+      "disk_after": "51cd5c3e2092ee1e67224dbe74d4821c9e8542c141a5cfbd683415dc502197ec",
+      "disk_before": "67e2a4308cc8472be78f38373b1ac5c54b4970bfe5bc4fb74c93641a2e0a4a2a",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 101/4096 files (1.0% non-contiguous), 1613/4096 blocks"
+      ],
+      "kernel": "a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2",
+      "serial": "aa174d60544ec996c67742614da7295dc7f96696f2a62a7491bd5e64d1f649d3"
+    },
+    "keruba-before-commit": {
+      "disk_after": "b67531079d42de4b676e135f1aa2a5f3428beb60c1f8accc6a8df56ba43f94ae",
+      "disk_before": "ea4079f349c8b12e595726bf3ce9a836eef385a578f6feacfc1dbc01a80bd512",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 100/4096 files (1.0% non-contiguous), 1612/4096 blocks"
+      ],
+      "kernel": "a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2",
+      "serial": "7221115d145da1a3adf2ad89c86a9c75ae05ec2f262c83803bd5137c6b76a240"
+    },
+    "keruba-mid-checkpoint": {
+      "disk_after": "b414e0a74774b91c0a9d8ceb2c6abeea5119244bd0c24d0d97e72c08c6663bc0",
+      "disk_before": "7a431e5b5964ef08e6130f601f0c835a993287ad560a172d64f982533678d95b",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 101/4096 files (1.0% non-contiguous), 1613/4096 blocks"
+      ],
+      "kernel": "a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2",
+      "serial": "5099a7c51dacb90835ffe0b6596dfad652367cd9042853807635dce2a6928661"
+    },
+    "keruba-publish-after-commit": {
+      "disk_after": "a0e9ea83680c637cfa4c53f69c06c3e173fbcfcb2ea46634e93072d6756dca1c",
+      "disk_before": "9c9e99dc7c872ee2a57d4b82d816215e51d9e0e115eb22637e182045f2350917",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 106/4096 files (0.9% non-contiguous), 1618/4096 blocks"
+      ],
+      "kernel": "a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2",
+      "serial": "f4c12394d80dd20bc42edddd698b5fda405be3639b6789555900e7420d676d70"
+    },
+    "keruba-publish-before-commit": {
+      "disk_after": "10491d752926d78819c29161ca2b12387d141d0aed093162ac7e4c616ce020c3",
+      "disk_before": "f62d27bf74d18dc3eb545df14a69bef645fa668941665d71369cb7fd357bb911",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 106/4096 files (0.9% non-contiguous), 1618/4096 blocks"
+      ],
+      "kernel": "a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2",
+      "serial": "36e906d9ff7b0806a16dc65441f18afeb6273185e773573675c9c70a8c500da3"
+    },
+    "keruba-publish-mid-checkpoint": {
+      "disk_after": "d1f739ee784c9eba6a200404bcb78ed83ac513e1cdcc5e2370b7e07619db3730",
+      "disk_before": "3b6b5e86ce804bc9ef2b5e0b8d10d789b4ccd2bec85e50394b5c4f408a260f4f",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 106/4096 files (0.9% non-contiguous), 1618/4096 blocks"
+      ],
+      "kernel": "a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2",
+      "serial": "c77bd02411879e00c752c40033e7f3d0e57fec6c42ea54e85f8d1ef06b05b958"
+    },
+    "linux-after-commit": {
+      "disk_after": "077ec96a2aec374880ec58c85e4493102ad7986ea5e708350e9a70519844fa92",
+      "disk_before": "67e2a4308cc8472be78f38373b1ac5c54b4970bfe5bc4fb74c93641a2e0a4a2a",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 101/4096 files (1.0% non-contiguous), 1613/4096 blocks"
+      ],
+      "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "serial": "43975a97e16c619b698987842fd033cd41c5e7130cea0aa4a9d5571ccb53bad9"
+    },
+    "linux-before-commit": {
+      "disk_after": "a7bf43d208ca0a4b2970c271871aab792c6903e9c4abffaf3fd3442b5fe55905",
+      "disk_before": "ea4079f349c8b12e595726bf3ce9a836eef385a578f6feacfc1dbc01a80bd512",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 100/4096 files (1.0% non-contiguous), 1612/4096 blocks"
+      ],
+      "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "serial": "219b6b4abce51d8e5591722e2c1186e8a4f21ad21773e3ec0470a020266a658b"
+    },
+    "linux-mid-checkpoint": {
+      "disk_after": "ae27bde1674eaf8e6e542df27ee2e336d85c08b2edc52d9add0eea25a70ecca1",
+      "disk_before": "7a431e5b5964ef08e6130f601f0c835a993287ad560a172d64f982533678d95b",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 101/4096 files (1.0% non-contiguous), 1613/4096 blocks"
+      ],
+      "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "serial": "58f41475a0800fb8715449aa2a94278f6db6c2df4a7d75c363c1fa5ac391509c"
+    },
+    "linux-publish-after-commit": {
+      "disk_after": "a0d74b3d3321ccc313cbab2973a52e298f0f783cb824e419c700926d73d1b010",
+      "disk_before": "9c9e99dc7c872ee2a57d4b82d816215e51d9e0e115eb22637e182045f2350917",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 106/4096 files (0.9% non-contiguous), 1618/4096 blocks"
+      ],
+      "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "serial": "c90bc8f76be8a91ce143d0c7cc4e79271da1a626ae5e4c7c297d76025ead4b8b"
+    },
+    "linux-publish-before-commit": {
+      "disk_after": "07c39bcd8862d5342586c17fab518125afe8c6b66f2f3ba73a6c6ab79c35ac2c",
+      "disk_before": "f62d27bf74d18dc3eb545df14a69bef645fa668941665d71369cb7fd357bb911",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 106/4096 files (0.9% non-contiguous), 1618/4096 blocks"
+      ],
+      "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "serial": "6733cd52344aada0d3920f212ed77e5cc82aa69a0dfaca3896e19c6d007efa11"
+    },
+    "linux-publish-mid-checkpoint": {
+      "disk_after": "3763697b557f64ec76374bac0178f6e17b2d9f668dcf692c82f36202a5d0931b",
+      "disk_before": "3b6b5e86ce804bc9ef2b5e0b8d10d789b4ccd2bec85e50394b5c4f408a260f4f",
+      "e2fsck": [
+        "e2fsck 1.47.2 (1-Jan-2025)",
+        "Pass 1: Checking inodes, blocks, and sizes",
+        "Pass 2: Checking directory structure",
+        "Pass 3: Checking directory connectivity",
+        "Pass 4: Checking reference counts",
+        "Pass 5: Checking group summary information",
+        "./image: 106/4096 files (0.9% non-contiguous), 1618/4096 blocks"
+      ],
+      "kernel": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "serial": "5865c531d7262c9ec3a025390ed5b9e50a283694dbd209fbf005ff44b3cc1347"
+    }
+  },
+  "tree": "65c40e2589c0eeb5c89ceb254d186116703b1b11"
+}

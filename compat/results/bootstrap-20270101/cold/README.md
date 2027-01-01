@@ -67,7 +67,11 @@ input images. The existing library binary then passed exactly the
 15 tests set aside in the first run. Every one of the eleven output
 images matched across all four guests. We compared the files directly
 as well as checking the hashes. Five passed immediate filesystem checks.
-Six captured interrupted journal transactions.
+Six captured interrupted journal transactions. The
+[x86-64 recovery comparison](x86_64/recovery/README.md) then booted
+the six snapshots on Linux and Keruba. All twelve boots passed. Two
+more boots checked that Linux could read a file after Keruba recovered
+a Linux write and added a file of its own.
 
 ## Change a line, boot it, then undo it
 

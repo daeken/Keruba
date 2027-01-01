@@ -104,6 +104,8 @@ The default runs passed 569 tests on Arm and 577 on x86-64. We supplied
 ten filesystem images and ran the remaining 15 tests on each. All
 eleven output images matched across the four runs. Across both
 architectures we counted 599 distinct test names, with 577 shared.
+The [14 recovery boots](compat/results/bootstrap-20270101/cold/x86_64/recovery/README.md)
+on x86-64 passed, including a handoff from Linux to Keruba and back.
 
 We also changed the kernel version inside each guest and booted the
 result. Both [Arm](compat/results/bootstrap-20270101/cold/aarch64/edit/restore.serial.txt)

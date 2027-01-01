@@ -1,0 +1,16 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=32768 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+keruba$ /bin/sh -c 'set -e; cd /root; [ ! -e pending ]; [ ! -L pending ]; printf
+ '"'"'next\n'"'"' | cmp - current; [ "$(stat -c %h current)" = 1 ]; printf '"'"'
+child\n'"'"' | cmp - b/item/child; printf '"'"'file\n'"'"' | cmp - a/tree; [ "$(
+stat -c %i b/item/..)" = "$(stat -c %i b)" ]; [ "$(stat -c %h a)" = 2 ]; [ "$(st
+at -c %h b)" = 3 ]; echo PUBLICATION-next-$(stat -c %i current); cd /; echo ROOT
+-TEST-PASS'
+PUBLICATION-next-107
+ROOT-TEST-PASS
+keruba$ echo ROOT-STATUS:$?
+ROOT-STATUS:0
+exitkeruba$ exit
+Keruba power down
