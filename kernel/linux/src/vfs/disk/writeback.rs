@@ -204,6 +204,14 @@ impl Vfs<'_> {
         self.stage_held(&mut volume, &mut batch)?;
         volume.sync(&mut batch)?;
         let mount = self.disk.as_mut().ok_or(EIO)?;
+        #[cfg(keruba_dynamic_disk)]
+        {
+            // Reserve before publishing anything to the device. Close and
+            // unlink need one infallible slot per newly persisted inode.
+            let live = (volume.inodes() - volume.free_inodes()) as usize;
+            let extra = live.saturating_sub(mount.deletes.len());
+            dynamic::reserve(&mut mount.deletes, extra)?;
+        }
         mount.commit(batch, volume, placements)?;
         #[cfg(keruba_dynamic_disk)]
         {

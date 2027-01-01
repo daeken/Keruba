@@ -74,10 +74,9 @@ pub(super) type Placements = ext4::Placements<MAX_INODES, PLACEMENT_BLOCKS>;
 pub(super) type Placements = ext4::Placements<0, PLACEMENT_BLOCKS>;
 
 #[cfg(keruba_dynamic_disk)]
-type DiskSlot = core::num::NonZeroUsize;
-
+mod numbers;
 #[cfg(keruba_dynamic_disk)]
-type DiskNumbers = dynamic::vec::Vec<Option<DiskSlot>>;
+use numbers::DiskNumbers;
 
 pub(super) struct Mount {
     demand: bool,
@@ -125,9 +124,11 @@ impl Inode {
 impl Vfs<'_> {
     #[cfg(keruba_dynamic_disk)]
     pub(super) fn record_disk_inode(&mut self, ino: u32, index: usize) {
-        let slot = &mut self.disk.as_mut().expect("mounted ext4").numbers[ino as usize - 1];
-        debug_assert!(slot.is_none());
-        *slot = DiskSlot::new(index + 1);
+        self.disk
+            .as_mut()
+            .expect("mounted ext4")
+            .numbers
+            .insert(ino, index);
     }
 
     pub fn ext4_root(&self) -> Option<Node> {
@@ -187,7 +188,7 @@ impl Vfs<'_> {
     }
 
     pub(super) fn reserve_inode(
-        &self,
+        &mut self,
         parent: Node,
         entry: Option<&(usize, Name)>,
         kind: u32,
@@ -238,12 +239,12 @@ impl Vfs<'_> {
         {
             // Mount validation accounts for every allocated nonreserved
             // inode. Publication and final release update this same map.
-            let first = first as usize - 1;
-            return (first..mount.numbers.len())
-                .chain(FIRST_INO as usize - 1..first)
-                .find(|&slot| mount.numbers[slot].is_none())
-                .map(|slot| Some(slot as u32 + 1))
-                .ok_or(ENOSPC);
+            self.disk
+                .as_mut()
+                .ok_or(EIO)?
+                .numbers
+                .reserve(first)
+                .map(Some)
         }
         #[cfg(not(keruba_dynamic_disk))]
         {
@@ -273,10 +274,7 @@ impl Vfs<'_> {
             let mount = self.disk.as_mut().expect("mounted inode");
             #[cfg(keruba_dynamic_disk)]
             if inode.refs == 0 {
-                let slot = &mut mount.numbers[ino as usize - 1];
-                if slot.is_some_and(|slot| slot.get() - 1 == i) {
-                    *slot = None;
-                }
+                mount.numbers.release(ino, i);
             }
             if backing.on_disk {
                 let deletion = Some((ino, backing.sectors));
