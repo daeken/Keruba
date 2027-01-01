@@ -118,7 +118,7 @@ pub fn identify(blob: &[u8]) -> Option<Board> {
 /// The kernel also needs the memory map, devices and boot inputs. Keep
 /// token boundaries and the checks on direct children shared with the probe.
 pub(super) trait Visitor<'a> {
-    fn begin(&mut self, _depth: usize, _name: &[u8]) -> Option<()> {
+    fn begin(&mut self, _depth: usize, _name: &'a [u8]) -> Option<()> {
         Some(())
     }
     fn property(&mut self, _depth: usize, _name: &[u8], _value: &'a [u8]) -> Option<()> {

@@ -1,16 +1,19 @@
-//! Narrow CBoot profile for one Tegra194 and its EL2 rehearsal on QEMU.
-//! These two machines share the kernel image and the same physical layout.
+//! CBoot handoff for Tegra194 and its EL2 rehearsal on QEMU.
+//! These two machines share the kernel image and its low physical layout.
 #[path = "../../xavier/board.rs"]
 mod board;
 #[path = "xavier/cpus.rs"]
 mod cpus;
 #[path = "xavier/layout.rs"]
 pub mod layout;
+#[path = "xavier/ram.rs"]
+mod ram;
 
 use crate::fdt::Boot;
 pub use board::{Board, identify};
 use board::{Visitor, includes, word};
 use layout::{IMAGE, RAM};
+pub use ram::{MemoryMap, memory_map};
 
 impl Board {
     pub fn accepts(self, midr: u64) -> bool {
@@ -143,6 +146,7 @@ enum Key {
 
 #[derive(Default)]
 struct Tree<'a> {
+    fixed_ram: bool,
     key: Option<Key>,
     chosen: Option<Node<'a>>,
     ram: Option<Node<'a>>,
@@ -176,11 +180,13 @@ impl<'a> Visitor<'a> for Tree<'a> {
             self.key = match name {
                 b"chosen" => Some(Key::Chosen),
                 b"cpus" => Some(Key::Cpus),
-                b"memory" | b"memory@40000000" | b"memory@80000000" => Some(Key::Ram),
+                b"memory" | b"memory@40000000" | b"memory@80000000" if self.fixed_ram => {
+                    Some(Key::Ram)
+                }
                 b"combined-uart" | b"pl011@9000000" => Some(Key::Uart),
                 b"interrupt-controller@3881000" | b"intc@8000000" => Some(Key::Gic),
                 b"timer" => Some(Key::Timer),
-                b"reserved-memory" => Some(Key::Reserved),
+                b"reserved-memory" if self.fixed_ram => Some(Key::Reserved),
                 _ => None,
             };
             if let Some(slot) = self.current() {
@@ -238,18 +244,27 @@ fn command_line(data: &[u8]) -> Option<&[u8]> {
 /// Return exactly the 512 MiB window admitted by this kernel. Extra banks
 /// are never handed to the frame allocator. SMP requires an explicit CPU count.
 pub fn parse(tree: &[u8]) -> Option<(Board, Boot<'_>, usize)> {
-    let mut nodes = Tree::default();
+    inspect_boot(tree, true)
+}
+
+fn inspect_boot(tree: &[u8], fixed_ram: bool) -> Option<(Board, Boot<'_>, usize)> {
+    let mut nodes = Tree {
+        fixed_ram,
+        ..Tree::default()
+    };
     let id = board::inspect(tree, &mut nodes)?;
-    reservations(tree)?;
     let bootargs = command_line(nodes.chosen.as_ref()?.args?)?;
     let count = nodes.cpu_count(id, bootargs)?;
-    nodes.ram?.memory()?;
-    if let Some(parent) = nodes.reserved
-        && (parent.addresses? != 2u32.to_be_bytes()
-            || parent.sizes? != 2u32.to_be_bytes()
-            || !parent.ranges?.is_empty())
-    {
-        return None;
+    if fixed_ram {
+        reservations(tree)?;
+        nodes.ram.as_ref()?.memory()?;
+        if let Some(parent) = &nodes.reserved
+            && (parent.addresses? != 2u32.to_be_bytes()
+                || parent.sizes? != 2u32.to_be_bytes()
+                || !parent.ranges?.is_empty())
+        {
+            return None;
+        }
     }
     let [_, rx, distributor, interface] = id.devices();
     let gic = nodes.gic?;

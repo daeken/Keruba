@@ -29,8 +29,11 @@ impl Fixture {
         self.bytes(value);
     }
     fn reg(&mut self, cells: &[u64]) {
+        self.wide_prop("reg", cells);
+    }
+    fn wide_prop(&mut self, name: &str, cells: &[u64]) {
         self.prop(
-            "reg",
+            name,
             &cells
                 .iter()
                 .copied()
@@ -76,30 +79,7 @@ impl Fixture {
             }
             self.token(2);
         }
-        self.node("psci");
-        self.prop("compatible", b"arm,psci-1.0\0");
-        self.prop("method", b"smc\0");
-        self.token(2);
-        self.node("combined-uart");
-        self.prop("compatible", b"nvidia,tegra186-combined-uart\0");
-        self.reg(&[0x03c10000, 4, 0x0c168000, 4]);
-        self.fields.insert("uart".into(), self.fields["reg"]);
-        self.token(2);
-        self.node("interrupt-controller@3881000");
-        self.prop("compatible", b"arm,cortex-a15-gic\0");
-        self.reg(&[0x03881000, 4096, 0x03882000, 8192]);
-        self.fields.insert("gic".into(), self.fields["reg"]);
-        self.token(2);
-        self.node("timer");
-        self.prop("compatible", b"arm,armv8-timer\0");
-        self.prop(
-            "interrupts",
-            &[1u32, 13, 0xff08, 1, 14, 0xff08]
-                .into_iter()
-                .flat_map(u32::to_be_bytes)
-                .collect::<Vec<_>>(),
-        );
-        self.token(2);
+        self.platform(false);
         self.node("reserved-memory");
         self.widths();
         self.prop("ranges", &[]);
@@ -112,15 +92,57 @@ impl Fixture {
         self.prop("linux,initrd-end", &0x93143400u64.to_be_bytes());
         self.prop("bootargs", args);
         self.token(2);
+        self.finish(&[(0x80000000, 0x10000)])
+    }
+    fn platform(&mut self, virt: bool) {
+        self.node("psci");
+        self.prop("compatible", b"arm,psci-1.0\0");
+        self.prop("method", b"smc\0");
+        self.token(2);
+        if virt {
+            self.node("pl011@9000000");
+            self.prop("compatible", b"arm,pl011\0");
+            self.reg(&[0x09000000, 4096]);
+        } else {
+            self.node("combined-uart");
+            self.prop("compatible", b"nvidia,tegra186-combined-uart\0");
+            self.reg(&[0x03c10000, 4, 0x0c168000, 4]);
+        }
+        self.fields.insert("uart".into(), self.fields["reg"]);
+        self.token(2);
+        if virt {
+            self.node("intc@8000000");
+            self.prop("compatible", b"arm,cortex-a15-gic\0");
+            self.reg(&[0x08000000, 65536, 0x08010000, 65536]);
+        } else {
+            self.node("interrupt-controller@3881000");
+            self.prop("compatible", b"arm,cortex-a15-gic\0");
+            self.reg(&[0x03881000, 4096, 0x03882000, 8192]);
+        }
+        self.fields.insert("gic".into(), self.fields["reg"]);
+        self.token(2);
+        self.node("timer");
+        self.prop("compatible", b"arm,armv8-timer\0");
+        self.prop(
+            "interrupts",
+            &[1u32, 13, 0xff08, 1, 14, 0xff08]
+                .into_iter()
+                .flat_map(u32::to_be_bytes)
+                .collect::<Vec<_>>(),
+        );
+        self.token(2);
+    }
+    fn finish(&mut self, reservations: &[(u64, u64)]) -> Vec<u8> {
         self.token(2);
         self.token(9);
         let len = self.body.len() as u32;
         let names = self.names.len() as u32;
+        let structure = 40 + 16 * (1 + reservations.len() as u32);
         let header = [
             0xd00dfeed,
-            72 + len + names,
-            72,
-            72 + len,
+            structure + len + names,
+            structure,
+            structure + len,
             40,
             17,
             16,
@@ -129,8 +151,10 @@ impl Fixture {
             len,
         ];
         let mut blob: Vec<u8> = header.into_iter().flat_map(u32::to_be_bytes).collect();
-        blob.extend(0x80000000u64.to_be_bytes());
-        blob.extend(0x10000u64.to_be_bytes());
+        for &(base, size) in reservations {
+            blob.extend(base.to_be_bytes());
+            blob.extend(size.to_be_bytes());
+        }
         blob.extend([0; 16]);
         blob.extend(&self.body);
         blob.extend(&self.names);
@@ -225,4 +249,393 @@ fn clustered_cpu_prefix_is_opt_in_and_complete() {
         changed[f.fields[field]] = b'x';
         assert!(parse(&changed).is_none());
     }
+}
+
+const MAP_IMAGE_END: usize = 0x8300_0000;
+const MAP_DTB: usize = 0x9100_0000;
+const MAP_INITRD: [u64; 2] = [0x9300_0123, 0x9300_2345];
+const LIMIT: u64 = 1 << 40;
+
+impl Fixture {
+    fn map(virt: bool, initrd: [u64; 2]) -> Self {
+        let mut f = Fixture::default();
+        f.node("");
+        f.widths();
+        let compatible = if virt {
+            b"linux,dummy-virt\0".as_slice()
+        } else {
+            b"nvidia,jetson-xavier\0nvidia,tegra194\0"
+        };
+        f.prop("compatible", compatible);
+        f.platform(virt);
+        f.node("chosen");
+        f.wide_prop("linux,initrd-start", &initrd[..1]);
+        f.wide_prop("linux,initrd-end", &initrd[1..]);
+        f.prop("bootargs", b"rdinit=/init\0");
+        f.token(2);
+        f
+    }
+
+    fn ram(&mut self, name: &str, spans: &[u64]) {
+        self.node(name);
+        self.prop("device_type", b"memory\0");
+        self.reg(spans);
+        self.token(2);
+    }
+
+    fn reserved_bus(&mut self) {
+        self.node("reserved-memory");
+        self.widths();
+        self.prop("ranges", &[]);
+    }
+}
+
+fn discover(data: &[u8]) -> Option<MemoryMap> {
+    memory_map(data, MAP_IMAGE_END, MAP_DTB)
+}
+
+#[test]
+fn whole_ram_includes_all_banks_and_uses_exact_loader_footprints() {
+    let mut f = Fixture::map(false, MAP_INITRD);
+    // Adjacent fragments share a page. A gap between other fragments does not.
+    f.ram("other-bank@100000000", &[1 << 32, 0x6000]);
+    f.ram("memory@90003001", &[0x90003001, 0x1000, 0x90000000, 0x3001]);
+    f.ram("memory@80000000", &[0x80000000, 0x10000000]);
+    f.ram("memory@90100000", &[0x90100800, 0x10000]);
+    f.ram("memory@91000000", &[0x91000000, 0x01000000]);
+    f.ram("memory@93000000", &[0x93000000, 0x01000000]);
+    f.node("memory@1");
+    f.prop("device_type", b"memory\0");
+    f.prop("status", b"disabled\0");
+    f.prop("reg", b"ignored");
+    f.token(2);
+    f.reserved_bus();
+    f.node("across-banks");
+    f.reg(&[0x90003fff, 0x100803]);
+    f.prop("no-map", &[]);
+    f.token(2);
+    f.node("other-owners");
+    f.reg(&[0, 0, 0x9ff00000, 0x10000]);
+    f.wide_prop("size", &[LIMIT]); // The supplied reg wins.
+    f.wide_prop("alignment", &[3]);
+    f.token(2);
+    f.token(2);
+    let mut blob = f.finish(&[(0x830021ff, 0x101), (0x830021fe, 0x500), (0x91000001, 1)]);
+    assert!(blob.len() < layout::PAGE);
+    blob.extend([0xff; layout::PAGE * 2]);
+
+    let map = discover(&blob).unwrap();
+    let expected = [
+        0x83000000..0x83002000,
+        0x83003000..0x83e00000,
+        0x84000000..0x90003000,
+        0x90105000..0x90110000,
+        0x91001000..0x92000000,
+        0x93003000..0x94000000,
+        0x1_00000000..0x1_00006000,
+    ];
+    assert_eq!(map.ranges(), expected);
+    assert_eq!(map.total_bytes(), 0x12000000 + 0x4000 + 0xf000 + 0x6000);
+    let usable = expected.iter().map(core::ops::Range::len).sum::<usize>();
+    assert_eq!(map.usable_bytes(), usable);
+    assert_eq!(map.reserved_bytes(), map.total_bytes() - usable);
+    assert_eq!(discover(&blob).as_ref(), Some(&map));
+}
+
+#[test]
+fn dynamic_reservations_respect_static_claims_windows_alignment_and_the_old_pool() {
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000, 1 << 32, 0x20000]);
+    f.reserved_bus();
+    f.node("dynamic-nomap");
+    f.wide_prop("size", &[0x1001]);
+    f.wide_prop("alignment", &[0x4000]);
+    // The first tuple lists a higher address. The lower tuple only has
+    // room after the old pool and the overlapping static reservation.
+    f.wide_prop("alloc-ranges", &[1 << 32, 0x20000, 0x84000001, 0x4008000]);
+    f.prop("no-map", &[]);
+    f.token(2);
+    f.node("dynamic-reusable");
+    f.wide_prop("size", &[0x2000]);
+    f.wide_prop("alloc-ranges", &[0x88003000, 0x9000]);
+    f.prop("reusable", &[]);
+    f.token(2);
+    f.node("static@88000000");
+    f.reg(&[0x88000000, 0x2001]);
+    f.token(2);
+    f.node("disabled");
+    f.prop("status", b"fail-firmware\0");
+    f.wide_prop("size", &[u64::MAX]);
+    f.token(2);
+    f.token(2);
+    let blob = f.finish(&[]);
+    let map = discover(&blob).unwrap();
+    assert_eq!(discover(&blob).as_ref(), Some(&map));
+    assert!(map.ranges().contains(&(0x84000000..0x88000000)));
+    assert!(map.ranges().contains(&(0x88003000..0x88004000)));
+    assert!(map.ranges().contains(&(0x88008000..MAP_DTB)));
+    assert!(map.ranges().contains(&(0x1_00000000..0x1_00020000)));
+}
+
+#[test]
+fn larger_virt_keeps_its_trampoline_and_returns_all_higher_ram() {
+    for gib in [2, 3, 6, 32] {
+        let mut f = Fixture::map(true, [0x93000000, MAP_INITRD[1]]);
+        f.ram("memory@40000000", &[0x40000000, gib << 30]);
+        let blob = f.finish(&[]);
+        assert_eq!(parse(&blob).unwrap().0, Board::Virt);
+        let map = discover(&blob).unwrap();
+        assert_eq!(map.total_bytes(), (gib << 30) as usize);
+        assert_eq!(map.ranges()[0], 0x4020_0000..0x8000_0000);
+        assert_eq!(map.ranges()[1].start, MAP_IMAGE_END);
+        assert_eq!(
+            map.ranges().last().unwrap().end,
+            0x40000000 + (gib << 30) as usize
+        );
+        assert_eq!(map.usable_bytes() + map.reserved_bytes(), map.total_bytes());
+        assert!(map.reserved_bytes() < 128 << 20);
+    }
+}
+
+#[test]
+fn consume_only_available_aligned_ranges_for_kernel_metadata() {
+    let mut map = discover(&Fixture::default().build()).unwrap();
+    let total = map.total_bytes();
+    let usable = map.usable_bytes();
+    for extent in [
+        0..0,
+        0x83000000..0x83001001,
+        0x83dff000..0x83e01000,
+        0..0x1000,
+    ] {
+        assert!(map.reserve(extent).is_none());
+        assert_eq!(map.usable_bytes(), usable);
+    }
+    assert_eq!(map.reserve(0x83001000..0x83002000), Some(()));
+    assert_eq!(
+        map.ranges()[..2],
+        [0x83000000..0x83001000, 0x83002000..0x83e00000]
+    );
+    assert_eq!(map.total_bytes(), total);
+    assert_eq!(map.usable_bytes(), usable - 4096);
+    assert_eq!(map.reserved_bytes(), total - usable + 4096);
+    assert!(map.reserve(0x83001000..0x83002000).is_none());
+}
+
+#[test]
+fn reject_ambiguous_banks_bad_addresses_and_header_reservations() {
+    for (name, spans) in [
+        ("duplicate-bank", [0x9fffffff, 0x2000]),
+        ("memory", [0x1_00000000, 0x1000]),
+        ("empty-bank", [0x1_00000000, 0]),
+        ("overflow", [u64::MAX - 0x1000, 0x2000]),
+        ("outside-pa", [LIMIT - 0x1000, 0x1001]),
+    ] {
+        let mut f = Fixture::map(false, MAP_INITRD);
+        f.ram("memory", &[0x80000000, 0x20000000]);
+        f.ram(name, &spans);
+        assert!(discover(&f.finish(&[])).is_none(), "{name}");
+    }
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000, LIMIT - 0x1000, 0x1000]);
+    let good = f.finish(&[(0x80000000, 0x10000)]);
+    assert_eq!(
+        discover(&good).unwrap().ranges().last(),
+        Some(&((LIMIT as usize - 4096)..LIMIT as usize))
+    );
+    for n in 0..good.len() {
+        assert!(discover(&good[..n]).is_none());
+    }
+    for (offset, value) in [(16, 39u32), (16, 44), (16, 72), (24, 18)] {
+        let mut bad = good.clone();
+        bad[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+        assert!(discover(&bad).is_none());
+    }
+    let mut bad = good.clone();
+    bad[56..64].copy_from_slice(&0x80010000u64.to_be_bytes());
+    assert!(discover(&bad).is_none()); // No terminator in the reserve block.
+    let mut bad = good;
+    bad[40..48].copy_from_slice(&u64::MAX.to_be_bytes());
+    assert!(discover(&bad).is_none());
+}
+
+#[test]
+fn reject_boot_footprints_that_collide_or_are_not_in_ram() {
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000]);
+    let data = f.finish(&[]);
+    for dtb in [
+        0x7ffff000,
+        0x83000001,
+        0x83e00000,
+        0x84000000,
+        0x93000000,
+        0xa0000000,
+        usize::MAX - 7,
+    ] {
+        assert!(memory_map(&data, MAP_IMAGE_END, dtb).is_none(), "{dtb:x}");
+    }
+    for end in [layout::IMAGE.start, 0x83e00001, usize::MAX] {
+        assert!(memory_map(&data, end, MAP_DTB).is_none());
+    }
+    for initrd in [
+        [0, 0],
+        [0x92ff0000, 0x92fe0000],
+        [0x83dff000, 0x83e00001],
+        [LIMIT, LIMIT + 1],
+    ] {
+        let mut f = Fixture::map(false, initrd);
+        f.ram("memory", &[0x80000000, 0x20000000]);
+        assert!(discover(&f.finish(&[])).is_none(), "{initrd:x?}");
+    }
+}
+
+#[test]
+fn reserved_memory_rejects_unsupported_or_impossible_constraints() {
+    for (name, data) in [
+        ("reg", vec![0; 8]),
+        (
+            "reg",
+            [LIMIT - 0x1000, 0x2000]
+                .into_iter()
+                .flat_map(u64::to_be_bytes)
+                .collect(),
+        ),
+        ("size", vec![0; 8]),
+        ("alignment", 3u64.to_be_bytes().to_vec()),
+        ("alignment", vec![0; 4]),
+        ("alloc-ranges", vec![]),
+        ("alloc-ranges", vec![0; 16]),
+        (
+            "alloc-ranges",
+            [0x84000000u64, 0x4000000]
+                .into_iter()
+                .flat_map(u64::to_be_bytes)
+                .collect(),
+        ),
+        (
+            "alloc-ranges",
+            [0x88000000u64, 0x1000]
+                .into_iter()
+                .flat_map(u64::to_be_bytes)
+                .collect(),
+        ),
+        ("status", b"nok\0".to_vec()),
+        ("no-map", vec![0]),
+    ] {
+        let mut f = Fixture::map(false, MAP_INITRD);
+        f.ram("memory", &[0x80000000, 0x20000000]);
+        f.reserved_bus();
+        f.node("reservation");
+        if name != "size" {
+            f.wide_prop("size", &[0x2000]);
+        }
+        f.prop(name, &data);
+        f.token(2);
+        f.token(2);
+        assert!(discover(&f.finish(&[])).is_none(), "{name} {data:x?}");
+    }
+    for name in ["#address-cells", "#size-cells", "ranges"] {
+        let mut f = Fixture::map(false, MAP_INITRD);
+        f.ram("memory", &[0x80000000, 0x20000000]);
+        f.node("reserved-memory");
+        for (field, valid) in [
+            ("#address-cells", &2u32.to_be_bytes()[..]),
+            ("#size-cells", &2u32.to_be_bytes()[..]),
+            ("ranges", &[]),
+        ] {
+            f.prop(field, if name == field { &[1] } else { valid });
+        }
+        f.token(2);
+        assert!(discover(&f.finish(&[])).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn map_capacity_fails_closed_and_metadata_errors_are_atomic() {
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000]);
+    // The ordinary Image and boot inputs leave four ranges. Limit the
+    // metadata reservation test to the exact array capacity of 64.
+    for i in 0..60 {
+        f.ram(
+            &format!("memory@{i:x}"),
+            &[0x1_00000000 + 0x2000 * i, 0x1000],
+        );
+    }
+    let blob = f.finish(&[]);
+    let mut full = discover(&blob).unwrap();
+    assert_eq!(full.ranges().len(), 64);
+    assert_eq!(full.reserve(0x83001000..0x83002000), None);
+    assert_eq!(discover(&blob).as_ref(), Some(&full));
+
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000]);
+    let reservations = (0..64)
+        .map(|i| (0x84000000 + 0x2000 * i, 0x1000))
+        .collect::<Vec<_>>();
+    assert!(discover(&f.finish(&reservations)).is_none());
+}
+
+#[test]
+fn unsupported_memory_topology_and_conflicting_reservations_are_rejected() {
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000]);
+    f.node("nested-bus");
+    f.ram("memory@100000000", &[1 << 32, 0x10000]);
+    f.token(2);
+    assert!(discover(&f.finish(&[])).is_none());
+
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.node("memory");
+    f.prop("device_type", b"memory\0");
+    f.reg(&[0x80000000, 0x20000000]);
+    f.wide_prop("linux,usable-memory", &[0x80000000, 0x10000000]);
+    f.token(2);
+    assert!(discover(&f.finish(&[])).is_none());
+
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000]);
+    f.reserved_bus();
+    f.node("reservation");
+    f.reg(&[0x88000000, 0x2000]);
+    f.prop("no-map", &[]);
+    f.prop("reusable", &[]);
+    f.token(2);
+    f.token(2);
+    assert!(discover(&f.finish(&[])).is_none());
+
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000]);
+    f.reserved_bus();
+    for start in [0x88000000, 0x88004000] {
+        f.node("duplicate");
+        f.reg(&[start, 0x2000]);
+        f.token(2);
+    }
+    f.token(2);
+    assert!(discover(&f.finish(&[])).is_none());
+}
+
+#[test]
+fn disabled_reservation_bus_and_nested_memory_are_ignored() {
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000]);
+    f.node("nested-bus");
+    f.prop("status", b"disabled\0");
+    f.ram("memory@100000000", &[1 << 32, 0x10000]);
+    f.token(2);
+    f.node("reserved-memory");
+    f.prop("status", b"disabled\0");
+    f.node("unused");
+    f.reg(&[0x84000000, 0x4000000]);
+    f.token(2);
+    f.token(2);
+    let map = discover(&f.finish(&[])).unwrap();
+    assert_eq!(map.total_bytes(), 0x20000000);
+    assert!(
+        map.ranges()
+            .iter()
+            .any(|r| r.start <= 0x84000000 && r.end >= 0x88000000)
+    );
 }
