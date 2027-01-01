@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Recheck the protected private wake failures and unchanged paired fixtures."""
+"""Retain the first futex mismatches and the matching Linux and Keruba boots."""
 from dataclasses import replace
 import json
 import runpy
@@ -7,38 +7,45 @@ import unittest
 
 from compat.threads import record
 
-PROBE = runpy.run_path(str(record.HERE.parent / 'thread-wake/check.py'))
-FAILURES = {
-    '01': 'line=145 result=-1 errno=14 wake(word, FUTEX_WAKE_PRIVATE, 0)',
-    '04': 'line=211 result=-1 errno=14 wake(destination, operation, 1)',
-    '05': 'line=208 result=-1 errno=14 wake(destination, FUTEX_WAKE_BITSET_PRIVATE, 2)',
-}
+
+def checker(suite):
+    return runpy.run_path(str(record.HERE.parent / f'thread-{suite.name}/check.py'))
 
 
-class PrivateWakeTests(unittest.TestCase):
+class FutexComparisonTests(unittest.TestCase):
     def test_before_private_wake_fix(self):
-        # The earlier robust list comparison used the same e025172 images.
-        current = record.WAKE
-        old = record.ROBUST
+        self.check_failures(record.WAKE, record.ROBUST, {
+            '01': (0, 'line=145 result=-1 errno=14 wake(word, FUTEX_WAKE_PRIVATE, 0)'),
+            '04': (1, 'line=211 result=-1 errno=14 wake(destination, operation, 1)'),
+            '05': (1, 'line=208 result=-1 errno=14 wake(destination, FUTEX_WAKE_BITSET_PRIVATE, 2)'),
+        })
+
+    def test_before_timed_wait_fix(self):
+        self.check_failures(record.INTERRUPT, record.FAILED, {
+            '06': (1, 'line=86 got=11 wanted=4 error'),
+            '07': (1, 'line=86 got=11 wanted=4 error'),
+        })
+
+    def check_failures(self, current, old, failures):
+        # The same probe disks ran against the earlier suite's Keruba images.
         inputs = {arch: dict(pins, keruba_sha256=old.inputs[arch]['keruba_sha256'])
                   for arch, pins in current.inputs.items()}
         suite = replace(current, inputs=inputs)
         report = json.loads((suite.result / 'initial.json').read_bytes())
-        self.assertEqual(report['schema'], 'keruba-pthread-wake-initial/1')
+        self.assertEqual(report['schema'], f'keruba-pthread-{current.name}-initial/1')
         self.assertEqual(report['keruba_revision'], old.revision)
         self.assertEqual(report['cases'], dict(suite.cases))
         observations = []
-        for case, (name, *steps) in PROBE['CASES'].items():
+        for case, (name, *steps) in checker(suite)['CASES'].items():
             prefix = f'KERUBA-PTHREAD {case} '
             observations.append(f'{prefix}BEGIN {name}')
-            if case in ('04', '05'):
-                observations.append(f'{prefix}STEP 01 {PROBE["REQUEUED"]}')
-            if case in FAILURES:
-                observations.append(f'{prefix}FAIL {FAILURES[case]}')
+            count = failures[case][0] if case in failures else len(steps)
+            observations.extend(f'{prefix}STEP {i:02d} {step}' for i, step in enumerate(steps[:count], 1))
+            if case in failures:
+                observations.append(f'{prefix}FAIL {failures[case][1]}')
             else:
-                observations.extend(f'{prefix}STEP {i:02d} {step}' for i, step in enumerate(steps, 1))
                 observations.append(f'{prefix}PASS {name}')
-        expected = [int(case in FAILURES) for case in suite.cases]
+        expected = [int(case in failures) for case in suite.cases]
         boots = report['boots']
         paths = set()
         for key, arch, cpus, system in record.profiles():
@@ -69,13 +76,19 @@ class PrivateWakeTests(unittest.TestCase):
         self.assertEqual(len(boots), 4)
         self.assertEqual(paths, set((suite.result / 'initial').iterdir()))
 
-    def test_private_wake_matches_linux(self):
-        suite = record.WAKE
-        self.assertEqual(suite.revision, '91cf06803725716a61e2082a81124627c53f808b')
-        self.assertEqual(record.review(suite.result, suite=suite), 8)
-        for key, *_ in record.profiles():
-            raw = (suite.result / 'wake' / f'{key}.serial.bin').read_bytes()
-            PROBE['payload'](raw, tuple(suite.cases))
+    def test_matching_boots(self):
+        for suite, rev in [
+            (record.WAKE, '91cf06803725716a61e2082a81124627c53f808b'),
+            (record.FAILED, '51754dc60e8e36f0e542c4be591cbb2b1af41aff'),
+            (record.INTERRUPT, '6760b70d9b2a201943d061f6450fa99e6fe91e63'),
+        ]:
+            with self.subTest(suite=suite.name):
+                self.assertEqual(suite.revision, rev)
+                self.assertEqual(record.review(suite.result, suite=suite), 8)
+                payload = checker(suite)['payload']
+                for key, *_ in record.profiles():
+                    raw = (suite.result / suite.name / f'{key}.serial.bin').read_bytes()
+                    payload(raw, tuple(suite.cases))
 
 
 if __name__ == '__main__':

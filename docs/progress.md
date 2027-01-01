@@ -352,6 +352,18 @@ a readable mapping. Both ABIs matched all [six cases](../compat/thread-wake/READ
 at one and four CPUs, including masks and requeue. Version 12 of the
 thread gate adds these cases and checks new Python console warnings.
 
+## Failed exec and interrupted waiters
+
+At `51754dc` the five [failed exec cases](../compat/thread-failed/README.md)
+matched Linux. In [two signal cases](../compat/thread-interrupt/README.md)
+the same build incorrectly restarted a futex wait with an absolute
+deadline. A store to the original word made the restart visible as
+`EAGAIN` after the handler ran. Linux returned `EINTR`. At `6760b70`
+cancellation checks the saved deadline directly. All seven signal cases
+matched on both architectures at one and four CPUs, including resuming
+an untimed wait with its original mask. Version 13 of the thread gate
+adds both suites.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution

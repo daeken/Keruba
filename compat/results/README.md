@@ -385,6 +385,18 @@ four-CPU x86-64 alarm. Run
 `python3 -B -m unittest compat.threads.test_affinity` to check both the
 failures and the eight passing boots.
 
+The [failed exec archive](thread-failed-20270101/failed.json) records
+five cases at `51754dc`. All eight boots preserved sibling waits, pipe
+lifetime, TLS and signal state through the expected errors. A successful
+retry checked descriptor inheritance in the replacement program.
+
+The [first signal checks](thread-interrupt-20270101/initial.json) on that
+kernel returned `EAGAIN` in place of `EINTR` for both absolute futex
+timeouts. [Eight boots](thread-interrupt-20270101/interrupt.json) at
+`6760b70` matched Linux for all seven cases on the same guest disks.
+Run `python3 -B -m unittest compat.threads.test_wake` to recheck the
+failed and passing captures.
+
 The [private wake archive](thread-wake-20270101/wake.json) records
 [six cases](../thread-wake/README.md) at `91cf068`. Keruba matched Linux
 on both architectures with one and four CPUs. The [four earlier boots](thread-wake-20270101/initial.json)

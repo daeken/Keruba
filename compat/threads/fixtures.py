@@ -28,6 +28,8 @@ GLIBC = {
     'vm': 'threads',
     'robust': 'threads',
     'wake': 'threads',
+    'failed': 'threads',
+    'interrupt': 'threads',
 }
 
 

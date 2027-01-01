@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 98 cases on 1 and 4 CPUs | 98 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 110 cases on 1 and 4 CPUs | 110 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -146,7 +146,12 @@ A second worker waits for that child and receives its exit status.
 In another check, eight workers start and join twelve times. The count
 in `/proc/self/status` goes from one thread to nine and back every time.
 
-[Five more cases](compat/thread-requeue/README.md) check how the kernel
+A [failed exec](compat/thread-failed/README.md) leaves the process
+intact. In one test a worker tries to run a missing program while its
+leader sleeps on a futex. The worker can still wake the leader. Another
+test retries with a valid program and checks which pipe ends it inherits.
+
+[Five requeue cases](compat/thread-requeue/README.md) check how the kernel
 moves waiting threads between futex queues. The original timeout and
 wake mask follow each waiter. Two mappings of the same `memfd` can now
 share a queue. Programs can also write through one mapping and read the
@@ -156,8 +161,8 @@ A private futex wake can reach a waiter even when the program has
 temporarily disabled access to the page. The wake uses the address.
 A wait still has to read the word. [Six cases](compat/thread-wake/README.md)
 cover both operations and moving a waiter to a protected page.
-When a signal handler interrupts a futex wait, only an untimed wait
-can restart. A wait with a deadline returns `EINTR`, even with
+In [seven signal cases](compat/thread-interrupt/README.md), only
+an untimed wait can restart after a caught signal. A wait with a deadline returns `EINTR`, even with
 `SA_RESTART`.
 
 [Five procfs cases](compat/thread-proc/README.md) let a program see its

@@ -439,10 +439,58 @@ WAKE = Suite(
     binary='wkp1/pthread-{deb}', kernel='wakePin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+FAILED = Suite(
+    name='failed', result=HERE.parent / 'results/thread-failed-20270101',
+    revision='51754dc60e8e36f0e542c4be591cbb2b1af41aff',
+    cases=case_map('worker-missing-exec', 'leader-missing-exec', 'malformed-exec', 'failed-exec-pipe',
+                   'failed-then-successful-exec'),
+    inputs=input_map({
+        'aarch64': {
+            **WAKE.inputs['aarch64'],
+            'disk_sha256': 'accef83ecd21514c847e719f2274eb16c16a263cdfad8bcbc931187bdc17968a',
+            'pthread_sha256': '8dd3b24f69bcd374e22944236fac089b4f4d0360d4a793afce1b47320ec85da6',
+            'keruba_sha256': '9d9fd2ce9fa76521b6c2ddd87373d5ca9be711056dada4631cfdfb93c04a7d70',
+        },
+        'x86_64': {
+            **WAKE.inputs['x86_64'],
+            'disk_sha256': '639c6e77d51905ec60794bbfa89bb652b06fc9a50a07edf9b149022be10eca69',
+            'pthread_sha256': 'ced65dca67e5a320aa0a9a21e3013cd2c44fc40fa89ca79dc332f74c239d3dce',
+            'keruba_sha256': '670e3acc54fbdf0d150738c16e473dcedd165ab60e1841f57c5227a3c2f81e2f',
+        },
+    }),
+    payload_sha='44959c935330cd24c431d5d8699e909e2b13798ad54244abb52aa40e16ad7e18',
+    capture_prefix='execf1', capture_candidate='keruba', disk='execf1/{deb}/root.img',
+    binary='execf1/pthread-{deb}', kernel='walkPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
+INTERRUPT = Suite(
+    name='interrupt', result=HERE.parent / 'results/thread-interrupt-20270101',
+    revision='6760b70d9b2a201943d061f6450fa99e6fe91e63',
+    cases=case_map('wait-interrupt', 'wait-recheck', 'wait-restart', 'bitset-restart',
+                   'relative-interrupt', 'monotonic-interrupt', 'realtime-interrupt'),
+    inputs=input_map({
+        'aarch64': {
+            **WAKE.inputs['aarch64'],
+            'disk_sha256': 'f7b8d16a54b06f9c6934771fa3908155b710db24e7a8689ca39336cd687e0250',
+            'pthread_sha256': 'b942486e14dbd7b5760e9696116dce219774abd91cac8802a432e8afe2699954',
+            'keruba_sha256': 'f7192a6d987baa4c5eb1d611cc9eb05007b96c2da54f5a4fd37b602ce3317d9f',
+        },
+        'x86_64': {
+            **WAKE.inputs['x86_64'],
+            'disk_sha256': 'bec93c2a09780436498ae0e0a224ff18fd5468bb05b3b3f379d15ecdf358e93c',
+            'pthread_sha256': 'b10d0b823180c879dbdf677f43a8496e2e391e6bd20289c57b0f4b29d28629d8',
+            'keruba_sha256': '51dc8dc02cfa5c2e2262699ed42a2ac2f070fda2a890f3d3a0a21acaa1a22ab8',
+        },
+    }),
+    payload_sha='eb8f8b3084028daa2fff208432b11bd7c08517fed160b58e7b2e93b83c8da92c',
+    capture_prefix='irq1', capture_candidate='keruba', disk='irq1/{deb}/root.img',
+    binary='irq1/pthread-{deb}', kernel='intrPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT,
     )
 })
 
@@ -676,7 +724,7 @@ def main(argv=None):
         total = review(out, suite=suite)
     except (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         cli.exit(1, f'{suite.name} pthread baseline: {exc}\n')
-    print(f'{total} {suite.name} boots verified, {len(suite.cases)} cases per boot')
+    print(f'Verified {total} boots of the {suite.name!r} suite, {len(suite.cases)} cases per boot')
 
 
 if __name__ == '__main__':

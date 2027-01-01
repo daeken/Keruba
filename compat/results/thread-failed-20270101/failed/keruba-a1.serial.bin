@@ -1,0 +1,43 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+
+K-THREADS ready aarch64 01,02,03,04,05
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN worker-missing-exec
+KERUBA-PTHREAD 01 STEP 01 nonleader exec returned ENOENT with its original process and thread IDs
+KERUBA-PTHREAD 01 STEP 02 the original leader woke from its moved futex queue and joined the caller
+KERUBA-PTHREAD 01 PASS worker-missing-exec
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN leader-missing-exec
+KERUBA-PTHREAD 02 STEP 01 leader exec returned ENOENT with its original identity and mapping
+KERUBA-PTHREAD 02 STEP 02 a new pthread joined and the parked sibling resumed through the same mapping
+KERUBA-PTHREAD 02 PASS leader-missing-exec
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN malformed-exec
+KERUBA-PTHREAD 03 STEP 01 malformed exec returned ENOEXEC and kept the worker TLS, signal mask and pending signal
+KERUBA-PTHREAD 03 STEP 02 the leader retained its separate TLS and signal mask and the caught disposition
+KERUBA-PTHREAD 03 PASS malformed-exec
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN failed-exec-pipe
+KERUBA-PTHREAD 04 STEP 01 nonleader exec returned ENOENT and both pipe writers kept their descriptor flags
+KERUBA-PTHREAD 04 STEP 02 the leader read both bytes and saw EOF after closing the last writer
+KERUBA-PTHREAD 04 PASS failed-exec-pipe
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN failed-then-successful-exec
+KERUBA-PTHREAD 05 STEP 01 nonleader exec returned ENOENT before retrying with a valid executable
+KERUBA-PTHREAD 05 STEP 02 the replacement became leader, read the inherited byte and saw its close-on-exec writer close
+KERUBA-PTHREAD 05 PASS failed-then-successful-exec
+
+K-THREADS end 05 0
+K-THREADS done
+Keruba power down
