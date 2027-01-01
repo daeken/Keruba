@@ -212,12 +212,12 @@ impl Kernel<'_> {
             }
             7 => self.poll_x86(a0, a1 as u32 as usize, a2 as i32),
             9 => {
-                // MAP_FIXED ignores MAP_32BIT. Profiles with an upper
-                // mmap arena must decline genuine low requests.
-                const MAP_32BIT: usize = 0x40;
-                if cfg!(any(feature = "bootstrap", keruba_runtime))
-                    && a3 & (MAP_32BIT | 0x10) == MAP_32BIT
-                {
+                const MAP_32BIT: usize = crate::vm::MAP_32BIT;
+                if cfg!(keruba_runtime) {
+                    return self.dispatch(222, a);
+                }
+                // The legacy bootstrap has no low mmap arena.
+                if cfg!(feature = "bootstrap") && a3 & (MAP_32BIT | 0x10) == MAP_32BIT {
                     return Err(12);
                 }
                 self.dispatch(222, [a0, a1, a2, a3 & !MAP_32BIT, a4, a5])

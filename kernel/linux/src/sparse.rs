@@ -1,22 +1,37 @@
 //! Untouched anonymous PROT_NONE pages have no leaf and no frame.
-//! The fixed bitmap covers the mmap arena exactly. Any split, removal or
-//! partial replacement is infallible after argument validation. The map
+//! The fixed bitmap covers the permitted mmap arenas. Splits, removals and
+//! partial replacements are infallible after argument validation. The map
 //! lives in the CPU 0 reservation bank, never in a worker packet.
 #[cfg(not(keruba_runtime))]
 use super::REGIONS;
 use super::{PAGE, ReservedPages};
-use crate::vm::{END, START};
+use crate::vm::{END, LOW_MMAP_BYTES, MAP32_END, MAP32_START, START};
 
 #[path = "sparse/bitmap.rs"]
 mod bitmap;
 
-const WORDS: usize = (END - START) / (64 * PAGE);
+const BITMAP_END: usize = END + LOW_MMAP_BYTES;
+const WORDS: usize = (BITMAP_END - START) / (64 * PAGE);
 const _: () = assert!(
     PAGE == bitmap::PAGE_BYTES
         && START.is_multiple_of(PAGE)
         && START < END
         && (END - START).is_multiple_of(64 * PAGE)
+        && LOW_MMAP_BYTES.is_multiple_of(64 * PAGE)
+        && MAP32_START.is_multiple_of(PAGE)
 );
+
+// Append the low arena's bits after the high arena's bits. Keep the
+// supervisor gap out of storage and distinguish real from bitmap addresses.
+fn bitmap_address(va: usize) -> Option<usize> {
+    if (START..END).contains(&va) {
+        Some(va)
+    } else if LOW_MMAP_BYTES != 0 && (MAP32_START..MAP32_END).contains(&va) {
+        Some(END + (va - MAP32_START))
+    } else {
+        None
+    }
+}
 
 #[cfg_attr(not(keruba_runtime), derive(Clone, Copy))]
 pub(super) struct Reservations {
@@ -43,15 +58,20 @@ impl Reservations {
     }
 
     pub fn contains(&self, va: usize) -> bool {
-        bitmap::contains::<WORDS, START, END>(&self.anonymous, va)
+        bitmap_address(va).is_some_and(|address| {
+            bitmap::contains::<WORDS, START, BITMAP_END>(&self.anonymous, address)
+        })
     }
 
     pub fn insert(&mut self, va: usize) {
-        bitmap::insert::<WORDS, START, END>(&mut self.anonymous, va);
+        let address = bitmap_address(va).expect("anonymous reservation arena");
+        bitmap::insert::<WORDS, START, BITMAP_END>(&mut self.anonymous, address);
     }
 
     pub fn remove(&mut self, va: usize) -> bool {
-        bitmap::remove::<WORDS, START, END>(&mut self.anonymous, va)
+        bitmap_address(va).is_some_and(|address| {
+            bitmap::remove::<WORDS, START, BITMAP_END>(&mut self.anonymous, address)
+        })
     }
 
     pub fn inherit(&mut self, source: &Self) {

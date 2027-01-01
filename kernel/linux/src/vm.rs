@@ -55,10 +55,26 @@ pub(crate) const END: usize = crate::memory::USER_LIMIT;
 #[cfg(not(any(feature = "bootstrap", keruba_runtime)))]
 pub(crate) const START: usize = INTERP_END;
 #[cfg(not(any(feature = "bootstrap", keruba_runtime)))]
-pub(crate) const END: usize = 0x3800_0000;
+pub(crate) const END: usize = MAP32_END;
+
+// The low x86 mmap arena stays between the interpreter and the stack,
+// below supervisor addresses. Ordinary runtime allocations still start high.
+pub(crate) const MAP32_START: usize = INTERP_END;
+pub(crate) const MAP32_END: usize = 0x3800_0000;
+pub(crate) const MAP_32BIT: usize = 0x40;
+pub(crate) const LOW_MMAP_BYTES: usize = if cfg!(all(keruba_x86, keruba_runtime)) {
+    MAP32_END - MAP32_START
+} else {
+    0
+};
+
 mod heap;
 use heap::{HEAP_END, rounded_end};
-const _: () = assert!(PAGE == heap::PAGE && HEAP_END <= INTERP_BASE);
+const _: () = {
+    assert!(PAGE == heap::PAGE && HEAP_END <= INTERP_BASE);
+    assert!(MAP32_END <= crate::exec::STACK_TOP - crate::exec::STACK_SIZE);
+    assert!(MAP32_END <= 1 << 31);
+};
 const FIXED: usize = 0x10;
 const ANON: usize = 0x20;
 const NOREPLACE: usize = 0x100000;
@@ -76,9 +92,15 @@ fn protection(prot: usize) -> Result<Perm> {
         _ => Err(22),
     }
 }
+pub(crate) fn mmap_span(start: usize, end: usize) -> bool {
+    start < end
+        && ((start >= START && end <= END)
+            || (LOW_MMAP_BYTES != 0 && start >= MAP32_START && end <= MAP32_END))
+}
+
 fn bounds(start: usize, len: usize) -> Result<usize> {
     let end = rounded_end(start, len)?;
-    if start < START || end > END {
+    if !mmap_span(start, end) {
         return Err(12);
     }
     Ok(end)
@@ -125,15 +147,24 @@ impl Kernel<'_> {
         if len == 0 || !offset.is_multiple_of(PAGE) {
             return Err(22);
         }
+        let map32_flag = if LOW_MMAP_BYTES != 0 { MAP_32BIT } else { 0 };
         let shared = flags & 3 == 1 && (flags & ANON != 0 || cfg!(keruba_shared));
         if (!shared && flags & 3 != 2)
-            || flags & !(3 | FIXED | ANON | NOREPLACE | 0x4000 | 0x20000 | 0x8000 | 0x800) != 0
+            || flags
+                & !(3 | FIXED | ANON | NOREPLACE | 0x4000 | 0x20000 | 0x8000 | 0x800 | map32_flag)
+                != 0
         {
             return Err(95);
         }
         let perm = protection(prot)?;
         let bytes = rounded_end(0, len)?;
-        if bytes > END - START {
+        let fixed = flags & (FIXED | NOREPLACE) != 0;
+        let arena = if !fixed && flags & map32_flag != 0 {
+            MAP32_START..MAP32_END
+        } else {
+            START..END
+        };
+        if bytes > arena.len() {
             return Err(12);
         }
         let file = if flags & ANON != 0 {
@@ -157,7 +188,6 @@ impl Kernel<'_> {
             }
             Some(node)
         };
-        let fixed = flags & (FIXED | NOREPLACE) != 0;
         let replace = flags & FIXED != 0 && flags & NOREPLACE == 0;
         let mut start = if fixed { hint } else { hint & !(PAGE - 1) };
         // A private anonymous MAP_FIXED inside the current brk range can
@@ -180,8 +210,10 @@ impl Kernel<'_> {
         }
         let s = self.spaces[self.tasks[self.current].mm].space();
         let clear = |at: usize| {
-            bounds(at, bytes)
-                .is_ok_and(|end| (at..end).step_by(PAGE).all(|v| !self.memory.mapped(s, v)))
+            bounds(at, bytes).is_ok_and(|end| {
+                (fixed || (at >= arena.start && end <= arena.end))
+                    && (at..end).step_by(PAGE).all(|v| !self.memory.mapped(s, v))
+            })
         };
         if fixed {
             bounds(start, bytes)?;
@@ -189,8 +221,8 @@ impl Kernel<'_> {
                 return Err(17);
             }
         } else if !clear(start) {
-            start = START;
-            while start <= END - bytes {
+            start = arena.start;
+            while start <= arena.end - bytes {
                 let conflict = (start..start + bytes)
                     .step_by(PAGE)
                     .find(|va| self.memory.mapped(s, *va));
@@ -199,7 +231,7 @@ impl Kernel<'_> {
                     Some(va) => start = va + PAGE,
                 }
             }
-            if start > END - bytes {
+            if start > arena.end - bytes {
                 return Err(12);
             }
         }
@@ -374,7 +406,7 @@ impl Kernel<'_> {
             215 => {
                 let end = rounded_end(a[0], a[1])?;
                 let vm = &mut self.spaces[self.tasks[self.current].mm];
-                if (a[0] < START || end > END) && !vm.heap_span(a[0], end - a[0]) {
+                if !mmap_span(a[0], end) && !vm.heap_span(a[0], end - a[0]) {
                     return Err(12);
                 }
                 self.memory.unmap(vm.space_mut(), a[0], end)?;

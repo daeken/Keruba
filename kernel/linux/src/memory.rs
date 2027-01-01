@@ -855,7 +855,7 @@ impl Memory {
         }
         self.authorize(s);
         let Range { start, end } = range;
-        if !Self::valid(start, end) || start < crate::vm::START || end > crate::vm::END {
+        if !Self::valid(start, end) || !crate::vm::mmap_span(start, end) {
             return Err(22);
         }
         if replace {

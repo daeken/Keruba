@@ -17,6 +17,7 @@ LOCAL_C = (
 )
 STANDALONE = ("signal-context",)
 PROGRAMS = LOCAL_C + SHARED_C + STANDALONE
+RUNTIME_ONLY = ("map32",)
 ASSEMBLY = {"exec": "exec-calls.S", "preempt": "preempt-state.S", "signal": "signal-state.S"}
 
 COMPILE = [
@@ -87,8 +88,8 @@ def main():
     parser.add_argument("programs", nargs="*", metavar="PROGRAM")
     args = parser.parse_args()
     for program in args.programs:
-        if program not in PROGRAMS:
-            parser.error(f"unknown program {program!r}. Choose from {', '.join(PROGRAMS)}")
+        if program not in PROGRAMS + RUNTIME_ONLY:
+            parser.error(f"unknown program {program!r}. Choose from {', '.join(PROGRAMS + RUNTIME_ONLY)}")
     try:
         build(args.out, args.programs or PROGRAMS, args.clang, args.ld)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
