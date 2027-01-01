@@ -63,7 +63,13 @@ impl Vfs<'_> {
         if writable {
             let pages = (range.start / BLOCK_SIZE) as u32..(range.end / BLOCK_SIZE) as u32;
             self.publish_range_edit(index, dev, staging, |volume, batch, ino, _| {
-                volume.materialize_shared(batch, ino, pages)
+                volume.materialize_shared(
+                    batch,
+                    ino,
+                    pages,
+                    #[cfg(keruba_dynamic_disk)]
+                    Batch::prepare_shared_zero,
+                )
             })?;
         }
         let inode = &self.inodes[index];
@@ -92,13 +98,13 @@ impl Vfs<'_> {
         Ok(staged)
     }
 
-    /// Commit changed bytes from one mapped inode as a single staged edit.
-    /// Page slots remain owned by the caller throughout the transaction.
+    /// Commit changed bytes from one mapped inode. Runtime mappings may span
+    /// multiple transactions, and the caller retains every page until success.
     pub fn writeback_shared_ext4(
         &mut self,
         node: Node,
         pages: impl Iterator<Item = (usize, usize)>,
-        load: impl FnMut(usize, &mut Block),
+        mut load: impl FnMut(usize, &mut Block),
         dev: &mut dyn Device,
         staging: &mut [Block],
     ) -> Result<()> {
@@ -116,10 +122,25 @@ impl Vfs<'_> {
         }
         let index = self.prepare_range(node, dev, staging)?;
         let now = self.now;
-        self.publish_range_edit(index, dev, staging, |volume, batch, ino, stat| {
-            stat.mtime = now;
-            stat.ctime = now;
-            volume.write_shared_pages(batch, ino, stat.ext4_metadata()?, pages, load)
-        })
+        // Data occupies at most half the staging arena. Leave the rest
+        // for inode metadata, held inodes and filesystem bookkeeping.
+        #[cfg(keruba_dynamic_disk)]
+        let batch_pages = staging.len().min(batch::STAGE_BLOCKS).div_ceil(2).max(1);
+        #[cfg(not(keruba_dynamic_disk))]
+        let batch_pages = usize::MAX;
+        while pages.peek().is_some() {
+            self.publish_range_edit(index, dev, staging, |volume, batch, ino, stat| {
+                stat.mtime = now;
+                stat.ctime = now;
+                volume.write_shared_pages(
+                    batch,
+                    ino,
+                    stat.ext4_metadata()?,
+                    pages.by_ref().take(batch_pages),
+                    &mut load,
+                )
+            })?;
+        }
+        Ok(())
     }
 }

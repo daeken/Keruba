@@ -89,14 +89,19 @@ fn meta(mode: u16, size: usize, links: u16) -> Metadata {
 }
 
 pub(crate) fn image(inodes: u32) -> Disk {
-    let mut dev = Disk::new(vec![0; MIN_BLOCKS as usize * BLOCK_SIZE]);
+    image_with_blocks(inodes, MIN_BLOCKS)
+}
+
+pub(crate) fn image_with_blocks(inodes: u32, blocks: u32) -> Disk {
+    assert!((MIN_BLOCKS..=BITMAP_BITS).contains(&blocks));
+    let mut dev = Disk::new(vec![0; blocks as usize * BLOCK_SIZE]);
     let root = 4 + inodes / INODES_PER_BLOCK;
-    let free_blocks = MIN_BLOCKS - (root + 1);
+    let free_blocks = blocks - (root + 1);
     let free_inodes = inodes - 10;
     let sb = &mut dev.block(0)[SUPER..SUPER * 2];
     for (offset, value) in [
         (0, inodes),
-        (4, MIN_BLOCKS),
+        (4, blocks),
         (0xc, free_blocks),
         (0x10, free_inodes),
         (0x18, 2),
@@ -129,7 +134,7 @@ pub(crate) fn image(inodes: u32) -> Disk {
     put16(group, 14, free_inodes as u16);
     put16(group, 16, 1);
     put16(group, 18, 4);
-    for block in (0..=root).chain(MIN_BLOCKS..BITMAP_BITS) {
+    for block in (0..=root).chain(blocks..BITMAP_BITS) {
         set_bit(dev.block(2), block, true);
     }
     for ino in (0..10).chain(inodes..BITMAP_BITS) {

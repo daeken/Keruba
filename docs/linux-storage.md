@@ -215,8 +215,13 @@ The `dynamic-disk` profile indexes shared file pages by inode and offset,
 and separately by physical frame. Each distinct page comes from the same
 allocator as process memory. This removes the fixed aggregate shared pool.
 Mapping prepares the new pages and page tables before replacing old aliases.
-The last alias is released after writeback. A writable ext4 file can still
-reserve at most 4,096 distinct pages for one writeback operation. The
+The last alias is released after writeback. A writable mapping can
+span more than 4,096 pages of one inode. When the mapping includes
+holes, Keruba prepares the new allocation before replacing the old
+mapping. It zeroes and flushes newly exposed data before publishing
+its metadata. Sync splits a large mapping into batches so each leaves
+room for metadata. This allows updates larger than a single staging
+buffer. The batches do not form a single atomic data update. The
 [handoff probe](../compat/ubuntu/README.md#hand-off-a-file-with-shared-ext4-mappings)
 checks coherence across ordinary reads, writes, shared mappings, fork,
 close and unlink, then runs the other kernel on the resulting disk.

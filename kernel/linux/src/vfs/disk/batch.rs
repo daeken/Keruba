@@ -4,6 +4,12 @@
 //! failure keeps the disk dirty.
 use super::{Block, Device, EINVAL, ENOSPC, Result, Volume};
 use crate::ext4::{AllocationMap, MAX_BLOCKS};
+#[cfg(keruba_dynamic_disk)]
+extern crate alloc;
+#[cfg(keruba_dynamic_disk)]
+use self::alloc::vec::Vec;
+#[cfg(keruba_dynamic_disk)]
+use core::ops::Range;
 
 // Bootstrap reserves up to 60 MiB for a writeback batch. The larger
 // staging arena is also used for temporary mappings during remap.
@@ -29,6 +35,8 @@ pub(super) struct Batch<'a> {
     keys: [u32; STAGE_BLOCKS],
     used: usize,
     ordered: AllocationMap,
+    #[cfg(keruba_dynamic_disk)]
+    zero_runs: Vec<Range<u32>>,
 }
 
 impl<'a> Batch<'a> {
@@ -44,6 +52,8 @@ impl<'a> Batch<'a> {
             keys: [0; STAGE_BLOCKS],
             used: 0,
             ordered,
+            #[cfg(keruba_dynamic_disk)]
+            zero_runs: Vec::new(),
         }
     }
 
@@ -69,10 +79,38 @@ impl<'a> Batch<'a> {
         Ok(index.checked_sub(1).map(|i| &self.storage[usize::from(i)]))
     }
 
+    /// Queue a block whose contents are invisible under the old extent map.
+    /// Hold its address until metadata staging has completed successfully.
+    #[cfg(all(keruba_dynamic_disk, any(keruba_file_alias, test)))]
+    pub(super) fn prepare_shared_zero(&mut self, block: u32) -> Result<()> {
+        if block >= MAX_BLOCKS || u64::from(block) >= self.blocks() {
+            return Err(EINVAL);
+        }
+        if let Some(last) = self.zero_runs.last_mut()
+            && last.end == block
+        {
+            last.end = block + 1;
+            return Ok(());
+        }
+        self.zero_runs.try_reserve(1).map_err(|_| ENOSPC)?;
+        self.zero_runs.push(block..block + 1);
+        Ok(())
+    }
+
     pub(super) fn publish(
         self,
         volume: &mut Volume,
     ) -> core::result::Result<(), crate::ext4::PublishError> {
+        #[cfg(keruba_dynamic_disk)]
+        if !self.zero_runs.is_empty() {
+            let zero = [0; crate::ext4::BLOCK_SIZE];
+            for block in self.zero_runs.into_iter().flatten() {
+                self.device.write(block, &zero)?;
+            }
+            // Once metadata is durable, these blocks become readable. Force
+            // their zero contents to media before the extent edit can publish.
+            self.device.flush()?;
+        }
         volume.publish(
             self.device,
             &self.keys[..self.used],

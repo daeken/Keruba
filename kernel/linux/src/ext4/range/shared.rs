@@ -3,11 +3,12 @@ use super::*;
 impl Volume {
     /// Make exactly the requested file pages writable without allocating
     /// data blocks or extent nodes during subsequent mapped writeback.
-    pub(crate) fn materialize_shared(
+    pub(crate) fn materialize_shared<D: Device>(
         &mut self,
-        dev: &mut dyn Device,
+        dev: &mut D,
         ino: u32,
         pages: Range<u32>,
+        #[cfg(keruba_dynamic_disk)] mut prepare_zero: impl FnMut(&mut D, u32) -> Result<(), i32>,
     ) -> Result<bool, i32> {
         self.writable()?;
         if !self.staged {
@@ -48,7 +49,15 @@ impl Volume {
             let Some((physical, false)) = map.physical(logical) else {
                 return Err(EIO);
             };
-            if old.physical(logical) == Some((physical, true)) {
+            let unwritten = old.physical(logical) == Some((physical, true));
+            #[cfg(keruba_dynamic_disk)]
+            if unwritten || !super::super::bit_set(&self.block_bitmap, physical) {
+                // No initialized byte in the old file reads this block.
+                // A reused old extent node still needs ordinary staging.
+                prepare_zero(dev, physical)?;
+                continue;
+            }
+            if unwritten {
                 dev.overwrite_data(physical, &zeros)?;
             } else {
                 dev.write(physical, &zeros)?;

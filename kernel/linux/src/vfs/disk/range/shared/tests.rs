@@ -370,3 +370,77 @@ fn writable_admission_materializes_only_the_requested_holes_and_reservations() {
     fs.release(node).unwrap();
     fs.umount_ext4(root, &mut dev, &mut staging).unwrap();
 }
+
+#[cfg(keruba_dynamic_disk)]
+#[test]
+fn shared_ranges_exceed_staging_without_publishing_a_failed_admission() {
+    use crate::ext4::tests::image_with_blocks;
+    const PAGES: usize = 5201;
+    const LEN: usize = PAGES * BLOCK_SIZE;
+    let mut dev = image_with_blocks(256, 8192);
+    // The new extent must expose zeroes even when free sectors held data.
+    for block in 21..8192 {
+        dev.block(block).fill(0xd3);
+    }
+    let mut fs = Vfs::new_disk_heap(|| (1 << 27, 1 << 27));
+    let mut staging = vec![[0; BLOCK_SIZE]; 64];
+    let root = fs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
+    fs.mount_ext4_cached(root, &mut dev, false).unwrap();
+    let node = fs.open(root, b"large", OPEN).unwrap();
+    fs.write(node, 0, b"seed", false).unwrap();
+    fs.sync_ext4(&mut dev, &mut staging).unwrap();
+    fs.truncate_ext4_range(node, LEN as u64, &mut dev, &mut staging)
+        .unwrap();
+    fs.pin_shared(node, PAGES).unwrap();
+
+    let stat = fs.stat(node).unwrap();
+    let free = fs.ext4_space().unwrap().free_blocks;
+    let transfers = (dev.writes.len(), dev.flushes);
+    assert_eq!(fs.blocks(node), Ok(8));
+    assert_eq!(
+        fs.stage_shared_ext4(node, 0..LEN, true, &mut dev, &mut staging[..1]),
+        Err(ENOSPC)
+    );
+    assert_eq!(fs.stat(node), Ok(stat));
+    assert_eq!(fs.blocks(node), Ok(8));
+    assert_eq!(fs.ext4_space().unwrap().free_blocks, free);
+    assert_eq!((dev.writes.len(), dev.flushes), transfers);
+
+    assert_eq!(
+        fs.stage_shared_ext4(node, 0..LEN, true, &mut dev, &mut staging),
+        Ok(false)
+    );
+    assert_eq!(fs.blocks(node), Ok((PAGES * 8) as u64));
+    let mut bytes = [0xff; 4];
+    assert_eq!(fs.read_ext4_range(node, &mut dev, 0, &mut bytes), Ok(4));
+    assert_eq!(&bytes, b"seed");
+    let last = (LEN - BLOCK_SIZE) as u64;
+    assert_eq!(fs.read_ext4_range(node, &mut dev, last, &mut bytes), Ok(4));
+    assert_eq!(bytes, [0; 4]);
+
+    fs.writeback_shared_ext4(
+        node,
+        (0..PAGES).map(|i| (i * BLOCK_SIZE, i)),
+        |i, page| {
+            page.fill(0xa5);
+            page[..4].copy_from_slice(&(i as u32).to_le_bytes());
+        },
+        &mut dev,
+        &mut staging,
+    )
+    .unwrap();
+    for i in [0, 127, 4096, PAGES - 1] {
+        let mut bytes = [0; 5];
+        assert_eq!(
+            fs.read_ext4_range(node, &mut dev, (i * BLOCK_SIZE) as u64, &mut bytes),
+            Ok(5)
+        );
+        assert_eq!(&bytes[..4], &(i as u32).to_le_bytes());
+        assert_eq!(bytes[4], 0xa5);
+    }
+    assert_eq!(fs.stat(node).unwrap().size, LEN as u64);
+    for _ in 0..PAGES {
+        fs.unpin_shared(node);
+    }
+    fs.release(node).unwrap();
+}

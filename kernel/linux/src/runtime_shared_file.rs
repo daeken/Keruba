@@ -7,8 +7,6 @@ use super::{Entry, Memory, NO_MEMORY, Node, PAGE, Perm, Range, Result, Space, wi
 use crate::disk::Disk;
 use keruba_linux::vfs::Vfs;
 
-const DISK_WRITE_PAGES: usize = 4096;
-
 pub(crate) struct Mapping {
     pub range: Range<usize>,
     pub node: Node,
@@ -91,19 +89,6 @@ impl Memory {
 
         let range = map.offset..stop;
         let count = range.len() / PAGE;
-        if disk.is_some() && map.writable {
-            if count > DISK_WRITE_PAGES {
-                return Err(NO_MEMORY);
-            }
-            let other = self.shared.file.for_file(map.node, 0).filter(|&i| {
-                let page = self.shared.file.page(i);
-                page.write_reserved && !range.contains(&page.offset)
-            });
-            if other.take(DISK_WRITE_PAGES - count + 1).count() > DISK_WRITE_PAGES - count {
-                return Err(NO_MEMORY);
-            }
-        }
-
         let mut plan = Vec::new();
         plan.try_reserve_exact(count).map_err(|_| NO_MEMORY)?;
         // Metadata and disk I/O can also use the heap. Hold the missing
@@ -193,9 +178,6 @@ impl Memory {
                 self.shared.file.publish(item.index);
                 self.shared.frames_mut().occupy(frame, identities.take());
                 self.shared.frames_mut().retain(frame);
-            }
-            if map.writable && disk.is_some() {
-                self.shared.file.page_mut(item.index).write_reserved = true;
             }
             self.attach_alias(s, va, Entry::file(frame, map.perm, map.writable));
         }

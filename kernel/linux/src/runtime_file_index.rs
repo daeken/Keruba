@@ -35,7 +35,6 @@ pub(super) struct Page {
     pub(super) disk: bool,
     pub(super) writers: u32,
     pub(super) may_be_dirty: bool,
-    pub(super) write_reserved: bool,
     links: [Links; 2],
 }
 
@@ -77,7 +76,6 @@ impl Cache {
                 disk,
                 writers: 0,
                 may_be_dirty: false,
-                write_reserved: false,
                 links: [Links::default(); 2],
             },
         );
