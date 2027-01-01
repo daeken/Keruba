@@ -44,6 +44,12 @@ diagnostic from a file and checks the error at the start of a line.
 The saved diagnostic and a longer version passed the new check. The
 wrong error and a successful compile both failed it.
 
+A second checkout at `b0f351d` predates that runner fix. Its 31 linked
+suites finished. The old script reported a broken pipe on the expected
+`E0603` in `host_issuer_private.rs` and the summary rejected the run.
+That incomplete log has SHA-256
+`673454a8af7d15978ccc21758be11616809e4e26211628ec1b31a5b89659b553`.
+
 ## Arm console reproducibility
 
 Two fresh multithreaded TCG series at `308d00b` found Linux control
@@ -104,7 +110,11 @@ hashes stayed unchanged. The interrupted comparison remains incomplete.
 
 The same Docker outage blocked six SSH checks in a separate Arm run
 at `d6b2b82`. The helper container could not start. A restart of the
-idle Docker engine restored access to both pinned images.
+idle Docker engine restored access to both pinned images. The
+Ubuntu test rerun completed with 91 passes and two skips. It also
+reported a Python resource warning in a host test. Closing that test's
+SQLite connection explicitly removed the warning in all six service
+tests.
 
 ## Scheduled maintenance during the service workload
 
@@ -161,6 +171,13 @@ the retired process expose the correct file limit until reaping.
 All six cases passed on Linux and Keruba on each ABI at one and four
 CPUs. The hosted tests also cover a failed exec with oversized arguments
 and immediate reuse of a retired descriptor slot.
+
+The [stack proof](../verification/exec-stack/README.md) checks whether
+the process may apply the new limit, exactly which initial images fit
+and which bytes to copy into the new mapping. It covers both the case
+where the mapping is shorter than the scratch buffer and the case
+where it needs extra zeroed pages. Verus verified 19 items and rejected
+15 altered implementations. Seven hosted tests passed on each ABI.
 
 ## Sharing an anonymous page through fork
 
@@ -755,7 +772,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **40 verified claims,
+The [inventory](../verification/inventory.json) has **41 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters

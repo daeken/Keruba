@@ -70,7 +70,9 @@ the main thread exit while a worker stays alive.
 happens when a worker changes the stack limit, starts another program
 or outlives the main thread. Ubuntu's glibc picked up the requested
 192 KiB default in the new program and used it for a real worker.
-Keruba still caps the initial stack at 512 KiB.
+Keruba still caps the initial stack at 512 KiB. [A Verus proof](verification/exec-stack/README.md)
+checks that the initial data fits the byte limit before the kernel
+rounds the mapping to whole pages.
 
 Forked processes can now [share anonymous memory](compat/known-differences/README.md)
 on the small kernel too. The small builds have a separate 2 MiB pool.
@@ -382,7 +384,7 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **40 verified
+The [proof inventory](docs/progress.md#proof-status) records **41 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory

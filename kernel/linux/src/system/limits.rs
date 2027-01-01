@@ -31,19 +31,13 @@ impl StackLimit {
     }
 
     fn changed(self, soft: u64, hard: u64, caps: super::caps::Caps) -> Result<Self, i32> {
-        if soft > hard {
-            return Err(EINVAL);
-        }
-        if hard > exec::STACK_SIZE as u64 {
-            return Err(EPERM);
-        }
-        if hard > self.hard as u64 {
-            caps.require(super::caps::SYS_RESOURCE)?;
-        }
-        Ok(Self {
-            soft: soft as usize,
-            hard: hard as usize,
-        })
+        use crate::exec_stack::{LimitError, update};
+        let (soft, hard) = update(self.hard, soft, hard, caps.has(super::caps::SYS_RESOURCE))
+            .map_err(|error| match error {
+                LimitError::Invalid => EINVAL,
+                LimitError::Denied => EPERM,
+            })?;
+        Ok(Self { soft, hard })
     }
 }
 

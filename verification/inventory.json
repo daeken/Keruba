@@ -510,6 +510,21 @@
       ]
     },
     {
+      "id": "M4-EXEC-STACK",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/system/limits.rs", "anchor": "update(self.hard, soft, hard, caps.has(super::caps::SYS_RESOURCE))"},
+        {"path": "kernel/linux/src/exec.rs", "anchor": "crate::exec_stack::plan(sp, stack_limit.bytes())"},
+        {"path": "kernel/linux/src/exec.rs", "anchor": "&tail[stack.skip..]"}
+      ],
+      "use": "A process shares its stack limit across siblings. Exec tests the staged image against the byte limit before allocating a replacement root. Identifying the live process, preparing arguments and installing the pages are separate steps.",
+      "scope": "kernel/linux/src/exec_stack.rs, process stack limit admission and initial writable stack ranges on both ABIs",
+      "status": "verified",
+      "claim": "Given the earlier hard limit and permission decision, limit updates preserve both requested sizes exactly on success and reject bad order or a disallowed raise. Given a staged pointer the plan accepts exactly a nonempty suffix of the 40 KiB staging area that fits the supplied soft limit, capped at 512 KiB. It rounds the mapping out to complete pages. The zero prefix and initialized suffix partition it and every initial byte has its original scratch index.",
+      "check": "python3 -B verification/exec-stack/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-SPARSE-BITMAP",
       "profiles": ["linux"],
       "call_sites": [
@@ -874,11 +889,16 @@
         "M4-SCHEDULER-SELECTION",
         "M4-RESOURCE-LIFETIME",
         "M4-THREAD-MEMBERS",
+        "M4-ELF-LOAD",
+        "M4-EXEC-STACK",
+        "M4-ANONYMOUS-WINDOW",
+        "M4-SHARED-BUDGET",
         "M4-FUTEX-WAIT",
         "M4-FUTEX-WAKE",
         "M4-FUTEX-REQUEUE",
         "M4-ROBUST-OWNER",
         "M4-SPARSE-BITMAP",
+        "PO-M4-EXEC",
         "PO-M4-THREADS",
         "PO-M4-FUTEX",
         "PO-M4-SPARSE",
@@ -1266,8 +1286,8 @@
     {
       "id": "PO-M4-EXEC",
       "state": "open",
-      "scope": "kernel/linux/src/{elf,elf_load,memory}.rs and the exec and file-mapping paths",
-      "detail": "Connect decoded headers and the actual file snapshot to each accepted segment. Establish interpreter selection, auxiliary vector identity, page contents and permissions through installation, failure and replacement. Relate file-tail reservations to backing length, the live mapping across fork, protection and replacement, and the actual fault and signal."
+      "scope": "kernel/linux/src/{elf,elf_load,exec,exec_stack,memory}.rs and the file-mapping paths",
+      "detail": "Connect decoded headers and the actual file snapshot to each accepted segment. Bind the staged pointer, process limit and actual initial stack contents to the verified stack plan. Establish interpreter selection, auxiliary vector identity, page contents and permissions through installation, failure and replacement. Relate file-tail reservations to backing length, the live mapping across fork, protection and replacement, and the actual fault and signal."
     },
     {
       "id": "PO-M4-MMU",

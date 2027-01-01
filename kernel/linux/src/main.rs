@@ -13,6 +13,7 @@ mod diagnostics;
 #[cfg(feature = "disk")]
 mod disk;
 mod exec;
+mod exec_stack;
 mod futex;
 mod io;
 mod memfd;

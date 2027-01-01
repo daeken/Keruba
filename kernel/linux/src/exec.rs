@@ -10,8 +10,8 @@ use keruba_linux::{
 };
 
 pub const TRAMPOLINE: usize = 0x3fff_f000;
-pub const STACK_TOP: usize = 0x3ff0_0000;
-pub const STACK_SIZE: usize = 512 * 1024;
+pub(crate) use crate::exec_stack::{STACK_SIZE, STACK_TOP};
+const _: () = assert!(PAGE == crate::exec_stack::PAGE && STRINGS + 8192 == crate::exec_stack::TAIL);
 const STRINGS: usize = 32768;
 const NARGS: usize = 256;
 const AUX_PAIRS: usize = 16;
@@ -344,27 +344,26 @@ pub fn load_node(
     let (entry, interp_base) = interpreter
         .as_ref()
         .map_or((plan.entry, 0), |(interp, _)| (interp.entry, interp.base));
-    let mut tail = [0u8; STRINGS + 8192];
+    let mut tail = [0u8; crate::exec_stack::TAIL];
     let (sp, arg_start, auxv) = args.stack(&plan, interp_base, path, &mut tail, seed)?;
-    // Reject an oversized initial image before committing any changes.
-    // The byte limit determines what fits. The actual mapping rounds out
-    // to whole pages and can be shorter than the argument scratch buffer.
-    if STACK_TOP - sp > stack_limit.bytes() {
-        return Err(E2BIG);
-    }
-    let bottom = STACK_TOP - stack_limit.bytes().next_multiple_of(PAGE);
+    // Validate the entire staged range before allocating the candidate root.
+    let stack = crate::exec_stack::plan(sp, stack_limit.bytes()).ok_or(E2BIG)?;
     let mut space = mem.space()?;
     let populate = (|| {
         map_segments(mem, &mut space, &plan, data)?;
         if let Some((interp, data)) = &interpreter {
             map_segments(mem, &mut space, interp, data)?;
         }
-        let tail_addr = (STACK_TOP - tail.len()).max(bottom);
-        if bottom < tail_addr {
-            mem.map(&mut space, bottom, tail_addr, Perm::Write, &[])?;
+        if stack.bottom < stack.copy_at {
+            mem.map(&mut space, stack.bottom, stack.copy_at, Perm::Write, &[])?;
         }
-        let init = &tail[tail.len() - (STACK_TOP - tail_addr)..];
-        mem.map(&mut space, tail_addr, STACK_TOP, Perm::Write, init)?;
+        mem.map(
+            &mut space,
+            stack.copy_at,
+            STACK_TOP,
+            Perm::Write,
+            &tail[stack.skip..],
+        )?;
         #[cfg(keruba_x86)]
         let restorer: &[u8] = &[0xb8, 15, 0, 0, 0, 0x0f, 0x05];
         #[cfg(not(keruba_x86))]
